@@ -462,6 +462,378 @@ app.delete(
   },
 );
 
+// Hotel Menus APIs
+const menuSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  sortOrder: z.number().optional(),
+});
+
+const menuItemSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  price: z.string().optional(),
+  imageUrl: z.string().url().optional(),
+  sortOrder: z.number().optional(),
+  isAvailable: z.boolean().optional(),
+});
+
+app.get("/api/menus", async () => {
+  const menus = await prisma.hotelMenu.findMany({
+    include: { items: { orderBy: { sortOrder: "asc" } } },
+    orderBy: { sortOrder: "asc" },
+  });
+  return menus;
+});
+
+app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
+  const parsed = menuSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const menu = await prisma.hotelMenu.create({ data: parsed.data });
+  return menu;
+});
+
+app.put("/api/menus/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const parsed = menuSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const menu = await prisma.hotelMenu.update({
+    where: { id },
+    data: parsed.data,
+  });
+  return menu;
+});
+
+app.delete(
+  "/api/menus/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    await prisma.hotelMenu.delete({ where: { id } });
+    return { message: "Menu deleted" };
+  },
+);
+
+app.post(
+  "/api/menus/:menuId/items",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const menuId = (req.params as { menuId: string }).menuId;
+    const parsed = menuItemSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const item = await prisma.menuItemEntry.create({
+      data: { ...parsed.data, menuId },
+    });
+    return item;
+  },
+);
+
+app.put(
+  "/api/menus/items/:itemId",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const itemId = (req.params as { itemId: string }).itemId;
+    const parsed = menuItemSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const item = await prisma.menuItemEntry.update({
+      where: { id: itemId },
+      data: parsed.data,
+    });
+    return item;
+  },
+);
+
+app.delete(
+  "/api/menus/items/:itemId",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const itemId = (req.params as { itemId: string }).itemId;
+    await prisma.menuItemEntry.delete({ where: { id: itemId } });
+    return { message: "Menu item deleted" };
+  },
+);
+
+// Announcements APIs
+const announcementSchema = z.object({
+  title: z.string(),
+  message: z.string(),
+  priority: z.string().optional(),
+  isActive: z.boolean().optional(),
+  backgroundColor: z.string().optional(),
+  textColor: z.string().optional(),
+});
+
+app.get("/api/announcements", async () => {
+  const announcements = await prisma.announcement.findMany({
+    where: { isActive: true },
+    orderBy: { createdAt: "desc" },
+  });
+  return announcements;
+});
+
+app.post(
+  "/api/announcements",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const parsed = announcementSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const announcement = await prisma.announcement.create({
+      data: parsed.data,
+    });
+    return announcement;
+  },
+);
+
+app.put(
+  "/api/announcements/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const parsed = announcementSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const announcement = await prisma.announcement.update({
+      where: { id },
+      data: parsed.data,
+    });
+    return announcement;
+  },
+);
+
+app.delete(
+  "/api/announcements/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    await prisma.announcement.delete({ where: { id } });
+    return { message: "Announcement deleted" };
+  },
+);
+
+// Services APIs
+const serviceSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  phoneNumber: z.string().optional(),
+  email: z.string().email().optional(),
+  hours: z.string().optional(),
+  iconUrl: z.string().url().optional(),
+  sortOrder: z.number().optional(),
+});
+
+app.get("/api/services", async () => {
+  const services = await prisma.hotelService.findMany({
+    where: { isActive: true },
+    orderBy: { sortOrder: "asc" },
+  });
+  return services;
+});
+
+app.post("/api/services", { preHandler: verifyAdmin }, async (req, reply) => {
+  const parsed = serviceSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const service = await prisma.hotelService.create({ data: parsed.data });
+  return service;
+});
+
+app.put(
+  "/api/services/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const parsed = serviceSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const service = await prisma.hotelService.update({
+      where: { id },
+      data: parsed.data,
+    });
+    return service;
+  },
+);
+
+app.delete(
+  "/api/services/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    await prisma.hotelService.delete({ where: { id } });
+    return { message: "Service deleted" };
+  },
+);
+
+// Custom Pages APIs
+const pageSchema = z.object({
+  title: z.string(),
+  slug: z.string(),
+  content: z.string(),
+  backgroundColor: z.string().optional(),
+  textColor: z.string().optional(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().optional(),
+});
+
+app.get("/api/pages", async () => {
+  const pages = await prisma.customPage.findMany({
+    orderBy: { sortOrder: "asc" },
+  });
+  return pages;
+});
+
+app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
+  const parsed = pageSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const page = await prisma.customPage.create({ data: parsed.data });
+  return page;
+});
+
+app.put("/api/pages/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const parsed = pageSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const page = await prisma.customPage.update({
+    where: { id },
+    data: parsed.data,
+  });
+  return page;
+});
+
+app.delete(
+  "/api/pages/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    await prisma.customPage.delete({ where: { id } });
+    return { message: "Page deleted" };
+  },
+);
+
+// Schedules APIs
+const scheduleSchema = z.object({
+  title: z.string(),
+  description: z.string().optional(),
+  type: z.string().optional(),
+  startTime: z.string(),
+  endTime: z.string().optional(),
+  date: z.string().optional(),
+  location: z.string().optional(),
+  isActive: z.boolean().optional(),
+});
+
+app.get("/api/schedules", async () => {
+  const schedules = await prisma.schedule.findMany({
+    where: { isActive: true },
+    orderBy: { startTime: "asc" },
+  });
+  return schedules;
+});
+
+app.post("/api/schedules", { preHandler: verifyAdmin }, async (req, reply) => {
+  const parsed = scheduleSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const schedule = await prisma.schedule.create({
+    data: {
+      ...parsed.data,
+      startTime: new Date(parsed.data.startTime),
+      endTime: parsed.data.endTime ? new Date(parsed.data.endTime) : undefined,
+      date: parsed.data.date ? new Date(parsed.data.date) : undefined,
+    },
+  });
+  return schedule;
+});
+
+app.put(
+  "/api/schedules/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const parsed = scheduleSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const schedule = await prisma.schedule.update({
+      where: { id },
+      data: {
+        ...parsed.data,
+        startTime: new Date(parsed.data.startTime),
+        endTime: parsed.data.endTime
+          ? new Date(parsed.data.endTime)
+          : undefined,
+        date: parsed.data.date ? new Date(parsed.data.date) : undefined,
+      },
+    });
+    return schedule;
+  },
+);
+
+app.delete(
+  "/api/schedules/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    await prisma.schedule.delete({ where: { id } });
+    return { message: "Schedule deleted" };
+  },
+);
+
+// Media Gallery APIs
+const mediaSchema = z.object({
+  title: z.string(),
+  description: z.string().optional(),
+  url: z.string().url(),
+  type: z.string().optional(),
+  category: z.string().optional(),
+  sortOrder: z.number().optional(),
+});
+
+app.get("/api/media", async () => {
+  const media = await prisma.mediaGallery.findMany({
+    where: { isActive: true },
+    orderBy: { sortOrder: "asc" },
+  });
+  return media;
+});
+
+app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
+  const parsed = mediaSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const media = await prisma.mediaGallery.create({ data: parsed.data });
+  return media;
+});
+
+app.put("/api/media/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const parsed = mediaSchema.safeParse(req.body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const media = await prisma.mediaGallery.update({
+    where: { id },
+    data: parsed.data,
+  });
+  return media;
+});
+
+app.delete(
+  "/api/media/:id",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    await prisma.mediaGallery.delete({ where: { id } });
+    return { message: "Media deleted" };
+  },
+);
+
 setInterval(async () => {
   const now = new Date();
   await prisma.castSession.updateMany({

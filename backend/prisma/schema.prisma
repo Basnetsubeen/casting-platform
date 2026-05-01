@@ -86,6 +86,101 @@ model LandingPageInstruction {
   @@unique([landingPageId, stepNumber])
 }
 
+model HotelMenu {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  category    String        @default("Restaurant")
+  items       MenuItemEntry[]
+  isActive    Boolean       @default(true)
+  sortOrder   Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model MenuItemEntry {
+  id          String   @id @default(cuid())
+  menuId      String
+  menu        HotelMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  price       String?
+  imageUrl    String?
+  sortOrder   Int      @default(0)
+  isAvailable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Announcement {
+  id          String    @id @default(cuid())
+  title       String
+  message     String
+  priority    String    @default("NORMAL")
+  isActive    Boolean   @default(true)
+  startDate   DateTime?
+  endDate     DateTime?
+  backgroundColor String? @default("#FF6B6B")
+  textColor   String?   @default("#FFFFFF")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model HotelService {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  category        String   @default("General")
+  phoneNumber     String?
+  email           String?
+  hours           String?
+  iconUrl         String?
+  isActive        Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model CustomPage {
+  id          String   @id @default(cuid())
+  title       String
+  slug        String   @unique
+  content     String   @db.Text
+  backgroundColor String? @default("#FFFFFF")
+  textColor   String?  @default("#000000")
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Schedule {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  type        String   @default("EVENT")
+  startTime   DateTime
+  endTime     DateTime?
+  date        DateTime?
+  location    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model MediaGallery {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  url         String
+  type        String   @default("IMAGE")
+  category    String   @default("General")
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 enum SessionStatus {
   ACTIVE
   TERMINATED

@@ -293,7 +293,8 @@ function PairPage() {
 
 export function App() {
   const params = new URLSearchParams(window.location.search);
-  const [landingPageData, setLandingPageData] = useState<LandingPageData | null>(null);
+  const [landingPageData, setLandingPageData] =
+    useState<LandingPageData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -304,7 +305,9 @@ export function App() {
         const data = await res.json();
         setLandingPageData(data);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load landing page");
+        setError(
+          err instanceof Error ? err.message : "Failed to load landing page",
+        );
         console.error("Landing page error:", err);
       }
     };
@@ -331,7 +334,7 @@ export function App() {
           background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
           color: "white",
           fontFamily: "Inter, Arial, sans-serif",
-          flexDirection: "column"
+          flexDirection: "column",
         }}
       >
         <h1>Error Loading Landing Page</h1>
@@ -350,7 +353,7 @@ export function App() {
           height: "100vh",
           background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
           color: "white",
-          fontFamily: "Inter, Arial, sans-serif"
+          fontFamily: "Inter, Arial, sans-serif",
         }}
       >
         <div style={{ textAlign: "center" }}>
@@ -358,7 +361,7 @@ export function App() {
             style={{
               fontSize: "48px",
               marginBottom: "20px",
-              animation: "spin 1s linear infinite"
+              animation: "spin 1s linear infinite",
             }}
           >
             ⏳
@@ -370,9 +373,4 @@ export function App() {
   }
 
   return <WelcomePage data={landingPageData} />;
-}
-        <p>Use your remote D-pad to navigate menu and Cast button.</p>
-      </div>
-    </div>
-  );
 }

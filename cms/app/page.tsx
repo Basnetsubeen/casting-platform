@@ -5,52 +5,22 @@ import AutoRefresh from "./AutoRefresh";
 
 const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://backend:4000";
 
-type Room = {
-  id: string;
-  roomNumber: string;
-  chromecastIp: string;
-  pairingCode: string;
-  isActive: boolean;
-};
-
-type Session = {
-  guestSessionId: string;
-  guestDeviceId: string;
-  roomNumber: string;
-  chromecastIp: string;
-  expiresAt: string;
-};
-
-type LandingPageData = {
-  id: string;
-  hotelName: string;
-  subtitle: string;
-  welcomeTitle: string;
-  welcomeMessage?: string;
-  guestName?: string;
-  logoUrl?: string;
-  backgroundImageUrl?: string;
-  primaryColor: string;
-  secondaryColor: string;
-  tertiaryColor: string;
-  quaternaryColor: string;
-  showTemperature: boolean;
-  showDateTime: boolean;
-  instructions: Array<{
-    id: string;
-    stepNumber: number;
-    title: string;
-    description: string;
-  }>;
-};
-
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [landingPage, setLandingPage] = useState<LandingPageData | null>(null);
   const [activeTab, setActiveTab] = useState("overview");
-  const [editingLandingPage, setEditingLandingPage] = useState(false);
+  const [menus, setMenus] = useState<any[]>([]);
+  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [services, setServices] = useState<any[]>([]);
+  const [pages, setPages] = useState<any[]>([]);
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [media, setMedia] = useState<any[]>([]);
+  const [editingMenu, setEditingMenu] = useState<any>(null);
+  const [editingAnnouncement, setEditingAnnouncement] = useState<any>(null);
+  const [newAnnouncement, setNewAnnouncement] = useState({
+    title: "",
+    message: "",
+    priority: "NORMAL",
+  });
 
   useEffect(() => {
     const login = async () => {
@@ -67,76 +37,79 @@ export default function HomePage() {
         console.error("Login error:", error);
       }
     };
-
     login();
   }, []);
 
   useEffect(() => {
     if (!token) return;
-
-    const loadData = async () => {
+    const loadAllData = async () => {
       try {
-        const [roomsRes, sessionsRes, lpRes] = await Promise.all([
-          fetch(`${backendUrl}/api/rooms`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch(`${backendUrl}/api/ops/active-sessions`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch(`${backendUrl}/api/landing-page`),
+        const [
+          menusRes,
+          announcementsRes,
+          servicesRes,
+          pagesRes,
+          schedulesRes,
+          mediaRes,
+        ] = await Promise.all([
+          fetch(`${backendUrl}/api/menus`),
+          fetch(`${backendUrl}/api/announcements`),
+          fetch(`${backendUrl}/api/services`),
+          fetch(`${backendUrl}/api/pages`),
+          fetch(`${backendUrl}/api/schedules`),
+          fetch(`${backendUrl}/api/media`),
         ]);
-
-        if (roomsRes.ok) setRooms(await roomsRes.json());
-        if (sessionsRes.ok) setSessions(await sessionsRes.json());
-        if (lpRes.ok) setLandingPage(await lpRes.json());
+        if (menusRes.ok) setMenus(await menusRes.json());
+        if (announcementsRes.ok)
+          setAnnouncements(await announcementsRes.json());
+        if (servicesRes.ok) setServices(await servicesRes.json());
+        if (pagesRes.ok) setPages(await pagesRes.json());
+        if (schedulesRes.ok) setSchedules(await schedulesRes.json());
+        if (mediaRes.ok) setMedia(await mediaRes.json());
       } catch (error) {
         console.error("Data load error:", error);
       }
     };
-
-    loadData();
-    const interval = setInterval(loadData, 15000);
+    loadAllData();
+    const interval = setInterval(loadAllData, 15000);
     return () => clearInterval(interval);
   }, [token]);
 
-  const handleUpdateLandingPage = async (
-    e: React.FormEvent<HTMLFormElement>,
-  ) => {
-    e.preventDefault();
-    if (!token || !landingPage) return;
-
-    const formData = new FormData(e.currentTarget);
-    const updateData = {
-      hotelName: formData.get("hotelName"),
-      subtitle: formData.get("subtitle"),
-      welcomeTitle: formData.get("welcomeTitle"),
-      welcomeMessage: formData.get("welcomeMessage"),
-      guestName: formData.get("guestName"),
-      primaryColor: formData.get("primaryColor"),
-      secondaryColor: formData.get("secondaryColor"),
-      tertiaryColor: formData.get("tertiaryColor"),
-      quaternaryColor: formData.get("quaternaryColor"),
-    };
-
+  const handleAddAnnouncement = async () => {
+    if (!token || !newAnnouncement.title) return;
     try {
-      const res = await fetch(`${backendUrl}/api/landing-page`, {
-        method: "PUT",
+      const res = await fetch(`${backendUrl}/api/announcements`, {
+        method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(updateData),
+        body: JSON.stringify(newAnnouncement),
       });
-
       if (res.ok) {
-        const updated = await res.json();
-        setLandingPage(updated);
-        setEditingLandingPage(false);
-        alert("Landing page updated successfully!");
+        setAnnouncements([
+          ...(await res.json().then((a) => [...announcements, a])),
+          ...announcements.slice(0, -1),
+        ]);
+        setNewAnnouncement({ title: "", message: "", priority: "NORMAL" });
       }
     } catch (error) {
-      console.error("Update error:", error);
-      alert("Failed to update landing page");
+      console.error("Error adding announcement:", error);
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id: string) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${backendUrl}/api/announcements/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setAnnouncements(announcements.filter((a) => a.id !== id));
+      }
+    } catch (error) {
+      console.error("Error deleting announcement:", error);
     }
   };
 
@@ -148,13 +121,12 @@ export default function HomePage() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          fontFamily: "Inter, Arial, sans-serif",
           background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
           color: "white",
         }}
       >
         <div style={{ textAlign: "center" }}>
-          <h1>Loading...</h1>
+          <h1>Loading CMS...</h1>
         </div>
       </div>
     );
@@ -195,13 +167,18 @@ export default function HomePage() {
           background: "white",
           borderBottom: "2px solid #e0e0e0",
           padding: "0 40px",
+          overflowX: "auto",
         }}
       >
         {[
           { id: "overview", label: "📊 Overview" },
           { id: "landing", label: "🎨 Landing Page" },
-          { id: "rooms", label: "🛏️ Rooms" },
-          { id: "sessions", label: "📱 Active Sessions" },
+          { id: "menus", label: "🍽️ Menus" },
+          { id: "announcements", label: "📢 Announcements" },
+          { id: "services", label: "🏨 Services" },
+          { id: "pages", label: "📄 Custom Pages" },
+          { id: "schedules", label: "⏰ Schedules" },
+          { id: "media", label: "🖼️ Media Gallery" },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -215,6 +192,7 @@ export default function HomePage() {
               fontWeight: "500",
               cursor: "pointer",
               transition: "all 0.3s",
+              whiteSpace: "nowrap",
             }}
           >
             {tab.label}
@@ -224,524 +202,131 @@ export default function HomePage() {
 
       {/* Content */}
       <div style={{ padding: "40px", maxWidth: "1400px", margin: "0 auto" }}>
-        {/* Overview Tab */}
-        {activeTab === "overview" && (
+        {/* Announcements Tab */}
+        {activeTab === "announcements" && (
           <div>
-            <h2 style={{ marginTop: 0 }}>Dashboard Overview</h2>
+            <h2 style={{ marginTop: 0 }}>📢 Announcements Management</h2>
+
             <div
               style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(3, 1fr)",
-                gap: "20px",
-                marginBottom: "40px",
+                background: "white",
+                padding: "20px",
+                borderRadius: "12px",
+                marginBottom: "30px",
               }}
             >
-              <div
-                style={{
-                  background: "white",
-                  padding: "20px",
-                  borderRadius: "12px",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                }}
-              >
-                <div
+              <h3>Add New Announcement</h3>
+              <div style={{ display: "grid", gap: "15px" }}>
+                <input
+                  type="text"
+                  placeholder="Title"
+                  value={newAnnouncement.title}
+                  onChange={(e) =>
+                    setNewAnnouncement({
+                      ...newAnnouncement,
+                      title: e.target.value,
+                    })
+                  }
                   style={{
-                    fontSize: "24px",
-                    fontWeight: "bold",
-                    color: "#667eea",
+                    padding: "10px",
+                    border: "1px solid #ddd",
+                    borderRadius: "6px",
+                    fontFamily: "Inter, Arial",
+                  }}
+                />
+                <textarea
+                  placeholder="Message"
+                  value={newAnnouncement.message}
+                  onChange={(e) =>
+                    setNewAnnouncement({
+                      ...newAnnouncement,
+                      message: e.target.value,
+                    })
+                  }
+                  style={{
+                    padding: "10px",
+                    border: "1px solid #ddd",
+                    borderRadius: "6px",
+                    minHeight: "80px",
+                    fontFamily: "Inter, Arial",
+                  }}
+                />
+                <select
+                  value={newAnnouncement.priority}
+                  onChange={(e) =>
+                    setNewAnnouncement({
+                      ...newAnnouncement,
+                      priority: e.target.value,
+                    })
+                  }
+                  style={{
+                    padding: "10px",
+                    border: "1px solid #ddd",
+                    borderRadius: "6px",
+                    fontFamily: "Inter, Arial",
                   }}
                 >
-                  {rooms.length}
-                </div>
-                <div style={{ color: "#666", marginTop: "4px" }}>
-                  Total Rooms
-                </div>
-              </div>
-              <div
-                style={{
-                  background: "white",
-                  padding: "20px",
-                  borderRadius: "12px",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: "24px",
-                    fontWeight: "bold",
-                    color: "#00c853",
-                  }}
-                >
-                  {sessions.length}
-                </div>
-                <div style={{ color: "#666", marginTop: "4px" }}>
-                  Active Sessions
-                </div>
-              </div>
-              <div
-                style={{
-                  background: "white",
-                  padding: "20px",
-                  borderRadius: "12px",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: "24px",
-                    fontWeight: "bold",
-                    color: "#ff6f00",
-                  }}
-                >
-                  {rooms.filter((r) => r.isActive).length}
-                </div>
-                <div style={{ color: "#666", marginTop: "4px" }}>
-                  Active Rooms
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Landing Page Tab */}
-        {activeTab === "landing" && landingPage && (
-          <div>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "20px",
-              }}
-            >
-              <h2 style={{ margin: 0 }}>Landing Page Settings</h2>
-              <button
-                onClick={() => setEditingLandingPage(!editingLandingPage)}
-                style={{
-                  background: editingLandingPage ? "#ff6f00" : "#667eea",
-                  color: "white",
-                  border: "none",
-                  padding: "10px 20px",
-                  borderRadius: "6px",
-                  cursor: "pointer",
-                  fontWeight: "500",
-                }}
-              >
-                {editingLandingPage ? "Cancel" : "Edit"}
-              </button>
-            </div>
-
-            {editingLandingPage ? (
-              <form
-                onSubmit={handleUpdateLandingPage}
-                style={{
-                  background: "white",
-                  padding: "30px",
-                  borderRadius: "12px",
-                  display: "grid",
-                  gridTemplateColumns: "repeat(2, 1fr)",
-                  gap: "20px",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                }}
-              >
-                <div style={{ gridColumn: "1 / -1" }}>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Hotel Name
-                  </label>
-                  <input
-                    type="text"
-                    name="hotelName"
-                    defaultValue={landingPage.hotelName}
-                    style={{
-                      width: "100%",
-                      padding: "10px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      fontSize: "14px",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-
-                <div style={{ gridColumn: "1 / -1" }}>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Subtitle
-                  </label>
-                  <input
-                    type="text"
-                    name="subtitle"
-                    defaultValue={landingPage.subtitle}
-                    style={{
-                      width: "100%",
-                      padding: "10px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      fontSize: "14px",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Welcome Title
-                  </label>
-                  <input
-                    type="text"
-                    name="welcomeTitle"
-                    defaultValue={landingPage.welcomeTitle}
-                    style={{
-                      width: "100%",
-                      padding: "10px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      fontSize: "14px",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Guest Name
-                  </label>
-                  <input
-                    type="text"
-                    name="guestName"
-                    defaultValue={landingPage.guestName || ""}
-                    style={{
-                      width: "100%",
-                      padding: "10px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      fontSize: "14px",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-
-                <div style={{ gridColumn: "1 / -1" }}>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Welcome Message
-                  </label>
-                  <textarea
-                    name="welcomeMessage"
-                    defaultValue={landingPage.welcomeMessage || ""}
-                    style={{
-                      width: "100%",
-                      padding: "10px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      fontSize: "14px",
-                      boxSizing: "border-box",
-                      minHeight: "80px",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Primary Color
-                  </label>
-                  <input
-                    type="color"
-                    name="primaryColor"
-                    defaultValue={landingPage.primaryColor}
-                    style={{
-                      width: "100%",
-                      height: "40px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      cursor: "pointer",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Secondary Color
-                  </label>
-                  <input
-                    type="color"
-                    name="secondaryColor"
-                    defaultValue={landingPage.secondaryColor}
-                    style={{
-                      width: "100%",
-                      height: "40px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      cursor: "pointer",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Tertiary Color
-                  </label>
-                  <input
-                    type="color"
-                    name="tertiaryColor"
-                    defaultValue={landingPage.tertiaryColor}
-                    style={{
-                      width: "100%",
-                      height: "40px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      cursor: "pointer",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{
-                      display: "block",
-                      fontWeight: "500",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    Quaternary Color
-                  </label>
-                  <input
-                    type="color"
-                    name="quaternaryColor"
-                    defaultValue={landingPage.quaternaryColor}
-                    style={{
-                      width: "100%",
-                      height: "40px",
-                      border: "1px solid #ddd",
-                      borderRadius: "6px",
-                      cursor: "pointer",
-                    }}
-                  />
-                </div>
-
+                  <option value="LOW">Low Priority</option>
+                  <option value="NORMAL">Normal Priority</option>
+                  <option value="HIGH">High Priority</option>
+                  <option value="URGENT">Urgent</option>
+                </select>
                 <button
-                  type="submit"
+                  onClick={handleAddAnnouncement}
                   style={{
-                    gridColumn: "1 / -1",
-                    background: "#00c853",
+                    padding: "12px 24px",
+                    background: "#667eea",
                     color: "white",
                     border: "none",
-                    padding: "12px",
                     borderRadius: "6px",
-                    fontSize: "16px",
-                    fontWeight: "600",
                     cursor: "pointer",
+                    fontSize: "14px",
+                    fontWeight: "600",
                   }}
                 >
-                  Save Changes
+                  Add Announcement
                 </button>
-              </form>
-            ) : (
-              <div
-                style={{
-                  background: "white",
-                  padding: "30px",
-                  borderRadius: "12px",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                }}
-              >
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(2, 1fr)",
-                    gap: "20px",
-                  }}
-                >
-                  <div>
-                    <div
-                      style={{
-                        color: "#666",
-                        fontSize: "12px",
-                        fontWeight: "500",
-                      }}
-                    >
-                      HOTEL NAME
-                    </div>
-                    <div
-                      style={{
-                        fontSize: "16px",
-                        fontWeight: "500",
-                        marginTop: "4px",
-                      }}
-                    >
-                      {landingPage.hotelName}
-                    </div>
-                  </div>
-                  <div>
-                    <div
-                      style={{
-                        color: "#666",
-                        fontSize: "12px",
-                        fontWeight: "500",
-                      }}
-                    >
-                      SUBTITLE
-                    </div>
-                    <div
-                      style={{
-                        fontSize: "16px",
-                        fontWeight: "500",
-                        marginTop: "4px",
-                      }}
-                    >
-                      {landingPage.subtitle}
-                    </div>
-                  </div>
-                  <div style={{ gridColumn: "1 / -1" }}>
-                    <div
-                      style={{
-                        color: "#666",
-                        fontSize: "12px",
-                        fontWeight: "500",
-                      }}
-                    >
-                      WELCOME MESSAGE
-                    </div>
-                    <div style={{ fontSize: "16px", marginTop: "4px" }}>
-                      {landingPage.welcomeMessage || "N/A"}
-                    </div>
-                  </div>
-                  <div>
-                    <div
-                      style={{
-                        color: "#666",
-                        fontSize: "12px",
-                        fontWeight: "500",
-                      }}
-                    >
-                      PRIMARY COLOR
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        marginTop: "4px",
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: "24px",
-                          height: "24px",
-                          background: landingPage.primaryColor,
-                          borderRadius: "4px",
-                        }}
-                      />
-                      <span>{landingPage.primaryColor}</span>
-                    </div>
-                  </div>
-                </div>
               </div>
-            )}
-          </div>
-        )}
+            </div>
 
-        {/* Rooms Tab */}
-        {activeTab === "rooms" && (
-          <div>
-            <h2 style={{ marginTop: 0 }}>Rooms ({rooms.length})</h2>
-            <div style={{ display: "grid", gap: "12px" }}>
-              {rooms.map((room) => (
+            <div style={{ display: "grid", gap: "15px" }}>
+              {announcements.map((ann) => (
                 <div
-                  key={room.id}
+                  key={ann.id}
                   style={{
-                    background: "white",
-                    padding: "16px",
-                    borderRadius: "8px",
-                    border: `2px solid ${room.isActive ? "#00c853" : "#ccc"}`,
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
+                    background: ann.backgroundColor || "#FF6B6B",
+                    color: ann.textColor || "#FFFFFF",
+                    padding: "20px",
+                    borderRadius: "12px",
+                    boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
                   }}
                 >
-                  <div>
-                    <div style={{ fontWeight: "600", fontSize: "16px" }}>
-                      Room {room.roomNumber}
-                    </div>
-                    <div
+                  <h4 style={{ margin: "0 0 8px 0" }}>{ann.title}</h4>
+                  <p style={{ margin: "0 0 12px 0" }}>{ann.message}</p>
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "10px",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span style={{ fontSize: "12px", opacity: 0.8 }}>
+                      Priority: {ann.priority}
+                    </span>
+                    <button
+                      onClick={() => handleDeleteAnnouncement(ann.id)}
                       style={{
-                        color: "#666",
-                        fontSize: "14px",
-                        marginTop: "4px",
-                      }}
-                    >
-                      Chromecast: {room.chromecastIp}
-                    </div>
-                    <div
-                      style={{
-                        color: "#666",
-                        fontSize: "14px",
-                        marginTop: "2px",
-                      }}
-                    >
-                      Code: <strong>{room.pairingCode}</strong>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: "right" }}>
-                    <div
-                      style={{
-                        display: "inline-block",
-                        background: room.isActive ? "#e8f5e9" : "#f5f5f5",
-                        color: room.isActive ? "#00c853" : "#999",
-                        padding: "4px 12px",
-                        borderRadius: "20px",
+                        padding: "6px 12px",
+                        background: "rgba(255,255,255,0.2)",
+                        color: "white",
+                        border: "none",
+                        borderRadius: "4px",
+                        cursor: "pointer",
                         fontSize: "12px",
-                        fontWeight: "500",
                       }}
                     >
-                      {room.isActive ? "✓ Active" : "Inactive"}
-                    </div>
+                      Delete
+                    </button>
                   </div>
                 </div>
               ))}
@@ -749,96 +334,256 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Sessions Tab */}
-        {activeTab === "sessions" && (
+        {/* Menus Tab */}
+        {activeTab === "menus" && (
           <div>
-            <h2 style={{ marginTop: 0 }}>
-              Active Cast Sessions ({sessions.length})
-            </h2>
-            {sessions.length === 0 ? (
-              <div
-                style={{
-                  background: "white",
-                  padding: "40px",
-                  borderRadius: "8px",
-                  textAlign: "center",
-                  color: "#999",
-                }}
-              >
-                No active sessions at the moment
-              </div>
-            ) : (
-              <div style={{ display: "grid", gap: "12px" }}>
-                {sessions.map((session) => (
+            <h2 style={{ marginTop: 0 }}>🍽️ Hotel Menus</h2>
+            <p>
+              Manage restaurant menus and dining options for guest TV displays
+            </p>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+                gap: "20px",
+                marginTop: "20px",
+              }}
+            >
+              {menus.length === 0 ? (
+                <p style={{ color: "#999" }}>
+                  No menus created yet. Add your first menu!
+                </p>
+              ) : (
+                menus.map((menu) => (
                   <div
-                    key={session.guestSessionId}
+                    key={menu.id}
                     style={{
                       background: "white",
-                      padding: "16px",
-                      borderRadius: "8px",
-                      border: "1px solid #e0e0e0",
+                      padding: "20px",
+                      borderRadius: "12px",
+                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
                     }}
                   >
-                    <div
+                    <h4 style={{ margin: "0 0 8px 0" }}>{menu.name}</h4>
+                    <p
                       style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(2, 1fr)",
-                        gap: "16px",
+                        margin: "0 0 12px 0",
+                        color: "#666",
+                        fontSize: "14px",
                       }}
                     >
-                      <div>
-                        <div
-                          style={{
-                            color: "#666",
-                            fontSize: "12px",
-                            fontWeight: "500",
-                          }}
-                        >
-                          ROOM
-                        </div>
-                        <div
-                          style={{
-                            fontSize: "16px",
-                            fontWeight: "600",
-                            marginTop: "4px",
-                          }}
-                        >
-                          {session.roomNumber}
-                        </div>
+                      {menu.category} • {menu.items?.length || 0} items
+                    </p>
+                    {menu.description && (
+                      <p style={{ margin: "0 0 12px 0", fontSize: "13px" }}>
+                        {menu.description}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Services Tab */}
+        {activeTab === "services" && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>🏨 Hotel Services</h2>
+            <p>Manage room services, concierge, and amenity information</p>
+            <div style={{ display: "grid", gap: "15px", marginTop: "20px" }}>
+              {services.length === 0 ? (
+                <p style={{ color: "#999" }}>No services added yet</p>
+              ) : (
+                services.map((service) => (
+                  <div
+                    key={service.id}
+                    style={{
+                      background: "white",
+                      padding: "20px",
+                      borderRadius: "12px",
+                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+                    }}
+                  >
+                    <h4 style={{ margin: "0 0 8px 0" }}>{service.name}</h4>
+                    <p
+                      style={{
+                        margin: "0 0 8px 0",
+                        color: "#666",
+                        fontSize: "14px",
+                      }}
+                    >
+                      {service.category}
+                    </p>
+                    {service.phoneNumber && (
+                      <p style={{ margin: "0 0 8px 0", fontSize: "13px" }}>
+                        📞 {service.phoneNumber}
+                      </p>
+                    )}
+                    {service.email && (
+                      <p style={{ margin: "0 0 8px 0", fontSize: "13px" }}>
+                        📧 {service.email}
+                      </p>
+                    )}
+                    {service.hours && (
+                      <p style={{ margin: "0 0 0 0", fontSize: "13px" }}>
+                        🕐 {service.hours}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Pages Tab */}
+        {activeTab === "pages" && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>📄 Custom Pages</h2>
+            <p>Create custom branded pages for TV displays</p>
+            <div style={{ display: "grid", gap: "15px", marginTop: "20px" }}>
+              {pages.length === 0 ? (
+                <p style={{ color: "#999" }}>No custom pages created yet</p>
+              ) : (
+                pages.map((page) => (
+                  <div
+                    key={page.id}
+                    style={{
+                      background: page.backgroundColor || "white",
+                      color: page.textColor || "black",
+                      padding: "20px",
+                      borderRadius: "12px",
+                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+                    }}
+                  >
+                    <h4 style={{ margin: "0 0 8px 0" }}>{page.title}</h4>
+                    <p style={{ margin: "0 0 8px 0", fontSize: "13px" }}>
+                      /{page.slug}
+                    </p>
+                    <p
+                      style={{
+                        margin: "0 0 0 0",
+                        fontSize: "13px",
+                        opacity: 0.8,
+                      }}
+                    >
+                      {page.content.substring(0, 100)}...
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Schedules Tab */}
+        {activeTab === "schedules" && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>⏰ Hotel Events & Schedules</h2>
+            <p>Manage events, maintenance windows, and service hours</p>
+            <div style={{ display: "grid", gap: "15px", marginTop: "20px" }}>
+              {schedules.length === 0 ? (
+                <p style={{ color: "#999" }}>No schedules created yet</p>
+              ) : (
+                schedules.map((schedule) => (
+                  <div
+                    key={schedule.id}
+                    style={{
+                      background: "white",
+                      padding: "20px",
+                      borderRadius: "12px",
+                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+                    }}
+                  >
+                    <h4 style={{ margin: "0 0 8px 0" }}>{schedule.title}</h4>
+                    <p
+                      style={{
+                        margin: "0 0 8px 0",
+                        color: "#666",
+                        fontSize: "14px",
+                      }}
+                    >
+                      {schedule.type} •{" "}
+                      {new Date(schedule.startTime).toLocaleString()}
+                    </p>
+                    {schedule.description && (
+                      <p style={{ margin: "0 0 0 0", fontSize: "13px" }}>
+                        {schedule.description}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Media Tab */}
+        {activeTab === "media" && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>🖼️ Media Gallery</h2>
+            <p>Manage images, videos, and promotional content</p>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))",
+                gap: "20px",
+                marginTop: "20px",
+              }}
+            >
+              {media.length === 0 ? (
+                <p style={{ color: "#999" }}>No media uploaded yet</p>
+              ) : (
+                media.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      background: "white",
+                      borderRadius: "12px",
+                      overflow: "hidden",
+                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+                    }}
+                  >
+                    {item.type === "IMAGE" ? (
+                      <img
+                        src={item.url}
+                        alt={item.title}
+                        style={{
+                          width: "100%",
+                          height: "150px",
+                          objectFit: "cover",
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: "100%",
+                          height: "150px",
+                          background: "#f0f0f0",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "24px",
+                        }}
+                      >
+                        🎬
                       </div>
-                      <div>
-                        <div
-                          style={{
-                            color: "#666",
-                            fontSize: "12px",
-                            fontWeight: "500",
-                          }}
-                        >
-                          CHROMECAST
-                        </div>
-                        <div style={{ fontSize: "14px", marginTop: "4px" }}>
-                          {session.chromecastIp}
-                        </div>
-                      </div>
-                      <div style={{ gridColumn: "1 / -1" }}>
-                        <div
-                          style={{
-                            color: "#666",
-                            fontSize: "12px",
-                            fontWeight: "500",
-                          }}
-                        >
-                          EXPIRES
-                        </div>
-                        <div style={{ fontSize: "14px", marginTop: "4px" }}>
-                          {new Date(session.expiresAt).toLocaleString()}
-                        </div>
-                      </div>
+                    )}
+                    <div style={{ padding: "15px" }}>
+                      <h4 style={{ margin: "0 0 4px 0", fontSize: "14px" }}>
+                        {item.title}
+                      </h4>
+                      <p
+                        style={{ margin: "0", fontSize: "12px", color: "#999" }}
+                      >
+                        {item.category} • {item.type}
+                      </p>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+                ))
+              )}
+            </div>
           </div>
         )}
       </div>
