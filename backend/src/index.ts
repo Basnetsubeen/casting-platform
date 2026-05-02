@@ -3,6 +3,7 @@ import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
 import { nanoid } from "nanoid";
+import os from "node:os";
 import { prisma } from "./db.js";
 import { z } from "zod";
 
@@ -301,6 +302,106 @@ app.get("/api/ops/active-sessions", { preHandler: verifyAdmin }, async () => {
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
   }));
+});
+
+const siteConfigPayloadSchema = z
+  .object({
+    managementNetwork: z
+      .object({
+        address: z.string().optional(),
+        netmask: z.string().optional(),
+        gateway: z.string().optional(),
+        dnsPrimary: z.string().optional(),
+        dnsSecondary: z.string().optional(),
+      })
+      .optional(),
+    iptvNetwork: z
+      .object({
+        address: z.string().optional(),
+        netmask: z.string().optional(),
+        gateway: z.string().optional(),
+        dhcpMin: z.string().optional(),
+        dhcpMax: z.string().optional(),
+        leaseSeconds: z.number().optional(),
+        dhcpEnabled: z.boolean().optional(),
+      })
+      .optional(),
+    hotspot: z
+      .object({
+        portalTitle: z.string().optional(),
+        welcomeText: z.string().optional(),
+      })
+      .optional(),
+    tvInventory: z
+      .array(
+        z.object({
+          vendor: z.string(),
+          modelCode: z.string(),
+          cloneZipName: z.string().optional(),
+          firmwareNote: z.string().optional(),
+        }),
+      )
+      .optional(),
+    modules: z.record(z.string(), z.boolean()).optional(),
+  })
+  .passthrough();
+
+app.get("/api/ops/system-info", { preHandler: verifyAdmin }, async () => {
+  const mem = process.memoryUsage();
+  const [roomCount, activeCastSessions, guestRoomsNamed] = await Promise.all([
+    prisma.room.count(),
+    prisma.castSession.count({
+      where: { status: "ACTIVE", expiresAt: { gt: new Date() } },
+    }),
+    prisma.room.count({ where: { guestDisplayName: { not: null } } }),
+  ]);
+
+  return {
+    release: "casting-platform-api",
+    process: {
+      uptimeSeconds: Math.floor(process.uptime()),
+      node: process.version,
+      pid: process.pid,
+    },
+    host: {
+      platform: process.platform,
+      hostname: os.hostname(),
+      loadAvg: os.loadavg(),
+      memory: {
+        totalBytes: os.totalmem(),
+        freeBytes: os.freemem(),
+      },
+    },
+    runtimeMemory: {
+      rss: mem.rss,
+      heapUsed: mem.heapUsed,
+      heapTotal: mem.heapTotal,
+    },
+    hotelData: {
+      roomCount,
+      activeCastSessions,
+      roomsWithGuestName: guestRoomsNamed,
+    },
+    castingProxyConfiguredUrl: castingProxyUrl,
+  };
+});
+
+app.get("/api/admin/site-config", { preHandler: verifyAdmin }, async () => {
+  const row = await prisma.siteConfig.findUnique({ where: { id: "default" } });
+  return { payload: row?.payload ?? {} };
+});
+
+app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply) => {
+  const body = req.body as unknown;
+  const parsed = siteConfigPayloadSchema.safeParse(body);
+  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+  const row = await prisma.siteConfig.upsert({
+    where: { id: "default" },
+    create: { id: "default", payload: parsed.data as object },
+    update: { payload: parsed.data as object },
+  });
+  return { payload: row.payload };
 });
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {

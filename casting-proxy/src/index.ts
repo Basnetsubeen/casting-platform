@@ -13,6 +13,20 @@ type Mapping = {
 
 const guestToRoom = new Map<string, Mapping>();
 
+app.get("/", async () => ({
+  service: "casting-proxy",
+  description:
+    "Registers Chromecast discovery mappings for paired guests; not a guest-facing web UI.",
+  endpoints: [
+    "POST /api/proxy/register — backend registers session → room/Chromecast IP",
+    "GET /api/proxy/discovery/:guestSessionId — guest device resolves Chromecast address",
+  ],
+  health: "/health",
+  docs: "Guests use the TV landing app (port 5173) and CMS at port 3000 — not this port.",
+}));
+
+app.get("/health", async () => ({ ok: true }));
+
 app.post("/api/proxy/register", async (req, reply) => {
   const callerSecret = req.headers["x-proxy-secret"];
   if (callerSecret !== proxySharedSecret) return reply.code(401).send({ error: "Unauthorized proxy registration" });

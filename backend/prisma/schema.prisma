@@ -192,6 +192,13 @@ model MediaGallery {
   updatedAt   DateTime @updatedAt
 }
 
+/// Singleton row (`id = "default"`) for integration-style settings (network, TV inventory, feature flags).
+model SiteConfig {
+  id        String   @id @default("default")
+  payload   Json     @default("{}")
+  updatedAt DateTime @updatedAt
+}
+
 enum SessionStatus {
   ACTIVE
   TERMINATED

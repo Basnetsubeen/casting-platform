@@ -7,6 +7,7 @@ COPY package.json ./
 RUN npm install
 
 COPY prisma ./prisma
+COPY scripts ./scripts
 COPY src ./src
 COPY tsconfig.json ./
 

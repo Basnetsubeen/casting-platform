@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { GuestExperience } from "./types/guest";
 import type { LandingPageData } from "./types/landing";
+import { CustomPageView } from "./views/CustomPageView";
 import { EnterpriseCastingView } from "./views/EnterpriseCastingView";
 import { PairDeviceView } from "./views/PairDeviceView";
 import { MenusView } from "./views/MenusView";
@@ -30,6 +31,7 @@ type MenuApi = {
 export function App() {
   const params = getSearchParams();
   const view = params.get("view");
+  const customPageSlug = params.get("slug")?.trim() ?? "";
   const roomFromUrl = params.get("room") ?? "101";
   const codeFallback = params.get("code") ?? "0000";
 
@@ -144,6 +146,25 @@ export function App() {
 
   if (wantsPair) {
     return <PairDeviceView />;
+  }
+
+  if (view === "page") {
+    if (!customPageSlug) {
+      return (
+        <div className="loading-screen">
+          <div style={{ textAlign: "center", maxWidth: 440, padding: 20 }}>
+            <h1 style={{ fontSize: "1.25rem", marginBottom: 12 }}>Custom page</h1>
+            <p style={{ opacity: 0.85 }}>
+              Add a slug to the URL, e.g.{" "}
+              <code style={{ wordBreak: "break-all" }}>
+                ?view=page&amp;slug=pillow-menu
+              </code>
+            </p>
+          </div>
+        </div>
+      );
+    }
+    return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
   }
 
   if (view === "menus") {
