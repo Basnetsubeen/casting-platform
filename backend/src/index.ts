@@ -77,6 +77,12 @@ async function verifyAdmin(req: any, reply: any) {
   }
 }
 
+app.get("/", async () => ({
+  name: "casting-platform-api",
+  health: "/health",
+  docs: "Use /api/* routes; POST /api/auth/login for admin token.",
+}));
+
 app.get("/health", async () => ({ ok: true }));
 
 app.post("/api/auth/login", async (req, reply) => {
@@ -136,6 +142,66 @@ app.get("/api/rooms/:roomNumber/pairing-code", async (req, reply) => {
     expiresAt: room.pairingCodeUntil,
   };
 });
+
+const roomGuestUpdateSchema = z.object({
+  guestDisplayName: z.string().nullable(),
+});
+
+/** Public: in-room TV / apps — personalized welcome when guest is checked in on this room */
+app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
+  const roomNumber = (req.params as { roomNumber: string }).roomNumber;
+  const room = await prisma.room.findUnique({ where: { roomNumber } });
+  if (!room || !room.isActive) return reply.notFound("Room not found");
+
+  const landing = await prisma.hotelLandingPage.findFirst({
+    select: { hotelName: true, guestName: true },
+  });
+  const hotelName = landing?.hotelName ?? "Hotel";
+  const guestName = room.guestDisplayName?.trim();
+  const personalizedWelcome = guestName
+    ? `Welcome to ${hotelName} ${guestName}`
+    : null;
+
+  return {
+    roomNumber,
+    guestDisplayName: guestName ?? null,
+    checkedIn: Boolean(guestName),
+    hotelName,
+    personalizedWelcome,
+    cmsFallbackGuestName: landing?.guestName ?? null,
+  };
+});
+
+/** Admin: set guest name on check-in; send null or "" to clear on checkout */
+app.put(
+  "/api/rooms/:roomNumber/guest",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const roomNumber = (req.params as { roomNumber: string }).roomNumber;
+    const parsed = roomGuestUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+
+    const existing = await prisma.room.findUnique({ where: { roomNumber } });
+    if (!existing) return reply.notFound("Room not found");
+
+    const nextName =
+      parsed.data.guestDisplayName === null ||
+      parsed.data.guestDisplayName === ""
+        ? null
+        : parsed.data.guestDisplayName.trim();
+
+    const updated = await prisma.room.update({
+      where: { roomNumber },
+      data: { guestDisplayName: nextName },
+    });
+
+    return {
+      roomNumber: updated.roomNumber,
+      guestDisplayName: updated.guestDisplayName,
+      checkedIn: Boolean(updated.guestDisplayName?.trim()),
+    };
+  },
+);
 
 app.post("/api/pair", async (req, reply) => {
   const parsed = pairSchema.safeParse(req.body);
@@ -309,16 +375,24 @@ const landingPageUpdateSchema = z.object({
   hotelName: z.string().optional(),
   subtitle: z.string().optional(),
   welcomeTitle: z.string().optional(),
-  welcomeMessage: z.string().optional(),
-  guestName: z.string().optional(),
-  logoUrl: z.string().url().optional(),
-  backgroundImageUrl: z.string().url().optional(),
+  welcomeMessage: z.string().optional().nullable(),
+  guestName: z.string().optional().nullable(),
+  logoUrl: z.string().optional().nullable(),
+  backgroundImageUrl: z.string().optional().nullable(),
+  heroImageUrl: z.string().optional().nullable(),
   primaryColor: z.string().optional(),
   secondaryColor: z.string().optional(),
   tertiaryColor: z.string().optional(),
   quaternaryColor: z.string().optional(),
   showTemperature: z.boolean().optional(),
   showDateTime: z.boolean().optional(),
+  footerCredit: z.string().optional().nullable(),
+  pairingSiteHost: z.string().optional().nullable(),
+  remoteHint: z.string().optional().nullable(),
+  weatherLabel: z.string().optional().nullable(),
+  weatherDisplay: z.string().optional().nullable(),
+  tvBackgroundImageUrl: z.string().optional().nullable(),
+  tvNavItems: z.array(z.any()).optional().nullable(),
 });
 
 const instructionSchema = z.object({
@@ -336,11 +410,24 @@ app.get("/api/landing-page", async () => {
   });
 
   if (!landingPage) {
+    const defaultNav = [
+      { label: "RADIO", icon: "radio" },
+      { label: "TV", icon: "tv" },
+      { label: "CAST", icon: "cast", highlight: true },
+      { label: "CONNECT", icon: "link" },
+      { label: "ONLINE CONCIERGE", icon: "concierge" },
+    ];
     landingPage = await prisma.hotelLandingPage.create({
       data: {
-        hotelName: "Welcome to Hotel",
+        hotelName: "Grand Hotel",
         subtitle: "Your Stay Awaits",
-        welcomeTitle: "Welcome",
+        welcomeTitle: "Welcome to Grand Hotel!",
+        footerCredit: "Powered by Hotel Cast",
+        remoteHint:
+          "To return to television press button MENU or BACK on your TV remote control.",
+        weatherLabel: "Local Temperature",
+        weatherDisplay: "18°C",
+        tvNavItems: defaultNav,
         primaryColor: "#8B00FF",
         secondaryColor: "#8B0000",
         tertiaryColor: "#CCCC00",
@@ -349,27 +436,26 @@ app.get("/api/landing-page", async () => {
           create: [
             {
               stepNumber: 1,
-              title: "Connect your device",
-              description: "Connect to the hotel's Wi-Fi network",
+              title: "Wi-Fi",
+              description:
+                "Connect your device to the hotel's Wi-Fi network: **HotelGuest**",
               sortOrder: 0,
             },
             {
               stepNumber: 2,
-              title: "Open your device",
-              description: "Visit the pairing website",
+              title: "Pair your device",
+              description:
+                "Open your device at the pairing link below and enter your room code, or scan the QR code.",
               sortOrder: 1,
+              iconType: "qr",
             },
             {
               stepNumber: 3,
-              title: "Share content",
-              description: "Use the CAST button to share",
+              title: "Cast",
+              description:
+                "Share the content of your favourite apps with the **CAST** button",
               sortOrder: 2,
-            },
-            {
-              stepNumber: 4,
-              title: "Return to television",
-              description: "Press MENU or BACK to exit",
-              sortOrder: 3,
+              iconType: "cast",
             },
           ],
         },
@@ -474,7 +560,7 @@ const menuItemSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
   price: z.string().optional(),
-  imageUrl: z.string().url().optional(),
+  imageUrl: z.string().optional(),
   sortOrder: z.number().optional(),
   isAvailable: z.boolean().optional(),
 });

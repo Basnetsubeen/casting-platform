@@ -1,0 +1,82 @@
+import type { CSSProperties } from "react";
+
+const iconStyle: CSSProperties = {
+  width: 28,
+  height: 28,
+  stroke: "currentColor",
+  fill: "none",
+  strokeWidth: 1.8,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+};
+
+export function NavIcon({ name }: { name: string }) {
+  switch (name) {
+    case "radio":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M4 8v8M20 8v8M8 4l-2 2M16 4l2 2M8 20l-2-2M16 20l2-2" />
+        </svg>
+      );
+    case "tv":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="M8 21h8M12 19v2" />
+        </svg>
+      );
+    case "cast":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M3 18a7 7 0 0 1 7-7M3 14a3 3 0 0 1 3-3" />
+          <circle cx="4" cy="20" r="1.5" fill="currentColor" stroke="none" />
+          <rect x="14" y="5" width="7" height="5" rx="1" />
+        </svg>
+      );
+    case "link":
+    case "wifi":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M10 13a5 5 0 0 1 0-7l1-1a5 5 0 0 1 7 7l-1 1" />
+          <path d="M14 11a5 5 0 0 1 0 7l-1 1a5 5 0 0 1-7-7l1-1" />
+        </svg>
+      );
+    case "concierge":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <circle cx="12" cy="8" r="4" />
+          <path d="M6 21v-2a6 6 0 0 1 12 0v2" />
+        </svg>
+      );
+    case "menus":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M8 3v4M16 3v4M5 10h14v2a6 6 0 0 1-6 6v4M11 18h2" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <circle cx="12" cy="12" r="9" />
+        </svg>
+      );
+  }
+}
+
+export function CastBrandIcon({ size = 36 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      aria-hidden
+      style={{ flexShrink: 0 }}
+    >
+      <path
+        fill="currentColor"
+        d="M8 38v-6h4c5 0 10-4 10-10s-5-10-10-10H8V6h4c8 0 14 6 14 14s-6 14-14 14H8zm28-14c0 3-2 5-5 5s-5-2-5-5 2-5 5-5 5 2 5 5z"
+      />
+    </svg>
+  );
+}

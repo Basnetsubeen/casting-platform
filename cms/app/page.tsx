@@ -1,12 +1,25 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import AutoRefresh from "./AutoRefresh";
+import LandingEditor from "./LandingEditor";
+import MenuEditor from "./MenuEditor";
+import RoomGuestEditor from "./RoomGuestEditor";
 
-const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://backend:4000";
+// Prefer same-origin proxy (/casting-api → BACKEND_URL in next.config) so the browser never
+// calls Docker-only hostnames. Override with NEXT_PUBLIC_BACKEND_URL for a direct API URL.
+const backendUrl = (() => {
+  const direct = process.env.NEXT_PUBLIC_BACKEND_URL?.trim();
+  if (direct) return direct.replace(/\/$/, "");
+  return "/casting-api";
+})();
+const adminUsername = process.env.NEXT_PUBLIC_ADMIN_USERNAME ?? "admin";
+const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD ?? "admin123";
 
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
+  const [authState, setAuthState] = useState<"loading" | "error">("loading");
+  const [retryKey, setRetryKey] = useState(0);
   const [activeTab, setActiveTab] = useState("overview");
   const [menus, setMenus] = useState<any[]>([]);
   const [announcements, setAnnouncements] = useState<any[]>([]);
@@ -14,7 +27,6 @@ export default function HomePage() {
   const [pages, setPages] = useState<any[]>([]);
   const [schedules, setSchedules] = useState<any[]>([]);
   const [media, setMedia] = useState<any[]>([]);
-  const [editingMenu, setEditingMenu] = useState<any>(null);
   const [editingAnnouncement, setEditingAnnouncement] = useState<any>(null);
   const [newAnnouncement, setNewAnnouncement] = useState({
     title: "",
@@ -22,23 +34,40 @@ export default function HomePage() {
     priority: "NORMAL",
   });
 
-  useEffect(() => {
-    const login = async () => {
-      try {
-        const loginRes = await fetch(`${backendUrl}/api/auth/login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username: "admin", password: "admin123" }),
-        });
-        if (!loginRes.ok) throw new Error("Login failed");
-        const data = await loginRes.json();
-        setToken(data.token);
-      } catch (error) {
-        console.error("Login error:", error);
-      }
-    };
-    login();
+  const runLogin = useCallback(async () => {
+    setAuthState("loading");
+    setToken(null);
+    try {
+      const loginRes = await fetch(`${backendUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: adminUsername,
+          password: adminPassword,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!loginRes.ok) throw new Error("Login failed");
+      const data = await loginRes.json();
+      setToken(data.token);
+    } catch (error) {
+      console.error("Login error:", error);
+      setAuthState("error");
+    }
   }, []);
+
+  useEffect(() => {
+    runLogin();
+  }, [retryKey, runLogin]);
+
+  const reloadMenus = useCallback(async () => {
+    try {
+      const res = await fetch(`${backendUrl}/api/menus`);
+      if (res.ok) setMenus(await res.json());
+    } catch (e) {
+      console.error(e);
+    }
+  }, [backendUrl]);
 
   useEffect(() => {
     if (!token) return;
@@ -123,10 +152,42 @@ export default function HomePage() {
           justifyContent: "center",
           background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
           color: "white",
+          padding: "24px",
         }}
       >
-        <div style={{ textAlign: "center" }}>
-          <h1>Loading CMS...</h1>
+        <div style={{ textAlign: "center", maxWidth: "420px" }}>
+          {authState === "loading" ? (
+            <h1 style={{ margin: 0 }}>Loading CMS...</h1>
+          ) : (
+            <>
+              <h1 style={{ margin: "0 0 12px 0", fontSize: "22px" }}>
+                Could not connect to the API
+              </h1>
+              <p style={{ margin: "0 0 20px 0", opacity: 0.9, lineHeight: 1.5 }}>
+                Check that the backend is running at{" "}
+                <code style={{ wordBreak: "break-all" }}>{backendUrl}</code>{" "}
+                and that admin credentials match{" "}
+                <code>NEXT_PUBLIC_ADMIN_USERNAME</code> /{" "}
+                <code>NEXT_PUBLIC_ADMIN_PASSWORD</code>.
+              </p>
+              <button
+                type="button"
+                onClick={() => setRetryKey((k) => k + 1)}
+                style={{
+                  padding: "12px 24px",
+                  background: "white",
+                  color: "#764ba2",
+                  border: "none",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                  fontSize: "15px",
+                  fontWeight: 600,
+                }}
+              >
+                Retry
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -173,6 +234,7 @@ export default function HomePage() {
         {[
           { id: "overview", label: "📊 Overview" },
           { id: "landing", label: "🎨 Landing Page" },
+          { id: "rooms", label: "🏠 Rooms & guests" },
           { id: "menus", label: "🍽️ Menus" },
           { id: "announcements", label: "📢 Announcements" },
           { id: "services", label: "🏨 Services" },
@@ -202,6 +264,47 @@ export default function HomePage() {
 
       {/* Content */}
       <div style={{ padding: "40px", maxWidth: "1400px", margin: "0 auto" }}>
+        {activeTab === "overview" && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>📊 Overview</h2>
+            <p style={{ color: "#555", lineHeight: 1.6, maxWidth: 720 }}>
+              Use the tabs above to edit content stored in the API. The guest-facing site
+              runs on <strong>port 5173</strong> (Vite). The JSON API is on{" "}
+              <strong>port 4000</strong> — open <code>/health</code> there to verify it is
+              running; it does not host this dashboard. This CMS is on{" "}
+              <strong>port 3000</strong>.
+            </p>
+            <ul style={{ color: "#444", lineHeight: 1.8 }}>
+              <li>
+                <strong>Landing Page</strong> — casting instructions layout, TV welcome
+                shell, QR pairing domain, weather strings, instruction cards.
+              </li>
+              <li>
+                <strong>Rooms &amp; guests</strong> — check-in name per room (shown on TV);
+                check out clears it.
+              </li>
+              <li>
+                <strong>Menus / Services / …</strong> — structured hotel content (menus also
+                render on <code>?view=menus</code> on port 5173).
+              </li>
+            </ul>
+          </div>
+        )}
+
+        {activeTab === "landing" && token && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>🎨 Landing &amp; TV experience</h2>
+            <LandingEditor backendUrl={backendUrl} token={token} />
+          </div>
+        )}
+
+        {activeTab === "rooms" && token && (
+          <div>
+            <h2 style={{ marginTop: 0 }}>🏠 Rooms &amp; guest check-in</h2>
+            <RoomGuestEditor backendUrl={backendUrl} token={token} />
+          </div>
+        )}
+
         {/* Announcements Tab */}
         {activeTab === "announcements" && (
           <div>
@@ -335,54 +438,15 @@ export default function HomePage() {
         )}
 
         {/* Menus Tab */}
-        {activeTab === "menus" && (
+        {activeTab === "menus" && token && (
           <div>
             <h2 style={{ marginTop: 0 }}>🍽️ Hotel Menus</h2>
-            <p>
-              Manage restaurant menus and dining options for guest TV displays
-            </p>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
-                gap: "20px",
-                marginTop: "20px",
-              }}
-            >
-              {menus.length === 0 ? (
-                <p style={{ color: "#999" }}>
-                  No menus created yet. Add your first menu!
-                </p>
-              ) : (
-                menus.map((menu) => (
-                  <div
-                    key={menu.id}
-                    style={{
-                      background: "white",
-                      padding: "20px",
-                      borderRadius: "12px",
-                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                    }}
-                  >
-                    <h4 style={{ margin: "0 0 8px 0" }}>{menu.name}</h4>
-                    <p
-                      style={{
-                        margin: "0 0 12px 0",
-                        color: "#666",
-                        fontSize: "14px",
-                      }}
-                    >
-                      {menu.category} • {menu.items?.length || 0} items
-                    </p>
-                    {menu.description && (
-                      <p style={{ margin: "0 0 12px 0", fontSize: "13px" }}>
-                        {menu.description}
-                      </p>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+            <MenuEditor
+              backendUrl={backendUrl}
+              token={token}
+              menus={menus}
+              onMenusUpdated={reloadMenus}
+            />
           </div>
         )}
 
