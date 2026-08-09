@@ -1,0 +1,73 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtemp, rm, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { applyPortsConfig, type CommandRunner } from "../src/apply.js";
+import { defaultPortsConfig, DEFAULT_ZONE_CONFIG } from "../src/types.js";
+import { loadPortsConfig } from "../src/store.js";
+
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "ncs-apply-"));
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function paths(baseDir: string) {
+  return {
+    networkdDir: path.join(baseDir, "systemd-network"),
+    nftablesConfPath: path.join(baseDir, "nftables.conf"),
+    portsConfigPath: path.join(baseDir, "ports.json"),
+  };
+}
+
+describe("applyPortsConfig", () => {
+  it("writes networkd files, the nftables ruleset, and persists the config on success", async () => {
+    const runner: CommandRunner = {
+      run: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }),
+    };
+    const p = paths(dir);
+
+    await applyPortsConfig(defaultPortsConfig(), DEFAULT_ZONE_CONFIG, runner, p);
+
+    const networkdFiles = await readdir(p.networkdDir);
+    expect(networkdFiles).toContain("10-eth0.network");
+
+    const nftContent = await readFile(p.nftablesConfPath, "utf8");
+    expect(nftContent).toContain("table inet filter");
+
+    const savedConfig = await loadPortsConfig(p.portsConfigPath);
+    expect(savedConfig).toEqual(defaultPortsConfig());
+
+    expect(runner.run).toHaveBeenCalledWith("nft", ["-c", "-f", `${p.nftablesConfPath}.staged`]);
+    expect(runner.run).toHaveBeenCalledWith("networkctl", ["reload"]);
+    expect(runner.run).toHaveBeenCalledWith("nft", ["-f", p.nftablesConfPath]);
+  });
+
+  it("throws and does not write any files when the config is invalid", async () => {
+    const runner: CommandRunner = { run: vi.fn() };
+    const p = paths(dir);
+    const invalid = defaultPortsConfig();
+    invalid.ports[0] = { ...invalid.ports[0], role: "SPARE", mode: "ACCESS", vlanIds: [] };
+
+    await expect(applyPortsConfig(invalid, DEFAULT_ZONE_CONFIG, runner, p)).rejects.toThrow();
+    await expect(readdir(p.networkdDir)).rejects.toThrow();
+    expect(runner.run).not.toHaveBeenCalled();
+  });
+
+  it("throws and leaves the live nftables config untouched when the nft check fails", async () => {
+    const runner: CommandRunner = {
+      run: vi.fn().mockRejectedValue(new Error("syntax error in staged ruleset")),
+    };
+    const p = paths(dir);
+
+    await expect(
+      applyPortsConfig(defaultPortsConfig(), DEFAULT_ZONE_CONFIG, runner, p),
+    ).rejects.toThrow(/failed validation/);
+
+    await expect(readFile(p.nftablesConfPath, "utf8")).rejects.toThrow();
+  });
+});
