@@ -1,0 +1,38 @@
+# network-config-service
+
+Applies the hotel gateway's 6-port role/VLAN configuration (WAN / Hotspot / VLAN Trunk /
+Corporate / Spare) to `systemd-networkd` and `nftables`, via a local-only HTTP API.
+
+## Run locally (dev)
+
+```bash
+npm install
+npm run dev
+```
+
+Listens on `127.0.0.1:4200` by default. `GET /ports` and `PUT /ports/:portId` will fail on a
+non-Linux dev machine once they try to call `nft`/`networkctl` — that's expected; the test
+suite (`npm test`) covers the logic without touching the real system.
+
+## API
+
+- `GET /health` → `{ ok: true }`
+- `GET /ports` → current `PortsConfig`
+- `PUT /ports/:portId` → body `{ role, mode, vlanIds }`, applies and returns the updated
+  `PortsConfig`, or `400` with a validation message if the resulting config is invalid (e.g. a
+  VLAN ID reused across two ports).
+
+## Deploy
+
+Build and install onto the gateway appliance:
+
+```bash
+npm run build
+sudo mkdir -p /opt/network-config-service
+sudo cp -r dist node_modules package.json /opt/network-config-service/
+sudo cp deploy/network-config-service.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now network-config-service
+```
+
+Packaging this into the OS image (rather than a manual copy) is covered by a later plan.
