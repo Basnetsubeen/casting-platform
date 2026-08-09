@@ -1,0 +1,93 @@
+import type { PortConfig, PortsConfig } from "./types.js";
+
+export class PortsConfigValidationError extends Error {
+  public readonly issues: string[];
+
+  constructor(issues: string[]) {
+    super(`Invalid ports config: ${issues.join("; ")}`);
+    this.name = "PortsConfigValidationError";
+    this.issues = issues;
+  }
+}
+
+const EXPECTED_MODE: Record<PortConfig["role"], PortConfig["mode"]> = {
+  WAN: "ACCESS",
+  HOTSPOT: "ACCESS",
+  CORPORATE: "ACCESS",
+  SPARE: "ACCESS",
+  VLAN_TRUNK: "TRUNK",
+};
+
+function expectedVlanCount(role: PortConfig["role"]): { min: number; max: number } {
+  switch (role) {
+    case "WAN":
+    case "SPARE":
+      return { min: 0, max: 0 };
+    case "HOTSPOT":
+    case "CORPORATE":
+      return { min: 1, max: 1 };
+    case "VLAN_TRUNK":
+      return { min: 1, max: Infinity };
+  }
+}
+
+export function validatePortsConfig(config: PortsConfig): void {
+  const issues: string[] = [];
+
+  if (config.ports.length !== 6) {
+    issues.push(`expected exactly 6 ports, got ${config.ports.length}`);
+  }
+
+  const seenPortIds = new Set<string>();
+  const seenInterfaces = new Set<string>();
+  const seenVlanIds = new Set<number>();
+  let wanCount = 0;
+
+  for (const port of config.ports) {
+    if (seenPortIds.has(port.portId)) issues.push(`duplicate portId: ${port.portId}`);
+    seenPortIds.add(port.portId);
+
+    if (seenInterfaces.has(port.interfaceName)) {
+      issues.push(`duplicate interfaceName: ${port.interfaceName}`);
+    }
+    seenInterfaces.add(port.interfaceName);
+
+    if (port.role === "WAN") wanCount++;
+
+    const expectedMode = EXPECTED_MODE[port.role];
+    if (port.mode !== expectedMode) {
+      issues.push(
+        `${port.portId}: role ${port.role} requires mode ${expectedMode}, got ${port.mode}`,
+      );
+    }
+
+    const { min, max } = expectedVlanCount(port.role);
+    if (port.vlanIds.length < min || port.vlanIds.length > max) {
+      issues.push(
+        `${port.portId}: role ${port.role} requires between ${min} and ${
+          max === Infinity ? "unlimited" : max
+        } VLAN ID(s), got ${port.vlanIds.length}`,
+      );
+    }
+
+    const uniqueOwnVlans = new Set(port.vlanIds);
+    if (uniqueOwnVlans.size !== port.vlanIds.length) {
+      issues.push(`${port.portId}: duplicate VLAN IDs within the same port`);
+    }
+
+    for (const vlanId of port.vlanIds) {
+      if (seenVlanIds.has(vlanId)) {
+        issues.push(`VLAN ID ${vlanId} is assigned to more than one port`);
+      }
+      seenVlanIds.add(vlanId);
+    }
+  }
+
+  if (wanCount !== 1) {
+    issues.push(`expected exactly 1 port with role WAN, got ${wanCount}`);
+  }
+
+  if (issues.length > 0) {
+    throw new PortsConfigValidationError(issues);
+  }
+}
