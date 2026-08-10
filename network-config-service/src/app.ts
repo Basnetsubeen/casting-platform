@@ -9,7 +9,9 @@ import {
   type ApplyPaths,
 } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
-import { PHYSICAL_PORTS, DEFAULT_ZONE_CONFIG, type ZoneConfig } from "./types.js";
+import { PHYSICAL_PORTS, DEFAULT_ZONE_CONFIG, type PortRole, type ZoneConfig } from "./types.js";
+
+const UNIQUE_ROLES: readonly PortRole[] = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"];
 
 export interface BuildAppOptions {
   paths: ApplyPaths;
@@ -44,10 +46,21 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     if (!parsed.success) return reply.badRequest(JSON.stringify(parsed.error.flatten()));
 
     const current = await loadPortsConfig(options.paths.portsConfigPath);
+    const incomingRole = parsed.data.role;
+    const isUniqueRole = UNIQUE_ROLES.includes(incomingRole);
+
     const nextConfig = {
-      ports: current.ports.map((port) =>
-        port.portId === portId ? { ...port, ...parsed.data } : port,
-      ),
+      ports: current.ports.map((port) => {
+        if (port.portId === portId) return { ...port, ...parsed.data };
+        // Auto-swap: if another port currently holds a role that must be
+        // unique and the incoming update claims that same role, demote the
+        // previous holder to SPARE in the same atomic apply so the whole
+        // change validates and applies as one call.
+        if (isUniqueRole && port.role === incomingRole) {
+          return { ...port, role: "SPARE" as const, mode: "ACCESS" as const, vlanIds: [] };
+        }
+        return port;
+      }),
     };
 
     try {

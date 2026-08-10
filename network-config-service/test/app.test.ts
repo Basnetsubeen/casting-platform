@@ -5,7 +5,6 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
 import { defaultPortsConfig } from "../src/types.js";
-import { savePortsConfig } from "../src/store.js";
 import type { CommandRunner } from "../src/apply.js";
 
 let dir: string;
@@ -47,17 +46,10 @@ describe("GET /ports", () => {
 
 describe("PUT /ports/:portId", () => {
   it("updates a spare port to CORPORATE and applies it", async () => {
-    // CORPORATE is now a unique role and the default config already has one
-    // (port5). Seed a starting config with port5 demoted to SPARE so that
-    // promoting port4 to CORPORATE results in exactly one CORPORATE port.
-    const seeded = defaultPortsConfig();
-    seeded.ports = seeded.ports.map((port) =>
-      port.portId === "port5"
-        ? { ...port, role: "SPARE" as const, mode: "ACCESS" as const, vlanIds: [] }
-        : port,
-    );
-    await savePortsConfig(seeded, path.join(dir, "ports.json"));
-
+    // CORPORATE is a unique role and the default config already has one
+    // (port5). Promoting port4 to CORPORATE should auto-swap: port4 becomes
+    // CORPORATE and the previous holder (port5) is demoted to SPARE, all in
+    // the same atomic apply.
     const response = await app.inject({
       method: "PUT",
       url: "/ports/port4",
@@ -73,6 +65,45 @@ describe("PUT /ports/:portId", () => {
       role: "CORPORATE",
       mode: "ACCESS",
       vlanIds: [50],
+    });
+    const previousHolder = body.ports.find((p: { portId: string }) => p.portId === "port5");
+    expect(previousHolder).toEqual({
+      portId: "port5",
+      interfaceName: "eth4",
+      role: "SPARE",
+      mode: "ACCESS",
+      vlanIds: [],
+    });
+    expect(runner.run).toHaveBeenCalledWith("networkctl", ["reload"]);
+  });
+
+  it("auto-swaps HOTSPOT onto a spare port, demoting the previous holder", async () => {
+    // HOTSPOT is a unique role held by port2 in the default config. Moving it
+    // to port6 (currently SPARE) should demote port2 to SPARE in the same
+    // atomic apply.
+    const response = await app.inject({
+      method: "PUT",
+      url: "/ports/port6",
+      payload: { role: "HOTSPOT", mode: "ACCESS", vlanIds: [20] },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    const updatedPort = body.ports.find((p: { portId: string }) => p.portId === "port6");
+    expect(updatedPort).toEqual({
+      portId: "port6",
+      interfaceName: "eth5",
+      role: "HOTSPOT",
+      mode: "ACCESS",
+      vlanIds: [20],
+    });
+    const previousHolder = body.ports.find((p: { portId: string }) => p.portId === "port2");
+    expect(previousHolder).toEqual({
+      portId: "port2",
+      interfaceName: "eth1",
+      role: "SPARE",
+      mode: "ACCESS",
+      vlanIds: [],
     });
     expect(runner.run).toHaveBeenCalledWith("networkctl", ["reload"]);
   });
