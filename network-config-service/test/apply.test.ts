@@ -98,11 +98,21 @@ describe("applyPortsConfig", () => {
       }),
     };
 
-    await expect(
-      applyPortsConfig(defaultPortsConfig(), DEFAULT_ZONE_CONFIG, runner, p),
-    ).rejects.toThrow(/reload failed/);
+    // Use a non-default config: loadPortsConfig() falls back to
+    // defaultPortsConfig() when the file is missing (ENOENT), so asserting
+    // against the plain default would pass even if savePortsConfig() were
+    // never called. VLAN ID 31 doesn't collide with the guest/corporate
+    // subnet octets, so it stays valid while differing from the default
+    // VLAN_TRUNK vlanIds ([30]).
+    const config = defaultPortsConfig();
+    const trunk = config.ports.find((port) => port.role === "VLAN_TRUNK")!;
+    trunk.vlanIds = [31];
+
+    await expect(applyPortsConfig(config, DEFAULT_ZONE_CONFIG, runner, p)).rejects.toThrow(
+      /reload failed/,
+    );
 
     const savedConfig = await loadPortsConfig(p.portsConfigPath);
-    expect(savedConfig).toEqual(defaultPortsConfig());
+    expect(savedConfig).toEqual(config);
   });
 });
