@@ -12,7 +12,7 @@ describe("generateNftablesRuleset", () => {
   it("allows Guest -> Ops IP on ports 4000 and 4100 only", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain(
-      'iif eth1 ip daddr 10.10.40.10 tcp dport { 4000, 4100 } accept comment "Guest -> backend pair API + casting proxy"',
+      'iifname "eth1" ip daddr 10.10.40.10 tcp dport { 4000, 4100 } accept comment "Guest -> backend pair API + casting proxy"',
     );
   });
 
@@ -24,23 +24,23 @@ describe("generateNftablesRuleset", () => {
     const ruleset = generateNftablesRuleset(config, DEFAULT_ZONE_CONFIG);
 
     expect(ruleset).toContain(
-      'iif vlan30 ip daddr 10.10.40.10 tcp dport 4000 accept comment "TV -> backend pairing API"',
+      'iifname "vlan30" ip daddr 10.10.40.10 tcp dport 4000 accept comment "TV -> backend pairing API"',
     );
     expect(ruleset).toContain(
-      'iif vlan31 ip daddr 10.10.40.10 tcp dport 4000 accept comment "TV -> backend pairing API"',
+      'iifname "vlan31" ip daddr 10.10.40.10 tcp dport 4000 accept comment "TV -> backend pairing API"',
     );
   });
 
   it("allows Corporate -> Ops IP on CMS, backend, and Postgres ports", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain(
-      'iif eth4 ip daddr 10.10.40.10 tcp dport { 3000, 4000, 5432 } accept comment "Corporate -> CMS + backend + DB"',
+      'iifname "eth4" ip daddr 10.10.40.10 tcp dport { 3000, 4000, 5432 } accept comment "Corporate -> CMS + backend + DB"',
     );
   });
 
   it("masquerades outbound traffic on the WAN interface", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).toContain("oif eth0 masquerade;");
+    expect(ruleset).toContain('oifname "eth0" masquerade;');
   });
 
   it("throws if a required role is missing", () => {
