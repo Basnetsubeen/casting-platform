@@ -58,6 +58,22 @@ describe("applyPortsConfig", () => {
     expect(runner.run).not.toHaveBeenCalled();
   });
 
+  it("throws and does not write any files when the config is zone-incompatible", async () => {
+    const runner: CommandRunner = { run: vi.fn() };
+    const p = paths(dir);
+    const incompatible = defaultPortsConfig();
+    const hotspot = incompatible.ports.find((port) => port.role === "HOTSPOT")!;
+    hotspot.vlanIds = [21]; // free up VLAN ID 20 so only the zone collision trips
+    const trunk = incompatible.ports.find((port) => port.role === "VLAN_TRUNK")!;
+    trunk.vlanIds = [20]; // collides with the default guest subnet octet
+
+    await expect(applyPortsConfig(incompatible, DEFAULT_ZONE_CONFIG, runner, p)).rejects.toThrow(
+      /collides with the Guest subnet/,
+    );
+    await expect(readdir(p.networkdDir)).rejects.toThrow();
+    expect(runner.run).not.toHaveBeenCalled();
+  });
+
   it("throws and leaves the live nftables config untouched when the nft check fails", async () => {
     const runner: CommandRunner = {
       run: vi.fn().mockRejectedValue(new Error("syntax error in staged ruleset")),
@@ -69,5 +85,24 @@ describe("applyPortsConfig", () => {
     ).rejects.toThrow(/failed validation/);
 
     await expect(readFile(p.nftablesConfPath, "utf8")).rejects.toThrow();
+  });
+
+  it("persists the new config even when networkctl reload fails after the live files are committed", async () => {
+    const p = paths(dir);
+    const runner: CommandRunner = {
+      run: vi.fn(async (command: string) => {
+        if (command === "networkctl") {
+          throw new Error("reload failed");
+        }
+        return { stdout: "", stderr: "" };
+      }),
+    };
+
+    await expect(
+      applyPortsConfig(defaultPortsConfig(), DEFAULT_ZONE_CONFIG, runner, p),
+    ).rejects.toThrow(/reload failed/);
+
+    const savedConfig = await loadPortsConfig(p.portsConfigPath);
+    expect(savedConfig).toEqual(defaultPortsConfig());
   });
 });

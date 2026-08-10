@@ -1,4 +1,4 @@
-import type { PortConfig, PortsConfig } from "./types.js";
+import type { PortConfig, PortsConfig, ZoneConfig } from "./types.js";
 
 export class PortsConfigValidationError extends Error {
   public readonly issues: string[];
@@ -41,7 +41,7 @@ export function validatePortsConfig(config: PortsConfig): void {
   const seenPortIds = new Set<string>();
   const seenInterfaces = new Set<string>();
   const seenVlanIds = new Set<number>();
-  let wanCount = 0;
+  const roleCounts: Partial<Record<PortConfig["role"], number>> = {};
 
   for (const port of config.ports) {
     if (seenPortIds.has(port.portId)) issues.push(`duplicate portId: ${port.portId}`);
@@ -52,7 +52,7 @@ export function validatePortsConfig(config: PortsConfig): void {
     }
     seenInterfaces.add(port.interfaceName);
 
-    if (port.role === "WAN") wanCount++;
+    roleCounts[port.role] = (roleCounts[port.role] ?? 0) + 1;
 
     const expectedMode = EXPECTED_MODE[port.role];
     if (port.mode !== expectedMode) {
@@ -83,10 +83,42 @@ export function validatePortsConfig(config: PortsConfig): void {
     }
   }
 
-  if (wanCount !== 1) {
-    issues.push(`expected exactly 1 port with role WAN, got ${wanCount}`);
+  const REQUIRED_UNIQUE_ROLES: PortConfig["role"][] = [
+    "WAN",
+    "HOTSPOT",
+    "VLAN_TRUNK",
+    "CORPORATE",
+  ];
+  for (const role of REQUIRED_UNIQUE_ROLES) {
+    const count = roleCounts[role] ?? 0;
+    if (count !== 1) {
+      issues.push(`expected exactly 1 port with role ${role}, got ${count}`);
+    }
   }
 
+  if (issues.length > 0) {
+    throw new PortsConfigValidationError(issues);
+  }
+}
+
+export function validateZoneCompatibility(config: PortsConfig, zones: ZoneConfig): void {
+  const issues: string[] = [];
+  const guestOctet = Number(zones.guestSubnet.split(".")[2]);
+  const corporateOctet = Number(zones.corporateSubnet.split(".")[2]);
+  const trunkPorts = config.ports.filter((p) => p.role === "VLAN_TRUNK");
+  for (const port of trunkPorts) {
+    for (const vlanId of port.vlanIds) {
+      if (vlanId < 1 || vlanId > 255) {
+        issues.push(`${port.portId}: VLAN ID ${vlanId} cannot form a valid TV subnet octet (must be 1-255)`);
+      }
+      if (vlanId === guestOctet) {
+        issues.push(`${port.portId}: VLAN ID ${vlanId} collides with the Guest subnet (${zones.guestSubnet})`);
+      }
+      if (vlanId === corporateOctet) {
+        issues.push(`${port.portId}: VLAN ID ${vlanId} collides with the Corporate subnet (${zones.corporateSubnet})`);
+      }
+    }
+  }
   if (issues.length > 0) {
     throw new PortsConfigValidationError(issues);
   }

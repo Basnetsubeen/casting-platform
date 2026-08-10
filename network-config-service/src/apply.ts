@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { validatePortsConfig } from "./validate.js";
+import { validatePortsConfig, validateZoneCompatibility } from "./validate.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { savePortsConfig } from "./store.js";
@@ -33,6 +33,7 @@ export async function applyPortsConfig(
   paths: ApplyPaths,
 ): Promise<void> {
   validatePortsConfig(config);
+  validateZoneCompatibility(config, zones);
 
   const networkdFiles = generateNetworkdFiles(config, zones);
   const nftablesRuleset = generateNftablesRuleset(config, zones);
@@ -61,8 +62,8 @@ export async function applyPortsConfig(
 
   await fs.rename(stagedNftPath, paths.nftablesConfPath);
 
+  await savePortsConfig(config, paths.portsConfigPath);
+
   await runner.run("networkctl", ["reload"]);
   await runner.run("nft", ["-f", paths.nftablesConfPath]);
-
-  await savePortsConfig(config, paths.portsConfigPath);
 }

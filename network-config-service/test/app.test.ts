@@ -5,6 +5,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
 import { defaultPortsConfig } from "../src/types.js";
+import { savePortsConfig } from "../src/store.js";
 import type { CommandRunner } from "../src/apply.js";
 
 let dir: string;
@@ -46,6 +47,17 @@ describe("GET /ports", () => {
 
 describe("PUT /ports/:portId", () => {
   it("updates a spare port to CORPORATE and applies it", async () => {
+    // CORPORATE is now a unique role and the default config already has one
+    // (port5). Seed a starting config with port5 demoted to SPARE so that
+    // promoting port4 to CORPORATE results in exactly one CORPORATE port.
+    const seeded = defaultPortsConfig();
+    seeded.ports = seeded.ports.map((port) =>
+      port.portId === "port5"
+        ? { ...port, role: "SPARE" as const, mode: "ACCESS" as const, vlanIds: [] }
+        : port,
+    );
+    await savePortsConfig(seeded, path.join(dir, "ports.json"));
+
     const response = await app.inject({
       method: "PUT",
       url: "/ports/port4",
