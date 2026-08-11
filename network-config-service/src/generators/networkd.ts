@@ -28,6 +28,7 @@ function accessPortNetworkFile(port: PortConfig, zones: ZoneConfig): NetworkdFil
   } else {
     const subnet = port.role === "HOTSPOT" ? zones.guestSubnet : zones.corporateSubnet;
     lines.push(`Address=${firstHostAddress(subnet)}`);
+    lines.push("IPForward=yes");
   }
 
   lines.push("");
@@ -66,6 +67,7 @@ function trunkPortFiles(port: PortConfig, zones: ZoneConfig): NetworkdFile[] {
         "",
         "[Network]",
         `Address=${firstHostAddress(tvSubnetForVlan(zones, vlanId))}`,
+        "IPForward=yes",
         "",
       ].join("\n"),
     });
