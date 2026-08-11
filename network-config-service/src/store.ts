@@ -19,5 +19,13 @@ export async function savePortsConfig(
   configPath: string,
 ): Promise<void> {
   await fs.mkdir(path.dirname(configPath), { recursive: true });
-  await fs.writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+  // Write to a staged temp file, then atomically rename it into place (same
+  // idiom used for the nftables config in apply.ts). This ensures a
+  // concurrent reader (loadPortsConfig is deliberately not behind the PUT
+  // mutex) always sees either the complete old file or the complete new
+  // one, never a torn write, and a crash mid-write leaves the previous
+  // valid file untouched instead of a corrupt one.
+  const tmpPath = `${configPath}.tmp`;
+  await fs.writeFile(tmpPath, JSON.stringify(config, null, 2), "utf8");
+  await fs.rename(tmpPath, configPath);
 }
