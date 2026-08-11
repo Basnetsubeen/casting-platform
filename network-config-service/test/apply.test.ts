@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm, readFile, readdir } from "node:fs/promises";
+import { mkdtemp, rm, readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { applyPortsConfig, type CommandRunner } from "../src/apply.js";
@@ -114,5 +114,42 @@ describe("applyPortsConfig", () => {
 
     const savedConfig = await loadPortsConfig(p.portsConfigPath);
     expect(savedConfig).toEqual(config);
+  });
+
+  it("does not touch unrelated .network files in networkdDir, but replaces its own", async () => {
+    const runner: CommandRunner = {
+      run: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }),
+    };
+    const p = paths(dir);
+
+    // Pre-seed networkdDir with a file this service didn't generate, plus a
+    // prior apply's own output that a second apply with different VLAN IDs
+    // should remove.
+    await mkdir(p.networkdDir, { recursive: true });
+    const unrelatedPath = path.join(p.networkdDir, "30-wlan0.network");
+    const unrelatedContent = "# managed by some other unit, do not touch\n[Match]\nName=wlan0\n";
+    await writeFile(unrelatedPath, unrelatedContent, "utf8");
+
+    const firstConfig = defaultPortsConfig();
+    await applyPortsConfig(firstConfig, DEFAULT_ZONE_CONFIG, runner, p);
+
+    const afterFirst = await readdir(p.networkdDir);
+    expect(afterFirst).toContain("20-vlan30.netdev");
+    expect(afterFirst).toContain("30-wlan0.network");
+
+    const secondConfig = defaultPortsConfig();
+    const trunk = secondConfig.ports.find((port) => port.role === "VLAN_TRUNK")!;
+    trunk.vlanIds = [31];
+    await applyPortsConfig(secondConfig, DEFAULT_ZONE_CONFIG, runner, p);
+
+    const afterSecond = await readdir(p.networkdDir);
+    expect(afterSecond).not.toContain("20-vlan30.netdev");
+    expect(afterSecond).not.toContain("20-vlan30.network");
+    expect(afterSecond).toContain("20-vlan31.netdev");
+    expect(afterSecond).toContain("20-vlan31.network");
+
+    expect(afterSecond).toContain("30-wlan0.network");
+    const unrelatedAfter = await readFile(unrelatedPath, "utf8");
+    expect(unrelatedAfter).toBe(unrelatedContent);
   });
 });

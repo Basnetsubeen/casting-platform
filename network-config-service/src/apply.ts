@@ -10,6 +10,18 @@ import type { PortsConfig, ZoneConfig } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
+// generateNetworkdFiles() only ever produces filenames matching these
+// patterns (10-<interface>.network for access/trunk-parent ports,
+// 20-vlan<id>.netdev / 20-vlan<id>.network for per-VLAN files). The sweep
+// below must only remove files this service actually owns, so it doesn't
+// clobber unrelated units (e.g. a WiFi AP's .network file) that happen to
+// live in the same directory.
+const OWNED_NETWORKD_FILE_PATTERNS = [/^10-.+\.network$/, /^20-vlan\d+\.(network|netdev)$/];
+
+function isOwnedNetworkdFile(filename: string): boolean {
+  return OWNED_NETWORKD_FILE_PATTERNS.some((pattern) => pattern.test(filename));
+}
+
 export interface CommandRunner {
   run(command: string, args: string[]): Promise<{ stdout: string; stderr: string }>;
 }
@@ -52,7 +64,7 @@ export async function applyPortsConfig(
   await fs.mkdir(paths.networkdDir, { recursive: true });
   const existing = await fs.readdir(paths.networkdDir).catch(() => [] as string[]);
   for (const file of existing) {
-    if (file.endsWith(".network") || file.endsWith(".netdev")) {
+    if (isOwnedNetworkdFile(file)) {
       await fs.unlink(path.join(paths.networkdDir, file));
     }
   }
