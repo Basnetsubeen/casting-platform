@@ -128,4 +128,64 @@ describe("PUT /ports/:portId", () => {
     expect(response.body).toContain("assigned to more than one port");
     expect(runner.run).not.toHaveBeenCalled();
   });
+
+  it("serializes concurrent PUTs so a slow apply cannot lose another request's update", async () => {
+    // Request A promotes the SPARE port4 to HOTSPOT (auto-swapping the
+    // current HOTSPOT holder, port2, to SPARE). Request B promotes the
+    // SPARE port6 to CORPORATE (auto-swapping the current CORPORATE holder,
+    // port5, to SPARE). The two changes are independent of each other, so
+    // if applied one after the other (in either order) both should survive.
+    // Delay the first runner.run call (the "nft -c -f" validation inside
+    // the first request's applyPortsConfig) so the second request's
+    // read-modify-write can race against the first request's still
+    // in-flight write if the handler is unprotected: an unprotected B would
+    // read the config before A's write lands, then overwrite A's change
+    // when B's write is persisted first.
+    let releaseFirstRun!: () => void;
+    const firstRunGate = new Promise<void>((resolve) => {
+      releaseFirstRun = resolve;
+    });
+    let callCount = 0;
+    runner.run = vi.fn(async () => {
+      callCount++;
+      if (callCount === 1) {
+        await firstRunGate;
+      }
+      return { stdout: "", stderr: "" };
+    });
+
+    const putA = app.inject({
+      method: "PUT",
+      url: "/ports/port4",
+      payload: { role: "HOTSPOT", mode: "ACCESS", vlanIds: [21] },
+    });
+
+    // Give request A a chance to start and block on the delayed first
+    // runner.run call before firing request B.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const putB = app.inject({
+      method: "PUT",
+      url: "/ports/port6",
+      payload: { role: "CORPORATE", mode: "ACCESS", vlanIds: [41] },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseFirstRun();
+
+    const [responseA, responseB] = await Promise.all([putA, putB]);
+
+    expect(responseA.statusCode).toBe(200);
+    expect(responseB.statusCode).toBe(200);
+
+    const finalResponse = await app.inject({ method: "GET", url: "/ports" });
+    const finalConfig = finalResponse.json();
+    const byId = (id: string) =>
+      finalConfig.ports.find((p: { portId: string }) => p.portId === id);
+
+    expect(byId("port4")).toMatchObject({ role: "HOTSPOT", vlanIds: [21] });
+    expect(byId("port2")).toMatchObject({ role: "SPARE", vlanIds: [] });
+    expect(byId("port6")).toMatchObject({ role: "CORPORATE", vlanIds: [41] });
+    expect(byId("port5")).toMatchObject({ role: "SPARE", vlanIds: [] });
+  });
 });
