@@ -21,6 +21,7 @@ function accessPortNetworkFile(port: PortConfig, zones: ZoneConfig): NetworkdFil
 
   if (port.role === "WAN") {
     lines.push("DHCP=yes");
+    lines.push("IPForward=yes");
   } else if (port.role === "SPARE") {
     lines.push("# Spare port: link brought up, no address until a role is chosen");
     lines.push("LinkLocalAddressing=no");

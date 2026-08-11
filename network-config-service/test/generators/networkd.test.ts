@@ -9,6 +9,7 @@ describe("generateNetworkdFiles", () => {
     expect(wanFile).toBeDefined();
     expect(wanFile!.content).toContain("Name=eth0");
     expect(wanFile!.content).toContain("DHCP=yes");
+    expect(wanFile!.content).toContain("IPForward=yes");
   });
 
   it("gives an ACCESS port (HOTSPOT) a static address in its zone subnet", () => {
