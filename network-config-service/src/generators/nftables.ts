@@ -16,9 +16,18 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const opsIp = zones.gatewayOpsIp;
 
   const lines: string[] = [];
-  lines.push("flush ruleset;");
+  // Delete-then-redeclare idiom: resets only this service's own tables
+  // (identified by the hotelgw name prefix) instead of a blanket
+  // `flush ruleset;`, which would also wipe unrelated netfilter state
+  // owned by other things on the box (e.g. Docker's iptables-nft rules).
+  // Declaring an empty table first makes `delete table <name>` valid even
+  // on the very first apply, when the table doesn't exist yet.
+  lines.push("table inet hotelgw {}");
+  lines.push("delete table inet hotelgw;");
+  lines.push("table ip hotelgw_nat {}");
+  lines.push("delete table ip hotelgw_nat;");
   lines.push("");
-  lines.push("table inet filter {");
+  lines.push("table inet hotelgw {");
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   lines.push("    ct state established,related accept;");
@@ -61,7 +70,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  }");
   lines.push("}");
   lines.push("");
-  lines.push("table ip nat {");
+  lines.push("table ip hotelgw_nat {");
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
   lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);

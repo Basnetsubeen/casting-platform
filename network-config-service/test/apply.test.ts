@@ -37,7 +37,7 @@ describe("applyPortsConfig", () => {
     expect(networkdFiles).toContain("10-eth0.network");
 
     const nftContent = await readFile(p.nftablesConfPath, "utf8");
-    expect(nftContent).toContain("table inet filter");
+    expect(nftContent).toContain("table inet hotelgw");
 
     const savedConfig = await loadPortsConfig(p.portsConfigPath);
     expect(savedConfig).toEqual(defaultPortsConfig());

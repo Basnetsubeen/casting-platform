@@ -3,10 +3,24 @@ import { generateNftablesRuleset } from "../../src/generators/nftables.js";
 import { defaultPortsConfig, DEFAULT_ZONE_CONFIG } from "../../src/types.js";
 
 describe("generateNftablesRuleset", () => {
-  it("flushes the existing ruleset before declaring tables, so stale rules from a prior apply never persist", () => {
+  it("resets only this service's own tables before declaring them, so stale rules from a prior apply never persist without touching other netfilter users (e.g. Docker) on the box", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    const firstNonEmptyLine = ruleset.split("\n").find((line) => line.trim().length > 0);
-    expect(firstNonEmptyLine).toBe("flush ruleset;");
+    const nonEmptyLines = ruleset.split("\n").filter((line) => line.trim().length > 0);
+    expect(nonEmptyLines.slice(0, 4)).toEqual([
+      "table inet hotelgw {}",
+      "delete table inet hotelgw;",
+      "table ip hotelgw_nat {}",
+      "delete table ip hotelgw_nat;",
+    ]);
+    expect(ruleset).not.toContain("flush ruleset;");
+  });
+
+  it("names its tables with a service-owned prefix so they cannot collide with other netfilter users on the box", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).toContain("table inet hotelgw {");
+    expect(ruleset).toContain("table ip hotelgw_nat {");
+    expect(ruleset).not.toContain("table inet filter {");
+    expect(ruleset).not.toContain("table ip nat {");
   });
 
   it("defaults forward and input chains to drop", () => {
