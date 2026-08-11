@@ -3,6 +3,12 @@ import { generateNftablesRuleset } from "../../src/generators/nftables.js";
 import { defaultPortsConfig, DEFAULT_ZONE_CONFIG } from "../../src/types.js";
 
 describe("generateNftablesRuleset", () => {
+  it("flushes the existing ruleset before declaring tables, so stale rules from a prior apply never persist", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    const firstNonEmptyLine = ruleset.split("\n").find((line) => line.trim().length > 0);
+    expect(firstNonEmptyLine).toBe("flush ruleset;");
+  });
+
   it("defaults forward and input chains to drop", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain("type filter hook input priority 0; policy drop;");

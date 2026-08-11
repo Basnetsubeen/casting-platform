@@ -16,6 +16,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const opsIp = zones.gatewayOpsIp;
 
   const lines: string[] = [];
+  lines.push("flush ruleset;");
+  lines.push("");
   lines.push("table inet filter {");
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
