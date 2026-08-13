@@ -233,7 +233,7 @@ export default function ConfigApp() {
                   <tbody>
                     {netPorts.ports.map((portRow) => (
                       <NetworkPortRow
-                        key={portRow.portId}
+                        key={`${portRow.portId}:${portRow.role}:${portRow.vlanIds.join(",")}`}
                         port={portRow}
                         onSave={netPorts.savePort}
                         saving={netPorts.savingPortId === portRow.portId}
