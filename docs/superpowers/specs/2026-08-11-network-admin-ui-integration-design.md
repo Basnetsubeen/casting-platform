@@ -73,14 +73,22 @@ connection failure → `502`.
 
 ## 2. CMS: Network section
 
-New top-level route `cms/app/network/page.tsx` + `cms/app/components/NetworkApp.tsx`, peer to
-the existing `/admin` and `/management` sections — added as a third tile on `PortalHome.tsx`,
-with cross-nav header links added to/from `AdminApp.tsx` and `ManagementApp.tsx`, matching their
-existing pattern.
+**Correction from initial draft:** `cms/app/components/ConfigApp.tsx` already has a `/config`
+route with a sidebar section literally named "Network" (`section === "network"`, and the
+default-selected one) — currently free-text `managementNetwork`/`iptvNetwork` fields saved to
+`site-config` that explicitly do **not** apply anything to the OS (per the UI's own copy:
+"Apply network changes on the host OS separately"). This is the section this work belongs in;
+building a separate new top-level route would leave two confusingly-named "Network" entry
+points. No new route, no new `PortalHome` tile, no `AdminApp`/`ManagementApp` nav changes.
 
-`NetworkApp.tsx`:
+Add a new "Physical port roles" block to the existing `section === "network"` case in
+`ConfigApp.tsx` (alongside the existing "Management network" / "IPTV / guest subnet" blocks,
+which stay as-is — removing them isn't needed for this goal and is out of scope).
 
-- Uses `useCmsAuth()` for the JWT token and `backendUrl`, same as `AdminApp`/`ManagementApp`.
+New hook `cms/app/hooks/useNetworkPorts.ts`, mirroring `useSiteConfig.ts`'s shape (fetch on
+mount, track loading/saving/error state) but calling the new backend routes instead of
+site-config:
+
 - On load, calls `GET /api/network/ports` and renders a table of the 6 ports (`portId`,
   `interfaceName`, role, mode, VLAN IDs).
 - Each row: a role `<select>` (WAN / Hotspot / VLAN Trunk / Corporate / Spare) and a VLAN ID
