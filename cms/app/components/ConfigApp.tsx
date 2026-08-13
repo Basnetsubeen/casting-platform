@@ -7,6 +7,8 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useSiteConfig } from "../hooks/useSiteConfig";
 import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCastSessions } from "../hooks/useCastSessions";
+import { useNetworkPorts } from "../hooks/useNetworkPorts";
+import NetworkPortRow from "./NetworkPortRow";
 
 const teal = "#0f766e";
 
@@ -46,6 +48,7 @@ export default function ConfigApp() {
   const site = useSiteConfig(token);
   const sys = useSystemInfo(token);
   const cast = useCastSessions(token);
+  const netPorts = useNetworkPorts(token);
   const [section, setSection] = useState<Section>("network");
 
   const p = site.payload;
@@ -199,121 +202,165 @@ export default function ConfigApp() {
             <p style={{ color: "#64748b" }}>Loading configuration…</p>
           )}
 
-          {section === "network" && site.loaded && (
+          {section === "network" && (
             <div style={{ maxWidth: "900px" }}>
-              <h2 style={{ marginTop: 0 }}>Management network</h2>
+              <h2 style={{ marginTop: 0 }}>Physical port roles</h2>
               <p style={{ color: "#64748b", marginBottom: "20px" }}>
-                Stored on the API for your records (similar to NONIUS IPTV management interface).
-                Apply network changes on the host OS separately.
+                Assigns each of the appliance's 6 physical ports live — applied immediately via
+                systemd-networkd + nftables on the gateway.
               </p>
-              <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
-                {(
-                  [
-                    ["address", "Management address"],
-                    ["netmask", "Netmask"],
-                    ["gateway", "Gateway"],
-                    ["dnsPrimary", "Primary DNS"],
-                    ["dnsSecondary", "Secondary DNS"],
-                  ] as const
-                ).map(([key, lab]) => (
-                  <div key={key}>
-                    <label style={labelStyle}>{lab}</label>
-                    <input
-                      style={fieldStyle}
-                      value={p.managementNetwork?.[key] ?? ""}
-                      onChange={(e) =>
-                        updatePayload({
-                          managementNetwork: {
-                            ...p.managementNetwork,
-                            [key]: e.target.value,
-                          },
-                        })
-                      }
-                    />
-                  </div>
-                ))}
-              </div>
+              {netPorts.loadError && (
+                <p style={{ color: "#b91c1c" }}>{netPorts.loadError}</p>
+              )}
+              {netPorts.loaded && !netPorts.loadError && (
+                <table
+                  style={{
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    background: "white",
+                    marginBottom: "28px",
+                  }}
+                >
+                  <thead>
+                    <tr style={{ background: "#e2e8f0", textAlign: "left" }}>
+                      <th style={{ padding: "10px" }}>Port</th>
+                      <th style={{ padding: "10px" }}>Interface</th>
+                      <th style={{ padding: "10px" }}>Role</th>
+                      <th style={{ padding: "10px" }}>VLAN ID(s)</th>
+                      <th style={{ padding: "10px", width: "100px" }} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {netPorts.ports.map((portRow) => (
+                      <NetworkPortRow
+                        key={portRow.portId}
+                        port={portRow}
+                        onSave={netPorts.savePort}
+                        saving={netPorts.savingPortId === portRow.portId}
+                        error={netPorts.rowErrors[portRow.portId]}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              )}
 
-              <h2>IPTV / guest subnet</h2>
-              <div style={{ display: "grid", gap: "14px", marginBottom: "16px" }}>
-                {(
-                  [
-                    ["address", "IPTV interface address"],
-                    ["netmask", "Netmask"],
-                    ["gateway", "Gateway"],
-                    ["dhcpMin", "Address range (min)"],
-                    ["dhcpMax", "Address range (max)"],
-                  ] as const
-                ).map(([key, lab]) => (
-                  <div key={key}>
-                    <label style={labelStyle}>{lab}</label>
-                    <input
-                      style={fieldStyle}
-                      value={p.iptvNetwork?.[key] ?? ""}
-                      onChange={(e) =>
-                        updatePayload({
-                          iptvNetwork: {
-                            ...p.iptvNetwork,
-                            [key]: e.target.value,
-                          },
-                        })
-                      }
-                    />
+              {site.loaded && (
+                <>
+                  <h2 style={{ marginTop: 0 }}>Management network</h2>
+                  <p style={{ color: "#64748b", marginBottom: "20px" }}>
+                    Stored on the API for your records (similar to NONIUS IPTV management interface).
+                    Apply network changes on the host OS separately.
+                  </p>
+                  <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
+                    {(
+                      [
+                        ["address", "Management address"],
+                        ["netmask", "Netmask"],
+                        ["gateway", "Gateway"],
+                        ["dnsPrimary", "Primary DNS"],
+                        ["dnsSecondary", "Secondary DNS"],
+                      ] as const
+                    ).map(([key, lab]) => (
+                      <div key={key}>
+                        <label style={labelStyle}>{lab}</label>
+                        <input
+                          style={fieldStyle}
+                          value={p.managementNetwork?.[key] ?? ""}
+                          onChange={(e) =>
+                            updatePayload({
+                              managementNetwork: {
+                                ...p.managementNetwork,
+                                [key]: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
                   </div>
-                ))}
-                <div>
-                  <label style={labelStyle}>Lease time (seconds)</label>
-                  <input
-                    type="number"
-                    style={fieldStyle}
-                    value={p.iptvNetwork?.leaseSeconds ?? 86400}
-                    onChange={(e) =>
-                      updatePayload({
-                        iptvNetwork: {
-                          ...p.iptvNetwork,
-                          leaseSeconds: Number(e.target.value) || 0,
-                        },
-                      })
-                    }
-                  />
-                </div>
-                <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={p.iptvNetwork?.dhcpEnabled ?? true}
-                    onChange={(e) =>
-                      updatePayload({
-                        iptvNetwork: {
-                          ...p.iptvNetwork,
-                          dhcpEnabled: e.target.checked,
-                        },
-                      })
-                    }
-                  />
-                  <span style={{ fontSize: "14px" }}>DHCP enabled for IPTV range</span>
-                </label>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => site.save()}
-                disabled={site.saving}
-                style={{
-                  padding: "12px 22px",
-                  background: teal,
-                  color: "white",
-                  border: "none",
-                  borderRadius: "6px",
-                  cursor: site.saving ? "wait" : "pointer",
-                  fontWeight: 700,
-                }}
-              >
-                {site.saving ? "Saving…" : "Apply"}
-              </button>
-              {site.saveMessage && (
-                <span style={{ marginLeft: "12px", fontSize: "14px", color: "#64748b" }}>
-                  {site.saveMessage}
-                </span>
+                  <h2>IPTV / guest subnet</h2>
+                  <div style={{ display: "grid", gap: "14px", marginBottom: "16px" }}>
+                    {(
+                      [
+                        ["address", "IPTV interface address"],
+                        ["netmask", "Netmask"],
+                        ["gateway", "Gateway"],
+                        ["dhcpMin", "Address range (min)"],
+                        ["dhcpMax", "Address range (max)"],
+                      ] as const
+                    ).map(([key, lab]) => (
+                      <div key={key}>
+                        <label style={labelStyle}>{lab}</label>
+                        <input
+                          style={fieldStyle}
+                          value={p.iptvNetwork?.[key] ?? ""}
+                          onChange={(e) =>
+                            updatePayload({
+                              iptvNetwork: {
+                                ...p.iptvNetwork,
+                                [key]: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                    <div>
+                      <label style={labelStyle}>Lease time (seconds)</label>
+                      <input
+                        type="number"
+                        style={fieldStyle}
+                        value={p.iptvNetwork?.leaseSeconds ?? 86400}
+                        onChange={(e) =>
+                          updatePayload({
+                            iptvNetwork: {
+                              ...p.iptvNetwork,
+                              leaseSeconds: Number(e.target.value) || 0,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                    <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={p.iptvNetwork?.dhcpEnabled ?? true}
+                        onChange={(e) =>
+                          updatePayload({
+                            iptvNetwork: {
+                              ...p.iptvNetwork,
+                              dhcpEnabled: e.target.checked,
+                            },
+                          })
+                        }
+                      />
+                      <span style={{ fontSize: "14px" }}>DHCP enabled for IPTV range</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => site.save()}
+                    disabled={site.saving}
+                    style={{
+                      padding: "12px 22px",
+                      background: teal,
+                      color: "white",
+                      border: "none",
+                      borderRadius: "6px",
+                      cursor: site.saving ? "wait" : "pointer",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {site.saving ? "Saving…" : "Apply"}
+                  </button>
+                  {site.saveMessage && (
+                    <span style={{ marginLeft: "12px", fontSize: "14px", color: "#64748b" }}>
+                      {site.saveMessage}
+                    </span>
+                  )}
+                </>
               )}
             </div>
           )}
