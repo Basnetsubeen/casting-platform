@@ -5,6 +5,7 @@ import jwt from "@fastify/jwt";
 import { nanoid } from "nanoid";
 import os from "node:os";
 import { prisma } from "./db.js";
+import { fetchPorts, putPort } from "./network-config-client.js";
 import { z } from "zod";
 
 const app = Fastify({ logger: true });
@@ -22,6 +23,8 @@ const cleanupIntervalSeconds = Number(
 const castingProxyUrl =
   process.env.CASTING_PROXY_URL ?? "http://casting-proxy:4100";
 const proxySharedSecret = process.env.PROXY_SHARED_SECRET ?? "proxy-secret";
+const networkConfigUrl =
+  process.env.NETWORK_CONFIG_URL ?? "http://localhost:4200";
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -403,6 +406,31 @@ app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply
   });
   return { payload: row.payload };
 });
+
+app.get("/api/network/ports", { preHandler: verifyAdmin }, async (req, reply) => {
+  try {
+    const { status, body } = await fetchPorts(networkConfigUrl);
+    return reply.code(status).send(body);
+  } catch (error) {
+    req.log.error({ error }, "network-config-service unreachable");
+    return reply.badGateway("Network configuration service unavailable");
+  }
+});
+
+app.put(
+  "/api/network/ports/:portId",
+  { preHandler: verifyAdmin },
+  async (req, reply) => {
+    const portId = (req.params as { portId: string }).portId;
+    try {
+      const { status, body } = await putPort(networkConfigUrl, portId, req.body);
+      return reply.code(status).send(body);
+    } catch (error) {
+      req.log.error({ error }, "network-config-service unreachable");
+      return reply.badGateway("Network configuration service unavailable");
+    }
+  },
+);
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
