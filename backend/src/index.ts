@@ -5,7 +5,8 @@ import jwt from "@fastify/jwt";
 import { nanoid } from "nanoid";
 import os from "node:os";
 import { prisma } from "./db.js";
-import { fetchPorts, putPort } from "./network-config-client.js";
+import { verifyAdmin, type AdminJwtPayload } from "./auth.js";
+import { registerNetworkRoutes } from "./network-routes.js";
 import { z } from "zod";
 
 const app = Fastify({ logger: true });
@@ -63,23 +64,12 @@ app.register(cors, { origin: true });
 app.register(sensible);
 app.register(jwt, { secret: jwtSecret });
 
-type AdminJwtPayload = { sub: string; role: "admin" };
 type GuestProxyJwtPayload = {
   sid: string;
   gdid: string;
   roomNumber: string;
   scope: "cast:proxy";
 };
-
-async function verifyAdmin(req: any, reply: any) {
-  try {
-    await req.jwtVerify<AdminJwtPayload>();
-    if (req.user?.role !== "admin")
-      return reply.forbidden("Admin role required");
-  } catch {
-    return reply.unauthorized("Invalid or missing admin token");
-  }
-}
 
 app.get("/", async () => ({
   name: "casting-platform-api",
@@ -407,30 +397,7 @@ app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply
   return { payload: row.payload };
 });
 
-app.get("/api/network/ports", { preHandler: verifyAdmin }, async (req, reply) => {
-  try {
-    const { status, body } = await fetchPorts(networkConfigUrl);
-    return reply.code(status).send(body);
-  } catch (error) {
-    req.log.error({ error }, "network-config-service unreachable");
-    return reply.badGateway("Network configuration service unavailable");
-  }
-});
-
-app.put(
-  "/api/network/ports/:portId",
-  { preHandler: verifyAdmin },
-  async (req, reply) => {
-    const portId = (req.params as { portId: string }).portId;
-    try {
-      const { status, body } = await putPort(networkConfigUrl, portId, req.body);
-      return reply.code(status).send(body);
-    } catch (error) {
-      req.log.error({ error }, "network-config-service unreachable");
-      return reply.badGateway("Network configuration service unavailable");
-    }
-  },
-);
+registerNetworkRoutes(app, networkConfigUrl);
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
