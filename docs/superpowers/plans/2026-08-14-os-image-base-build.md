@@ -112,16 +112,40 @@ if ! docker info > /dev/null 2>&1; then
 fi
 
 echo "==> Running live-build"
+# NOTE: live-build (debootstrap) must run on a filesystem that supports device
+# nodes (mknod) and exec. Docker Desktop's macOS bind mounts (virtiofs/gRPC-FUSE)
+# are mounted nodev/noexec, which makes debootstrap fail with
+# "Cannot install into target ... mounted with noexec or nodev". So the config/
+# tree is copied in from the host bind mount ($LB_DIR -> /build-src) but the
+# actual build happens on the container's own writable layer (/build), and only
+# the final image is copied back out to the host at the end.
+#
+# NOTE: the plain `debian:12` image does not include the partitioning/filesystem
+# tools live-build's binary_hdd stage shells out to on the BUILD side (not the
+# chroot side) to assemble the final image: fdisk (partition table), parted
+# (used by some lb helpers), and dosfstools/mkfs.vfat (the EFI system
+# partition, since --binary-images hdd here also runs binary_grub-efi). Without
+# these, `lb build` fails late (after the full chroot + kernel + hooks stages
+# have already run) with "E: You need to install fdisk on your host system."
+#
+# NOTE: despite the flag being named --binary-images hdd, live-build's actual
+# output file for this image type is live-image-amd64.img, not .hdd (confirmed
+# by running this build and inspecting /build/ afterward — the plan originally
+# assumed .hdd, which is wrong for this live-build version).
 docker run --rm --privileged \
-  -v "$LB_DIR:/build" \
-  -w /build \
+  --platform linux/amd64 \
+  -v "$LB_DIR:/build-src" \
   debian:12 \
-  bash -c "apt-get update && apt-get install -y live-build && \
+  bash -c "set -e && \
+    apt-get update && apt-get install -y live-build fdisk dosfstools parted && \
+    mkdir -p /build && cp -a /build-src/config /build/config && \
+    cd /build && \
     lb config --distribution bookworm --architectures amd64 --binary-images hdd \
       --archive-areas 'main contrib non-free non-free-firmware' && \
-    lb build"
+    lb build && \
+    cp /build/live-image-amd64.img /build-src/live-image-amd64.img"
 
-echo "==> Build complete: $LB_DIR/live-image-amd64.hdd"
+echo "==> Build complete: $LB_DIR/live-image-amd64.img"
 ```
 
 - [ ] **Step 5: Make it executable and run it**
@@ -131,16 +155,24 @@ Run:
 chmod +x os-image/build.sh
 ./os-image/build.sh
 ```
-Expected: takes several minutes (bootstrapping a full Debian chroot from scratch under
-emulation). Ends with `==> Build complete: .../live-image-amd64.hdd` and no error. If `lb
-build` fails on a missing dependency or an `lb config` flag this Debian/live-build version
-doesn't recognize, adjust the flags to match the error message — the exact `lb config` flag set
-can vary slightly between `live-build` versions; the goal of this step is a produced image, not
-matching this plan's flags byte-for-byte.
+Expected: takes upwards of 30-60 minutes under amd64 emulation on an arm64 host — considerably
+longer than a native build (confirmed by an actual run: debootstrap alone took past 30 minutes,
+with the full build completing sometime after that). This is normal for this environment, not a
+sign of a hang; the container's log (`docker logs <container-id>` while it's running, or `docker
+ps` to find the ID) should show continuous forward progress (package retrieval/unpacking, then
+`lb chroot_*`/`lb binary_*` stage markers) if you check on it. Ends with `==> Build complete:
+.../live-image-amd64.img` and no error. If `lb build` fails on a missing dependency or an `lb
+config` flag this Debian/live-build version doesn't recognize, adjust the flags/packages to
+match the error message — the exact flag set and output filename can vary slightly between
+`live-build` versions; the goal of this step is a produced image, not matching this plan's
+commands byte-for-byte. If iterating on a failure, prefer running with `-d --name <name>`
+(detached, named, no `--rm`) instead of the foreground `--rm` form above so a failure's full
+`docker logs` output isn't lost when the container would otherwise auto-remove itself —
+`docker rm <name>` once you're done inspecting it.
 
 - [ ] **Step 6: Verify the image was actually produced**
 
-Run: `ls -la os-image/live-build-config/live-image-amd64.hdd`
+Run: `ls -la os-image/live-build-config/live-image-amd64.img`
 Expected: the file exists and is at least 200MB (a Debian minimal + the packages in Step 2 is
 comfortably larger than that; a file of a few KB means the build silently produced an empty or
 truncated image and Step 5's output should be re-checked for a swallowed error).
@@ -509,7 +541,7 @@ git commit -m "feat(os-image): key-only SSH access, no default key baked in"
 
 **Interfaces:**
 - Consumes: the full `os-image/build.sh` from Tasks 1-4 combined, and its output
-  `os-image/live-build-config/live-image-amd64.hdd`
+  `os-image/live-build-config/live-image-amd64.img`
 - Produces: nothing — this is the terminal task for this plan
 
 - [ ] **Step 1: Confirm QEMU is installed**
@@ -528,7 +560,7 @@ Expected: this now exercises everything from Tasks 1-4 in one real run — build
 stages the SSH key, then runs the full containerized `lb build`. This will take considerably
 longer than Task 1's run (5 Docker image builds plus the OS bootstrap) — expect this to run for
 tens of minutes, not the few minutes Task 1 alone took. Ends with
-`os-image/live-build-config/live-image-amd64.hdd` present, same as Task 1's Step 6 check.
+`os-image/live-build-config/live-image-amd64.img` present, same as Task 1's Step 6 check.
 
 - [ ] **Step 3: Write the QEMU boot test script**
 
@@ -538,7 +570,7 @@ tens of minutes, not the few minutes Task 1 alone took. Ends with
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMG="$REPO_ROOT/os-image/live-build-config/live-image-amd64.hdd"
+IMG="$REPO_ROOT/os-image/live-build-config/live-image-amd64.img"
 SSH_KEY="${1:?usage: qemu-test.sh <path-to-private-key-matching-the-image's-authorized_keys>}"
 SERIAL_LOG="$(mktemp)"
 SSH_PORT=2222
