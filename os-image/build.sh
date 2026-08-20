@@ -21,11 +21,14 @@ echo "==> Running live-build"
 #
 # NOTE: the plain `debian:12` image does not include the partitioning/filesystem
 # tools live-build's binary_hdd stage shells out to on the BUILD side (not the
-# chroot side) to assemble the final .hdd disk image: fdisk (partition table),
-# parted (used by some lb helpers), and dosfstools/mkfs.vfat (the EFI system
+# chroot side) to assemble the final image: fdisk (partition table), parted
+# (used by some lb helpers), and dosfstools/mkfs.vfat (the EFI system
 # partition, since --binary-images hdd here also runs binary_grub-efi). Without
 # these, `lb build` fails late (after the full chroot + kernel + hooks stages
 # have already run) with "E: You need to install fdisk on your host system."
+#
+# NOTE: despite the flag being named --binary-images hdd, live-build's actual
+# output file for this image type is live-image-amd64.img, not .hdd.
 docker run --rm --privileged \
   --platform linux/amd64 \
   -v "$LB_DIR:/build-src" \
