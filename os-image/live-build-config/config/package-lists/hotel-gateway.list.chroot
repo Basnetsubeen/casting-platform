@@ -1,0 +1,28 @@
+# NOTE on omissions from the brief's literal list (verified against Debian 12
+# bookworm's apt repos with main+contrib+non-free+non-free-firmware enabled):
+#
+# - systemd-networkd: not a separate apt package. `apt-cache search networkd`
+#   only turns up `networkd-dispatcher` (a dependent tool); `systemd-networkd`
+#   the binary/service/socket ship inside the base `systemd` package itself
+#   (confirmed via `dpkg -L systemd | grep networkd`), which live-build already
+#   installs as part of the base system. Adding a line for it would make
+#   `apt-get install` fail with "Unable to locate package".
+#
+# - docker-compose-plugin: genuinely not present in Debian 12's official apt
+#   repos (checked with contrib/non-free/non-free-firmware enabled too;
+#   `apt-cache policy docker-compose-plugin` returns nothing). Debian only
+#   ships the old Python-based `docker-compose` (v1, invoked as
+#   `docker-compose`, not `docker compose`). The v2 plugin is distributed
+#   solely via Docker Inc.'s own apt repo (download.docker.com), which this
+#   config does not add. Listing it here as-is would break `lb build` at the
+#   package-installation step. FOR TASK 5 (or whichever task needs `docker
+#   compose`): add Docker's official apt repo + signing key via
+#   config/archives/docker.list.chroot (+ .key.chroot) before adding this
+#   package back, or switch to the Debian-native `docker-compose` binary if
+#   the v1 CLI syntax is acceptable.
+docker.io
+nftables
+avahi-daemon
+openssh-server
+nodejs
+ca-certificates

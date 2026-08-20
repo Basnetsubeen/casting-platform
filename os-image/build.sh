@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LB_DIR="$REPO_ROOT/os-image/live-build-config"
+
+echo "==> Checking Docker is available"
+if ! docker info > /dev/null 2>&1; then
+  echo "error: Docker daemon is not running (docker info failed). Start Docker Desktop first." >&2
+  exit 1
+fi
+
+echo "==> Running live-build"
+# NOTE: live-build (debootstrap) must run on a filesystem that supports device
+# nodes (mknod) and exec. Docker Desktop's macOS bind mounts (virtiofs/gRPC-FUSE)
+# are mounted nodev/noexec, which makes debootstrap fail with
+# "Cannot install into target ... mounted with noexec or nodev". So the config/
+# tree is copied in from the host bind mount ($LB_DIR -> /build-src) but the
+# actual build happens on the container's own writable layer (/build), and only
+# the final image is copied back out to the host at the end.
+#
+# NOTE: the plain `debian:12` image does not include the partitioning/filesystem
+# tools live-build's binary_hdd stage shells out to on the BUILD side (not the
+# chroot side) to assemble the final .hdd disk image: fdisk (partition table),
+# parted (used by some lb helpers), and dosfstools/mkfs.vfat (the EFI system
+# partition, since --binary-images hdd here also runs binary_grub-efi). Without
+# these, `lb build` fails late (after the full chroot + kernel + hooks stages
+# have already run) with "E: You need to install fdisk on your host system."
+docker run --rm --privileged \
+  --platform linux/amd64 \
+  -v "$LB_DIR:/build-src" \
+  debian:12 \
+  bash -c "set -e && \
+    apt-get update && apt-get install -y live-build fdisk dosfstools parted && \
+    mkdir -p /build && cp -a /build-src/config /build/config && \
+    cd /build && \
+    lb config --distribution bookworm --architectures amd64 --binary-images hdd \
+      --archive-areas 'main contrib non-free non-free-firmware' && \
+    lb build && \
+    cp /build/live-image-amd64.img /build-src/live-image-amd64.img"
+
+echo "==> Build complete: $LB_DIR/live-image-amd64.img"

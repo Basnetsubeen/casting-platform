@@ -1,0 +1,8 @@
+live-build-config/cache/
+live-build-config/chroot/
+live-build-config/binary*/
+live-build-config/*.hdd
+live-build-config/*.img
+live-build-config/*.build
+live-build-config/*.buildlog
+live-build-config/*.packages
