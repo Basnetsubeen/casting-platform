@@ -10,6 +10,19 @@ if ! docker info > /dev/null 2>&1; then
   exit 1
 fi
 
+echo "==> Building network-config-service"
+(cd "$REPO_ROOT/network-config-service" && npm ci && npm run build)
+
+echo "==> Staging network-config-service into the image"
+mkdir -p "$LB_DIR/config/includes.chroot/opt/network-config-service"
+cp -r "$REPO_ROOT/network-config-service/dist" \
+      "$REPO_ROOT/network-config-service/package.json" \
+      "$REPO_ROOT/network-config-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/network-config-service/"
+mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
+cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
+
 echo "==> Running live-build"
 # NOTE: live-build (debootstrap) must run on a filesystem that supports device
 # nodes (mknod) and exec. Docker Desktop's macOS bind mounts (virtiofs/gRPC-FUSE)

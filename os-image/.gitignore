@@ -6,3 +6,4 @@ live-build-config/*.img
 live-build-config/*.build
 live-build-config/*.buildlog
 live-build-config/*.packages
+live-build-config/config/includes.chroot/opt/network-config-service/dist/
