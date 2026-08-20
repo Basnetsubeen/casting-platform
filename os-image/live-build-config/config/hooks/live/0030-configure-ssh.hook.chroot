@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/' /etc/ssh/sshd_config
+systemctl enable ssh.service

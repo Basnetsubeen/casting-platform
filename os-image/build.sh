@@ -4,6 +4,34 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LB_DIR="$REPO_ROOT/os-image/live-build-config"
 
+AUTHORIZED_KEYS=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --authorized-keys)
+      AUTHORIZED_KEYS="$2"
+      shift 2
+      ;;
+    *)
+      echo "error: unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$AUTHORIZED_KEYS" ]]; then
+  echo "error: --authorized-keys <path> is required (no default SSH key is ever baked in)" >&2
+  exit 1
+fi
+if [[ ! -f "$AUTHORIZED_KEYS" ]]; then
+  echo "error: authorized_keys file not found at: $AUTHORIZED_KEYS" >&2
+  exit 1
+fi
+
+echo "==> Staging SSH key"
+mkdir -p "$LB_DIR/config/includes.chroot/root/.ssh"
+cp "$AUTHORIZED_KEYS" "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"
+chmod 600 "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"
+
 echo "==> Checking Docker is available"
 if ! docker info > /dev/null 2>&1; then
   echo "error: Docker daemon is not running (docker info failed). Start Docker Desktop first." >&2
