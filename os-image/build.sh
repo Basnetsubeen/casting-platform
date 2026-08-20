@@ -23,6 +23,74 @@ mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
 cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
 
+echo "==> Building and saving app-stack images"
+mkdir -p "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
+for svc in backend cms tv-landing casting-proxy; do
+  tag="casting-platform/$svc:appliance"
+  docker build -t "$tag" "$REPO_ROOT/$svc"
+  docker save "$tag" -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
+done
+docker pull postgres:16
+docker save postgres:16 -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
+
+echo "==> Generating appliance docker-compose.yml"
+sed \
+  -e 's#build: \./backend#image: casting-platform/backend:appliance#' \
+  -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
+  -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
+  -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
+  "$REPO_ROOT/docker-compose.yml" \
+  > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
+
+cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EOF'
+#!/bin/sh
+set -e
+for tarball in /opt/casting-platform/images/*.tar; do
+  tag=$(tar -xOf "$tarball" manifest.json | grep -o '"RepoTags":\["[^"]*"' | sed -E 's/.*\["([^"]*)"/\1/')
+  if [ -n "$tag" ] && docker image inspect "$tag" > /dev/null 2>&1; then
+    echo "already loaded: $tag"
+  else
+    echo "loading: $tarball"
+    docker load -i "$tarball"
+  fi
+done
+EOF
+chmod +x "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh"
+
+mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
+cat > "$LB_DIR/config/includes.chroot/etc/systemd/system/casting-platform-load-images.service" <<'EOF'
+[Unit]
+Description=Load casting-platform Docker images from the appliance image
+After=docker.service
+Before=casting-platform.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/casting-platform/load-images.sh
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$LB_DIR/config/includes.chroot/etc/systemd/system/casting-platform.service" <<'EOF'
+[Unit]
+Description=casting-platform Docker Compose stack
+After=casting-platform-load-images.service
+Requires=casting-platform-load-images.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/casting-platform
+ExecStart=/usr/bin/docker compose up -d
+ExecStop=/usr/bin/docker compose down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 echo "==> Running live-build"
 # NOTE: live-build (debootstrap) must run on a filesystem that supports device
 # nodes (mknod) and exec. Docker Desktop's macOS bind mounts (virtiofs/gRPC-FUSE)

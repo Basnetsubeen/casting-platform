@@ -7,3 +7,5 @@ live-build-config/*.build
 live-build-config/*.buildlog
 live-build-config/*.packages
 live-build-config/config/includes.chroot/opt/network-config-service/dist/
+live-build-config/config/includes.chroot/opt/casting-platform/images/
+live-build-config/config/includes.chroot/opt/casting-platform/docker-compose.yml
