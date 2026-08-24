@@ -571,7 +571,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMG="$REPO_ROOT/os-image/live-build-config/live-image-amd64.img"
-SSH_KEY="${1:?usage: qemu-test.sh <path-to-private-key-matching-the-image's-authorized_keys>}"
+SSH_KEY="${1:?usage: qemu-test.sh <path-to-private-key-matching-the-authorized_keys-baked-into-the-image>}"
 SERIAL_LOG="$(mktemp)"
 SSH_PORT=2222
 

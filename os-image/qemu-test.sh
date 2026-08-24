@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMG="$REPO_ROOT/os-image/live-build-config/live-image-amd64.img"
+SSH_KEY="${1:?usage: qemu-test.sh <path-to-private-key-matching-the-authorized_keys-baked-into-the-image>}"
+SERIAL_LOG="$(mktemp)"
+SSH_PORT=2222
+
+if [[ ! -f "$IMG" ]]; then
+  echo "error: image not found at $IMG — run build.sh first" >&2
+  exit 1
+fi
+
+echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
+qemu-system-x86_64 \
+  -m 2048 \
+  -drive file="$IMG",format=raw,if=virtio \
+  -netdev user,id=net0,hostfwd=tcp::"$SSH_PORT"-:22 \
+  -device virtio-net-pci,netdev=net0 \
+  -serial file:"$SERIAL_LOG" \
+  -display none \
+  -daemonize \
+  -pidfile /tmp/os-image-qemu.pid
+
+cleanup() {
+  if [[ -f /tmp/os-image-qemu.pid ]]; then
+    kill "$(cat /tmp/os-image-qemu.pid)" 2>/dev/null || true
+    rm -f /tmp/os-image-qemu.pid
+  fi
+}
+trap cleanup EXIT
+
+# NOTE: this image's kernel is not configured to mirror console output to
+# ttyS0 (confirmed during investigation — the serial log stays empty through
+# a fully successful boot, not just a slow one), so grepping the serial log
+# for a login prompt never works regardless of how long we wait. SSH
+# reachability is used as the boot-readiness signal instead. The syslinux
+# boot menu's timeout is set to 5s (config/bootloaders/syslinux/syslinux.cfg
+# overrides live-build's own default of `timeout 0`, which means "wait
+# forever for a keypress" — confirmed from live-build's stock template —
+# and would otherwise hang an unattended boot indefinitely, on real hardware
+# as much as under QEMU) so no interaction is needed here either.
+SSH_OPTS=(-i "$SSH_KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10)
+
+echo "==> Waiting for SSH (up to 6 minutes)"
+for i in $(seq 1 72); do
+  if ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null; then
+    echo "==> SSH reachable after ~$((i * 5))s"
+    break
+  fi
+  if [[ "$i" -eq 72 ]]; then
+    echo "FAIL: SSH not reachable after 6 minutes. Serial log (likely empty, see NOTE above):" >&2
+    cat "$SERIAL_LOG" >&2
+    exit 1
+  fi
+  sleep 5
+done
+
+echo "==> Checking password authentication is disabled"
+ssh "${SSH_OPTS[@]}" root@localhost "sshd -T | grep -i passwordauthentication" | grep -qi "passwordauthentication no" \
+  && echo "PASS: password authentication disabled" \
+  || { echo "FAIL: password authentication is not disabled" >&2; exit 1; }
+
+echo "==> Checking network-config-service is enabled"
+ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-enabled network-config-service" | grep -q enabled \
+  && echo "PASS: network-config-service enabled" \
+  || { echo "FAIL: network-config-service not enabled" >&2; exit 1; }
+
+# NOTE: 8 minutes was not enough on a genuinely cold first boot — loading all
+# 5 Docker image tarballs (~2.6GB total) via the devicemapper storage driver
+# under amd64 emulation is slow. Confirmed by direct observation: a cold boot
+# was still mid-way through `docker load db.tar` (the last of 5) at the
+# 8-minute mark. 20 minutes gives real headroom; a warm boot (state already
+# persisted from a prior run) completes in under 2 minutes.
+echo "==> Waiting for app containers (up to 20 minutes, first boot loads+starts them)"
+for i in $(seq 1 240); do
+  RUNNING=$(ssh "${SSH_OPTS[@]}" root@localhost "docker ps --format '{{.Names}}' | wc -l" || echo 0)
+  if [[ "$RUNNING" -ge 5 ]]; then
+    echo "==> All 5 containers running after ~$((i * 5))s"
+    break
+  fi
+  if [[ "$i" -eq 240 ]]; then
+    echo "FAIL: fewer than 5 containers running after 20 minutes (got $RUNNING)" >&2
+    ssh "${SSH_OPTS[@]}" root@localhost "docker ps -a; df -h /" >&2 || true
+    exit 1
+  fi
+  sleep 5
+done
+
+# NOTE: retrying rather than checking once — confirmed by direct observation
+# that `docker ps` reporting 5 "Up" containers doesn't mean the stack is
+# actually stable yet. docker-compose has no health-check-aware
+# `depends_on`, so backend/cms/tv-landing/casting-proxy can start racing
+# postgres, crash, and get cycled by `restart: unless-stopped` a few times
+# before settling — a real, reproduced startup race, not a hang. It
+# self-heals within about 2-3 minutes.
+echo "==> Checking backend health endpoint (up to 3 minutes, allowing for restart-policy startup races)"
+for i in $(seq 1 36); do
+  HEALTH=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf localhost:4000/health" 2>/dev/null || true)
+  if echo "$HEALTH" | grep -q '"ok":true'; then
+    echo "PASS: backend /health OK after ~$((i * 5))s"
+    break
+  fi
+  if [[ "$i" -eq 36 ]]; then
+    echo "FAIL: backend /health did not return ok:true after 3 minutes" >&2
+    ssh "${SSH_OPTS[@]}" root@localhost "docker ps -a; docker logs casting-platform_backend_1 --tail 40" >&2 || true
+    exit 1
+  fi
+  sleep 5
+done
+
+echo "==> Checking persistence: writing a marker, rebooting, confirming it survives"
+ssh "${SSH_OPTS[@]}" root@localhost "echo persisted-ok > /root/persistence-marker"
+ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true
+echo "==> Waiting for SSH after reboot (up to 6 minutes)"
+sleep 10
+for i in $(seq 1 72); do
+  if ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null; then
+    echo "==> SSH reachable again after ~$((i * 5))s"
+    break
+  fi
+  if [[ "$i" -eq 72 ]]; then
+    echo "FAIL: SSH not reachable after reboot within 6 minutes" >&2
+    exit 1
+  fi
+  sleep 5
+done
+ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "persisted-ok" \
+  && echo "PASS: state survives reboot (persistence overlay working)" \
+  || { echo "FAIL: marker file did not survive reboot — persistence is not actually working" >&2; exit 1; }
+
+echo "==> ALL CHECKS PASSED"

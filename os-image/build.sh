@@ -52,23 +52,62 @@ cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
 
 echo "==> Building and saving app-stack images"
+# NOTE: --platform linux/amd64 is required here even though this script is
+# usually run on an arm64 host (Apple Silicon). The appliance image is always
+# amd64 (see `lb config --architectures amd64` below); without an explicit
+# --platform, `docker build`/`docker pull` default to the host's native arch,
+# which would stage arm64 image tarballs that fail with "exec format error"
+# when `docker load`/`docker run` on the booted amd64 appliance. Docker
+# Desktop's bundled QEMU-based emulation handles the cross-build transparently.
+#
+# NOTE: `rm -rf` + recreate rather than trusting `docker save -o` to cleanly
+# overwrite an existing file at the same path. On this Docker Desktop/macOS
+# setup, re-running the build repeatedly left behind numbered duplicates
+# (`db 2.tar`, `db 3.tar`, ...) instead of overwriting in place, and the
+# LATER `cp -a` that copies this whole tree into the build container failed
+# reading them ("Resource deadlock avoided") — a real, reproduced failure
+# across multiple rebuilds, not a one-off. Wiping the directory first avoids
+# whatever virtiofs/bind-mount write-conflict causes this, regardless of its
+# exact mechanism.
+rm -rf "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
 mkdir -p "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
 for svc in backend cms tv-landing casting-proxy; do
   tag="casting-platform/$svc:appliance"
-  docker build -t "$tag" "$REPO_ROOT/$svc"
+  docker build --platform linux/amd64 -t "$tag" "$REPO_ROOT/$svc"
   docker save "$tag" -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
 done
-docker pull postgres:16
+docker pull --platform linux/amd64 postgres:16
 docker save postgres:16 -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
 
 echo "==> Generating appliance docker-compose.yml"
-sed \
-  -e 's#build: \./backend#image: casting-platform/backend:appliance#' \
-  -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
-  -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
-  -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
-  "$REPO_ROOT/docker-compose.yml" \
-  > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
+# NOTE: the repo's docker-compose.yml has no top-level `version:` key (it's
+# written for the Compose v2 CLI, which infers the schema from `services:`
+# alone). The appliance only has the Debian-native `docker-compose` v1 CLI
+# available (see the package-lists comment for why: docker-compose-plugin/v2
+# isn't in Debian 12's apt repos without adding Docker's own repo). Without an
+# explicit version key, docker-compose v1 defaults to the legacy v1 schema,
+# which doesn't understand a top-level `services:` key at all. Prepending a
+# `version: "3.8"` line makes v1 parse it as the same schema Compose v2 uses.
+{
+  echo 'version: "3.8"'
+  sed \
+    -e 's#build: \./backend#image: casting-platform/backend:appliance#' \
+    -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
+    -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
+    -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
+    "$REPO_ROOT/docker-compose.yml"
+} > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
+
+echo "==> Staging appliance .env"
+# The repo's docker-compose.yml reads several vars (DATABASE_URL, JWT_SECRET,
+# PROXY_SHARED_SECRET, ADMIN_PASSWORD, ...) with no compose-level default for
+# some of them (e.g. DATABASE_URL). Without a .env file next to
+# docker-compose.yml on the appliance, `docker-compose up -d` would pass an
+# empty DATABASE_URL to the backend container, and Prisma throws at client
+# construction ("environment variable not found: DATABASE_URL"), crash-looping
+# the backend and failing the /health check. .env.example already carries a
+# consistent, working set of defaults used for local dev; reuse it verbatim.
+cp "$REPO_ROOT/.env.example" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
 
 cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EOF'
 #!/bin/sh
@@ -112,8 +151,8 @@ Requires=casting-platform-load-images.service
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/casting-platform
-ExecStart=/usr/bin/docker compose up -d
-ExecStop=/usr/bin/docker compose down
+ExecStart=/usr/bin/docker-compose up -d
+ExecStop=/usr/bin/docker-compose down
 
 [Install]
 WantedBy=multi-user.target
@@ -138,17 +177,67 @@ echo "==> Running live-build"
 #
 # NOTE: despite the flag being named --binary-images hdd, live-build's actual
 # output file for this image type is live-image-amd64.img, not .hdd.
+#
+# NOTE: --hdd-size explicitly overrides live-build's default "auto" sizing
+# (`du -ms` of the built chroot content, see /usr/lib/live/build/binary_hdd).
+# Auto-sizing produced an image too small to actually boot successfully: the
+# app-stack Docker tarballs baked into includes.chroot (~2.6GB) need roughly
+# their own size again in free space at first boot, since `docker load`
+# expands each tarball into Docker's own image store on top of the space the
+# tarball itself already occupies — auto-sizing doesn't account for this
+# runtime-only requirement, only for the static content size. Confirmed by an
+# actual boot: casting-platform-load-images.service failed with "no space
+# left on device" partway through loading images on an auto-sized image.
+# 8192 (MB) comfortably covers the ~936MB base OS + ~2.6GB of tarballs +
+# ~2.6GB for their loaded/expanded copies + headroom.
+# NOTE: --bootappend-live's value REPLACES the entire kernel append line
+# (live-build substitutes it wholesale into @APPEND_LIVE@ in live.cfg — see
+# /usr/lib/live/build/binary_syslinux — it does not add to a base string).
+# Confirmed the hard way: `--bootappend-live 'persistence'` alone produced
+# `append persistence` with `boot=live components` gone entirely, so the
+# initramfs never took the live-boot code path at all and dropped to a
+# BusyBox rescue shell ("No root device specified. Boot arguments must
+# include a root= parameter.") — diagnosed via a QEMU monitor screendump
+# since this image's kernel doesn't mirror console output to serial. The
+# live-amd64-failsafe entry's own literal append line confirms
+# `boot=live components` is the real baseline to preserve. `persistence`
+# itself is the parameter live-boot needs to activate persistent storage —
+# without it this is a plain live/RAM system: the whole root filesystem is
+# a read-only squashfs with a tmpfs overlay for writes, discarded on every
+# shutdown, which would silently discard network-config-service's config
+# changes and all other appliance state on every reboot.
 docker run --rm --privileged \
   --platform linux/amd64 \
   -v "$LB_DIR:/build-src" \
   debian:12 \
   bash -c "set -e && \
-    apt-get update && apt-get install -y live-build fdisk dosfstools parted && \
+    apt-get update && apt-get install -y live-build fdisk dosfstools parted kpartx e2fsprogs && \
     mkdir -p /build && cp -a /build-src/config /build/config && \
     cd /build && \
     lb config --distribution bookworm --architectures amd64 --binary-images hdd \
+      --hdd-size 8192 \
+      --bootappend-live 'boot=live components persistence' \
       --archive-areas 'main contrib non-free non-free-firmware' && \
     lb build && \
-    cp /build/live-image-amd64.img /build-src/live-image-amd64.img"
+    cp /build/live-image-amd64.img /build-src/live-image-amd64.img && \
+    echo '==> Adding a persistence partition' && \
+    IMG=/build-src/live-image-amd64.img && \
+    CURRENT_SIZE=\$(stat -c%s \"\$IMG\") && \
+    NEW_SIZE=\$((CURRENT_SIZE + 4294967296)) && \
+    truncate -s \"\$NEW_SIZE\" \"\$IMG\" && \
+    END_SECTOR=\$(parted -s \"\$IMG\" unit s print | awk '/^ 1/ {print \$3}' | tr -d 's') && \
+    parted -s \"\$IMG\" mkpart primary ext4 \"\$((END_SECTOR + 1))s\" 100% && \
+    LOOP=\$(losetup -f) && \
+    losetup -P \"\$LOOP\" \"\$IMG\" && \
+    kpartx -av \"\$LOOP\" && \
+    sleep 1 && \
+    MAPDEV=/dev/mapper/\$(basename \"\$LOOP\")p2 && \
+    mkfs.ext4 -L persistence \"\$MAPDEV\" && \
+    mkdir -p /mnt/persist && \
+    mount \"\$MAPDEV\" /mnt/persist && \
+    echo '/ union' > /mnt/persist/persistence.conf && \
+    umount /mnt/persist && \
+    kpartx -d \"\$LOOP\" && \
+    losetup -d \"\$LOOP\""
 
 echo "==> Build complete: $LB_DIR/live-image-amd64.img"

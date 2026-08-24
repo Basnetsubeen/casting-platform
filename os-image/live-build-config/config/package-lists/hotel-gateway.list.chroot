@@ -15,14 +15,24 @@
 #   `docker-compose`, not `docker compose`). The v2 plugin is distributed
 #   solely via Docker Inc.'s own apt repo (download.docker.com), which this
 #   config does not add. Listing it here as-is would break `lb build` at the
-#   package-installation step. FOR TASK 5 (or whichever task needs `docker
-#   compose`): add Docker's official apt repo + signing key via
-#   config/archives/docker.list.chroot (+ .key.chroot) before adding this
-#   package back, or switch to the Debian-native `docker-compose` binary if
-#   the v1 CLI syntax is acceptable.
+#   package-installation step.
+#
+#   RESOLVED in Task 5: went with the Debian-native `docker-compose` (v1)
+#   below rather than adding Docker's official apt repo. Reasoning: pulling in
+#   download.docker.com would also need a GPG signing key wired through
+#   live-build's config/archives/*.key.chroot mechanism, whose exact expected
+#   key format/mechanism varies across live-build versions and apt-key's
+#   deprecation in bookworm — a real risk of a late, hard-to-diagnose failure
+#   after the ~hour-plus chroot+kernel build stages already ran. `docker-compose`
+#   v1 is a plain apt package with no extra repo/key needed. The one thing v1
+#   requires that v2 doesn't: a `version:` key in the compose file (v1 defaults
+#   to the legacy no-`services:`-key schema without one) — build.sh's generated
+#   docker-compose.yml now prepends `version: "3.8"` to handle this.
+docker-compose
 docker.io
 nftables
 avahi-daemon
 openssh-server
 nodejs
 ca-certificates
+curl

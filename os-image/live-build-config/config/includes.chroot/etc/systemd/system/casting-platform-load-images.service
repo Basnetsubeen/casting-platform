@@ -1,0 +1,13 @@
+[Unit]
+Description=Load casting-platform Docker images from the appliance image
+After=docker.service
+Before=casting-platform.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/casting-platform/load-images.sh
+
+[Install]
+WantedBy=multi-user.target
