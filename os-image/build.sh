@@ -5,10 +5,15 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LB_DIR="$REPO_ROOT/os-image/live-build-config"
 
 AUTHORIZED_KEYS=""
+ENV_FILE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --authorized-keys)
       AUTHORIZED_KEYS="$2"
+      shift 2
+      ;;
+    --env-file)
+      ENV_FILE="$2"
       shift 2
       ;;
     *)
@@ -24,6 +29,20 @@ if [[ -z "$AUTHORIZED_KEYS" ]]; then
 fi
 if [[ ! -f "$AUTHORIZED_KEYS" ]]; then
   echo "error: authorized_keys file not found at: $AUTHORIZED_KEYS" >&2
+  exit 1
+fi
+if [[ -z "$ENV_FILE" ]]; then
+  # NOTE: .env.example's values (JWT_SECRET, ADMIN_PASSWORD,
+  # PROXY_SHARED_SECRET, POSTGRES_PASSWORD, ...) are development defaults,
+  # not real secrets — baking them into every appliance image built from
+  # this script would put the same hardcoded application credentials on
+  # every unit, the exact class of problem --authorized-keys already
+  # guards against for SSH. Same policy here: no default, fail loudly.
+  echo "error: --env-file <path> is required (no default app secrets are ever baked in — .env.example's values are dev-only defaults, not real secrets)" >&2
+  exit 1
+fi
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "error: env file not found at: $ENV_FILE" >&2
   exit 1
 fi
 
@@ -105,9 +124,10 @@ echo "==> Staging appliance .env"
 # docker-compose.yml on the appliance, `docker-compose up -d` would pass an
 # empty DATABASE_URL to the backend container, and Prisma throws at client
 # construction ("environment variable not found: DATABASE_URL"), crash-looping
-# the backend and failing the /health check. .env.example already carries a
-# consistent, working set of defaults used for local dev; reuse it verbatim.
-cp "$REPO_ROOT/.env.example" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
+# the backend and failing the /health check. The caller-supplied --env-file
+# (real per-deployment secrets, required — see the argument check above) is
+# staged here, never .env.example's dev-only placeholder values.
+cp "$ENV_FILE" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
 
 cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EOF'
 #!/bin/sh
