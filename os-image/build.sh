@@ -61,11 +61,28 @@ echo "==> Building network-config-service"
 (cd "$REPO_ROOT/network-config-service" && npm ci && npm run build)
 
 echo "==> Staging network-config-service into the image"
+# NOTE: staging dist/package.json/package-lock.json alone is NOT enough to
+# run the service — tsc doesn't bundle, so dist/*.js still has bare
+# `import fastify from "fastify"` etc. that need a real node_modules/ at
+# runtime, and nothing installed it on the appliance (npm isn't even in the
+# package list). Without this, ExecStart dies with ERR_MODULE_NOT_FOUND and
+# Restart=on-failure crash-loops it forever — invisible to a boot-time test
+# that only checks `systemctl is-enabled` (which reports "enabled" for a
+# unit that has never once successfully started; is-active or a real port
+# probe is what actually proves it's running — see qemu-test.sh).
+# `npm ci --prefix <dir>` installs into <dir>/node_modules using
+# <dir>/package.json + package-lock.json without touching this repo's own
+# node_modules (already staged into the image dir before this runs), and
+# `--omit=dev` keeps it to the 3 real runtime deps (fastify,
+# @fastify/sensible, zod) and their transitive deps only — confirmed
+# pure-JS, no native .node binaries, so a tree built on this arm64 host is
+# safe to run on the amd64 appliance.
 mkdir -p "$LB_DIR/config/includes.chroot/opt/network-config-service"
 cp -r "$REPO_ROOT/network-config-service/dist" \
       "$REPO_ROOT/network-config-service/package.json" \
       "$REPO_ROOT/network-config-service/package-lock.json" \
       "$LB_DIR/config/includes.chroot/opt/network-config-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/network-config-service"
 mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
 cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
@@ -128,6 +145,7 @@ echo "==> Staging appliance .env"
 # (real per-deployment secrets, required — see the argument check above) is
 # staged here, never .env.example's dev-only placeholder values.
 cp "$ENV_FILE" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
+chmod 600 "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
 
 cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EOF'
 #!/bin/sh

@@ -62,10 +62,18 @@ ssh "${SSH_OPTS[@]}" root@localhost "sshd -T | grep -i passwordauthentication" |
   && echo "PASS: password authentication disabled" \
   || { echo "FAIL: password authentication is not disabled" >&2; exit 1; }
 
-echo "==> Checking network-config-service is enabled"
-ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-enabled network-config-service" | grep -q enabled \
-  && echo "PASS: network-config-service enabled" \
-  || { echo "FAIL: network-config-service not enabled" >&2; exit 1; }
+# NOTE: is-enabled only proves the unit is configured to start, not that it
+# stayed running — a unit whose ExecStart dies instantly (e.g. a missing
+# runtime dependency) still reports "enabled" while Restart=on-failure
+# crash-loops it forever. is-active plus a real request against the
+# service's own HTTP port is what actually proves it's alive.
+echo "==> Checking network-config-service is active and serving"
+ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service" | grep -q "^active$" \
+  && echo "PASS: network-config-service active" \
+  || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "curl -sf localhost:4200/health" | grep -q '"ok":true' \
+  && echo "PASS: network-config-service /health OK" \
+  || { echo "FAIL: network-config-service /health did not return ok:true" >&2; exit 1; }
 
 # NOTE: 8 minutes was not enough on a genuinely cold first boot — loading all
 # 5 Docker image tarballs (~2.6GB total) via the devicemapper storage driver
@@ -112,16 +120,24 @@ done
 
 echo "==> Checking persistence: writing a marker, rebooting, confirming it survives"
 ssh "${SSH_OPTS[@]}" root@localhost "echo persisted-ok > /root/persistence-marker"
+# NOTE: capture the kernel's boot_id before rebooting and require it to
+# differ afterward. Without this, a slow-to-drop sshd could let the FIRST
+# post-reboot-command SSH probe still succeed against the PRE-reboot kernel
+# (the "reboot" command returns immediately, before the machine actually
+# goes down), making the marker read trivially pass without a reboot ever
+# having happened — a false pass, not a real persistence proof.
+PRE_BOOT_ID=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
 ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true
-echo "==> Waiting for SSH after reboot (up to 6 minutes)"
+echo "==> Waiting for a NEW boot (different boot_id) after reboot (up to 6 minutes)"
 sleep 10
 for i in $(seq 1 72); do
-  if ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null; then
-    echo "==> SSH reachable again after ~$((i * 5))s"
+  POST_BOOT_ID=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id" 2>/dev/null || true)
+  if [[ -n "$POST_BOOT_ID" && "$POST_BOOT_ID" != "$PRE_BOOT_ID" ]]; then
+    echo "==> New boot confirmed (boot_id changed) after ~$((i * 5))s"
     break
   fi
   if [[ "$i" -eq 72 ]]; then
-    echo "FAIL: SSH not reachable after reboot within 6 minutes" >&2
+    echo "FAIL: no new boot_id observed after reboot within 6 minutes (still $PRE_BOOT_ID or unreachable)" >&2
     exit 1
   fi
   sleep 5
