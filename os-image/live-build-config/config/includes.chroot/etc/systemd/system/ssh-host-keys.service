@@ -1,0 +1,11 @@
+[Unit]
+Description=Generate SSH host keys if missing (unique per appliance instance)
+Before=ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

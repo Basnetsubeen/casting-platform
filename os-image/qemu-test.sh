@@ -71,9 +71,22 @@ echo "==> Checking network-config-service is active and serving"
 ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service" | grep -q "^active$" \
   && echo "PASS: network-config-service active" \
   || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
-ssh "${SSH_OPTS[@]}" root@localhost "curl -sf localhost:4200/health" | grep -q '"ok":true' \
-  && echo "PASS: network-config-service /health OK" \
-  || { echo "FAIL: network-config-service /health did not return ok:true" >&2; exit 1; }
+# NOTE: retrying rather than checking once, same reasoning as the backend
+# health check below — is-active only proves the process forked, not that
+# Fastify has finished binding its listener yet.
+for i in $(seq 1 12); do
+  NCS_HEALTH=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf localhost:4200/health" 2>/dev/null || true)
+  if echo "$NCS_HEALTH" | grep -q '"ok":true'; then
+    echo "PASS: network-config-service /health OK after ~$((i * 5))s"
+    break
+  fi
+  if [[ "$i" -eq 12 ]]; then
+    echo "FAIL: network-config-service /health did not return ok:true after 1 minute" >&2
+    ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u network-config-service --no-pager -l | tail -30; ss -tlnp | grep 4200" >&2 || true
+    exit 1
+  fi
+  sleep 5
+done
 
 # NOTE: 8 minutes was not enough on a genuinely cold first boot — loading all
 # 5 Docker image tarballs (~2.6GB total) via the devicemapper storage driver

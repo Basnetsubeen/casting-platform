@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove live-config's default user account and passwordless sudo grant
+After=live-config.service
+Wants=live-config.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'userdel -r -f user 2>/dev/null; rm -f /etc/sudoers.d/live; exit 0'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
