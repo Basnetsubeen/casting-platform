@@ -62,6 +62,24 @@ ssh "${SSH_OPTS[@]}" root@localhost "sshd -T | grep -i passwordauthentication" |
   && echo "PASS: password authentication disabled" \
   || { echo "FAIL: password authentication is not disabled" >&2; exit 1; }
 
+# NOTE: this checks the FIX, not just the bug's absence by inference — a
+# prior investigation in this branch found live-config's default `user`
+# account had automatic console login AND passwordless sudo to root
+# (confirmed via `sudo -n id` -> uid=0 at an actual console). The fix
+# (lock-down-live-console.service) was verified only by reasoning about its
+# ExecStart at the time, not by re-checking a real boot — the same class of
+# blind spot as the original is-enabled-vs-is-active bug. Checking for real
+# here: the account must not exist, and its sudoers grant must be gone.
+echo "==> Checking live-config's default console account was removed"
+if ssh "${SSH_OPTS[@]}" root@localhost "id user" 2>/dev/null; then
+  echo "FAIL: the 'user' account still exists — console lockdown did not run or failed" >&2
+  exit 1
+fi
+echo "PASS: 'user' account does not exist"
+ssh "${SSH_OPTS[@]}" root@localhost "test ! -e /etc/sudoers.d/live" \
+  && echo "PASS: /etc/sudoers.d/live grant file does not exist" \
+  || { echo "FAIL: /etc/sudoers.d/live still exists" >&2; exit 1; }
+
 # NOTE: is-enabled only proves the unit is configured to start, not that it
 # stayed running — a unit whose ExecStart dies instantly (e.g. a missing
 # runtime dependency) still reports "enabled" while Restart=on-failure
