@@ -151,3 +151,24 @@ consistent with `network-config-service`'s own plan.
 - Fleet SSH key provisioning — this spec's per-build key is a stand-in until the fleet
   control-plane work (flagged during the earlier "thousands of hotels" roadmap discussion)
   designs real per-box identity.
+
+**Blocking before any real hardware/network deployment** (found during implementation's final
+review, deliberately deferred rather than fixed here — this spec's goal was proving the image
+boots and runs the stack, not hardening default network posture):
+
+- `network-config-service` binds to `127.0.0.1` by default
+  (`network-config-service/src/index.ts`), but the Dockerized `backend` reaches it via
+  `docker-compose.yml`'s `NETWORK_CONFIG_URL: http://host.docker.internal:4200` +
+  `extra_hosts: host-gateway` — on the appliance's native Linux Docker (unlike this
+  spec's macOS dev/build host), `host-gateway` resolves to the docker0 bridge gateway IP, not
+  loopback, so a loopback-only listener refuses that connection. The CMS's port-role UI
+  (`network-admin-ui-integration`) would not actually work on real hardware until this is
+  resolved — needs `network-config-service` reachable from the docker bridge without being
+  exposed more broadly than that.
+- No baseline firewall exists before an operator configures anything: `nftables` is installed
+  but nothing enables it or stages a ruleset, and `docker-compose.yml` publishes Postgres
+  (5432) and the other app ports on `0.0.0.0` — reachable from any connected network segment,
+  including the guest Wi-Fi this gateway exists to isolate, until `network-config-service`
+  itself generates and applies a real ruleset (which only happens once a port role config is
+  submitted). A default-secure baseline for the pre-configuration window needs its own design
+  pass, likely alongside whichever spec addresses first-boot/zero-touch provisioning.
