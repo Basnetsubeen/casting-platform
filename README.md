@@ -2,6 +2,9 @@
 
 Multi-tenant hospitality TV management system inspired by Nonius.
 
+> For the full local dev setup, `network-config-service`, and building/testing the bootable
+> appliance OS image, see [`docs/RUNNING_AND_TESTING.md`](docs/RUNNING_AND_TESTING.md).
+
 ## Services
 
 - `backend`: Fastify + Prisma + PostgreSQL API for room/menu/pairing/session lifecycle.
