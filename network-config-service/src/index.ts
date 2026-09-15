@@ -22,7 +22,7 @@ async function main(): Promise<void> {
   const app = buildApp({ paths, zones, runner });
   await prepareSocketPath(socketPath);
   await app.listen({ path: socketPath });
-  await fs.chmod(socketPath, 0o666);
+  await fs.chmod(socketPath, 0o600);
 }
 
 main().catch((err) => {
