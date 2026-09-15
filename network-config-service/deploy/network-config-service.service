@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
-Environment=NETWORK_CONFIG_PORT=4200
-Environment=NETWORK_CONFIG_HOST=127.0.0.1
+RuntimeDirectory=network-config-service
+Environment=NETWORK_CONFIG_SOCKET_PATH=/run/network-config-service/network-config.sock
 Environment=NETWORKD_DIR=/etc/systemd/network
 Environment=NFTABLES_CONF_PATH=/etc/nftables.conf
 Environment=PORTS_CONFIG_PATH=/etc/network-config-service/ports.json

@@ -10,9 +10,14 @@ npm install
 npm run dev
 ```
 
-Listens on `127.0.0.1:4200` by default. `GET /ports` and `PUT /ports/:portId` will fail on a
+Listens on a Unix domain socket at `/tmp/network-config-service/network-config.sock` by default
+(override with `NETWORK_CONFIG_SOCKET_PATH`). `GET /ports` and `PUT /ports/:portId` will fail on a
 non-Linux dev machine once they try to call `nft`/`networkctl` — that's expected; the test
 suite (`npm test`) covers the logic without touching the real system.
+
+```bash
+curl --unix-socket /tmp/network-config-service/network-config.sock http://localhost/health
+```
 
 ## API
 
