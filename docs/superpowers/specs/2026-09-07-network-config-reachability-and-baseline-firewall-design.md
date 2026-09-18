@@ -55,9 +55,15 @@ interface at all.
 - `index.ts`: `app.listen({ port, host })` → `app.listen({ path: socketPath })`, where
   `socketPath = process.env.NETWORK_CONFIG_SOCKET_PATH ?? "/run/network-config-service/network-config.sock"`.
   The `NETWORK_CONFIG_PORT`/`NETWORK_CONFIG_HOST` env vars are removed.
-- Socket file permissions set to `0666` immediately after `listen()` resolves. Safe because
-  reachability is already gated by filesystem access to that path (only reachable via the
-  explicit bind-mount below, or local/root access to the box).
+- Socket file permissions set to `0600` immediately after `listen()` resolves. Both
+  `network-config-service` and the `backend` container connect as root (no `USER` directive in
+  `backend/Dockerfile`, no Docker user-namespace remapping), so owner-only access is sufficient for
+  the intended caller while denying any other local, unprivileged process on the appliance the
+  ability to drive `PUT /ports/:portId` (which rewrites `nftables`/`systemd-networkd` config as
+  root). An earlier draft of this spec used `0666`, reasoned to be safe because reachability was
+  "already gated by filesystem access to that path" — that reasoning didn't hold in practice, since
+  `/run` and its subdirectories are typically world-traversable, so `0666` really did leave the
+  socket reachable by any local user, not just the intended Docker bind-mount.
 - `network-config-service.service` (systemd unit): add `RuntimeDirectory=network-config-service`
   so `/run/network-config-service/` exists with correct ownership before the service starts; set
   `NETWORK_CONFIG_SOCKET_PATH` accordingly; remove the two TCP env vars.

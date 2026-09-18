@@ -104,6 +104,14 @@ export async function prepareSocketPath(socketPath: string): Promise<void> {
 Run: `cd network-config-service && npx vitest run test/socket.test.ts`
 Expected: PASS (3 tests)
 
+> **Amendment (post Task-1-review):** the socket permissions below were changed from `0o666`
+> to `0o600` after the task reviewer flagged that `0666` leaves the socket reachable by any local
+> unprivileged process (`/run` and its subdirectories are typically world-traversable), not just
+> the intended Docker bind-mount. `0600` is sufficient because both `network-config-service` and
+> the `backend` container connect as root (no `USER` directive in `backend/Dockerfile`, no Docker
+> user-namespace remapping). Confirmed with the user before amending. The design spec was updated
+> to match.
+
 - [ ] **Step 5: Rewrite `index.ts` to listen on the socket**
 
 Replace the full contents of `network-config-service/src/index.ts`:
@@ -133,7 +141,7 @@ async function main(): Promise<void> {
   const app = buildApp({ paths, zones, runner });
   await prepareSocketPath(socketPath);
   await app.listen({ path: socketPath });
-  await fs.chmod(socketPath, 0o666);
+  await fs.chmod(socketPath, 0o600);
 }
 
 main().catch((err) => {
