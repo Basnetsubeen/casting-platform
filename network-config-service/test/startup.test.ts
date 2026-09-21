@@ -30,7 +30,7 @@ describe("applyStartupPortsConfig", () => {
     const runner: CommandRunner = { run: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }) };
     const p = paths(dir);
 
-    await applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner);
+    await applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner, "linux");
 
     const nftContent = await readFile(p.nftablesConfPath, "utf8");
     expect(nftContent).toContain("table inet hotelgw");
@@ -48,7 +48,7 @@ describe("applyStartupPortsConfig", () => {
     trunk.vlanIds = [31];
     await savePortsConfig(persisted, p.portsConfigPath);
 
-    await applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner);
+    await applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner, "linux");
 
     const networkdFiles = await readdir(p.networkdDir);
     expect(networkdFiles).toContain("20-vlan31.netdev");
@@ -61,8 +61,28 @@ describe("applyStartupPortsConfig", () => {
     };
     const p = paths(dir);
 
-    await expect(applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner)).rejects.toThrow(
-      /failed validation/,
-    );
+    await expect(
+      applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner, "linux"),
+    ).rejects.toThrow(/failed validation/);
+  });
+
+  it("returns true after applying on linux", async () => {
+    const runner: CommandRunner = { run: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }) };
+
+    const applied = await applyStartupPortsConfig(paths(dir), DEFAULT_ZONE_CONFIG, runner, "linux");
+
+    expect(applied).toBe(true);
+    expect(runner.run).toHaveBeenCalled();
+  });
+
+  it("does nothing and returns false on a non-Linux platform (dev machine)", async () => {
+    const runner: CommandRunner = { run: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }) };
+    const p = paths(dir);
+
+    const applied = await applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner, "darwin");
+
+    expect(applied).toBe(false);
+    expect(runner.run).not.toHaveBeenCalled();
+    expect(await readdir(dir)).toEqual([]);
   });
 });

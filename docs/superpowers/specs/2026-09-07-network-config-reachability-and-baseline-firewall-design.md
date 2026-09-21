@@ -100,7 +100,9 @@ pre-configuration exposure window described in finding 2.
 
 Failure handling: if `applyPortsConfig()` throws at startup (e.g. `nft` missing, permission
 error), log and `process.exit(1)`, matching how an `app.listen()` failure is already handled —
-never serve the HTTP API with no ruleset in effect.
+never serve the HTTP API with no ruleset in effect. Startup-apply is skipped
+on non-Linux platforms (the appliance is always Linux), so local development on macOS keeps
+working with zero configuration; a warning is logged instead. On Linux it still exits 1 on failure.
 
 ## 3. Postgres exposure
 

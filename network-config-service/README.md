@@ -15,6 +15,9 @@ Listens on a Unix domain socket at `/tmp/network-config-service/network-config.s
 non-Linux dev machine once they try to call `nft`/`networkctl` — that's expected; the test
 suite (`npm test`) covers the logic without touching the real system.
 
+On non-Linux platforms the startup ruleset apply is skipped (with a warning), so the service still starts
+with no configuration; on Linux a failed startup apply exits with status 1.
+
 ```bash
 curl --unix-socket /tmp/network-config-service/network-config.sock http://localhost/health
 ```

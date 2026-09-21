@@ -17,7 +17,12 @@ const zones = DEFAULT_ZONE_CONFIG;
 const runner = new SystemCommandRunner();
 
 async function main(): Promise<void> {
-  await applyStartupPortsConfig(paths, zones, runner);
+  const applied = await applyStartupPortsConfig(paths, zones, runner);
+  if (!applied) {
+    console.warn(
+      `network-config-service: skipping startup ruleset apply on non-Linux platform (${process.platform}) — dev mode, no firewall is being applied`,
+    );
+  }
 
   const app = buildApp({ paths, zones, runner });
   await prepareSocketPath(socketPath);

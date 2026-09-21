@@ -6,7 +6,11 @@ export async function applyStartupPortsConfig(
   paths: ApplyPaths,
   zones: ZoneConfig,
   runner: CommandRunner,
-): Promise<void> {
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  // The appliance is always Linux; on a dev machine /etc/nftables.conf etc. aren't writable.
+  if (platform !== "linux") return false;
   const config = await loadPortsConfig(paths.portsConfigPath);
   await applyPortsConfig(config, zones, runner, paths);
+  return true;
 }

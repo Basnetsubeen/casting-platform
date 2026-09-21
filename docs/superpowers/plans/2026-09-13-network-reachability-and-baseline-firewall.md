@@ -307,6 +307,14 @@ describe("applyStartupPortsConfig", () => {
 Run: `cd network-config-service && npx vitest run test/startup.test.ts`
 Expected: FAIL — `Cannot find module '../src/startup.js'`
 
+> **Amendment (post Task-2 controller check):** `applyStartupPortsConfig` takes a fourth
+> parameter `platform: NodeJS.Platform = process.platform` and returns `Promise<boolean>`. On any
+> non-Linux platform it does nothing (no file access, no runner calls) and returns `false`;
+> `index.ts` logs a one-line `console.warn` and still starts the server. Reason: the unconditional
+> startup apply broke `npm run dev` on macOS with `EACCES ... /etc/nftables.conf.staged`, violating
+> the "local dev works with zero configuration" constraint. On Linux behaviour is unchanged (apply
+> failure still exits 1). The step 1/3 code below is the original version and predates this change.
+
 - [ ] **Step 3: Write `applyStartupPortsConfig`**
 
 Create `network-config-service/src/startup.ts`:
