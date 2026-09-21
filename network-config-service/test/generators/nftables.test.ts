@@ -63,6 +63,41 @@ describe("generateNftablesRuleset", () => {
     expect(ruleset).toContain('oifname "eth0" masquerade;');
   });
 
+  it("accepts SSH on the WAN interface so remote support survives the boot-time default-drop input policy", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).toContain(
+      'iifname "eth0" tcp dport 22 accept comment "SSH (key-only) for remote support"',
+    );
+  });
+
+  it("tracks the WAN role's interface for the SSH accept when WAN is on another port", () => {
+    const config = defaultPortsConfig();
+    const oldWan = config.ports.find((p) => p.portId === "port1")!;
+    const newWan = config.ports.find((p) => p.portId === "port4")!;
+    oldWan.role = "SPARE";
+    newWan.role = "WAN";
+
+    const ruleset = generateNftablesRuleset(config, DEFAULT_ZONE_CONFIG);
+
+    expect(ruleset).toContain(
+      'iifname "eth3" tcp dport 22 accept comment "SSH (key-only) for remote support"',
+    );
+    expect(ruleset).not.toContain('iifname "eth0" tcp dport 22');
+  });
+
+  it("forwards traffic entering from Docker's default and compose bridges so container networking is not cut by the default-drop forward policy", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    const forwardChain = ruleset.slice(ruleset.indexOf("chain forward {"), ruleset.indexOf("chain output {"));
+    expect(forwardChain).toContain('iifname "docker0" accept comment "Docker default bridge"');
+    expect(forwardChain).toContain('iifname "br-*" accept comment "Docker compose bridges"');
+  });
+
+  it("never accepts forwarding towards Docker bridges, which would expose every published container port to guest VLANs", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).not.toContain('oifname "br-*"');
+    expect(ruleset).not.toContain('oifname "docker0"');
+  });
+
   it("throws if a required role is missing", () => {
     const config = defaultPortsConfig();
     const wan = config.ports.find((p) => p.role === "WAN")!;

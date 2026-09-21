@@ -140,3 +140,11 @@ host-level access to Postgres.
   own design pass — likely involving Docker's `DOCKER-USER`-equivalent hook point or not
   publishing those ports to `0.0.0.0` at all — and real hardware to verify meaningfully, matching
   `network-config-service`'s own existing manual-verification story for real NIC behavior.
+- **Baseline stopgap allowances and the per-VLAN published-port rules.** The baseline ruleset now
+  allows WAN `tcp/22` and forwards traffic entering from Docker bridges (`docker0`, `br-*`) as a
+  stopgap so applying it at every boot neither locks out SSH nor breaks container networking. The
+  existing per-VLAN published-port forward rules match `ip daddr <opsIp>`, which never matches
+  DNAT'd Docker-published ports (the post-DNAT destination is the container IP), so they currently
+  over-block. The proper fix (matching `ct original ip daddr` / `ct original proto-dst`) needs its
+  own design pass and real-hardware-style verification. Also, the `5432` in the Corporate rule is
+  dead now that Postgres is no longer published.

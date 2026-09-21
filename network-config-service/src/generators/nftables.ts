@@ -41,6 +41,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(`    iifname "${tvIf}" udp dport 5353 accept comment "mDNS to Avahi reflector"`);
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
   }
+  lines.push(
+    `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,
+  );
   lines.push("  }");
   lines.push("");
   lines.push("  chain forward {");
@@ -63,6 +66,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push(
     `    iifname "${hotspotPort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Guest -> internet"`,
   );
+  // Docker bridge traffic must not hit the default-drop forward policy.
+  lines.push('    iifname "docker0" accept comment "Docker default bridge"');
+  lines.push('    iifname "br-*" accept comment "Docker compose bridges"');
   lines.push("  }");
   lines.push("");
   lines.push("  chain output {");
