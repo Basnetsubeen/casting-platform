@@ -24,8 +24,8 @@ const cleanupIntervalSeconds = Number(
 const castingProxyUrl =
   process.env.CASTING_PROXY_URL ?? "http://casting-proxy:4100";
 const proxySharedSecret = process.env.PROXY_SHARED_SECRET ?? "proxy-secret";
-const networkConfigUrl =
-  process.env.NETWORK_CONFIG_URL ?? "http://localhost:4200";
+const networkConfigSocketPath =
+  process.env.NETWORK_CONFIG_SOCKET_PATH ?? "/tmp/network-config-service/network-config.sock";
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -397,7 +397,7 @@ app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply
   return { payload: row.payload };
 });
 
-registerNetworkRoutes(app, networkConfigUrl);
+registerNetworkRoutes(app, networkConfigSocketPath);
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
