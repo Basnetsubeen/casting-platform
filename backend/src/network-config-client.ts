@@ -5,8 +5,21 @@ export interface UpstreamResponse {
   body: unknown;
 }
 
+const agents = new Map<string, Agent>();
+
 function dispatcherFor(socketPath: string): Agent {
-  return new Agent({ connect: { socketPath } });
+  let agent = agents.get(socketPath);
+  if (!agent) {
+    agent = new Agent({ connect: { socketPath } });
+    agents.set(socketPath, agent);
+  }
+  return agent;
+}
+
+export async function closeNetworkConfigAgents(): Promise<void> {
+  const open = [...agents.values()];
+  agents.clear();
+  await Promise.all(open.map((agent) => agent.close()));
 }
 
 export async function fetchPorts(socketPath: string): Promise<UpstreamResponse> {
