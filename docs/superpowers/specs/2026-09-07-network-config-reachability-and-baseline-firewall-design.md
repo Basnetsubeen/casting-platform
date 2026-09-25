@@ -53,7 +53,9 @@ interface at all.
 
 **`network-config-service` side:**
 - `index.ts`: `app.listen({ port, host })` → `app.listen({ path: socketPath })`, where
-  `socketPath = process.env.NETWORK_CONFIG_SOCKET_PATH ?? "/run/network-config-service/network-config.sock"`.
+  `socketPath = process.env.NETWORK_CONFIG_SOCKET_PATH ?? "/tmp/network-config-service/network-config.sock"`
+  (a zero-configuration local-dev default; the appliance's systemd unit overrides it to
+  `/run/network-config-service/network-config.sock`).
   The `NETWORK_CONFIG_PORT`/`NETWORK_CONFIG_HOST` env vars are removed.
 - Socket file permissions set to `0600` immediately after `listen()` resolves. Both
   `network-config-service` and the `backend` container connect as root (no `USER` directive in
@@ -81,9 +83,17 @@ interface at all.
 - `backend`'s `NETWORK_CONFIG_URL`/`extra_hosts: host.docker.internal:host-gateway` are replaced
   with `NETWORK_CONFIG_SOCKET_PATH=/run/network-config-service/network-config.sock`.
 - **Local dev** (network-config-service run via `npm run dev` directly on the host, not in
-  Docker): same bind-mount pattern, pointed at a repo-local, non-root-writable directory —
-  `./.run/network-config-service/` (gitignored) — instead of `/run`, overridable via the same env
-  var for both processes so dev and appliance behavior stay consistent.
+  Docker): the repo compose file bind-mounts `${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}`
+  (writable without root, outside the repo, so no gitignore entry) to `/run/network-config-service`
+  in the container; `os-image/build.sh` bakes the appliance's compose file to the real
+  `/run/network-config-service`. **Known limitation:** this cannot work through Docker Desktop on
+  macOS — a container cannot connect to a Unix socket created by a macOS host process, even when
+  bind-mounted (verified: `ECONNREFUSED`). The CMS Network section therefore needs Linux (the
+  appliance image, or a Linux host/VM); it degrades to a 502 "service unavailable" on a Mac.
+- The systemd unit also sets `RuntimeDirectoryPreserve=yes`: without it systemd deletes
+  `/run/network-config-service` when the daemon stops or restarts, and the backend container's
+  bind mount keeps pointing at the deleted directory, silently severing backend -> daemon until the
+  container restarts. Verified by a QEMU check that restarts the daemon and re-calls it.
 
 ## 2. Baseline firewall: apply on startup, not just on PUT
 
@@ -148,3 +158,32 @@ host-level access to Postgres.
   over-block. The proper fix (matching `ct original ip daddr` / `ct original proto-dst`) needs its
   own design pass and real-hardware-style verification. Also, the `5432` in the Corporate rule is
   dead now that Postgres is no longer published.
+
+## Findings from verifying on a real Linux boot (post-implementation)
+
+Booting the built image (unmodified `os-image/qemu-test.sh`, pristine first boot) surfaced problems
+no unit test could, all fixed in the image build unless listed as open below:
+
+- **`systemd-networkd` was never enabled.** The daemon's startup apply calls `networkctl reload`,
+  which failed with "Unit dbus-org.freedesktop.network1.service not found", so the daemon exited 1
+  and systemd restarted it every 2 seconds (120+ times), starving the emulated CPU. Fixed by hook
+  `0015-enable-networkd`. (Before this work the daemon never ran `networkctl` at boot, so the gap
+  was invisible.)
+- **NICs were `ens3`, not `eth0`.** The whole port model and every generated rule are keyed on
+  `eth0`..`eth5`; fixed with `net.ifnames=0 biosdevname=0` on the kernel command line. Without it
+  the WAN SSH allowance matched nothing.
+- **Build environment:** a full Docker VM disk truncates apt downloads and surfaces as "invalid
+  signature" late in the build; `build.sh` now fails fast on < 20 GB free.
+
+## Open items added by real-boot verification
+
+- **The appliance never applies the Prisma schema.** The backend crashes on a missing
+  `public."CastSession"` table when its session-cleanup job first runs, and `tsx watch` keeps the
+  container "Up" with nothing listening, so the app stack is only intermittently reachable. Earlier
+  `backend /health` checks passed by catching the window before the first crash. A follow-up task
+  was raised. The QEMU test's backend->daemon check therefore calls the client code inside the
+  container instead of going through the backend's HTTP routes.
+- **NIC naming on real hardware** is `ethN` in kernel enumeration order, which is not stable across
+  boards; hardware qualification needs an explicit MAC/PCI-path -> port mapping.
+- **ifupdown's `dhclient` and `systemd-networkd` both manage `eth0`.** Works in testing; the
+  appliance should have a single owner.

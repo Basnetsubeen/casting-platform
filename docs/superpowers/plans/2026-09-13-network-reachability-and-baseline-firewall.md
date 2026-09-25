@@ -998,3 +998,33 @@ git commit -m "docs: update runbook for the Unix-socket network-config-service w
 - **Placeholder scan:** none found — every step has complete, copy-pasteable code or an exact
   command with expected output.
 - **Type consistency:** `applyStartupPortsConfig(paths: ApplyPaths, zones: ZoneConfig, runner: CommandRunner)` (Task 2) matches its only call site in `index.ts` (Task 1) exactly; `registerNetworkRoutes(app, networkConfigSocketPath)` (Task 4) matches its only call site in `backend/src/index.ts` (Task 4) exactly; `fetchPorts`/`putPort`'s new socket-path-first-argument signature (Task 3) matches how `network-routes.ts` calls them (Task 4) exactly.
+
+---
+
+## Execution deviations (recorded after implementation)
+
+Each was confirmed with the user or forced by evidence from real execution; none were made silently.
+
+- **Task 1:** socket mode `0600` instead of `0666` (reviewer finding; user-approved).
+- **Task 2 follow-up:** startup-apply is skipped on non-Linux, otherwise `npm run dev` exits with
+  `EACCES` on `/etc/nftables.conf.staged` on a dev Mac (user-approved).
+- **Task 3:** one undici `Agent` cached per socket path instead of one per call, plus an exported
+  `closeNetworkConfigAgents()` for tests; `engines.node` raised to `>=20.18.1` to match undici 7
+  (reviewer finding; user-approved).
+- **Task 5:** the planned local `docker compose up` end-to-end could not work on macOS — Docker
+  Desktop cannot connect to a host-created Unix socket through a bind mount (`ECONNREFUSED`,
+  verified). Decision (user): document it and verify on Linux instead.
+- **New Task 5b (not in the original plan):** the baseline ruleset applied at every boot would have
+  locked out SSH and dropped Docker bridge traffic. Added WAN `tcp/22` and `docker0`/`br-*` forward
+  accepts (validated with real `nft` on Debian 12), and `RuntimeDirectoryPreserve=yes`. The proper
+  per-VLAN published-port rules stay an open item (user-approved scope).
+- **Task 6 (QEMU verification), findings that changed the work:** `systemd-networkd` was never
+  enabled (new hook `0015-enable-networkd`); NICs were `ens3` (added `net.ifnames=0
+  biosdevname=0`); the backend's HTTP login route cannot be used for the backend->daemon check
+  because the appliance never applies the Prisma schema (the backend crashes on a missing table), so
+  the check calls the real client code inside the backend container instead; added a Docker-disk
+  preflight to `build.sh`. Mutation testing by a second full rebuild was replaced by: the earlier
+  image (without the networkd hook) demonstrably had no `hotelgw` tables, and the delete-baseline +
+  restart check proves apply-on-startup directly.
+- **Local environment only (not in the repo):** this Mac has no Rosetta, so QEMU ran in an arm64
+  Linux container behind a `qemu-system-x86_64` wrapper, and `PATH` had to prefer native `ssh`.

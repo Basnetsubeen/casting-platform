@@ -16,11 +16,14 @@ each piece, and the bottom of this doc for what's still incomplete or explicitly
 ┌───────────────────────────┐   ┌──────────────────────────┐
 │ backend (Fastify, :4000)  │   │ tv-landing (:5173)        │
 │  /api/*        (app)      │   │ casting-proxy (:4100)     │
-│  /api/network/* (proxy) ──┼──▶│ network-config-service    │
-└───────────┬────────────────┘  │   (:4200, host-only)      │
-            ▼                   └──────────────────────────┘
-┌───────────────────────────┐
-│ Postgres (:5432)          │
+└───────────┬────────────────┘  └──────────────────────────┘
+            │ /api/network/*
+            │ (Unix socket, bind-mounted)
+            ▼
+┌───────────────────────────┐   ┌──────────────────────────┐
+│ network-config-service    │   │ Postgres (internal only, │
+│  (host process / systemd  │   │  not published)          │
+│   unit, root)             │   └──────────────────────────┘
 └───────────────────────────┘
 ```
 
@@ -74,25 +77,36 @@ to run directly on whatever host will actually own the network interfaces.
 ```bash
 cd network-config-service
 npm install
-npm run dev          # listens on 127.0.0.1:4200
+npm run dev          # listens on /tmp/network-config-service/network-config.sock
 ```
 
 ```bash
-curl http://localhost:4200/health          # {"ok":true}
-curl http://localhost:4200/ports           # the 6-port default config
+curl --unix-socket /tmp/network-config-service/network-config.sock http://localhost/health   # {"ok":true}
+curl --unix-socket /tmp/network-config-service/network-config.sock http://localhost/ports    # the 6-port default config
 ```
 
-`PUT /ports/:portId` will actually try to run `nft`/`networkctl` — on a non-Linux dev machine
-(or without root) those calls fail, which is **expected**; the logic itself is fully covered by
-`npm test` without touching the real system.
+There is no TCP port: the daemon listens on a Unix domain socket (mode `0600`, root/owner only).
+Override the path with `NETWORK_CONFIG_SOCKET_PATH`.
 
-### Wiring it into the CMS locally
+On **Linux** the daemon applies its persisted-or-default `nftables` ruleset and `networkd` files
+at every start (a baseline firewall from first boot) and exits 1 if that fails. On **non-Linux**
+dev machines it skips that step (logging a warning) so it still starts; `PUT /ports/:portId` will
+then fail when it tries to run `nft`/`networkctl`, which is **expected** — the logic itself is
+fully covered by `npm test` without touching the real system.
 
-The Docker Compose `backend` service already points at
-`NETWORK_CONFIG_URL=http://host.docker.internal:4200` with the matching `extra_hosts` entry —
-this works out of the box on Docker Desktop (macOS/Windows). Just start
-`network-config-service` (above) alongside `docker compose up`, then open CMS → `/config` →
-Network: you'll see the live 6-port table, backed by the real service.
+### Wiring it into the CMS
+
+The Docker Compose `backend` service reaches `network-config-service` over a Unix socket,
+bind-mounted from the host into the container (`/tmp/network-config-service` locally,
+`/run/network-config-service` on the appliance). This is what fixed the old
+`host.docker.internal` TCP path, which only worked on Docker Desktop.
+
+**The CMS Network section works on Linux (the appliance) but not through Docker Desktop on
+macOS.** Docker Desktop cannot connect from a container to a Unix socket created by a macOS host
+process, even when bind-mounted (verified: the file is visible but connecting gives
+`ECONNREFUSED`). On a Mac the rest of the CMS works and the Network section reports the service
+as unavailable (502). To exercise it end to end, use the appliance image (section 3) or a Linux
+host/VM. The socket path and client are covered by automated tests either way.
 
 Try: change a port's role, save, and watch the row update. Try assigning a VLAN ID already used
 by another port — the inline error is `network-config-service`'s own validation message,
@@ -101,8 +115,8 @@ passed through unchanged by the backend.
 ### Automated tests
 
 ```bash
-cd network-config-service && npm test    # 48 tests
-cd backend && npm test                    # 10 tests (the /api/network/* proxy + client)
+cd network-config-service && npm test    # 60 tests
+cd backend && npm test                    # 12 tests (the /api/network/* proxy + client, over a real Unix socket)
 ```
 
 ---
@@ -118,6 +132,18 @@ This builds an actual bootable Debian 12 disk image — Docker, the whole app st
 brew install qemu                 # if you don't already have qemu-system-x86_64
 open -a Docker                    # Docker Desktop must be running: `docker info` should succeed
 ```
+
+The build needs **at least 20 GB free inside Docker's VM disk** (`build.sh` checks this up front
+and stops with a clear message). A full VM disk otherwise shows up an hour in as a misleading
+apt "invalid signature" error. Stale stopped containers are the usual culprit
+(`docker ps -a --size`, `docker system df`).
+
+**Apple Silicon without Rosetta:** an Intel `qemu-system-x86_64` (e.g. from an Intel Homebrew in
+`/usr/local`) and other Intel-only tools fail with `Bad CPU type in executable`. Use native arm64
+tools, and if no arm64 QEMU is available, run x86 QEMU inside an arm64 Linux container and put a
+small wrapper named `qemu-system-x86_64` first on `PATH` that translates the image/serial paths
+into container mounts and publishes port 2222 (the test script itself needs no changes). Give the
+VM several vCPUs (`-smp 4`); emulation is slow.
 
 ### Build the image
 
@@ -144,10 +170,18 @@ assembling a partitioned disk image under amd64 emulation if you're on Apple Sil
 ```
 
 This boots the image for real and checks, in order: SSH reachable, password auth disabled, the
-default unauthenticated console account is gone, `network-config-service` active and healthy,
-all 5 app containers up, backend healthy, and — by writing a marker file and rebooting — that
-configuration genuinely survives a reboot. `==> ALL CHECKS PASSED` means everything above is
-verified, not assumed.
+default unauthenticated console account is gone, `network-config-service` active and healthy
+**over its Unix socket**, a **baseline `nftables` ruleset (`hotelgw` tables) applied at boot with no
+operator action**, all 5 app containers up, backend healthy, the **real backend client reaching
+`network-config-service` over the bind-mounted socket from inside the backend container**
+(200 with the 6 default ports), that **deleting the baseline and restarting the daemon restores it**
+(apply-on-startup, and the bind mount surviving a daemon restart), and — by writing a marker file
+and rebooting — that configuration genuinely survives a reboot (SSH must still work with the
+firewall applied). `==> ALL CHECKS PASSED` means everything above is verified, not assumed.
+
+The backend check calls the client code inside the container rather than the backend's HTTP
+routes because the backend's own server process is currently unreliable on the appliance (see
+"Known gaps" below).
 
 If a step fails, the script prints diagnostic output (container status, service logs) for
 whatever failed rather than just "failed."
@@ -180,19 +214,33 @@ kill "$(cat /tmp/qemu.pid)"
 - **IPTV channel management, on-screen ordering menus, deeper 500-room features** — separate
   sub-project, not started.
 
-### Documented blockers before any real hardware/network deployment
+### Known gaps found by verifying on a real Linux boot
 
-Found during the OS image's final review; deliberately left unfixed there since that spec's job
-was proving the pipeline boots, not hardening default network posture:
+Fixed in the network-reachability/baseline-firewall work (see
+`docs/superpowers/specs/2026-09-07-network-config-reachability-and-baseline-firewall-design.md`):
+`network-config-service` was unreachable from the Dockerized backend on real Linux Docker; no
+firewall existed before an operator configured something; Postgres was published on the host.
+Along the way a real boot also exposed that `systemd-networkd` was never enabled in the image
+(the daemon crash-looped on `networkctl reload`) and that NICs were named `ens3`, not the `eth0`…
+`eth5` the whole port model assumes; both are fixed in the image build.
 
-1. `network-config-service` binds to `127.0.0.1` by default, but the Dockerized `backend`
-   reaches it via `host.docker.internal`/`host-gateway` — on the appliance's real Linux Docker
-   (unlike Docker Desktop, which has its own resolution magic), that resolves to the Docker
-   bridge gateway, not loopback, so the connection is refused. The CMS's port-role UI would not
-   actually work on real hardware until this is fixed.
-2. No firewall rules exist before an operator configures anything via the CMS — `nftables` is
-   installed but nothing enables it or stages a baseline ruleset, and Postgres/the app ports are
-   published on `0.0.0.0`, reachable from any connected network segment.
+Still open, in rough priority order:
 
-Both are recorded in `docs/superpowers/specs/2026-08-14-os-image-base-build-design.md`'s Open
-Items and need their own design pass before this appliance ever touches a hotel's real network.
+1. **The appliance never applies the database schema.** The backend crashes on a missing
+   `public."CastSession"` table once its cleanup job runs; under `tsx watch` the container stays
+   "Up" with nothing listening. Earlier `/health` passes were luck. Needs its own fix (a follow-up
+   task has been raised).
+2. **Docker-published ports vs. the `nftables` per-VLAN rules.** The generated forward rules match
+   `ip daddr <ops IP>`, but Docker DNATs published ports first, so the destination is the container
+   IP and those rules never match: guest/TV/corporate reachability of `:4000/:4100/:3000` is
+   over-blocked, not under-blocked. The baseline currently allows all traffic entering from
+   `docker0`/`br-*` and WAN `tcp/22` as a stopgap. The proper fix (matching `ct original ip daddr`
+   / `ct original proto-dst`) needs its own design pass and real-hardware-style verification. The
+   `5432` in the Corporate rule is dead now that Postgres is not published.
+3. **NIC naming on real hardware.** `net.ifnames=0` gives `ethN` in kernel enumeration order, which
+   is not stable across boards; hardware qualification needs a MAC/PCI-path to port mapping.
+4. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
+   `systemd-networkd` both manage `eth0` on the image. It worked in testing, but the appliance
+   should have exactly one owner.
+5. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
+   section 2). Use the appliance image or a Linux host.
