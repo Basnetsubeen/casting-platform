@@ -57,6 +57,19 @@ if ! docker info > /dev/null 2>&1; then
   exit 1
 fi
 
+# NOTE: fail fast when Docker's VM disk is nearly full. This build writes several GB
+# of image tarballs plus a multi-GB chroot and squashfs inside Docker's VM. When that
+# disk fills, apt inside the build container gets truncated downloads and reports a
+# misleading "At least one invalid signature was encountered" (or the container dies
+# with "unexpected EOF") an hour or more into the build — this actually happened,
+# three times, with ~32GB of stale stopped build containers filling the VM disk.
+MIN_FREE_KB=$((20 * 1024 * 1024))
+FREE_KB=$(docker run --rm alpine df -Pk / | awk 'NR==2 {print $4}')
+if [[ -z "$FREE_KB" || "$FREE_KB" -lt "$MIN_FREE_KB" ]]; then
+  echo "error: Docker's VM has only $((${FREE_KB:-0} / 1024 / 1024))GB free; this build needs at least 20GB. Free space first (e.g. remove stopped containers: docker ps -a --size; docker system df) and re-run." >&2
+  exit 1
+fi
+
 echo "==> Building network-config-service"
 (cd "$REPO_ROOT/network-config-service" && npm ci && npm run build)
 
@@ -124,6 +137,12 @@ echo "==> Generating appliance docker-compose.yml"
 # explicit version key, docker-compose v1 defaults to the legacy v1 schema,
 # which doesn't understand a top-level `services:` key at all. Prepending a
 # `version: "3.8"` line makes v1 parse it as the same schema Compose v2 uses.
+#
+# NOTE: the last sed expression bakes the backend's socket bind-mount source to
+# the real /run/network-config-service, where network-config-service.service
+# creates its socket (RuntimeDirectory), instead of the repo compose file's
+# ${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service} dev default — so the
+# appliance needs no environment variable indirection for it.
 {
   echo 'version: "3.8"'
   sed \
@@ -131,6 +150,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
     -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
+    -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 
@@ -228,6 +248,12 @@ echo "==> Running live-build"
 # left on device" partway through loading images on an auto-sized image.
 # 8192 (MB) comfortably covers the ~936MB base OS + ~2.6GB of tarballs +
 # ~2.6GB for their loaded/expanded copies + headroom.
+# NOTE: net.ifnames=0 biosdevname=0 make NICs come up as classic eth0..ethN
+# instead of udev's predictable names (ens3, enp1s0, ...). network-config-service's
+# whole port model (PHYSICAL_PORTS, the generated nftables rules, the networkd
+# .network files) is keyed on eth0..eth5, so without this its WAN SSH allowance and
+# every per-port rule silently match nothing. Verified on a real boot: the QEMU NIC
+# was `ens3` without it and `eth0` with it.
 # NOTE: --bootappend-live's value REPLACES the entire kernel append line
 # (live-build substitutes it wholesale into @APPEND_LIVE@ in live.cfg — see
 # /usr/lib/live/build/binary_syslinux — it does not add to a base string).
@@ -254,7 +280,7 @@ docker run --rm --privileged \
     cd /build && \
     lb config --distribution bookworm --architectures amd64 --binary-images hdd \
       --hdd-size 8192 \
-      --bootappend-live 'boot=live components persistence' \
+      --bootappend-live 'boot=live components persistence net.ifnames=0 biosdevname=0' \
       --archive-areas 'main contrib non-free non-free-firmware' && \
     lb build && \
     cp /build/live-image-amd64.img /build-src/live-image-amd64.img && \
