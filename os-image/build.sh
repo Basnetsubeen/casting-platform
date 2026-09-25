@@ -64,7 +64,7 @@ fi
 # with "unexpected EOF") an hour or more into the build — this actually happened,
 # three times, with ~32GB of stale stopped build containers filling the VM disk.
 MIN_FREE_KB=$((20 * 1024 * 1024))
-FREE_KB=$(docker run --rm alpine df -Pk / | awk 'NR==2 {print $4}')
+FREE_KB=$(docker run --rm debian:12 df -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)
 if [[ -z "$FREE_KB" || "$FREE_KB" -lt "$MIN_FREE_KB" ]]; then
   echo "error: Docker's VM has only $((${FREE_KB:-0} / 1024 / 1024))GB free; this build needs at least 20GB. Free space first (e.g. remove stopped containers: docker ps -a --size; docker system df) and re-run." >&2
   exit 1
@@ -153,6 +153,14 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
+# NOTE: the socket-dir sed above only works while the repo compose file's default string is
+# exactly what it matches; if someone edits that default the appliance would silently keep the
+# /tmp dev path and backend could never reach the daemon. Fail the build instead.
+if ! grep -q -- '- /run/network-config-service:/run/network-config-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/network-config-service — the sed for NETWORK_CONFIG_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
 
 echo "==> Staging appliance .env"
 # The repo's docker-compose.yml reads several vars (DATABASE_URL, JWT_SECRET,

@@ -88,7 +88,7 @@ docker exec "$BE" npx tsx -e 'import("./src/network-config-client.ts").then(asyn
 REMOTE
 )
     if echo "$out" | grep -q "^RESULT status=200 ports=$BACKEND_PORTS_EXPECTED$"; then
-      echo "PASS: backend client -> network-config-service over the bind-mounted socket returned 200 with $BACKEND_PORTS_EXPECTED ports ($label) after ~$((i * 10))s"
+      echo "PASS: backend client -> network-config-service over the bind-mounted socket returned 200 with $BACKEND_PORTS_EXPECTED ports ($label, attempt $i)"
       return 0
     fi
     sleep 5
@@ -146,6 +146,17 @@ ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service"
   && echo "PASS: network-config-service active" \
   || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
 wait_ncs_health "at boot"
+
+# NOTE: the backend container runs as root, so a regression to a world-writable socket would
+# still pass every functional check; assert the mode/owner explicitly (root-only, 0600).
+echo "==> Checking the daemon's socket is owner-only (0600, root)"
+SOCK_STAT=$(ssh "${SSH_OPTS[@]}" root@localhost "stat -c '%a %U' $NCS_SOCK" 2>/dev/null || true)
+if [[ "$SOCK_STAT" == "600 root" ]]; then
+  echo "PASS: $NCS_SOCK is mode 600 owned by root"
+else
+  echo "FAIL: expected '600 root' for $NCS_SOCK, got '$SOCK_STAT'" >&2
+  exit 1
+fi
 
 # NOTE: proves the daemon applies its nftables baseline on its own at start
 # (persisted-or-default ruleset), with no operator/CMS interaction — the whole
@@ -217,7 +228,10 @@ check_backend_to_daemon "initial"
 echo "==> Checking startup-apply and restart robustness: delete the baseline, restart the daemon, expect it back"
 ssh "${SSH_OPTS[@]}" root@localhost "nft delete table inet hotelgw && nft delete table ip hotelgw_nat" \
   || { echo "FAIL: could not delete the hotelgw tables to simulate a missing baseline" >&2; exit 1; }
-if ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" | grep -q "hotelgw"; then
+# NOTE: captured into a variable first — `ssh | grep -q` under pipefail can report a
+# false "no match" (SIGPIPE to ssh when grep exits early, or an ssh failure) and print PASS.
+AFTER_DELETE=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" 2>/dev/null || true)
+if echo "$AFTER_DELETE" | grep -q "hotelgw"; then
   echo "FAIL: hotelgw tables still present after nft delete (test setup broken)" >&2
   exit 1
 fi
@@ -236,32 +250,78 @@ else
 fi
 check_backend_to_daemon "after daemon restart"
 
-echo "==> Checking persistence: writing a marker, rebooting, confirming it survives"
-ssh "${SSH_OPTS[@]}" root@localhost "echo persisted-ok > /root/persistence-marker"
 # NOTE: capture the kernel's boot_id before rebooting and require it to
 # differ afterward. Without this, a slow-to-drop sshd could let the FIRST
 # post-reboot-command SSH probe still succeed against the PRE-reboot kernel
 # (the "reboot" command returns immediately, before the machine actually
 # goes down), making the marker read trivially pass without a reboot ever
 # having happened — a false pass, not a real persistence proof.
-PRE_BOOT_ID=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
-ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true
-echo "==> Waiting for a NEW boot (different boot_id) after reboot (up to 6 minutes)"
-sleep 10
-for i in $(seq 1 72); do
-  POST_BOOT_ID=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id" 2>/dev/null || true)
-  if [[ -n "$POST_BOOT_ID" && "$POST_BOOT_ID" != "$PRE_BOOT_ID" ]]; then
-    echo "==> New boot confirmed (boot_id changed) after ~$((i * 5))s"
-    break
-  fi
-  if [[ "$i" -eq 72 ]]; then
-    echo "FAIL: no new boot_id observed after reboot within 6 minutes (still $PRE_BOOT_ID or unreachable)" >&2
+reboot_and_wait_for_new_boot() {
+  local pre post i
+  pre=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
+  ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true
+  echo "==> Waiting for a NEW boot (different boot_id) after reboot (up to 6 minutes)"
+  sleep 10
+  for i in $(seq 1 72); do
+    post=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id" 2>/dev/null || true)
+    if [[ -n "$post" && "$post" != "$pre" ]]; then
+      echo "==> New boot confirmed (boot_id changed) after ~$((i * 5))s"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "FAIL: no new boot_id observed after reboot within 6 minutes (still $pre or unreachable)" >&2
+  exit 1
+}
+
+echo "==> Checking persistence: writing a marker, rebooting, confirming it survives"
+ssh "${SSH_OPTS[@]}" root@localhost "echo persisted-ok > /root/persistence-marker"
+reboot_and_wait_for_new_boot
+ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "persisted-ok" \
+  && echo "PASS: state survives reboot (persistence overlay working)" \
+  || { echo "FAIL: marker file did not survive reboot — persistence is not actually working" >&2; exit 1; }
+
+# NOTE: the daemon is the only thing that loads the hotelgw ruleset at runtime, and it exits 1
+# when its startup apply fails (corrupt ports.json, networkctl trouble, or a future validation
+# change rejecting a saved config) and then crash-loops. Without a second loader the appliance
+# would sit with NO firewall (only Docker's rules). nftables.service loads /etc/nftables.conf —
+# always the last ruleset that passed `nft -c` — early at boot, independent of the daemon. This
+# proves it end to end: corrupt the persisted config, reboot, and require that the firewall is
+# up while the daemon demonstrably cannot start.
+echo "==> Checking the firewall survives the daemon failing at boot (corrupt ports.json, reboot)"
+NFT_ENABLED=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-enabled nftables.service" 2>/dev/null || true)
+if [[ "$NFT_ENABLED" == "enabled" ]]; then
+  echo "PASS: nftables.service is enabled"
+else
+  echo "FAIL: nftables.service is not enabled ('$NFT_ENABLED'), so nothing loads the firewall if the daemon fails" >&2
+  exit 1
+fi
+ssh "${SSH_OPTS[@]}" root@localhost "echo 'this is not json' > /etc/network-config-service/ports.json" \
+  || { echo "FAIL: could not corrupt ports.json" >&2; exit 1; }
+reboot_and_wait_for_new_boot
+# Wait until the daemon has demonstrably failed and restarted at least twice.
+for i in $(seq 1 36); do
+  RESTARTS=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl show -p NRestarts --value network-config-service" 2>/dev/null || true)
+  if [[ "${RESTARTS:-0}" =~ ^[0-9]+$ && "${RESTARTS:-0}" -ge 2 ]]; then break; fi
+  if [[ "$i" -eq 36 ]]; then
+    echo "FAIL: the daemon never entered its failure loop with a corrupt ports.json (NRestarts=${RESTARTS:-unknown}); the scenario under test did not happen" >&2
     exit 1
   fi
   sleep 5
 done
-ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "persisted-ok" \
-  && echo "PASS: state survives reboot (persistence overlay working)" \
-  || { echo "FAIL: marker file did not survive reboot — persistence is not actually working" >&2; exit 1; }
+DEAD_HEALTH=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -s -m 5 --unix-socket $NCS_SOCK http://localhost/health" 2>/dev/null || true)
+if echo "$DEAD_HEALTH" | grep -q '"ok":true'; then
+  echo "FAIL: the daemon is serving despite a corrupt ports.json; the scenario under test did not happen" >&2
+  exit 1
+fi
+echo "PASS: the daemon cannot start with a corrupt ports.json (NRestarts=$RESTARTS, no /health)"
+FAILOPEN_RULESET=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" 2>/dev/null || true)
+if echo "$FAILOPEN_RULESET" | grep -q "table inet hotelgw" && echo "$FAILOPEN_RULESET" | grep -q "table ip hotelgw_nat"; then
+  echo "PASS: the hotelgw firewall is loaded at boot even though the daemon is down (SSH also still works)"
+else
+  echo "FAIL: no hotelgw firewall while the daemon is down — the appliance would have no firewall" >&2
+  echo "$FAILOPEN_RULESET" >&2
+  exit 1
+fi
 
 echo "==> ALL CHECKS PASSED"

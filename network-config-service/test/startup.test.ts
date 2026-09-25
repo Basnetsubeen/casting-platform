@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { applyStartupPortsConfig } from "../src/startup.js";
@@ -36,6 +36,9 @@ describe("applyStartupPortsConfig", () => {
     expect(nftContent).toContain("table inet hotelgw");
     const networkdFiles = await readdir(p.networkdDir);
     expect(networkdFiles).toContain("10-eth0.network");
+    // loadPortsConfig() falls back to the default on ENOENT, so asserting only on its
+    // result can never fail; prove the file was actually written.
+    await expect(stat(p.portsConfigPath)).resolves.toBeDefined();
     const saved = await loadPortsConfig(p.portsConfigPath);
     expect(saved).toEqual(defaultPortsConfig());
   });
@@ -84,5 +87,16 @@ describe("applyStartupPortsConfig", () => {
     expect(applied).toBe(false);
     expect(runner.run).not.toHaveBeenCalled();
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("fails loudly on a corrupt ports.json and applies nothing, rather than starting with a guessed config", async () => {
+    const runner: CommandRunner = { run: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }) };
+    const p = paths(dir);
+    await writeFile(p.portsConfigPath, "{ this is not json", "utf8");
+
+    await expect(applyStartupPortsConfig(p, DEFAULT_ZONE_CONFIG, runner, "linux")).rejects.toThrow();
+
+    expect(runner.run).not.toHaveBeenCalled();
+    await expect(readFile(p.nftablesConfPath, "utf8")).rejects.toThrow();
   });
 });

@@ -72,14 +72,17 @@ interface at all.
 
 **`backend` side:**
 - `network-config-client.ts`'s `fetchPorts`/`putPort`: replace `fetch(baseUrl + path)` with
-  `fetch("http://localhost" + path, { dispatcher: new Agent({ connect: { socketPath } }) })`
-  using `undici`'s `Agent`.
+  `fetch("http://localhost" + path, { dispatcher })` using `undici`'s `Agent`, where the `Agent` is
+  cached per socket path (one pool for the process lifetime, not one per call; an exported
+  `closeNetworkConfigAgents()` releases them for tests).
 - `registerNetworkRoutes(app, networkConfigUrl)` → `registerNetworkRoutes(app, socketPath)`;
   `backend/src/index.ts` reads `NETWORK_CONFIG_SOCKET_PATH` instead of `NETWORK_CONFIG_URL`.
 
 **Docker Compose wiring (both `docker-compose.yml` and the appliance's generated compose file in
 `os-image/build.sh`):**
-- `backend` gets a bind mount: `/run/network-config-service:/run/network-config-service`.
+- `backend` gets a bind mount whose container side is `/run/network-config-service`; the host side
+  is `${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}` in the repo compose file and the
+  literal `/run/network-config-service` in the appliance's generated compose file.
 - `backend`'s `NETWORK_CONFIG_URL`/`extra_hosts: host.docker.internal:host-gateway` are replaced
   with `NETWORK_CONFIG_SOCKET_PATH=/run/network-config-service/network-config.sock`.
 - **Local dev** (network-config-service run via `npm run dev` directly on the host, not in
@@ -107,6 +110,16 @@ operator's first real `PUT` will later cleanly replace.
 On first boot this produces the *real* default-6-port ruleset (WAN gets DHCP + forwarding,
 hotspot/corporate/trunk get their VLAN isolation) — not an empty or no-op state — closing the
 pre-configuration exposure window described in finding 2.
+
+**Belt and braces — the daemon is not the only loader.** `nftables.service` is enabled in the
+image (hook `0016-enable-nftables`), so `/etc/nftables.conf` — always the last ruleset that passed
+`nft -c`, because `applyPortsConfig` only renames the staged file into place after validation, and
+which uses delete-then-redeclare rather than `flush ruleset` so Docker's tables are untouched — is
+loaded early at boot independent of the daemon. Without it, any startup-apply failure (corrupt
+`ports.json`, `networkctl` trouble, or a future validation change rejecting a saved config) would
+leave the appliance crash-looping with no firewall and no way to repair it from the CMS. Verified by
+a QEMU check that corrupts `ports.json`, reboots, and requires the firewall to be up while the
+daemon is demonstrably down.
 
 Failure handling: if `applyPortsConfig()` throws at startup (e.g. `nft` missing, permission
 error), log and `process.exit(1)`, matching how an `app.listen()` failure is already handled —

@@ -67,12 +67,11 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-4. Apply DB migrations:
+4. Apply DB migrations inside the backend container (Postgres is not published on the host, so a
+   host-side `npx prisma ...` cannot reach it):
 
 ```bash
-cd backend
-npm install
-npx prisma migrate dev --name init
+docker compose exec backend npx prisma migrate deploy
 ```
 
 ## 5) VLAN Pattern for Hospitality Isolation

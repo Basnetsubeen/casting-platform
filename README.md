@@ -21,13 +21,15 @@ Multi-tenant hospitality TV management system inspired by Nonius.
 docker compose up --build
 ```
 
-3. Apply Prisma migrations from backend container or host:
+3. Apply the Prisma migrations inside the backend container (Postgres is not published on the
+   host, so it cannot be reached from a host-side `npx prisma ...`):
 
 ```bash
-cd backend
-npm install
-npx prisma migrate dev --name init
+docker compose exec backend npx prisma migrate deploy
 ```
+
+   (To create a *new* migration during development, run `npx prisma migrate dev --name <name>`
+   the same way, inside the container.)
 
 ### Production-ish compose profile
 

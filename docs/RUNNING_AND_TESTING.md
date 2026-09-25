@@ -40,12 +40,11 @@ cp .env.example .env   # first time only; edit values if you want non-default se
 docker compose up --build
 ```
 
-Then, once (or after schema changes):
+Then, once (or after schema changes), apply the migrations **inside the backend container**
+(Postgres is not published on the host, so a host-side `npx prisma ...` cannot reach it):
 
 ```bash
-cd backend
-npm install
-npx prisma migrate dev --name init
+docker compose exec backend npx prisma migrate deploy
 ```
 
 Open:
@@ -74,10 +73,16 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 This is what the CMS's `/config` → **Network** section talks to. It's not in Docker — it needs
 to run directly on whatever host will actually own the network interfaces.
 
+> **Do not run this on a Linux machine you care about.** On Linux, starting it (as root) applies
+> a real `input policy drop` firewall keyed on `eth0`..`eth5`, deletes any existing
+> `/etc/systemd/network/10-*.network`, and runs `networkctl reload` — at every start. Use the
+> appliance image or a disposable Linux VM. As a non-root user on Linux it exits 1 with `EACCES`;
+> only non-Linux machines (macOS) skip the apply and start normally.
+
 ```bash
 cd network-config-service
 npm install
-npm run dev          # listens on /tmp/network-config-service/network-config.sock
+npm run dev          # macOS: listens on /tmp/network-config-service/network-config.sock
 ```
 
 ```bash
@@ -115,7 +120,7 @@ passed through unchanged by the backend.
 ### Automated tests
 
 ```bash
-cd network-config-service && npm test    # 60 tests
+cd network-config-service && npm test    # 61 tests
 cd backend && npm test                    # 12 tests (the /api/network/* proxy + client, over a real Unix socket)
 ```
 
@@ -175,9 +180,12 @@ default unauthenticated console account is gone, `network-config-service` active
 operator action**, all 5 app containers up, backend healthy, the **real backend client reaching
 `network-config-service` over the bind-mounted socket from inside the backend container**
 (200 with the 6 default ports), that **deleting the baseline and restarting the daemon restores it**
-(apply-on-startup, and the bind mount surviving a daemon restart), and — by writing a marker file
-and rebooting — that configuration genuinely survives a reboot (SSH must still work with the
-firewall applied). `==> ALL CHECKS PASSED` means everything above is verified, not assumed.
+(apply-on-startup, and the bind mount surviving a daemon restart), that the daemon's socket is
+`0600 root`, that configuration genuinely survives a reboot (a fresh SSH connection after the
+reboot, through the firewall), and that **the firewall still loads at boot when the daemon cannot
+start** (a deliberately corrupted `ports.json` plus a reboot: the daemon crash-loops, yet the
+`hotelgw` ruleset is up, loaded by `nftables.service` from the last-good `/etc/nftables.conf`).
+`==> ALL CHECKS PASSED` means everything above is verified, not assumed.
 
 The backend check calls the client code inside the container rather than the backend's HTTP
 routes because the backend's own server process is currently unreliable on the appliance (see
@@ -230,7 +238,9 @@ Still open, in rough priority order:
    `public."CastSession"` table once its cleanup job runs; under `tsx watch` the container stays
    "Up" with nothing listening. Earlier `/health` passes were luck. Needs its own fix (a follow-up
    task has been raised).
-2. **Docker-published ports vs. the `nftables` per-VLAN rules.** The generated forward rules match
+2. **Docker-published ports vs. the `nftables` per-VLAN rules.** *Consequence today: with the
+   baseline applied, the CMS (`:3000`) and guest pairing (`:4000`/`:4100`) are not reachable from
+   any LAN on the appliance; an operator can reach the CMS only through an `ssh -L` tunnel.* The generated forward rules match
    `ip daddr <ops IP>`, but Docker DNATs published ports first, so the destination is the container
    IP and those rules never match: guest/TV/corporate reachability of `:4000/:4100/:3000` is
    over-blocked, not under-blocked. The baseline currently allows all traffic entering from

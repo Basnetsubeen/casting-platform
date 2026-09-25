@@ -32,7 +32,22 @@ curl --unix-socket /tmp/network-config-service/network-config.sock http://localh
 
 ## Deploy
 
-Build and install onto the gateway appliance:
+The supported way to deploy this is the appliance OS image (`os-image/`), which does all of the
+following for you and is verified by `os-image/qemu-test.sh`. Manually, on a **disposable Linux
+machine** (starting the daemon applies a real `input policy drop` firewall and rewrites
+`/etc/systemd/network`, at every start):
+
+- `systemd-networkd` must be enabled and running (`systemctl enable --now systemd-networkd`),
+  otherwise the startup `networkctl reload` fails and the daemon crash-loops.
+- NICs must be named `eth0`..`eth5` (`net.ifnames=0` on the kernel command line); the port model
+  and every generated rule are keyed on those names.
+- The systemd unit puts the socket in `/run/network-config-service`. If the Dockerized backend is
+  used, set `NETWORK_CONFIG_SOCKET_DIR=/run/network-config-service` for `docker compose` so its
+  bind mount points there (the repo default is the `/tmp` dev path, which would silently 502).
+- Enable `nftables.service` so the last-good ruleset (`/etc/nftables.conf`) is loaded at boot even
+  if this daemon fails to start.
+
+Build and install:
 
 ```bash
 npm run build
