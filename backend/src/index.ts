@@ -5,6 +5,7 @@ import jwt from "@fastify/jwt";
 import { nanoid } from "nanoid";
 import os from "node:os";
 import { prisma } from "./db.js";
+import { jsonOrNull } from "./prisma-json.js";
 import { verifyAdmin, type AdminJwtPayload } from "./auth.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { zodMessage } from "./zod-message.js";
@@ -576,7 +577,7 @@ app.put(
 
     const updated = await prisma.hotelLandingPage.update({
       where: { id: landingPage.id },
-      data: parsed.data,
+      data: { ...parsed.data, tvNavItems: jsonOrNull(parsed.data.tvNavItems) },
       include: { instructions: { orderBy: { sortOrder: "asc" } } },
     });
 
