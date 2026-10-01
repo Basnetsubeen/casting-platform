@@ -7,6 +7,8 @@ import os from "node:os";
 import { prisma } from "./db.js";
 import { verifyAdmin, type AdminJwtPayload } from "./auth.js";
 import { registerNetworkRoutes } from "./network-routes.js";
+import { zodMessage } from "./zod-message.js";
+import { instructionSchema } from "./instruction-schema.js";
 import { z } from "zod";
 
 const app = Fastify({ logger: true });
@@ -81,7 +83,7 @@ app.get("/health", async () => ({ ok: true }));
 
 app.post("/api/auth/login", async (req, reply) => {
   const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
   if (
     parsed.data.username !== adminUsername ||
     parsed.data.password !== adminPassword
@@ -100,7 +102,7 @@ app.post("/api/auth/login", async (req, reply) => {
 
 app.post("/api/rooms", { preHandler: verifyAdmin }, async (req, reply) => {
   const parsed = roomCreateSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const room = await prisma.room.create({
     data: {
@@ -173,7 +175,7 @@ app.put(
   async (req, reply) => {
     const roomNumber = (req.params as { roomNumber: string }).roomNumber;
     const parsed = roomGuestUpdateSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const existing = await prisma.room.findUnique({ where: { roomNumber } });
     if (!existing) return reply.notFound("Room not found");
@@ -199,7 +201,7 @@ app.put(
 
 app.post("/api/pair", async (req, reply) => {
   const parsed = pairSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const room = await prisma.room.findFirst({
     where: {
@@ -387,7 +389,7 @@ app.get("/api/admin/site-config", { preHandler: verifyAdmin }, async () => {
 app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply) => {
   const body = req.body as unknown;
   const parsed = siteConfigPayloadSchema.safeParse(body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const row = await prisma.siteConfig.upsert({
     where: { id: "default" },
@@ -424,7 +426,7 @@ app.get("/api/sessions/:guestSessionId/authorize-proxy", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
     .guestSessionId;
   const parsed = proxyAuthorizeSchema.safeParse(req.query);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith("Bearer "))
@@ -489,15 +491,6 @@ const landingPageUpdateSchema = z.object({
   weatherDisplay: z.string().optional().nullable(),
   tvBackgroundImageUrl: z.string().optional().nullable(),
   tvNavItems: z.array(z.any()).optional().nullable(),
-});
-
-const instructionSchema = z.object({
-  stepNumber: z.number(),
-  title: z.string(),
-  description: z.string(),
-  iconType: z.string().optional(),
-  sortOrder: z.number().optional(),
-  isEnabled: z.boolean().optional(),
 });
 
 app.get("/api/landing-page", async () => {
@@ -568,7 +561,7 @@ app.put(
   { preHandler: verifyAdmin },
   async (req, reply) => {
     const parsed = landingPageUpdateSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     let landingPage = await prisma.hotelLandingPage.findFirst();
     if (!landingPage) {
@@ -596,7 +589,7 @@ app.post(
   { preHandler: verifyAdmin },
   async (req, reply) => {
     const parsed = instructionSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     let landingPage = await prisma.hotelLandingPage.findFirst();
     if (!landingPage) {
@@ -621,7 +614,7 @@ app.put(
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = instructionSchema.partial().safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const instruction = await prisma.landingPageInstruction.update({
       where: { id },
@@ -671,7 +664,7 @@ app.get("/api/menus", async () => {
 
 app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
   const parsed = menuSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const menu = await prisma.hotelMenu.create({ data: parsed.data });
   return menu;
@@ -680,7 +673,7 @@ app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
 app.put("/api/menus/:id", { preHandler: verifyAdmin }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = menuSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const menu = await prisma.hotelMenu.update({
     where: { id },
@@ -705,7 +698,7 @@ app.post(
   async (req, reply) => {
     const menuId = (req.params as { menuId: string }).menuId;
     const parsed = menuItemSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const item = await prisma.menuItemEntry.create({
       data: { ...parsed.data, menuId },
@@ -720,7 +713,7 @@ app.put(
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
     const parsed = menuItemSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const item = await prisma.menuItemEntry.update({
       where: { id: itemId },
@@ -763,7 +756,7 @@ app.post(
   { preHandler: verifyAdmin },
   async (req, reply) => {
     const parsed = announcementSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const announcement = await prisma.announcement.create({
       data: parsed.data,
@@ -778,7 +771,7 @@ app.put(
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = announcementSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const announcement = await prisma.announcement.update({
       where: { id },
@@ -820,7 +813,7 @@ app.get("/api/services", async () => {
 
 app.post("/api/services", { preHandler: verifyAdmin }, async (req, reply) => {
   const parsed = serviceSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const service = await prisma.hotelService.create({ data: parsed.data });
   return service;
@@ -832,7 +825,7 @@ app.put(
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = serviceSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const service = await prisma.hotelService.update({
       where: { id },
@@ -872,7 +865,7 @@ app.get("/api/pages", async () => {
 
 app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
   const parsed = pageSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const page = await prisma.customPage.create({ data: parsed.data });
   return page;
@@ -881,7 +874,7 @@ app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
 app.put("/api/pages/:id", { preHandler: verifyAdmin }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = pageSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const page = await prisma.customPage.update({
     where: { id },
@@ -922,7 +915,7 @@ app.get("/api/schedules", async () => {
 
 app.post("/api/schedules", { preHandler: verifyAdmin }, async (req, reply) => {
   const parsed = scheduleSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const schedule = await prisma.schedule.create({
     data: {
@@ -941,7 +934,7 @@ app.put(
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = scheduleSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const schedule = await prisma.schedule.update({
       where: { id },
@@ -988,7 +981,7 @@ app.get("/api/media", async () => {
 
 app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
   const parsed = mediaSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const media = await prisma.mediaGallery.create({ data: parsed.data });
   return media;
@@ -997,7 +990,7 @@ app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
 app.put("/api/media/:id", { preHandler: verifyAdmin }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = mediaSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(parsed.error.flatten());
+  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const media = await prisma.mediaGallery.update({
     where: { id },
