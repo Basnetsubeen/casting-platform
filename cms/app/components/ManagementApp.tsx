@@ -73,7 +73,7 @@ function ManagementOverview({ token }: { token: string }) {
     <div>
       <h2 style={{ marginTop: 0, color: "#0f172a" }}>System status</h2>
       <p style={{ color: "#64748b", maxWidth: 720, lineHeight: 1.6 }}>
-        Operations dashboard similar to NONIUS HSIA / TV status — API-backed where available.
+        Live operations dashboard for guest internet and in-room TV status — API-backed where available.
       </p>
       <div
         style={{
@@ -169,7 +169,7 @@ function CastControllerPanel({ token }: { token: string }) {
     <div style={{ maxWidth: "960px" }}>
       <h2 style={{ marginTop: 0 }}>Cast controller</h2>
       <p style={{ color: "#64748b" }}>
-        Live Chromecast / casting sessions (mirrors NONIUS “Cast Controller Status”).
+        Every active Chromecast session on the property, live.
       </p>
       {error && <p style={{ color: "#b91c1c" }}>{error}</p>}
       <div style={{ overflowX: "auto", background: "white", borderRadius: "8px", marginTop: "12px" }}>
@@ -436,8 +436,8 @@ export default function ManagementApp() {
             <div style={{ maxWidth: "720px" }}>
               <h2 style={{ marginTop: 0 }}>Network &amp; IPTV</h2>
               <p style={{ color: "#64748b", lineHeight: 1.7 }}>
-                Full management-style addressing and DHCP-style ranges are stored and edited under{" "}
-                <strong>CONFIG → Network</strong> (similar to NONIUS IPTV interface settings).
+                Addressing and DHCP ranges for the management and guest networks are stored and edited
+                under <strong>CONFIG → Network</strong>.
               </p>
               <Link
                 href="/config"
@@ -625,7 +625,7 @@ export default function ManagementApp() {
           {secondary === "vod" && (
             <Placeholder
               title="VoD / video playlists"
-              body="Video-on-demand catalogues and playlist scheduling can be integrated here (similar to NONIUS VoD). Your API currently focuses on casting and hotel content."
+              body="Video-on-demand catalogues and playlist scheduling can be integrated here. Your API currently focuses on casting and hotel content."
             />
           )}
           {secondary === "iptv" && (

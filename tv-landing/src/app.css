@@ -1225,6 +1225,55 @@ a.tv-nav-item {
   color: rgba(226, 232, 240, 0.55);
 }
 
+.pair-card--success {
+  text-align: center;
+}
+
+.pair-card--success .pair-lede {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.pair-check {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 18px;
+  color: #6ee7b7;
+}
+
+.pair-check svg {
+  width: 100%;
+  height: 100%;
+}
+
+.pair-check-ring {
+  opacity: 0.35;
+}
+
+.pair-check-mark {
+  stroke-dasharray: 30;
+  stroke-dashoffset: 30;
+  animation: pair-check-draw 0.5s 0.15s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pair-check-mark {
+    animation-duration: 0.01ms;
+  }
+}
+
+@keyframes pair-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pair-success-note {
+  margin: 4px 0 24px;
+  font-size: 0.86rem;
+  color: rgba(187, 247, 208, 0.9);
+}
+
 .loading-screen {
   min-height: 100vh;
   display: flex;

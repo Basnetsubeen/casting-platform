@@ -1,6 +1,6 @@
 # Hospitality Casting Platform (Phase 1 Scaffold)
 
-Multi-tenant hospitality TV management system inspired by Nonius.
+Multi-tenant hospitality TV management system for guest casting, IPTV, and in-room content.
 
 > For the full local dev setup, `network-config-service`, and building/testing the bootable
 > appliance OS image, see [`docs/RUNNING_AND_TESTING.md`](docs/RUNNING_AND_TESTING.md).

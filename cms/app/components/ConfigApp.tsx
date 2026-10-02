@@ -248,8 +248,8 @@ export default function ConfigApp() {
                 <>
                   <h2 style={{ marginTop: 0 }}>Management network</h2>
                   <p style={{ color: "#64748b", marginBottom: "20px" }}>
-                    Stored on the API for your records (similar to NONIUS IPTV management interface).
-                    Apply network changes on the host OS separately.
+                    Stored on the API as the record of intent for this property's management network.
+                    Apply the actual network change on the host OS separately.
                   </p>
                   <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
                     {(
@@ -447,8 +447,8 @@ export default function ConfigApp() {
             <div style={{ maxWidth: "960px" }}>
               <h2 style={{ marginTop: 0 }}>TV models &amp; firmware notes</h2>
               <p style={{ color: "#64748b" }}>
-                Mirror vendor lists like NONIUS Samsung/LG entries. Upload workflows can be added to
-                attach binary artefacts later.
+                Track every TV model deployed across the property, by vendor and firmware build. Upload
+                workflows can be added to attach binary artefacts later.
               </p>
               <table style={{ width: "100%", borderCollapse: "collapse", background: "white", marginTop: "16px" }}>
                 <thead>
@@ -473,7 +473,7 @@ export default function ConfigApp() {
                           }}
                           style={{ width: "100%", padding: "6px" }}
                         >
-                          {["Samsung", "LG", "Philips", "Sony", "Nonius", "Other"].map((v) => (
+                          {["Samsung", "LG", "Philips", "Sony", "Hisense", "Other"].map((v) => (
                             <option key={v} value={v}>
                               {v}
                             </option>

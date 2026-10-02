@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { getOrCreateGuestDeviceId } from "../utils/guestDevice";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
+import { defaultApiBase } from "../utils/apiBase";
 
-const API_BASE = import.meta.env.VITE_BACKEND_URL ?? "http://localhost:4000";
+const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 const CASTING_PROXY_BASE =
-  import.meta.env.VITE_CASTING_PROXY_URL ?? "http://localhost:4100";
+  import.meta.env.VITE_CASTING_PROXY_URL ?? defaultApiBase(4100);
 
 const FORCE_CAST_PROXY_DISCOVERY =
   import.meta.env.VITE_FORCE_CASTING_PROXY_DISCOVERY === "true" ||
@@ -16,6 +17,15 @@ const skipDiscoveryEffective =
   import.meta.env.VITE_SKIP_CASTING_PROXY_DISCOVERY === "1" ||
   (import.meta.env.DEV && !FORCE_CAST_PROXY_DISCOVERY);
 
+type Phase = "form" | "pairing" | "success" | "error";
+
+type Connected = {
+  roomNumber: string;
+  chromecastIp: string;
+  /** Casting-proxy discovery outcome, filled in after the guest already sees success. */
+  technical: string;
+};
+
 /**
  * Phone / laptop page: pair this browser to the room Chromecast.
  * Open via ?pair=1&room=101 or links from the casting QR (includes code when possible).
@@ -24,7 +34,9 @@ export function PairDeviceView() {
   const params = new URLSearchParams(window.location.search);
   const [roomNumber, setRoomNumber] = useState(params.get("room") ?? "");
   const [pairingCode, setPairingCode] = useState(params.get("code") ?? "");
-  const [status, setStatus] = useState("");
+  const [phase, setPhase] = useState<Phase>("form");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [connected, setConnected] = useState<Connected | null>(null);
   const [devHint, setDevHint] = useState<string | null>(null);
 
   const showDevTools = import.meta.env.DEV;
@@ -57,14 +69,21 @@ export function PairDeviceView() {
   const PAIR_TIMEOUT_MS = 20_000;
   const DISCOVERY_TIMEOUT_MS = 12_000;
 
+  const pairAgain = () => {
+    setPhase("form");
+    setConnected(null);
+    setErrorMessage("");
+  };
+
   const onPair = async () => {
     const code = pairingCode.trim();
     if (code.length !== 4) {
-      setStatus("Enter all 4 digits of the pairing code.");
+      setPhase("error");
+      setErrorMessage("Enter all 4 digits of the pairing code.");
       return;
     }
 
-    setStatus("Pairing…");
+    setPhase("pairing");
     const guestDeviceId = getOrCreateGuestDeviceId();
 
     type PairOk = {
@@ -90,19 +109,24 @@ export function PairDeviceView() {
       try {
         pairPayload = JSON.parse(raw) as PairOk & Record<string, unknown>;
       } catch {
-        setStatus(`Unexpected response from API (${pairRes.status}).`);
+        setPhase("error");
+        setErrorMessage(`Unexpected response from API (${pairRes.status}).`);
         return;
       }
       if (!pairRes.ok) {
-        const msg =
+        setPhase("error");
+        setErrorMessage(
           (pairPayload as { message?: string }).message ??
-          (pairPayload as { error?: string }).error ??
-          `Pairing failed (${pairRes.status}).`;
-        setStatus(msg);
+            (pairPayload as { error?: string }).error ??
+            `Pairing failed (${pairRes.status}).`,
+        );
         return;
       }
       if (!pairPayload.guestSessionId || !pairPayload.proxyToken) {
-        setStatus("Server paired but returned an incomplete session — check backend logs.");
+        setPhase("error");
+        setErrorMessage(
+          "Server paired but returned an incomplete session — check backend logs.",
+        );
         return;
       }
     } catch (e: unknown) {
@@ -110,7 +134,8 @@ export function PairDeviceView() {
         e instanceof DOMException && e.name === "AbortError"
           ? true
           : e instanceof Error && e.name === "AbortError";
-      setStatus(
+      setPhase("error");
+      setErrorMessage(
         aborted
           ? `No response from ${API_BASE} within ${PAIR_TIMEOUT_MS / 1000}s. Start the backend on port 4000 (and check VITE_BACKEND_URL — it must be a URL your browser can open, e.g. http://localhost:4000, not http://backend:4000).`
           : `Cannot reach the API at ${API_BASE}. Is it running? (${e instanceof Error ? e.message : "network error"})`,
@@ -118,17 +143,20 @@ export function PairDeviceView() {
       return;
     }
 
-    setStatus(
-      `Room ${pairPayload.roomNumber} paired. Checking cast connection…`,
-    );
+    // Pairing itself succeeded — show the guest their confirmation now. Casting-proxy
+    // discovery is a technical follow-up, not something that should hold up "you're connected."
+    setConnected({
+      roomNumber: pairPayload.roomNumber,
+      chromecastIp: pairPayload.chromecastIp,
+      technical: "Checking cast connection…",
+    });
+    setPhase("success");
 
     if (skipDiscoveryEffective) {
-      const devHint = import.meta.env.DEV
-        ? " Dev: discovery auto-skipped. Set VITE_FORCE_CASTING_PROXY_DISCOVERY=1 to test port 4100."
-        : " Cast-proxy discovery was skipped (see VITE_SKIP_CASTING_PROXY_DISCOVERY).";
-      setStatus(
-        `Connected to Room ${pairPayload.roomNumber}. Chromecast: ${pairPayload.chromecastIp}.${devHint}`,
-      );
+      const hint = import.meta.env.DEV
+        ? "Dev: discovery auto-skipped. Set VITE_FORCE_CASTING_PROXY_DISCOVERY=1 to test port 4100."
+        : "Cast-proxy discovery was skipped (see VITE_SKIP_CASTING_PROXY_DISCOVERY).";
+      setConnected((c) => (c ? { ...c, technical: hint } : c));
       return;
     }
 
@@ -148,35 +176,92 @@ export function PairDeviceView() {
       try {
         discoveryPayload = JSON.parse(rawD) as typeof discoveryPayload;
       } catch {
-        setStatus(
-          `Session OK — Room ${pairPayload.roomNumber}, Chromecast ${pairPayload.chromecastIp}. Casting-proxy responded with non-JSON (check ${CASTING_PROXY_BASE}).`,
+        setConnected((c) =>
+          c ? { ...c, technical: `Casting-proxy responded with non-JSON (check ${CASTING_PROXY_BASE}).` } : c,
         );
         return;
       }
 
       if (!discoveryRes.ok) {
-        setStatus(
-          discoveryPayload.error ??
-            `Session created for room ${pairPayload.roomNumber}. Discovery returned ${discoveryRes.status}. Start casting-proxy on port 4100 (guest mapping may be missing). Chromecast IP from hotel record: ${pairPayload.chromecastIp}.`,
+        setConnected((c) =>
+          c
+            ? {
+                ...c,
+                technical:
+                  discoveryPayload.error ??
+                  `Discovery returned ${discoveryRes.status}. Start casting-proxy on port 4100.`,
+              }
+            : c,
         );
         return;
       }
 
-      setStatus(
-        `Connected to Room ${discoveryPayload.roomNumber ?? pairPayload.roomNumber}. Chromecast: ${discoveryPayload.chromecastIp ?? pairPayload.chromecastIp}. You can cast from supported apps.`,
+      setConnected((c) =>
+        c
+          ? {
+              roomNumber: discoveryPayload.roomNumber ?? c.roomNumber,
+              chromecastIp: discoveryPayload.chromecastIp ?? c.chromecastIp,
+              technical: "Ready to cast from supported apps.",
+            }
+          : c,
       );
     } catch (e: unknown) {
       const aborted =
         e instanceof DOMException && e.name === "AbortError"
           ? true
           : e instanceof Error && e.name === "AbortError";
-      setStatus(
-        aborted
-          ? `Backend pairing succeeded — Room ${pairPayload.roomNumber}, Chromecast ${pairPayload.chromecastIp}. The casting proxy at ${CASTING_PROXY_BASE} did not answer within ${DISCOVERY_TIMEOUT_MS / 1000}s (start it on port 4100). Or set VITE_SKIP_CASTING_PROXY_DISCOVERY=true to skip this step while developing.`
-          : `Backend pairing succeeded — Room ${pairPayload.roomNumber}, Chromecast ${pairPayload.chromecastIp}. Discovery step failed: ${e instanceof Error ? e.message : "unknown error"}`,
+      setConnected((c) =>
+        c
+          ? {
+              ...c,
+              technical: aborted
+                ? `The casting proxy at ${CASTING_PROXY_BASE} did not answer within ${DISCOVERY_TIMEOUT_MS / 1000}s (start it on port 4100), or set VITE_SKIP_CASTING_PROXY_DISCOVERY=true while developing.`
+                : `Discovery step failed: ${e instanceof Error ? e.message : "unknown error"}`,
+            }
+          : c,
       );
     }
   };
+
+  if (phase === "success" && connected) {
+    return (
+      <div className="pair-shell">
+        <div className="pair-glow pair-glow--a" aria-hidden />
+        <div className="pair-glow pair-glow--b" aria-hidden />
+        <div className="pair-noise" aria-hidden />
+
+        <main className="pair-card pair-card--success">
+          <div className="pair-check" aria-hidden>
+            <svg viewBox="0 0 52 52" fill="none">
+              <circle className="pair-check-ring" cx="26" cy="26" r="24" stroke="currentColor" strokeWidth="2.5" />
+              <path className="pair-check-mark" d="M15 27l7 7 15-15" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </svg>
+          </div>
+          <p className="pair-kicker">Hotel casting</p>
+          <h1 className="pair-title">Connected</h1>
+          <p className="pair-lede">
+            This device is paired to <strong>Room {connected.roomNumber}</strong>. Open your
+            favorite streaming app and tap the Cast icon to start watching.
+          </p>
+
+          <p className="pair-success-note">{connected.technical}</p>
+
+          <button type="button" className="pair-submit" onClick={pairAgain}>
+            Pair another device
+          </button>
+
+          <details className="pair-details">
+            <summary>More information</summary>
+            <p>
+              Your session stays active for this stay. If the TV loses the connection, open
+              this page again and re-enter the code shown on screen.
+              {showDevTools ? ` Chromecast: ${connected.chromecastIp}.` : ""}
+            </p>
+          </details>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="pair-shell">
@@ -222,23 +307,17 @@ export function PairDeviceView() {
           </label>
         </div>
 
-        <button type="button" className="pair-submit" onClick={onPair}>
-          Pair &amp; enable cast
+        <button
+          type="button"
+          className="pair-submit"
+          onClick={onPair}
+          disabled={phase === "pairing"}
+        >
+          {phase === "pairing" ? "Pairing…" : "Pair & enable cast"}
         </button>
 
-        {status ? (
-          <p
-            className={`pair-status ${
-              status.includes("Connected to Room") ||
-              status.includes("Backend pairing succeeded") ||
-              status.includes("Session OK") ||
-              (status.includes("Room ") && status.includes("paired"))
-                ? "pair-status--ok"
-                : ""
-            }`}
-          >
-            {status}
-          </p>
+        {phase === "error" && errorMessage ? (
+          <p className="pair-status">{errorMessage}</p>
         ) : null}
 
         <details className="pair-details">

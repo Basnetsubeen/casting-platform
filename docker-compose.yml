@@ -44,9 +44,11 @@ services:
     build: ./tv-landing
     depends_on:
       - backend
-    environment:
-      VITE_BACKEND_URL: http://localhost:4000
-      VITE_CASTING_PROXY_URL: http://localhost:4100
+    # No VITE_BACKEND_URL/VITE_CASTING_PROXY_URL here on purpose: a hardcoded
+    # "localhost" would only ever work when this page is opened on the exact
+    # machine running the stack — never from a real guest's phone or an in-room
+    # TV reached over the LAN. Unset, the app falls back to the same hostname
+    # this page was loaded from (see tv-landing/src/utils/apiBase.ts).
     ports:
       - "5173:5173"
 

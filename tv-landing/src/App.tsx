@@ -7,9 +7,10 @@ import { PairDeviceView } from "./views/PairDeviceView";
 import { MenusView } from "./views/MenusView";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
+import { defaultApiBase } from "./utils/apiBase";
 import "./app.css";
 
-const API_BASE = import.meta.env.VITE_BACKEND_URL ?? "http://localhost:4000";
+const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 
 function getSearchParams() {
   return new URLSearchParams(window.location.search);

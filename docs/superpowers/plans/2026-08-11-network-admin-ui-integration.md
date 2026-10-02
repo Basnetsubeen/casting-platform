@@ -630,7 +630,7 @@ file):
             <div style={{ maxWidth: "900px" }}>
               <h2 style={{ marginTop: 0 }}>Management network</h2>
               <p style={{ color: "#64748b", marginBottom: "20px" }}>
-                Stored on the API for your records (similar to NONIUS IPTV management interface).
+                Stored on the API for your records (stored as the record of intent for this property).
                 Apply network changes on the host OS separately.
               </p>
               <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
@@ -795,7 +795,7 @@ Replace that entire block with:
                 <>
                   <h2 style={{ marginTop: 0 }}>Management network</h2>
                   <p style={{ color: "#64748b", marginBottom: "20px" }}>
-                    Stored on the API for your records (similar to NONIUS IPTV management interface).
+                    Stored on the API for your records (stored as the record of intent for this property).
                     Apply network changes on the host OS separately.
                   </p>
                   <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
