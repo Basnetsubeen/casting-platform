@@ -20,7 +20,6 @@ export interface ZoneConfig {
   guestSubnet: string;
   tvSubnetOctetPrefix: string;
   corporateSubnet: string;
-  gatewayOpsIp: string;
 }
 
 export const PHYSICAL_PORTS: { portId: string; interfaceName: string }[] = [
@@ -36,7 +35,6 @@ export const DEFAULT_ZONE_CONFIG: ZoneConfig = {
   guestSubnet: "10.10.20.0/24",
   tvSubnetOctetPrefix: "10.10",
   corporateSubnet: "10.10.40.0/24",
-  gatewayOpsIp: "10.10.40.10",
 };
 
 export function defaultPortsConfig(): PortsConfig {

@@ -29,33 +29,41 @@ describe("generateNftablesRuleset", () => {
     expect(ruleset).toContain("type filter hook forward priority 0; policy drop;");
   });
 
-  it("allows Guest -> Ops IP on ports 4000 and 4100 only", () => {
+  // Docker DNATs published ports before the forward hook, so rules must match the original tuple.
+  const rule = (iif: string, ports: string, comment: string) =>
+    `iifname "${iif}" meta l4proto tcp ct status dnat ct original proto-dst { ${ports} } accept comment "${comment}"`;
+
+  it("allows Guest -> the pairing page, pair API and casting proxy, matched on the pre-DNAT port", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).toContain(
-      'iifname "eth1" ip daddr 10.10.40.10 tcp dport { 4000, 4100 } accept comment "Guest -> backend pair API + casting proxy"',
-    );
+    expect(ruleset).toContain(rule("eth1", "5173, 4000, 4100", "Guest -> pairing page, pair API, casting proxy"));
   });
 
-  it("allows each TV VLAN interface -> Ops IP on port 4000", () => {
+  it("allows each TV VLAN interface -> the landing page and backend API", () => {
     const config = defaultPortsConfig();
     const trunk = config.ports.find((p) => p.role === "VLAN_TRUNK")!;
     trunk.vlanIds = [30, 31];
 
     const ruleset = generateNftablesRuleset(config, DEFAULT_ZONE_CONFIG);
 
-    expect(ruleset).toContain(
-      'iifname "vlan30" ip daddr 10.10.40.10 tcp dport 4000 accept comment "TV -> backend pairing API"',
-    );
-    expect(ruleset).toContain(
-      'iifname "vlan31" ip daddr 10.10.40.10 tcp dport 4000 accept comment "TV -> backend pairing API"',
-    );
+    expect(ruleset).toContain(rule("vlan30", "5173, 4000", "TV -> landing page + backend API"));
+    expect(ruleset).toContain(rule("vlan31", "5173, 4000", "TV -> landing page + backend API"));
   });
 
-  it("allows Corporate -> Ops IP on CMS, backend, and Postgres ports", () => {
+  it("allows Corporate -> CMS, backend and TV preview, and no longer opens the unpublished Postgres port", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).toContain(
-      'iifname "eth4" ip daddr 10.10.40.10 tcp dport { 3000, 4000, 5432 } accept comment "Corporate -> CMS + backend + DB"',
-    );
+    expect(ruleset).toContain(rule("eth4", "3000, 4000, 5173", "Corporate -> CMS, backend, TV preview"));
+    expect(ruleset).not.toContain("5432");
+  });
+
+  it("never matches forward rules on the post-DNAT destination, which is a container IP and would never match", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    const forwardChain = ruleset.slice(ruleset.indexOf("chain forward {"), ruleset.indexOf("chain output {"));
+    expect(forwardChain).not.toMatch(/ip daddr|tcp dport/);
+  });
+
+  it("does not forward published app ports from the WAN, since Docker publishes them on every address", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).not.toMatch(/iifname "eth0" .*ct original proto-dst/);
   });
 
   it("masquerades outbound traffic on the WAN interface", () => {

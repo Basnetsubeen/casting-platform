@@ -13,7 +13,6 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
 
   const tvInterfaces = trunkPort.vlanIds.map((id) => `vlan${id}`);
-  const opsIp = zones.gatewayOpsIp;
 
   const lines: string[] = [];
   // Delete-then-redeclare idiom: resets only this service's own tables
@@ -49,17 +48,20 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
   lines.push("    ct state established,related accept;");
-  lines.push(
-    `    iifname "${hotspotPort.interfaceName}" ip daddr ${opsIp} tcp dport { 4000, 4100 } accept comment "Guest -> backend pair API + casting proxy"`,
-  );
-  for (const tvIf of tvInterfaces) {
+  // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
+  // has DNATed it to a container IP; `ip daddr`/`tcp dport` would never match. Match the
+  // conntrack original tuple instead. Docker is the only DNAT on this box (our nat table only
+  // masquerades), so `ct status dnat` + original port means "a port published on this box",
+  // whichever of the gateway's addresses the client used.
+  const published = (iif: string, ports: number[], comment: string) =>
     lines.push(
-      `    iifname "${tvIf}" ip daddr ${opsIp} tcp dport 4000 accept comment "TV -> backend pairing API"`,
+      `    iifname "${iif}" meta l4proto tcp ct status dnat ct original proto-dst { ${ports.join(", ")} } accept comment "${comment}"`,
     );
+  published(hotspotPort.interfaceName, [5173, 4000, 4100], "Guest -> pairing page, pair API, casting proxy");
+  for (const tvIf of tvInterfaces) {
+    published(tvIf, [5173, 4000], "TV -> landing page + backend API");
   }
-  lines.push(
-    `    iifname "${corporatePort.interfaceName}" ip daddr ${opsIp} tcp dport { 3000, 4000, 5432 } accept comment "Corporate -> CMS + backend + DB"`,
-  );
+  published(corporatePort.interfaceName, [3000, 4000, 5173], "Corporate -> CMS, backend, TV preview");
   lines.push(
     `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
   );

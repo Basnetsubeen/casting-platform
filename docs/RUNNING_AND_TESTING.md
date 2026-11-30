@@ -235,21 +235,24 @@ Along the way a real boot also exposed that `systemd-networkd` was never enabled
 Fixed since: the backend container now runs `prisma migrate deploy` before it starts, so the
 appliance applies the schema on every boot (it previously crashed on a missing `CastSession` table).
 
+Fixed since: Docker-published ports vs. the `nftables` forward rules. The forward rules matched
+`ip daddr <gatewayOpsIp>`, but Docker DNATs published ports before the forward hook (so the
+destination is a container IP), and `10.10.40.10` was never assigned to any interface anyway, so the
+CMS, TV landing page and guest pairing were unreachable from every LAN. The forward chain now matches
+`ct status dnat ct original proto-dst { ports }` per ingress interface: Guest 5173/4000/4100, each TV
+VLAN 5173/4000, Corporate 3000/4000/5173; WAN gets none (Docker publishes on every address, so this
+chain is what keeps the app ports off the internet). `gatewayOpsIp` and the dead `5432` are gone.
+Verified on a real kernel with `network-config-service/test/dnat-forward.sh` (guest namespace ->
+gateway with the generated ruleset plus a Docker-style DNAT -> app namespace on a `br-*` bridge):
+the old ruleset blocks 5173/4000/4100, the new one opens them and still blocks 3000. Not yet
+re-verified on a booted appliance image (`os-image/qemu-test.sh` needs a Linux host).
+
 Still open, in rough priority order:
 
-1. **Docker-published ports vs. the `nftables` per-VLAN rules.** *Consequence today: with the
-   baseline applied, the CMS (`:3000`) and guest pairing (`:4000`/`:4100`) are not reachable from
-   any LAN on the appliance; an operator can reach the CMS only through an `ssh -L` tunnel.* The generated forward rules match
-   `ip daddr <ops IP>`, but Docker DNATs published ports first, so the destination is the container
-   IP and those rules never match: guest/TV/corporate reachability of `:4000/:4100/:3000` is
-   over-blocked, not under-blocked. The baseline currently allows all traffic entering from
-   `docker0`/`br-*` and WAN `tcp/22` as a stopgap. The proper fix (matching `ct original ip daddr`
-   / `ct original proto-dst`) needs its own design pass and real-hardware-style verification. The
-   `5432` in the Corporate rule is dead now that Postgres is not published.
-2. **NIC naming on real hardware.** `net.ifnames=0` gives `ethN` in kernel enumeration order, which
+1. **NIC naming on real hardware.** `net.ifnames=0` gives `ethN` in kernel enumeration order, which
    is not stable across boards; hardware qualification needs a MAC/PCI-path to port mapping.
-3. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
+2. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
    `systemd-networkd` both manage `eth0` on the image. It worked in testing, but the appliance
    should have exactly one owner.
-4. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
+3. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
    section 2). Use the appliance image or a Linux host.
