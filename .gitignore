@@ -1,3 +1,7 @@
 .env
 .env.*
 .claude/worktrees/
+node_modules/
+.next/
+dist/
+*.tsbuildinfo
