@@ -1,0 +1,8 @@
+#!/bin/sh
+# systemd-networkd is the only network manager on the appliance. ifupdown/dhclient come in only
+# because Debian marks them priority "important"; live-boot writes an `allow-hotplug ethN ... dhcp`
+# stanza per NIC at every boot, so leaving them installed means two DHCP clients on one port.
+# DNS from networkd's DHCP leases goes to systemd-resolved (dhclient used to write resolv.conf).
+set -e
+apt-get purge -y ifupdown isc-dhcp-client isc-dhcp-common
+systemctl enable systemd-resolved.service

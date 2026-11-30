@@ -259,11 +259,21 @@ Verified: `os-image/test-port-name.sh` (fake sysfs: out-of-order probing, non-Et
 a 7th NIC, virtio, the override map) and `udevadm test` against the real virtio NICs of a Linux VM.
 Not yet verified: the actual rename during a full appliance boot (`os-image/qemu-test.sh`).
 
+Fixed since: two network managers on one NIC. live-boot writes an `allow-hotplug ethN` /
+`iface ethN inet dhcp` stanza for every NIC at each boot (`9990-netbase.sh`), so ifupdown's
+`dhclient` and `systemd-networkd` both ran DHCP on the WAN. `ifupdown`/`isc-dhcp-client` were only
+there as Debian "important" packages; the image now purges them
+(`hooks/live/0014-single-network-owner.hook.chroot`) and systemd-networkd is the only owner.
+`dhclient` was also what wrote `/etc/resolv.conf`, so DNS now comes from `systemd-resolved`, fed by
+networkd's DHCP leases; `/etc/tmpfiles.d/hotelgw-resolv.conf` points `/etc/resolv.conf` at its stub
+on every boot (Docker sees the stub and gives containers the upstream servers). This also closes a
+DNS regression from the NIC rename, after which no `ethN` stanza matched and nothing wrote
+`resolv.conf`. Verified with a systemd container booted from the image's packages plus this hook,
+against a DHCP server: no ifupdown/dhclient, networkd took the lease, the lease's DNS server reached
+resolved and `/run/systemd/resolve/resolv.conf`; the tmpfiles rule replaces a stale file with the
+stub symlink. Not yet verified on a full appliance boot.
+
 Still open, in rough priority order:
 
-1. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
-   `systemd-networkd` both manage `eth0` on the image. It worked in testing, but the appliance
-   should have exactly one owner. Likely moot since the NIC rename: live-config's ifupdown stanza
-   names `eth0`, which no longer exists once the WAN is `port1`. Confirm on a real boot.
-2. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
+1. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
    section 2). Use the appliance image or a Linux host.

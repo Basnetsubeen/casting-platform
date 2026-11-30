@@ -36,3 +36,4 @@ openssh-server
 nodejs
 ca-certificates
 curl
+systemd-resolved
