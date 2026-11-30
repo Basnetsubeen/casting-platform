@@ -35,7 +35,7 @@ describe("applyStartupPortsConfig", () => {
     const nftContent = await readFile(p.nftablesConfPath, "utf8");
     expect(nftContent).toContain("table inet hotelgw");
     const networkdFiles = await readdir(p.networkdDir);
-    expect(networkdFiles).toContain("10-eth0.network");
+    expect(networkdFiles).toContain("10-port1.network");
     // loadPortsConfig() falls back to the default on ENOENT, so asserting only on its
     // result can never fail; prove the file was actually written.
     await expect(stat(p.portsConfigPath)).resolves.toBeDefined();

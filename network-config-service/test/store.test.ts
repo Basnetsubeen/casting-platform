@@ -112,3 +112,20 @@ describe("loadPortsConfig / savePortsConfig", () => {
     expect(loaded).toEqual(original);
   });
 });
+
+describe("loadPortsConfig interface-name migration", () => {
+  it("rewrites interface names saved by older releases (eth0..eth5, kernel probe order) to the stable port names, keeping roles and VLANs", async () => {
+    const configPath = path.join(dir, "ports.json");
+    const legacy = defaultPortsConfig();
+    legacy.ports.forEach((p, i) => (p.interfaceName = `eth${i}`));
+    legacy.ports[1].vlanIds = [21];
+    await writeFile(configPath, JSON.stringify(legacy), "utf8");
+
+    const loaded = await loadPortsConfig(configPath);
+
+    expect(loaded.ports.map((p) => p.interfaceName)).toEqual([
+      "port1", "port2", "port3", "port4", "port5", "port6",
+    ]);
+    expect(loaded.ports[1]).toMatchObject({ portId: "port2", role: "HOTSPOT", vlanIds: [21] });
+  });
+});

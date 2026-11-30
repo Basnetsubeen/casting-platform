@@ -74,7 +74,7 @@ This is what the CMS's `/config` → **Network** section talks to. It's not in D
 to run directly on whatever host will actually own the network interfaces.
 
 > **Do not run this on a Linux machine you care about.** On Linux, starting it (as root) applies
-> a real `input policy drop` firewall keyed on `eth0`..`eth5`, deletes any existing
+> a real `input policy drop` firewall keyed on `port1`..`port6`, deletes any existing
 > `/etc/systemd/network/10-*.network`, and runs `networkctl reload` — at every start. Use the
 > appliance image or a disposable Linux VM. As a non-root user on Linux it exits 1 with `EACCES`;
 > only non-Linux machines (macOS) skip the apply and start normally.
@@ -247,12 +247,23 @@ gateway with the generated ruleset plus a Docker-style DNAT -> app namespace on 
 the old ruleset blocks 5173/4000/4100, the new one opens them and still blocks 3000. Not yet
 re-verified on a booted appliance image (`os-image/qemu-test.sh` needs a Linux host).
 
+Fixed since: NIC naming. `net.ifnames=0` alone gave `ethN` in kernel probe order, which is not
+stable across boards. The image now renames the physical ports `port1`..`port6` with a udev rule
+(`/etc/udev/rules.d/70-hotelgw-ports.rules` + `/usr/local/sbin/hotelgw-port-name`): by default
+`portN` is the Nth Ethernet-class PCI function in PCI address order. For a qualified board whose
+front-panel labels don't follow PCI order, ship `/etc/hotelgw/port-map` with one
+`<pci address> <portN>` line per port (e.g. `0000:03:00.0 port1`); when that file exists it is the
+only source. `network-config-service` now uses `port1`..`port6` as interface names and migrates
+saved `eth*` configs on load; its startup apply replaces the old `10-eth*.network` files.
+Verified: `os-image/test-port-name.sh` (fake sysfs: out-of-order probing, non-Ethernet devices,
+a 7th NIC, virtio, the override map) and `udevadm test` against the real virtio NICs of a Linux VM.
+Not yet verified: the actual rename during a full appliance boot (`os-image/qemu-test.sh`).
+
 Still open, in rough priority order:
 
-1. **NIC naming on real hardware.** `net.ifnames=0` gives `ethN` in kernel enumeration order, which
-   is not stable across boards; hardware qualification needs a MAC/PCI-path to port mapping.
-2. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
+1. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
    `systemd-networkd` both manage `eth0` on the image. It worked in testing, but the appliance
-   should have exactly one owner.
-3. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
+   should have exactly one owner. Likely moot since the NIC rename: live-config's ifupdown stanza
+   names `eth0`, which no longer exists once the WAN is `port1`. Confirm on a real boot.
+2. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
    section 2). Use the appliance image or a Linux host.

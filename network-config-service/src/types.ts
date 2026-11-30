@@ -23,12 +23,12 @@ export interface ZoneConfig {
 }
 
 export const PHYSICAL_PORTS: { portId: string; interfaceName: string }[] = [
-  { portId: "port1", interfaceName: "eth0" },
-  { portId: "port2", interfaceName: "eth1" },
-  { portId: "port3", interfaceName: "eth2" },
-  { portId: "port4", interfaceName: "eth3" },
-  { portId: "port5", interfaceName: "eth4" },
-  { portId: "port6", interfaceName: "eth5" },
+  { portId: "port1", interfaceName: "port1" },
+  { portId: "port2", interfaceName: "port2" },
+  { portId: "port3", interfaceName: "port3" },
+  { portId: "port4", interfaceName: "port4" },
+  { portId: "port5", interfaceName: "port5" },
+  { portId: "port6", interfaceName: "port6" },
 ];
 
 export const DEFAULT_ZONE_CONFIG: ZoneConfig = {
@@ -40,12 +40,12 @@ export const DEFAULT_ZONE_CONFIG: ZoneConfig = {
 export function defaultPortsConfig(): PortsConfig {
   return {
     ports: [
-      { portId: "port1", interfaceName: "eth0", role: "WAN", mode: "ACCESS", vlanIds: [] },
-      { portId: "port2", interfaceName: "eth1", role: "HOTSPOT", mode: "ACCESS", vlanIds: [20] },
-      { portId: "port3", interfaceName: "eth2", role: "VLAN_TRUNK", mode: "TRUNK", vlanIds: [30] },
-      { portId: "port4", interfaceName: "eth3", role: "SPARE", mode: "ACCESS", vlanIds: [] },
-      { portId: "port5", interfaceName: "eth4", role: "CORPORATE", mode: "ACCESS", vlanIds: [40] },
-      { portId: "port6", interfaceName: "eth5", role: "SPARE", mode: "ACCESS", vlanIds: [] },
+      { portId: "port1", interfaceName: "port1", role: "WAN", mode: "ACCESS", vlanIds: [] },
+      { portId: "port2", interfaceName: "port2", role: "HOTSPOT", mode: "ACCESS", vlanIds: [20] },
+      { portId: "port3", interfaceName: "port3", role: "VLAN_TRUNK", mode: "TRUNK", vlanIds: [30] },
+      { portId: "port4", interfaceName: "port4", role: "SPARE", mode: "ACCESS", vlanIds: [] },
+      { portId: "port5", interfaceName: "port5", role: "CORPORATE", mode: "ACCESS", vlanIds: [40] },
+      { portId: "port6", interfaceName: "port6", role: "SPARE", mode: "ACCESS", vlanIds: [] },
     ],
   };
 }

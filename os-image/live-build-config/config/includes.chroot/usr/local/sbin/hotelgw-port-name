@@ -1,0 +1,41 @@
+#!/bin/sh
+# Prints the stable port name (port1..port6) for kernel interface $1, or exits 1 to leave it alone.
+# Called by /etc/udev/rules.d/70-hotelgw-ports.rules. Kernel probe order (eth0, eth1, ...) is not
+# stable across boards or boots; PCI addresses are fixed for a given board.
+#
+# Default: portN = the Nth Ethernet-class PCI function in PCI address order.
+# Override per qualified board: /etc/hotelgw/port-map, one "<pci address> <portN>" per line, e.g.
+#   0000:03:00.0 port1
+# When the map exists it is the only source: unlisted NICs keep their kernel name.
+export LC_ALL=C
+sys=${HOTELGW_SYSFS:-/sys}
+map=${HOTELGW_PORT_MAP:-/etc/hotelgw/port-map}
+
+dev=$(readlink -f "$sys/class/net/$1/device") || exit 1
+# virtio NICs point at a virtio device (.../0000:00:03.0/virtio0); walk up to the PCI function.
+while [ ! -d "$sys/bus/pci/devices/${dev##*/}" ]; do
+  [ "$dev" = / ] || [ -z "$dev" ] && exit 1
+  dev=${dev%/*}
+done
+pci=${dev##*/}
+
+if [ -f "$map" ]; then
+  name=$(awk -v p="$pci" '$1 == p && $2 ~ /^port[1-6]$/ { print $2; exit }' "$map")
+  [ -n "$name" ] || exit 1
+  echo "$name"
+  exit 0
+fi
+
+n=0
+for d in "$sys"/bus/pci/devices/*; do
+  case $(cat "$d/class" 2>/dev/null) in
+    0x0200*) n=$((n + 1)) ;;  # 0x0200xx = Ethernet controller
+    *) continue ;;
+  esac
+  if [ "${d##*/}" = "$pci" ]; then
+    [ "$n" -le 6 ] || exit 1
+    echo "port$n"
+    exit 0
+  fi
+done
+exit 1

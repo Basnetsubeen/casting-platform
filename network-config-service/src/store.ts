@@ -1,11 +1,18 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { defaultPortsConfig, type PortsConfig } from "./types.js";
+import { defaultPortsConfig, PHYSICAL_PORTS, type PortsConfig } from "./types.js";
 
 export async function loadPortsConfig(configPath: string): Promise<PortsConfig> {
   try {
     const raw = await fs.readFile(configPath, "utf8");
-    return JSON.parse(raw) as PortsConfig;
+    const config = JSON.parse(raw) as PortsConfig;
+    // Interface names are derived from the port, never chosen; this also migrates configs
+    // saved when NICs were eth0..eth5 in kernel probe order.
+    for (const port of config.ports ?? []) {
+      const physical = PHYSICAL_PORTS.find((p) => p.portId === port.portId);
+      if (physical) port.interfaceName = physical.interfaceName;
+    }
+    return config;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return defaultPortsConfig();

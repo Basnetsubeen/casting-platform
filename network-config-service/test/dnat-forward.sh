@@ -7,11 +7,11 @@
 set -e
 apt-get update -qq >/dev/null && apt-get install -y -qq nftables iproute2 netcat-openbsd >/dev/null 2>&1
 for n in client gw app; do ip netns add $n; done
-ip link add c0 type veth peer name eth1; ip link set c0 netns client; ip link set eth1 netns gw
+ip link add c0 type veth peer name port2; ip link set c0 netns client; ip link set port2 netns gw
 ip link add a0 type veth peer name br-test; ip link set a0 netns app; ip link set br-test netns gw
 ip -n client addr add 10.10.20.50/24 dev c0; ip -n client link set c0 up; ip -n client link set lo up
 ip -n client route add default via 10.10.20.1
-ip -n gw addr add 10.10.20.1/24 dev eth1; ip -n gw link set eth1 up
+ip -n gw addr add 10.10.20.1/24 dev port2; ip -n gw link set port2 up
 ip -n gw addr add 172.18.0.1/24 dev br-test; ip -n gw link set br-test up; ip -n gw link set lo up
 ip -n app addr add 172.18.0.2/24 dev a0; ip -n app link set a0 up; ip -n app link set lo up
 ip -n app route add default via 172.18.0.1

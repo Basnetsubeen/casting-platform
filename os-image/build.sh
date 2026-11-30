@@ -256,12 +256,12 @@ echo "==> Running live-build"
 # left on device" partway through loading images on an auto-sized image.
 # 8192 (MB) comfortably covers the ~936MB base OS + ~2.6GB of tarballs +
 # ~2.6GB for their loaded/expanded copies + headroom.
-# NOTE: net.ifnames=0 biosdevname=0 make NICs come up as classic eth0..ethN
-# instead of udev's predictable names (ens3, enp1s0, ...). network-config-service's
-# whole port model (PHYSICAL_PORTS, the generated nftables rules, the networkd
-# .network files) is keyed on eth0..eth5, so without this its WAN SSH allowance and
-# every per-port rule silently match nothing. Verified on a real boot: the QEMU NIC
-# was `ens3` without it and `eth0` with it.
+# NOTE: net.ifnames=0 biosdevname=0 keep the kernel's own eth0..ethN names instead of udev's
+# predictable names (ens3, enp1s0, ...). The physical ports are then renamed port1..port6 by
+# includes.chroot/etc/udev/rules.d/70-hotelgw-ports.rules (PCI address order, or a per-board
+# /etc/hotelgw/port-map), which is what network-config-service's port model is keyed on; ethN
+# order alone is kernel probe order and not stable across boards. NICs beyond the six ports keep
+# their ethN name.
 # NOTE: --bootappend-live's value REPLACES the entire kernel append line
 # (live-build substitutes it wholesale into @APPEND_LIVE@ in live.cfg — see
 # /usr/lib/live/build/binary_syslinux — it does not add to a base string).

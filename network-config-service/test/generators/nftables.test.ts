@@ -35,7 +35,7 @@ describe("generateNftablesRuleset", () => {
 
   it("allows Guest -> the pairing page, pair API and casting proxy, matched on the pre-DNAT port", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).toContain(rule("eth1", "5173, 4000, 4100", "Guest -> pairing page, pair API, casting proxy"));
+    expect(ruleset).toContain(rule("port2", "5173, 4000, 4100", "Guest -> pairing page, pair API, casting proxy"));
   });
 
   it("allows each TV VLAN interface -> the landing page and backend API", () => {
@@ -51,7 +51,7 @@ describe("generateNftablesRuleset", () => {
 
   it("allows Corporate -> CMS, backend and TV preview, and no longer opens the unpublished Postgres port", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).toContain(rule("eth4", "3000, 4000, 5173", "Corporate -> CMS, backend, TV preview"));
+    expect(ruleset).toContain(rule("port5", "3000, 4000, 5173", "Corporate -> CMS, backend, TV preview"));
     expect(ruleset).not.toContain("5432");
   });
 
@@ -63,18 +63,18 @@ describe("generateNftablesRuleset", () => {
 
   it("does not forward published app ports from the WAN, since Docker publishes them on every address", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).not.toMatch(/iifname "eth0" .*ct original proto-dst/);
+    expect(ruleset).not.toMatch(/iifname "port1" .*ct original proto-dst/);
   });
 
   it("masquerades outbound traffic on the WAN interface", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
-    expect(ruleset).toContain('oifname "eth0" masquerade;');
+    expect(ruleset).toContain('oifname "port1" masquerade;');
   });
 
   it("accepts SSH on the WAN interface so remote support survives the boot-time default-drop input policy", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain(
-      'iifname "eth0" tcp dport 22 accept comment "SSH (key-only) for remote support"',
+      'iifname "port1" tcp dport 22 accept comment "SSH (key-only) for remote support"',
     );
   });
 
@@ -88,9 +88,9 @@ describe("generateNftablesRuleset", () => {
     const ruleset = generateNftablesRuleset(config, DEFAULT_ZONE_CONFIG);
 
     expect(ruleset).toContain(
-      'iifname "eth3" tcp dport 22 accept comment "SSH (key-only) for remote support"',
+      'iifname "port4" tcp dport 22 accept comment "SSH (key-only) for remote support"',
     );
-    expect(ruleset).not.toContain('iifname "eth0" tcp dport 22');
+    expect(ruleset).not.toContain('iifname "port1" tcp dport 22');
   });
 
   it("forwards traffic entering from Docker's default and compose bridges so container networking is not cut by the default-drop forward policy", () => {

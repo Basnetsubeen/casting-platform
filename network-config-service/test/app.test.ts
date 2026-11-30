@@ -61,7 +61,7 @@ describe("PUT /ports/:portId", () => {
     const updatedPort = body.ports.find((p: { portId: string }) => p.portId === "port4");
     expect(updatedPort).toEqual({
       portId: "port4",
-      interfaceName: "eth3",
+      interfaceName: "port4",
       role: "CORPORATE",
       mode: "ACCESS",
       vlanIds: [50],
@@ -69,7 +69,7 @@ describe("PUT /ports/:portId", () => {
     const previousHolder = body.ports.find((p: { portId: string }) => p.portId === "port5");
     expect(previousHolder).toEqual({
       portId: "port5",
-      interfaceName: "eth4",
+      interfaceName: "port5",
       role: "SPARE",
       mode: "ACCESS",
       vlanIds: [],
@@ -92,7 +92,7 @@ describe("PUT /ports/:portId", () => {
     const updatedPort = body.ports.find((p: { portId: string }) => p.portId === "port6");
     expect(updatedPort).toEqual({
       portId: "port6",
-      interfaceName: "eth5",
+      interfaceName: "port6",
       role: "HOTSPOT",
       mode: "ACCESS",
       vlanIds: [20],
@@ -100,7 +100,7 @@ describe("PUT /ports/:portId", () => {
     const previousHolder = body.ports.find((p: { portId: string }) => p.portId === "port2");
     expect(previousHolder).toEqual({
       portId: "port2",
-      interfaceName: "eth1",
+      interfaceName: "port2",
       role: "SPARE",
       mode: "ACCESS",
       vlanIds: [],

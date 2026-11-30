@@ -34,7 +34,7 @@ describe("applyPortsConfig", () => {
     await applyPortsConfig(defaultPortsConfig(), DEFAULT_ZONE_CONFIG, runner, p);
 
     const networkdFiles = await readdir(p.networkdDir);
-    expect(networkdFiles).toContain("10-eth0.network");
+    expect(networkdFiles).toContain("10-port1.network");
 
     const nftContent = await readFile(p.nftablesConfPath, "utf8");
     expect(nftContent).toContain("table inet hotelgw");

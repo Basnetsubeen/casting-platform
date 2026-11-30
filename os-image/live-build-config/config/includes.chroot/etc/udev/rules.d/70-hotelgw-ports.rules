@@ -1,0 +1,3 @@
+# Name the appliance's physical ports port1..port6 from their PCI address (see hotelgw-port-name),
+# so network-config-service's port model doesn't depend on kernel probe order.
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="eth*", SUBSYSTEMS=="pci", PROGRAM="/usr/local/sbin/hotelgw-port-name %k", NAME="%c"
