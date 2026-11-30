@@ -92,12 +92,12 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
   };
 
   if (loading) {
-    return <p style={{ color: "#666" }}>Loading rooms…</p>;
+    return <p style={{ color: "var(--muted)" }}>Loading rooms…</p>;
   }
 
   return (
     <div style={{ display: "grid", gap: "20px" }}>
-      <p style={{ margin: 0, color: "#555", maxWidth: 720, lineHeight: 1.6 }}>
+      <p style={{ margin: 0, color: "var(--muted)", maxWidth: 720, lineHeight: 1.6 }}>
         Set the name shown on the in-room TV welcome line (e.g.{" "}
         <strong>MR RAM</strong>). It builds <strong>Welcome to [hotel name] …</strong> using the
         hotel name from <strong>Landing Page</strong>. Use <strong>Check out</strong> to clear the
@@ -109,8 +109,8 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
           style={{
             padding: "12px 16px",
             borderRadius: 8,
-            background: message.includes("failed") ? "#fee2e2" : "#dcfce7",
-            color: message.includes("failed") ? "#991b1b" : "#166534",
+            background: message.includes("failed") ? "var(--danger-soft)" : "var(--success-soft)",
+            color: message.includes("failed") ? "var(--danger)" : "var(--success)",
           }}
         >
           {message}
@@ -118,7 +118,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       ) : null}
 
       {rooms.length === 0 ? (
-        <p style={{ color: "#888" }}>
+        <p style={{ color: "var(--muted)" }}>
           No rooms in the system. Create rooms via{" "}
           <code>POST /api/rooms</code> or run the database seed (includes demo room 101).
         </p>
@@ -149,12 +149,12 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                     style={{
                       marginLeft: 12,
                       fontSize: "13px",
-                      color: rm.isActive ? "#166534" : "#991b1b",
+                      color: rm.isActive ? "var(--success)" : "var(--danger)",
                     }}
                   >
                     {rm.isActive ? "Active" : "Inactive"}
                   </span>
-                  <p style={{ margin: "6px 0 0", fontSize: "12px", color: "#888" }}>
+                  <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)" }}>
                     Chromecast IP: {rm.chromecastIp}
                   </p>
                 </div>
@@ -178,7 +178,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                     }
                     style={{
                       padding: "10px 14px",
-                      border: "1px solid #ddd",
+                      border: "1px solid var(--line)",
                       borderRadius: 8,
                       minWidth: 220,
                       fontFamily: "Inter, Arial",
@@ -189,7 +189,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                     onClick={() => saveCheckIn(rm.roomNumber)}
                     style={{
                       padding: "10px 18px",
-                      background: "#667eea",
+                      background: "var(--accent)",
                       color: "white",
                       border: "none",
                       borderRadius: 8,
@@ -204,9 +204,9 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                     onClick={() => checkout(rm.roomNumber)}
                     style={{
                       padding: "10px 18px",
-                      background: "#f3f4f6",
-                      color: "#374151",
-                      border: "1px solid #e5e7eb",
+                      background: "var(--canvas)",
+                      color: "var(--ink-soft)",
+                      border: "1px solid var(--line)",
                       borderRadius: 8,
                       fontWeight: 600,
                       cursor: "pointer",

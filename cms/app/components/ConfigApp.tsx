@@ -10,7 +10,7 @@ import { useCastSessions } from "../hooks/useCastSessions";
 import { useNetworkPorts } from "../hooks/useNetworkPorts";
 import NetworkPortRow from "./NetworkPortRow";
 
-const teal = "#0f766e";
+const teal = "var(--accent)";
 
 type Section =
   | "network"
@@ -85,7 +85,7 @@ export default function ConfigApp() {
 
   const fieldStyle: React.CSSProperties = {
     padding: "8px 10px",
-    border: "1px solid #cbd5e1",
+    border: "1px solid var(--line)",
     borderRadius: "6px",
     width: "100%",
     maxWidth: "420px",
@@ -96,7 +96,7 @@ export default function ConfigApp() {
     display: "block",
     fontSize: "12px",
     fontWeight: 600,
-    color: "#475569",
+    color: "var(--muted)",
     marginBottom: "4px",
   };
 
@@ -106,15 +106,13 @@ export default function ConfigApp() {
         minHeight: "100vh",
         display: "flex",
         flexDirection: "column",
-        background: "#e8edf2",
-        fontFamily:
-          "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif",
+        background: "var(--canvas)",
       }}
     >
       <header
         style={{
-          background: "#2d3748",
-          color: "#f8fafc",
+          background: "var(--ink)",
+          color: "var(--canvas)",
           padding: "12px 20px",
           display: "flex",
           flexWrap: "wrap",
@@ -124,11 +122,11 @@ export default function ConfigApp() {
         }}
       >
         <div style={{ display: "flex", alignItems: "baseline", gap: "14px", flexWrap: "wrap" }}>
-          <Link href="/" style={{ color: "#a0aec0", fontSize: "13px", textDecoration: "none" }}>
+          <Link href="/" style={{ color: "rgba(255,255,255,0.7)", fontSize: "13px", textDecoration: "none" }}>
             ← Home
           </Link>
-          <span style={{ fontSize: "18px", fontWeight: 800, letterSpacing: "0.03em" }}>
-            CASTING TV <span style={{ fontWeight: 500, opacity: 0.9 }}>CONFIG</span>
+          <span style={{ fontSize: "18px", fontFamily: "var(--font-serif)", fontWeight: 500 }}>
+            Configuration
           </span>
         </div>
         <div
@@ -143,7 +141,6 @@ export default function ConfigApp() {
         >
           <span>{now}</span>
           <span>v{appVersion}</span>
-          <span style={{ color: "#6ee7b7" }}>● License: Valid</span>
           <span>{propertyName}</span>
         </div>
       </header>
@@ -153,8 +150,8 @@ export default function ConfigApp() {
           style={{
             width: "268px",
             flexShrink: 0,
-            background: "#dcd8d0",
-            borderRight: "1px solid #b8b3a8",
+            background: "var(--canvas)",
+            borderRight: "1px solid var(--muted)",
             padding: "12px 0",
             overflowY: "auto",
           }}
@@ -170,21 +167,21 @@ export default function ConfigApp() {
                 textAlign: "left",
                 padding: "12px 16px",
                 border: "none",
-                background: section === item.id ? "#f7f5f2" : "transparent",
+                background: section === item.id ? "var(--canvas)" : "transparent",
                 cursor: "pointer",
                 borderLeft:
                   section === item.id ? `4px solid ${teal}` : "4px solid transparent",
               }}
             >
-              <div style={{ fontWeight: 700, fontSize: "13px", color: "#1e293b" }}>
+              <div style={{ fontWeight: 700, fontSize: "13px", color: "var(--ink)" }}>
                 {item.label}
               </div>
-              <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+              <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>
                 {item.hint}
               </div>
             </button>
           ))}
-          <div style={{ padding: "16px", fontSize: "11px", color: "#57534e" }}>
+          <div style={{ padding: "16px", fontSize: "11px", color: "var(--muted)" }}>
             Guest menus &amp; TV shell content:{" "}
             <Link href="/admin" style={{ color: teal, fontWeight: 600 }}>
               Admin
@@ -197,20 +194,20 @@ export default function ConfigApp() {
           </div>
         </aside>
 
-        <main style={{ flex: 1, padding: "28px 32px", background: "#f1f5f9", overflow: "auto" }}>
+        <main style={{ flex: 1, padding: "28px 32px", background: "var(--canvas)", overflow: "auto" }}>
           {!site.loaded && (
-            <p style={{ color: "#64748b" }}>Loading configuration…</p>
+            <p style={{ color: "var(--muted)" }}>Loading configuration…</p>
           )}
 
           {section === "network" && (
             <div style={{ maxWidth: "900px" }}>
               <h2 style={{ marginTop: 0 }}>Physical port roles</h2>
-              <p style={{ color: "#64748b", marginBottom: "20px" }}>
+              <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
                 Assigns each of the appliance's 6 physical ports live — applied immediately via
                 systemd-networkd + nftables on the gateway.
               </p>
               {netPorts.loadError && (
-                <p style={{ color: "#b91c1c" }}>{netPorts.loadError}</p>
+                <p style={{ color: "var(--danger)" }}>{netPorts.loadError}</p>
               )}
               {netPorts.loaded && !netPorts.loadError && (
                 <table
@@ -222,7 +219,7 @@ export default function ConfigApp() {
                   }}
                 >
                   <thead>
-                    <tr style={{ background: "#e2e8f0", textAlign: "left" }}>
+                    <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
                       <th style={{ padding: "10px" }}>Port</th>
                       <th style={{ padding: "10px" }}>Interface</th>
                       <th style={{ padding: "10px" }}>Role</th>
@@ -247,7 +244,7 @@ export default function ConfigApp() {
               {site.loaded && (
                 <>
                   <h2 style={{ marginTop: 0 }}>Management network</h2>
-                  <p style={{ color: "#64748b", marginBottom: "20px" }}>
+                  <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
                     Stored on the API as the record of intent for this property's management network.
                     Apply the actual network change on the host OS separately.
                   </p>
@@ -356,7 +353,7 @@ export default function ConfigApp() {
                     {site.saving ? "Saving…" : "Apply"}
                   </button>
                   {site.saveMessage && (
-                    <span style={{ marginLeft: "12px", fontSize: "14px", color: "#64748b" }}>
+                    <span style={{ marginLeft: "12px", fontSize: "14px", color: "var(--muted)" }}>
                       {site.saveMessage}
                     </span>
                   )}
@@ -368,7 +365,7 @@ export default function ConfigApp() {
           {section === "general" && site.loaded && (
             <div style={{ maxWidth: "720px" }}>
               <h2 style={{ marginTop: 0 }}>Hotspot &amp; guest customization</h2>
-              <p style={{ color: "#64748b" }}>
+              <p style={{ color: "var(--muted)" }}>
                 Copy for captive portal / Wi‑Fi welcome — wire your HSIA stack to read these values
                 when you integrate.
               </p>
@@ -420,7 +417,7 @@ export default function ConfigApp() {
           {section === "vod" && (
             <div>
               <h2 style={{ marginTop: 0 }}>VoD &amp; media catalogue</h2>
-              <p style={{ color: "#64748b", maxWidth: "720px", lineHeight: 1.6 }}>
+              <p style={{ color: "var(--muted)", maxWidth: "720px", lineHeight: 1.6 }}>
                 Full movie VoD licensing is not bundled here. Use{" "}
                 <strong>Admin → Media gallery</strong> for promotional clips and posters, and{" "}
                 <strong>Management → Content</strong> for announcements on TVs.
@@ -446,13 +443,13 @@ export default function ConfigApp() {
           {section === "tv" && site.loaded && (
             <div style={{ maxWidth: "960px" }}>
               <h2 style={{ marginTop: 0 }}>TV models &amp; firmware notes</h2>
-              <p style={{ color: "#64748b" }}>
+              <p style={{ color: "var(--muted)" }}>
                 Track every TV model deployed across the property, by vendor and firmware build. Upload
                 workflows can be added to attach binary artefacts later.
               </p>
               <table style={{ width: "100%", borderCollapse: "collapse", background: "white", marginTop: "16px" }}>
                 <thead>
-                  <tr style={{ background: "#e2e8f0", textAlign: "left" }}>
+                  <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
                     <th style={{ padding: "10px" }}>Vendor</th>
                     <th style={{ padding: "10px" }}>Model code</th>
                     <th style={{ padding: "10px" }}>Clone bundle</th>
@@ -462,7 +459,7 @@ export default function ConfigApp() {
                 </thead>
                 <tbody>
                   {(p.tvInventory ?? []).map((row, idx) => (
-                    <tr key={idx} style={{ borderTop: "1px solid #e2e8f0" }}>
+                    <tr key={idx} style={{ borderTop: "1px solid var(--line)" }}>
                       <td style={{ padding: "8px" }}>
                         <select
                           value={row.vendor}
@@ -524,7 +521,7 @@ export default function ConfigApp() {
                           }}
                           style={{
                             padding: "6px 10px",
-                            background: "#fecaca",
+                            background: "var(--danger-soft)",
                             border: "none",
                             borderRadius: "4px",
                             cursor: "pointer",
@@ -550,7 +547,7 @@ export default function ConfigApp() {
                 style={{
                   marginTop: "14px",
                   padding: "10px 18px",
-                  background: "#334155",
+                  background: "var(--ink-soft)",
                   color: "white",
                   border: "none",
                   borderRadius: "6px",
@@ -587,7 +584,7 @@ export default function ConfigApp() {
           {section === "status" && (
             <div style={{ maxWidth: "1000px" }}>
               <h2 style={{ marginTop: 0 }}>Backend status</h2>
-              {sys.error && <p style={{ color: "#b91c1c" }}>{sys.error}</p>}
+              {sys.error && <p style={{ color: "var(--danger)" }}>{sys.error}</p>}
               {sys.info && (
                 <div
                   style={{
@@ -633,11 +630,11 @@ export default function ConfigApp() {
               )}
 
               <h2>Cast controller — active sessions</h2>
-              {cast.error && <p style={{ color: "#b91c1c" }}>{cast.error}</p>}
+              {cast.error && <p style={{ color: "var(--danger)" }}>{cast.error}</p>}
               <div style={{ overflowX: "auto", background: "white", borderRadius: "8px" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                   <thead>
-                    <tr style={{ background: "#e2e8f0", textAlign: "left" }}>
+                    <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
                       <th style={{ padding: "10px" }}>Room</th>
                       <th style={{ padding: "10px" }}>Chromecast IP</th>
                       <th style={{ padding: "10px" }}>Session</th>
@@ -647,13 +644,13 @@ export default function ConfigApp() {
                   <tbody>
                     {cast.sessions.length === 0 ? (
                       <tr>
-                        <td colSpan={4} style={{ padding: "16px", color: "#64748b" }}>
+                        <td colSpan={4} style={{ padding: "16px", color: "var(--muted)" }}>
                           No active casting sessions.
                         </td>
                       </tr>
                     ) : (
                       cast.sessions.map((s) => (
-                        <tr key={s.guestSessionId} style={{ borderTop: "1px solid #e2e8f0" }}>
+                        <tr key={s.guestSessionId} style={{ borderTop: "1px solid var(--line)" }}>
                           <td style={{ padding: "10px" }}>{s.roomNumber}</td>
                           <td style={{ padding: "10px", fontFamily: "monospace" }}>
                             {s.chromecastIp}
@@ -671,7 +668,7 @@ export default function ConfigApp() {
                 </table>
               </div>
 
-              <p style={{ color: "#64748b", marginTop: "24px", fontSize: "13px" }}>
+              <p style={{ color: "var(--muted)", marginTop: "24px", fontSize: "13px" }}>
                 Raw interface logs / WAN diagnostics can stream here once your deployment ships logs to
                 this API.
               </p>
@@ -681,7 +678,7 @@ export default function ConfigApp() {
           {section === "administration" && site.loaded && (
             <div style={{ maxWidth: "560px" }}>
               <h2 style={{ marginTop: 0 }}>Modules</h2>
-              <p style={{ color: "#64748b" }}>
+              <p style={{ color: "var(--muted)" }}>
                 Toggle guest-facing capabilities (persisted in site config). Wire your TV app to read{" "}
                 <code>/api/landing-page</code> and menu endpoints — flags here document intent until
                 enforced server-side per module.
@@ -706,7 +703,7 @@ export default function ConfigApp() {
                       background: "white",
                       borderRadius: "8px",
                       cursor: "pointer",
-                      border: "1px solid #e2e8f0",
+                      border: "1px solid var(--line)",
                     }}
                   >
                     <input
@@ -746,10 +743,10 @@ export default function ConfigApp() {
       <footer
         style={{
           padding: "12px 20px",
-          borderTop: "1px solid #cbd5e1",
+          borderTop: "1px solid var(--line)",
           fontSize: "11px",
-          color: "#64748b",
-          background: "#f8fafc",
+          color: "var(--muted)",
+          background: "var(--canvas)",
           display: "flex",
           flexWrap: "wrap",
           justifyContent: "space-between",

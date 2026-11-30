@@ -44,7 +44,7 @@ type Props = {
 
 const inputStyle: CSSProperties = {
   padding: "10px",
-  border: "1px solid #ddd",
+  border: "1px solid var(--line)",
   borderRadius: "6px",
   fontFamily: "Inter, Arial",
   width: "100%",
@@ -167,7 +167,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
 
   if (loading || !landing) {
     return (
-      <p style={{ color: "#666" }}>
+      <p style={{ color: "var(--muted)" }}>
         {loading ? "Loading landing configuration…" : "Nothing to edit."}
       </p>
     );
@@ -179,11 +179,11 @@ export default function LandingEditor({ backendUrl, token }: Props) {
 
   return (
     <div style={{ display: "grid", gap: "24px" }}>
-      <p style={{ margin: 0, color: "#555", maxWidth: "720px", lineHeight: 1.6 }}>
+      <p style={{ margin: 0, color: "var(--muted)", maxWidth: "720px", lineHeight: 1.6 }}>
         Content here drives the guest site on{" "}
         <strong>port 5173</strong>: enterprise casting instructions (default), and the TV
         home layout when opened with{" "}
-        <code style={{ background: "#eee", padding: "2px 6px", borderRadius: 4 }}>
+        <code style={{ background: "var(--line)", padding: "2px 6px", borderRadius: 4 }}>
           ?view=tv&amp;room=ROOM
         </code>
         . The API runs on <strong>port 4000</strong>; the admin CMS is on{" "}
@@ -195,8 +195,8 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           style={{
             padding: "12px 16px",
             borderRadius: 8,
-            background: message.includes("fail") ? "#fee2e2" : "#dcfce7",
-            color: message.includes("fail") ? "#991b1b" : "#166534",
+            background: message.includes("fail") ? "var(--danger-soft)" : "var(--success-soft)",
+            color: message.includes("fail") ? "var(--danger)" : "var(--success)",
           }}
         >
           {message}
@@ -385,7 +385,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         }}
       >
         <h3 style={{ marginTop: 0 }}>TV top navigation (JSON)</h3>
-        <p style={{ marginTop: 0, fontSize: "13px", color: "#666" }}>
+        <p style={{ marginTop: 0, fontSize: "13px", color: "var(--muted)" }}>
           Array of objects:{" "}
           <code>{`{ "label": "CAST", "icon": "cast", "highlight": true }`}</code>
           . Icons: radio, tv, cast, link, wifi, concierge.
@@ -406,7 +406,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         }}
       >
         <h3 style={{ marginTop: 0 }}>Instruction cards</h3>
-        <p style={{ fontSize: "13px", color: "#666", marginTop: 0 }}>
+        <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: 0 }}>
           Use **double asterisks** around words for bold. Set icon type on a step to{" "}
           <code>qr</code> (shows pairing QR) or <code>cast</code> (Cast glyph).
         </p>
@@ -417,12 +417,12 @@ export default function LandingEditor({ backendUrl, token }: Props) {
               <div
                 key={inst.id}
                 style={{
-                  border: "1px solid #e5e7eb",
+                  border: "1px solid var(--line)",
                   borderRadius: 8,
                   padding: 12,
                 }}
               >
-                <div style={{ fontSize: "12px", color: "#888", marginBottom: 8 }}>
+                <div style={{ fontSize: "12px", color: "var(--muted)", marginBottom: 8 }}>
                   Step {row.stepNumber}
                 </div>
                 <input
@@ -471,7 +471,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         disabled={saving}
         style={{
           padding: "14px 28px",
-          background: saving ? "#9ca3af" : "#667eea",
+          background: saving ? "var(--muted)" : "var(--accent)",
           color: "white",
           border: "none",
           borderRadius: "8px",

@@ -13,4 +13,5 @@ COPY tsconfig.json ./
 
 RUN npx prisma generate
 EXPOSE 4000
-CMD ["npm", "run", "dev"]
+# Apply pending migrations before serving; the appliance has no other step that does this.
+CMD ["sh", "-c", "npx prisma migrate deploy && npm run dev"]

@@ -52,7 +52,7 @@ export default function NetworkPortRow({
   };
 
   return (
-    <tr style={{ borderTop: "1px solid #e2e8f0" }}>
+    <tr style={{ borderTop: "1px solid var(--line)" }}>
       <td style={{ padding: "10px", fontWeight: 600 }}>{port.portId}</td>
       <td style={{ padding: "10px", fontFamily: "monospace" }}>{port.interfaceName}</td>
       <td style={{ padding: "8px" }}>
@@ -77,7 +77,7 @@ export default function NetworkPortRow({
             onChange={(e) => setVlanText(e.target.value)}
           />
         ) : (
-          <span style={{ color: "#94a3b8" }}>—</span>
+          <span style={{ color: "var(--muted)" }}>—</span>
         )}
       </td>
       <td style={{ padding: "8px" }}>
@@ -87,7 +87,7 @@ export default function NetworkPortRow({
           disabled={saving}
           style={{
             padding: "6px 14px",
-            background: "#0f766e",
+            background: "var(--accent)",
             color: "white",
             border: "none",
             borderRadius: "4px",
@@ -98,7 +98,7 @@ export default function NetworkPortRow({
           {saving ? "Saving…" : "Save"}
         </button>
         {error && (
-          <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px" }}>{error}</div>
+          <div style={{ color: "var(--danger)", fontSize: "12px", marginTop: "4px" }}>{error}</div>
         )}
       </td>
     </tr>

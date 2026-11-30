@@ -57,6 +57,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
   - `POST /api/rooms/:roomNumber/end-session`
   - `GET /api/ops/active-sessions`
 - Fetch token via `POST /api/auth/login` using `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+- The CMS shows a sign-in screen; credentials are never baked into the browser bundle.
 
 ## Proxmox Notes
 

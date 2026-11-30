@@ -35,8 +35,6 @@ services:
     environment:
       # Next.js rewrites /casting-api → this URL (browser stays on same origin).
       BACKEND_URL: http://backend:4000
-      NEXT_PUBLIC_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      NEXT_PUBLIC_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     ports:
       - "3000:3000"
 

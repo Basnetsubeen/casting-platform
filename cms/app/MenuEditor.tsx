@@ -31,10 +31,9 @@ type Props = {
 
 const inp: CSSProperties = {
   padding: "10px",
-  border: "1px solid #ddd",
+  border: "1px solid var(--line)",
   borderRadius: "6px",
-  fontFamily: "Inter, Arial",
-  width: "100%",
+    width: "100%",
 };
 
 export default function MenuEditor({
@@ -123,9 +122,9 @@ export default function MenuEditor({
 
   return (
     <div style={{ display: "grid", gap: "28px" }}>
-      <p style={{ margin: 0, color: "#555", maxWidth: 720, lineHeight: 1.6 }}>
+      <p style={{ margin: 0, color: "var(--muted)", maxWidth: 720, lineHeight: 1.6 }}>
         Menus are stored in your database.{" "}
-        <code style={{ background: "#eee", padding: "2px 6px", borderRadius: 4 }}>
+        <code style={{ background: "var(--line)", padding: "2px 6px", borderRadius: 4 }}>
           GET /api/menus
         </code>{" "}
         returns whatever you create here. Nothing is pre-filled until you add menus.
@@ -172,7 +171,7 @@ export default function MenuEditor({
             disabled={creating || !newName.trim()}
             style={{
               padding: "12px 20px",
-              background: creating ? "#9ca3af" : "#667eea",
+              background: creating ? "var(--muted)" : "var(--accent)",
               color: "white",
               border: "none",
               borderRadius: "8px",
@@ -195,7 +194,7 @@ export default function MenuEditor({
       </section>
 
       {menus.length === 0 ? (
-        <p style={{ color: "#888" }}>
+        <p style={{ color: "var(--muted)" }}>
           No menus yet — create one above, then add dishes to each menu.
         </p>
       ) : (
@@ -220,7 +219,7 @@ export default function MenuEditor({
             >
               <div>
                 <h3 style={{ margin: "0 0 6px 0" }}>{menu.name}</h3>
-                <p style={{ margin: 0, color: "#666", fontSize: "14px" }}>
+                <p style={{ margin: 0, color: "var(--muted)", fontSize: "14px" }}>
                   {menu.category}
                   {menu.description ? ` · ${menu.description}` : ""}
                 </p>
@@ -230,9 +229,9 @@ export default function MenuEditor({
                 onClick={() => deleteMenu(menu.id)}
                 style={{
                   padding: "8px 14px",
-                  background: "#fef2f2",
-                  color: "#b91c1c",
-                  border: "1px solid #fecaca",
+                  background: "var(--danger-soft)",
+                  color: "var(--danger)",
+                  border: "1px solid var(--danger-soft)",
                   borderRadius: "8px",
                   cursor: "pointer",
                   fontSize: "13px",
@@ -244,15 +243,15 @@ export default function MenuEditor({
 
             <h4 style={{ margin: "20px 0 12px", fontSize: "15px" }}>Dishes</h4>
             {menu.items?.length ? (
-              <ul style={{ margin: "0 0 16px", paddingLeft: "18px", color: "#374151" }}>
+              <ul style={{ margin: "0 0 16px", paddingLeft: "18px", color: "var(--ink-soft)" }}>
                 {menu.items.map((it) => (
                   <li key={it.id} style={{ marginBottom: "8px" }}>
                     <strong>{it.name}</strong>
                     {it.price ? (
-                      <span style={{ color: "#667eea" }}> · {it.price}</span>
+                      <span style={{ color: "var(--accent)" }}> · {it.price}</span>
                     ) : null}
                     {it.description ? (
-                      <span style={{ color: "#6b7280" }}> — {it.description}</span>
+                      <span style={{ color: "var(--muted)" }}> — {it.description}</span>
                     ) : null}{" "}
                     <button
                       type="button"
@@ -263,7 +262,7 @@ export default function MenuEditor({
                         fontSize: "12px",
                         border: "none",
                         background: "transparent",
-                        color: "#dc2626",
+                        color: "var(--danger)",
                         cursor: "pointer",
                         textDecoration: "underline",
                       }}
@@ -274,7 +273,7 @@ export default function MenuEditor({
                 ))}
               </ul>
             ) : (
-              <p style={{ color: "#999", fontSize: "14px" }}>No dishes yet.</p>
+              <p style={{ color: "var(--muted)", fontSize: "14px" }}>No dishes yet.</p>
             )}
 
             <div
@@ -285,7 +284,7 @@ export default function MenuEditor({
                 alignItems: "end",
                 marginTop: "12px",
                 paddingTop: "16px",
-                borderTop: "1px solid #eee",
+                borderTop: "1px solid var(--line)",
               }}
             >
               <label style={{ gridColumn: "1 / -1" }}>
@@ -329,7 +328,7 @@ export default function MenuEditor({
                 onClick={() => addItem(menu.id)}
                 style={{
                   padding: "10px 16px",
-                  background: "#667eea",
+                  background: "var(--accent)",
                   color: "white",
                   border: "none",
                   borderRadius: "8px",

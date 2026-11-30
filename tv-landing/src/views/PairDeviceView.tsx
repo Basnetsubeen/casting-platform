@@ -226,9 +226,6 @@ export function PairDeviceView() {
   if (phase === "success" && connected) {
     return (
       <div className="pair-shell">
-        <div className="pair-glow pair-glow--a" aria-hidden />
-        <div className="pair-glow pair-glow--b" aria-hidden />
-        <div className="pair-noise" aria-hidden />
 
         <main className="pair-card pair-card--success">
           <div className="pair-check" aria-hidden>
@@ -265,9 +262,6 @@ export function PairDeviceView() {
 
   return (
     <div className="pair-shell">
-      <div className="pair-glow pair-glow--a" aria-hidden />
-      <div className="pair-glow pair-glow--b" aria-hidden />
-      <div className="pair-noise" aria-hidden />
 
       <main className="pair-card">
         <p className="pair-kicker">Hotel casting</p>

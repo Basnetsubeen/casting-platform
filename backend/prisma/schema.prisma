@@ -63,8 +63,8 @@ model HotelLandingPage {
   logoUrl             String?
   backgroundImageUrl  String?
   heroImageUrl        String?
-  primaryColor        String    @default("#8B00FF")
-  secondaryColor      String    @default("#8B0000")
+  primaryColor        String    @default("#8A6A2F")
+  secondaryColor      String    @default("#23262B")
   tertiaryColor       String    @default("#CCCC00")
   quaternaryColor     String    @default("#00CC00")
   showTemperature     Boolean   @default(true)

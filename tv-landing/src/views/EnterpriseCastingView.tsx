@@ -29,8 +29,7 @@ export function EnterpriseCastingView({
     (a, b) => a.sortOrder - b.sortOrder,
   );
 
-  const accent = data.primaryColor?.trim() || "#4f46e5";
-  const accent2 = data.secondaryColor?.trim() || "#7c3aed";
+  const accent = data.primaryColor?.trim() || "#8a6a2f";
 
   return (
     <div
@@ -38,12 +37,10 @@ export function EnterpriseCastingView({
       style={
         {
           "--ec-accent": accent,
-          "--ec-accent-soft": accent,
-          "--ec-accent-2": accent2,
+          "--ec-accent-soft": `color-mix(in srgb, ${accent} 14%, #fffdf9)`,
         } as CSSProperties
       }
     >
-      <div className="ec-noise" aria-hidden />
       <div className="ec-root">
       {guestBanner ? (
         <div className="ec-guest-banner" role="status">

@@ -24,7 +24,7 @@ type Props = {
 
 export function MenusView({ landing, roomNumber, menus, loading }: Props) {
   const homeHref = `?view=tv&room=${encodeURIComponent(roomNumber)}`;
-  const accent = landing.primaryColor?.trim() || "#4f46e5";
+  const accent = landing.primaryColor?.trim() || "#8a6a2f";
 
   return (
     <div className="mv-page">
@@ -52,7 +52,7 @@ export function MenusView({ landing, roomNumber, menus, loading }: Props) {
           <div
             className="mv-accent-bar"
             style={{
-              background: `linear-gradient(90deg, ${accent}, ${landing.secondaryColor?.trim() || "#7c3aed"})`,
+              background: accent,
             }}
           />
         </div>

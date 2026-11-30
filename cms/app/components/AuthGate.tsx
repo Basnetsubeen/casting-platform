@@ -1,74 +1,62 @@
 "use client";
 
+import { useState } from "react";
+import { propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 
-export default function AuthGate({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const { token, authState, backendUrl, retryLogin } = useCmsAuth();
+export default function AuthGate({ children }: { children: React.ReactNode }) {
+  const { authState, signIn } = useCmsAuth();
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  if (authState === "loading") {
-    return (
-      <div
-        style={{
-          minHeight: "100vh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #0f766e 0%, #115e59 100%)",
-          color: "white",
-          padding: "24px",
-        }}
-      >
-        <h1 style={{ margin: 0, fontWeight: 500 }}>Signing in…</h1>
-      </div>
-    );
+  if (authState === "ready") return <>{children}</>;
+  if (authState === "loading") return <div className="auth-screen" aria-busy="true" />;
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(await signIn(username, password));
+    setBusy(false);
   }
 
-  if (authState === "error" || !token) {
-    return (
-      <div
-        style={{
-          minHeight: "100vh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #0f766e 0%, #115e59 100%)",
-          color: "white",
-          padding: "24px",
-        }}
-      >
-        <div style={{ textAlign: "center", maxWidth: "420px" }}>
-          <h1 style={{ margin: "0 0 12px 0", fontSize: "22px" }}>
-            Could not connect to the API
-          </h1>
-          <p style={{ margin: "0 0 20px 0", opacity: 0.9, lineHeight: 1.5 }}>
-            Check that the backend is running at{" "}
-            <code style={{ wordBreak: "break-all" }}>{backendUrl}</code> and
-            that admin credentials match your environment.
+  return (
+    <main className="auth-screen">
+      <form className="auth-card" onSubmit={onSubmit}>
+        <p className="auth-property">{propertyName}</p>
+        <h1 className="auth-title">Sign in to the TV server</h1>
+        <label className="field">
+          <span>Username</span>
+          <input
+            className="input"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+          />
+        </label>
+        <label className="field">
+          <span>Password</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            autoFocus
+          />
+        </label>
+        {error && (
+          <p className="auth-error" role="alert">
+            {error}
           </p>
-          <button
-            type="button"
-            onClick={retryLogin}
-            style={{
-              padding: "12px 24px",
-              background: "white",
-              color: "#115e59",
-              border: "none",
-              borderRadius: "8px",
-              cursor: "pointer",
-              fontSize: "15px",
-              fontWeight: 600,
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return <>{children}</>;
+        )}
+        <button className="btn btn-primary" type="submit" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </button>
+      </form>
+    </main>
+  );
 }

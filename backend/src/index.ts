@@ -518,8 +518,8 @@ app.get("/api/landing-page", async () => {
         weatherLabel: "Local Temperature",
         weatherDisplay: "18°C",
         tvNavItems: defaultNav,
-        primaryColor: "#8B00FF",
-        secondaryColor: "#8B0000",
+        primaryColor: "#8A6A2F",
+        secondaryColor: "#23262B",
         tertiaryColor: "#CCCC00",
         quaternaryColor: "#00CC00",
         instructions: {

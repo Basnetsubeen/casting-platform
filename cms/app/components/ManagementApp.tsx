@@ -20,8 +20,8 @@ const DEFAULT_SECONDARY: Record<PrimaryTab, string> = {
   hotel: "guest-list",
 };
 
-const teal = "#0f766e";
-const tealDark = "#115e59";
+const teal = "var(--accent)";
+const tealDark = "var(--ink)";
 
 function StatusBadge({
   label,
@@ -33,7 +33,7 @@ function StatusBadge({
   const text =
     ok === null ? "…" : ok ? "ONLINE" : "OFFLINE";
   const color =
-    ok === null ? "#94a3b8" : ok ? "#16a34a" : "#dc2626";
+    ok === null ? "var(--muted)" : ok ? "var(--success)" : "var(--danger)";
   return (
     <div style={{ textAlign: "center" }}>
       <div
@@ -54,7 +54,7 @@ function StatusBadge({
       >
         {text}
       </div>
-      <div style={{ fontSize: "13px", color: "#475569", fontWeight: 600 }}>{label}</div>
+      <div style={{ fontSize: "13px", color: "var(--muted)", fontWeight: 600 }}>{label}</div>
     </div>
   );
 }
@@ -71,8 +71,8 @@ function ManagementOverview({ token }: { token: string }) {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0, color: "#0f172a" }}>System status</h2>
-      <p style={{ color: "#64748b", maxWidth: 720, lineHeight: 1.6 }}>
+      <h2 style={{ marginTop: 0, color: "var(--ink)" }}>System status</h2>
+      <p style={{ color: "var(--muted)", maxWidth: 720, lineHeight: 1.6 }}>
         Live operations dashboard for guest internet and in-room TV status — API-backed where available.
       </p>
       <div
@@ -99,7 +99,7 @@ function ManagementOverview({ token }: { token: string }) {
             maxWidth: "520px",
             boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
             fontSize: "14px",
-            color: "#334155",
+            color: "var(--ink-soft)",
           }}
         >
           <div>
@@ -118,7 +118,7 @@ function ManagementOverview({ token }: { token: string }) {
         </div>
       )}
       {error && (
-        <p style={{ color: "#b91c1c", marginTop: "16px" }}>
+        <p style={{ color: "var(--danger)", marginTop: "16px" }}>
           Could not load live metrics — verify admin token and API.
         </p>
       )}
@@ -128,8 +128,8 @@ function ManagementOverview({ token }: { token: string }) {
 
 function BackendDetailPanel({ token }: { token: string }) {
   const { info, error } = useSystemInfo(token);
-  if (error) return <p style={{ color: "#b91c1c" }}>{error}</p>;
-  if (!info) return <p style={{ color: "#64748b" }}>Loading…</p>;
+  if (error) return <p style={{ color: "var(--danger)" }}>{error}</p>;
+  if (!info) return <p style={{ color: "var(--muted)" }}>Loading…</p>;
   return (
     <div style={{ maxWidth: "900px" }}>
       <h2 style={{ marginTop: 0 }}>Backend server detail</h2>
@@ -148,8 +148,8 @@ function BackendDetailPanel({ token }: { token: string }) {
             ["RSS", fmtBytes(info.runtimeMemory.rss)],
             ["Casting proxy URL", info.castingProxyConfiguredUrl],
           ].map(([k, v]) => (
-            <tr key={k} style={{ borderBottom: "1px solid #e2e8f0" }}>
-              <td style={{ padding: "10px 12px", fontWeight: 600, width: "200px", background: "#f8fafc" }}>
+            <tr key={k} style={{ borderBottom: "1px solid var(--line)" }}>
+              <td style={{ padding: "10px 12px", fontWeight: 600, width: "200px", background: "var(--canvas)" }}>
                 {k}
               </td>
               <td style={{ padding: "10px 12px", fontFamily: k === "Casting proxy URL" ? "monospace" : "inherit", fontSize: "13px" }}>
@@ -168,14 +168,14 @@ function CastControllerPanel({ token }: { token: string }) {
   return (
     <div style={{ maxWidth: "960px" }}>
       <h2 style={{ marginTop: 0 }}>Cast controller</h2>
-      <p style={{ color: "#64748b" }}>
+      <p style={{ color: "var(--muted)" }}>
         Every active Chromecast session on the property, live.
       </p>
-      {error && <p style={{ color: "#b91c1c" }}>{error}</p>}
+      {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       <div style={{ overflowX: "auto", background: "white", borderRadius: "8px", marginTop: "12px" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
           <thead>
-            <tr style={{ background: "#e2e8f0", textAlign: "left" }}>
+            <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
               <th style={{ padding: "10px" }}>Room</th>
               <th style={{ padding: "10px" }}>Chromecast IP</th>
               <th style={{ padding: "10px" }}>Guest device</th>
@@ -185,13 +185,13 @@ function CastControllerPanel({ token }: { token: string }) {
           <tbody>
             {sessions.length === 0 ? (
               <tr>
-                <td colSpan={4} style={{ padding: "16px", color: "#64748b" }}>
+                <td colSpan={4} style={{ padding: "16px", color: "var(--muted)" }}>
                   No active sessions.
                 </td>
               </tr>
             ) : (
               sessions.map((s) => (
-                <tr key={s.guestSessionId} style={{ borderTop: "1px solid #e2e8f0" }}>
+                <tr key={s.guestSessionId} style={{ borderTop: "1px solid var(--line)" }}>
                   <td style={{ padding: "10px" }}>{s.roomNumber}</td>
                   <td style={{ padding: "10px", fontFamily: "monospace" }}>{s.chromecastIp}</td>
                   <td style={{ padding: "10px", fontFamily: "monospace", fontSize: "11px" }}>
@@ -211,16 +211,16 @@ function CastControllerPanel({ token }: { token: string }) {
 function Placeholder({ title, body }: { title: string; body: string }) {
   return (
     <div>
-      <h2 style={{ marginTop: 0, color: "#0f172a" }}>{title}</h2>
-      <p style={{ color: "#64748b", lineHeight: 1.7, maxWidth: 720 }}>{body}</p>
+      <h2 style={{ marginTop: 0, color: "var(--ink)" }}>{title}</h2>
+      <p style={{ color: "var(--muted)", lineHeight: 1.7, maxWidth: 720 }}>{body}</p>
       <div
         style={{
           marginTop: "20px",
           padding: "20px",
-          background: "#fff",
+          background: "var(--surface)",
           borderRadius: "8px",
-          border: "1px dashed #cbd5e1",
-          color: "#94a3b8",
+          border: "1px dashed var(--line)",
+          color: "var(--muted)",
           fontSize: "14px",
         }}
       >
@@ -283,11 +283,11 @@ export default function ManagementApp() {
   });
 
   const primaryTabs: { id: PrimaryTab; label: string }[] = [
-    { id: "system", label: "SYSTEM" },
-    { id: "content", label: "CONTENT/MEDIA" },
-    { id: "internet", label: "INTERNET" },
-    { id: "services", label: "SERVICES" },
-    { id: "hotel", label: "HOTEL" },
+    { id: "system", label: "System" },
+    { id: "content", label: "Content & media" },
+    { id: "internet", label: "Internet" },
+    { id: "services", label: "Services" },
+    { id: "hotel", label: "Hotel" },
   ];
 
   return (
@@ -296,15 +296,13 @@ export default function ManagementApp() {
         minHeight: "100vh",
         display: "flex",
         flexDirection: "column",
-        background: "#e8edf2",
-        fontFamily:
-          "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif",
+        background: "var(--canvas)",
       }}
     >
       <header
         style={{
-          background: "#1e293b",
-          color: "#f8fafc",
+          background: "var(--ink)",
+          color: "var(--canvas)",
           padding: "12px 20px",
           display: "flex",
           flexWrap: "wrap",
@@ -314,11 +312,11 @@ export default function ManagementApp() {
         }}
       >
         <div style={{ display: "flex", alignItems: "baseline", gap: "16px", flexWrap: "wrap" }}>
-          <Link href="/" style={{ color: "#94a3b8", fontSize: "13px", textDecoration: "none" }}>
+          <Link href="/" style={{ color: "rgba(255,255,255,0.7)", fontSize: "13px", textDecoration: "none" }}>
             ← Home
           </Link>
-          <span style={{ fontSize: "20px", fontWeight: 800, letterSpacing: "0.04em" }}>
-            MANAGEMENT
+          <span style={{ fontSize: "20px", fontFamily: "var(--font-serif)", fontWeight: 500 }}>
+            Management
           </span>
         </div>
         <div
@@ -333,7 +331,6 @@ export default function ManagementApp() {
         >
           <span>{now}</span>
           <span>v{appVersion}</span>
-          <span style={{ color: "#34d399" }}>● Valid</span>
           <span>{propertyName}</span>
         </div>
       </header>
@@ -341,7 +338,7 @@ export default function ManagementApp() {
       <div
         style={{
           display: "flex",
-          background: teal,
+          background: "var(--ink-soft)",
           padding: "0 12px",
           gap: "4px",
           flexWrap: "wrap",
@@ -358,9 +355,8 @@ export default function ManagementApp() {
               cursor: "pointer",
               fontWeight: 700,
               fontSize: "13px",
-              letterSpacing: "0.04em",
-              background: primary === t.id ? "#fff" : "transparent",
-              color: primary === t.id ? tealDark : "#ecfdf5",
+              background: primary === t.id ? "var(--surface)" : "transparent",
+              color: primary === t.id ? tealDark : "rgba(255,255,255,0.75)",
               borderRadius: "4px 4px 0 0",
               marginTop: "4px",
             }}
@@ -375,8 +371,8 @@ export default function ManagementApp() {
           style={{
             width: "240px",
             flexShrink: 0,
-            background: "#dce4ec",
-            borderRight: "1px solid #cbd5e1",
+            background: "var(--canvas)",
+            borderRight: "1px solid var(--line)",
             padding: "16px 0",
           }}
         >
@@ -391,8 +387,8 @@ export default function ManagementApp() {
                 textAlign: "left",
                 padding: "10px 18px",
                 border: "none",
-                background: secondary === item.id ? "#f1f5f9" : "transparent",
-                color: "#1e293b",
+                background: secondary === item.id ? "var(--canvas)" : "transparent",
+                color: "var(--ink)",
                 fontSize: "13px",
                 cursor: "pointer",
                 fontWeight: secondary === item.id ? 600 : 500,
@@ -403,12 +399,12 @@ export default function ManagementApp() {
               {item.label}
             </button>
           ))}
-          <div style={{ padding: "20px 18px 8px", fontSize: "11px", color: "#64748b", lineHeight: 1.5 }}>
-            <Link href="/admin" style={{ color: tealDark, fontWeight: 600 }}>
+          <div style={{ padding: "20px 18px 8px", fontSize: "11px", color: "var(--muted)", lineHeight: 1.5 }}>
+            <Link href="/admin" style={{ color: teal, fontWeight: 600 }}>
               Admin
             </Link>{" "}
             · menus &amp; guest content ·{" "}
-            <Link href="/config" style={{ color: tealDark, fontWeight: 600 }}>
+            <Link href="/config" style={{ color: teal, fontWeight: 600 }}>
               Config
             </Link>{" "}
             · network &amp; modules
@@ -419,7 +415,7 @@ export default function ManagementApp() {
           style={{
             flex: 1,
             padding: "28px 32px",
-            background: "#f1f5f9",
+            background: "var(--canvas)",
             overflow: "auto",
           }}
         >
@@ -435,7 +431,7 @@ export default function ManagementApp() {
           {secondary === "network-iptv" && (
             <div style={{ maxWidth: "720px" }}>
               <h2 style={{ marginTop: 0 }}>Network &amp; IPTV</h2>
-              <p style={{ color: "#64748b", lineHeight: 1.7 }}>
+              <p style={{ color: "var(--muted)", lineHeight: 1.7 }}>
                 Addressing and DHCP ranges for the management and guest networks are stored and edited
                 under <strong>CONFIG → Network</strong>.
               </p>
@@ -472,7 +468,7 @@ export default function ManagementApp() {
           {secondary === "announcements" && token && (
             <div>
               <h2 style={{ marginTop: 0 }}>Messages &amp; announcements</h2>
-              <p style={{ color: "#64748b", marginBottom: "20px" }}>
+              <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
                 Guest-facing alerts on TVs. Full editing also available under Admin.
               </p>
               <div
@@ -495,7 +491,7 @@ export default function ManagementApp() {
                         title: e.target.value,
                       })
                     }
-                    style={{ padding: "10px", border: "1px solid #ddd", borderRadius: "6px" }}
+                    style={{ padding: "10px", border: "1px solid var(--line)", borderRadius: "6px" }}
                   />
                   <textarea
                     placeholder="Message"
@@ -506,7 +502,7 @@ export default function ManagementApp() {
                         message: e.target.value,
                       })
                     }
-                    style={{ padding: "10px", border: "1px solid #ddd", borderRadius: "6px", minHeight: "80px" }}
+                    style={{ padding: "10px", border: "1px solid var(--line)", borderRadius: "6px", minHeight: "80px" }}
                   />
                   <button
                     type="button"
@@ -530,8 +526,8 @@ export default function ManagementApp() {
                   <div
                     key={ann.id}
                     style={{
-                      background: ann.backgroundColor || "#0f766e",
-                      color: ann.textColor || "#fff",
+                      background: ann.backgroundColor || "var(--accent)",
+                      color: ann.textColor || "var(--surface)",
                       padding: "16px",
                       borderRadius: "8px",
                     }}
@@ -570,7 +566,7 @@ export default function ManagementApp() {
                 }}
               >
                 {data.media.length === 0 ? (
-                  <p style={{ color: "#64748b" }}>No media yet.</p>
+                  <p style={{ color: "var(--muted)" }}>No media yet.</p>
                 ) : (
                   data.media.map((item) => (
                     <div
@@ -592,7 +588,7 @@ export default function ManagementApp() {
                         <div
                           style={{
                             height: "130px",
-                            background: "#e2e8f0",
+                            background: "var(--canvas)",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
@@ -604,7 +600,7 @@ export default function ManagementApp() {
                       )}
                       <div style={{ padding: "12px" }}>
                         <div style={{ fontWeight: 600, fontSize: "14px" }}>{item.title}</div>
-                        <div style={{ fontSize: "12px", color: "#64748b" }}>
+                        <div style={{ fontSize: "12px", color: "var(--muted)" }}>
                           {item.category} · {item.type}
                         </div>
                       </div>
@@ -643,10 +639,10 @@ export default function ManagementApp() {
           {secondary === "directory" && (
             <div>
               <h2 style={{ marginTop: 0 }}>Hotel services directory</h2>
-              <p style={{ color: "#64748b" }}>Operational view of concierge and amenities.</p>
+              <p style={{ color: "var(--muted)" }}>Operational view of concierge and amenities.</p>
               <div style={{ display: "grid", gap: "12px", marginTop: "16px" }}>
                 {data.services.length === 0 ? (
-                  <p style={{ color: "#94a3b8" }}>No services configured.</p>
+                  <p style={{ color: "var(--muted)" }}>No services configured.</p>
                 ) : (
                   data.services.map((s) => (
                     <div
@@ -659,7 +655,7 @@ export default function ManagementApp() {
                       }}
                     >
                       <strong>{s.name}</strong>
-                      <div style={{ fontSize: "13px", color: "#64748b", marginTop: "6px" }}>
+                      <div style={{ fontSize: "13px", color: "var(--muted)", marginTop: "6px" }}>
                         {s.category}
                         {s.phoneNumber && ` · ${s.phoneNumber}`}
                       </div>
@@ -680,7 +676,7 @@ export default function ManagementApp() {
               <h2 style={{ marginTop: 0 }}>Events &amp; schedules</h2>
               <div style={{ display: "grid", gap: "12px" }}>
                 {data.schedules.length === 0 ? (
-                  <p style={{ color: "#64748b" }}>No schedules.</p>
+                  <p style={{ color: "var(--muted)" }}>No schedules.</p>
                 ) : (
                   data.schedules.map((sch) => (
                     <div
@@ -689,11 +685,11 @@ export default function ManagementApp() {
                         background: "white",
                         padding: "16px",
                         borderRadius: "8px",
-                        border: "1px solid #e2e8f0",
+                        border: "1px solid var(--line)",
                       }}
                     >
                       <strong>{sch.title}</strong>
-                      <div style={{ fontSize: "13px", color: "#64748b" }}>
+                      <div style={{ fontSize: "13px", color: "var(--muted)" }}>
                         {sch.type} · {new Date(sch.startTime).toLocaleString()}
                       </div>
                     </div>

@@ -21,7 +21,7 @@ type Props = {
   onRefresh: () => void;
 };
 
-const teal = "#0f766e";
+const teal = "var(--accent)";
 
 export default function CustomPagesEditor({
   backendUrl,
@@ -32,8 +32,8 @@ export default function CustomPagesEditor({
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [content, setContent] = useState("");
-  const [bg, setBg] = useState("#ffffff");
-  const [fg, setFg] = useState("#111111");
+  const [bg, setBg] = useState("var(--surface)");
+  const [fg, setFg] = useState("var(--ink)");
   const [editing, setEditing] = useState<CustomPageRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -42,8 +42,8 @@ export default function CustomPagesEditor({
     setTitle("");
     setSlug("");
     setContent("");
-    setBg("#ffffff");
-    setFg("#111111");
+    setBg("var(--surface)");
+    setFg("var(--ink)");
     setEditing(null);
   }, []);
 
@@ -52,8 +52,8 @@ export default function CustomPagesEditor({
     setTitle(p.title);
     setSlug(p.slug);
     setContent(p.content);
-    setBg(p.backgroundColor || "#ffffff");
-    setFg(p.textColor || "#111111");
+    setBg(p.backgroundColor || "var(--surface)");
+    setFg(p.textColor || "var(--ink)");
   };
 
   const save = async () => {
@@ -129,7 +129,7 @@ export default function CustomPagesEditor({
 
   return (
     <div>
-      <p style={{ color: "#64748b", maxWidth: "720px", lineHeight: 1.6 }}>
+      <p style={{ color: "var(--muted)", maxWidth: "720px", lineHeight: 1.6 }}>
         <strong>Custom pages</strong> are extra TV-friendly screens with a URL slug (e.g.{" "}
         <code>pillow-menu</code>). They are <strong>not</strong> the main casting landing — edit the
         hero, pairing instructions, and colors under{" "}
@@ -151,7 +151,7 @@ export default function CustomPagesEditor({
         </h3>
         <div style={{ display: "grid", gap: "12px" }}>
           <div>
-            <label style={{ fontSize: "12px", fontWeight: 600, color: "#475569" }}>Title</label>
+            <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)" }}>Title</label>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -160,14 +160,14 @@ export default function CustomPagesEditor({
                 padding: "10px",
                 marginTop: "4px",
                 borderRadius: "6px",
-                border: "1px solid #cbd5e1",
+                border: "1px solid var(--line)",
                 boxSizing: "border-box",
               }}
               placeholder="Pillow menu"
             />
           </div>
           <div>
-            <label style={{ fontSize: "12px", fontWeight: 600, color: "#475569" }}>
+            <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)" }}>
               URL slug (guest URL uses this)
             </label>
             <input
@@ -178,14 +178,14 @@ export default function CustomPagesEditor({
                 padding: "10px",
                 marginTop: "4px",
                 borderRadius: "6px",
-                border: "1px solid #cbd5e1",
+                border: "1px solid var(--line)",
                 boxSizing: "border-box",
               }}
               placeholder="pillow-menu"
             />
           </div>
           <div>
-            <label style={{ fontSize: "12px", fontWeight: 600, color: "#475569" }}>Body text</label>
+            <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)" }}>Body text</label>
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
@@ -195,7 +195,7 @@ export default function CustomPagesEditor({
                 padding: "10px",
                 marginTop: "4px",
                 borderRadius: "6px",
-                border: "1px solid #cbd5e1",
+                border: "1px solid var(--line)",
                 fontFamily: "inherit",
                 boxSizing: "border-box",
               }}
@@ -204,7 +204,7 @@ export default function CustomPagesEditor({
           </div>
           <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
             <div>
-              <label style={{ fontSize: "12px", fontWeight: 600, color: "#475569" }}>
+              <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)" }}>
                 Background
               </label>
               <input
@@ -215,7 +215,7 @@ export default function CustomPagesEditor({
               />
             </div>
             <div>
-              <label style={{ fontSize: "12px", fontWeight: 600, color: "#475569" }}>Text</label>
+              <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)" }}>Text</label>
               <input
                 type="color"
                 value={fg}
@@ -247,7 +247,7 @@ export default function CustomPagesEditor({
                 onClick={resetForm}
                 style={{
                   padding: "10px 20px",
-                  background: "#e2e8f0",
+                  background: "var(--line)",
                   border: "none",
                   borderRadius: "6px",
                   cursor: "pointer",
@@ -258,7 +258,7 @@ export default function CustomPagesEditor({
             )}
           </div>
           {message && (
-            <p style={{ margin: 0, fontSize: "14px", color: "#64748b" }}>{message}</p>
+            <p style={{ margin: 0, fontSize: "14px", color: "var(--muted)" }}>{message}</p>
           )}
         </div>
       </div>
@@ -266,17 +266,17 @@ export default function CustomPagesEditor({
       <h3 style={{ marginTop: "28px" }}>Published pages</h3>
       <div style={{ display: "grid", gap: "12px", marginTop: "12px" }}>
         {pages.length === 0 ? (
-          <p style={{ color: "#94a3b8" }}>No custom pages yet — create one above.</p>
+          <p style={{ color: "var(--muted)" }}>No custom pages yet — create one above.</p>
         ) : (
           pages.map((p) => (
             <div
               key={p.id}
               style={{
                 background: p.backgroundColor || "white",
-                color: p.textColor || "#111",
+                color: p.textColor || "var(--ink)",
                 padding: "16px",
                 borderRadius: "8px",
-                border: "1px solid #e2e8f0",
+                border: "1px solid var(--line)",
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
@@ -313,7 +313,7 @@ export default function CustomPagesEditor({
                     onClick={() => remove(p.id)}
                     style={{
                       padding: "6px 12px",
-                      background: "#fecaca",
+                      background: "var(--danger-soft)",
                       border: "none",
                       borderRadius: "6px",
                       cursor: "pointer",

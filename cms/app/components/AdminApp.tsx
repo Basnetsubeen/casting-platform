@@ -9,7 +9,7 @@ import { appVersion, propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
 
-const teal = "#0f766e";
+const teal = "var(--accent)";
 
 type AdminSection =
   | "menus"
@@ -49,15 +49,13 @@ export default function AdminApp() {
         minHeight: "100vh",
         display: "flex",
         flexDirection: "column",
-        background: "#e8edf2",
-        fontFamily:
-          "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif",
+        background: "var(--canvas)",
       }}
     >
       <header
         style={{
-          background: "#1e293b",
-          color: "#f8fafc",
+          background: "var(--ink)",
+          color: "var(--canvas)",
           padding: "12px 20px",
           display: "flex",
           flexWrap: "wrap",
@@ -67,11 +65,11 @@ export default function AdminApp() {
         }}
       >
         <div style={{ display: "flex", alignItems: "baseline", gap: "16px", flexWrap: "wrap" }}>
-          <Link href="/" style={{ color: "#94a3b8", fontSize: "13px", textDecoration: "none" }}>
+          <Link href="/" style={{ color: "rgba(255,255,255,0.7)", fontSize: "13px", textDecoration: "none" }}>
             ← Home
           </Link>
-          <span style={{ fontSize: "20px", fontWeight: 800, letterSpacing: "0.04em" }}>
-            ADMIN
+          <span style={{ fontSize: "20px", fontFamily: "var(--font-serif)", fontWeight: 500 }}>
+            Admin
           </span>
           <span style={{ fontSize: "13px", opacity: 0.85 }}>Content &amp; menus</span>
         </div>
@@ -96,8 +94,8 @@ export default function AdminApp() {
           style={{
             width: "260px",
             flexShrink: 0,
-            background: "#dce4ec",
-            borderRight: "1px solid #cbd5e1",
+            background: "var(--canvas)",
+            borderRight: "1px solid var(--line)",
             padding: "16px 0",
           }}
         >
@@ -112,8 +110,8 @@ export default function AdminApp() {
                 textAlign: "left",
                 padding: "10px 18px",
                 border: "none",
-                background: section === item.id ? "#f1f5f9" : "transparent",
-                color: "#1e293b",
+                background: section === item.id ? "var(--canvas)" : "transparent",
+                color: "var(--ink)",
                 fontSize: "13px",
                 cursor: "pointer",
                 fontWeight: section === item.id ? 600 : 500,
@@ -124,12 +122,12 @@ export default function AdminApp() {
               {item.label}
             </button>
           ))}
-          <div style={{ padding: "20px 18px 8px", fontSize: "11px", color: "#64748b", lineHeight: 1.5 }}>
-            <Link href="/management" style={{ color: "#115e59", fontWeight: 600 }}>
+          <div style={{ padding: "20px 18px 8px", fontSize: "11px", color: "var(--muted)", lineHeight: 1.5 }}>
+            <Link href="/management" style={{ color: "var(--accent)", fontWeight: 600 }}>
               Management
             </Link>
             {" · "}
-            <Link href="/config" style={{ color: "#115e59", fontWeight: 600 }}>
+            <Link href="/config" style={{ color: "var(--accent)", fontWeight: 600 }}>
               Config
             </Link>
           </div>
@@ -139,14 +137,14 @@ export default function AdminApp() {
           style={{
             flex: 1,
             padding: "28px 32px",
-            background: "#f1f5f9",
+            background: "var(--canvas)",
             overflow: "auto",
           }}
         >
           {section === "menus" && token && (
             <div>
               <h2 style={{ marginTop: 0 }}>Hotel menus</h2>
-              <p style={{ color: "#64748b", marginBottom: "16px" }}>
+              <p style={{ color: "var(--muted)", marginBottom: "16px" }}>
                 Structured menus for TV and casting (also available as{" "}
                 <code>?view=menus</code> on the guest site).
               </p>
@@ -162,13 +160,13 @@ export default function AdminApp() {
           {section === "services" && (
             <div>
               <h2 style={{ marginTop: 0 }}>Hotel services</h2>
-              <p style={{ color: "#64748b" }}>
+              <p style={{ color: "var(--muted)" }}>
                 Concierge and amenity listings shown to guests. Editing flows can be extended
                 when write APIs are added for services.
               </p>
               <div style={{ display: "grid", gap: "12px", marginTop: "16px" }}>
                 {data.services.length === 0 ? (
-                  <p style={{ color: "#94a3b8" }}>No services in the database.</p>
+                  <p style={{ color: "var(--muted)" }}>No services in the database.</p>
                 ) : (
                   data.services.map((service) => (
                     <div
@@ -181,17 +179,17 @@ export default function AdminApp() {
                       }}
                     >
                       <h4 style={{ margin: "0 0 8px 0" }}>{service.name}</h4>
-                      <p style={{ margin: "0 0 8px 0", color: "#64748b", fontSize: "14px" }}>
+                      <p style={{ margin: "0 0 8px 0", color: "var(--muted)", fontSize: "14px" }}>
                         {service.category}
                       </p>
                       {service.phoneNumber && (
-                        <p style={{ margin: "0 0 4px 0", fontSize: "13px" }}>📞 {service.phoneNumber}</p>
+                        <p style={{ margin: "0 0 4px 0", fontSize: "13px" }}>Phone: {service.phoneNumber}</p>
                       )}
                       {service.email && (
-                        <p style={{ margin: "0 0 4px 0", fontSize: "13px" }}>📧 {service.email}</p>
+                        <p style={{ margin: "0 0 4px 0", fontSize: "13px" }}>Email: {service.email}</p>
                       )}
                       {service.hours && (
-                        <p style={{ margin: 0, fontSize: "13px" }}>🕐 {service.hours}</p>
+                        <p style={{ margin: 0, fontSize: "13px" }}>Hours: {service.hours}</p>
                       )}
                     </div>
                   ))
@@ -217,7 +215,7 @@ export default function AdminApp() {
               <h2 style={{ marginTop: 0 }}>Schedules &amp; events</h2>
               <div style={{ display: "grid", gap: "12px", marginTop: "12px" }}>
                 {data.schedules.length === 0 ? (
-                  <p style={{ color: "#94a3b8" }}>No schedules.</p>
+                  <p style={{ color: "var(--muted)" }}>No schedules.</p>
                 ) : (
                   data.schedules.map((schedule) => (
                     <div
@@ -226,11 +224,11 @@ export default function AdminApp() {
                         background: "white",
                         padding: "18px",
                         borderRadius: "8px",
-                        border: "1px solid #e2e8f0",
+                        border: "1px solid var(--line)",
                       }}
                     >
                       <h4 style={{ margin: "0 0 8px 0" }}>{schedule.title}</h4>
-                      <p style={{ margin: "0 0 8px 0", color: "#64748b", fontSize: "14px" }}>
+                      <p style={{ margin: "0 0 8px 0", color: "var(--muted)", fontSize: "14px" }}>
                         {schedule.type} · {new Date(schedule.startTime).toLocaleString()}
                       </p>
                       {schedule.description && (
@@ -246,7 +244,7 @@ export default function AdminApp() {
           {section === "media" && (
             <div>
               <h2 style={{ marginTop: 0 }}>Media gallery</h2>
-              <p style={{ color: "#64748b", marginBottom: "16px" }}>
+              <p style={{ color: "var(--muted)", marginBottom: "16px" }}>
                 Promotional images and clips referenced by the TV experience.
               </p>
               <div
@@ -257,7 +255,7 @@ export default function AdminApp() {
                 }}
               >
                 {data.media.length === 0 ? (
-                  <p style={{ color: "#94a3b8" }}>No media.</p>
+                  <p style={{ color: "var(--muted)" }}>No media.</p>
                 ) : (
                   data.media.map((item) => (
                     <div
@@ -279,7 +277,7 @@ export default function AdminApp() {
                         <div
                           style={{
                             height: "150px",
-                            background: "#e2e8f0",
+                            background: "var(--canvas)",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
@@ -291,7 +289,7 @@ export default function AdminApp() {
                       )}
                       <div style={{ padding: "14px" }}>
                         <div style={{ fontWeight: 600 }}>{item.title}</div>
-                        <div style={{ fontSize: "12px", color: "#64748b", marginTop: "4px" }}>
+                        <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>
                           {item.category} · {item.type}
                         </div>
                       </div>
@@ -332,7 +330,7 @@ export default function AdminApp() {
                         title: e.target.value,
                       })
                     }
-                    style={{ padding: "10px", border: "1px solid #ddd", borderRadius: "6px" }}
+                    style={{ padding: "10px", border: "1px solid var(--line)", borderRadius: "6px" }}
                   />
                   <textarea
                     placeholder="Message"
@@ -345,7 +343,7 @@ export default function AdminApp() {
                     }
                     style={{
                       padding: "10px",
-                      border: "1px solid #ddd",
+                      border: "1px solid var(--line)",
                       borderRadius: "6px",
                       minHeight: "80px",
                     }}
@@ -358,7 +356,7 @@ export default function AdminApp() {
                         priority: e.target.value,
                       })
                     }
-                    style={{ padding: "10px", border: "1px solid #ddd", borderRadius: "6px" }}
+                    style={{ padding: "10px", border: "1px solid var(--line)", borderRadius: "6px" }}
                   >
                     <option value="LOW">Low</option>
                     <option value="NORMAL">Normal</option>
@@ -388,7 +386,7 @@ export default function AdminApp() {
                     key={ann.id}
                     style={{
                       background: ann.backgroundColor || teal,
-                      color: ann.textColor || "#fff",
+                      color: ann.textColor || "var(--surface)",
                       padding: "18px",
                       borderRadius: "8px",
                     }}

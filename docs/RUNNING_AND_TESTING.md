@@ -232,13 +232,12 @@ Along the way a real boot also exposed that `systemd-networkd` was never enabled
 (the daemon crash-looped on `networkctl reload`) and that NICs were named `ens3`, not the `eth0`…
 `eth5` the whole port model assumes; both are fixed in the image build.
 
+Fixed since: the backend container now runs `prisma migrate deploy` before it starts, so the
+appliance applies the schema on every boot (it previously crashed on a missing `CastSession` table).
+
 Still open, in rough priority order:
 
-1. **The appliance never applies the database schema.** The backend crashes on a missing
-   `public."CastSession"` table once its cleanup job runs; under `tsx watch` the container stays
-   "Up" with nothing listening. Earlier `/health` passes were luck. Needs its own fix (a follow-up
-   task has been raised).
-2. **Docker-published ports vs. the `nftables` per-VLAN rules.** *Consequence today: with the
+1. **Docker-published ports vs. the `nftables` per-VLAN rules.** *Consequence today: with the
    baseline applied, the CMS (`:3000`) and guest pairing (`:4000`/`:4100`) are not reachable from
    any LAN on the appliance; an operator can reach the CMS only through an `ssh -L` tunnel.* The generated forward rules match
    `ip daddr <ops IP>`, but Docker DNATs published ports first, so the destination is the container
@@ -247,10 +246,10 @@ Still open, in rough priority order:
    `docker0`/`br-*` and WAN `tcp/22` as a stopgap. The proper fix (matching `ct original ip daddr`
    / `ct original proto-dst`) needs its own design pass and real-hardware-style verification. The
    `5432` in the Corporate rule is dead now that Postgres is not published.
-3. **NIC naming on real hardware.** `net.ifnames=0` gives `ethN` in kernel enumeration order, which
+2. **NIC naming on real hardware.** `net.ifnames=0` gives `ethN` in kernel enumeration order, which
    is not stable across boards; hardware qualification needs a MAC/PCI-path to port mapping.
-4. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
+3. **Two network managers on one NIC.** ifupdown's `dhclient` (from live-config) and
    `systemd-networkd` both manage `eth0` on the image. It worked in testing, but the appliance
    should have exactly one owner.
-5. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
+4. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
    section 2). Use the appliance image or a Linux host.
