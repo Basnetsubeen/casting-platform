@@ -501,22 +501,20 @@ app.get("/api/landing-page", async () => {
 
   if (!landingPage) {
     const defaultNav = [
-      { label: "RADIO", icon: "radio" },
+      { label: "Radio", icon: "radio" },
       { label: "TV", icon: "tv" },
-      { label: "CAST", icon: "cast", highlight: true },
-      { label: "CONNECT", icon: "link" },
-      { label: "ONLINE CONCIERGE", icon: "concierge" },
+      { label: "Cast", icon: "cast", highlight: true },
+      { label: "Connect", icon: "link" },
+      { label: "Concierge", icon: "concierge" },
     ];
     landingPage = await prisma.hotelLandingPage.create({
       data: {
         hotelName: "Grand Hotel",
         subtitle: "Your Stay Awaits",
-        welcomeTitle: "Welcome to Grand Hotel!",
+        welcomeTitle: "Welcome to Grand Hotel",
         footerCredit: "Powered by Hotel Cast",
         remoteHint:
           "To return to television press button MENU or BACK on your TV remote control.",
-        weatherLabel: "Local Temperature",
-        weatherDisplay: "18°C",
         tvNavItems: defaultNav,
         primaryColor: "#8A6A2F",
         secondaryColor: "#23262B",

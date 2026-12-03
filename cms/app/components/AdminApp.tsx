@@ -122,7 +122,7 @@ export default function AdminApp() {
               {item.label}
             </button>
           ))}
-          <div style={{ padding: "20px 18px 8px", fontSize: "11px", color: "var(--muted)", lineHeight: 1.5 }}>
+          <div style={{ padding: "20px 18px 8px", fontSize: "12px", color: "var(--muted)", lineHeight: 1.5 }}>
             <Link href="/management" style={{ color: "var(--accent)", fontWeight: 600 }}>
               Management
             </Link>

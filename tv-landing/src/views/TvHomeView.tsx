@@ -4,12 +4,12 @@ import type { LandingPageData, TvNavItem } from "../types/landing";
 import { NavIcon } from "../components/NavIcons";
 
 const DEFAULT_NAV: TvNavItem[] = [
-  { label: "RADIO", icon: "radio" },
+  { label: "Radio", icon: "radio" },
   { label: "TV", icon: "tv" },
-  { label: "CAST", icon: "cast", highlight: true },
-  { label: "MENUS", icon: "menus", view: "menus" },
-  { label: "CONNECT", icon: "link" },
-  { label: "ONLINE CONCIERGE", icon: "concierge" },
+  { label: "Cast", icon: "cast", highlight: true },
+  { label: "Menus", icon: "menus", view: "menus" },
+  { label: "Connect", icon: "link" },
+  { label: "Concierge", icon: "concierge" },
 ];
 
 type Props = {
@@ -46,14 +46,15 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
     hour12: true,
   });
 
-  const weatherLine = [
-    data.weatherLabel ?? "Local Temperature",
-    data.weatherDisplay ?? "18°C",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  // No reading, no weather line: never show a made-up temperature to a guest.
+  const weatherLine = data.weatherDisplay?.trim()
+    ? [data.weatherLabel?.trim() || "Outside", data.weatherDisplay.trim()].join(" ")
+    : "";
 
-  const guestLine = data.guestName?.trim() || "Guest";
+  const guestName = data.guestName?.trim();
+  const headline =
+    guestExperience?.personalizedWelcome ||
+    (guestName ? `Welcome, ${guestName}` : data.hotelName);
   const menusHref = `?view=menus&room=${encodeURIComponent(roomNumber)}`;
 
   return (
@@ -62,7 +63,7 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
       style={
         bg
           ? {
-              backgroundImage: `linear-gradient(180deg, rgba(8,12,28,0.55) 0%, rgba(8,12,28,0.35) 35%, rgba(8,12,28,0.75) 100%), url(${bg})`,
+              backgroundImage: `linear-gradient(90deg, rgba(28,30,34,0.82) 0%, rgba(28,30,34,0.35) 60%, rgba(28,30,34,0.2) 100%), url(${bg})`,
             }
           : undefined
       }
@@ -77,9 +78,6 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
             )}
           </div>
           <nav className="tv-nav" aria-label="Main">
-            <button type="button" className="tv-nav-arrow" aria-hidden>
-              ‹
-            </button>
             <div className="tv-nav-scroll">
               {navItems.map((item) => {
                 const href = item.view
@@ -106,24 +104,12 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
                 );
               })}
             </div>
-            <button type="button" className="tv-nav-arrow" aria-hidden>
-              ›
-            </button>
           </nav>
         </div>
       </header>
 
       <div className="tv-welcome-block">
-        {guestExperience?.personalizedWelcome ? (
-          <p className="tv-guest-personalized">
-            {guestExperience.personalizedWelcome}
-          </p>
-        ) : (
-          <>
-            <p className="tv-welcome-label">WELCOME</p>
-            <p className="tv-guest-name">{guestLine}</p>
-          </>
-        )}
+        <h1 className="tv-headline">{headline}</h1>
         <div className="tv-cta-row">
           <a href={menusHref} className="tv-cta">
             Dining &amp; menus
@@ -135,8 +121,8 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
         <div className="tv-meta-left">
           {data.showDateTime ? (
             <>
-              <p className="tv-date">{dateStr.toUpperCase()}</p>
               <p className="tv-time">{timeStr}</p>
+              <p className="tv-date">{dateStr}</p>
             </>
           ) : null}
         </div>
@@ -145,9 +131,9 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
             <p className="tv-weather">{weatherLine}</p>
           ) : null}
         </div>
-        <div className="tv-meta-right">
-          <p className="tv-room-label">ROOM</p>
-          <p className="tv-room-num">{roomNumber}</p>
+        <div className="tv-meta-right doorplate">
+          <p className="doorplate-label">Room</p>
+          <p className="doorplate-num">{roomNumber}</p>
         </div>
       </div>
     </div>

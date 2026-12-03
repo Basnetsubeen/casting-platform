@@ -48,31 +48,32 @@ export function EnterpriseCastingView({
         </div>
       ) : null}
       <header className="ec-welcome-line">
-        <p className="ec-kicker">Guest casting guide</p>
-        <h1 className="ec-title">{data.welcomeTitle}</h1>
-        <div className="ec-title-rule" aria-hidden />
+        <div>
+          <p className="ec-kicker">Guest casting guide</p>
+          <h1 className="ec-title">{data.welcomeTitle}</h1>
+        </div>
+        <div className="doorplate doorplate--light">
+          <p className="doorplate-label">Room</p>
+          <p className="doorplate-num">{roomNumber}</p>
+        </div>
       </header>
 
-      <section className="ec-split">
+      <section className={hero ? "ec-split" : "ec-split ec-split--solo"}>
         <div className="ec-brand-panel">
           {data.logoUrl ? (
             <img src={data.logoUrl} alt="" className="ec-logo-img" />
           ) : (
-            <div className="ec-logo-placeholder">
-              <span className="ec-logo-ph-inner">{data.hotelName}</span>
-            </div>
+            <p className="ec-hotel-name">{data.hotelName}</p>
           )}
           {data.subtitle ? (
             <p className="ec-subtitle-quiet">{data.subtitle}</p>
           ) : null}
         </div>
-        <div className="ec-hero-panel">
-          {hero ? (
+        {hero ? (
+          <div className="ec-hero-panel">
             <img src={hero} alt="" className="ec-hero-img" />
-          ) : (
-            <div className="ec-hero-fallback" aria-hidden />
-          )}
-        </div>
+          </div>
+        ) : null}
       </section>
 
       <section className="ec-steps-grid">

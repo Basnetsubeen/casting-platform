@@ -39,7 +39,8 @@ export function PairDeviceView() {
   const [connected, setConnected] = useState<Connected | null>(null);
   const [devHint, setDevHint] = useState<string | null>(null);
 
-  const showDevTools = import.meta.env.DEV;
+  // The appliance serves this app with the Vite dev server, so DEV is true there too; opt in explicitly.
+  const showDevTools = import.meta.env.VITE_PAIR_DEV_TOOLS === "1";
 
   const fillCodeFromApi = async () => {
     const rm = roomNumber.trim();
@@ -136,7 +137,9 @@ export function PairDeviceView() {
           : e instanceof Error && e.name === "AbortError";
       setPhase("error");
       setErrorMessage(
-        aborted
+        !showDevTools
+          ? "The TV server did not answer. Check that this device is on the hotel Wi-Fi and try again."
+          : aborted
           ? `No response from ${API_BASE} within ${PAIR_TIMEOUT_MS / 1000}s. Start the backend on port 4000 (and check VITE_BACKEND_URL — it must be a URL your browser can open, e.g. http://localhost:4000, not http://backend:4000).`
           : `Cannot reach the API at ${API_BASE}. Is it running? (${e instanceof Error ? e.message : "network error"})`,
       );
@@ -234,14 +237,17 @@ export function PairDeviceView() {
               <path className="pair-check-mark" d="M15 27l7 7 15-15" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             </svg>
           </div>
-          <p className="pair-kicker">Hotel casting</p>
           <h1 className="pair-title">Connected</h1>
+          <div className="doorplate doorplate--light doorplate--center">
+            <p className="doorplate-label">Room</p>
+            <p className="doorplate-num">{connected.roomNumber}</p>
+          </div>
           <p className="pair-lede">
-            This device is paired to <strong>Room {connected.roomNumber}</strong>. Open your
-            favorite streaming app and tap the Cast icon to start watching.
+            This device is paired to the TV in your room. Open a streaming app and tap the
+            Cast icon to start watching.
           </p>
 
-          <p className="pair-success-note">{connected.technical}</p>
+          {showDevTools ? <p className="pair-success-note">{connected.technical}</p> : null}
 
           <button type="button" className="pair-submit" onClick={pairAgain}>
             Pair another device
@@ -267,8 +273,8 @@ export function PairDeviceView() {
         <p className="pair-kicker">Hotel casting</p>
         <h1 className="pair-title">Pair this device</h1>
         <p className="pair-lede">
-          Enter the <strong>room number</strong> and <strong>4-digit code</strong> shown on
-          your in-room TV. Your phone will connect to that room&apos;s Chromecast for casting.
+          Enter your room number and the 4-digit code shown on your TV. Apps on this device
+          can then cast to the TV in your room.
         </p>
 
         <div className="pair-fields">
@@ -307,7 +313,7 @@ export function PairDeviceView() {
           onClick={onPair}
           disabled={phase === "pairing"}
         >
-          {phase === "pairing" ? "Pairing…" : "Pair & enable cast"}
+          {phase === "pairing" ? "Pairing…" : "Pair device"}
         </button>
 
         {phase === "error" && errorMessage ? (
@@ -315,13 +321,10 @@ export function PairDeviceView() {
         ) : null}
 
         <details className="pair-details">
-          <summary>How does pairing work?</summary>
+          <summary>How pairing works</summary>
           <p>
-            The <strong>backend API</strong> (your casting platform on port 4000) stores each
-            room&apos;s Chromecast IP and generates a <strong>short-lived 4-digit pairing code</strong>.
-            When codes expire, the TV or{" "}
-            <code className="pair-code">GET /api/rooms/&lt;room&gt;/pairing-code</code> receives a
-            fresh code. After you pair, this browser can tell supported apps where to send video.
+            The code on your TV changes every few minutes, so only someone in the room can
+            pair. Once paired, this device stays connected to your room&apos;s TV for your stay.
           </p>
         </details>
 

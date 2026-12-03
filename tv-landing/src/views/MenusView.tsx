@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { LandingPageData } from "../types/landing";
 
 type MenuItem = {
@@ -27,7 +28,7 @@ export function MenusView({ landing, roomNumber, menus, loading }: Props) {
   const accent = landing.primaryColor?.trim() || "#8a6a2f";
 
   return (
-    <div className="mv-page">
+    <div className="mv-page" style={{ "--ec-accent": accent } as CSSProperties}>
       <header className="mv-header">
         <div className="mv-header-inner">
           <div className="mv-brand">
@@ -46,22 +47,14 @@ export function MenusView({ landing, roomNumber, menus, loading }: Props) {
       <main className="mv-main">
         <div className="mv-hero-title">
           <h1 className="mv-h1">Dining &amp; menus</h1>
-          <p className="mv-sub">
-            Room {roomNumber} · Curated by your hosts — updates from the CMS.
-          </p>
-          <div
-            className="mv-accent-bar"
-            style={{
-              background: accent,
-            }}
-          />
+          <p className="mv-sub">Room {roomNumber}</p>
         </div>
 
         {loading ? (
           <p className="mv-loading">Loading menus…</p>
         ) : menus.length === 0 ? (
           <div className="mv-empty">
-            <p>No menus published yet. Add menus in the admin CMS.</p>
+            <p>Menus are not available right now. Please call the front desk.</p>
           </div>
         ) : (
           <div className="mv-sections">

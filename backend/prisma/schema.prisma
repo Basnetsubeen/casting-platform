@@ -73,7 +73,7 @@ model HotelLandingPage {
   pairingSiteHost     String?
   remoteHint          String?
   weatherLabel        String?   @default("Local Temperature")
-  weatherDisplay      String?   @default("18°C")
+  weatherDisplay      String?
   tvBackgroundImageUrl String?
   tvNavItems          Json?
   createdAt           DateTime  @default(now())

@@ -47,7 +47,7 @@ function StatusBadge({
           alignItems: "center",
           justifyContent: "center",
           margin: "0 auto 10px",
-          fontWeight: 700,
+          fontWeight: 600,
           fontSize: "13px",
           color,
         }}
@@ -194,7 +194,7 @@ function CastControllerPanel({ token }: { token: string }) {
                 <tr key={s.guestSessionId} style={{ borderTop: "1px solid var(--line)" }}>
                   <td style={{ padding: "10px" }}>{s.roomNumber}</td>
                   <td style={{ padding: "10px", fontFamily: "monospace" }}>{s.chromecastIp}</td>
-                  <td style={{ padding: "10px", fontFamily: "monospace", fontSize: "11px" }}>
+                  <td style={{ padding: "10px", fontFamily: "monospace", fontSize: "12px" }}>
                     {s.guestDeviceId}
                   </td>
                   <td style={{ padding: "10px" }}>{new Date(s.expiresAt).toLocaleString()}</td>
@@ -353,7 +353,7 @@ export default function ManagementApp() {
               padding: "12px 18px",
               border: "none",
               cursor: "pointer",
-              fontWeight: 700,
+              fontWeight: 600,
               fontSize: "13px",
               background: primary === t.id ? "var(--surface)" : "transparent",
               color: primary === t.id ? tealDark : "rgba(255,255,255,0.75)",
@@ -399,7 +399,7 @@ export default function ManagementApp() {
               {item.label}
             </button>
           ))}
-          <div style={{ padding: "20px 18px 8px", fontSize: "11px", color: "var(--muted)", lineHeight: 1.5 }}>
+          <div style={{ padding: "20px 18px 8px", fontSize: "12px", color: "var(--muted)", lineHeight: 1.5 }}>
             <Link href="/admin" style={{ color: teal, fontWeight: 600 }}>
               Admin
             </Link>{" "}

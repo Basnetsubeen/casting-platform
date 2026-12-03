@@ -173,15 +173,15 @@ export default function ConfigApp() {
                   section === item.id ? `4px solid ${teal}` : "4px solid transparent",
               }}
             >
-              <div style={{ fontWeight: 700, fontSize: "13px", color: "var(--ink)" }}>
+              <div style={{ fontWeight: 600, fontSize: "13px", color: "var(--ink)" }}>
                 {item.label}
               </div>
-              <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>
+              <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>
                 {item.hint}
               </div>
             </button>
           ))}
-          <div style={{ padding: "16px", fontSize: "11px", color: "var(--muted)" }}>
+          <div style={{ padding: "16px", fontSize: "12px", color: "var(--muted)" }}>
             Guest menus &amp; TV shell content:{" "}
             <Link href="/admin" style={{ color: teal, fontWeight: 600 }}>
               Admin
@@ -347,7 +347,7 @@ export default function ConfigApp() {
                       border: "none",
                       borderRadius: "6px",
                       cursor: site.saving ? "wait" : "pointer",
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {site.saving ? "Saving…" : "Apply"}
@@ -403,7 +403,7 @@ export default function ConfigApp() {
                   border: "none",
                   borderRadius: "6px",
                   cursor: site.saving ? "wait" : "pointer",
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {site.saving ? "Saving…" : "Apply"}
@@ -569,7 +569,7 @@ export default function ConfigApp() {
                     border: "none",
                     borderRadius: "6px",
                     cursor: site.saving ? "wait" : "pointer",
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {site.saving ? "Saving…" : "Apply"}
@@ -655,7 +655,7 @@ export default function ConfigApp() {
                           <td style={{ padding: "10px", fontFamily: "monospace" }}>
                             {s.chromecastIp}
                           </td>
-                          <td style={{ padding: "10px", fontFamily: "monospace", fontSize: "11px" }}>
+                          <td style={{ padding: "10px", fontFamily: "monospace", fontSize: "12px" }}>
                             {s.guestSessionId.slice(0, 12)}…
                           </td>
                           <td style={{ padding: "10px" }}>
@@ -727,7 +727,7 @@ export default function ConfigApp() {
                   border: "none",
                   borderRadius: "6px",
                   cursor: site.saving ? "wait" : "pointer",
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {site.saving ? "Saving…" : "Apply"}
@@ -744,7 +744,7 @@ export default function ConfigApp() {
         style={{
           padding: "12px 20px",
           borderTop: "1px solid var(--line)",
-          fontSize: "11px",
+          fontSize: "12px",
           color: "var(--muted)",
           background: "var(--canvas)",
           display: "flex",
