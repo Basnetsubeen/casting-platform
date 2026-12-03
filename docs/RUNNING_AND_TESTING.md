@@ -257,7 +257,7 @@ only source. `network-config-service` now uses `port1`..`port6` as interface nam
 saved `eth*` configs on load; its startup apply replaces the old `10-eth*.network` files.
 Verified: `os-image/test-port-name.sh` (fake sysfs: out-of-order probing, non-Ethernet devices,
 a 7th NIC, virtio, the override map) and `udevadm test` against the real virtio NICs of a Linux VM.
-Not yet verified: the actual rename during a full appliance boot (`os-image/qemu-test.sh`).
+Verified on a full appliance boot by `os-image/qemu-test.sh` (2026-12-03).
 
 Fixed since: two network managers on one NIC. live-boot writes an `allow-hotplug ethN` /
 `iface ethN inet dhcp` stanza for every NIC at each boot (`9990-netbase.sh`), so ifupdown's
@@ -271,7 +271,7 @@ DNS regression from the NIC rename, after which no `ethN` stanza matched and not
 `resolv.conf`. Verified with a systemd container booted from the image's packages plus this hook,
 against a DHCP server: no ifupdown/dhclient, networkd took the lease, the lease's DNS server reached
 resolved and `/run/systemd/resolve/resolv.conf`; the tmpfiles rule replaces a stale file with the
-stub symlink. Not yet verified on a full appliance boot.
+stub symlink. Verified on a full appliance boot by `os-image/qemu-test.sh` (2026-12-03).
 
 Still open, in rough priority order:
 

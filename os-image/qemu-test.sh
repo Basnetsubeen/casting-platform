@@ -147,6 +147,35 @@ ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service"
   || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
 wait_ncs_health "at boot"
 
+# NOTE: QEMU gives the VM one virtio NIC, so the udev rule (70-hotelgw-ports.rules) must have
+# renamed it port1 (= WAN): the whole port model and firewall are keyed on port1..port6.
+echo "==> Checking the NIC was renamed to its stable port name"
+LINKS=$(ssh "${SSH_OPTS[@]}" root@localhost "ip -br link" 2>/dev/null || true)
+if echo "$LINKS" | grep -q "^port1 " && ! echo "$LINKS" | grep -q "^eth"; then
+  echo "PASS: NIC is port1, no ethN left"
+else
+  echo "FAIL: expected port1 and no ethN, got:" >&2; echo "$LINKS" >&2; exit 1
+fi
+
+# NOTE: systemd-networkd must be the only network manager (hook 0014 purges ifupdown/dhclient),
+# and DNS must come from systemd-resolved, fed by networkd's DHCP lease.
+echo "==> Checking systemd-networkd is the only network manager and DNS comes from its lease"
+ssh "${SSH_OPTS[@]}" root@localhost "! dpkg -s ifupdown >/dev/null 2>&1 && ! dpkg -s isc-dhcp-client >/dev/null 2>&1 && ! pgrep -x dhclient" >/dev/null \
+  && echo "PASS: ifupdown/dhclient not installed or running" \
+  || { echo "FAIL: ifupdown or dhclient still present" >&2; exit 1; }
+NETWORKD=$(ssh "${SSH_OPTS[@]}" root@localhost "networkctl status port1 --no-pager" 2>/dev/null || true)
+if echo "$NETWORKD" | grep -q "Network File: /etc/systemd/network/10-port1.network" && echo "$NETWORKD" | grep -q "(DHCP4"; then
+  echo "PASS: networkd manages port1 from 10-port1.network with a DHCP lease"
+else
+  echo "FAIL: networkd is not managing port1 with a DHCP lease:" >&2; echo "$NETWORKD" >&2; exit 1
+fi
+RESOLV=$(ssh "${SSH_OPTS[@]}" root@localhost "readlink /etc/resolv.conf; resolvectl dns port1" 2>/dev/null || true)
+if echo "$RESOLV" | grep -q "^../run/systemd/resolve/stub-resolv.conf$" && echo "$RESOLV" | grep -qE "port1\): [0-9]"; then
+  echo "PASS: /etc/resolv.conf is resolved's stub and port1 has DNS from its lease"
+else
+  echo "FAIL: DNS not wired through systemd-resolved:" >&2; echo "$RESOLV" >&2; exit 1
+fi
+
 # NOTE: the backend container runs as root, so a regression to a world-writable socket would
 # still pass every functional check; assert the mode/owner explicitly (root-only, 0600).
 echo "==> Checking the daemon's socket is owner-only (0600, root)"
