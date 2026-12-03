@@ -100,6 +100,19 @@ mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
 cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
 
+echo "==> Building and staging device-manager"
+# Same pattern as network-config-service above: tsc output plus a production-only
+# node_modules (fastify, @fastify/sensible, multicast-dns, zod; all pure JS).
+(cd "$REPO_ROOT/device-manager" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/device-manager"
+cp -r "$REPO_ROOT/device-manager/dist" \
+      "$REPO_ROOT/device-manager/package.json" \
+      "$REPO_ROOT/device-manager/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/device-manager/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/device-manager"
+cp "$REPO_ROOT/device-manager/deploy/device-manager.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/device-manager.service"
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -151,6 +164,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
     -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
     -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
+    -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 # NOTE: the socket-dir sed above only works while the repo compose file's default string is
@@ -159,6 +173,12 @@ echo "==> Generating appliance docker-compose.yml"
 if ! grep -q -- '- /run/network-config-service:/run/network-config-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/network-config-service — the sed for NETWORK_CONFIG_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/device-manager:/run/device-manager' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/device-manager — the sed for DEVICE_MANAGER_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 

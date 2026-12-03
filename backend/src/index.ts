@@ -6,8 +6,12 @@ import { nanoid } from "nanoid";
 import os from "node:os";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
-import { verifyAdmin, type AdminJwtPayload } from "./auth.js";
+import { requirePermission } from "./auth.js";
+import { registerAudit } from "./audit.js";
+import { registerUserRoutes } from "./user-routes.js";
+import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
+import { registerDeviceRoutes } from "./device-routes.js";
 import { zodMessage } from "./zod-message.js";
 import { instructionSchema } from "./instruction-schema.js";
 import { z } from "zod";
@@ -19,6 +23,7 @@ const pairingCodeTtlSeconds = Number(
 );
 const sessionTtlMinutes = Number(process.env.SESSION_TTL_MINUTES ?? 720);
 const jwtSecret = process.env.JWT_SECRET ?? "change-me-in-production";
+// Only used to create the first Administrator when there are no accounts yet.
 const adminUsername = process.env.ADMIN_USERNAME ?? "admin";
 const adminPassword = process.env.ADMIN_PASSWORD ?? "admin123";
 const cleanupIntervalSeconds = Number(
@@ -29,6 +34,9 @@ const castingProxyUrl =
 const proxySharedSecret = process.env.PROXY_SHARED_SECRET ?? "proxy-secret";
 const networkConfigSocketPath =
   process.env.NETWORK_CONFIG_SOCKET_PATH ?? "/tmp/network-config-service/network-config.sock";
+const deviceManagerSocketPath =
+  process.env.DEVICE_MANAGER_SOCKET_PATH ?? "/tmp/device-manager/device-manager.sock";
+const deviceManagerUrl = process.env.DEVICE_MANAGER_URL || undefined;
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -39,11 +47,6 @@ const roomCreateSchema = z.object({
 const pairSchema = z.object({
   pairingCode: z.string().length(4),
   guestDeviceId: z.string().min(4),
-});
-
-const loginSchema = z.object({
-  username: z.string().min(1),
-  password: z.string().min(1),
 });
 
 const proxyAuthorizeSchema = z.object({
@@ -66,6 +69,9 @@ async function rotateCodeByRoomNumber(roomNumber: string) {
 app.register(cors, { origin: true });
 app.register(sensible);
 app.register(jwt, { secret: jwtSecret });
+app.decorate("users", new PrismaUserStore(prisma));
+registerAudit(app);
+registerUserRoutes(app);
 
 type GuestProxyJwtPayload = {
   sid: string;
@@ -82,26 +88,7 @@ app.get("/", async () => ({
 
 app.get("/health", async () => ({ ok: true }));
 
-app.post("/api/auth/login", async (req, reply) => {
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-  if (
-    parsed.data.username !== adminUsername ||
-    parsed.data.password !== adminPassword
-  ) {
-    return reply.unauthorized("Invalid credentials");
-  }
-
-  const token = app.jwt.sign(
-    { sub: adminUsername, role: "admin" } satisfies AdminJwtPayload,
-    {
-      expiresIn: "12h",
-    },
-  );
-  return { token };
-});
-
-app.post("/api/rooms", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/rooms", { preHandler: requirePermission("guests.manage") }, async (req, reply) => {
   const parsed = roomCreateSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -115,7 +102,7 @@ app.post("/api/rooms", { preHandler: verifyAdmin }, async (req, reply) => {
   return reply.code(201).send(room);
 });
 
-app.get("/api/rooms", { preHandler: verifyAdmin }, async () =>
+app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async () =>
   prisma.room.findMany({ orderBy: { roomNumber: "asc" } }),
 );
 
@@ -172,7 +159,7 @@ app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
 /** Admin: set guest name on check-in; send null or "" to clear on checkout */
 app.put(
   "/api/rooms/:roomNumber/guest",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("guests.manage") },
   async (req, reply) => {
     const roomNumber = (req.params as { roomNumber: string }).roomNumber;
     const parsed = roomGuestUpdateSchema.safeParse(req.body);
@@ -263,7 +250,7 @@ app.post("/api/pair", async (req, reply) => {
 
 app.post(
   "/api/rooms/:roomNumber/end-session",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("guests.manage") },
   async (req, reply) => {
     const roomNumber = (req.params as { roomNumber: string }).roomNumber;
     const room = await prisma.room.findUnique({ where: { roomNumber } });
@@ -283,7 +270,7 @@ app.post(
   },
 );
 
-app.get("/api/ops/active-sessions", { preHandler: verifyAdmin }, async () => {
+app.get("/api/ops/active-sessions", { preHandler: requirePermission("system.view") }, async () => {
   const sessions = await prisma.castSession.findMany({
     where: { status: "ACTIVE", expiresAt: { gt: new Date() } },
     include: { room: true },
@@ -342,7 +329,7 @@ const siteConfigPayloadSchema = z
   })
   .passthrough();
 
-app.get("/api/ops/system-info", { preHandler: verifyAdmin }, async () => {
+app.get("/api/ops/system-info", { preHandler: requirePermission("system.view") }, async () => {
   const mem = process.memoryUsage();
   const [roomCount, activeCastSessions, guestRoomsNamed] = await Promise.all([
     prisma.room.count(),
@@ -382,12 +369,12 @@ app.get("/api/ops/system-info", { preHandler: verifyAdmin }, async () => {
   };
 });
 
-app.get("/api/admin/site-config", { preHandler: verifyAdmin }, async () => {
+app.get("/api/admin/site-config", { preHandler: requirePermission("config.manage") }, async () => {
   const row = await prisma.siteConfig.findUnique({ where: { id: "default" } });
   return { payload: row?.payload ?? {} };
 });
 
-app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage") }, async (req, reply) => {
   const body = req.body as unknown;
   const parsed = siteConfigPayloadSchema.safeParse(body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -401,6 +388,7 @@ app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply
 });
 
 registerNetworkRoutes(app, networkConfigSocketPath);
+registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
@@ -557,7 +545,7 @@ app.get("/api/landing-page", async () => {
 
 app.put(
   "/api/landing-page",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const parsed = landingPageUpdateSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -585,7 +573,7 @@ app.put(
 
 app.post(
   "/api/landing-page/instructions",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const parsed = instructionSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -609,7 +597,7 @@ app.post(
 
 app.put(
   "/api/landing-page/instructions/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = instructionSchema.partial().safeParse(req.body);
@@ -626,7 +614,7 @@ app.put(
 
 app.delete(
   "/api/landing-page/instructions/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
 
@@ -661,7 +649,7 @@ app.get("/api/menus", async () => {
   return menus;
 });
 
-app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/menus", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = menuSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -669,7 +657,7 @@ app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
   return menu;
 });
 
-app.put("/api/menus/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/menus/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = menuSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -683,7 +671,7 @@ app.put("/api/menus/:id", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.delete(
   "/api/menus/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.hotelMenu.delete({ where: { id } });
@@ -693,7 +681,7 @@ app.delete(
 
 app.post(
   "/api/menus/:menuId/items",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const menuId = (req.params as { menuId: string }).menuId;
     const parsed = menuItemSchema.safeParse(req.body);
@@ -708,7 +696,7 @@ app.post(
 
 app.put(
   "/api/menus/items/:itemId",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
     const parsed = menuItemSchema.safeParse(req.body);
@@ -724,7 +712,7 @@ app.put(
 
 app.delete(
   "/api/menus/items/:itemId",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
     await prisma.menuItemEntry.delete({ where: { id: itemId } });
@@ -752,7 +740,7 @@ app.get("/api/announcements", async () => {
 
 app.post(
   "/api/announcements",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const parsed = announcementSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -766,7 +754,7 @@ app.post(
 
 app.put(
   "/api/announcements/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = announcementSchema.safeParse(req.body);
@@ -782,7 +770,7 @@ app.put(
 
 app.delete(
   "/api/announcements/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.announcement.delete({ where: { id } });
@@ -810,7 +798,7 @@ app.get("/api/services", async () => {
   return services;
 });
 
-app.post("/api/services", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/services", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = serviceSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -820,7 +808,7 @@ app.post("/api/services", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.put(
   "/api/services/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = serviceSchema.safeParse(req.body);
@@ -836,7 +824,7 @@ app.put(
 
 app.delete(
   "/api/services/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.hotelService.delete({ where: { id } });
@@ -862,7 +850,7 @@ app.get("/api/pages", async () => {
   return pages;
 });
 
-app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/pages", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -870,7 +858,7 @@ app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
   return page;
 });
 
-app.put("/api/pages/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/pages/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -884,7 +872,7 @@ app.put("/api/pages/:id", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.delete(
   "/api/pages/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.customPage.delete({ where: { id } });
@@ -912,7 +900,7 @@ app.get("/api/schedules", async () => {
   return schedules;
 });
 
-app.post("/api/schedules", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/schedules", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = scheduleSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -929,7 +917,7 @@ app.post("/api/schedules", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.put(
   "/api/schedules/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = scheduleSchema.safeParse(req.body);
@@ -952,7 +940,7 @@ app.put(
 
 app.delete(
   "/api/schedules/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.schedule.delete({ where: { id } });
@@ -978,7 +966,7 @@ app.get("/api/media", async () => {
   return media;
 });
 
-app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/media", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -986,7 +974,7 @@ app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
   return media;
 });
 
-app.put("/api/media/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/media/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -1000,7 +988,7 @@ app.put("/api/media/:id", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.delete(
   "/api/media/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.mediaGallery.delete({ where: { id } });
@@ -1016,7 +1004,12 @@ setInterval(async () => {
   });
 }, cleanupIntervalSeconds * 1000);
 
-app.listen({ port, host: "0.0.0.0" }).catch((err) => {
-  app.log.error(err);
-  process.exit(1);
-});
+ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
+  .then((created) => {
+    if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
+  })
+  .then(() => app.listen({ port, host: "0.0.0.0" }))
+  .catch((err) => {
+    app.log.error(err);
+    process.exit(1);
+  });

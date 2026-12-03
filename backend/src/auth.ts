@@ -1,13 +1,40 @@
-import type { FastifyRequest, FastifyReply } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { permissionsFor, type Permission, type Role } from "./permissions.js";
+import type { UserRecord, UserStore } from "./users.js";
 
-export type AdminJwtPayload = { sub: string; role: "admin" };
-
-export async function verifyAdmin(req: FastifyRequest, reply: FastifyReply) {
-  try {
-    await req.jwtVerify<AdminJwtPayload>();
-    if ((req.user as AdminJwtPayload | undefined)?.role !== "admin")
-      return reply.forbidden("Admin role required");
-  } catch {
-    return reply.unauthorized("Invalid or missing admin token");
+declare module "fastify" {
+  interface FastifyInstance {
+    users: UserStore;
   }
+  interface FastifyRequest {
+    /** The signed-in console user, set by `requireSignedIn` / `requirePermission`. */
+    account?: UserRecord;
+  }
+}
+
+export type SessionJwtPayload = { sub: string; username: string; role: Role };
+
+/**
+ * Verifies the token and reloads the user, so disabling an account or changing its role takes
+ * effect on the next request instead of when the token expires.
+ */
+export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) {
+  let payload: SessionJwtPayload;
+  try {
+    payload = await req.jwtVerify<SessionJwtPayload>();
+  } catch {
+    return reply.unauthorized("Invalid or missing token");
+  }
+  const user = typeof payload.sub === "string" ? await req.server.users.findById(payload.sub) : null;
+  if (!user || !user.active) return reply.unauthorized("Invalid or missing token");
+  req.account = user;
+}
+
+export function requirePermission(p: Permission | ((req: FastifyRequest) => Permission)) {
+  return async function permissionGuard(req: FastifyRequest, reply: FastifyReply) {
+    await requireSignedIn(req, reply);
+    if (reply.sent || !req.account) return;
+    const needed = typeof p === "function" ? p(req) : p;
+    if (!permissionsFor(req.account.role).includes(needed)) return reply.forbidden("Your role doesn't include this");
+  };
 }

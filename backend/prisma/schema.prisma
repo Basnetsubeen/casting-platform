@@ -209,3 +209,39 @@ enum MediaType {
   IMAGE
   VIDEO
 }
+
+enum Role {
+  ADMINISTRATOR
+  IT_TECHNICIAN
+  FRONT_DESK
+  CONTENT_EDITOR
+  VIEWER
+}
+
+/// Console account on this gateway. Usernames are stored trimmed and lowercased.
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  displayName  String
+  passwordHash String
+  role         Role
+  active       Boolean   @default(true)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+/// Who changed what through the console API.
+model AuditEvent {
+  id       String   @id @default(cuid())
+  at       DateTime @default(now())
+  username String
+  method   String
+  route    String
+  target   String?
+  status   Int
+
+  @@index([at])
+}

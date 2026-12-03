@@ -147,6 +147,23 @@ ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service"
   || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
 wait_ncs_health "at boot"
 
+echo "==> Checking device-manager is active and serving, and hotelctl works"
+DM_OK=""
+for i in $(seq 1 12); do
+  if ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/device-manager/device-manager.sock http://localhost/health" 2>/dev/null | grep -q '"ok":true'; then
+    DM_OK=1; break
+  fi
+  sleep 5
+done
+[ -n "$DM_OK" ] && echo "PASS: device-manager /health OK over its socket" \
+  || { echo "FAIL: device-manager /health did not answer" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u device-manager --no-pager -l | tail -30" >&2 || true; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "hotelctl summary --json" | grep -q '"total"' \
+  && echo "PASS: hotelctl summary" \
+  || { echo "FAIL: hotelctl summary" >&2; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "command -v adb" >/dev/null \
+  && echo "PASS: adb installed" \
+  || { echo "FAIL: adb missing from the image" >&2; exit 1; }
+
 # NOTE: QEMU gives the VM one virtio NIC, so the udev rule (70-hotelgw-ports.rules) must have
 # renamed it port1 (= WAN): the whole port model and firewall are keyed on port1..port6.
 echo "==> Checking the NIC was renamed to its stable port name"

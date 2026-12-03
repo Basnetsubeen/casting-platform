@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import CustomPagesEditor from "../CustomPagesEditor";
 import LandingEditor from "../LandingEditor";
 import MenuEditor from "../MenuEditor";
-import { appVersion, propertyName } from "../lib/cms-config";
+import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
 
@@ -20,14 +19,24 @@ type AdminSection =
   | "landing"
   | "announcements";
 
-const sidebarItems: { id: AdminSection; label: string }[] = [
-  { id: "menus", label: "Menus & dining" },
-  { id: "services", label: "Hotel services" },
-  { id: "pages", label: "Custom pages" },
-  { id: "schedules", label: "Schedules & events" },
-  { id: "media", label: "Media gallery" },
-  { id: "landing", label: "Landing & TV shell" },
-  { id: "announcements", label: "Announcements" },
+const NAV: NavGroup[] = [
+  {
+    label: "On the TV",
+    items: [
+      { id: "landing", label: "Landing and TV shell", icon: "home" },
+      { id: "menus", label: "Menus and dining", icon: "dining" },
+      { id: "services", label: "Hotel services", icon: "list" },
+      { id: "pages", label: "Custom pages", icon: "content" },
+    ],
+  },
+  {
+    label: "Messaging",
+    items: [
+      { id: "announcements", label: "Announcements", icon: "bell" },
+      { id: "schedules", label: "Schedules and events", icon: "calendar" },
+      { id: "media", label: "Media gallery", icon: "image" },
+    ],
+  },
 ];
 
 export default function AdminApp() {
@@ -35,112 +44,9 @@ export default function AdminApp() {
   const data = useCmsData(token);
   const [section, setSection] = useState<AdminSection>("menus");
 
-  const now = new Date().toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--canvas)",
-      }}
-    >
-      <header
-        style={{
-          background: "var(--ink)",
-          color: "var(--canvas)",
-          padding: "12px 20px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "baseline", gap: "16px", flexWrap: "wrap" }}>
-          <Link href="/" style={{ color: "rgba(255,255,255,0.7)", fontSize: "13px", textDecoration: "none" }}>
-            ← Home
-          </Link>
-          <span style={{ fontSize: "20px", fontFamily: "var(--font-serif)", fontWeight: 500 }}>
-            Admin
-          </span>
-          <span style={{ fontSize: "13px", opacity: 0.85 }}>Content &amp; menus</span>
-        </div>
-        <div
-          style={{
-            fontSize: "12px",
-            opacity: 0.95,
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "14px",
-            alignItems: "center",
-          }}
-        >
-          <span>{now}</span>
-          <span>v{appVersion}</span>
-          <span>{propertyName}</span>
-        </div>
-      </header>
+    <ConsoleShell workspace="content" nav={NAV} current={section} onSelect={(id) => setSection(id as AdminSection)}>
 
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <aside
-          style={{
-            width: "260px",
-            flexShrink: 0,
-            background: "var(--canvas)",
-            borderRight: "1px solid var(--line)",
-            padding: "16px 0",
-          }}
-        >
-          {sidebarItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSection(item.id)}
-              style={{
-                display: "block",
-                width: "100%",
-                textAlign: "left",
-                padding: "10px 18px",
-                border: "none",
-                background: section === item.id ? "var(--canvas)" : "transparent",
-                color: "var(--ink)",
-                fontSize: "13px",
-                cursor: "pointer",
-                fontWeight: section === item.id ? 600 : 500,
-                borderLeft:
-                  section === item.id ? `4px solid ${teal}` : "4px solid transparent",
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-          <div style={{ padding: "20px 18px 8px", fontSize: "12px", color: "var(--muted)", lineHeight: 1.5 }}>
-            <Link href="/management" style={{ color: "var(--accent)", fontWeight: 600 }}>
-              Management
-            </Link>
-            {" · "}
-            <Link href="/config" style={{ color: "var(--accent)", fontWeight: 600 }}>
-              Config
-            </Link>
-          </div>
-        </aside>
-
-        <main
-          style={{
-            flex: 1,
-            padding: "28px 32px",
-            background: "var(--canvas)",
-            overflow: "auto",
-          }}
-        >
           {section === "menus" && token && (
             <div>
               <h2 style={{ marginTop: 0 }}>Hotel menus</h2>
@@ -416,8 +322,6 @@ export default function AdminApp() {
               </div>
             </div>
           )}
-        </main>
-      </div>
-    </div>
+    </ConsoleShell>
   );
 }

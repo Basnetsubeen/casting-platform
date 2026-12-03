@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { appVersion, propertyName } from "../lib/cms-config";
+import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useSiteConfig } from "../hooks/useSiteConfig";
 import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCastSessions } from "../hooks/useCastSessions";
 import { useNetworkPorts } from "../hooks/useNetworkPorts";
 import NetworkPortRow from "./NetworkPortRow";
+import UsersPanel from "./UsersPanel";
+import AuditPanel from "./AuditPanel";
 
 const teal = "var(--accent)";
 
@@ -18,15 +20,34 @@ type Section =
   | "vod"
   | "tv"
   | "status"
-  | "administration";
+  | "administration"
+  | "users"
+  | "audit";
 
-const sidebarNav: { id: Section; label: string; hint: string }[] = [
-  { id: "network", label: "Network", hint: "Management & IPTV-style addressing" },
-  { id: "general", label: "General & hotspot", hint: "Guest-facing portal copy" },
-  { id: "vod", label: "VoD / media", hint: "Points to your gallery workflows" },
-  { id: "tv", label: "TV platform", hint: "Vendor models & firmware notes" },
-  { id: "status", label: "Status / logs", hint: "Backend & cast controller" },
-  { id: "administration", label: "Administration", hint: "Feature toggles" },
+const NAV: NavGroup[] = [
+  {
+    label: "Infrastructure",
+    items: [
+      { id: "network", label: "Network ports", icon: "network", perm: "network.manage" },
+      { id: "tv", label: "TV platform", icon: "devices", perm: "config.manage" },
+      { id: "status", label: "Status and logs", icon: "operations", perm: "config.manage" },
+    ],
+  },
+  {
+    label: "Property",
+    items: [
+      { id: "general", label: "General and hotspot", icon: "globe", perm: "config.manage" },
+      { id: "vod", label: "VoD and media", icon: "play", perm: "config.manage" },
+      { id: "administration", label: "Modules", icon: "layers", perm: "config.manage" },
+    ],
+  },
+  {
+    label: "Access",
+    items: [
+      { id: "users", label: "Users and roles", icon: "users", perm: "users.manage" },
+      { id: "audit", label: "Audit log", icon: "list", perm: "users.manage" },
+    ],
+  },
 ];
 
 function fmtBytes(n: number) {
@@ -75,14 +96,6 @@ export default function ConfigApp() {
     });
   };
 
-  const now = new Date().toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
   const fieldStyle: React.CSSProperties = {
     padding: "8px 10px",
     border: "1px solid var(--line)",
@@ -101,100 +114,8 @@ export default function ConfigApp() {
   };
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--canvas)",
-      }}
-    >
-      <header
-        style={{
-          background: "var(--ink)",
-          color: "var(--canvas)",
-          padding: "12px 20px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "baseline", gap: "14px", flexWrap: "wrap" }}>
-          <Link href="/" style={{ color: "rgba(255,255,255,0.7)", fontSize: "13px", textDecoration: "none" }}>
-            ← Home
-          </Link>
-          <span style={{ fontSize: "18px", fontFamily: "var(--font-serif)", fontWeight: 500 }}>
-            Configuration
-          </span>
-        </div>
-        <div
-          style={{
-            fontSize: "12px",
-            opacity: 0.95,
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "14px",
-            alignItems: "center",
-          }}
-        >
-          <span>{now}</span>
-          <span>v{appVersion}</span>
-          <span>{propertyName}</span>
-        </div>
-      </header>
+    <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={(id) => setSection(id as Section)}>
 
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <aside
-          style={{
-            width: "268px",
-            flexShrink: 0,
-            background: "var(--canvas)",
-            borderRight: "1px solid var(--muted)",
-            padding: "12px 0",
-            overflowY: "auto",
-          }}
-        >
-          {sidebarNav.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSection(item.id)}
-              style={{
-                display: "block",
-                width: "100%",
-                textAlign: "left",
-                padding: "12px 16px",
-                border: "none",
-                background: section === item.id ? "var(--canvas)" : "transparent",
-                cursor: "pointer",
-                borderLeft:
-                  section === item.id ? `4px solid ${teal}` : "4px solid transparent",
-              }}
-            >
-              <div style={{ fontWeight: 600, fontSize: "13px", color: "var(--ink)" }}>
-                {item.label}
-              </div>
-              <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>
-                {item.hint}
-              </div>
-            </button>
-          ))}
-          <div style={{ padding: "16px", fontSize: "12px", color: "var(--muted)" }}>
-            Guest menus &amp; TV shell content:{" "}
-            <Link href="/admin" style={{ color: teal, fontWeight: 600 }}>
-              Admin
-            </Link>
-            <br />
-            Daily ops:{" "}
-            <Link href="/management" style={{ color: teal, fontWeight: 600 }}>
-              Management
-            </Link>
-          </div>
-        </aside>
-
-        <main style={{ flex: 1, padding: "28px 32px", background: "var(--canvas)", overflow: "auto" }}>
           {!site.loaded && (
             <p style={{ color: "var(--muted)" }}>Loading configuration…</p>
           )}
@@ -419,23 +340,15 @@ export default function ConfigApp() {
               <h2 style={{ marginTop: 0 }}>VoD &amp; media catalogue</h2>
               <p style={{ color: "var(--muted)", maxWidth: "720px", lineHeight: 1.6 }}>
                 Full movie VoD licensing is not bundled here. Use{" "}
-                <strong>Admin → Media gallery</strong> for promotional clips and posters, and{" "}
-                <strong>Management → Content</strong> for announcements on TVs.
+                <strong>Guest content → Media gallery</strong> for promotional clips and posters, and{" "}
+                <strong>Operations → Announcements</strong> for announcements on TVs.
               </p>
               <Link
                 href="/admin"
-                style={{
-                  display: "inline-block",
-                  marginTop: "16px",
-                  padding: "10px 18px",
-                  background: teal,
-                  color: "white",
-                  borderRadius: "6px",
-                  textDecoration: "none",
-                  fontWeight: 600,
-                }}
-              >
-                Open media tools →
+                className="btn btn-primary"
+                style={{ marginTop: "16px", textDecoration: "none" }}
+                >
+                Open guest content
               </Link>
             </div>
           )}
@@ -444,8 +357,9 @@ export default function ConfigApp() {
             <div style={{ maxWidth: "960px" }}>
               <h2 style={{ marginTop: 0 }}>TV models &amp; firmware notes</h2>
               <p style={{ color: "var(--muted)" }}>
-                Track every TV model deployed across the property, by vendor and firmware build. Upload
-                workflows can be added to attach binary artefacts later.
+                Reference list of TV models and firmware builds approved for this property. The live
+                inventory, with status and remote control for each set, is under{" "}
+                <Link href="/devices">Devices</Link>.
               </p>
               <table style={{ width: "100%", borderCollapse: "collapse", background: "white", marginTop: "16px" }}>
                 <thead>
@@ -675,6 +589,9 @@ export default function ConfigApp() {
             </div>
           )}
 
+          {section === "users" && <UsersPanel />}
+          {section === "audit" && <AuditPanel />}
+
           {section === "administration" && site.loaded && (
             <div style={{ maxWidth: "560px" }}>
               <h2 style={{ marginTop: 0 }}>Modules</h2>
@@ -737,25 +654,6 @@ export default function ConfigApp() {
               )}
             </div>
           )}
-        </main>
-      </div>
-
-      <footer
-        style={{
-          padding: "12px 20px",
-          borderTop: "1px solid var(--line)",
-          fontSize: "12px",
-          color: "var(--muted)",
-          background: "var(--canvas)",
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          gap: "8px",
-        }}
-      >
-        <span>Hospitality casting platform</span>
-        <span>Support: configure API &amp; DB in Docker Compose</span>
-      </footer>
-    </div>
+    </ConsoleShell>
   );
 }

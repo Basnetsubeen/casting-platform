@@ -11,6 +11,8 @@ Multi-tenant hospitality TV management system for guest casting, IPTV, and in-ro
 - `cms`: Next.js + shadcn/ui-ready admin shell for operations and room reset actions.
 - `tv-landing`: React TV web app (1080p-focused) with rotating pairing code + QR.
 - `casting-proxy`: Node.js multicast DNS discovery proxy for room-scoped Chromecast ads.
+- `device-manager`: host service that monitors and controls in-room TVs and Cast dongles
+  (Chromecast, Android/Google TV; Samsung, LG and Philips monitored), with the `hotelctl` CLI.
 
 ## Quick Start
 

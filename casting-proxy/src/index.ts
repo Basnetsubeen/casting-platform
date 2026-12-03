@@ -1,7 +1,10 @@
 import Fastify from "fastify";
+import cors from "@fastify/cors";
 import mdns from "multicast-dns";
 
 const app = Fastify({ logger: true });
+// Guest browsers call discovery from the TV app origin (:5173); same policy as the backend.
+app.register(cors, { origin: true });
 const m = mdns();
 const backendUrl = process.env.BACKEND_URL ?? "http://backend:4000";
 const proxySharedSecret = process.env.PROXY_SHARED_SECRET ?? "proxy-secret";

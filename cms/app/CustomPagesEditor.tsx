@@ -133,7 +133,7 @@ export default function CustomPagesEditor({
         <strong>Custom pages</strong> are extra TV-friendly screens with a URL slug (e.g.{" "}
         <code>pillow-menu</code>). They are <strong>not</strong> the main casting landing — edit the
         hero, pairing instructions, and colors under{" "}
-        <strong>Admin → Landing &amp; TV shell</strong>.
+        <strong>Guest content → Landing and TV shell</strong>.
       </p>
 
       <div

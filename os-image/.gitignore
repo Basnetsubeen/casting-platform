@@ -12,3 +12,5 @@ live-build-config/config/includes.chroot/opt/casting-platform/images/
 live-build-config/config/includes.chroot/opt/casting-platform/docker-compose.yml
 live-build-config/config/includes.chroot/opt/casting-platform/.env
 live-build-config/config/includes.chroot/root/.ssh/authorized_keys
+live-build-config/config/includes.chroot/opt/device-manager/
+live-build-config/config/includes.chroot/etc/systemd/system/device-manager.service

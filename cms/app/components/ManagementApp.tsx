@@ -1,27 +1,49 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useCallback } from "react";
+import { useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomGuestEditor from "../RoomGuestEditor";
-import { appVersion, propertyName } from "../lib/cms-config";
+import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
 import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCastSessions } from "../hooks/useCastSessions";
 
-type PrimaryTab = "system" | "content" | "internet" | "services" | "hotel";
-
-const DEFAULT_SECONDARY: Record<PrimaryTab, string> = {
-  system: "system-status",
-  content: "announcements",
-  internet: "connectivity",
-  services: "directory",
-  hotel: "guest-list",
-};
+const NAV: NavGroup[] = [
+  {
+    label: "System",
+    items: [
+      { id: "system-status", label: "System status", icon: "server", perm: "system.view" },
+      { id: "cast-controller", label: "Cast controller", icon: "cast", perm: "system.view" },
+      { id: "backend-detail", label: "Backend server", icon: "server", perm: "system.view" },
+      { id: "network-iptv", label: "Network and IPTV", icon: "network", perm: "system.view" },
+      { id: "pms-integration", label: "PMS and integrations", icon: "plug", perm: "system.view" },
+      { id: "maintenance", label: "Maintenance", icon: "wrench", perm: "system.view" },
+    ],
+  },
+  {
+    label: "Content and media",
+    items: [
+      { id: "announcements", label: "Announcements", icon: "bell", perm: "content.manage" },
+      { id: "media", label: "Media gallery", icon: "image", perm: "content.manage" },
+      { id: "landing", label: "Landing and TV shell", icon: "home", perm: "content.manage" },
+      { id: "vod", label: "VoD playlists", icon: "play", perm: "content.manage" },
+      { id: "iptv", label: "IPTV and radio", icon: "radio", perm: "content.manage" },
+    ],
+  },
+  {
+    label: "Hotel",
+    items: [
+      { id: "guest-list", label: "Guests and rooms", icon: "users", perm: "guests.manage" },
+      { id: "schedules", label: "Events and schedules", icon: "calendar", perm: "content.manage" },
+      { id: "directory", label: "Services directory", icon: "list", perm: "content.manage" },
+      { id: "connectivity", label: "Internet", icon: "globe", perm: "system.view" },
+    ],
+  },
+];
 
 const teal = "var(--accent)";
-const tealDark = "var(--ink)";
 
 function StatusBadge({
   label,
@@ -233,192 +255,11 @@ function Placeholder({ title, body }: { title: string; body: string }) {
 export default function ManagementApp() {
   const { token, backendUrl } = useCmsAuth();
   const data = useCmsData(token);
-  const [primary, setPrimary] = useState<PrimaryTab>("system");
   const [secondary, setSecondary] = useState<string>("system-status");
 
-  const goPrimary = useCallback((p: PrimaryTab) => {
-    setPrimary(p);
-    setSecondary(DEFAULT_SECONDARY[p]);
-  }, []);
-
-  const sidebar = useMemo(() => {
-    switch (primary) {
-      case "system":
-        return [
-          { id: "system-status", label: "System status" },
-          { id: "cast-controller", label: "Cast controller" },
-          { id: "backend-detail", label: "Backend server detail" },
-          { id: "network-iptv", label: "Network & IPTV" },
-          { id: "pms-integration", label: "PMS / integrations" },
-          { id: "maintenance", label: "Maintenance" },
-        ];
-      case "content":
-        return [
-          { id: "announcements", label: "Messages & announcements" },
-          { id: "media", label: "Media gallery" },
-          { id: "landing", label: "Landing & TV shell" },
-          { id: "vod", label: "VoD / playlists (planned)" },
-          { id: "iptv", label: "IPTV / radio (planned)" },
-        ];
-      case "internet":
-        return [{ id: "connectivity", label: "Connectivity" }];
-      case "services":
-        return [{ id: "directory", label: "Services directory" }];
-      case "hotel":
-        return [
-          { id: "guest-list", label: "Guest list & rooms" },
-          { id: "schedules", label: "Events & schedules" },
-        ];
-      default:
-        return [];
-    }
-  }, [primary]);
-
-  const now = new Date().toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-  const primaryTabs: { id: PrimaryTab; label: string }[] = [
-    { id: "system", label: "System" },
-    { id: "content", label: "Content & media" },
-    { id: "internet", label: "Internet" },
-    { id: "services", label: "Services" },
-    { id: "hotel", label: "Hotel" },
-  ];
-
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--canvas)",
-      }}
-    >
-      <header
-        style={{
-          background: "var(--ink)",
-          color: "var(--canvas)",
-          padding: "12px 20px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "baseline", gap: "16px", flexWrap: "wrap" }}>
-          <Link href="/" style={{ color: "rgba(255,255,255,0.7)", fontSize: "13px", textDecoration: "none" }}>
-            ← Home
-          </Link>
-          <span style={{ fontSize: "20px", fontFamily: "var(--font-serif)", fontWeight: 500 }}>
-            Management
-          </span>
-        </div>
-        <div
-          style={{
-            fontSize: "12px",
-            opacity: 0.95,
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "14px",
-            alignItems: "center",
-          }}
-        >
-          <span>{now}</span>
-          <span>v{appVersion}</span>
-          <span>{propertyName}</span>
-        </div>
-      </header>
+    <ConsoleShell workspace="operations" nav={NAV} current={secondary} onSelect={setSecondary}>
 
-      <div
-        style={{
-          display: "flex",
-          background: "var(--ink-soft)",
-          padding: "0 12px",
-          gap: "4px",
-          flexWrap: "wrap",
-        }}
-      >
-        {primaryTabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => goPrimary(t.id)}
-            style={{
-              padding: "12px 18px",
-              border: "none",
-              cursor: "pointer",
-              fontWeight: 600,
-              fontSize: "13px",
-              background: primary === t.id ? "var(--surface)" : "transparent",
-              color: primary === t.id ? tealDark : "rgba(255,255,255,0.75)",
-              borderRadius: "4px 4px 0 0",
-              marginTop: "4px",
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <aside
-          style={{
-            width: "240px",
-            flexShrink: 0,
-            background: "var(--canvas)",
-            borderRight: "1px solid var(--line)",
-            padding: "16px 0",
-          }}
-        >
-          {sidebar.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSecondary(item.id)}
-              style={{
-                display: "block",
-                width: "100%",
-                textAlign: "left",
-                padding: "10px 18px",
-                border: "none",
-                background: secondary === item.id ? "var(--canvas)" : "transparent",
-                color: "var(--ink)",
-                fontSize: "13px",
-                cursor: "pointer",
-                fontWeight: secondary === item.id ? 600 : 500,
-                borderLeft:
-                  secondary === item.id ? `4px solid ${teal}` : "4px solid transparent",
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-          <div style={{ padding: "20px 18px 8px", fontSize: "12px", color: "var(--muted)", lineHeight: 1.5 }}>
-            <Link href="/admin" style={{ color: teal, fontWeight: 600 }}>
-              Admin
-            </Link>{" "}
-            · menus &amp; guest content ·{" "}
-            <Link href="/config" style={{ color: teal, fontWeight: 600 }}>
-              Config
-            </Link>{" "}
-            · network &amp; modules
-          </div>
-        </aside>
-
-        <main
-          style={{
-            flex: 1,
-            padding: "28px 32px",
-            background: "var(--canvas)",
-            overflow: "auto",
-          }}
-        >
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} />
           )}
@@ -433,29 +274,21 @@ export default function ManagementApp() {
               <h2 style={{ marginTop: 0 }}>Network &amp; IPTV</h2>
               <p style={{ color: "var(--muted)", lineHeight: 1.7 }}>
                 Addressing and DHCP ranges for the management and guest networks are stored and edited
-                under <strong>CONFIG → Network</strong>.
+                under <strong>Configuration → Network ports</strong>.
               </p>
               <Link
                 href="/config"
-                style={{
-                  display: "inline-block",
-                  marginTop: "16px",
-                  padding: "10px 18px",
-                  background: teal,
-                  color: "white",
-                  borderRadius: "6px",
-                  textDecoration: "none",
-                  fontWeight: 600,
-                }}
-              >
-                Open CONFIG → Network
+                className="btn btn-primary"
+                style={{ marginTop: "16px", textDecoration: "none" }}
+                >
+                Open network ports
               </Link>
             </div>
           )}
           {secondary === "pms-integration" && (
             <Placeholder
               title="PMS / property management interface"
-              body="Connect your PMS for reservations and guest names — your API already supports per-room guest display names via Management → Hotel. Extend webhooks here when you integrate."
+              body="Connect your PMS for reservations and guest names — your API already supports per-room guest display names via Operations → Guests and rooms. Extend webhooks here when you integrate."
             />
           )}
           {secondary === "maintenance" && (
@@ -698,8 +531,6 @@ export default function ManagementApp() {
               </div>
             </div>
           )}
-        </main>
-      </div>
-    </div>
+    </ConsoleShell>
   );
 }

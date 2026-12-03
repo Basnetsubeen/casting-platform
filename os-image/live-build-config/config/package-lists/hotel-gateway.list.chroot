@@ -37,3 +37,5 @@ nodejs
 ca-certificates
 curl
 systemd-resolved
+# device-manager controls Android/Google TV sets over network ADB
+adb

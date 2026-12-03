@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { decodeCastMessage, encodeCastMessage, splitFrames, activeApp, NS } from "../src/castv2.js";
+import { classifyAdb, parseGetprop } from "../src/adapters/adb.js";
+import { parseTxt } from "../src/discovery.js";
+import { deriveStatus } from "../src/monitor.js";
+
+describe("Cast v2 framing", () => {
+  it("round-trips a message through encode, frame split and decode", () => {
+    const payload = JSON.stringify({ type: "GET_STATUS", requestId: 42, note: "é".repeat(200) });
+    const framed = encodeCastMessage({ sourceId: "sender-0", destinationId: "receiver-0", namespace: NS.receiver, payload });
+    expect(framed.readUInt32BE(0)).toBe(framed.length - 4);
+    const { frames, rest } = splitFrames(framed);
+    expect(rest.length).toBe(0);
+    expect(decodeCastMessage(frames[0])).toEqual({
+      sourceId: "sender-0",
+      destinationId: "receiver-0",
+      namespace: NS.receiver,
+      payload,
+    });
+  });
+
+  it("keeps a partial frame for the next read", () => {
+    const a = encodeCastMessage({ sourceId: "s", destinationId: "d", namespace: NS.heartbeat, payload: '{"type":"PING"}' });
+    const b = encodeCastMessage({ sourceId: "s", destinationId: "d", namespace: NS.heartbeat, payload: '{"type":"PONG"}' });
+    const joined = Buffer.concat([a, b.subarray(0, 5)]);
+    const { frames, rest } = splitFrames(joined);
+    expect(frames).toHaveLength(1);
+    expect(rest.length).toBe(5);
+  });
+
+  it("ignores the idle backdrop when picking the active app", () => {
+    expect(
+      activeApp({ applications: [{ appId: "E8C28D3C", displayName: "Backdrop", isIdleScreen: true }] }),
+    ).toBeUndefined();
+    expect(activeApp({ applications: [{ appId: "233637DE", displayName: "YouTube" }] })?.displayName).toBe("YouTube");
+  });
+});
+
+describe("ADB parsing", () => {
+  it("reads getprop output", () => {
+    const props = parseGetprop("[ro.product.model]: [DVB93]\n[ro.product.manufacturer]: [Changhong]\n[ro.build.version.release]: [11]\n");
+    expect(props).toMatchObject({ "ro.product.model": "DVB93", "ro.product.manufacturer": "Changhong", "ro.build.version.release": "11" });
+  });
+
+  it("classifies connection states", () => {
+    expect(classifyAdb("connected to 10.0.0.5:5555", "device\n", "")).toBe("authorized");
+    expect(classifyAdb("failed to authenticate to 10.0.0.5:5555", "", "error: device unauthorized.")).toBe("unauthorized");
+    expect(classifyAdb("unable to connect to 10.0.0.5:5555", "", "error: device offline")).toBe("unreachable");
+  });
+});
+
+describe("mDNS TXT", () => {
+  it("parses Cast TXT records", () => {
+    const txt = parseTxt([Buffer.from("id=abc123"), Buffer.from("md=Chromecast"), Buffer.from("fn=Room 321 TV")]);
+    expect(txt).toEqual({ id: "abc123", md: "Chromecast", fn: "Room 321 TV" });
+  });
+});
+
+describe("status", () => {
+  const check = (id: string, ok: boolean | null) => ({ id, label: id, ok, detail: "" });
+  it("is offline when nothing answers", () => {
+    expect(deriveStatus([check("reachability", false), check("cast-port", false)])).toBe("offline");
+  });
+  it("is degraded when reachable but a control path fails", () => {
+    expect(deriveStatus([check("reachability", true), check("adb-auth", false)])).toBe("degraded");
+  });
+  it("is online when every applicable check passes", () => {
+    expect(deriveStatus([check("reachability", true), check("cast-port", true), check("vendor-control", null)])).toBe("online");
+  });
+});

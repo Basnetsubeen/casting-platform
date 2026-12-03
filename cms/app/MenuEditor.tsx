@@ -255,17 +255,10 @@ export default function MenuEditor({
                     ) : null}{" "}
                     <button
                       type="button"
+                      className="btn btn-danger"
+                      aria-label={`Remove ${it.name}`}
                       onClick={() => deleteItem(it.id)}
-                      style={{
-                        marginLeft: 8,
-                        padding: "2px 8px",
-                        fontSize: "12px",
-                        border: "none",
-                        background: "transparent",
-                        color: "var(--danger)",
-                        cursor: "pointer",
-                        textDecoration: "underline",
-                      }}
+                      style={{ marginLeft: 8, height: 24, padding: "0 8px", fontSize: 12, fontWeight: 500 }}
                     >
                       Remove
                     </button>

@@ -1,14 +1,15 @@
 # Running and Testing the Casting Platform
 
-This covers every piece built so far: the app stack, the network-config daemon, and the
-bootable appliance OS image. See `docs/superpowers/specs/` for the design rationale behind
+This covers every piece built so far: the app stack, the network-config daemon, the
+device manager, and the bootable appliance OS image. See `docs/superpowers/specs/` for the design rationale behind
 each piece, and the bottom of this doc for what's still incomplete or explicitly deferred.
 
 ## Architecture at a glance
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│ CMS (Next.js, :3000) ── /  /admin  /management  /config  │
+│ CMS (Next.js, :3000) ── / /devices /management /admin    │
+│                          /config                         │
 │   /config → "Network" section: port-role table           │
 └───────────────┬───────────────────────────┬─────────────┘
                 │                            │
@@ -52,6 +53,11 @@ Open:
 - **TV app**: http://localhost:5173
 - **Backend health**: http://localhost:4000/health → `{"ok":true}`
 
+The TV app container serves a production build through nginx, so edits under `tv-landing/src`
+need `docker compose up -d --build tv-landing`. For hot reload, run it on the host instead:
+`cd tv-landing && npm install && npm run dev` (still on port 5173; stop the container first). The
+pairing page's "Fill code from API" helper only appears when built with `VITE_PAIR_DEV_TOOLS=1`.
+
 Login to any CMS section uses `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env` (defaults to
 `admin` / whatever `.env.example` has).
 
@@ -59,6 +65,36 @@ Login to any CMS section uses `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env` (def
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
+
+### Accounts and roles
+
+The console has named accounts, each with one role. The backend checks the role's permissions on
+every request and reloads the account each time, so disabling someone or changing their role
+takes effect on their next click.
+
+| Role | Can do |
+|---|---|
+| Administrator | Everything, including users and the audit log |
+| IT technician | Devices (view, control, add/remove), network ports, configuration, system status |
+| Front desk | Guests and rooms, system status, view devices and run actions on them |
+| Content editor | Menus, pages, announcements, services, schedules, media, landing screen |
+| Viewer | System status and devices, read-only |
+
+- **First start:** when there are no accounts, the backend creates an Administrator from
+  `ADMIN_USERNAME` / `ADMIN_PASSWORD`. After that those variables are ignored; change the
+  password from the console's account menu.
+- **Sign-in rules:** passwords need 10 or more characters; 5 wrong passwords lock the account for
+  15 minutes (an Administrator can unlock it sooner). The last active Administrator can't be
+  disabled or demoted.
+- **Audit log:** every change made through the console and every sign-in attempt, under
+  Configuration → Audit log.
+- **Lost every Administrator password:** on the box, as root,
+
+  ```bash
+  docker exec -i $(docker ps -q --filter name=backend) npx tsx src/reset-admin.ts admin
+  ```
+
+  then type a new password. Locally, `docker compose exec backend npx tsx src/reset-admin.ts admin`.
 
 ### Exercising the pairing flow
 1. Create a room: CMS → Admin, or `POST /api/rooms` with an admin token.
@@ -110,7 +146,7 @@ bind-mounted from the host into the container (`/tmp/network-config-service` loc
 macOS.** Docker Desktop cannot connect from a container to a Unix socket created by a macOS host
 process, even when bind-mounted (verified: the file is visible but connecting gives
 `ECONNREFUSED`). On a Mac the rest of the CMS works and the Network section reports the service
-as unavailable (502). To exercise it end to end, use the appliance image (section 3) or a Linux
+as unavailable (502). To exercise it end to end, use the appliance image (section 4) or a Linux
 host/VM. The socket path and client are covered by automated tests either way.
 
 Try: change a port's role, save, and watch the row update. Try assigning a VLAN ID already used
@@ -121,12 +157,66 @@ passed through unchanged by the backend.
 
 ```bash
 cd network-config-service && npm test    # 61 tests
-cd backend && npm test                    # 12 tests (the /api/network/* proxy + client, over a real Unix socket)
+cd backend && npm test                    # roles, sign-in, audit, route permissions, and the network/device proxies over real Unix sockets
 ```
 
 ---
 
-## 3. The appliance OS image (`os-image/`)
+## 3. `device-manager` (TVs and Cast dongles)
+
+A second host-native service, built the same way as `network-config-service`: Fastify on a Unix
+socket (`/run/device-manager/device-manager.sock` on the appliance), a systemd unit, and an
+admin-only pass-through in the backend at `/api/dm/*`. It keeps the inventory of in-room devices,
+checks each one every 30 s, and runs remote actions.
+
+| Platform | How it's controlled | What works |
+|---|---|---|
+| Chromecast (gen 1–3, Ultra) | Google Cast v2 on :8009, `eureka_info` on :8008 | status, now playing, volume, mute, stop casting, launch app; reboot only on older firmware |
+| Android / Google TV (TVs with Cast built in, Chromecast with Google TV, Google TV Streamer) | Cast as above plus network ADB on :5555 | all of the above plus power, reboot, keys, input source, launch app, foreground app, logs, screenshot |
+| Samsung Tizen, LG webOS, Philips | network reachability | monitored only; the vendor hospitality APIs aren't integrated yet and the console says so |
+| Other | ping | monitored only |
+
+Android TVs need **Developer options → Network debugging** turned on once, and the first
+connection shows an "Allow debugging" prompt on the TV that someone has to accept (tick "Always
+allow"). The gateway's ADB key lives in `/var/lib/device-manager/.android`, so it survives
+restarts. Diagnostics tells the admin exactly this when the TV refuses.
+
+**Console:** CMS → *Devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
+a detail drawer (overview, control, diagnostics, activity), network discovery and the activity log.
+The *Overview* home shows fleet health and what needs attention.
+
+**CLI:** `hotelctl` on the appliance (over SSH), same API: `hotelctl summary`, `hotelctl devices
+--status offline`, `hotelctl diag 321`, `hotelctl action 321 screenshot --out s.png`, and
+`hotelctl --help` for the rest. Every command takes `--json`.
+
+### Running it locally
+
+```bash
+cd device-manager && npm install && npm run build
+DEVICE_MANAGER_TCP_PORT=4300 node dist/index.js      # socket in /tmp/device-manager, plus TCP for Docker Desktop
+DEVICE_MANAGER_URL=http://host.docker.internal:4300 docker compose up -d backend
+DEVICE_MANAGER_SOCKET_PATH=/tmp/device-manager/device-manager.sock node dist/cli.js summary
+```
+
+`DEVICE_MANAGER_TCP_PORT` exists only because Docker Desktop on macOS can't connect to a host
+Unix socket (see the note above). Leave it unset on Linux and on the appliance; the compose file
+bind-mounts the socket directory instead. Install `adb` (`brew install android-platform-tools`)
+to control Android TVs from a Mac.
+
+### Automated tests
+
+```bash
+cd device-manager && npm test    # Cast framing, ADB parsing, mDNS TXT, status rules, the HTTP API
+cd backend && npm test           # includes the /api/dm pass-through (auth, forwarding, 502)
+```
+
+Not yet verified against real hardware: the Cast client was tested against a local TLS receiver
+and discovery against a local mDNS responder. Test with the Chromecast gen 3 and the CHiQ
+Android TV before relying on it.
+
+---
+
+## 4. The appliance OS image (`os-image/`)
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,
 `network-config-service`, SSH, all baked in — and boots it under QEMU to prove it really works.
@@ -272,6 +362,14 @@ DNS regression from the NIC rename, after which no `ethN` stanza matched and not
 against a DHCP server: no ifupdown/dhclient, networkd took the lease, the lease's DNS server reached
 resolved and `/run/systemd/resolve/resolv.conf`; the tmpfiles rule replaces a stale file with the
 stub symlink. Verified on a full appliance boot by `os-image/qemu-test.sh` (2026-12-03).
+
+Fixed since: the TV app ran the Vite dev server in every environment, including the appliance, so
+`import.meta.env.DEV` was true for guests (debug pairing helpers showed and casting-proxy discovery
+was skipped). It now ships as a static build behind nginx. Turning discovery on exposed that it had
+never worked: `casting-proxy` had `network_mode: bridge`, so it could not resolve `backend` and the
+backend could not register sessions with it (and the backend had no `PROXY_SHARED_SECRET`), and the
+proxy sent no CORS headers for the guest browser's cross-origin call. All three fixed; a pairing in
+the browser now gets a 200 from `/api/proxy/discovery`. Not yet re-run on a full appliance boot.
 
 Still open, in rough priority order:
 

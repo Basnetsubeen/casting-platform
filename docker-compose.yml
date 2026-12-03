@@ -22,9 +22,16 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      CASTING_PROXY_URL: ${CASTING_PROXY_URL:-http://casting-proxy:4100}
+      PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET}
       NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock
+      DEVICE_MANAGER_SOCKET_PATH: /run/device-manager/device-manager.sock
+      # Development on macOS only (host sockets can't be bind-mounted there), e.g.
+      # http://host.docker.internal:4300 with device-manager started with DEVICE_MANAGER_TCP_PORT=4300.
+      DEVICE_MANAGER_URL: ${DEVICE_MANAGER_URL:-}
     volumes:
       - ${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}:/run/network-config-service
+      - ${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}:/run/device-manager
     ports:
       - "4000:4000"
 
@@ -59,7 +66,6 @@ services:
       PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET}
     ports:
       - "4100:4100"
-    network_mode: bridge
 
 volumes:
   pgdata:

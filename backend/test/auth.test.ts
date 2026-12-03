@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { requirePermission } from "../src/auth.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+const setup = () =>
+  buildTestApp((app) => {
+    app.post("/t", { preHandler: requirePermission("content.manage") }, async (req) => ({ who: req.account?.username }));
+  });
+
+describe("requirePermission", () => {
+  it("rejects a missing token", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "POST", url: "/t" })).statusCode).toBe(401);
+  });
+
+  it("returns 403 without the permission", async () => {
+    const { app, tokenFor } = await setup();
+    const { token } = await tokenFor("VIEWER");
+    const res = await app.inject({ method: "POST", url: "/t", headers: bearer(token) });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe("Your role doesn't include this");
+  });
+
+  it("passes with the permission and exposes the account", async () => {
+    const { app, tokenFor } = await setup();
+    const { token, user } = await tokenFor("CONTENT_EDITOR");
+    const res = await app.inject({ method: "POST", url: "/t", headers: bearer(token) });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().who).toBe(user.username);
+  });
+
+  it("rejects a disabled user's token", async () => {
+    const { app, store, tokenFor } = await setup();
+    const { token, user } = await tokenFor("ADMINISTRATOR");
+    expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(200);
+    await store.update(user.id, { active: false });
+    expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(401);
+  });
+
+  it("uses the role stored now, not the one in the token", async () => {
+    const { app, store, tokenFor } = await setup();
+    const { token, user } = await tokenFor("CONTENT_EDITOR");
+    await store.update(user.id, { role: "VIEWER" });
+    expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(403);
+  });
+
+  it("rejects a token for a user that no longer exists", async () => {
+    const { app } = await setup();
+    const token = app.jwt.sign({ sub: "gone", username: "gone", role: "ADMINISTRATOR" });
+    expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(401);
+  });
+});

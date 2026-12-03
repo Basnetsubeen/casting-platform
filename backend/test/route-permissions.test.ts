@@ -1,0 +1,61 @@
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+const SRC = path.resolve(__dirname, "../src");
+
+/** `METHOD /url` → permission for every route in index.ts that names a requirePermission guard. */
+function guardedRoutes(source: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const re = /app\.(get|post|put|patch|delete)\(\s*"([^"]+)",\s*\{\s*preHandler:\s*requirePermission\("([a-z.]+)"\)/g;
+  for (const m of source.matchAll(re)) out[`${m[1].toUpperCase()} ${m[2]}`] = m[3];
+  return out;
+}
+
+const EXPECTED: Record<string, string> = {
+  "POST /api/rooms": "guests.manage",
+  "GET /api/rooms": "guests.manage",
+  "PUT /api/rooms/:roomNumber/guest": "guests.manage",
+  "POST /api/rooms/:roomNumber/end-session": "guests.manage",
+  "GET /api/ops/active-sessions": "system.view",
+  "GET /api/ops/system-info": "system.view",
+  "GET /api/admin/site-config": "config.manage",
+  "PUT /api/admin/site-config": "config.manage",
+  "PUT /api/landing-page": "content.manage",
+  "POST /api/landing-page/instructions": "content.manage",
+  "PUT /api/landing-page/instructions/:id": "content.manage",
+  "DELETE /api/landing-page/instructions/:id": "content.manage",
+  "POST /api/menus": "content.manage",
+  "PUT /api/menus/:id": "content.manage",
+  "DELETE /api/menus/:id": "content.manage",
+  "POST /api/menus/:menuId/items": "content.manage",
+  "PUT /api/menus/items/:itemId": "content.manage",
+  "DELETE /api/menus/items/:itemId": "content.manage",
+  "POST /api/announcements": "content.manage",
+  "PUT /api/announcements/:id": "content.manage",
+  "DELETE /api/announcements/:id": "content.manage",
+  "POST /api/services": "content.manage",
+  "PUT /api/services/:id": "content.manage",
+  "DELETE /api/services/:id": "content.manage",
+  "POST /api/pages": "content.manage",
+  "PUT /api/pages/:id": "content.manage",
+  "DELETE /api/pages/:id": "content.manage",
+  "POST /api/schedules": "content.manage",
+  "PUT /api/schedules/:id": "content.manage",
+  "DELETE /api/schedules/:id": "content.manage",
+  "POST /api/media": "content.manage",
+  "PUT /api/media/:id": "content.manage",
+  "DELETE /api/media/:id": "content.manage",
+};
+
+describe("route permissions in index.ts", () => {
+  it("guards every protected route with the permission the spec assigns", () => {
+    expect(guardedRoutes(readFileSync(path.join(SRC, "index.ts"), "utf8"))).toEqual(EXPECTED);
+  });
+
+  it("no longer uses the old admin-only guard anywhere", () => {
+    for (const file of readdirSync(SRC)) {
+      expect(readFileSync(path.join(SRC, file), "utf8"), file).not.toMatch(/verifyAdmin|AdminJwtPayload/);
+    }
+  });
+});
