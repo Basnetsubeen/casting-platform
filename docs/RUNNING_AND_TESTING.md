@@ -216,7 +216,65 @@ Android TV before relying on it.
 
 ---
 
-## 4. The appliance OS image (`os-image/`)
+## 4. Guest Wi-Fi and captive portal (`portal-service`)
+
+Guests on the gateway's HOTSPOT port (subnet `10.10.20.0/24`) get an address from dnsmasq and
+are held at a sign-in page until they accept the terms (free plan) or type an access code.
+`portal-service` is a third host-native root service on a Unix socket
+(`/run/portal-service/portal.sock`). It owns the nftables table `inet hotelgw_portal` (the
+allowlist of MAC + IP pairs, the DNAT of port 80 to the redirect responder on 8080), the `tc`
+speed limits per device, and dnsmasq. It starts blocked: the empty allowlist loads before dnsmasq
+hands out the first address. The backend decides who is allowed and pushes the list every 60 s and
+right after each sign-in, revoke or disconnect; it also turns the traffic counters into daily usage
+(kept 90 days).
+
+Two safeguards keep this fail-closed and keep guests online. `portal-block.service` loads a
+drop-all-guest-forwarding table at boot, before the gateway firewall opens forwarding; portal-service
+replaces it when it starts. portal-service also saves the last list in `/var/lib/portal-service` and
+restores it after a restart, so signed-in guests aren't cut off while it waits for the backend.
+
+**Guest page:** the TV app at `?view=portal` (`http://<gateway>:5173/?view=portal`). Phones open
+it by themselves through DHCP option 114 (RFC 8908) or the port-80 redirect.
+
+**Console:**
+- *Configuration → Guest Wi-Fi → Plans* (IT): speed, devices per guest, length; one plan is the free plan.
+- *Configuration → Guest Wi-Fi → Portal design* (IT): name, logo, photo, colour, font, texts and
+  sign-in options, with a live phone preview.
+- *Operations → Guest Wi-Fi → Access codes* (front desk): create guest codes in batches or one
+  shared code with dates, print cards (2 per row on A4), revoke, add time.
+- *Operations → Guest Wi-Fi → Online devices* and *Usage* (front desk and IT): disconnect a
+  device, change its speed, traffic by day, code and device.
+
+### Running it locally
+
+`PORTAL_DRY_RUN=1` replaces nft, tc and dnsmasq with a fake that logs what it would run, and
+answers every device lookup with a made-up MAC derived from the IP, so the whole flow works on a Mac.
+
+```bash
+cd portal-service && npm install && npm run build
+PORTAL_DRY_RUN=1 PORTAL_SERVICE_TCP_PORT=4310 PORTAL_RESPONDER_PORT=8088 PORTAL_STATE_DIR=/tmp/portal-state PORTS_CONFIG_PATH=/nonexistent node dist/index.js
+PORTAL_SERVICE_URL=http://host.docker.internal:4310 docker compose up -d --build backend cms tv-landing
+docker compose exec backend npx prisma migrate deploy
+```
+
+Then add a plan in the console, mark it free, open `http://localhost:5173/?view=portal` and sign in.
+As with `device-manager`, the TCP port exists only for Docker Desktop on macOS.
+
+### Automated tests
+
+```bash
+cd portal-service && npm test    # nft/dnsmasq/tc generators, lease and counter parsers, the enforcer, the HTTP API
+cd backend && npm test           # code rules, the store, the reconciler, /api/portal and /api/wifi
+cd network-config-service && npm test   # hotspot firewall accepts DNS and the 8080 responder
+```
+
+`os-image/qemu-test.sh` boots the image with a second, isolated NIC as the hotspot port and checks
+the service, the nft table, dnsmasq, the 302 redirect, an allowlist push with its tc classes, and
+that a port re-apply keeps the allowlist. Not yet verified with a real phone on a real hotspot port.
+
+---
+
+## 5. The appliance OS image (`os-image/`)
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,
 `network-config-service`, SSH, all baked in — and boots it under QEMU to prove it really works.

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
-import { api } from "./UsersPanel";
+import { api } from "../lib/api";
 
 type AuditRow = { id: string; at: string; username: string; method: string; route: string; target: string | null; status: number };
 

@@ -39,3 +39,6 @@ curl
 systemd-resolved
 # device-manager controls Android/Google TV sets over network ADB
 adb
+# portal-service: guest DHCP/DNS and per-device speed limits (tc, IFB)
+dnsmasq
+iproute2

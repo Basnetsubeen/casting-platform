@@ -1,0 +1,12 @@
+# Loaded at boot before the gateway firewall: no guest (10.10.20.0/24) traffic is forwarded until
+# portal-service starts and replaces this table with the real one (allow set + redirect). Traffic
+# to the gateway itself (DHCP, DNS, the portal page) is not forwarded, so it still works.
+table inet hotelgw_portal {}
+delete table inet hotelgw_portal;
+
+table inet hotelgw_portal {
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    ip saddr 10.10.20.0/24 drop
+  }
+}

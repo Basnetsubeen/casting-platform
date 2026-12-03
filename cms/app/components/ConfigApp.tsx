@@ -11,6 +11,8 @@ import { useNetworkPorts } from "../hooks/useNetworkPorts";
 import NetworkPortRow from "./NetworkPortRow";
 import UsersPanel from "./UsersPanel";
 import AuditPanel from "./AuditPanel";
+import PlansPanel from "./wifi/PlansPanel";
+import PortalDesignPanel from "./wifi/PortalDesignPanel";
 
 const teal = "var(--accent)";
 
@@ -22,7 +24,9 @@ type Section =
   | "status"
   | "administration"
   | "users"
-  | "audit";
+  | "audit"
+  | "wifi-plans"
+  | "wifi-portal";
 
 const NAV: NavGroup[] = [
   {
@@ -39,6 +43,13 @@ const NAV: NavGroup[] = [
       { id: "general", label: "General and hotspot", icon: "globe", perm: "config.manage" },
       { id: "vod", label: "VoD and media", icon: "play", perm: "config.manage" },
       { id: "administration", label: "Modules", icon: "layers", perm: "config.manage" },
+    ],
+  },
+  {
+    label: "Guest Wi-Fi",
+    items: [
+      { id: "wifi-plans", label: "Plans", icon: "discover", perm: "network.manage" },
+      { id: "wifi-portal", label: "Portal design", icon: "image", perm: "network.manage" },
     ],
   },
   {
@@ -591,6 +602,8 @@ export default function ConfigApp() {
 
           {section === "users" && <UsersPanel />}
           {section === "audit" && <AuditPanel />}
+          {section === "wifi-plans" && <PlansPanel />}
+          {section === "wifi-portal" && <PortalDesignPanel />}
 
           {section === "administration" && site.loaded && (
             <div style={{ maxWidth: "560px" }}>

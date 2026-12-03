@@ -14,3 +14,6 @@ live-build-config/config/includes.chroot/opt/casting-platform/.env
 live-build-config/config/includes.chroot/root/.ssh/authorized_keys
 live-build-config/config/includes.chroot/opt/device-manager/
 live-build-config/config/includes.chroot/etc/systemd/system/device-manager.service
+live-build-config/config/includes.chroot/opt/portal-service/
+live-build-config/config/includes.chroot/etc/systemd/system/portal-service.service
+live-build-config/config/includes.chroot/etc/systemd/system/portal-block.service

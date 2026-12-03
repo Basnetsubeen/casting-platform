@@ -1,27 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { backendUrl } from "../lib/cms-config";
+import { api } from "../lib/api";
 import { ROLE_DESCRIPTION, ROLE_LABEL, type PublicUser, type Role } from "../lib/permissions";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { timeAgo } from "../hooks/useDeviceManager";
+import Drawer from "./Drawer";
 import { Icon } from "./icons";
-
-/** JSON call to the backend; throws the API's own message on failure. */
-export async function api<T>(token: string, path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(`${backendUrl}${path}`, {
-    method: init?.method ?? "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-  });
-  if (res.status === 204) return undefined as T;
-  const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((body as { message?: string } | null)?.message ?? `HTTP ${res.status}`);
-  return body as T;
-}
 
 const ROLES = Object.keys(ROLE_LABEL) as Role[];
 
@@ -134,28 +119,6 @@ function RoleSelect({ value, onChange }: { value: Role; onChange: (r: Role) => v
       </select>
       <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{ROLE_DESCRIPTION[value]}</span>
     </label>
-  );
-}
-
-function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
-  return (
-    <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label={title}>
-        <div className="drawer-head">
-          <div style={{ fontSize: 18, fontWeight: 500 }}>{title}</div>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <div className="drawer-body">{children}</div>
-      </aside>
-    </>
   );
 }
 

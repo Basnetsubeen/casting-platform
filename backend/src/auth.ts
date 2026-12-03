@@ -38,3 +38,13 @@ export function requirePermission(p: Permission | ((req: FastifyRequest) => Perm
     if (!permissionsFor(req.account.role).includes(needed)) return reply.forbidden("Your role doesn't include this");
   };
 }
+
+/** Like requirePermission, but any one of `ps` is enough. */
+export function requireAnyPermission(...ps: Permission[]) {
+  return async function anyPermissionGuard(req: FastifyRequest, reply: FastifyReply) {
+    await requireSignedIn(req, reply);
+    if (reply.sent || !req.account) return;
+    const mine = permissionsFor(req.account.role);
+    if (!ps.some((p) => mine.includes(p))) return reply.forbidden("Your role doesn't include this");
+  };
+}

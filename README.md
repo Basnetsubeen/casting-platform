@@ -13,6 +13,8 @@ Multi-tenant hospitality TV management system for guest casting, IPTV, and in-ro
 - `casting-proxy`: Node.js multicast DNS discovery proxy for room-scoped Chromecast ads.
 - `device-manager`: host service that monitors and controls in-room TVs and Cast dongles
   (Chromecast, Android/Google TV; Samsung, LG and Philips monitored), with the `hotelctl` CLI.
+- `portal-service`: host service for guest Wi-Fi on the hotspot port: captive portal blocking,
+  DHCP, per-device speed limits and usage counters; plans, access codes and portal design live in the console.
 
 ## Quick Start
 

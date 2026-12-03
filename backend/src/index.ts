@@ -12,6 +12,11 @@ import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
+import { HttpPortalClient } from "./portal-client.js";
+import { registerPortalRoutes } from "./portal-routes.js";
+import { registerWifiRoutes } from "./wifi-routes.js";
+import { WifiReconciler } from "./wifi-reconcile.js";
+import { PrismaWifiStore } from "./wifi-store.js";
 import { zodMessage } from "./zod-message.js";
 import { instructionSchema } from "./instruction-schema.js";
 import { z } from "zod";
@@ -37,6 +42,8 @@ const networkConfigSocketPath =
 const deviceManagerSocketPath =
   process.env.DEVICE_MANAGER_SOCKET_PATH ?? "/tmp/device-manager/device-manager.sock";
 const deviceManagerUrl = process.env.DEVICE_MANAGER_URL || undefined;
+const portalServiceSocketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/run/portal-service/portal.sock";
+const portalServiceUrl = process.env.PORTAL_SERVICE_URL || undefined;
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -70,6 +77,9 @@ app.register(cors, { origin: true });
 app.register(sensible);
 app.register(jwt, { secret: jwtSecret });
 app.decorate("users", new PrismaUserStore(prisma));
+app.decorate("wifi", new PrismaWifiStore(prisma));
+app.decorate("portal", new HttpPortalClient({ socketPath: portalServiceSocketPath, url: portalServiceUrl }));
+app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log));
 registerAudit(app);
 registerUserRoutes(app);
 
@@ -389,6 +399,8 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+registerPortalRoutes(app);
+registerWifiRoutes(app);
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
@@ -1009,6 +1021,11 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
   })
   .then(() => app.listen({ port, host: "0.0.0.0" }))
+  .then(() => {
+    // Push the allowlist straight away: portal-service blocks everyone until it gets one.
+    void app.reconciler.runOnce();
+    app.reconciler.start();
+  })
   .catch((err) => {
     app.log.error(err);
     process.exit(1);

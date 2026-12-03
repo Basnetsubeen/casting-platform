@@ -1,0 +1,246 @@
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { z } from "zod";
+import { requireAnyPermission, requirePermission } from "./auth.js";
+import { portalSettings } from "./portal-routes.js";
+import { DuplicateCodeError } from "./wifi-store.js";
+import { PORTAL_FONTS, codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
+import { zodMessage } from "./zod-message.js";
+
+const kbps = z.number().int().min(100).max(10_000_000);
+const planBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  downKbps: kbps,
+  upKbps: kbps,
+  maxDevices: z.number().int().min(1).max(20),
+  durationMinutes: z.number().int().min(30).max(43_200),
+  isFreePlan: z.boolean().optional(),
+  active: z.boolean().optional(),
+});
+const codeBody = z
+  .object({
+    kind: z.enum(["GUEST", "SHARED"]),
+    planId: z.string().min(1),
+    count: z.number().int().min(1).max(200).default(1),
+    validFrom: z.coerce.date().optional(),
+    validUntil: z.coerce.date().optional(),
+    downKbps: kbps.optional(),
+    upKbps: kbps.optional(),
+    maxDevices: z.number().int().min(1).max(500).optional(),
+    note: z.string().trim().max(80).optional(),
+  })
+  .refine((b) => b.kind === "GUEST" || b.validUntil, { message: "A shared code needs an end date" })
+  .refine((b) => !b.validFrom || !b.validUntil || b.validUntil > b.validFrom, { message: "The end must be after the start" })
+  .refine((b) => b.kind === "GUEST" || b.count === 1, { message: "Create shared codes one at a time" });
+const extendBody = z.object({ minutes: z.number().int().min(1).max(43_200) });
+const rateBody = z.object({ downKbps: kbps, upKbps: kbps });
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+const usageQuery = z.object({ from: day, to: day });
+const portalBody = z
+  .object({
+    hotelName: z.string().trim().min(1).max(80),
+    networkName: z.string().trim().max(32),
+    logoAssetId: z.string().nullable(),
+    backgroundAssetId: z.string().nullable(),
+    brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #1f6f5c"),
+    font: z.enum(PORTAL_FONTS),
+    welcomeText: z.string().max(300),
+    termsText: z.string().max(5000),
+    termsButton: z.string().trim().min(1).max(40),
+    codeButton: z.string().trim().min(1).max(40),
+    methodTerms: z.boolean(),
+    methodCode: z.boolean(),
+  })
+  .partial();
+const ASSET_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
+const MAX_ASSET_BYTES = 2 * 1024 * 1024;
+const assetBody = z.object({ mime: z.enum(ASSET_MIMES), dataBase64: z.string().min(1) });
+
+const later = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000);
+
+/** Staff Guest Wi-Fi API: plans and portal design (IT), codes (front desk), sessions and usage (either). */
+export function registerWifiRoutes(app: FastifyInstance) {
+  const it = { preHandler: requirePermission("network.manage") };
+  const desk = { preHandler: requirePermission("guests.manage") };
+  const either = { preHandler: requireAnyPermission("guests.manage", "network.manage") };
+  const id = (req: { params: unknown }) => (req.params as { id: string }).id;
+  const notFound = (reply: FastifyReply, what: string) => reply.notFound(`${what} not found`);
+
+  // ---- Plans ----
+  app.get("/api/wifi/plans", either, async () => app.wifi.listPlans());
+
+  const clearOtherFree = async (keepId: string) => {
+    for (const p of await app.wifi.listPlans()) if (p.isFreePlan && p.id !== keepId) await app.wifi.updatePlan(p.id, { isFreePlan: false });
+  };
+
+  app.post("/api/wifi/plans", it, async (req, reply) => {
+    const parsed = planBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const plan = await app.wifi.createPlan(parsed.data);
+    if (plan.isFreePlan) await clearOtherFree(plan.id);
+    app.reconciler.kick();
+    return reply.code(201).send(plan);
+  });
+
+  app.patch("/api/wifi/plans/:id", it, async (req, reply) => {
+    const parsed = planBody.partial().safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if (!(await app.wifi.getPlan(id(req)))) return notFound(reply, "Plan");
+    const plan = await app.wifi.updatePlan(id(req), parsed.data);
+    if (parsed.data.isFreePlan) await clearOtherFree(plan.id);
+    app.reconciler.kick();
+    return plan;
+  });
+
+  // ---- Codes ----
+  app.post("/api/wifi/codes", desk, async (req, reply) => {
+    const parsed = codeBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const { count, ...data } = parsed.data;
+    if (!(await app.wifi.getPlan(data.planId))) return reply.badRequest("Choose a plan that exists");
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const texts = new Set<string>();
+      while (texts.size < count) texts.add(generateCode());
+      try {
+        const codes = await app.wifi.createCodes([...texts], { ...data, createdBy: req.account!.username });
+        return reply.code(201).send(codes);
+      } catch (error) {
+        if (!(error instanceof DuplicateCodeError)) throw error;
+      }
+    }
+    return reply.conflict("Couldn't generate unique codes. Try again.");
+  });
+
+  app.get("/api/wifi/codes", desk, async (req) => {
+    const q = (req.query as { q?: string }).q;
+    const now = new Date();
+    const plans = new Map((await app.wifi.listPlans()).map((p) => [p.id, p]));
+    const online = new Map<string, number>();
+    for (const s of await app.wifi.activeSessions()) if (s.codeId) online.set(s.codeId, (online.get(s.codeId) ?? 0) + 1);
+    return (await app.wifi.listCodes({ q })).map((c) => {
+      const plan = plans.get(c.planId) as WifiPlan | undefined;
+      return {
+        ...c,
+        planName: plan?.name ?? "",
+        status: plan ? codeStatus(c, plan, now) : "expired",
+        expiresAt: plan ? codeExpiry(c, plan) : null,
+        devicesOnline: online.get(c.id) ?? 0,
+      };
+    });
+  });
+
+  app.post("/api/wifi/codes/:id/revoke", desk, async (req, reply) => {
+    if (!(await app.wifi.getCode(id(req)))) return notFound(reply, "Code");
+    const code = await app.wifi.updateCode(id(req), { revokedAt: new Date() });
+    app.reconciler.kick();
+    return code;
+  });
+
+  app.post("/api/wifi/codes/:id/extend", desk, async (req, reply) => {
+    const parsed = extendBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const code = await app.wifi.getCode(id(req));
+    if (!code) return notFound(reply, "Code");
+    const { minutes } = parsed.data;
+    let updated;
+    if (code.kind === "SHARED") {
+      updated = await app.wifi.updateCode(code.id, { validUntil: later(code.validUntil ?? new Date(), minutes) });
+    } else if (code.firstUsedAt) {
+      updated = await app.wifi.updateCode(code.id, { firstUsedAt: later(code.firstUsedAt, minutes) });
+    } else {
+      return reply.badRequest("This code hasn't been used yet; its time starts at first use.");
+    }
+    for (const s of await app.wifi.activeByCode(code.id)) await app.wifi.updateSession(s.id, { expiresAt: later(s.expiresAt, minutes) });
+    app.reconciler.kick();
+    return updated;
+  });
+
+  // ---- Sessions ----
+  app.get("/api/wifi/sessions", either, async (req) => {
+    const active = (req.query as { active?: string }).active === "1" ? true : undefined;
+    const plans = new Map((await app.wifi.listPlans()).map((p) => [p.id, p.name]));
+    const sessions = await app.wifi.listSessions({ active, limit: 1000 });
+    const codes = new Map<string, string>();
+    for (const s of sessions) {
+      if (s.codeId && !codes.has(s.codeId)) codes.set(s.codeId, (await app.wifi.getCode(s.codeId))?.code ?? "");
+    }
+    return sessions.map(({ lastDownCounter: _d, lastUpCounter: _u, ...s }) => ({
+      ...s,
+      planName: plans.get(s.planId) ?? "",
+      code: s.codeId ? codes.get(s.codeId) ?? null : null,
+    }));
+  });
+
+  app.post("/api/wifi/sessions/:id/disconnect", either, async (req, reply) => {
+    if (!(await app.wifi.getSession(id(req)))) return notFound(reply, "Session");
+    await app.wifi.endSession(id(req), "DISCONNECTED", new Date());
+    app.reconciler.kick();
+    return { ok: true };
+  });
+
+  app.patch("/api/wifi/sessions/:id", either, async (req, reply) => {
+    const parsed = rateBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const s = await app.wifi.getSession(id(req));
+    if (!s || s.endedAt) return notFound(reply, "Active session");
+    const updated = await app.wifi.updateSession(s.id, parsed.data);
+    app.reconciler.kick();
+    return updated;
+  });
+
+  // ---- Usage ----
+  app.get("/api/wifi/usage", either, async (req, reply) => {
+    const parsed = usageQuery.safeParse(req.query);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const { from, to } = parsed.data;
+    const span = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+    if (!(span >= 0 && span <= 90)) return reply.badRequest("Choose a range of up to 90 days");
+
+    const rows = await app.wifi.usage(from, to);
+    const days = new Map<string, { day: string; bytesDown: number; bytesUp: number; macs: Set<string> }>();
+    const codes = new Map<string, { bytesDown: number; bytesUp: number }>();
+    const devices = new Map<string, { bytesDown: number; bytesUp: number }>();
+    const add = (m: Map<string, { bytesDown: number; bytesUp: number }>, k: string, r: { bytesDown: number; bytesUp: number }) => {
+      const v = m.get(k) ?? { bytesDown: 0, bytesUp: 0 };
+      m.set(k, { bytesDown: v.bytesDown + r.bytesDown, bytesUp: v.bytesUp + r.bytesUp });
+    };
+    for (const r of rows) {
+      const d = days.get(r.day) ?? { day: r.day, bytesDown: 0, bytesUp: 0, macs: new Set<string>() };
+      d.bytesDown += r.bytesDown;
+      d.bytesUp += r.bytesUp;
+      d.macs.add(r.mac);
+      days.set(r.day, d);
+      if (r.codeId) add(codes, r.codeId, r);
+      add(devices, r.mac, r);
+    }
+    const top = <T extends { bytesDown: number; bytesUp: number }>(list: T[]) =>
+      list.sort((a, b) => b.bytesDown + b.bytesUp - (a.bytesDown + a.bytesUp)).slice(0, 20);
+    const codeRows = await Promise.all(
+      [...codes].map(async ([codeId, v]) => ({ codeId, code: (await app.wifi.getCode(codeId))?.code ?? "", ...v })),
+    );
+    return {
+      days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(({ macs, ...d }) => ({ ...d, devices: macs.size })),
+      codes: top(codeRows),
+      topDevices: top([...devices].map(([mac, v]) => ({ mac, ...v }))),
+    };
+  });
+
+  // ---- Portal design ----
+  app.get("/api/wifi/portal", it, async () => portalSettings(app));
+
+  app.put("/api/wifi/portal", it, async (req, reply) => {
+    const parsed = portalBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const next = { ...(await portalSettings(app)), ...parsed.data };
+    if (!next.methodTerms && !next.methodCode) return reply.badRequest("Keep at least one sign-in option on");
+    await app.wifi.savePortalSettings(parsed.data);
+    return portalSettings(app);
+  });
+
+  app.post("/api/wifi/assets", { ...it, bodyLimit: 3 * 1024 * 1024 }, async (req, reply) => {
+    const parsed = assetBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Upload a PNG, JPEG or WebP image");
+    const data = Buffer.from(parsed.data.dataBase64, "base64");
+    if (data.length === 0 || data.length > MAX_ASSET_BYTES) return reply.badRequest("Images must be 2 MB or smaller");
+    return reply.code(201).send(await app.wifi.putAsset(parsed.data.mime, data));
+  });
+}

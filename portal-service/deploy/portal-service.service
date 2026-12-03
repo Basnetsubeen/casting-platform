@@ -1,0 +1,20 @@
+[Unit]
+Description=Hotel gateway captive portal (guest DHCP/DNS, sign-in firewall, speed limits)
+After=network-online.target network-config-service.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=portal-service
+RuntimeDirectoryPreserve=yes
+StateDirectory=portal-service
+Environment=PORTAL_SERVICE_SOCKET_PATH=/run/portal-service/portal.sock
+Environment=PORTAL_STATE_DIR=/var/lib/portal-service
+Environment=PORTS_CONFIG_PATH=/etc/network-config-service/ports.json
+ExecStart=/usr/bin/node /opt/portal-service/dist/index.js
+Restart=on-failure
+RestartSec=2
+User=root
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,170 @@
+import type { FastifyInstance } from "fastify";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { AllowEntry, PortalClient } from "../src/portal-client.js";
+import { registerPortalRoutes } from "../src/portal-routes.js";
+import { MemoryWifiStore } from "../src/wifi-store.js";
+import type { WifiReconciler } from "../src/wifi-reconcile.js";
+import { buildTestApp } from "./helpers.js";
+
+const GUEST_IP = "10.10.20.37";
+const MOVED_IP = "10.10.20.38";
+const MAC = "aa:bb:cc:dd:ee:01";
+
+class FakeClient implements PortalClient {
+  async putAllowlist(_e: AllowEntry[]) {}
+  async counters() {
+    return [];
+  }
+  async lookup(ip: string) {
+    return ip === GUEST_IP || ip === MOVED_IP ? MAC : null;
+  }
+  async health() {
+    return { ok: true, applied: true };
+  }
+}
+
+let app: FastifyInstance;
+let store: MemoryWifiStore;
+let kicks: number;
+
+async function setup() {
+  store = new MemoryWifiStore();
+  kicks = 0;
+  const built = await buildTestApp((a) => {
+    a.decorate("wifi", store);
+    a.decorate("portal", new FakeClient());
+    a.decorate("reconciler", { kick: () => void kicks++ } as unknown as WifiReconciler);
+    registerPortalRoutes(a);
+  });
+  app = built.app;
+}
+
+const signin = (payload: unknown, ip = GUEST_IP) =>
+  app.inject({ method: "POST", url: "/api/portal/signin", payload: payload as object, remoteAddress: ip });
+
+beforeEach(setup);
+
+describe("GET /api/portal/config", () => {
+  it("returns defaults merged with saved settings and the free plan", async () => {
+    await store.savePortalSettings({ hotelName: "Hotel Lumen", brandColor: "#123456" });
+    await store.createPlan({ name: "Free", downKbps: 2000, upKbps: 1000, maxDevices: 1, durationMinutes: 60, isFreePlan: true });
+    const body = (await app.inject({ url: "/api/portal/config" })).json();
+    expect(body).toMatchObject({
+      hotelName: "Hotel Lumen",
+      brandColor: "#123456",
+      font: "system",
+      methodTerms: true,
+      methodCode: true,
+      freePlan: { name: "Free", durationMinutes: 60 },
+    });
+  });
+});
+
+describe("POST /api/portal/signin", () => {
+  it("signs a device in on the free plan by accepting the terms", async () => {
+    await store.createPlan({ name: "Free", downKbps: 2000, upKbps: 1000, maxDevices: 1, durationMinutes: 60, isFreePlan: true });
+    const res = await signin({ method: "terms" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ online: true, planName: "Free" });
+    const [s] = await store.activeSessions();
+    expect(s).toMatchObject({ mac: MAC, ip: GUEST_IP, method: "TERMS", downKbps: 2000, upKbps: 1000 });
+    expect(kicks).toBe(1);
+  });
+
+  it("answers 503 when there is no free plan", async () => {
+    const res = await signin({ method: "terms" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().message).toBe("Free Wi-Fi isn't available right now. Ask the front desk.");
+  });
+
+  it("refuses a method the hotel switched off", async () => {
+    await store.savePortalSettings({ methodTerms: false });
+    const res = await signin({ method: "terms" });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe("This sign-in option is turned off.");
+  });
+
+  it("refuses a device it can't identify", async () => {
+    const res = await signin({ method: "terms" }, "10.10.20.99");
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toBe("We couldn't identify your device. Reconnect to the Wi-Fi and try again.");
+  });
+
+  it("signs in with a code, starts its clock and applies its speed override", async () => {
+    const plan = await store.createPlan({ name: "Premium", downKbps: 50000, upKbps: 10000, maxDevices: 2, durationMinutes: 1440 });
+    const [c] = await store.createCodes(["ABCD2345"], { kind: "GUEST", planId: plan.id, createdBy: "fd", downKbps: 30000 });
+    const res = await signin({ method: "code", code: " abcd-2345 " });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ online: true, planName: "Premium" });
+    expect((await store.getCode(c.id))?.firstUsedAt).toBeInstanceOf(Date);
+    const [s] = await store.activeSessions();
+    expect(s).toMatchObject({ method: "CODE", codeId: c.id, downKbps: 30000, upKbps: 10000 });
+  });
+
+  it("explains why a code is refused", async () => {
+    const plan = await store.createPlan({ name: "Premium", downKbps: 50000, upKbps: 10000, maxDevices: 1, durationMinutes: 1440 });
+    const [c] = await store.createCodes(["FULL2345"], { kind: "GUEST", planId: plan.id, createdBy: "fd" });
+    await store.startSession({ mac: "aa:bb:cc:dd:ee:09", ip: "10.10.20.50", method: "CODE", planId: plan.id, codeId: c.id, downKbps: 1, upKbps: 1, startedAt: new Date(), expiresAt: new Date(Date.now() + 3_600_000) });
+
+    const unknown = await signin({ method: "code", code: "NOPE2345" });
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json().message).toBe("That code isn't valid. Check it and try again.");
+
+    const full = await signin({ method: "code", code: "FULL2345" });
+    expect(full.statusCode).toBe(400);
+    expect(full.json().message).toBe("This code is already in use on 1 device. Ask the front desk.");
+  });
+
+  it("slows down code guessing after 10 wrong codes", async () => {
+    for (let i = 0; i < 10; i++) expect((await signin({ method: "code", code: `WRONG${i}` })).statusCode).toBe(400);
+    const res = await signin({ method: "code", code: "WRONGXX" });
+    expect(res.statusCode).toBe(429);
+    expect(res.json().message).toBe("Too many tries. Wait a few minutes or ask the front desk.");
+  });
+
+  it("counts guesses sent all at once against the limit", async () => {
+    // A real database answers later; let the requests overlap as they would.
+    const find = store.findCode.bind(store);
+    store.findCode = async (c: string) => (await new Promise((r) => setTimeout(r, 20)), find(c));
+    const results = await Promise.all(Array.from({ length: 30 }, (_, i) => signin({ method: "code", code: `WRONG${i}` })));
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(20);
+  });
+
+  it("rejects a malformed body", async () => {
+    expect((await signin({ method: "magic" })).statusCode).toBe(400);
+  });
+});
+
+describe("GET /api/portal/status", () => {
+  it("is offline when the device came back on a different IP, so the guest can sign in again", async () => {
+    await store.createPlan({ name: "Free", downKbps: 2000, upKbps: 1000, maxDevices: 1, durationMinutes: 60, isFreePlan: true });
+    await signin({ method: "terms" });
+    expect((await app.inject({ url: "/api/portal/status", remoteAddress: MOVED_IP })).json()).toEqual({ online: false });
+    expect((await signin({ method: "terms" }, MOVED_IP)).statusCode).toBe(200);
+    expect((await store.activeByMac(MAC))?.ip).toBe(MOVED_IP);
+  });
+
+  it("is offline, then online with the plan after sign-in", async () => {
+    expect((await app.inject({ url: "/api/portal/status", remoteAddress: GUEST_IP })).json()).toEqual({ online: false });
+    await store.createPlan({ name: "Free", downKbps: 2000, upKbps: 1000, maxDevices: 1, durationMinutes: 60, isFreePlan: true });
+    await signin({ method: "terms" });
+    expect((await app.inject({ url: "/api/portal/status", remoteAddress: GUEST_IP })).json()).toMatchObject({
+      online: true,
+      planName: "Free",
+      downKbps: 2000,
+      upKbps: 1000,
+    });
+  });
+});
+
+describe("GET /api/portal/assets/:id", () => {
+  it("serves an uploaded image with caching", async () => {
+    const { id } = await store.putAsset("image/png", Buffer.from([137, 80, 78, 71]));
+    const res = await app.inject({ url: `/api/portal/assets/${id}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/png");
+    expect(res.headers["cache-control"]).toBe("public, max-age=86400");
+    expect(res.rawPayload).toEqual(Buffer.from([137, 80, 78, 71]));
+    expect((await app.inject({ url: "/api/portal/assets/nope" })).statusCode).toBe(404);
+  });
+});

@@ -1,0 +1,146 @@
+import type { PortalClient } from "./portal-client.js";
+import type { WifiStore } from "./wifi-store.js";
+import { localDay, type WifiSession } from "./wifi.js";
+
+// Mirrors portal-service GUEST_SUBNET (10.10.20.0/24), which refuses the whole list otherwise.
+const inGuestSubnet = (ip: string) => /^10\.10\.20\.\d{1,3}$/.test(ip);
+
+type Log = { error: (obj: unknown, msg?: string) => void; info: (obj: unknown, msg?: string) => void };
+
+const USAGE_DAYS = 90;
+
+/**
+ * The backend is the source of truth for who is online. Every minute, and right after any
+ * change, this ends sessions that ran out, pushes the full allowlist to portal-service and turns
+ * its byte counters into usage.
+ */
+export class WifiReconciler {
+  private timer: NodeJS.Timeout | null = null;
+  private kickTimer: NodeJS.Timeout | null = null;
+  private running: Promise<void> | null = null;
+  private again = false;
+  private purgedDay = "";
+
+  constructor(
+    private readonly store: WifiStore,
+    private readonly client: PortalClient,
+    private readonly log: Log,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** Runs one pass; overlapping calls queue one follow-up pass instead of running in parallel. */
+  async runOnce(): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = this.pass().finally(() => {
+      this.running = null;
+    });
+    await this.running;
+    if (this.again) {
+      this.again = false;
+      await this.runOnce();
+    }
+  }
+
+  /** Debounced runOnce, for right after a sign-in or staff change. */
+  kick(): void {
+    if (this.kickTimer) clearTimeout(this.kickTimer);
+    this.kickTimer = setTimeout(() => {
+      this.kickTimer = null;
+      void this.runOnce();
+    }, 500);
+  }
+
+  start(intervalMs = 60_000): void {
+    this.timer ??= setInterval(() => void this.runOnce(), intervalMs);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    if (this.kickTimer) clearTimeout(this.kickTimer);
+    this.timer = this.kickTimer = null;
+  }
+
+  private async pass(): Promise<void> {
+    const now = this.now();
+    let active: WifiSession[] = [];
+    try {
+      active = await this.endFinished(now);
+    } catch (error) {
+      this.log.error({ error }, "Wi-Fi reconcile: could not read sessions");
+      return;
+    }
+
+    try {
+      // Newest session wins an IP: two sign-ins at once can both commit, and one repeated IP
+      // would make portal-service refuse the whole list.
+      const byIp = new Map<string, WifiSession>();
+      for (const s of active) {
+        const held = byIp.get(s.ip);
+        if (inGuestSubnet(s.ip) && (!held || s.startedAt > held.startedAt)) byIp.set(s.ip, s);
+      }
+      await this.client.putAllowlist([...byIp.values()].map(({ mac, ip, downKbps, upKbps }) => ({ mac, ip, downKbps, upKbps })));
+    } catch (error) {
+      this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
+    }
+
+    try {
+      await this.collectUsage(active, now);
+    } catch (error) {
+      this.log.error({ error }, "Wi-Fi reconcile: could not read usage counters");
+    }
+
+    const today = localDay(now);
+    if (this.purgedDay !== today) {
+      try {
+        await this.store.purgeUsageBefore(localDay(new Date(now.getTime() - USAGE_DAYS * 86_400_000)));
+        this.purgedDay = today;
+      } catch (error) {
+        this.log.error({ error }, "Wi-Fi reconcile: could not purge old usage");
+      }
+    }
+  }
+
+  /** Ends expired sessions and those on revoked or ended codes; returns the ones still active. */
+  private async endFinished(now: Date): Promise<WifiSession[]> {
+    const still: WifiSession[] = [];
+    for (const s of await this.store.activeSessions()) {
+      const code = s.codeId ? await this.store.getCode(s.codeId) : null;
+      if (code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
+      else if (s.expiresAt <= now || (code?.kind === "SHARED" && code.validUntil && code.validUntil <= now)) {
+        await this.store.endSession(s.id, "EXPIRED", now);
+      } else still.push(s);
+    }
+    return still;
+  }
+
+  private async collectUsage(active: WifiSession[], now: Date): Promise<void> {
+    const byMac = new Map(active.map((s) => [s.mac, s]));
+    const day = localDay(now);
+    for (const c of await this.client.counters()) {
+      const s = byMac.get(c.mac);
+      if (!s || s.ip !== c.ip) continue;
+      // A counter below the last reading means the tc class was recreated: count it from zero.
+      const down = c.down >= s.lastDownCounter ? c.down - s.lastDownCounter : c.down;
+      const up = c.up >= s.lastUpCounter ? c.up - s.lastUpCounter : c.up;
+      if (down === 0 && up === 0 && c.down === s.lastDownCounter && c.up === s.lastUpCounter) continue;
+      await this.store.updateSession(s.id, {
+        bytesDown: s.bytesDown + down,
+        bytesUp: s.bytesUp + up,
+        lastDownCounter: c.down,
+        lastUpCounter: c.up,
+      });
+      if (down || up) await this.store.addUsage(day, s.mac, s.codeId ?? "", s.planId, down, up);
+    }
+  }
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    wifi: WifiStore;
+    portal: PortalClient;
+    reconciler: WifiReconciler;
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requirePermission } from "../src/auth.js";
+import { requireAnyPermission, requirePermission } from "../src/auth.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const setup = () =>
@@ -48,5 +48,33 @@ describe("requirePermission", () => {
     const { app } = await setup();
     const token = app.jwt.sign({ sub: "gone", username: "gone", role: "ADMINISTRATOR" });
     expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(401);
+  });
+});
+
+describe("requireAnyPermission", () => {
+  const setupAny = () =>
+    buildTestApp((app) => {
+      app.get("/any", { preHandler: requireAnyPermission("guests.manage", "network.manage") }, async () => ({ ok: true }));
+    });
+
+  it("rejects a missing token", async () => {
+    const { app } = await setupAny();
+    expect((await app.inject({ url: "/any" })).statusCode).toBe(401);
+  });
+
+  it("passes with either permission", async () => {
+    const { app, tokenFor } = await setupAny();
+    for (const role of ["FRONT_DESK", "IT_TECHNICIAN"] as const) {
+      const { token } = await tokenFor(role);
+      expect((await app.inject({ url: "/any", headers: bearer(token) })).statusCode).toBe(200);
+    }
+  });
+
+  it("returns 403 with neither", async () => {
+    const { app, tokenFor } = await setupAny();
+    const { token } = await tokenFor("CONTENT_EDITOR");
+    const res = await app.inject({ url: "/any", headers: bearer(token) });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe("Your role doesn't include this");
   });
 });

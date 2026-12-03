@@ -113,6 +113,22 @@ npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/device-manager"
 cp "$REPO_ROOT/device-manager/deploy/device-manager.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/device-manager.service"
 
+echo "==> Building and staging portal-service"
+# Same pattern again (fastify, @fastify/sensible, zod; all pure JS).
+(cd "$REPO_ROOT/portal-service" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/portal-service"
+cp -r "$REPO_ROOT/portal-service/dist" \
+      "$REPO_ROOT/portal-service/package.json" \
+      "$REPO_ROOT/portal-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/portal-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/portal-service"
+cp "$REPO_ROOT/portal-service/deploy/portal-service.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/portal-service.service"
+mkdir -p "$LB_DIR/config/includes.chroot/opt/portal-service/deploy"
+cp "$REPO_ROOT/portal-service/deploy/portal-block.nft" "$LB_DIR/config/includes.chroot/opt/portal-service/deploy/"
+cp "$REPO_ROOT/portal-service/deploy/portal-block.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/portal-block.service"
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -165,6 +181,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
     -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
     -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
+    -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 # NOTE: the socket-dir sed above only works while the repo compose file's default string is
@@ -179,6 +196,12 @@ fi
 if ! grep -q -- '- /run/device-manager:/run/device-manager' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/device-manager — the sed for DEVICE_MANAGER_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/portal-service:/run/portal-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/portal-service — the sed for PORTAL_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 

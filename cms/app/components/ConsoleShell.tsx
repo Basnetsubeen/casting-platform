@@ -19,7 +19,7 @@ const WORKSPACES: { id: Workspace; href: string; label: string; icon: IconName }
   { id: "configuration", href: "/config", label: "Configuration", icon: "configuration" },
 ];
 
-export type NavItem = { id: string; label: string; icon: IconName; perm?: Permission };
+export type NavItem = { id: string; label: string; icon: IconName; perm?: Permission | Permission[] };
 export type NavGroup = { label?: string; items: NavItem[] };
 
 function Clock() {
@@ -57,7 +57,7 @@ export default function ConsoleShell({
   const { user, can } = useCmsAuth();
   const allowed = canOpen(user, workspace);
   const visibleNav = nav
-    ?.map((g) => ({ ...g, items: g.items.filter((i) => !i.perm || can(i.perm)) }))
+    ?.map((g) => ({ ...g, items: g.items.filter((i) => !i.perm || [i.perm].flat().some(can)) }))
     .filter((g) => g.items.length > 0);
   const firstAllowed = visibleNav?.[0]?.items[0]?.id;
   const currentVisible = visibleNav?.some((g) => g.items.some((i) => i.id === current));

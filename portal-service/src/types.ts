@@ -1,0 +1,35 @@
+/** The guest network as portal-service sees it, derived from network-config-service's port roles. */
+export interface GuestNet {
+  guestIf: string;
+  wanIf: string;
+  gatewayIp: string;
+  subnet: string;
+  poolStart: string;
+  poolEnd: string;
+  portalUrl: string;
+}
+
+/** One signed-in device. MAC is lower-case `aa:bb:cc:dd:ee:ff`. */
+export interface AllowEntry {
+  mac: string;
+  ip: string;
+  downKbps: number;
+  upKbps: number;
+}
+
+export interface PortRoleEntry {
+  role: string;
+  interfaceName: string;
+}
+
+/** network-config-service's DEFAULT_ZONE_CONFIG.guestSubnet; it isn't configurable yet. */
+export const GUEST_SUBNET = "10.10.20.0/24";
+export const RESPONDER_PORT = 8080;
+export const IFB = "ifb-guest";
+export const STATE_DIR_DEFAULT = "/var/lib/portal-service";
+
+/** network-config-service's defaultPortsConfig() roles, used when ports.json doesn't exist yet. */
+export const DEFAULT_PORTS: PortRoleEntry[] = [
+  { role: "WAN", interfaceName: "port1" },
+  { role: "HOTSPOT", interfaceName: "port2" },
+];

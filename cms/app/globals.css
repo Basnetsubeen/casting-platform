@@ -783,3 +783,14 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+.toggle {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.toggle input {
+  margin-top: 3px;
+}

@@ -29,9 +29,13 @@ services:
       # Development on macOS only (host sockets can't be bind-mounted there), e.g.
       # http://host.docker.internal:4300 with device-manager started with DEVICE_MANAGER_TCP_PORT=4300.
       DEVICE_MANAGER_URL: ${DEVICE_MANAGER_URL:-}
+      PORTAL_SERVICE_SOCKET_PATH: /run/portal-service/portal.sock
+      # Development on macOS only, like DEVICE_MANAGER_URL: portal-service with PORTAL_DRY_RUN=1 PORTAL_SERVICE_TCP_PORT=4310.
+      PORTAL_SERVICE_URL: ${PORTAL_SERVICE_URL:-}
     volumes:
       - ${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}:/run/network-config-service
       - ${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}:/run/device-manager
+      - ${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}:/run/portal-service
     ports:
       - "4000:4000"
 

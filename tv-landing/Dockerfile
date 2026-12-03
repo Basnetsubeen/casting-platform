@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+# Builds on the host's own platform: the output is static files, and esbuild crashes under amd64 emulation on Apple Silicon.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./

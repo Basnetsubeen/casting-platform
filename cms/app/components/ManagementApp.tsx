@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomGuestEditor from "../RoomGuestEditor";
+import CodesPanel from "./wifi/CodesPanel";
+import OnlinePanel from "./wifi/OnlinePanel";
+import UsagePanel from "./wifi/UsagePanel";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
@@ -39,6 +42,14 @@ const NAV: NavGroup[] = [
       { id: "schedules", label: "Events and schedules", icon: "calendar", perm: "content.manage" },
       { id: "directory", label: "Services directory", icon: "list", perm: "content.manage" },
       { id: "connectivity", label: "Internet", icon: "globe", perm: "system.view" },
+    ],
+  },
+  {
+    label: "Guest Wi-Fi",
+    items: [
+      { id: "wifi-codes", label: "Access codes", icon: "shield", perm: "guests.manage" },
+      { id: "wifi-online", label: "Online devices", icon: "discover", perm: ["guests.manage", "network.manage"] },
+      { id: "wifi-usage", label: "Usage", icon: "operations", perm: ["guests.manage", "network.manage"] },
     ],
   },
 ];
@@ -260,6 +271,9 @@ export default function ManagementApp() {
   return (
     <ConsoleShell workspace="operations" nav={NAV} current={secondary} onSelect={setSecondary}>
 
+          {secondary === "wifi-codes" && <CodesPanel />}
+          {secondary === "wifi-online" && <OnlinePanel />}
+          {secondary === "wifi-usage" && <UsagePanel />}
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} />
           )}
