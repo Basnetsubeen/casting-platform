@@ -56,7 +56,7 @@ describe("route permissions in index.ts", () => {
   });
 
   it("no longer uses the old admin-only guard anywhere", () => {
-    for (const file of readdirSync(SRC)) {
+    for (const file of readdirSync(SRC, { recursive: true }).map(String).filter((f) => f.endsWith(".ts"))) {
       expect(readFileSync(path.join(SRC, file), "utf8"), file).not.toMatch(/verifyAdmin|AdminJwtPayload/);
     }
   });
