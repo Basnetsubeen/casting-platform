@@ -1,0 +1,45 @@
+export type FiasRecord = { type: string; fields: Record<string, string> };
+type Charset = "utf-8" | "windows-1252";
+
+const STX = 0x02;
+const ETX = 0x03;
+
+export function encode(r: FiasRecord, charset: Charset): Buffer {
+  const text = r.type + "|" + Object.entries(r.fields).map(([k, v]) => `${k}${v}|`).join("");
+  // shortcut: windows-1252 encode treats U+0080-U+009F as Latin-1 and non-Latin-1 as "?", upgrade if € etc. is needed
+  const body =
+    charset === "utf-8"
+      ? Buffer.from(text, "utf-8")
+      : Buffer.from([...text].map((c) => (c.charCodeAt(0) <= 0xff ? c.charCodeAt(0) : 0x3f)));
+  return Buffer.concat([Buffer.from([STX]), body, Buffer.from([ETX])]);
+}
+
+export class FiasDecoder {
+  private buf = Buffer.alloc(0);
+  private td: TextDecoder;
+  constructor(charset: Charset) {
+    this.td = new TextDecoder(charset);
+  }
+
+  push(chunk: Buffer): FiasRecord[] {
+    this.buf = Buffer.concat([this.buf, chunk]);
+    const out: FiasRecord[] = [];
+    for (;;) {
+      const s = this.buf.indexOf(STX);
+      if (s < 0) { this.buf = Buffer.alloc(0); break; }
+      const e = this.buf.indexOf(ETX, s + 1);
+      if (e < 0) { this.buf = this.buf.subarray(s); break; }
+      const [type, ...segs] = this.td.decode(this.buf.subarray(s + 1, e)).split("|");
+      this.buf = this.buf.subarray(e + 1);
+      const fields: Record<string, string> = {};
+      for (const seg of segs) if (seg) fields[seg.slice(0, 2)] = seg.slice(2);
+      out.push({ type, fields });
+    }
+    return out;
+  }
+}
+
+export function fiasDate(yymmdd: string): string | null {
+  const m = /^(\d\d)(\d\d)(\d\d)$/.exec(yymmdd);
+  return m ? `20${m[1]}-${m[2]}-${m[3]}` : null;
+}
