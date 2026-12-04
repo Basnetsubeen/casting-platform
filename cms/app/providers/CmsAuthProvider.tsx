@@ -9,13 +9,16 @@ import {
   useState,
 } from "react";
 import { backendUrl } from "../lib/cms-config";
+import type { Permission, PublicUser } from "../lib/permissions";
 
 export type CmsAuthState = "loading" | "signed-out" | "ready";
 
 type AuthContextValue = {
   token: string | null;
+  user: PublicUser | null;
   authState: CmsAuthState;
   backendUrl: string;
+  can: (p: Permission) => boolean;
   /** Resolves to an error message, or null on success. */
   signIn: (username: string, password: string) => Promise<string | null>;
   signOut: () => void;
@@ -42,14 +45,45 @@ function readStoredToken(): string | null {
   }
 }
 
+function forgetToken() {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<PublicUser | null>(null);
   const [phase, setPhase] = useState<CmsAuthState>("loading");
 
+  const signOut = useCallback(() => {
+    forgetToken();
+    setToken(null);
+    setUser(null);
+    setPhase("signed-out");
+  }, []);
+
+  // The account (role, name, active) is reloaded from the server on every page load, so a role
+  // change made by an Administrator shows up without signing in again.
   useEffect(() => {
     const t = readStoredToken();
-    setToken(t);
-    setPhase(t ? "ready" : "signed-out");
+    if (!t) {
+      setPhase("signed-out");
+      return;
+    }
+    fetch(`${backendUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${t}` } })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        setUser((await res.json()) as PublicUser);
+        setToken(t);
+        setPhase("ready");
+      })
+      .catch(() => {
+        forgetToken();
+        setPhase("signed-out");
+      });
   }, []);
 
   const signIn = useCallback(async (username: string, password: string) => {
@@ -63,14 +97,19 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
         signal: controller.signal,
       });
       if (res.status === 401) return "Wrong username or password.";
+      if (res.status === 403 || res.status === 423) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        return body?.message ?? "You can't sign in right now.";
+      }
       if (!res.ok) return `Sign-in failed (HTTP ${res.status}).`;
-      const { token: t } = (await res.json()) as { token: string };
+      const { token: t, user: u } = (await res.json()) as { token: string; user: PublicUser };
       try {
         sessionStorage.setItem(STORAGE_KEY, t);
       } catch {
         /* private mode: session lasts until reload */
       }
       setToken(t);
+      setUser(u);
       setPhase("ready");
       return null;
     } catch {
@@ -78,16 +117,6 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       clearTimeout(timer);
     }
-  }, []);
-
-  const signOut = useCallback(() => {
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
-    setToken(null);
-    setPhase("signed-out");
   }, []);
 
   // Drop the session when the JWT expires so API calls don't silently 401.
@@ -99,9 +128,11 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(id);
   }, [token, signOut]);
 
+  const can = useCallback((p: Permission) => Boolean(user?.permissions.includes(p)), [user]);
+
   const value = useMemo(
-    () => ({ token, authState: phase, backendUrl, signIn, signOut }),
-    [token, phase, signIn, signOut],
+    () => ({ token, user, authState: phase, backendUrl, can, signIn, signOut }),
+    [token, user, phase, can, signIn, signOut],
   );
 
   return <CmsAuthContext.Provider value={value}>{children}</CmsAuthContext.Provider>;

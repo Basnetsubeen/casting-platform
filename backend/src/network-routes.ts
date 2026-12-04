@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { verifyAdmin } from "./auth.js";
+import { requirePermission } from "./auth.js";
 import { fetchPorts, putPort } from "./network-config-client.js";
 
 export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketPath: string) {
-  app.get("/api/network/ports", { preHandler: verifyAdmin }, async (req, reply) => {
+  app.get("/api/network/ports", { preHandler: requirePermission("network.manage") }, async (req, reply) => {
     try {
       const { status, body } = await fetchPorts(networkConfigSocketPath);
       return reply.code(status).send(body);
@@ -15,7 +15,7 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
 
   app.put(
     "/api/network/ports/:portId",
-    { preHandler: verifyAdmin },
+    { preHandler: requirePermission("network.manage") },
     async (req, reply) => {
       const portId = (req.params as { portId: string }).portId;
       try {

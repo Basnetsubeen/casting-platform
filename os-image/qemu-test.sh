@@ -18,6 +18,8 @@ qemu-system-x86_64 \
   -drive file="$IMG",format=raw,if=virtio \
   -netdev user,id=net0,hostfwd=tcp::"$SSH_PORT"-:22 \
   -device virtio-net-pci,netdev=net0 \
+  -netdev user,id=net1,restrict=on \
+  -device virtio-net-pci,netdev=net1 \
   -serial file:"$SERIAL_LOG" \
   -display none \
   -daemonize \
@@ -147,8 +149,94 @@ ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service"
   || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
 wait_ncs_health "at boot"
 
-# NOTE: QEMU gives the VM one virtio NIC, so the udev rule (70-hotelgw-ports.rules) must have
-# renamed it port1 (= WAN): the whole port model and firewall are keyed on port1..port6.
+echo "==> Checking device-manager is active and serving, and hotelctl works"
+DM_OK=""
+for i in $(seq 1 12); do
+  if ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/device-manager/device-manager.sock http://localhost/health" 2>/dev/null | grep -q '"ok":true'; then
+    DM_OK=1; break
+  fi
+  sleep 5
+done
+[ -n "$DM_OK" ] && echo "PASS: device-manager /health OK over its socket" \
+  || { echo "FAIL: device-manager /health did not answer" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u device-manager --no-pager -l | tail -30" >&2 || true; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "hotelctl summary --json" | grep -q '"total"' \
+  && echo "PASS: hotelctl summary" \
+  || { echo "FAIL: hotelctl summary" >&2; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "command -v adb" >/dev/null \
+  && echo "PASS: adb installed" \
+  || { echo "FAIL: adb missing from the image" >&2; exit 1; }
+
+echo "==> Checking portal-service: guest DHCP/DNS, sign-in redirect, allowlist and speed limits"
+# The second, isolated QEMU NIC becomes port2 (= HOTSPOT), so the guest network exists here.
+PS_SOCK=/run/portal-service/portal.sock
+PS_OK=""
+for i in $(seq 1 12); do
+  if ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket $PS_SOCK http://localhost/health" 2>/dev/null | grep -q '"ok":true'; then
+    PS_OK=1; break
+  fi
+  sleep 5
+done
+[ -n "$PS_OK" ] && echo "PASS: portal-service /health OK over its socket" \
+  || { echo "FAIL: portal-service /health did not answer" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u portal-service --no-pager -l | tail -30" >&2 || true; exit 1; }
+SETUP_ERR=$(ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u portal-service --no-pager | grep -E 'setup failed|restore failed'" 2>/dev/null || true)
+[ -z "$SETUP_ERR" ] && echo "PASS: portal-service started without setup errors" \
+  || { echo "FAIL: portal-service logged a setup error: $SETUP_ERR" >&2; exit 1; }
+BLOCK=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl show -p Result -p ActiveState portal-block.service" 2>/dev/null || true)
+grep -q "^Result=success" <<<"$BLOCK" && grep -q "^ActiveState=active" <<<"$BLOCK" \
+  && echo "PASS: guest forwarding was blocked at boot (portal-block.service ran)" \
+  || { echo "FAIL: portal-block.service did not run" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u portal-block --no-pager -l | tail -20" >&2 || true; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "nft list table inet hotelgw_portal" >/dev/null 2>&1 \
+  && echo "PASS: portal table inet hotelgw_portal loaded" \
+  || { echo "FAIL: no inet hotelgw_portal table" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u portal-service --no-pager -l | tail -30" >&2 || true; exit 1; }
+DNSMASQ=$(ssh "${SSH_OPTS[@]}" root@localhost "ss -lnup | grep dnsmasq" 2>/dev/null || true)
+if echo "$DNSMASQ" | grep -q "10.10.20.1:53 " && echo "$DNSMASQ" | grep -q ":67 "; then
+  echo "PASS: dnsmasq serves DNS on 10.10.20.1 and DHCP on the guest port"
+else
+  echo "FAIL: dnsmasq is not serving the guest port:" >&2; echo "$DNSMASQ" >&2
+  ssh "${SSH_OPTS[@]}" root@localhost "systemctl status dnsmasq --no-pager -l | tail -20" >&2 || true; exit 1
+fi
+REDIRECT=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://10.10.20.1:8080/hotspot-detect.html" 2>/dev/null || true)
+[[ "$REDIRECT" == "302 http://10.10.20.1:5173/?view=portal" ]] && echo "PASS: responder redirects probes to the portal" \
+  || { echo "FAIL: responder answered '$REDIRECT'" >&2; exit 1; }
+# The appliance's own backend pushes its (empty) list every 60 s and would overwrite the test
+# entry mid-check: freeze it for these checks if it's already up.
+ssh "${SSH_OPTS[@]}" root@localhost 'B=$(docker ps -q --filter name=backend); [ -z "$B" ] || docker pause $B' >/dev/null 2>&1 || true
+ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $PS_SOCK -H 'content-type: application/json' -d '{\"entries\":[{\"mac\":\"02:00:0a:0a:14:25\",\"ip\":\"10.10.20.37\",\"downKbps\":10000,\"upKbps\":5000}]}' http://localhost/allowlist" \
+  || { echo "FAIL: PUT /allowlist was refused" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u portal-service --no-pager -l | tail -30" >&2 || true; exit 1; }
+ALLOWED=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list set inet hotelgw_portal allowed; tc class show dev port2; tc class show dev ifb-guest" 2>/dev/null || true)
+if echo "$ALLOWED" | grep -q "02:00:0a:0a:14:25 . 10.10.20.37" && echo "$ALLOWED" | grep -q "class htb 1:25 .*rate 10Mbit" && echo "$ALLOWED" | grep -q "class htb 1:25 .*rate 5Mbit"; then
+  echo "PASS: allowlist loaded into nftables and the device has 10/5 Mbit classes"
+else
+  echo "FAIL: allowlist or shaping missing:" >&2; echo "$ALLOWED" >&2; exit 1
+fi
+ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"role\":\"HOTSPOT\",\"mode\":\"ACCESS\",\"vlanIds\":[20]}' http://localhost/ports/port2" >/dev/null \
+  || { echo "FAIL: re-applying port2 via network-config-service failed" >&2; exit 1; }
+# Up to 3 looks, each reported, to tell a real gap in the set from a failed ssh call.
+KEPT=""
+for try in 1 2 3; do
+  SET=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list set inet hotelgw_portal allowed" 2>&1); RC=$?
+  if grep -q "02:00:0a:0a:14:25 . 10.10.20.37" <<<"$SET"; then KEPT=$try; break; fi
+  echo "re-apply check, look $try: ssh exit $RC, entry missing:" >&2; echo "$SET" | tail -8 >&2
+  sleep 2
+done
+if [ "$KEPT" = 1 ]; then
+  echo "PASS: re-applying network ports keeps signed-in guests"
+else
+  if [ -n "$KEPT" ]; then
+    echo "FAIL: allowlist entry was missing right after re-applying ports and came back on look $KEPT" >&2
+  else
+    echo "FAIL: re-applying network ports cleared the portal allowlist" >&2
+  fi
+  ssh "${SSH_OPTS[@]}" root@localhost "docker ps --format '{{.Names}} {{.Status}}'; journalctl -u portal-service -u network-config-service --no-pager -l | tail -40" >&2 || true
+  exit 1
+fi
+ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $PS_SOCK -H 'content-type: application/json' -d '{\"entries\":[]}' http://localhost/allowlist" \
+  || { echo "FAIL: clearing the test allowlist failed" >&2; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost 'B=$(docker ps -q --filter name=backend --filter status=paused); [ -z "$B" ] || docker unpause $B' >/dev/null 2>&1 || true
+
+# NOTE: QEMU gives the VM two virtio NICs (WAN and an isolated guest NIC), so the udev rule
+# (70-hotelgw-ports.rules) must have renamed them port1 (= WAN) and port2 (= HOTSPOT): the whole
+# port model and firewall are keyed on port1..port6.
 echo "==> Checking the NIC was renamed to its stable port name"
 LINKS=$(ssh "${SSH_OPTS[@]}" root@localhost "ip -br link" 2>/dev/null || true)
 if echo "$LINKS" | grep -q "^port1 " && ! echo "$LINKS" | grep -q "^eth"; then
@@ -193,7 +281,7 @@ fi
 # configured a port. `nft list ruleset` runs as root over SSH on the VM.
 echo "==> Checking a baseline nftables ruleset is applied before any operator configuration"
 BASELINE_RULESET=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" 2>/dev/null || true)
-if echo "$BASELINE_RULESET" | grep -q "table inet hotelgw" && echo "$BASELINE_RULESET" | grep -q "table ip hotelgw_nat"; then
+if echo "$BASELINE_RULESET" | grep -q "table inet hotelgw {" && echo "$BASELINE_RULESET" | grep -q "table ip hotelgw_nat {"; then
   echo "PASS: baseline nftables ruleset (table inet hotelgw + table ip hotelgw_nat) present at boot"
 else
   echo "FAIL: no hotelgw nftables table found before any CMS interaction" >&2
@@ -260,7 +348,7 @@ ssh "${SSH_OPTS[@]}" root@localhost "nft delete table inet hotelgw && nft delete
 # NOTE: captured into a variable first — `ssh | grep -q` under pipefail can report a
 # false "no match" (SIGPIPE to ssh when grep exits early, or an ssh failure) and print PASS.
 AFTER_DELETE=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" 2>/dev/null || true)
-if echo "$AFTER_DELETE" | grep -q "hotelgw"; then
+if echo "$AFTER_DELETE" | grep -qE "table (inet hotelgw|ip hotelgw_nat) \{"; then
   echo "FAIL: hotelgw tables still present after nft delete (test setup broken)" >&2
   exit 1
 fi
@@ -269,7 +357,7 @@ ssh "${SSH_OPTS[@]}" root@localhost "systemctl restart network-config-service" \
   || { echo "FAIL: systemctl restart network-config-service failed" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u network-config-service --no-pager -l | tail -30" >&2 || true; exit 1; }
 wait_ncs_health "after restart"
 RESTORED_RULESET=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" 2>/dev/null || true)
-if echo "$RESTORED_RULESET" | grep -q "table inet hotelgw" && echo "$RESTORED_RULESET" | grep -q "table ip hotelgw_nat"; then
+if echo "$RESTORED_RULESET" | grep -q "table inet hotelgw {" && echo "$RESTORED_RULESET" | grep -q "table ip hotelgw_nat {"; then
   echo "PASS: daemon re-applied the baseline (table inet hotelgw + table ip hotelgw_nat) on restart"
 else
   echo "FAIL: daemon restart did not re-apply the hotelgw baseline" >&2
@@ -345,7 +433,7 @@ if echo "$DEAD_HEALTH" | grep -q '"ok":true'; then
 fi
 echo "PASS: the daemon cannot start with a corrupt ports.json (NRestarts=$RESTARTS, no /health)"
 FAILOPEN_RULESET=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list ruleset" 2>/dev/null || true)
-if echo "$FAILOPEN_RULESET" | grep -q "table inet hotelgw" && echo "$FAILOPEN_RULESET" | grep -q "table ip hotelgw_nat"; then
+if echo "$FAILOPEN_RULESET" | grep -q "table inet hotelgw {" && echo "$FAILOPEN_RULESET" | grep -q "table ip hotelgw_nat {"; then
   echo "PASS: the hotelgw firewall is loaded at boot even though the daemon is down (SSH also still works)"
 else
   echo "FAIL: no hotelgw firewall while the daemon is down — the appliance would have no firewall" >&2

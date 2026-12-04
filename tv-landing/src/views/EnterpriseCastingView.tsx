@@ -93,7 +93,7 @@ export function EnterpriseCastingView({
                     <>
                       <QRCodeSVG
                         value={pairingUrl}
-                        size={112}
+                        size={256}
                         level="M"
                         className="ec-qr"
                       />

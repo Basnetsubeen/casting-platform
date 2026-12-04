@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import type { GuestExperience } from "./types/guest";
 import type { LandingPageData } from "./types/landing";
 import { CustomPageView } from "./views/CustomPageView";
@@ -8,9 +7,25 @@ import { MenusView } from "./views/MenusView";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
 import { defaultApiBase } from "./utils/apiBase";
+import { fetchWithTimeout } from "./utils/fetchWithTimeout";
+import { useLiveData } from "./utils/useLiveData";
+// Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
+import "@fontsource/dm-sans/latin-400.css";
+import "@fontsource/dm-sans/latin-500.css";
+import "@fontsource/newsreader/latin-400.css";
+import "@fontsource/newsreader/latin-500.css";
 import "./app.css";
 
 const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
+
+/** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+type PairingCode = { pairingCode: string; expiresAt: string };
 
 function getSearchParams() {
   return new URLSearchParams(window.location.search);
@@ -34,7 +49,6 @@ export function App() {
   const view = params.get("view");
   const customPageSlug = params.get("slug")?.trim() ?? "";
   const roomFromUrl = params.get("room") ?? "101";
-  const codeFallback = params.get("code") ?? "0000";
 
   const codeFromQuery = params.get("code");
   const wantsPair =
@@ -42,108 +56,25 @@ export function App() {
     params.get("pair") === "true" ||
     (codeFromQuery !== null && codeFromQuery !== "");
 
-  const [landingPageData, setLandingPageData] =
-    useState<LandingPageData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pairingCode, setPairingCode] = useState<string | null>(null);
-  const [pairingLoading, setPairingLoading] = useState(true);
-  const [guestExperience, setGuestExperience] =
-    useState<GuestExperience | null>(null);
-  const [menusList, setMenusList] = useState<MenuApi[]>([]);
-  const [menusLoading, setMenusLoading] = useState(false);
+  const landing = useLiveData(() => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
+  // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
+  const pairing = useLiveData(
+    view === "tv" || wantsPair ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
+    60_000,
+    [roomFromUrl, view, wantsPair],
+    (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000,
+  );
+  const guest = useLiveData(
+    wantsPair ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
+    15_000,
+    [roomFromUrl, wantsPair],
+  );
+  const menus = useLiveData(view === "menus" ? () => getJson<MenuApi[]>("/api/menus") : null, 60_000, [view]);
 
-  useEffect(() => {
-    const loadLandingPage = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/landing-page`);
-        if (!res.ok) throw new Error("Failed to load landing page");
-        const data = (await res.json()) as LandingPageData;
-        setLandingPageData(data);
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load landing page",
-        );
-        console.error("Landing page error:", err);
-      }
-    };
-
-    loadLandingPage();
-    const interval = setInterval(loadLandingPage, 30000);
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    if (view === "tv") {
-      setPairingLoading(false);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      setPairingLoading(true);
-      try {
-        const res = await fetch(
-          `${API_BASE}/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`,
-        );
-        const data = await res.json();
-        if (!cancelled && res.ok && data.pairingCode) {
-          setPairingCode(data.pairingCode);
-        } else if (!cancelled) {
-          setPairingCode(codeFallback);
-        }
-      } catch {
-        if (!cancelled) setPairingCode(codeFallback);
-      } finally {
-        if (!cancelled) setPairingLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [roomFromUrl, view, codeFallback]);
-
-  useEffect(() => {
-    if (wantsPair) return;
-    let cancelled = false;
-    const loadGuest = async () => {
-      try {
-        const r = await fetch(
-          `${API_BASE}/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`,
-        );
-        if (cancelled || !r.ok) return;
-        setGuestExperience((await r.json()) as GuestExperience);
-      } catch {
-        if (!cancelled) setGuestExperience(null);
-      }
-    };
-    loadGuest();
-    const interval = setInterval(loadGuest, 15000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [roomFromUrl, wantsPair]);
-
-  useEffect(() => {
-    if (view !== "menus") return;
-    let cancelled = false;
-    const loadMenus = async () => {
-      setMenusLoading(true);
-      try {
-        const r = await fetch(`${API_BASE}/api/menus`);
-        if (!cancelled && r.ok) {
-          setMenusList((await r.json()) as MenuApi[]);
-        }
-      } finally {
-        if (!cancelled) setMenusLoading(false);
-      }
-    };
-    loadMenus();
-    const interval = setInterval(loadMenus, 60000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [view]);
+  const landingPageData = landing.data;
+  const guestExperience = guest.data;
+  // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
+  const connecting = !landingPageData && landing.failing;
 
   if (wantsPair) {
     return <PairDeviceView />;
@@ -169,31 +100,13 @@ export function App() {
   }
 
   if (view === "menus") {
-    if (error) {
-      return (
-        <div className="loading-screen">
-          <div style={{ textAlign: "center", maxWidth: 420, padding: 20 }}>
-            <h1 style={{ fontSize: "1.25rem", marginBottom: 12 }}>
-              Could not load content
-            </h1>
-            <p style={{ opacity: 0.85 }}>{error}</p>
-          </div>
-        </div>
-      );
-    }
-    if (!landingPageData) {
-      return (
-        <div className="loading-screen">
-          <p>Loading menus…</p>
-        </div>
-      );
-    }
+    if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading menus…" />;
     return (
       <MenusView
         landing={landingPageData}
         roomNumber={roomFromUrl}
-        menus={menusList}
-        loading={menusLoading}
+        menus={menus.data ?? []}
+        loading={menus.data === null}
       />
     );
   }
@@ -208,45 +121,33 @@ export function App() {
     );
   }
 
-  if (error) {
-    return (
-      <div className="loading-screen">
-        <div style={{ textAlign: "center", maxWidth: 420, padding: 20 }}>
-          <h1 style={{ fontSize: "1.25rem", marginBottom: 12 }}>
-            Could not load content
-          </h1>
-          <p style={{ opacity: 0.85 }}>{error}</p>
-          <p style={{ fontSize: "0.85rem", marginTop: 16, opacity: 0.7 }}>
-            Ensure the API is running at {API_BASE}
-          </p>
-        </div>
-      </div>
-    );
-  }
+  if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;
 
-  if (!landingPageData) {
-    return (
-      <div className="loading-screen">
-        <div style={{ textAlign: "center" }}>
-          <p>Loading guest experience…</p>
-        </div>
-      </div>
-    );
-  }
-
-  const pairUrl = buildPairingUrl(
-    landingPageData,
-    roomFromUrl,
-    pairingCode ?? "0000",
-  );
+  // No placeholder code: a QR with a made-up code would send guests to a pairing that can't work.
+  const code = pairing.data?.pairingCode ?? null;
+  const pairUrl = code ? buildPairingUrl(landingPageData, roomFromUrl, code) : "";
 
   return (
     <EnterpriseCastingView
       data={landingPageData}
       roomNumber={roomFromUrl}
       pairingUrl={pairUrl}
-      pairingLoading={pairingLoading}
+      pairingLoading={!code}
       guestBanner={guestExperience?.personalizedWelcome ?? null}
     />
+  );
+}
+
+/** Shown only until the first content arrives; it retries by itself, so guests never need to act. */
+function ConnectingScreen({ connecting, label }: { connecting: boolean; label: string }) {
+  return (
+    <div className="loading-screen" role="status">
+      <div style={{ textAlign: "center", maxWidth: 440, padding: 20 }}>
+        <p>{connecting ? "Connecting to the hotel system…" : label}</p>
+        {connecting && import.meta.env.DEV && (
+          <p style={{ fontSize: "0.85rem", marginTop: 16, opacity: 0.7 }}>Dev: is the API running at {API_BASE}?</p>
+        )}
+      </div>
+    </div>
   );
 }

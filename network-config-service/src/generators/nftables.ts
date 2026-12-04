@@ -36,6 +36,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     `    iifname "${hotspotPort.interfaceName}" udp dport 5353 accept comment "mDNS to Avahi reflector"`,
   );
   lines.push(`    iifname "${hotspotPort.interfaceName}" udp dport 67 accept comment "DHCP"`);
+  // dnsmasq (run by portal-service) and the portal's port-80 redirect target.
+  lines.push(`    iifname "${hotspotPort.interfaceName}" udp dport 53 accept comment "DNS (dnsmasq)"`);
+  lines.push(`    iifname "${hotspotPort.interfaceName}" tcp dport 53 accept comment "DNS (dnsmasq)"`);
+  lines.push(`    iifname "${hotspotPort.interfaceName}" tcp dport 8080 accept comment "Captive portal responder"`);
   for (const tvIf of tvInterfaces) {
     lines.push(`    iifname "${tvIf}" udp dport 5353 accept comment "mDNS to Avahi reflector"`);
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);

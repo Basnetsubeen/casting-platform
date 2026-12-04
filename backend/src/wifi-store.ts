@@ -1,0 +1,389 @@
+import { randomUUID } from "node:crypto";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { PortalSettings, WifiCode, WifiCodeKind, WifiEndReason, WifiMethod, WifiPlan, WifiSession } from "./wifi.js";
+
+export type PlanCreate = Pick<WifiPlan, "name" | "downKbps" | "upKbps" | "maxDevices" | "durationMinutes"> &
+  Partial<Pick<WifiPlan, "isFreePlan" | "active">>;
+export type PlanPatch = Partial<Omit<WifiPlan, "id" | "createdAt" | "updatedAt">>;
+export type CodeCreate = { kind: WifiCodeKind; planId: string; createdBy: string } & Partial<
+  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "validFrom" | "validUntil" | "note" | "roomNumber">
+>;
+export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validUntil">>;
+export type SessionStart = Pick<
+  WifiSession,
+  "mac" | "ip" | "method" | "planId" | "codeId" | "downKbps" | "upKbps" | "startedAt" | "expiresAt"
+>;
+export type SessionPatch = Partial<
+  Pick<WifiSession, "ip" | "downKbps" | "upKbps" | "expiresAt" | "bytesDown" | "bytesUp" | "lastDownCounter" | "lastUpCounter">
+>;
+export type UsageRow = { day: string; mac: string; codeId: string; planId: string; bytesDown: number; bytesUp: number };
+export type Asset = { id: string; mime: string; data: Buffer };
+
+export class DuplicateCodeError extends Error {}
+
+export interface WifiStore {
+  listPlans(): Promise<WifiPlan[]>;
+  getPlan(id: string): Promise<WifiPlan | null>;
+  createPlan(data: PlanCreate): Promise<WifiPlan>;
+  updatePlan(id: string, patch: PlanPatch): Promise<WifiPlan>;
+  /** The plan guests get by accepting the terms. */
+  freePlan(): Promise<WifiPlan | null>;
+
+  /** Codes are stored upper-case; throws DuplicateCodeError if any already exists. */
+  createCodes(codes: string[], data: CodeCreate): Promise<WifiCode[]>;
+  findCode(code: string): Promise<WifiCode | null>;
+  getCode(id: string): Promise<WifiCode | null>;
+  /** Newest first. */
+  listCodes(filter: { q?: string; limit?: number }): Promise<WifiCode[]>;
+  updateCode(id: string, patch: CodePatch): Promise<WifiCode>;
+
+  activeSessions(): Promise<WifiSession[]>;
+  activeByMac(mac: string): Promise<WifiSession | null>;
+  activeByCode(codeId: string): Promise<WifiSession[]>;
+  /** Ends the device's current session (REPLACED) and starts the new one, atomically. */
+  startSession(data: SessionStart): Promise<WifiSession>;
+  getSession(id: string): Promise<WifiSession | null>;
+  endSession(id: string, reason: WifiEndReason, at: Date): Promise<void>;
+  updateSession(id: string, patch: SessionPatch): Promise<WifiSession>;
+  /** Newest first. */
+  listSessions(filter: { active?: boolean; limit?: number }): Promise<WifiSession[]>;
+
+  addUsage(day: string, mac: string, codeId: string, planId: string, down: number, up: number): Promise<void>;
+  /** Inclusive day range. */
+  usage(fromDay: string, toDay: string): Promise<UsageRow[]>;
+  purgeUsageBefore(day: string): Promise<void>;
+
+  putAsset(mime: string, data: Buffer): Promise<{ id: string }>;
+  getAsset(id: string): Promise<Asset | null>;
+
+  /** Only what was saved; callers merge DEFAULT_PORTAL_SETTINGS. */
+  getPortalSettings(): Promise<Partial<PortalSettings>>;
+  savePortalSettings(settings: Partial<PortalSettings>): Promise<void>;
+
+  /** The room's check-in state, or null for an unknown room. */
+  roomGuest(roomNumber: string): Promise<{ isActive: boolean; guestName: string | null } | null>;
+  /** The room's codes that aren't revoked. */
+  roomCodes(roomNumber: string): Promise<WifiCode[]>;
+}
+
+const newest = <T extends { createdAt?: Date; startedAt?: Date }>(a: T, b: T) =>
+  ((b.createdAt ?? b.startedAt)!.getTime() - (a.createdAt ?? a.startedAt)!.getTime());
+
+export class MemoryWifiStore implements WifiStore {
+  plans = new Map<string, WifiPlan>();
+  codes = new Map<string, WifiCode>();
+  sessions = new Map<string, WifiSession>();
+  usageRows = new Map<string, UsageRow>();
+  assets = new Map<string, Asset>();
+  rooms = new Map<string, { isActive: boolean; guestName: string | null }>();
+
+  async roomGuest(roomNumber: string) {
+    return this.rooms.get(roomNumber) ?? null;
+  }
+  async roomCodes(roomNumber: string) {
+    return [...this.codes.values()].filter((c) => c.roomNumber === roomNumber && !c.revokedAt);
+  }
+
+  async listPlans() {
+    return [...this.plans.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async getPlan(id: string) {
+    return this.plans.get(id) ?? null;
+  }
+  async createPlan(data: PlanCreate) {
+    const now = new Date();
+    const plan: WifiPlan = { id: randomUUID(), isFreePlan: false, active: true, createdAt: now, updatedAt: now, ...data };
+    this.plans.set(plan.id, plan);
+    return plan;
+  }
+  async updatePlan(id: string, patch: PlanPatch) {
+    const plan = this.plans.get(id);
+    if (!plan) throw new Error("Plan not found");
+    const next = { ...plan, ...patch, updatedAt: new Date() };
+    this.plans.set(id, next);
+    return next;
+  }
+  async freePlan() {
+    return [...this.plans.values()].find((p) => p.isFreePlan) ?? null;
+  }
+
+  async createCodes(codes: string[], data: CodeCreate) {
+    const existing = new Set([...this.codes.values()].map((c) => c.code));
+    if (codes.some((c) => existing.has(c.toUpperCase())) || new Set(codes).size !== codes.length) throw new DuplicateCodeError();
+    return codes.map((text) => {
+      const code: WifiCode = {
+        id: randomUUID(),
+        code: text.toUpperCase(),
+        downKbps: null,
+        upKbps: null,
+        maxDevices: null,
+        validFrom: null,
+        validUntil: null,
+        firstUsedAt: null,
+        note: null,
+        roomNumber: null,
+        revokedAt: null,
+        createdAt: new Date(),
+        ...data,
+      };
+      this.codes.set(code.id, code);
+      return code;
+    });
+  }
+  async findCode(code: string) {
+    return [...this.codes.values()].find((c) => c.code === code.toUpperCase()) ?? null;
+  }
+  async getCode(id: string) {
+    return this.codes.get(id) ?? null;
+  }
+  async listCodes({ q, limit = 2000 }: { q?: string; limit?: number }) {
+    const needle = q?.trim().toUpperCase();
+    return [...this.codes.values()]
+      .filter((c) => !needle || c.code.includes(needle) || (c.note ?? "").toUpperCase().includes(needle))
+      .sort(newest)
+      .slice(0, limit);
+  }
+  async updateCode(id: string, patch: CodePatch) {
+    const code = this.codes.get(id);
+    if (!code) throw new Error("Code not found");
+    const next = { ...code, ...patch };
+    this.codes.set(id, next);
+    return next;
+  }
+
+  private active() {
+    return [...this.sessions.values()].filter((s) => !s.endedAt);
+  }
+  async activeSessions() {
+    return this.active();
+  }
+  async activeByMac(mac: string) {
+    return this.active().find((s) => s.mac === mac) ?? null;
+  }
+  async activeByCode(codeId: string) {
+    return this.active().filter((s) => s.codeId === codeId);
+  }
+  async startSession(data: SessionStart) {
+    // One session per device and per IP: portal-service refuses a list that repeats an IP.
+    const replaced = this.active().filter((s) => s.mac === data.mac || s.ip === data.ip);
+    for (const r of replaced) await this.endSession(r.id, "REPLACED", data.startedAt);
+    // The tc class (and its counter) belongs to the IP, whichever device held it.
+    const sameIp = replaced.find((r) => r.ip === data.ip);
+    const session: WifiSession = {
+      id: randomUUID(),
+      endedAt: null,
+      endReason: null,
+      bytesDown: 0,
+      bytesUp: 0,
+      lastDownCounter: sameIp?.lastDownCounter ?? 0,
+      lastUpCounter: sameIp?.lastUpCounter ?? 0,
+      ...data,
+    };
+    this.sessions.set(session.id, session);
+    return session;
+  }
+  async getSession(id: string) {
+    return this.sessions.get(id) ?? null;
+  }
+  async endSession(id: string, reason: WifiEndReason, at: Date) {
+    const s = this.sessions.get(id);
+    if (s && !s.endedAt) this.sessions.set(id, { ...s, endedAt: at, endReason: reason });
+  }
+  async updateSession(id: string, patch: SessionPatch) {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error("Session not found");
+    const next = { ...s, ...patch };
+    this.sessions.set(id, next);
+    return next;
+  }
+  async listSessions({ active, limit = 1000 }: { active?: boolean; limit?: number }) {
+    return [...this.sessions.values()]
+      .filter((s) => active === undefined || active === !s.endedAt)
+      .sort(newest)
+      .slice(0, limit);
+  }
+
+  async addUsage(day: string, mac: string, codeId: string, planId: string, down: number, up: number) {
+    const key = `${day}|${mac}|${codeId}`;
+    const row = this.usageRows.get(key) ?? { day, mac, codeId, planId, bytesDown: 0, bytesUp: 0 };
+    this.usageRows.set(key, { ...row, planId, bytesDown: row.bytesDown + down, bytesUp: row.bytesUp + up });
+  }
+  async usage(fromDay: string, toDay: string) {
+    return [...this.usageRows.values()].filter((u) => u.day >= fromDay && u.day <= toDay).sort((a, b) => a.day.localeCompare(b.day));
+  }
+  async purgeUsageBefore(day: string) {
+    for (const [k, u] of this.usageRows) if (u.day < day) this.usageRows.delete(k);
+  }
+
+  async putAsset(mime: string, data: Buffer) {
+    const id = randomUUID();
+    this.assets.set(id, { id, mime, data });
+    return { id };
+  }
+  async getAsset(id: string) {
+    return this.assets.get(id) ?? null;
+  }
+
+  portal: Partial<PortalSettings> = {};
+  async getPortalSettings() {
+    return { ...this.portal };
+  }
+  async savePortalSettings(settings: Partial<PortalSettings>) {
+    this.portal = { ...this.portal, ...settings };
+  }
+}
+
+type DbSession = Omit<WifiSession, "bytesDown" | "bytesUp" | "lastDownCounter" | "lastUpCounter"> & {
+  bytesDown: bigint;
+  bytesUp: bigint;
+  lastDownCounter: bigint;
+  lastUpCounter: bigint;
+};
+const fromDb = (s: DbSession): WifiSession => ({
+  ...s,
+  bytesDown: Number(s.bytesDown),
+  bytesUp: Number(s.bytesUp),
+  lastDownCounter: Number(s.lastDownCounter),
+  lastUpCounter: Number(s.lastUpCounter),
+});
+const toDbPatch = (p: SessionPatch) => ({
+  ...p,
+  bytesDown: p.bytesDown === undefined ? undefined : BigInt(p.bytesDown),
+  bytesUp: p.bytesUp === undefined ? undefined : BigInt(p.bytesUp),
+  lastDownCounter: p.lastDownCounter === undefined ? undefined : BigInt(p.lastDownCounter),
+  lastUpCounter: p.lastUpCounter === undefined ? undefined : BigInt(p.lastUpCounter),
+});
+
+export class PrismaWifiStore implements WifiStore {
+  constructor(private readonly db: PrismaClient) {}
+
+  async roomGuest(roomNumber: string) {
+    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true } });
+    return room ? { isActive: room.isActive, guestName: room.guestDisplayName } : null;
+  }
+  roomCodes(roomNumber: string) {
+    return this.db.wifiCode.findMany({ where: { roomNumber, revokedAt: null } });
+  }
+
+  listPlans() {
+    return this.db.wifiPlan.findMany({ orderBy: { name: "asc" } });
+  }
+  getPlan(id: string) {
+    return this.db.wifiPlan.findUnique({ where: { id } });
+  }
+  createPlan(data: PlanCreate) {
+    return this.db.wifiPlan.create({ data });
+  }
+  updatePlan(id: string, patch: PlanPatch) {
+    return this.db.wifiPlan.update({ where: { id }, data: patch });
+  }
+  freePlan() {
+    return this.db.wifiPlan.findFirst({ where: { isFreePlan: true } });
+  }
+
+  async createCodes(codes: string[], data: CodeCreate) {
+    try {
+      return await this.db.$transaction(codes.map((code) => this.db.wifiCode.create({ data: { ...data, code: code.toUpperCase() } })));
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new DuplicateCodeError();
+      throw error;
+    }
+  }
+  findCode(code: string) {
+    return this.db.wifiCode.findUnique({ where: { code: code.toUpperCase() } });
+  }
+  getCode(id: string) {
+    return this.db.wifiCode.findUnique({ where: { id } });
+  }
+  listCodes({ q, limit = 2000 }: { q?: string; limit?: number }) {
+    const needle = q?.trim();
+    return this.db.wifiCode.findMany({
+      where: needle
+        ? { OR: [{ code: { contains: needle.toUpperCase() } }, { note: { contains: needle, mode: "insensitive" } }] }
+        : undefined,
+      orderBy: { createdAt: "desc" },
+      take: limit,
+    });
+  }
+  updateCode(id: string, patch: CodePatch) {
+    return this.db.wifiCode.update({ where: { id }, data: patch });
+  }
+
+  async activeSessions() {
+    return (await this.db.wifiSession.findMany({ where: { endedAt: null } })).map(fromDb);
+  }
+  async activeByMac(mac: string) {
+    const s = await this.db.wifiSession.findFirst({ where: { mac, endedAt: null } });
+    return s ? fromDb(s) : null;
+  }
+  async activeByCode(codeId: string) {
+    return (await this.db.wifiSession.findMany({ where: { codeId, endedAt: null } })).map(fromDb);
+  }
+  async startSession(data: SessionStart) {
+    const created = await this.db.$transaction(async (tx) => {
+      // One session per device and per IP: portal-service refuses a list that repeats an IP.
+      const where = { endedAt: null, OR: [{ mac: data.mac }, { ip: data.ip }] };
+      // The tc class (and its counter) belongs to the IP, whichever device held it.
+      const sameIp = await tx.wifiSession.findFirst({ where: { ip: data.ip, endedAt: null }, orderBy: { startedAt: "desc" } });
+      await tx.wifiSession.updateMany({ where, data: { endedAt: data.startedAt, endReason: "REPLACED" } });
+      return tx.wifiSession.create({
+        data: {
+          ...data,
+          lastDownCounter: sameIp?.lastDownCounter ?? BigInt(0),
+          lastUpCounter: sameIp?.lastUpCounter ?? BigInt(0),
+        },
+      });
+    });
+    return fromDb(created);
+  }
+  async getSession(id: string) {
+    const s = await this.db.wifiSession.findUnique({ where: { id } });
+    return s ? fromDb(s) : null;
+  }
+  async endSession(id: string, reason: WifiEndReason, at: Date) {
+    await this.db.wifiSession.updateMany({ where: { id, endedAt: null }, data: { endedAt: at, endReason: reason } });
+  }
+  async updateSession(id: string, patch: SessionPatch) {
+    return fromDb(await this.db.wifiSession.update({ where: { id }, data: toDbPatch(patch) }));
+  }
+  async listSessions({ active, limit = 1000 }: { active?: boolean; limit?: number }) {
+    const where = active === undefined ? undefined : active ? { endedAt: null } : { NOT: { endedAt: null } };
+    return (await this.db.wifiSession.findMany({ where, orderBy: { startedAt: "desc" }, take: limit })).map(fromDb);
+  }
+
+  async addUsage(day: string, mac: string, codeId: string, planId: string, down: number, up: number) {
+    await this.db.wifiUsageDaily.upsert({
+      where: { day_mac_codeId: { day, mac, codeId } },
+      create: { day, mac, codeId, planId, bytesDown: BigInt(down), bytesUp: BigInt(up) },
+      update: { planId, bytesDown: { increment: BigInt(down) }, bytesUp: { increment: BigInt(up) } },
+    });
+  }
+  async usage(fromDay: string, toDay: string) {
+    const rows = await this.db.wifiUsageDaily.findMany({ where: { day: { gte: fromDay, lte: toDay } }, orderBy: { day: "asc" } });
+    return rows.map((r) => ({ ...r, bytesDown: Number(r.bytesDown), bytesUp: Number(r.bytesUp) }));
+  }
+  async purgeUsageBefore(day: string) {
+    await this.db.wifiUsageDaily.deleteMany({ where: { day: { lt: day } } });
+  }
+
+  async putAsset(mime: string, data: Buffer) {
+    const { id } = await this.db.portalAsset.create({ data: { mime, data }, select: { id: true } });
+    return { id };
+  }
+  async getAsset(id: string) {
+    const a = await this.db.portalAsset.findUnique({ where: { id } });
+    return a ? { id: a.id, mime: a.mime, data: Buffer.from(a.data) } : null;
+  }
+
+  // Its own SiteConfig row: saving the General settings replaces the "default" row's payload.
+  async getPortalSettings() {
+    const row = await this.db.siteConfig.findUnique({ where: { id: "portal" } });
+    return (row?.payload ?? {}) as Partial<PortalSettings>;
+  }
+  async savePortalSettings(settings: Partial<PortalSettings>) {
+    const merged = { ...(await this.getPortalSettings()), ...settings };
+    await this.db.siteConfig.upsert({ where: { id: "portal" }, create: { id: "portal", payload: merged }, update: { payload: merged } });
+  }
+}
+
+export type { WifiMethod };

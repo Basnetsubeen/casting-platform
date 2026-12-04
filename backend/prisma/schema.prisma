@@ -26,157 +26,157 @@ model Room {
 }
 
 model CastSession {
-  id             String      @id @default(cuid())
+  id             String        @id @default(cuid())
   guestDeviceId  String
-  guestSessionId String      @unique
+  guestSessionId String        @unique
   roomId         String
-  room           Room        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  room           Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
   status         SessionStatus @default(ACTIVE)
   expiresAt      DateTime
-  createdAt      DateTime    @default(now())
+  createdAt      DateTime      @default(now())
   endedAt        DateTime?
 
   @@index([guestDeviceId, status])
 }
 
 model MenuItem {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   roomId     String?
-  room       Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  room       Room?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
   title      String
   mediaUrl   String
   mediaType  MediaType
   actionType String
-  sortOrder  Int      @default(0)
-  isEnabled  Boolean  @default(true)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  sortOrder  Int       @default(0)
+  isEnabled  Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }
 
 model HotelLandingPage {
-  id                  String    @id @default(cuid())
-  hotelName           String
-  subtitle            String
-  welcomeTitle        String
-  welcomeMessage      String?
-  guestName           String?
-  logoUrl             String?
-  backgroundImageUrl  String?
-  heroImageUrl        String?
-  primaryColor        String    @default("#8A6A2F")
-  secondaryColor      String    @default("#23262B")
-  tertiaryColor       String    @default("#CCCC00")
-  quaternaryColor     String    @default("#00CC00")
-  showTemperature     Boolean   @default(true)
-  showDateTime        Boolean   @default(true)
-  footerCredit        String?   @default("Powered by Hotel Cast")
-  pairingSiteHost     String?
-  remoteHint          String?
-  weatherLabel        String?   @default("Local Temperature")
-  weatherDisplay      String?
+  id                   String                   @id @default(cuid())
+  hotelName            String
+  subtitle             String
+  welcomeTitle         String
+  welcomeMessage       String?
+  guestName            String?
+  logoUrl              String?
+  backgroundImageUrl   String?
+  heroImageUrl         String?
+  primaryColor         String                   @default("#8A6A2F")
+  secondaryColor       String                   @default("#23262B")
+  tertiaryColor        String                   @default("#CCCC00")
+  quaternaryColor      String                   @default("#00CC00")
+  showTemperature      Boolean                  @default(true)
+  showDateTime         Boolean                  @default(true)
+  footerCredit         String?                  @default("Powered by Hotel Cast")
+  pairingSiteHost      String?
+  remoteHint           String?
+  weatherLabel         String?                  @default("Local Temperature")
+  weatherDisplay       String?
   tvBackgroundImageUrl String?
-  tvNavItems          Json?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  instructions        LandingPageInstruction[]
+  tvNavItems           Json?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+  instructions         LandingPageInstruction[]
 }
 
 model LandingPageInstruction {
-  id              String   @id @default(cuid())
-  landingPageId   String
-  landingPage     HotelLandingPage @relation(fields: [landingPageId], references: [id], onDelete: Cascade)
-  stepNumber      Int
-  title           String
-  description     String
-  iconType        String?
-  sortOrder       Int      @default(0)
-  isEnabled       Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id            String           @id @default(cuid())
+  landingPageId String
+  landingPage   HotelLandingPage @relation(fields: [landingPageId], references: [id], onDelete: Cascade)
+  stepNumber    Int
+  title         String
+  description   String
+  iconType      String?
+  sortOrder     Int              @default(0)
+  isEnabled     Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
 
   @@unique([landingPageId, stepNumber])
 }
 
 model HotelMenu {
-  id          String        @id @default(cuid())
+  id          String          @id @default(cuid())
   name        String
   description String?
-  category    String        @default("Restaurant")
+  category    String          @default("Restaurant")
   items       MenuItemEntry[]
-  isActive    Boolean       @default(true)
-  sortOrder   Int           @default(0)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  isActive    Boolean         @default(true)
+  sortOrder   Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
 }
 
 model MenuItemEntry {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   menuId      String
   menu        HotelMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
   name        String
   description String?
   price       String?
   imageUrl    String?
-  sortOrder   Int      @default(0)
-  isAvailable Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-}
-
-model Announcement {
-  id          String    @id @default(cuid())
-  title       String
-  message     String
-  priority    String    @default("NORMAL")
-  isActive    Boolean   @default(true)
-  startDate   DateTime?
-  endDate     DateTime?
-  backgroundColor String? @default("#FF6B6B")
-  textColor   String?   @default("#FFFFFF")
+  sortOrder   Int       @default(0)
+  isAvailable Boolean   @default(true)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }
 
+model Announcement {
+  id              String    @id @default(cuid())
+  title           String
+  message         String
+  priority        String    @default("NORMAL")
+  isActive        Boolean   @default(true)
+  startDate       DateTime?
+  endDate         DateTime?
+  backgroundColor String?   @default("#FF6B6B")
+  textColor       String?   @default("#FFFFFF")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
 model HotelService {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  category    String   @default("General")
+  phoneNumber String?
+  email       String?
+  hours       String?
+  iconUrl     String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model CustomPage {
   id              String   @id @default(cuid())
-  name            String
-  description     String?
-  category        String   @default("General")
-  phoneNumber     String?
-  email           String?
-  hours           String?
-  iconUrl         String?
+  title           String
+  slug            String   @unique
+  content         String   @db.Text
+  backgroundColor String?  @default("#FFFFFF")
+  textColor       String?  @default("#000000")
   isActive        Boolean  @default(true)
   sortOrder       Int      @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 }
 
-model CustomPage {
-  id          String   @id @default(cuid())
-  title       String
-  slug        String   @unique
-  content     String   @db.Text
-  backgroundColor String? @default("#FFFFFF")
-  textColor   String?  @default("#000000")
-  isActive    Boolean  @default(true)
-  sortOrder   Int      @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-}
-
 model Schedule {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   title       String
   description String?
-  type        String   @default("EVENT")
+  type        String    @default("EVENT")
   startTime   DateTime
   endTime     DateTime?
   date        DateTime?
   location    String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }
 
 model MediaGallery {
@@ -208,4 +208,140 @@ enum SessionStatus {
 enum MediaType {
   IMAGE
   VIDEO
+}
+
+enum Role {
+  ADMINISTRATOR
+  IT_TECHNICIAN
+  FRONT_DESK
+  CONTENT_EDITOR
+  VIEWER
+}
+
+/// Console account on this gateway. Usernames are stored trimmed and lowercased.
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  displayName  String
+  passwordHash String
+  role         Role
+  active       Boolean   @default(true)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+/// Who changed what through the console API.
+model AuditEvent {
+  id       String   @id @default(cuid())
+  at       DateTime @default(now())
+  username String
+  method   String
+  route    String
+  target   String?
+  status   Int
+
+  @@index([at])
+}
+
+/// Guest Wi-Fi plan: speed per device, device limit and duration.
+model WifiPlan {
+  id              String   @id @default(cuid())
+  name            String
+  downKbps        Int
+  upKbps          Int
+  maxDevices      Int
+  durationMinutes Int
+  /// The plan guests get by accepting the terms; at most one.
+  isFreePlan      Boolean  @default(false)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+enum WifiCodeKind {
+  GUEST
+  SHARED
+}
+
+/// Access code. GUEST: clock starts at first use. SHARED: valid between two dates.
+model WifiCode {
+  id          String       @id @default(cuid())
+  code        String       @unique
+  kind        WifiCodeKind
+  planId      String
+  downKbps    Int?
+  upKbps      Int?
+  maxDevices  Int?
+  validFrom   DateTime?
+  validUntil  DateTime?
+  firstUsedAt DateTime?
+  /// Staff note ("Conference room B"); never a guest's name.
+  note        String?
+  /// Set on codes made by room-and-surname sign-in; revoked at checkout.
+  roomNumber  String?
+  createdBy   String
+  revokedAt   DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([createdAt])
+  @@index([roomNumber])
+}
+
+enum WifiMethod {
+  TERMS
+  CODE
+}
+
+enum WifiEndReason {
+  EXPIRED
+  DISCONNECTED
+  CODE_REVOKED
+  REPLACED
+}
+
+/// One device's sign-in. No guest personal data: device MAC and IP only.
+model WifiSession {
+  id              String         @id @default(cuid())
+  mac             String
+  ip              String
+  method          WifiMethod
+  planId          String
+  codeId          String?
+  downKbps        Int
+  upKbps          Int
+  startedAt       DateTime
+  expiresAt       DateTime
+  endedAt         DateTime?
+  endReason       WifiEndReason?
+  bytesDown       BigInt         @default(0)
+  bytesUp         BigInt         @default(0)
+  lastDownCounter BigInt         @default(0)
+  lastUpCounter   BigInt         @default(0)
+
+  @@index([mac])
+  @@index([endedAt])
+  @@index([codeId])
+}
+
+/// Bytes per device per local day (and code; "" for accept-terms). Kept 90 days.
+model WifiUsageDaily {
+  day       String
+  mac       String
+  codeId    String @default("")
+  planId    String
+  bytesDown BigInt
+  bytesUp   BigInt
+
+  @@id([day, mac, codeId])
+}
+
+/// Portal logo and background images, served from the gateway (guests can't reach the internet yet).
+model PortalAsset {
+  id        String   @id @default(cuid())
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
 }

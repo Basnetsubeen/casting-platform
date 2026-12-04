@@ -1,12 +1,12 @@
 "use client";
 
 import AuthGate from "./components/AuthGate";
-import PortalHome from "./components/PortalHome";
+import OverviewHome from "./components/OverviewHome";
 
 export default function HomePage() {
   return (
     <AuthGate>
-      <PortalHome />
+      <OverviewHome />
     </AuthGate>
   );
 }

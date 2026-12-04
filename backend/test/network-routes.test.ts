@@ -3,11 +3,9 @@ import { createServer, type Server } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import Fastify from "fastify";
-import sensible from "@fastify/sensible";
-import jwt from "@fastify/jwt";
 import { registerNetworkRoutes } from "../src/network-routes.js";
 import { closeNetworkConfigAgents } from "../src/network-config-client.js";
+import { buildTestApp as buildBase } from "./helpers.js";
 
 let dir: string;
 let socketPath: string;
@@ -24,25 +22,17 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function buildTestApp() {
-  const app = Fastify();
-  app.register(sensible);
-  app.register(jwt, { secret: "test-secret" });
-  registerNetworkRoutes(app, socketPath);
-  return app;
-}
+const buildTestApp = () => buildBase((app) => registerNetworkRoutes(app, socketPath));
 
 describe("network routes auth", () => {
   it("rejects GET /api/network/ports without a token", async () => {
-    const app = buildTestApp();
-    await app.ready();
+    const { app, tokenFor } = await buildTestApp();
     const res = await app.inject({ method: "GET", url: "/api/network/ports" });
     expect(res.statusCode).toBe(401);
   });
 
   it("rejects PUT /api/network/ports/:portId without a token", async () => {
-    const app = buildTestApp();
-    await app.ready();
+    const { app, tokenFor } = await buildTestApp();
     const res = await app.inject({
       method: "PUT",
       url: "/api/network/ports/port1",
@@ -51,10 +41,9 @@ describe("network routes auth", () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it("rejects a token with a non-admin role", async () => {
-    const app = buildTestApp();
-    await app.ready();
-    const token = app.jwt.sign({ sub: "guest", role: "guest" });
+  it("rejects a role without network.manage", async () => {
+    const { app, tokenFor } = await buildTestApp();
+    const { token } = await tokenFor("FRONT_DESK");
 
     const res = await app.inject({
       method: "GET",
@@ -66,9 +55,8 @@ describe("network routes auth", () => {
   });
 
   it("returns 502 when network-config-service isn't listening on the socket", async () => {
-    const app = buildTestApp();
-    await app.ready();
-    const token = app.jwt.sign({ sub: "admin", role: "admin" });
+    const { app, tokenFor } = await buildTestApp();
+    const { token } = await tokenFor("IT_TECHNICIAN");
     // socketPath's parent dir exists (mkdtemp) but nothing is listening on it.
 
     const res = await app.inject({
@@ -87,9 +75,8 @@ describe("network routes auth", () => {
     });
     await new Promise<void>((resolve) => server!.listen(socketPath, resolve));
 
-    const app = buildTestApp();
-    await app.ready();
-    const token = app.jwt.sign({ sub: "admin", role: "admin" });
+    const { app, tokenFor } = await buildTestApp();
+    const { token } = await tokenFor("IT_TECHNICIAN");
 
     const res = await app.inject({
       method: "GET",

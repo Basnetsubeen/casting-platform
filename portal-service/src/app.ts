@@ -1,0 +1,64 @@
+import sensible from "@fastify/sensible";
+import Fastify, { type FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { EnforcerLike } from "./enforcer.js";
+import { inSubnet } from "./generators.js";
+import { GUEST_SUBNET } from "./types.js";
+
+const entry = z.object({
+  mac: z
+    .string()
+    .transform((m) => m.toLowerCase())
+    .refine((m) => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(m), "Invalid MAC address"),
+  ip: z
+    .string()
+    .refine((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && inSubnet(ip, GUEST_SUBNET), `IP must be inside ${GUEST_SUBNET}`),
+  downKbps: z.number().int().min(100).max(10_000_000),
+  upKbps: z.number().int().min(100).max(10_000_000),
+});
+const allowlistBody = z
+  .object({ entries: z.array(entry).max(4096) })
+  .refine((b) => new Set(b.entries.map((e) => e.ip)).size === b.entries.length, "Each IP may appear once");
+
+/** Control API on the root-only Unix socket; the backend is the only client. */
+export function buildApp({ enforcer }: { enforcer: EnforcerLike }): FastifyInstance {
+  const app = Fastify({ logger: false });
+  app.register(sensible);
+
+  app.get("/health", async () => ({ ok: true, applied: enforcer.applied }));
+
+  app.put("/allowlist", async (req, reply) => {
+    const parsed = allowlistBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.issues.map((i) => i.message).join("; "));
+    try {
+      await enforcer.apply(parsed.data.entries);
+    } catch (error) {
+      return reply.badGateway((error as Error).message);
+    }
+    return reply.code(204).send();
+  });
+
+  app.get("/counters", async () => ({ devices: await enforcer.counters() }));
+
+  app.get("/lookup", async (req, reply) => {
+    const ip = (req.query as { ip?: string }).ip ?? "";
+    const mac = await enforcer.lookup(ip);
+    if (!mac) return reply.notFound("Unknown device");
+    return { mac };
+  });
+
+  return app;
+}
+
+/**
+ * Plain-HTTP responder that guests' port-80 traffic is redirected to before they sign in.
+ * Every OS's connectivity probe gets a redirect, which makes the phone open its sign-in sheet.
+ */
+export function buildResponder(portalUrl: () => string): FastifyInstance {
+  const app = Fastify({ logger: false });
+  app.get("/api/captive", async (_req, reply) =>
+    reply.type("application/captive+json").send(JSON.stringify({ captive: true, "user-portal-url": portalUrl() })),
+  );
+  app.setNotFoundHandler((_req, reply) => reply.code(302).header("location", portalUrl()).header("cache-control", "no-store").send());
+  return app;
+}

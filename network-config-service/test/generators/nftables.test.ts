@@ -115,4 +115,16 @@ describe("generateNftablesRuleset", () => {
       /requires WAN, HOTSPOT, VLAN_TRUNK, and CORPORATE/,
     );
   });
+
+  it("lets guests reach dnsmasq's DNS and the captive portal responder on the gateway", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).toContain('iifname "port2" udp dport 53 accept comment "DNS (dnsmasq)"');
+    expect(ruleset).toContain('iifname "port2" tcp dport 53 accept comment "DNS (dnsmasq)"');
+    expect(ruleset).toContain('iifname "port2" tcp dport 8080 accept comment "Captive portal responder"');
+  });
+
+  it("never touches the captive portal's own table, so a ports apply keeps guests signed in", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).not.toContain("hotelgw_portal");
+  });
 });

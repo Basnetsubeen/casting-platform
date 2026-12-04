@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { CSSProperties } from "react";
+import { api } from "./lib/api";
 
 type MenuItem = {
   id: string;
@@ -19,6 +20,7 @@ type HotelMenu = {
   description?: string | null;
   category: string;
   sortOrder: number;
+  isActive?: boolean;
   items: MenuItem[];
 };
 
@@ -37,7 +39,6 @@ const inp: CSSProperties = {
 };
 
 export default function MenuEditor({
-  backendUrl,
   token,
   menus,
   onMenusUpdated,
@@ -50,84 +51,71 @@ export default function MenuEditor({
     Record<string, { name: string; price: string; description: string }>
   >({});
 
-  const auth = { Authorization: `Bearer ${token}` };
+  const [error, setError] = useState<string | null>(null);
+
+  /** Runs one change and reloads; on failure shows the server's own message instead of doing nothing. */
+  const run = async (method: string, path: string, body?: unknown): Promise<boolean> => {
+    setError(null);
+    try {
+      await api(token, path, { method, body });
+      await onMenusUpdated();
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
+      // Show the current state too, e.g. drop an item someone deleted in another tab.
+      void Promise.resolve(onMenusUpdated()).catch(() => undefined);
+      return false;
+    }
+  };
 
   const createMenu = async () => {
     if (!newName.trim()) return;
     setCreating(true);
-    try {
-      const res = await fetch(`${backendUrl}/api/menus`, {
-        method: "POST",
-        headers: { ...auth, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: newName.trim(),
-          category: newCategory.trim() || "Restaurant",
-          description: newDesc.trim() || undefined,
-        }),
-      });
-      if (!res.ok) throw new Error("Failed to create menu");
+    const ok = await run("POST", "/api/menus", {
+      name: newName.trim(),
+      category: newCategory.trim() || "Restaurant",
+      description: newDesc.trim() || undefined,
+    });
+    if (ok) {
       setNewName("");
       setNewDesc("");
-      await onMenusUpdated();
-    } catch (e) {
-      console.error(e);
-      alert("Could not create menu. Check admin token and API.");
-    } finally {
-      setCreating(false);
     }
+    setCreating(false);
   };
 
   const deleteMenu = async (id: string) => {
     if (!confirm("Delete this menu and all its items?")) return;
-    const res = await fetch(`${backendUrl}/api/menus/${id}`, {
-      method: "DELETE",
-      headers: auth,
-    });
-    if (res.ok) await onMenusUpdated();
+    await run("DELETE", `/api/menus/${id}`);
   };
 
   const addItem = async (menuId: string) => {
-    const form = itemForms[menuId] ?? {
-      name: "",
-      price: "",
-      description: "",
-    };
+    const form = itemForms[menuId] ?? { name: "", price: "", description: "" };
     if (!form.name.trim()) return;
-    const res = await fetch(`${backendUrl}/api/menus/${menuId}/items`, {
-      method: "POST",
-      headers: { ...auth, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: form.name.trim(),
-        price: form.price.trim() || undefined,
-        description: form.description.trim() || undefined,
-      }),
+    const ok = await run("POST", `/api/menus/${menuId}/items`, {
+      name: form.name.trim(),
+      price: form.price.trim() || undefined,
+      description: form.description.trim() || undefined,
     });
-    if (res.ok) {
-      setItemForms((m) => ({
-        ...m,
-        [menuId]: { name: "", price: "", description: "" },
-      }));
-      await onMenusUpdated();
-    }
+    if (ok) setItemForms((m) => ({ ...m, [menuId]: { name: "", price: "", description: "" } }));
   };
+
+  // Switched-off menus and sold-out dishes stay here for staff but disappear from guest screens.
+  const update = (path: string, body: object) => run("PUT", path, body);
 
   const deleteItem = async (itemId: string) => {
     if (!confirm("Remove this dish from the menu?")) return;
-    const res = await fetch(`${backendUrl}/api/menus/items/${itemId}`, {
-      method: "DELETE",
-      headers: auth,
-    });
-    if (res.ok) await onMenusUpdated();
+    await run("DELETE", `/api/menus/items/${itemId}`);
   };
 
   return (
     <div style={{ display: "grid", gap: "28px" }}>
+      {error && <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{error}</p>}
       <p style={{ margin: 0, color: "var(--muted)", maxWidth: 720, lineHeight: 1.6 }}>
         Menus are stored in your database.{" "}
         <code style={{ background: "var(--line)", padding: "2px 6px", borderRadius: 4 }}>
           GET /api/menus
         </code>{" "}
-        returns whatever you create here. Nothing is pre-filled until you add menus.
+        shows guests the menus that are switched on, without dishes marked sold out. Nothing is pre-filled until you add menus.
       </p>
 
       <section
@@ -217,13 +205,25 @@ export default function MenuEditor({
                 flexWrap: "wrap",
               }}
             >
-              <div>
-                <h3 style={{ margin: "0 0 6px 0" }}>{menu.name}</h3>
+              <div style={menu.isActive === false ? { opacity: 0.6 } : undefined}>
+                <h3 style={{ margin: "0 0 6px 0" }}>
+                  {menu.name}
+                  {menu.isActive === false && <span style={{ marginLeft: 8, fontSize: 13, fontWeight: 500, color: "var(--muted)" }}>Hidden from guests</span>}
+                </h3>
                 <p style={{ margin: 0, color: "var(--muted)", fontSize: "14px" }}>
                   {menu.category}
                   {menu.description ? ` · ${menu.description}` : ""}
                 </p>
               </div>
+              <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={menu.isActive !== false}
+                  onChange={(e) => void update(`/api/menus/${menu.id}`, { isActive: e.target.checked })}
+                />
+                <span>Show to guests</span>
+              </label>
               <button
                 type="button"
                 onClick={() => deleteMenu(menu.id)}
@@ -239,14 +239,16 @@ export default function MenuEditor({
               >
                 Delete menu
               </button>
+              </div>
             </div>
 
             <h4 style={{ margin: "20px 0 12px", fontSize: "15px" }}>Dishes</h4>
             {menu.items?.length ? (
               <ul style={{ margin: "0 0 16px", paddingLeft: "18px", color: "var(--ink-soft)" }}>
                 {menu.items.map((it) => (
-                  <li key={it.id} style={{ marginBottom: "8px" }}>
+                  <li key={it.id} style={{ marginBottom: "8px", opacity: it.isAvailable === false ? 0.6 : 1 }}>
                     <strong>{it.name}</strong>
+                    {it.isAvailable === false && <span style={{ color: "var(--muted)" }}> · Sold out</span>}
                     {it.price ? (
                       <span style={{ color: "var(--accent)" }}> · {it.price}</span>
                     ) : null}
@@ -255,17 +257,19 @@ export default function MenuEditor({
                     ) : null}{" "}
                     <button
                       type="button"
+                      className="btn"
+                      aria-label={it.isAvailable === false ? `Mark ${it.name} available` : `Mark ${it.name} sold out`}
+                      onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: it.isAvailable === false })}
+                      style={{ marginLeft: 8, height: 24, padding: "0 8px", fontSize: 12, fontWeight: 500 }}
+                    >
+                      {it.isAvailable === false ? "Available again" : "Sold out"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      aria-label={`Remove ${it.name}`}
                       onClick={() => deleteItem(it.id)}
-                      style={{
-                        marginLeft: 8,
-                        padding: "2px 8px",
-                        fontSize: "12px",
-                        border: "none",
-                        background: "transparent",
-                        color: "var(--danger)",
-                        cursor: "pointer",
-                        textDecoration: "underline",
-                      }}
+                      style={{ marginLeft: 8, height: 24, padding: "0 8px", fontSize: 12, fontWeight: 500 }}
                     >
                       Remove
                     </button>
