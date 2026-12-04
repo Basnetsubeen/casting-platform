@@ -26,6 +26,7 @@ import { HttpPmsClient } from "./pms/client.js";
 import { wirePms } from "./pms/routes.js";
 import { personalizedWelcome, staffGuestFields } from "./pms/settings.js";
 import { PrismaPmsStore } from "./pms/store.js";
+import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
 
 const app = Fastify({ logger: true });
@@ -166,7 +167,8 @@ app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
     select: { hotelName: true, guestName: true },
   });
   const hotelName = landing?.hotelName ?? "Hotel";
-  const guestName = room.guestDisplayName?.trim();
+  // Guest Wi-Fi can reach this API (pairing); names go only to TV and staff networks.
+  const guestName = fromGuestWifi(req.ip) ? undefined : room.guestDisplayName?.trim();
 
   return {
     roomNumber,
