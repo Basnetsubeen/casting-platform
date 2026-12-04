@@ -31,7 +31,8 @@ export class FiasDecoder {
       const e = this.buf.indexOf(ETX, first + 1);
       if (e < 0) {
         // cap: a peer sending STX without ETX must not grow the buffer forever
-        this.buf = this.buf.length > MAX_BUF ? Buffer.alloc(0) : this.buf.subarray(first);
+        const rest = this.buf.subarray(this.buf.lastIndexOf(STX)); // keep only the newest partial frame
+        this.buf = rest.length > MAX_BUF ? Buffer.alloc(0) : rest;
         break;
       }
       const s = this.buf.lastIndexOf(STX, e); // resync: restart at the last STX before ETX
@@ -49,6 +50,6 @@ export function fiasDate(yymmdd: string): string | null {
   const m = /^(\d\d)(\d\d)(\d\d)$/.exec(yymmdd);
   if (!m) return null;
   const iso = `20${m[1]}-${m[2]}-${m[3]}`;
-  const d = new Date(iso + "T00:00:00Z");
-  return d.toISOString().slice(0, 10) === iso ? iso : null;
+  const t = Date.parse(iso + "T00:00:00Z"); // NaN for bad month/day; must never throw on PMS input
+  return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== iso ? null : iso;
 }

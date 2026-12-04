@@ -37,7 +37,14 @@ describe("fias codec", () => {
   it("drops an oversized unterminated frame", () => {
     const d = new FiasDecoder("utf-8");
     d.push(Buffer.concat([Buffer.from([2]), Buffer.alloc(70000, 0x41)]));
+    expect((d as unknown as { buf: Buffer }).buf.length).toBe(0);
     expect(d.push(encode(gi, "utf-8"))).toEqual([gi]);
+  });
+
+  it("keeps a valid partial frame after junk and a stray STX", () => {
+    const d = new FiasDecoder("utf-8");
+    d.push(Buffer.concat([Buffer.from([2]), Buffer.from("junk"), Buffer.from([2]), Buffer.from("GO|RN1")]));
+    expect(d.push(Buffer.from("01|\x03"))).toEqual([{ type: "GO", fields: { RN: "101" } }]);
   });
 
   it("strips frame characters from values", () => {
@@ -56,6 +63,8 @@ describe("fias codec", () => {
     expect(fiasDate("")).toBeNull();
     expect(fiasDate("269999")).toBeNull();
     expect(fiasDate("260230")).toBeNull();
+    expect(fiasDate("260001")).toBeNull();
+    expect(fiasDate("260100")).toBeNull();
     expect(fiasDate("240229")).toBe("2024-02-29");
   });
 });
