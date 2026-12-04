@@ -32,19 +32,23 @@ export async function personalizedWelcome(
   return name ? welcomeSentence((await store.settings()).welcomeSentence, name, hotelName) : null;
 }
 
-/** Room fields for a staff guest edit: a name makes a manual guest; null clears every guest field. */
-export function staffGuestFields(name: string | null) {
+const noPmsGuest = {
+  guestTitle: null,
+  guestFirstName: null,
+  guestLastName: null,
+  guestLanguage: null,
+  guestVip: null,
+  reservationId: null,
+  guestDeparture: null,
+};
+
+/**
+ * Room fields for a staff guest edit. A name makes a manual guest matched on any word of it for
+ * room Wi-Fi (guestLastName null); a new name also drops the old reservation. null clears everything.
+ */
+export function staffGuestFields(name: string | null, previousName: string | null) {
   const n = name?.trim() || null;
-  if (n) return { guestDisplayName: n, guestLastName: n.split(/\s+/).at(-1)!, guestSource: "MANUAL" };
-  return {
-    guestDisplayName: null,
-    guestTitle: null,
-    guestFirstName: null,
-    guestLastName: null,
-    guestLanguage: null,
-    guestVip: null,
-    reservationId: null,
-    guestDeparture: null,
-    guestSource: null,
-  };
+  if (!n) return { ...noPmsGuest, guestDisplayName: null, guestSource: null };
+  const manual = { guestDisplayName: n, guestLastName: null, guestSource: "MANUAL" };
+  return n === (previousName ?? null) ? manual : { ...noPmsGuest, ...manual };
 }

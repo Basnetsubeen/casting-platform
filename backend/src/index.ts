@@ -198,7 +198,7 @@ app.put(
 
     const updated = await prisma.room.update({
       where: { roomNumber },
-      data: staffGuestFields(nextName),
+      data: staffGuestFields(nextName, existing.guestDisplayName),
     });
     // A new name or a checkout ends the last guest's room Wi-Fi.
     if ((existing.guestDisplayName ?? null) !== nextName) await endRoomStay(app, roomNumber);

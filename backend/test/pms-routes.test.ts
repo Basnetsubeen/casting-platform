@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
+import { PmsServiceError } from "../src/pms/client.js";
 import { personalizedWelcome, staffGuestFields } from "../src/pms/settings.js";
 import { MemoryPmsStore } from "../src/pms/store.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
@@ -80,6 +81,22 @@ describe("PMS config", () => {
     expect(client.pushed.at(-1)).toEqual({ adapter: "ohip", ohip: { ...ohip, clientSecret: "s3cret" } });
   });
 
+  for (const [field, value] of [["gatewayUrl", "https://attacker.example.com"], ["clientId", "other"]] as const) {
+    it(`won't reuse the stored OHIP secret for a changed ${field}`, async () => {
+      await put({ adapter: "ohip", ohip: { ...ohip, clientSecret: "s3cret" } });
+      client.pushed = [];
+      const changed = { ...ohip, [field]: value, clientSecret: "" };
+      for (const url of ["/api/pms/config", "/api/pms/test"]) {
+        const res = await app.inject({ method: url.endsWith("test") ? "POST" : "PUT", url, headers: admin, payload: { adapter: "ohip", ohip: changed } });
+        expect(res.statusCode, url).toBe(400);
+        expect(res.json().message).toBe("Enter the OHIP client secret");
+      }
+      expect(client.tested).toEqual([]);
+      expect(client.pushed).toEqual([]);
+      expect((await store.settings()).ohip).toEqual(ohip);
+    });
+  }
+
   it("asks for the OHIP secret when none is stored", async () => {
     const res = await put({ adapter: "ohip", ohip });
     expect(res.statusCode).toBe(400);
@@ -127,6 +144,12 @@ describe("POST /api/pms/test", () => {
     client.down = true;
     const down = await app.inject({ method: "POST", url: "/api/pms/test", headers: admin, payload: { adapter: "fias", fias } });
     expect(down.json()).toEqual({ ok: false, message: "PMS service is not reachable" });
+    client.down = false;
+    client.test = async () => {
+      throw new PmsServiceError(500, "Internal error");
+    };
+    const refused = await app.inject({ method: "POST", url: "/api/pms/test", headers: admin, payload: { adapter: "fias", fias } });
+    expect(refused.json()).toEqual({ ok: false, message: "Internal error" });
   });
 });
 
@@ -254,7 +277,7 @@ describe("rooms and TV", () => {
   });
 
   it("staff checkout clears the PMS fields", () => {
-    expect(staffGuestFields(null)).toEqual({
+    expect(staffGuestFields(null, "MR Subin BASNET")).toEqual({
       guestDisplayName: null,
       guestTitle: null,
       guestFirstName: null,
@@ -267,7 +290,21 @@ describe("rooms and TV", () => {
     });
   });
 
-  it("a staff-entered name is manual and keeps a surname for room Wi-Fi", () => {
-    expect(staffGuestFields("  Jane  van Dyke ")).toEqual({ guestDisplayName: "Jane  van Dyke", guestLastName: "Dyke", guestSource: "MANUAL" });
+  it("a new staff-entered name is a plain manual guest without the old reservation", () => {
+    expect(staffGuestFields("  Subin Basnet ", "MR Subin BASNET")).toEqual({
+      guestDisplayName: "Subin Basnet",
+      guestSource: "MANUAL",
+      guestTitle: null,
+      guestFirstName: null,
+      guestLastName: null,
+      guestLanguage: null,
+      guestVip: null,
+      reservationId: null,
+      guestDeparture: null,
+    });
+  });
+
+  it("an unchanged staff-entered name keeps the reservation", () => {
+    expect(staffGuestFields("MR Subin BASNET", "MR Subin BASNET")).toEqual({ guestDisplayName: "MR Subin BASNET", guestLastName: null, guestSource: "MANUAL" });
   });
 });

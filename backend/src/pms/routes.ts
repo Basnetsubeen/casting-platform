@@ -70,7 +70,7 @@ const webhookEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("roomMove"), fromRoom: text(20), toRoom: text(20), reservationId: text(100) }),
 ]);
 
-/** The body applied over the stored settings, or null when OHIP has no secret either way. */
+/** The body applied over the stored settings, or null when OHIP has no usable secret. */
 function merge(stored: PmsSettingsRecord, b: ConfigBody): PmsSettingsRecord | null {
   const next: PmsSettingsRecord = {
     ...stored,
@@ -83,7 +83,9 @@ function merge(stored: PmsSettingsRecord, b: ConfigBody): PmsSettingsRecord | nu
   if (b.adapter === "ohip") {
     const { clientSecret, ...ohip } = b.ohip;
     next.ohip = ohip;
-    next.ohipSecret = clientSecret?.trim() ? clientSecret : stored.ohipSecret;
+    // The stored secret goes only to the gateway and client it was entered for.
+    const sameTarget = stored.ohip?.gatewayUrl === ohip.gatewayUrl && stored.ohip?.clientId === ohip.clientId;
+    next.ohipSecret = clientSecret?.trim() ? clientSecret : sameTarget ? stored.ohipSecret : undefined;
     if (!next.ohipSecret) return null;
   }
   return next;
@@ -155,8 +157,8 @@ function registerPmsRoutes(app: FastifyInstance) {
     if (!next) return reply.badRequest("Enter the OHIP client secret");
     try {
       return await app.pmsClient.test(serviceConfig(next));
-    } catch {
-      return { ok: false, message: UNREACHABLE };
+    } catch (err) {
+      return { ok: false, message: err instanceof PmsServiceError ? err.message : UNREACHABLE };
     }
   });
 
