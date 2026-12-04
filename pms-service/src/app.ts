@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -49,16 +49,32 @@ export function buildApp(opts: {
   let config: PmsConfig = { adapter: "none" };
   let adapter: Adapter | null = null;
   const run = (c: PmsConfig) => {
+    const a = c.adapter === "none" ? null : makeAdapter(c, (e) => void outbox.push(e));
+    a?.start(); // if this throws, nothing is recorded as running
     config = c;
-    adapter = c.adapter === "none" ? null : makeAdapter(c, (e) => void outbox.push(e));
-    adapter?.start();
+    adapter = a;
+  };
+  const persist = (c: PmsConfig) => {
+    const tmp = configFile + ".tmp";
+    const fd = openSync(tmp, "w", 0o600);
+    try { writeSync(fd, JSON.stringify(c)); fsyncSync(fd); } finally { closeSync(fd); }
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, configFile);
   };
 
-  if (existsSync(configFile)) {
-    const saved = configSchema.safeParse(safeJson(readFileSync(configFile, "utf8")));
-    if (saved.success) run(saved.data as PmsConfig);
-    else console.error("pms-service: ignoring unreadable saved config");
+  try {
+    if (existsSync(configFile)) run(configSchema.parse(safeJson(readFileSync(configFile, "utf8"))) as PmsConfig);
+  } catch {
+    console.error("pms-service: ignoring unreadable saved config");
   }
+
+  // One PUT at a time: compare, stop, start and persist must not interleave.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const r = chain.then(fn);
+    chain = r.catch(() => undefined);
+    return r;
+  };
 
   // Replies carry only a short fixed message, never the offending body.
   app.setErrorHandler((err, _req, reply) => {
@@ -67,18 +83,26 @@ export function buildApp(opts: {
   });
   const bad = (reply: { code(n: number): { send(b: unknown): unknown } }, message: string) => reply.code(400).send({ message });
 
-  app.put("/config", async (req, reply) => {
+  app.put("/config", (req, reply) => {
     const parsed = configSchema.safeParse(req.body);
     if (!parsed.success) return bad(reply, "Invalid PMS configuration");
     const next = parsed.data as PmsConfig;
-    if (JSON.stringify(next) === JSON.stringify(config)) return reply.code(204).send(); // zod fixes key order
-    const tmp = configFile + ".tmp";
-    writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, configFile);
-    await adapter?.stop();
-    run(next);
-    return reply.code(204).send();
+    return serial(async () => {
+      if (JSON.stringify(next) === JSON.stringify(config)) return reply.code(204).send(); // zod fixes key order
+      await adapter?.stop();
+      adapter = null;
+      config = { adapter: "none" };
+      try {
+        run(next);
+        persist(next);
+      } catch {
+        await adapter?.stop().catch(() => undefined);
+        adapter = null;
+        config = { adapter: "none" };
+        return reply.code(500).send({ message: "Could not start the PMS interface" });
+      }
+      return reply.code(204).send();
+    });
   });
 
   app.get("/status", async () =>

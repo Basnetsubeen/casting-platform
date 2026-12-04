@@ -83,6 +83,31 @@ describe("pms app", () => {
     expect(made[0].resyncs).toBe(1);
   });
 
+  it("serialises overlapping config changes", async () => {
+    const app = make();
+    const other = { ...fias, port: 5011 };
+    const rs = await Promise.all([
+      app.inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias } }),
+      app.inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias: other } }),
+    ]);
+    expect(rs.map((r) => r.statusCode)).toEqual([204, 204]);
+    const live = made.filter((m) => m.started && !m.stopped);
+    expect(live).toHaveLength(1);
+    expect(JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8"))).toEqual({ adapter: "fias", fias: live[0].cfg.adapter === "fias" ? live[0].cfg.fias : null });
+  });
+
+  it("survives a throwing adapter at startup and on PUT", async () => {
+    await make().inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias } });
+    const saved = readFileSync(path.join(dir, "config.json"), "utf8");
+    const boom = () => { throw new Error("boom"); };
+    const app = buildApp({ outbox, stateDir: dir, makeAdapter: boom });
+    expect((await app.inject({ method: "GET", url: "/status" })).json().adapter).toBe("none");
+    const r = await app.inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias: { ...fias, port: 5012 } } });
+    expect(r.statusCode).toBe(500);
+    expect(r.json()).toEqual({ message: "Could not start the PMS interface" });
+    expect(readFileSync(path.join(dir, "config.json"), "utf8")).toBe(saved);
+  });
+
   it("resumes the saved config on start", async () => {
     await make().inject({ method: "PUT", url: "/config", payload: { adapter: "ohip", ohip } });
     made = [];
