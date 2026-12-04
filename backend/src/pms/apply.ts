@@ -6,7 +6,8 @@ export type PmsHooks = { endStay(room: string): Promise<void>; rotatePairing(roo
 export type PmsSettings = { nameFormat: string; ignoreZeros: boolean };
 type CheckIn = Extract<PmsEventBody, { type: "checkIn" }>;
 /** Open resync: rooms a complete resync must not clear, plus counts for the summary row. */
-type Resync = { keep: Set<string>; rooms: number; changed: number };
+/** `gone`: reservations checked out or moved during the resync; a later (stale) snapshot check-in for them is skipped. */
+type Resync = { keep: Set<string>; gone: Set<string>; rooms: number; changed: number };
 type Outcome = Omit<PmsLogEntry, "type" | "reservationId">;
 
 const hasGuest = (r: RoomGuestRow) =>
@@ -19,6 +20,7 @@ const toDate = (s: string | null) => {
   const d = s ? new Date(s) : null;
   return d && !isNaN(d.getTime()) ? d : null;
 };
+const isObject = (e: unknown): e is object => typeof e === "object" && e !== null;
 const errorName = (err: unknown) => (err instanceof Error ? err.constructor.name : typeof err);
 
 /**
@@ -37,7 +39,7 @@ export class PmsApplier {
 
   apply(e: PmsEventBody): Promise<void> {
     const run = this.chain.then(() => this.run(e));
-    this.chain = run;
+    this.chain = run.catch(() => {}); // a rejected chain would drop every later event
     return run;
   }
 
@@ -50,12 +52,13 @@ export class PmsApplier {
   }
 
   private async handle(e: PmsEventBody, s: PmsSettings) {
+    if (!isObject(e)) return this.unknown();
     const rs = this.resync;
     const keep = (room: string) => rs?.keep.add(roomKey(room, s.ignoreZeros));
     switch (e.type) {
       case "resyncStart":
         if (rs) await this.summary(rs, false, 0); // abandoned: nothing cleared
-        this.resync = { keep: new Set(), rooms: 0, changed: 0 };
+        this.resync = { keep: new Set(), gone: new Set(), rooms: 0, changed: 0 };
         return;
       case "resyncEnd":
         if (rs) await this.endResync(rs, e.complete, s);
@@ -63,6 +66,7 @@ export class PmsApplier {
       case "checkIn": {
         keep(e.room);
         if (rs) rs.rooms++;
+        if (rs?.gone.has(e.reservationId)) return;
         const o = await this.checkIn(e, s);
         if (rs && o.result === "APPLIED") rs.changed++;
         // Unchanged snapshot entries aren't logged one by one: OHIP sends a full snapshot every 2 minutes.
@@ -70,15 +74,17 @@ export class PmsApplier {
         return;
       }
       case "checkOut":
+        rs?.gone.add(e.reservationId);
         return this.log(e, await this.checkOut(e, s));
       case "guestChange":
         keep(e.room);
         return this.log(e, await this.guestChange(e, s));
       case "roomMove":
         keep(e.toRoom);
+        rs?.gone.add(e.reservationId);
         return this.log(e, await this.roomMove(e, s));
       default:
-        return this.safeLog({ type: "unknown", room: null, reservationId: null, result: "IGNORED", note: "unknown event type" });
+        return this.unknown();
     }
   }
 
@@ -193,11 +199,16 @@ export class PmsApplier {
     return this.safeLog({ type: "resync", room: null, reservationId: null, result: "APPLIED", note });
   }
 
+  private unknown() {
+    return this.safeLog({ type: "unknown", room: null, reservationId: null, result: "IGNORED", note: "unknown event type" });
+  }
+
   private log(e: PmsEventBody, o: Outcome) {
     return this.safeLog({ type: e.type, reservationId: "reservationId" in e ? e.reservationId : null, ...o });
   }
 
   private fail(e: PmsEventBody, err: unknown) {
+    if (!isObject(e)) return this.unknown();
     const room = "room" in e ? e.room : "fromRoom" in e ? e.fromRoom : null;
     // Constructor name only: error messages may carry guest data.
     return this.log(e, { room, result: "ERROR", note: `failed: ${errorName(err)}` });

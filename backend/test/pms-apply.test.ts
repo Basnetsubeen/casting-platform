@@ -248,6 +248,33 @@ describe("PmsApplier", () => {
     expect(calls.endStay).toEqual([]);
   });
 
+  it("a non-object event doesn't stop later events", async () => {
+    for (const bad of [null, "x", 5]) await expect(applier.apply(bad as unknown as PmsEventBody)).resolves.toBeUndefined();
+    await applier.apply(checkIn("101", "R1"));
+    expect(room("101").reservationId).toBe("R1");
+    expect(results()).toEqual(["IGNORED", "IGNORED", "IGNORED", "APPLIED"]);
+  });
+
+  it("a stale snapshot check-in after a live check-out doesn't bring the guest back", async () => {
+    await applier.apply(checkIn("101", "R1"));
+    await applier.apply({ type: "resyncStart" });
+    await applier.apply({ type: "checkOut", room: "101", reservationId: "R1" });
+    await applier.apply(checkIn("101", "R1"));
+    await applier.apply({ type: "resyncEnd", complete: true });
+    expect(room("101").reservationId).toBeNull();
+    expect(store.events.at(-1)!.note).toBe("complete, 1 room, 0 changed, 0 checked out");
+  });
+
+  it("a stale snapshot check-in after a live room move doesn't duplicate the guest", async () => {
+    await applier.apply(checkIn("101", "R1"));
+    await applier.apply({ type: "resyncStart" });
+    await applier.apply({ type: "roomMove", fromRoom: "101", toRoom: "205", reservationId: "R1" });
+    await applier.apply(checkIn("101", "R1"));
+    await applier.apply({ type: "resyncEnd", complete: true });
+    expect(room("101").reservationId).toBeNull();
+    expect(room("205").reservationId).toBe("R1");
+  });
+
   it("logs an unknown event type as ignored", async () => {
     await applier.apply({ type: "bogus" } as unknown as PmsEventBody);
     expect(store.events.at(-1)).toMatchObject({ result: "IGNORED", note: "unknown event type" });
