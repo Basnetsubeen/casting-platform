@@ -1,0 +1,46 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: backend
+            run: npx prisma generate && npx tsc --noEmit -p . && npm test
+          - service: cms
+            run: npx tsc --noEmit -p .
+          - service: tv-landing
+            run: npm test && npm run build
+          - service: device-manager
+            run: npx tsc --noEmit -p . && npm test
+          - service: network-config-service
+            run: npx tsc --noEmit -p . && npm test
+          - service: portal-service
+            run: npx tsc --noEmit -p . && npm test
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - run: npm ci
+      - run: ${{ matrix.run }}
