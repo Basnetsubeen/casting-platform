@@ -2,9 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import { tvAppOrigin } from "../../lib/cms-config";
+import { backendUrl, tvAppOrigin } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
-import type { Plan, PortalFont, PortalSettings } from "./shared";
+import { prepareImage } from "./prepareImage";
+import type { LogoAlign, Plan, PortalFont, PortalLayout, PortalSettings, PortalTheme } from "./shared";
+
+const PHOTO_SIZES = [
+  { px: 1600, label: "1600 px (fastest)" },
+  { px: 1920, label: "1920 px (recommended)" },
+  { px: 2560, label: "2560 px (sharpest)" },
+];
+const LOGO_MAX_SIDE = 800;
+/** Bigger files than this are almost certainly not a photo or logo. */
+const MAX_PICK_BYTES = 30 * 1024 * 1024;
+const assetUrl = (id: string) => `${backendUrl}/api/portal/assets/${id}`;
+const kb = (n: number) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} kB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+const LAYOUTS: { id: PortalLayout; label: string; hint: string }[] = [
+  { id: "card", label: "Card", hint: "A card centred over your photo" },
+  { id: "cover", label: "Cover", hint: "Full-screen photo, sign-in at the bottom" },
+  { id: "split", label: "Split", hint: "Photo beside the sign-in form" },
+];
+
+type FreePlan = { name: string; durationMinutes: number; downKbps: number; upKbps: number };
 
 const FONTS: { id: PortalFont; label: string }[] = [
   { id: "system", label: "System sans" },
@@ -23,22 +43,15 @@ const isHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s);
 /** Contrast of the brand colour against the portal's white card (button edges, focus ring). */
 const contrastOnWhite = (hex: string) => 1.05 / (luminance(hex) + 0.05);
 
-function readImage(file: File): Promise<{ mime: string; dataBase64: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve({ mime: file.type, dataBase64: String(reader.result).split(",")[1] ?? "" });
-    reader.onerror = () => reject(new Error("Couldn't read the file"));
-    reader.readAsDataURL(file);
-  });
-}
-
 /** Configuration → Guest Wi-Fi → Portal design: the sign-in page guests see, with a live preview. */
 export default function PortalDesignPanel() {
   const { token } = useCmsAuth();
   const [form, setForm] = useState<PortalSettings | null>(null);
-  const [freePlan, setFreePlan] = useState<{ name: string; durationMinutes: number } | null>(null);
+  const [freePlan, setFreePlan] = useState<FreePlan | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState<"logoAssetId" | "backgroundAssetId" | null>(null);
+  const [photoMax, setPhotoMax] = useState(1920);
   const frame = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
@@ -47,7 +60,7 @@ export default function PortalDesignPanel() {
       ([s, plans]) => {
         setForm(s);
         const free = plans.find((p) => p.isFreePlan && p.active);
-        setFreePlan(free ? { name: free.name, durationMinutes: free.durationMinutes } : null);
+        setFreePlan(free ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps } : null);
       },
       (e) => setMessage({ ok: false, text: (e as Error).message }),
     );
@@ -77,12 +90,19 @@ export default function PortalDesignPanel() {
 
   async function upload(key: "logoAssetId" | "backgroundAssetId", file: File | undefined) {
     if (!file || !token) return;
-    if (file.size > 2 * 1024 * 1024) return setMessage({ ok: false, text: "Images must be 2 MB or smaller." });
+    if (file.size > MAX_PICK_BYTES) return setMessage({ ok: false, text: "That file is over 30 MB. Pick a photo or logo image." });
+    setUploading(key);
+    setMessage(null);
     try {
-      const { id } = await api<{ id: string }>(token, "/api/wifi/assets", { method: "POST", body: await readImage(file) });
-      set(key, id);
+      const isLogo = key === "logoAssetId";
+      const img = await prepareImage(file, isLogo ? "logo" : "photo", isLogo ? LOGO_MAX_SIDE : photoMax);
+      const { id } = await api<{ id: string }>(token, "/api/wifi/assets", { method: "POST", body: { mime: img.mime, dataBase64: img.dataBase64 } });
+      setForm((f) => f && { ...f, [key]: id, ...(isLogo ? {} : { backgroundFocusX: 50, backgroundFocusY: 50 }) });
+      setMessage({ ok: true, text: `${isLogo ? "Logo" : "Photo"} uploaded (${img.width}×${img.height}, ${kb(img.bytes)}). Save to show it to guests.` });
     } catch (e) {
       setMessage({ ok: false, text: (e as Error).message });
+    } finally {
+      setUploading(null);
     }
   }
 
@@ -122,9 +142,129 @@ export default function PortalDesignPanel() {
           </label>
         </div>
 
+        <fieldset className="design-group">
+          <legend>Logo</legend>
+          <div className="design-media">
+            <div className={`design-thumb design-thumb-logo${form.logoPlate ? " is-plate" : ""}`} style={{ background: isHex(form.brandColor) ? form.brandColor : undefined }}>
+              {form.logoAssetId ? <img src={assetUrl(form.logoAssetId)} alt="Current logo" /> : <span className="muted">No logo</span>}
+            </div>
+            <div className="design-actions">
+              <FilePick label={form.logoAssetId ? "Replace logo" : "Upload logo"} busy={uploading === "logoAssetId"} onFile={(f) => upload("logoAssetId", f)} />
+              {form.logoAssetId && <button type="button" className="btn btn-sm" onClick={() => set("logoAssetId", null)}>Remove</button>}
+              <span className="muted" style={{ fontSize: 12 }}>PNG with a transparent background works best. Any size; we resize it.</span>
+            </div>
+          </div>
+          {form.logoAssetId && (
+            <>
+              <label className="field">
+                <span>Logo size <span className="muted mono">{form.logoSize} px</span></span>
+                <input type="range" min={24} max={160} step={2} value={form.logoSize} onChange={(e) => set("logoSize", Number(e.target.value))} />
+              </label>
+              <div className="field">
+                <span id="logo-pos">Position</span>
+                <div className="segmented" role="group" aria-labelledby="logo-pos">
+                  {(["left", "center", "right"] as LogoAlign[]).map((a) => (
+                    <button key={a} type="button" className="btn btn-sm" aria-pressed={form.logoAlign === a} onClick={() => set("logoAlign", a)}>
+                      {a === "left" ? "Left" : a === "center" ? "Centre" : "Right"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="toggle">
+                <input type="checkbox" checked={form.logoPlate} onChange={(e) => set("logoPlate", e.target.checked)} />
+                <span>White backing behind the logo (for dark logos)</span>
+              </label>
+              <label className="toggle">
+                <input type="checkbox" checked={form.showHotelName} onChange={(e) => set("showHotelName", e.target.checked)} />
+                <span>Show the hotel name under the logo</span>
+              </label>
+            </>
+          )}
+        </fieldset>
+
+        <fieldset className="design-group">
+          <legend>Background photo</legend>
+          <div className="design-media">
+            {form.backgroundAssetId ? (
+              <button
+                type="button"
+                className="design-thumb design-thumb-photo"
+                aria-label="Click the part of the photo to keep in view"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  set("backgroundFocusX", Math.round(((e.clientX - r.left) / r.width) * 100));
+                  setForm((f) => f && { ...f, backgroundFocusY: Math.round(((e.clientY - r.top) / r.height) * 100) });
+                }}
+              >
+                <img src={assetUrl(form.backgroundAssetId)} alt="" />
+                <span className="design-focus" style={{ left: `${form.backgroundFocusX}%`, top: `${form.backgroundFocusY}%` }} aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="design-thumb design-thumb-photo"><span className="muted">No photo</span></div>
+            )}
+            <div className="design-actions">
+              <FilePick label={form.backgroundAssetId ? "Replace photo" : "Upload photo"} busy={uploading === "backgroundAssetId"} onFile={(f) => upload("backgroundAssetId", f)} />
+              {form.backgroundAssetId && <button type="button" className="btn btn-sm" onClick={() => set("backgroundAssetId", null)}>Remove</button>}
+              <label className="field" style={{ marginTop: 4 }}>
+                <span>Maximum size</span>
+                <select className="input" value={photoMax} onChange={(e) => setPhotoMax(Number(e.target.value))}>
+                  {PHOTO_SIZES.map((p) => (
+                    <option key={p.px} value={p.px}>{p.label}</option>
+                  ))}
+                </select>
+              </label>
+              <span className="muted" style={{ fontSize: 12 }}>Any photo works. It is resized to this size before upload, so the page loads fast for guests.</span>
+            </div>
+          </div>
+          {form.backgroundAssetId && (
+            <>
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>Click the photo to choose the part that stays in view on phones, or use the sliders.</p>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Focus left–right <span className="muted mono">{Math.round(form.backgroundFocusX)}%</span></span>
+                  <input type="range" min={0} max={100} value={form.backgroundFocusX} onChange={(e) => set("backgroundFocusX", Number(e.target.value))} />
+                </label>
+                <label className="field">
+                  <span>Focus top–bottom <span className="muted mono">{Math.round(form.backgroundFocusY)}%</span></span>
+                  <input type="range" min={0} max={100} value={form.backgroundFocusY} onChange={(e) => set("backgroundFocusY", Number(e.target.value))} />
+                </label>
+              </div>
+              <label className="field">
+                <span>Darken photo <span className="muted mono">{form.backgroundDim}%</span></span>
+                <input type="range" min={0} max={80} step={5} value={form.backgroundDim} onChange={(e) => set("backgroundDim", Number(e.target.value))} />
+              </label>
+            </>
+          )}
+        </fieldset>
+
+        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="field" style={{ marginBottom: 8 }}>Layout</legend>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+            {LAYOUTS.map((l) => (
+              <label key={l.id} className={`panel choice-card${form.layout === l.id ? " is-selected" : ""}`}>
+                <input type="radio" name="layout" className="visually-hidden" checked={form.layout === l.id} onChange={() => set("layout", l.id)} />
+                <span style={{ display: "block", fontWeight: 600, fontSize: 14 }}>{l.label}</span>
+                <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 2 }}>{l.hint}</span>
+              </label>
+            ))}
+          </div>
+          {form.layout !== "card" && !form.backgroundAssetId && (
+            <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>This layout looks best with a background photo. Without one, the brand colour fills the space.</p>
+          )}
+        </fieldset>
+
         <div className="form-grid">
-          <ImageField label="Logo" assetId={form.logoAssetId} onFile={(f) => upload("logoAssetId", f)} onClear={() => set("logoAssetId", null)} />
-          <ImageField label="Background photo" assetId={form.backgroundAssetId} onFile={(f) => upload("backgroundAssetId", f)} onClear={() => set("backgroundAssetId", null)} />
+          <label className="field">
+            <span>Theme</span>
+            <select className="input" value={form.theme} onChange={(e) => set("theme", e.target.value as PortalTheme)}>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          <label className="toggle" style={{ alignSelf: "end", minHeight: 38 }}>
+            <input type="checkbox" checked={form.showSpeed} onChange={(e) => set("showSpeed", e.target.checked)} />
+            <span>Show Wi-Fi speed to guests</span>
+          </label>
         </div>
 
         <div className="form-grid">
@@ -176,6 +316,27 @@ export default function PortalDesignPanel() {
           </label>
         </div>
 
+        <div className="form-grid">
+          <label className="field">
+            <span>Free option note</span>
+            <input className="input" maxLength={200} value={form.freeNote} onChange={(e) => set("freeNote", e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Access code heading</span>
+            <input className="input" maxLength={80} value={form.codeHeading} onChange={(e) => set("codeHeading", e.target.value)} />
+          </label>
+        </div>
+        <div className="form-grid">
+          <label className="field">
+            <span>Access code hint</span>
+            <input className="input" maxLength={200} value={form.codeHint} onChange={(e) => set("codeHint", e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Message once online</span>
+            <input className="input" maxLength={200} value={form.onlineText} onChange={(e) => set("onlineText", e.target.value)} />
+          </label>
+        </div>
+
         <label className="field">
           <span>Terms of use</span>
           <textarea className="input" rows={6} maxLength={5000} value={form.termsText} onChange={(e) => set("termsText", e.target.value)} />
@@ -202,19 +363,20 @@ export default function PortalDesignPanel() {
   );
 }
 
-function ImageField({ label, assetId, onFile, onClear }: { label: string; assetId: string | null; onFile: (f: File | undefined) => void; onClear: () => void }) {
+function FilePick({ label, busy, onFile }: { label: string; busy: boolean; onFile: (f: File | undefined) => void }) {
   return (
-    <div className="field">
-      <span>{label}</span>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <label className="btn btn-sm" style={{ whiteSpace: "nowrap" }}>
-          {assetId ? "Replace" : "Upload"}
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="visually-hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-        </label>
-        {assetId && (
-          <button type="button" className="btn btn-sm" onClick={onClear}>Remove</button>
-        )}
-      </div>
-    </div>
+    <label className={`btn btn-sm${busy ? " is-busy" : ""}`} style={{ whiteSpace: "nowrap" }} aria-disabled={busy}>
+      {busy ? "Uploading…" : label}
+      <input
+        type="file"
+        accept="image/*"
+        className="visually-hidden"
+        disabled={busy}
+        onChange={(e) => {
+          onFile(e.target.files?.[0]);
+          e.target.value = ""; // allow picking the same file again
+        }}
+      />
+    </label>
   );
 }

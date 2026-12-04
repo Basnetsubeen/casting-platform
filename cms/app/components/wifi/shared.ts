@@ -50,6 +50,9 @@ export type SessionRow = {
 };
 
 export type PortalFont = "system" | "serif" | "rounded" | "mono";
+export type PortalLayout = "card" | "cover" | "split";
+export type PortalTheme = "light" | "dark";
+export type LogoAlign = "left" | "center" | "right";
 
 export type PortalSettings = {
   hotelName: string;
@@ -64,6 +67,20 @@ export type PortalSettings = {
   codeButton: string;
   methodTerms: boolean;
   methodCode: boolean;
+  layout: PortalLayout;
+  theme: PortalTheme;
+  showSpeed: boolean;
+  freeNote: string;
+  codeHeading: string;
+  codeHint: string;
+  onlineText: string;
+  logoSize: number;
+  logoAlign: LogoAlign;
+  logoPlate: boolean;
+  showHotelName: boolean;
+  backgroundFocusX: number;
+  backgroundFocusY: number;
+  backgroundDim: number;
 };
 
 export const mbps = (kbps: number) => `${+(kbps / 1000).toFixed(1)} Mbps`;

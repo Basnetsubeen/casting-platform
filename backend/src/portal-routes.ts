@@ -44,7 +44,9 @@ export function registerPortalRoutes(app: FastifyInstance) {
     const free = await app.wifi.freePlan();
     return {
       ...settings,
-      freePlan: free?.active ? { name: free.name, durationMinutes: free.durationMinutes } : null,
+      freePlan: free?.active
+        ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps }
+        : null,
     };
   });
 

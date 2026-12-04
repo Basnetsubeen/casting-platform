@@ -155,6 +155,12 @@ export function localDay(d: Date): string {
 
 export const PORTAL_FONTS = ["system", "serif", "rounded", "mono"] as const;
 export type PortalFont = (typeof PORTAL_FONTS)[number];
+export const PORTAL_LAYOUTS = ["card", "cover", "split"] as const;
+export type PortalLayout = (typeof PORTAL_LAYOUTS)[number];
+export const PORTAL_THEMES = ["light", "dark"] as const;
+export const LOGO_ALIGNS = ["left", "center", "right"] as const;
+export type LogoAlign = (typeof LOGO_ALIGNS)[number];
+export type PortalTheme = (typeof PORTAL_THEMES)[number];
 
 /** The guest portal's look and sign-in options (Configuration → Guest Wi-Fi → Portal design). */
 export type PortalSettings = {
@@ -171,6 +177,27 @@ export type PortalSettings = {
   codeButton: string;
   methodTerms: boolean;
   methodCode: boolean;
+  /** card: centred card; cover: full-screen photo, sign-in at the bottom; split: photo beside the form. */
+  layout: PortalLayout;
+  theme: PortalTheme;
+  /** Show the plan's speed on the free option and the "online" screen. */
+  showSpeed: boolean;
+  freeNote: string;
+  codeHeading: string;
+  codeHint: string;
+  onlineText: string;
+  /** Logo height in CSS px. */
+  logoSize: number;
+  logoAlign: LogoAlign;
+  /** White rounded backing behind the logo, for dark logos on a dark or busy background. */
+  logoPlate: boolean;
+  /** Off when the logo already spells the hotel's name; the name stays for screen readers. */
+  showHotelName: boolean;
+  /** Point of the photo (in % from the top-left) kept in view when the screen crops it. */
+  backgroundFocusX: number;
+  backgroundFocusY: number;
+  /** Darkening over the photo, 0–80 %. */
+  backgroundDim: number;
 };
 
 export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
@@ -182,8 +209,22 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   font: "system",
   welcomeText: "Connect to the internet for your stay.",
   termsText: "Use this network lawfully and respectfully. The hotel may limit speed or disconnect devices that disrupt other guests.",
-  termsButton: "Accept the terms and connect",
+  termsButton: "Connect for free",
   codeButton: "Connect",
   methodTerms: true,
   methodCode: true,
+  layout: "card",
+  theme: "light",
+  showSpeed: true,
+  freeNote: "No code needed. One tap and you're online.",
+  codeHeading: "Have an access code?",
+  codeHint: "Your code is on your key card or from reception.",
+  onlineText: "You can close this page and start browsing.",
+  logoSize: 52,
+  logoAlign: "left",
+  logoPlate: false,
+  showHotelName: true,
+  backgroundFocusX: 50,
+  backgroundFocusY: 50,
+  backgroundDim: 35,
 };

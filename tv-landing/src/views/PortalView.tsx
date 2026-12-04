@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { defaultApiBase } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import "./portal.css";
@@ -17,10 +17,24 @@ export type PortalConfig = {
   codeButton: string;
   methodTerms: boolean;
   methodCode: boolean;
-  freePlan?: { name: string; durationMinutes: number } | null;
+  layout: "card" | "cover" | "split";
+  theme: "light" | "dark";
+  showSpeed: boolean;
+  freeNote: string;
+  codeHeading: string;
+  codeHint: string;
+  onlineText: string;
+  logoSize?: number;
+  logoAlign?: "left" | "center" | "right";
+  logoPlate?: boolean;
+  showHotelName?: boolean;
+  backgroundFocusX?: number;
+  backgroundFocusY?: number;
+  backgroundDim?: number;
+  freePlan?: { name: string; durationMinutes: number; downKbps?: number; upKbps?: number } | null;
 };
 
-type Status = { online: false } | { online: true; planName: string; expiresAt: string };
+type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number };
 
 // Bundled stacks only: a guest who isn't online yet can't download web fonts.
 const FONT_STACK: Record<PortalConfig["font"], string> = {
@@ -42,6 +56,19 @@ export function textOn(hex: string): string {
   return 1.05 / (luminance(hex) + 0.05) >= 4.5 ? "#fff" : "#111418";
 }
 
+/** "30 minutes", "2 hours", "1.5 hours", "3 days". */
+export function freeFor(minutes: number): string {
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  if (minutes % 1440 === 0) return `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}`;
+  const h = Math.round((minutes / 60) * 10) / 10;
+  return `${h} ${h === 1 ? "hour" : "hours"}`;
+}
+
+/** "Up to 10 Mbps"; tc limits are in kbit/s. */
+export function speed(kbps: number): string {
+  return `Up to ${+(kbps / 1000).toFixed(1)} Mbps`;
+}
+
 function until(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
@@ -58,6 +85,15 @@ async function readMessage(res: Response): Promise<string> {
   return body?.message ?? "Something went wrong. Try again.";
 }
 
+const WifiIcon = () => (
+  <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+    <path d="M2 8.8a15 15 0 0 1 20 0" />
+    <path d="M5 12.6a10 10 0 0 1 14 0" />
+    <path d="M8.5 16.3a5 5 0 0 1 7 0" />
+    <circle cx="12" cy="20" r="1" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 /**
  * Captive portal sign-in page (?view=portal). With &preview=1 it renders a config sent by the
  * console over postMessage and never signs anyone in.
@@ -68,9 +104,11 @@ export function PortalView() {
   const [status, setStatus] = useState<Status | null>(preview ? { online: false } : null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const [error, setError] = useState<{ method: "code" | "terms"; text: string } | null>(null);
   const [busy, setBusy] = useState<"code" | "terms" | null>(null);
   const [showTerms, setShowTerms] = useState(false);
+  const termsLinkRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (preview) {
@@ -94,6 +132,17 @@ export function PortalView() {
       .catch(() => setLoadError("Can't reach the hotel's Wi-Fi service. Check you're connected to the hotel network and reload."));
   }, [preview]);
 
+  useEffect(() => {
+    if (!showTerms) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setShowTerms(false);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      // Give keyboard and screen-reader users their place back when the sheet closes.
+      termsLinkRef.current?.focus();
+    };
+  }, [showTerms]);
+
   async function signIn(body: { method: "terms" } | { method: "code"; code: string }) {
     if (preview) return;
     setBusy(body.method);
@@ -105,12 +154,12 @@ export function PortalView() {
         15_000,
       );
       if (!res.ok) {
-        setError(await readMessage(res));
+        setError({ method: body.method, text: await readMessage(res) });
         return;
       }
       setStatus((await res.json()) as Status);
     } catch {
-      setError("Can't reach the hotel's Wi-Fi service. Try again.");
+      setError({ method: body.method, text: "Can't reach the hotel's Wi-Fi service. Try again." });
     } finally {
       setBusy(null);
     }
@@ -118,99 +167,170 @@ export function PortalView() {
 
   if (loadError) {
     return (
-      <main className="portal" style={{ fontFamily: FONT_STACK.system }}>
-        <section className="portal-card">
+      <main className="portal portal-layout-card" style={{ fontFamily: FONT_STACK.system }}>
+        <section className="portal-card portal-card-plain">
           <p role="alert" className="portal-error">{loadError}</p>
         </section>
       </main>
     );
   }
   if (!config || !status) {
-    return <main className="portal" aria-busy="true" />;
+    return <main className="portal portal-layout-card" aria-busy="true" />;
   }
 
   const style = {
     "--brand": config.brandColor,
     "--on-brand": textOn(config.brandColor),
     fontFamily: FONT_STACK[config.font] ?? FONT_STACK.system,
-    backgroundImage: config.backgroundAssetId ? `url(${API_BASE}/api/portal/assets/${config.backgroundAssetId})` : undefined,
+    "--photo": config.backgroundAssetId ? `url(${API_BASE}/api/portal/assets/${config.backgroundAssetId})` : undefined,
+    "--focus": `${config.backgroundFocusX ?? 50}% ${config.backgroundFocusY ?? 50}%`,
+    "--dim": (config.backgroundDim ?? 35) / 100,
+    "--logo-size": `${config.logoSize ?? 52}px`,
   } as React.CSSProperties;
 
+  const both = config.methodCode && config.methodTerms;
+  const layout = config.layout ?? "card";
+  const free = config.freePlan;
+  const showSpeed = config.showSpeed !== false;
+
+  const hasLogo = Boolean(config.logoAssetId);
+  // With a logo, the logo's position sets the whole header's alignment so name and logo stay together.
+  const align = hasLogo ? (config.logoAlign ?? "left") : "left";
+  const brand = (
+    <div className={`portal-brand portal-brand-${align}`}>
+      {hasLogo ? (
+        <span className={`portal-logo-wrap${config.logoPlate ? " portal-logo-plate" : ""}`}>
+          <img className="portal-logo" src={`${API_BASE}/api/portal/assets/${config.logoAssetId}`} alt={config.showHotelName === false ? config.hotelName : ""} />
+        </span>
+      ) : (
+        <span className="portal-badge"><WifiIcon /></span>
+      )}
+      <h1 id="portal-title" className={`portal-title${hasLogo && config.showHotelName === false ? " visually-hidden" : ""}`}>{config.hotelName}</h1>
+      {!status.online && config.welcomeText && <p className="portal-welcome">{config.welcomeText}</p>}
+    </div>
+  );
+
   return (
-    <main className={`portal${config.backgroundAssetId ? " portal-has-image" : ""}`} style={style}>
-      <section className="portal-card" aria-labelledby="portal-title">
-        {config.logoAssetId && (
-          <img className="portal-logo" src={`${API_BASE}/api/portal/assets/${config.logoAssetId}`} alt={config.hotelName} />
-        )}
-        <h1 id="portal-title" className="portal-title">{config.hotelName}</h1>
+    <main
+      className={`portal portal-layout-${layout} portal-theme-${config.theme === "dark" ? "dark" : "light"}${config.backgroundAssetId ? " portal-has-image" : ""}`}
+      style={style}
+    >
+      {layout !== "card" && (
+        <div className="portal-scene">
+          <header className="portal-scene-text">{brand}</header>
+        </div>
+      )}
+      <section className={layout === "card" ? "portal-card" : "portal-panel"} aria-labelledby="portal-title">
+        {layout === "card" && <header className="portal-hero">{brand}</header>}
 
-        {status.online ? (
-          <div className="portal-online" role="status">
-            <p className="portal-online-head">You're online</p>
-            <p className="portal-muted">{status.planName} · {until(status.expiresAt)}</p>
-          </div>
-        ) : (
-          <>
-            {config.welcomeText && <p className="portal-muted">{config.welcomeText}</p>}
+        <div className="portal-body">
+          {status.online ? (
+            <div className="portal-online" role="status">
+              <span className="portal-online-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+              </span>
+              <p className="portal-online-head">You're online</p>
+              <p className="portal-online-plan">{status.planName}</p>
+              <p className="portal-muted">{until(status.expiresAt)}</p>
+              {showSpeed && status.downKbps ? <p className="portal-muted">{speed(status.downKbps)}</p> : null}
+              {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
+            </div>
+          ) : (
+            <>
+              {config.methodTerms && (
+                <div className="portal-option">
+                  <div className="portal-option-head">
+                    <p className="portal-option-title">{free?.name ?? "Free Wi-Fi"}</p>
+                  </div>
+                  {free && (
+                    <div className="portal-chips">
+                      <span className="portal-chip">Free for {freeFor(free.durationMinutes)}</span>
+                      {showSpeed && free.downKbps ? <span className="portal-chip portal-chip-soft">{speed(free.downKbps)}</span> : null}
+                    </div>
+                  )}
+                  {config.freeNote && <p className="portal-muted portal-option-note">{config.freeNote}</p>}
+                  <label className="portal-check">
+                    <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                    <span className="portal-check-box" aria-hidden="true" />
+                    <span>
+                      I agree to the{" "}
+                      <button type="button" ref={termsLinkRef} className="portal-link" onClick={(e) => { e.preventDefault(); setShowTerms(true); }}>terms of use</button>
+                    </span>
+                  </label>
+                  <button
+                    className="portal-button"
+                    type="button"
+                    disabled={preview || busy !== null || !agreed}
+                    onClick={() => void signIn({ method: "terms" })}
+                  >
+                    {busy === "terms" ? "Connecting…" : config.termsButton}
+                  </button>
+                </div>
+              )}
 
-            {config.methodCode && (
-              <form
-                className="portal-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (code.trim()) void signIn({ method: "code", code });
-                }}
-              >
-                <label className="portal-label" htmlFor="portal-code">Access code</label>
-                <input
-                  id="portal-code"
-                  className="portal-input"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  inputMode="text"
-                  autoCapitalize="characters"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? "portal-error" : undefined}
-                />
-                <button className="portal-button" type="submit" disabled={preview || busy !== null || !code.trim()}>
-                  {busy === "code" ? "Connecting…" : config.codeButton}
-                </button>
-              </form>
-            )}
+              {both && <div className="portal-or"><span>{config.codeHeading || "Have an access code?"}</span></div>}
 
-            {config.methodCode && config.methodTerms && <div className="portal-or"><span>or</span></div>}
-
-            {config.methodTerms && (
-              <div className="portal-terms">
-                <button
-                  className={config.methodCode ? "portal-button portal-button-quiet" : "portal-button"}
-                  type="button"
-                  disabled={preview || busy !== null}
-                  onClick={() => void signIn({ method: "terms" })}
+              {config.methodCode && (
+                <form
+                  className="portal-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (code.trim()) void signIn({ method: "code", code });
+                  }}
                 >
-                  {busy === "terms" ? "Connecting…" : config.termsButton}
-                </button>
-                <p className="portal-small">
-                  {config.freePlan ? `${config.freePlan.name}, ${Math.round(config.freePlan.durationMinutes / 60)} h. ` : ""}
-                  <button type="button" className="portal-link" onClick={() => setShowTerms(true)}>Read the terms</button>
-                </p>
-              </div>
-            )}
+                  {!both && <label className="portal-label" htmlFor="portal-code">{config.codeHeading || "Access code"}</label>}
+                  <div className="portal-code-row">
+                    <input
+                      id="portal-code"
+                      className="portal-input"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="Enter code"
+                      aria-label="Access code"
+                      inputMode="text"
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      aria-invalid={error?.method === "code"}
+                      aria-describedby={error?.method === "code" ? "portal-error" : undefined}
+                    />
+                    <button
+                      className={both ? "portal-button portal-button-outline" : "portal-button"}
+                      type="submit"
+                      disabled={preview || busy !== null || !code.trim()}
+                    >
+                      {busy === "code" ? "Connecting…" : config.codeButton}
+                    </button>
+                  </div>
+                  {config.codeHint && <p className="portal-small">{config.codeHint}</p>}
+                </form>
+              )}
 
-            {error && <p id="portal-error" role="alert" className="portal-error">{error}</p>}
-          </>
-        )}
+              {error && <p id="portal-error" role="alert" className="portal-error">{error.text}</p>}
+            </>
+          )}
+        </div>
       </section>
 
       {showTerms && (
         <div className="portal-dialog-backdrop" onClick={() => setShowTerms(false)}>
           <div className="portal-dialog" role="dialog" aria-modal="true" aria-labelledby="portal-terms-title" onClick={(e) => e.stopPropagation()}>
-            <h2 id="portal-terms-title" className="portal-dialog-title">Terms of use</h2>
+            <div className="portal-dialog-head">
+              <h2 id="portal-terms-title" className="portal-dialog-title">Terms of use</h2>
+              <button type="button" className="portal-dialog-close" aria-label="Close" onClick={() => setShowTerms(false)}>×</button>
+            </div>
             <div className="portal-dialog-body">{config.termsText}</div>
-            <button type="button" className="portal-button" autoFocus onClick={() => setShowTerms(false)}>Close</button>
+            <div className="portal-dialog-actions">
+              {config.methodTerms && (
+                <button type="button" className="portal-button" autoFocus onClick={() => { setAgreed(true); setShowTerms(false); }}>
+                  I agree
+                </button>
+              )}
+              <button type="button" className="portal-button portal-button-quiet" autoFocus={!config.methodTerms} onClick={() => setShowTerms(false)}>
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -181,13 +181,34 @@ describe("portal design", () => {
     expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { methodTerms: false, methodCode: false })).statusCode).toBe(400);
   });
 
+  it("saves layout, theme, speed display and page text", async () => {
+    const look = { layout: "cover", theme: "dark", showSpeed: false, freeNote: "Two hours on us", codeHeading: "Staying with us?", codeHint: "Ask at reception", onlineText: "Enjoy your stay" };
+    const res = await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", look);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject(look);
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { layout: "carousel" })).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { theme: "neon" })).statusCode).toBe(400);
+  });
+
+  it("saves logo placement and background photo framing within limits", async () => {
+    const look = { logoSize: 96, logoAlign: "center", logoPlate: true, showHotelName: false, backgroundFocusX: 30, backgroundFocusY: 75, backgroundDim: 50 };
+    const res = await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", look);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject(look);
+    for (const bad of [{ logoSize: 10 }, { logoSize: 400 }, { logoAlign: "top" }, { backgroundFocusX: 101 }, { backgroundDim: 95 }]) {
+      expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+  });
+
   it("uploads images within limits", async () => {
     const small = Buffer.alloc(1000, 1).toString("base64");
     const ok = await as("IT_TECHNICIAN", "POST", "/api/wifi/assets", { mime: "image/png", dataBase64: small });
     expect(ok.statusCode).toBe(201);
     expect(await store.getAsset(ok.json().id)).toMatchObject({ mime: "image/png" });
     expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/assets", { mime: "image/gif", dataBase64: small })).statusCode).toBe(400);
-    const big = Buffer.alloc(2 * 1024 * 1024 + 1, 1).toString("base64");
+    const photo = Buffer.alloc(3 * 1024 * 1024, 1).toString("base64");
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/assets", { mime: "image/jpeg", dataBase64: photo })).statusCode).toBe(201);
+    const big = Buffer.alloc(4 * 1024 * 1024 + 1, 1).toString("base64");
     expect([400, 413]).toContain((await as("IT_TECHNICIAN", "POST", "/api/wifi/assets", { mime: "image/png", dataBase64: big })).statusCode);
   });
 });

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { portalSettings } from "./portal-routes.js";
 import { DuplicateCodeError } from "./wifi-store.js";
-import { PORTAL_FONTS, codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
+import { PORTAL_FONTS, PORTAL_LAYOUTS, PORTAL_THEMES, LOGO_ALIGNS, codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
 import { zodMessage } from "./zod-message.js";
 
 const kbps = z.number().int().min(100).max(10_000_000);
@@ -49,10 +49,24 @@ const portalBody = z
     codeButton: z.string().trim().min(1).max(40),
     methodTerms: z.boolean(),
     methodCode: z.boolean(),
+    layout: z.enum(PORTAL_LAYOUTS),
+    theme: z.enum(PORTAL_THEMES),
+    showSpeed: z.boolean(),
+    freeNote: z.string().max(200),
+    codeHeading: z.string().max(80),
+    codeHint: z.string().max(200),
+    onlineText: z.string().max(200),
+    logoSize: z.number().int().min(24).max(160),
+    logoAlign: z.enum(LOGO_ALIGNS),
+    logoPlate: z.boolean(),
+    showHotelName: z.boolean(),
+    backgroundFocusX: z.number().min(0).max(100),
+    backgroundFocusY: z.number().min(0).max(100),
+    backgroundDim: z.number().int().min(0).max(80),
   })
   .partial();
 const ASSET_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
-const MAX_ASSET_BYTES = 2 * 1024 * 1024;
+const MAX_ASSET_BYTES = 4 * 1024 * 1024;
 const assetBody = z.object({ mime: z.enum(ASSET_MIMES), dataBase64: z.string().min(1) });
 
 const later = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000);
@@ -236,11 +250,11 @@ export function registerWifiRoutes(app: FastifyInstance) {
     return portalSettings(app);
   });
 
-  app.post("/api/wifi/assets", { ...it, bodyLimit: 3 * 1024 * 1024 }, async (req, reply) => {
+  app.post("/api/wifi/assets", { ...it, bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {
     const parsed = assetBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Upload a PNG, JPEG or WebP image");
     const data = Buffer.from(parsed.data.dataBase64, "base64");
-    if (data.length === 0 || data.length > MAX_ASSET_BYTES) return reply.badRequest("Images must be 2 MB or smaller");
+    if (data.length === 0 || data.length > MAX_ASSET_BYTES) return reply.badRequest("Images must be 4 MB or smaller");
     return reply.code(201).send(await app.wifi.putAsset(parsed.data.mime, data));
   });
 }

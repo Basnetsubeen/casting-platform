@@ -58,6 +58,18 @@ describe("GET /api/portal/config", () => {
       freePlan: { name: "Free", durationMinutes: 60 },
     });
   });
+
+  it("sends the free plan's speed and the layout defaults the page needs", async () => {
+    await store.createPlan({ name: "Free", downKbps: 10000, upKbps: 2000, maxDevices: 1, durationMinutes: 120, isFreePlan: true });
+    const body = (await app.inject({ url: "/api/portal/config" })).json();
+    expect(body.freePlan).toEqual({ name: "Free", durationMinutes: 120, downKbps: 10000, upKbps: 2000 });
+    expect(body).toMatchObject({ layout: "card", theme: "light", showSpeed: true });
+    expect(body).toMatchObject({ logoSize: 52, logoAlign: "left", logoPlate: false, showHotelName: true, backgroundFocusX: 50, backgroundFocusY: 50, backgroundDim: 35 });
+    expect(body.freeNote).toBeTruthy();
+    expect(body.codeHeading).toBeTruthy();
+    expect(body.codeHint).toBeTruthy();
+    expect(body.onlineText).toBeTruthy();
+  });
 });
 
 describe("POST /api/portal/signin", () => {
