@@ -16,17 +16,17 @@ export class FakeIfc {
   port = 0;
   private server?: net.Server;
   private socks = new Set<net.Socket>();
-  constructor(private answerLA = false) {}
+  constructor(private answerLA = true, private charset: "utf-8" | "windows-1252" = "utf-8") {}
 
-  static async listen(answerLA = false): Promise<FakeIfc> {
-    const f = new FakeIfc(answerLA);
+  static async listen(answerLA = true, charset: "utf-8" | "windows-1252" = "utf-8"): Promise<FakeIfc> {
+    const f = new FakeIfc(answerLA, charset);
     f.server = net.createServer((s) => f.adopt(s));
     await new Promise<void>((r) => f.server!.listen(0, "127.0.0.1", r));
     f.port = (f.server.address() as net.AddressInfo).port;
     return f;
   }
 
-  static async dial(port: number, answerLA = false): Promise<FakeIfc> {
+  static async dial(port: number, answerLA = true): Promise<FakeIfc> {
     const f = new FakeIfc(answerLA);
     const s = net.connect(port, "127.0.0.1");
     await new Promise<void>((r) => s.once("connect", r));
@@ -37,7 +37,7 @@ export class FakeIfc {
   private adopt(s: net.Socket): void {
     this.connections++;
     this.socks.add(s);
-    const dec = new FiasDecoder("utf-8");
+    const dec = new FiasDecoder(this.charset);
     s.on("data", (d) => {
       for (const r of dec.push(d)) {
         this.records.push(r);
@@ -49,7 +49,7 @@ export class FakeIfc {
   }
 
   send(r: FiasRecord): void {
-    for (const s of this.socks) s.write(encode(r, "utf-8"));
+    for (const s of this.socks) s.write(encode(r, this.charset));
   }
   drop(): void {
     for (const s of this.socks) s.destroy();

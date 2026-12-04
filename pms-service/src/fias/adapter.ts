@@ -48,6 +48,7 @@ export class FiasAdapter implements Adapter {
   }
 
   start(): void {
+    if (!this.stopped) return;
     this.stopped = false;
     this.state = "connecting";
     if (this.cfg.mode === "listen") this.listen();
@@ -98,6 +99,7 @@ export class FiasAdapter implements Adapter {
 
   private listen(): void {
     const srv = net.createServer((s) => {
+      if (this.stopped) return void s.destroy();
       if (this.sock && this.sock !== s) { const old = this.sock; this.detach(old); old.destroy(); } // newest IFC wins
       this.sock = s;
       this.attach(s);
@@ -148,10 +150,13 @@ export class FiasAdapter implements Adapter {
     this.sock = null;
     if (this.alive) clearInterval(this.alive);
     this.alive = null;
-    if (this.inResync) {
-      this.inResync = false;
-      this.emit({ type: "resyncEnd", complete: false });
-    }
+    this.closeResync();
+  }
+
+  private closeResync(): void {
+    if (!this.inResync) return;
+    this.inResync = false;
+    this.emit({ type: "resyncEnd", complete: false });
   }
 
   private handle(s: net.Socket, r: FiasRecord): void {
@@ -163,9 +168,10 @@ export class FiasAdapter implements Adapter {
     const guestEvent = (e: Parameters<Emit>[0]) => { this.emit(e); this.lastEventAt = new Date().toISOString(); };
     try {
       switch (r.type) {
-        case "LS": this.sendHandshake(s); break;
-        case "DS": this.inResync = true; this.emit({ type: "resyncStart" }); break;
+        case "LS": this.closeResync(); this.sendHandshake(s); break;
+        case "DS": this.closeResync(); this.inResync = true; this.emit({ type: "resyncStart" }); break;
         case "DE":
+          if (!this.inResync) break; // a stray DE must not look like an empty complete snapshot
           this.inResync = false;
           this.emit({ type: "resyncEnd", complete: true });
           this.lastResyncAt = new Date().toISOString();
