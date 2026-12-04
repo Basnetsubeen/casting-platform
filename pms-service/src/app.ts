@@ -96,7 +96,7 @@ export function buildApp(opts: {
         run(next);
         persist(next);
       } catch {
-        await adapter?.stop().catch(() => undefined);
+        await (adapter as Adapter | null)?.stop().catch(() => undefined); // set only if persist failed
         adapter = null;
         config = { adapter: "none" };
         return reply.code(500).send({ message: "Could not start the PMS interface" });
