@@ -1,7 +1,9 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
-import { App } from "./App";
-import { PortalView } from "./views/PortalView";
+
+// Separate bundles: a guest's phone on the Wi-Fi sign-in page downloads only the portal, not the TV app and its fonts.
+const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
+const PortalView = lazy(() => import("./views/PortalView").then((m) => ({ default: m.PortalView })));
 
 const params = new URLSearchParams(window.location.search);
 // The Wi-Fi sign-in page runs before the guest is online; it must not start the TV app's fetches.
@@ -15,5 +17,7 @@ if (isPortal || isPair) {
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>{isPortal ? <PortalView /> : <App />}</React.StrictMode>
+  <React.StrictMode>
+    <Suspense fallback={null}>{isPortal ? <PortalView /> : <App />}</Suspense>
+  </React.StrictMode>
 );

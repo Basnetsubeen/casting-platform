@@ -81,6 +81,13 @@ export type PortalSettings = {
   backgroundFocusX: number;
   backgroundFocusY: number;
   backgroundDim: number;
+  welcomeCast: boolean;
+  welcomeMenus: boolean;
+  welcomePages: boolean;
+  methodRoom: boolean;
+  roomPlanId: string | null;
+  roomHeading: string;
+  roomButton: string;
 };
 
 export const mbps = (kbps: number) => `${+(kbps / 1000).toFixed(1)} Mbps`;

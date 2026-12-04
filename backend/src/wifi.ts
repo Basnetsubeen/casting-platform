@@ -28,6 +28,8 @@ export type WifiCode = {
   firstUsedAt: Date | null;
   /** Staff note such as "Conference room B" — never a guest's name. */
   note: string | null;
+  /** Set on codes made by room-and-surname sign-in; revoked at checkout. */
+  roomNumber: string | null;
   createdBy: string;
   revokedAt: Date | null;
   createdAt: Date;
@@ -198,6 +200,15 @@ export type PortalSettings = {
   backgroundFocusY: number;
   /** Darkening over the photo, 0–80 %. */
   backgroundDim: number;
+  /** What the "You're online" page offers next: a link to cast to the room TV, menus, and the hotel's info pages. */
+  welcomeCast: boolean;
+  welcomeMenus: boolean;
+  welcomePages: boolean;
+  /** Sign in with room number and surname, on roomPlanId; the surname is checked against the name staff entered at check-in. */
+  methodRoom: boolean;
+  roomPlanId: string | null;
+  roomHeading: string;
+  roomButton: string;
 };
 
 export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
@@ -227,4 +238,29 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   backgroundFocusX: 50,
   backgroundFocusY: 50,
   backgroundDim: 35,
+  welcomeCast: true,
+  welcomeMenus: true,
+  welcomePages: true,
+  methodRoom: false,
+  roomPlanId: null,
+  roomHeading: "Staying with us?",
+  roomButton: "Connect",
 };
+
+const NAME_FILLER = new Set(["mr", "mrs", "ms", "miss", "mx", "dr", "prof", "the", "family", "and"]);
+const nameWords = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[\u2019']/g, "")
+    .split(/[^\p{L}]+/u)
+    .filter((w) => w && !NAME_FILLER.has(w));
+
+/** True when every word the guest typed is a whole word of the check-in name (case, accents and titles ignored). */
+export function surnameMatches(guestName: string, input: string): boolean {
+  const typed = nameWords(input);
+  if (typed.length === 0 || typed.some((w) => w.length < 2)) return false;
+  const known = new Set(nameWords(guestName));
+  return typed.every((w) => known.has(w));
+}

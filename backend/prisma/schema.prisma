@@ -280,11 +280,14 @@ model WifiCode {
   firstUsedAt DateTime?
   /// Staff note ("Conference room B"); never a guest's name.
   note        String?
+  /// Set on codes made by room-and-surname sign-in; revoked at checkout.
+  roomNumber  String?
   createdBy   String
   revokedAt   DateTime?
   createdAt   DateTime     @default(now())
 
   @@index([createdAt])
+  @@index([roomNumber])
 }
 
 enum WifiMethod {

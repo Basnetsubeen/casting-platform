@@ -191,6 +191,15 @@ describe("portal design", () => {
   });
 
   it("saves logo placement and background photo framing within limits", async () => {
+    const plan = (await as("IT_TECHNICIAN", "POST", "/api/wifi/plans", planBody)).json();
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { methodRoom: true, roomPlanId: null })).statusCode).toBe(400);
+    const room = await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { methodRoom: true, roomPlanId: plan.id, roomHeading: "Staying with us?", roomButton: "Connect" });
+    expect(room.json()).toMatchObject({ methodRoom: true, roomPlanId: plan.id, roomHeading: "Staying with us?" });
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { roomPlanId: "no-such-plan" })).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { methodRoom: false })).statusCode).toBe(200);
+    const welcome = { welcomeCast: false, welcomeMenus: true, welcomePages: false };
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", welcome)).json()).toMatchObject(welcome);
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { welcomeMenus: "yes" })).statusCode).toBe(400);
     const look = { logoSize: 96, logoAlign: "center", logoPlate: true, showHotelName: false, backgroundFocusX: 30, backgroundFocusY: 75, backgroundDim: 50 };
     const res = await as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", look);
     expect(res.statusCode).toBe(200);

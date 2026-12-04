@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { defaultApiBase } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
+import { retryDelay } from "../utils/useLiveData";
+import { PortalWelcome } from "./PortalWelcome";
 import "./portal.css";
 
 const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
+
+type Method = "terms" | "room" | "code";
 
 export type PortalConfig = {
   hotelName: string;
@@ -17,6 +21,9 @@ export type PortalConfig = {
   codeButton: string;
   methodTerms: boolean;
   methodCode: boolean;
+  methodRoom?: boolean;
+  roomHeading?: string;
+  roomButton?: string;
   layout: "card" | "cover" | "split";
   theme: "light" | "dark";
   showSpeed: boolean;
@@ -31,6 +38,9 @@ export type PortalConfig = {
   backgroundFocusX?: number;
   backgroundFocusY?: number;
   backgroundDim?: number;
+  welcomeCast?: boolean;
+  welcomeMenus?: boolean;
+  welcomePages?: boolean;
   freePlan?: { name: string; durationMinutes: number; downKbps?: number; upKbps?: number } | null;
 };
 
@@ -105,8 +115,10 @@ export function PortalView() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [agreed, setAgreed] = useState(false);
-  const [error, setError] = useState<{ method: "code" | "terms"; text: string } | null>(null);
-  const [busy, setBusy] = useState<"code" | "terms" | null>(null);
+  const [room, setRoom] = useState("");
+  const [surname, setSurname] = useState("");
+  const [error, setError] = useState<{ method: Method; text: string } | null>(null);
+  const [busy, setBusy] = useState<Method | null>(null);
   const [showTerms, setShowTerms] = useState(false);
   const termsLinkRef = useRef<HTMLButtonElement>(null);
 
@@ -121,15 +133,35 @@ export function PortalView() {
       window.parent?.postMessage({ type: "portal-preview-ready" }, "*");
       return () => window.removeEventListener("message", onMessage);
     }
-    Promise.all([
-      fetchWithTimeout(`${API_BASE}/api/portal/config`, undefined, 10_000).then((r) => r.json() as Promise<PortalConfig>),
-      fetchWithTimeout(`${API_BASE}/api/portal/status`, undefined, 10_000).then((r) => r.json() as Promise<Status>),
-    ])
-      .then(([c, s]) => {
-        setConfig(c);
-        setStatus(s);
-      })
-      .catch(() => setLoadError("Can't reach the hotel's Wi-Fi service. Check you're connected to the hotel network and reload."));
+    // Retries by itself (2 s, 4 s, 8 s …): the guest may have opened the page while the phone was still joining.
+    let cancelled = false;
+    let timer: number | undefined;
+    let failures = 0;
+    const json = async <T,>(path: string) => {
+      const r = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (await r.json()) as T;
+    };
+    const load = () =>
+      Promise.all([json<PortalConfig>("/api/portal/config"), json<Status>("/api/portal/status")]).then(
+        ([c, s]) => {
+          if (cancelled) return;
+          setConfig(c);
+          setStatus(s);
+          setLoadError(null);
+        },
+        () => {
+          if (cancelled) return;
+          failures += 1;
+          setLoadError("Can't reach the hotel's Wi-Fi service yet. Make sure you're on the hotel Wi-Fi; this page keeps trying.");
+          timer = window.setTimeout(load, retryDelay(failures, 30_000));
+        },
+      );
+    load();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [preview]);
 
   useEffect(() => {
@@ -143,7 +175,7 @@ export function PortalView() {
     };
   }, [showTerms]);
 
-  async function signIn(body: { method: "terms" } | { method: "code"; code: string }) {
+  async function signIn(body: { method: "terms" } | { method: "code"; code: string } | { method: "room"; room: string; surname: string }) {
     if (preview) return;
     setBusy(body.method);
     setError(null);
@@ -188,7 +220,10 @@ export function PortalView() {
     "--logo-size": `${config.logoSize ?? 52}px`,
   } as React.CSSProperties;
 
-  const both = config.methodCode && config.methodTerms;
+  const methodRoom = config.methodRoom === true;
+  // The first option leads with a filled button; each later one sits under an "or" divider with its heading.
+  const roomFirst = methodRoom && !config.methodTerms;
+  const codeFirst = config.methodCode && !config.methodTerms && !methodRoom;
   const layout = config.layout ?? "card";
   const free = config.freePlan;
   const showSpeed = config.showSpeed !== false;
@@ -234,6 +269,12 @@ export function PortalView() {
               <p className="portal-muted">{until(status.expiresAt)}</p>
               {showSpeed && status.downKbps ? <p className="portal-muted">{speed(status.downKbps)}</p> : null}
               {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
+              <PortalWelcome
+                apiBase={API_BASE}
+                cast={config.welcomeCast !== false}
+                showMenus={config.welcomeMenus !== false}
+                showPages={config.welcomePages !== false}
+              />
             </div>
           ) : (
             <>
@@ -268,7 +309,55 @@ export function PortalView() {
                 </div>
               )}
 
-              {both && <div className="portal-or"><span>{config.codeHeading || "Have an access code?"}</span></div>}
+              {methodRoom && !roomFirst && <div className="portal-or"><span>{config.roomHeading || "Staying with us?"}</span></div>}
+
+              {methodRoom && (
+                <form
+                  className="portal-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (room.trim() && surname.trim()) void signIn({ method: "room", room, surname });
+                  }}
+                >
+                  {roomFirst && <p className="portal-label">{config.roomHeading || "Staying with us?"}</p>}
+                  <div className="portal-room-row">
+                    <label className="portal-field">
+                      <span className="portal-field-label">Room</span>
+                      <input
+                        className="portal-input"
+                        value={room}
+                        onChange={(e) => setRoom(e.target.value)}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        aria-invalid={error?.method === "room"}
+                        aria-describedby={error?.method === "room" ? "portal-error" : undefined}
+                      />
+                    </label>
+                    <label className="portal-field">
+                      <span className="portal-field-label">Surname</span>
+                      <input
+                        className="portal-input"
+                        value={surname}
+                        onChange={(e) => setSurname(e.target.value)}
+                        autoComplete="family-name"
+                        autoCapitalize="words"
+                        spellCheck={false}
+                        aria-invalid={error?.method === "room"}
+                        aria-describedby={error?.method === "room" ? "portal-error" : undefined}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    className={roomFirst ? "portal-button" : "portal-button portal-button-outline"}
+                    type="submit"
+                    disabled={preview || busy !== null || !room.trim() || !surname.trim()}
+                  >
+                    {busy === "room" ? "Connecting…" : config.roomButton || "Connect"}
+                  </button>
+                </form>
+              )}
+
+              {config.methodCode && !codeFirst && <div className="portal-or"><span>{config.codeHeading || "Have an access code?"}</span></div>}
 
               {config.methodCode && (
                 <form
@@ -278,7 +367,7 @@ export function PortalView() {
                     if (code.trim()) void signIn({ method: "code", code });
                   }}
                 >
-                  {!both && <label className="portal-label" htmlFor="portal-code">{config.codeHeading || "Access code"}</label>}
+                  {codeFirst && <label className="portal-label" htmlFor="portal-code">{config.codeHeading || "Access code"}</label>}
                   <div className="portal-code-row">
                     <input
                       id="portal-code"
@@ -296,7 +385,7 @@ export function PortalView() {
                       aria-describedby={error?.method === "code" ? "portal-error" : undefined}
                     />
                     <button
-                      className={both ? "portal-button portal-button-outline" : "portal-button"}
+                      className={codeFirst ? "portal-button" : "portal-button portal-button-outline"}
                       type="submit"
                       disabled={preview || busy !== null || !code.trim()}
                     >

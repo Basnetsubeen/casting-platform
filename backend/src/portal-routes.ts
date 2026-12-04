@@ -1,15 +1,62 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { zodMessage } from "./zod-message.js";
-import { CODE_MESSAGES, DEFAULT_PORTAL_SETTINGS, checkCode, normalizeCode, resolveRate, termsExpiry, type PortalSettings } from "./wifi.js";
+import {
+  CODE_MESSAGES,
+  DEFAULT_PORTAL_SETTINGS,
+  checkCode,
+  codeStatus,
+  generateCode,
+  normalizeCode,
+  resolveRate,
+  surnameMatches,
+  termsExpiry,
+  type PortalSettings,
+  type WifiCode,
+  type WifiPlan,
+} from "./wifi.js";
+import { DuplicateCodeError } from "./wifi-store.js";
 
 const signinBody = z.discriminatedUnion("method", [
   z.object({ method: z.literal("terms") }),
   z.object({ method: z.literal("code"), code: z.string().min(1).max(40) }),
+  z.object({ method: z.literal("room"), room: z.string().max(20), surname: z.string().max(80) }),
 ]);
+
+// Same answer for every miss, so the form can't be used to find out who is in which room.
+const ROOM_NO_MATCH = "We couldn't match that room number and surname. Check them, or ask the front desk.";
 
 const MAX_FAILED_CODES = 10;
 const FAIL_WINDOW_MS = 10 * 60_000;
+
+/** Checkout: revoke the room's sign-in code so the reconciler disconnects its devices. */
+export async function endRoomStay(app: FastifyInstance, roomNumber: string): Promise<void> {
+  const codes = await app.wifi.roomCodes(roomNumber);
+  if (codes.length === 0) return;
+  const now = new Date();
+  for (const c of codes) await app.wifi.updateCode(c.id, { revokedAt: now });
+  app.reconciler.kick();
+}
+
+/** The stay's code: the room's live code, or a new one on the room plan. */
+async function stayCode(app: FastifyInstance, room: string, plan: WifiPlan, now: Date): Promise<WifiCode> {
+  const live = (await app.wifi.roomCodes(room)).find((c) => c.planId === plan.id && codeStatus(c, plan, now) !== "expired");
+  if (live) return live;
+  for (let i = 0; ; i++) {
+    try {
+      const [code] = await app.wifi.createCodes([generateCode()], {
+        kind: "GUEST",
+        planId: plan.id,
+        createdBy: "room-signin",
+        note: `Room ${room}`,
+        roomNumber: room,
+      });
+      return code;
+    } catch (error) {
+      if (!(error instanceof DuplicateCodeError) || i >= 4) throw error;
+    }
+  }
+}
 
 export async function portalSettings(app: FastifyInstance): Promise<PortalSettings> {
   return { ...DEFAULT_PORTAL_SETTINGS, ...(await app.wifi.getPortalSettings()) };
@@ -94,7 +141,8 @@ export function registerPortalRoutes(app: FastifyInstance) {
       return { online: true, planName: plan.name, expiresAt };
     }
 
-    if (!settings.methodCode) return reply.forbidden("This sign-in option is turned off.");
+    const enabled = parsed.data.method === "room" ? settings.methodRoom && !!settings.roomPlanId : settings.methodCode;
+    if (!enabled) return reply.forbidden("This sign-in option is turned off.");
     const tries = recentFailures(req.ip, now.getTime());
     if (tries.length >= MAX_FAILED_CODES) {
       return reply.tooManyRequests("Too many tries. Wait a few minutes or ask the front desk.");
@@ -105,14 +153,34 @@ export function registerPortalRoutes(app: FastifyInstance) {
     tries.push(attempt);
     const fail = (message: string) => reply.badRequest(message);
 
-    const code = await app.wifi.findCode(normalizeCode(parsed.data.code));
-    if (!code) return fail(CODE_MESSAGES.UNKNOWN);
-    const plan = await app.wifi.getPlan(code.planId);
-    if (!plan) return fail(CODE_MESSAGES.UNKNOWN);
-    const mac = await identify(req.ip, reply);
+    let code: WifiCode | null;
+    let plan: WifiPlan | null;
+    let mac: string | null = null;
+    if (parsed.data.method === "room") {
+      const room = parsed.data.room.trim();
+      const guest = room ? await app.wifi.roomGuest(room) : null;
+      if (!guest?.isActive || !guest.guestName || !surnameMatches(guest.guestName, parsed.data.surname)) return fail(ROOM_NO_MATCH);
+      plan = await app.wifi.getPlan(settings.roomPlanId!);
+      if (!plan?.active) return reply.serviceUnavailable("Room Wi-Fi isn't available right now. Ask the front desk.");
+      // Identify before making a code, so a device we can't see leaves nothing behind.
+      mac = await identify(req.ip, reply);
+      if (!mac) return;
+      code = await stayCode(app, room, plan, now);
+    } else {
+      code = await app.wifi.findCode(normalizeCode(parsed.data.code));
+      if (!code) return fail(CODE_MESSAGES.UNKNOWN);
+      plan = await app.wifi.getPlan(code.planId);
+      if (!plan) return fail(CODE_MESSAGES.UNKNOWN);
+    }
+    mac ??= await identify(req.ip, reply);
     if (!mac) return;
     const check = checkCode(code, plan, await app.wifi.activeByCode(code.id), mac, now);
-    if (!check.ok) return fail(check.message);
+    if (!check.ok) {
+      if (parsed.data.method === "room" && check.reason === "FULL") {
+        return fail("Your room is already using all its Wi-Fi devices. Ask the front desk to add more.");
+      }
+      return fail(check.message);
+    }
 
     const list = failures.get(req.ip) ?? [];
     if (list.includes(attempt)) list.splice(list.indexOf(attempt), 1);

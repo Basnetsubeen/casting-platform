@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
-import { registerPortalRoutes } from "../src/portal-routes.js";
+import { endRoomStay, registerPortalRoutes } from "../src/portal-routes.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
 import type { WifiReconciler } from "../src/wifi-reconcile.js";
 import { buildTestApp } from "./helpers.js";
@@ -64,6 +64,7 @@ describe("GET /api/portal/config", () => {
     const body = (await app.inject({ url: "/api/portal/config" })).json();
     expect(body.freePlan).toEqual({ name: "Free", durationMinutes: 120, downKbps: 10000, upKbps: 2000 });
     expect(body).toMatchObject({ layout: "card", theme: "light", showSpeed: true });
+    expect(body).toMatchObject({ welcomeCast: true, welcomeMenus: true, welcomePages: true });
     expect(body).toMatchObject({ logoSize: 52, logoAlign: "left", logoPlate: false, showHotelName: true, backgroundFocusX: 50, backgroundFocusY: 50, backgroundDim: 35 });
     expect(body.freeNote).toBeTruthy();
     expect(body.codeHeading).toBeTruthy();
@@ -178,5 +179,76 @@ describe("GET /api/portal/assets/:id", () => {
     expect(res.headers["cache-control"]).toBe("public, max-age=86400");
     expect(res.rawPayload).toEqual(Buffer.from([137, 80, 78, 71]));
     expect((await app.inject({ url: "/api/portal/assets/nope" })).statusCode).toBe(404);
+  });
+});
+
+describe("room number and surname sign-in", () => {
+  const NO_MATCH = "We couldn't match that room number and surname. Check them, or ask the front desk.";
+
+  async function stayPlan(maxDevices = 2) {
+    const plan = await store.createPlan({ name: "Stay", downKbps: 20000, upKbps: 5000, maxDevices, durationMinutes: 1440 });
+    store.rooms.set("101", { isActive: true, guestName: "Jane Müller" });
+    await store.savePortalSettings({ methodRoom: true, roomPlanId: plan.id });
+    return plan;
+  }
+
+  it("signs a checked-in guest in on the hotel's stay plan, through a code kept for the stay", async () => {
+    await stayPlan();
+    const res = await signin({ method: "room", room: " 101 ", surname: "MULLER" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ online: true, planName: "Stay" });
+    const [code] = [...store.codes.values()];
+    expect(code).toMatchObject({ roomNumber: "101", kind: "GUEST", note: "Room 101" });
+    const [s] = await store.activeSessions();
+    expect(s).toMatchObject({ mac: MAC, method: "CODE", codeId: code.id, downKbps: 20000 });
+    expect(kicks).toBe(1);
+  });
+
+  it("reuses the stay's code for the next sign-in instead of making a new one", async () => {
+    await stayPlan();
+    await signin({ method: "room", room: "101", surname: "Müller" });
+    await signin({ method: "room", room: "101", surname: "Müller" }, MOVED_IP);
+    expect(store.codes.size).toBe(1);
+  });
+
+  it("gives the same answer for a wrong surname, a title, an empty room and an unknown room", async () => {
+    await stayPlan();
+    store.rooms.set("102", { isActive: true, guestName: null });
+    for (const body of [
+      { room: "101", surname: "Smith" },
+      { room: "101", surname: "Jane Mül" },
+      { room: "102", surname: "Müller" },
+      { room: "999", surname: "Müller" },
+    ]) {
+      const res = await signin({ method: "room", ...body });
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+      expect(res.json().message).toBe(NO_MATCH);
+    }
+    expect(store.codes.size).toBe(0);
+  });
+
+  it("counts wrong guesses toward the same limit as wrong codes", async () => {
+    await stayPlan();
+    for (let i = 0; i < 10; i++) await signin({ method: "room", room: "101", surname: `guess${i}` });
+    expect((await signin({ method: "room", room: "101", surname: "Müller" })).statusCode).toBe(429);
+  });
+
+  it("is refused when the hotel hasn't turned it on", async () => {
+    store.rooms.set("101", { isActive: true, guestName: "Jane Müller" });
+    expect((await signin({ method: "room", room: "101", surname: "Müller" })).statusCode).toBe(403);
+  });
+
+  it("ends the stay's Wi-Fi when the guest checks out", async () => {
+    await stayPlan();
+    await signin({ method: "room", room: "101", surname: "Müller" });
+    const before = kicks;
+    await endRoomStay(app, "101");
+    const [code] = [...store.codes.values()];
+    expect(code.revokedAt).toBeInstanceOf(Date);
+    expect(kicks).toBe(before + 1);
+    // A new guest in the same room gets a fresh code.
+    store.rooms.set("101", { isActive: true, guestName: "Sam Lee" });
+    expect((await signin({ method: "room", room: "101", surname: "Lee" })).statusCode).toBe(200);
+    expect(store.codes.size).toBe(2);
   });
 });

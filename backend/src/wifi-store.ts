@@ -6,7 +6,7 @@ export type PlanCreate = Pick<WifiPlan, "name" | "downKbps" | "upKbps" | "maxDev
   Partial<Pick<WifiPlan, "isFreePlan" | "active">>;
 export type PlanPatch = Partial<Omit<WifiPlan, "id" | "createdAt" | "updatedAt">>;
 export type CodeCreate = { kind: WifiCodeKind; planId: string; createdBy: string } & Partial<
-  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "validFrom" | "validUntil" | "note">
+  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "validFrom" | "validUntil" | "note" | "roomNumber">
 >;
 export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validUntil">>;
 export type SessionStart = Pick<
@@ -59,6 +59,11 @@ export interface WifiStore {
   /** Only what was saved; callers merge DEFAULT_PORTAL_SETTINGS. */
   getPortalSettings(): Promise<Partial<PortalSettings>>;
   savePortalSettings(settings: Partial<PortalSettings>): Promise<void>;
+
+  /** The room's check-in state, or null for an unknown room. */
+  roomGuest(roomNumber: string): Promise<{ isActive: boolean; guestName: string | null } | null>;
+  /** The room's codes that aren't revoked. */
+  roomCodes(roomNumber: string): Promise<WifiCode[]>;
 }
 
 const newest = <T extends { createdAt?: Date; startedAt?: Date }>(a: T, b: T) =>
@@ -70,6 +75,14 @@ export class MemoryWifiStore implements WifiStore {
   sessions = new Map<string, WifiSession>();
   usageRows = new Map<string, UsageRow>();
   assets = new Map<string, Asset>();
+  rooms = new Map<string, { isActive: boolean; guestName: string | null }>();
+
+  async roomGuest(roomNumber: string) {
+    return this.rooms.get(roomNumber) ?? null;
+  }
+  async roomCodes(roomNumber: string) {
+    return [...this.codes.values()].filter((c) => c.roomNumber === roomNumber && !c.revokedAt);
+  }
 
   async listPlans() {
     return [...this.plans.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -108,6 +121,7 @@ export class MemoryWifiStore implements WifiStore {
         validUntil: null,
         firstUsedAt: null,
         note: null,
+        roomNumber: null,
         revokedAt: null,
         createdAt: new Date(),
         ...data,
@@ -242,6 +256,14 @@ const toDbPatch = (p: SessionPatch) => ({
 
 export class PrismaWifiStore implements WifiStore {
   constructor(private readonly db: PrismaClient) {}
+
+  async roomGuest(roomNumber: string) {
+    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true } });
+    return room ? { isActive: room.isActive, guestName: room.guestDisplayName } : null;
+  }
+  roomCodes(roomNumber: string) {
+    return this.db.wifiCode.findMany({ where: { roomNumber, revokedAt: null } });
+  }
 
   listPlans() {
     return this.db.wifiPlan.findMany({ orderBy: { name: "asc" } });

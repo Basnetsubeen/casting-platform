@@ -63,6 +63,13 @@ const portalBody = z
     backgroundFocusX: z.number().min(0).max(100),
     backgroundFocusY: z.number().min(0).max(100),
     backgroundDim: z.number().int().min(0).max(80),
+    welcomeCast: z.boolean(),
+    welcomeMenus: z.boolean(),
+    welcomePages: z.boolean(),
+    methodRoom: z.boolean(),
+    roomPlanId: z.string().max(64).nullable(),
+    roomHeading: z.string().trim().min(1).max(80),
+    roomButton: z.string().trim().min(1).max(40),
   })
   .partial();
 const ASSET_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
@@ -245,7 +252,9 @@ export function registerWifiRoutes(app: FastifyInstance) {
     const parsed = portalBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const next = { ...(await portalSettings(app)), ...parsed.data };
-    if (!next.methodTerms && !next.methodCode) return reply.badRequest("Keep at least one sign-in option on");
+    if (!next.methodTerms && !next.methodCode && !next.methodRoom) return reply.badRequest("Keep at least one sign-in option on");
+    if (next.roomPlanId && !(await app.wifi.getPlan(next.roomPlanId))) return reply.badRequest("Choose a plan for room sign-in");
+    if (next.methodRoom && !next.roomPlanId) return reply.badRequest("Choose a plan for room sign-in");
     await app.wifi.savePortalSettings(parsed.data);
     return portalSettings(app);
   });

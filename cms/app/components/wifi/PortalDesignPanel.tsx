@@ -48,6 +48,7 @@ export default function PortalDesignPanel() {
   const { token } = useCmsAuth();
   const [form, setForm] = useState<PortalSettings | null>(null);
   const [freePlan, setFreePlan] = useState<FreePlan | null>(null);
+  const [plans, setPlans] = useState<Plan[]>([]);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState<"logoAssetId" | "backgroundAssetId" | null>(null);
@@ -59,6 +60,7 @@ export default function PortalDesignPanel() {
     Promise.all([api<PortalSettings>(token, "/api/wifi/portal"), api<Plan[]>(token, "/api/wifi/plans")]).then(
       ([s, plans]) => {
         setForm(s);
+        setPlans(plans.filter((p) => p.active));
         const free = plans.find((p) => p.isFreePlan && p.active);
         setFreePlan(free ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps } : null);
       },
@@ -303,7 +305,33 @@ export default function PortalDesignPanel() {
             <input type="checkbox" checked={form.methodTerms} onChange={(e) => set("methodTerms", e.target.checked)} />
             <span>Accept the terms{freePlan ? ` (free plan: ${freePlan.name})` : " (needs a free plan under Plans)"}</span>
           </label>
+          <label className="toggle">
+            <input type="checkbox" checked={form.methodRoom} onChange={(e) => set("methodRoom", e.target.checked)} />
+            <span>Room number and surname (checked against the guest name entered at check-in)</span>
+          </label>
         </fieldset>
+
+        {form.methodRoom && (
+          <div className="form-grid">
+            <label className="field">
+              <span>Plan for room sign-in</span>
+              <select className="input" required value={form.roomPlanId ?? ""} onChange={(e) => set("roomPlanId", e.target.value || null)}>
+                <option value="">Choose a plan</option>
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Room sign-in heading</span>
+              <input className="input" required maxLength={80} value={form.roomHeading} onChange={(e) => set("roomHeading", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Room sign-in button</span>
+              <input className="input" required maxLength={40} value={form.roomButton} onChange={(e) => set("roomButton", e.target.value)} />
+            </label>
+          </div>
+        )}
 
         <div className="form-grid">
           <label className="field">
@@ -337,13 +365,29 @@ export default function PortalDesignPanel() {
           </label>
         </div>
 
+        <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
+          <legend className="field" style={{ marginBottom: 8 }}>After guests connect, also show</legend>
+          <label className="toggle">
+            <input type="checkbox" checked={form.welcomeCast} onChange={(e) => set("welcomeCast", e.target.checked)} />
+            <span>A button to cast to their room TV</span>
+          </label>
+          <label className="toggle">
+            <input type="checkbox" checked={form.welcomeMenus} onChange={(e) => set("welcomeMenus", e.target.checked)} />
+            <span>Menus (from Guest content)</span>
+          </label>
+          <label className="toggle">
+            <input type="checkbox" checked={form.welcomePages} onChange={(e) => set("welcomePages", e.target.checked)} />
+            <span>Hotel information pages (from Guest content)</span>
+          </label>
+        </fieldset>
+
         <label className="field">
           <span>Terms of use</span>
           <textarea className="input" rows={6} maxLength={5000} value={form.termsText} onChange={(e) => set("termsText", e.target.value)} />
         </label>
 
         <div>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !isHex(form.brandColor) || (!form.methodCode && !form.methodTerms)}>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !isHex(form.brandColor) || (!form.methodCode && !form.methodTerms && !form.methodRoom) || (form.methodRoom && !form.roomPlanId)}>
             {busy ? "Saving…" : "Save"}
           </button>
         </div>

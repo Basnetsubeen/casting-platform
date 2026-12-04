@@ -7,6 +7,7 @@ import {
   localDay,
   normalizeCode,
   resolveRate,
+  surnameMatches,
   termsExpiry,
   type WifiCode,
   type WifiPlan,
@@ -140,5 +141,23 @@ describe("dates", () => {
   it("uses the gateway's local date for a day", () => {
     expect(localDay(new Date(2026, 11, 3, 23, 59))).toBe("2026-12-03");
     expect(localDay(new Date(2026, 0, 5, 0, 1))).toBe("2026-01-05");
+  });
+});
+
+describe("surnameMatches", () => {
+  it("matches the surname in the name staff typed at check-in, ignoring case and accents", () => {
+    expect(surnameMatches("Jane Müller", "muller")).toBe(true);
+    expect(surnameMatches("Jane Müller", "MÜLLER")).toBe(true);
+    expect(surnameMatches("Mr. & Mrs. O'Brien", "o'brien")).toBe(true);
+    expect(surnameMatches("Ana García-López", "García-López")).toBe(true);
+    expect(surnameMatches("Ana García-López", "lopez")).toBe(true);
+  });
+
+  it("refuses titles, fragments and empty input", () => {
+    expect(surnameMatches("Mr Smith", "mr")).toBe(false);
+    expect(surnameMatches("The Smith family", "family")).toBe(false);
+    expect(surnameMatches("Jane Smith", "smi")).toBe(false);
+    expect(surnameMatches("Jane Smith", " ")).toBe(false);
+    expect(surnameMatches("Jane Smith", "smith jones")).toBe(false);
   });
 });

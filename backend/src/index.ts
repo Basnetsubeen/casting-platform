@@ -13,7 +13,7 @@ import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
-import { registerPortalRoutes } from "./portal-routes.js";
+import { endRoomStay, registerPortalRoutes } from "./portal-routes.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
@@ -188,6 +188,8 @@ app.put(
       where: { roomNumber },
       data: { guestDisplayName: nextName },
     });
+    // A new name or a checkout ends the last guest's room Wi-Fi.
+    if ((existing.guestDisplayName ?? null) !== nextName) await endRoomStay(app, roomNumber);
 
     return {
       roomNumber: updated.roomNumber,
