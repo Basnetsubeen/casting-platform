@@ -664,12 +664,21 @@ const menuItemSchema = z.object({
   isAvailable: z.boolean().optional(),
 });
 
+// Public: guests and TVs see only menus that are on, with dishes that are available.
 app.get("/api/menus", async () => {
-  const menus = await prisma.hotelMenu.findMany({
+  return prisma.hotelMenu.findMany({
+    where: { isActive: true },
+    include: { items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" } } },
+    orderBy: { sortOrder: "asc" },
+  });
+});
+
+// The console also needs what is switched off.
+app.get("/api/admin/menus", { preHandler: requirePermission("content.manage") }, async () => {
+  return prisma.hotelMenu.findMany({
     include: { items: { orderBy: { sortOrder: "asc" } } },
     orderBy: { sortOrder: "asc" },
   });
-  return menus;
 });
 
 app.post("/api/menus", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

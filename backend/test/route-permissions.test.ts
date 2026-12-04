@@ -39,6 +39,7 @@ const EXPECTED: Record<string, string> = {
   "DELETE /api/services/:id": "content.manage",
   "POST /api/pages": "content.manage",
   "GET /api/admin/pages": "content.manage",
+  "GET /api/admin/menus": "content.manage",
   "PUT /api/pages/:id": "content.manage",
   "DELETE /api/pages/:id": "content.manage",
   "POST /api/schedules": "content.manage",

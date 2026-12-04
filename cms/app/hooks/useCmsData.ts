@@ -18,12 +18,12 @@ export function useCmsData(token: string | null) {
 
   const reloadMenus = useCallback(async () => {
     try {
-      const res = await fetch(`${backendUrl}/api/menus`);
+      const res = await fetch(`${backendUrl}/api/admin/menus`, { headers: { Authorization: `Bearer ${token}` } });
       if (res.ok) setMenus(await res.json());
     } catch (e) {
       console.error(e);
     }
-  }, []);
+  }, [token]);
 
   const loadAllData = useCallback(async () => {
     try {
@@ -35,7 +35,7 @@ export function useCmsData(token: string | null) {
         schedulesRes,
         mediaRes,
       ] = await Promise.all([
-        fetch(`${backendUrl}/api/menus`),
+        fetch(`${backendUrl}/api/admin/menus`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${backendUrl}/api/announcements`),
         fetch(`${backendUrl}/api/services`),
         fetch(`${backendUrl}/api/admin/pages`, { headers: { Authorization: `Bearer ${token}` } }),
