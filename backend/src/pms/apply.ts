@@ -5,6 +5,8 @@ import type { PmsEventBody, PmsGuest } from "./types.js";
 export type PmsHooks = { endStay(room: string): Promise<void>; rotatePairing(room: string): Promise<void> };
 export type PmsSettings = { nameFormat: string; ignoreZeros: boolean };
 type CheckIn = Extract<PmsEventBody, { type: "checkIn" }>;
+/** Open resync: rooms a complete resync must not clear, plus counts for the summary row. */
+type Resync = { keep: Set<string>; rooms: number; changed: number };
 type Outcome = Omit<PmsLogEntry, "type" | "reservationId">;
 
 const hasGuest = (r: RoomGuestRow) =>
@@ -25,7 +27,7 @@ const errorName = (err: unknown) => (err instanceof Error ? err.constructor.name
  */
 export class PmsApplier {
   private chain: Promise<void> = Promise.resolve();
-  private snapshot: CheckIn[] | null = null;
+  private resync: Resync | null = null;
 
   constructor(
     private store: PmsStore,
@@ -48,24 +50,35 @@ export class PmsApplier {
   }
 
   private async handle(e: PmsEventBody, s: PmsSettings) {
+    const rs = this.resync;
+    const keep = (room: string) => rs?.keep.add(roomKey(room, s.ignoreZeros));
     switch (e.type) {
       case "resyncStart":
-        if (this.snapshot) await this.endResync(false, s);
-        this.snapshot = [];
+        if (rs) await this.summary(rs, false, 0); // abandoned: nothing cleared
+        this.resync = { keep: new Set(), rooms: 0, changed: 0 };
         return;
       case "resyncEnd":
-        if (this.snapshot) await this.endResync(e.complete, s);
+        if (rs) await this.endResync(rs, e.complete, s);
         return;
-      case "checkIn":
-        if (this.snapshot) this.snapshot.push(e);
-        else await this.log(e, await this.checkIn(e, s));
+      case "checkIn": {
+        keep(e.room);
+        if (rs) rs.rooms++;
+        const o = await this.checkIn(e, s);
+        if (rs && o.result === "APPLIED") rs.changed++;
+        // Unchanged snapshot entries aren't logged one by one: OHIP sends a full snapshot every 2 minutes.
+        if (!rs || o.result !== "IGNORED") await this.log(e, o);
         return;
+      }
       case "checkOut":
         return this.log(e, await this.checkOut(e, s));
       case "guestChange":
+        keep(e.room);
         return this.log(e, await this.guestChange(e, s));
       case "roomMove":
+        keep(e.toRoom);
         return this.log(e, await this.roomMove(e, s));
+      default:
+        return this.safeLog({ type: "unknown", room: null, reservationId: null, result: "IGNORED", note: "unknown event type" });
     }
   }
 
@@ -78,10 +91,11 @@ export class PmsApplier {
     await this.store.setGuest(room, { guest, reservationId, departure, displayName: formatName(s.nameFormat, guest) });
   }
 
+  /** Hooks first: if one fails the guest stays, so the next check-in still ends the old Wi-Fi stay. */
   private async checkOutRoom(room: string) {
-    await this.store.clearGuest(room);
     await this.hooks.endStay(room);
     await this.hooks.rotatePairing(room);
+    await this.store.clearGuest(room);
   }
 
   /** Same reservation already in the room: write only what changed; a new surname ends the Wi-Fi stay. */
@@ -89,11 +103,11 @@ export class PmsApplier {
     const room = r.roomNumber;
     const unchanged =
       r.guestSource === "PMS" &&
-      r.guestTitle === guest.title &&
-      r.guestFirstName === guest.firstName &&
-      r.guestLastName === guest.lastName &&
-      r.guestLanguage === guest.language &&
-      r.guestVip === guest.vip &&
+      (r.guestTitle ?? null) === (guest.title ?? null) &&
+      (r.guestFirstName ?? null) === (guest.firstName ?? null) &&
+      (r.guestLastName ?? null) === (guest.lastName ?? null) &&
+      (r.guestLanguage ?? null) === (guest.language ?? null) &&
+      (r.guestVip ?? null) === (guest.vip ?? null) &&
       r.guestDisplayName === formatName(s.nameFormat, guest) &&
       (r.guestDeparture?.getTime() ?? null) === (departure?.getTime() ?? null);
     if (unchanged) return { room, result: "IGNORED", note: "no change" };
@@ -153,26 +167,13 @@ export class PmsApplier {
     return { room: from.roomNumber, result: "APPLIED", note: `moved to ${to.roomNumber}` };
   }
 
-  /** Unchanged snapshot entries aren't logged one by one: OHIP sends a full snapshot every 2 minutes. */
-  private async endResync(complete: boolean, s: PmsSettings) {
-    const buffered = this.snapshot ?? [];
-    this.snapshot = null;
-    let changed = 0;
+  private async endResync(rs: Resync, complete: boolean, s: PmsSettings) {
+    this.resync = null;
     let out = 0;
-    for (const c of buffered) {
-      try {
-        const o = await this.checkIn(c, s);
-        if (o.result === "APPLIED") changed++;
-        if (o.result !== "IGNORED") await this.log(c, o);
-      } catch (err) {
-        await this.fail(c, err);
-      }
-    }
     if (complete) {
-      const keys = new Set(buffered.map((c) => roomKey(c.room, s.ignoreZeros)));
       // Only PMS guests: staff-entered (MANUAL) guests are never cleared by a resync.
       for (const r of await this.store.rooms()) {
-        if (r.guestSource !== "PMS" || keys.has(roomKey(r.roomNumber, s.ignoreZeros))) continue;
+        if (r.guestSource !== "PMS" || rs.keep.has(roomKey(r.roomNumber, s.ignoreZeros))) continue;
         const entry = { type: "checkOut", room: r.roomNumber, reservationId: r.reservationId };
         try {
           await this.checkOutRoom(r.roomNumber);
@@ -183,8 +184,13 @@ export class PmsApplier {
         }
       }
     }
-    const note = `${complete ? "complete" : "incomplete"}, ${buffered.length} rooms, ${changed} changed, ${out} checked out`;
-    await this.safeLog({ type: "resync", room: null, reservationId: null, result: "APPLIED", note });
+    await this.summary(rs, complete, out);
+  }
+
+  private summary(rs: Resync, complete: boolean, out: number) {
+    const rooms = `${rs.rooms} room${rs.rooms === 1 ? "" : "s"}`;
+    const note = `${complete ? "complete" : "incomplete"}, ${rooms}, ${rs.changed} changed, ${out} checked out`;
+    return this.safeLog({ type: "resync", room: null, reservationId: null, result: "APPLIED", note });
   }
 
   private log(e: PmsEventBody, o: Outcome) {
