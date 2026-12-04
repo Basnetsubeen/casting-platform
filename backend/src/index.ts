@@ -19,6 +19,7 @@ import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
 import { zodMessage } from "./zod-message.js";
 import { AttemptLimiter } from "./attempt-limiter.js";
+import { registerErrorHandler } from "./error-handler.js";
 import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
 import { z } from "zod";
@@ -77,6 +78,7 @@ async function rotateCodeByRoomNumber(roomNumber: string) {
 
 app.register(cors, { origin: true });
 app.register(sensible);
+registerErrorHandler(app);
 app.register(jwt, { secret: jwtSecret });
 app.decorate("users", new PrismaUserStore(prisma));
 app.decorate("wifi", new PrismaWifiStore(prisma));
