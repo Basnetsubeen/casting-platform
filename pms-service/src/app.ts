@@ -120,7 +120,7 @@ export function buildApp(opts: {
   app.get("/events", async (req, reply) => {
     const q = z.object({ after: z.coerce.number().int().min(0).default(0) }).safeParse(req.query);
     if (!q.success) return bad(reply, "Invalid after");
-    return { events: outbox.after(q.data.after) };
+    return { events: outbox.after(q.data.after), hw: outbox.hw };
   });
 
   app.post("/ack", async (req, reply) => {

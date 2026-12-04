@@ -60,7 +60,7 @@ export class FakePmsClient implements PmsClient {
   }
   async events(after: number) {
     this.up();
-    return this.outbox.filter((e) => e.seq > after);
+    return { events: this.outbox.filter((e) => e.seq > after), hw: Math.max(0, ...this.outbox.map((e) => e.seq)) };
   }
   async ack(seq: number) {
     this.up();

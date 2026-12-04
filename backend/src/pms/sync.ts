@@ -87,7 +87,14 @@ export class PmsSync {
   }
 
   private async pull() {
-    const events = await this.client.events(await this.store.lastSeq());
+    let after = await this.store.lastSeq();
+    let { events, hw } = await this.client.events(after);
+    if (hw < after) {
+      // pms-service lost its outbox and restarted at 1: our seq would skip everything forever.
+      this.log.warn(`PMS sync events: pms-service sequence reset (${hw} < ${after}), starting over`);
+      await this.store.saveSeq((after = 0));
+      ({ events } = await this.client.events(after));
+    }
     if (!events.length) return;
     for (const e of events) {
       await this.applier.apply(e);

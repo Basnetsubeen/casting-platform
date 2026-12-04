@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { requirePermission } from "../auth.js";
+import { permissionsFor } from "../permissions.js";
 import { endRoomStay } from "../portal-routes.js";
 import { zodMessage } from "../zod-message.js";
 import { PmsApplier } from "./apply.js";
@@ -190,6 +191,7 @@ function registerPmsRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/pms/events", { preHandler: requirePermission("system.view") }, async (req, reply) => {
+    const names = permissionsFor(req.account!.role).includes("guests.manage");
     const q = z.object({ room: z.string().trim().max(20).optional() }).safeParse(req.query);
     if (!q.success) return reply.badRequest(zodMessage(q.error));
     const { ignoreZeros } = await app.pmsStore.settings();
@@ -202,7 +204,7 @@ function registerPmsRoutes(app: FastifyInstance) {
     const rooms = new Map((await app.pmsStore.rooms()).map((r) => [roomKey(r.roomNumber, ignoreZeros), r]));
     return rows.map((r) => {
       const room = r.room == null ? undefined : rooms.get(roomKey(r.room, ignoreZeros));
-      const here = r.reservationId != null && room?.reservationId === r.reservationId;
+      const here = names && r.reservationId != null && room?.reservationId === r.reservationId;
       return { ...r, guestName: here ? room!.guestDisplayName : null };
     });
   });
@@ -224,7 +226,8 @@ function registerPmsRoutes(app: FastifyInstance) {
     if (s.adapter !== "webhook") return reply.forbidden("The webhook interface is not enabled");
     const parsed = webhookEvent.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid PMS event"); // fixed: never echo the body
-    await app.pmsApplier.apply(parsed.data);
+    // Applying is idempotent, so a failure asks the sender to retry.
+    if ((await app.pmsApplier.apply(parsed.data)) === "ERROR") return reply.serviceUnavailable("The event could not be applied; retry later");
     return reply.code(202).send();
   });
 }

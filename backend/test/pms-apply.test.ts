@@ -125,6 +125,17 @@ describe("PmsApplier", () => {
     expect(store.events.at(-1)).toMatchObject({ type: "resync", result: "APPLIED", note: "complete, 1 room, 0 changed, 1 checked out" });
   });
 
+  it("an empty complete resync clears nobody", async () => {
+    await applier.apply(checkIn("101", "R1"));
+    await applier.apply(checkIn("102", "R2"));
+    await applier.apply({ type: "resyncStart" });
+    await applier.apply({ type: "resyncEnd", complete: true });
+    expect(room("101").reservationId).toBe("R1");
+    expect(room("102").reservationId).toBe("R2");
+    expect(calls.endStay).toEqual([]);
+    expect(store.events.at(-1)).toMatchObject({ type: "resync", result: "IGNORED", note: "empty snapshot ignored — would have checked out 2 rooms" });
+  });
+
   it("an incomplete resync clears nobody", async () => {
     await applier.apply(checkIn("101", "R1"));
     await applier.apply({ type: "resyncStart" });
@@ -167,7 +178,7 @@ describe("PmsApplier", () => {
   it("a hook error is logged, keeps the guest, and the next check-in still ends the old stay", async () => {
     await applier.apply(checkIn("101", "R1"));
     failHooks = true;
-    await expect(applier.apply({ type: "checkOut", room: "101", reservationId: "R1" })).resolves.toBeUndefined();
+    await expect(applier.apply({ type: "checkOut", room: "101", reservationId: "R1" })).resolves.toBe("ERROR");
     expect(store.events.at(-1)).toMatchObject({ result: "ERROR", note: "failed: TypeError" });
     expect(room("101").reservationId).toBe("R1");
     failHooks = false;

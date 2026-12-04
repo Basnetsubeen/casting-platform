@@ -27,6 +27,9 @@ describe("welcomeSentence", () => {
     expect(welcomeSentence("Welcome {Name}", "MR Subin BASNET", "Lumen")).toBe("Welcome MR Subin BASNET");
     expect(welcomeSentence("Welcome to {Hotel}, {Name}", "Ann", "Lumen")).toBe("Welcome to Lumen, Ann");
   });
+  it("inserts $ patterns in names literally", () => {
+    expect(welcomeSentence("Welcome to {Hotel}, {Name}", "A$&B $1", "Inn $'")).toBe("Welcome to Inn $', A$&B $1");
+  });
   it("drops dangling comma with no name", () => {
     expect(welcomeSentence("Welcome to {Hotel}, {Name}", "", "Lumen")).toBe("Welcome to Lumen");
     expect(welcomeSentence("Welcome to {Hotel},{Name}", "", "Lumen")).toBe("Welcome to Lumen");

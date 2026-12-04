@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Outbox } from "../src/outbox.js";
@@ -31,6 +31,17 @@ describe("Outbox", () => {
     const o = new Outbox(file(), 3);
     for (let i = 0; i < 5; i++) o.push(ev(String(i)));
     expect(o.after(0).map((e) => e.seq)).toEqual([3, 4, 5]);
+  });
+
+  it("keeps the file bounded when events past the cap are dropped", async () => {
+    const f = file();
+    const o = new Outbox(f, 3);
+    for (let i = 0; i < 8; i++) o.push(ev(String(i)));
+    expect(readFileSync(f, "utf8").trim().split("\n").length).toBeLessThanOrEqual(4);
+    const o2 = new Outbox(f, 3);
+    await o2.load();
+    expect(o2.after(0).map((e) => e.seq)).toEqual([6, 7, 8]);
+    expect(o2.push(ev("9")).seq).toBe(9);
   });
 
   it("keeps the sequence after everything is acknowledged", async () => {

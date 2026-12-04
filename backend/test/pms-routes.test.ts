@@ -23,6 +23,7 @@ let client: FakePmsClient;
 let store: MemoryPmsStore;
 let admin: Record<string, string>;
 let viewer: Record<string, string>;
+let desk: Record<string, string>;
 
 beforeEach(async () => {
   client = new FakePmsClient();
@@ -37,6 +38,7 @@ beforeEach(async () => {
   app = built.app;
   admin = bearer((await built.tokenFor("IT_TECHNICIAN")).token);
   viewer = bearer((await built.tokenFor("VIEWER")).token);
+  desk = bearer((await built.tokenFor("FRONT_DESK")).token);
 });
 
 const put = (payload: object) => app.inject({ method: "PUT", url: "/api/pms/config", headers: admin, payload });
@@ -220,6 +222,17 @@ describe("POST /api/pms/webhook", () => {
     expect(store.byRoom.get("101")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Subin BASNET", guestSource: "PMS" });
   });
 
+  it("webhook answers 503 when the event fails to apply, so the sender retries", async () => {
+    const token = await newToken();
+    store.setGuest = async () => {
+      throw new Error("database down");
+    };
+    const res = await webhook(checkIn, token);
+    expect(res.statusCode).toBe(503);
+    expect(res.body).not.toMatch(/Basnet/i);
+    expect(store.events.at(-1)).toMatchObject({ result: "ERROR" });
+  });
+
   it("webhook rejects a bad body", async () => {
     const token = await newToken();
     for (const body of [{ type: "resyncEnd", complete: true }, { ...checkIn, room: "x".repeat(50) }, { type: "checkOut", room: "101" }, ["Basnet"]]) {
@@ -251,7 +264,7 @@ describe("GET /api/pms/events", () => {
     await put({ adapter: "webhook" });
     const token = await newToken();
     await webhook(checkIn, token);
-    let rows = (await app.inject({ url: "/api/pms/events?room=101", headers: viewer })).json();
+    let rows = (await app.inject({ url: "/api/pms/events?room=101", headers: desk })).json();
     expect(rows).toEqual([expect.objectContaining({ type: "checkIn", room: "101", reservationId: "R1", result: "APPLIED", guestName: "MR Subin BASNET" })]);
     expect(JSON.stringify(store.events)).not.toMatch(/Basnet/i);
 
@@ -260,6 +273,14 @@ describe("GET /api/pms/events", () => {
     expect(rows.map((r: { type: string }) => r.type)).toEqual(["checkOut", "checkIn"]);
     expect(rows.every((r: { guestName: unknown }) => r.guestName === null)).toBe(true);
     expect((await app.inject({ url: "/api/pms/events?room=102", headers: viewer })).json()).toEqual([]);
+  });
+
+  it("shows guest names only to roles with guests.manage", async () => {
+    await put({ adapter: "webhook" });
+    await webhook(checkIn, await newToken());
+    const rows = (await app.inject({ url: "/api/pms/events?room=101", headers: viewer })).json();
+    expect(rows).toEqual([expect.objectContaining({ type: "checkIn", reservationId: "R1", guestName: null })]);
+    expect(JSON.stringify(rows)).not.toMatch(/Basnet/i);
   });
 
   it("needs system.view and config.manage", async () => {
@@ -304,7 +325,7 @@ describe("rooms and TV", () => {
     });
   });
 
-  it("an unchanged staff-entered name keeps the reservation", () => {
-    expect(staffGuestFields("MR Subin BASNET", "MR Subin BASNET")).toEqual({ guestDisplayName: "MR Subin BASNET", guestLastName: null, guestSource: "MANUAL" });
+  it("an unchanged staff-entered name keeps the PMS guest as it is", () => {
+    expect(staffGuestFields("MR Subin BASNET", "MR Subin BASNET")).toEqual({ guestDisplayName: "MR Subin BASNET" });
   });
 });

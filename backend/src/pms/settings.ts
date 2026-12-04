@@ -43,12 +43,13 @@ const noPmsGuest = {
 };
 
 /**
- * Room fields for a staff guest edit. A name makes a manual guest matched on any word of it for
- * room Wi-Fi (guestLastName null); a new name also drops the old reservation. null clears everything.
+ * Room fields for a staff guest edit. A new name makes a manual guest matched on any word of it for
+ * room Wi-Fi (guestLastName null) and drops the old reservation; an unchanged name (a desk re-save)
+ * leaves the guest as it is. null clears everything.
  */
 export function staffGuestFields(name: string | null, previousName: string | null) {
   const n = name?.trim() || null;
   if (!n) return { ...noPmsGuest, guestDisplayName: null, guestSource: null };
-  const manual = { guestDisplayName: n, guestLastName: null, guestSource: "MANUAL" };
-  return n === (previousName ?? null) ? manual : { ...noPmsGuest, ...manual };
+  if (n === (previousName ?? null)) return { guestDisplayName: n };
+  return { ...noPmsGuest, guestDisplayName: n, guestLastName: null, guestSource: "MANUAL" };
 }

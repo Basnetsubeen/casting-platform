@@ -21,7 +21,7 @@ export function formatName(format: string, g: Guest): string {
 }
 
 export function welcomeSentence(sentence: string, name: string, hotel: string): string {
-  let s = sentence.replace(/\{Name\}/g, name.trim()).replace(/\{Hotel\}/g, hotel);
+  let s = sentence.replace(/\{Name\}/g, () => name.trim()).replace(/\{Hotel\}/g, () => hotel);
   s = squash(s);
   // Dangling separator left when there is no name to follow it.
   return name.trim() ? s : s.replace(/\s*,$/, "");

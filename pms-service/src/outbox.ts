@@ -30,8 +30,18 @@ export class Outbox {
     appendFileSync(this.file, JSON.stringify(ev) + "\n"); // disk first: if it throws, memory is unchanged
     this.seq = ev.seq;
     this.events.push(ev);
-    if (this.events.length > this.cap) this.events.shift(); // file is trimmed on next ack/load
+    if (this.events.length > this.cap) {
+      this.events.shift();
+      // Else the file grows without bound while the backend is down. The event is already on
+      // disk, so a failed trim is retried on the next push/ack instead of failing this push.
+      try { this.rewrite(); } catch { /* retried later */ }
+    }
     return ev;
+  }
+
+  /** Highest sequence ever issued; the backend uses it to notice a reset outbox. */
+  get hw(): number {
+    return this.seq;
   }
 
   after(seq: number, limit = 500): PmsEvent[] {

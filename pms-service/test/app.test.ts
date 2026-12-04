@@ -53,6 +53,15 @@ describe("pms app", () => {
     expect((await app.inject({ method: "POST", url: "/ack", payload: { seq: "x" } })).statusCode).toBe(400);
   });
 
+  it("GET /events reports the high-water sequence, even when every event is acknowledged", async () => {
+    const app = make();
+    expect((await app.inject({ method: "GET", url: "/events" })).json()).toEqual({ events: [], hw: 0 });
+    outbox.push({ type: "resyncStart" });
+    outbox.push({ type: "resyncEnd", complete: true });
+    await outbox.ack(2);
+    expect((await app.inject({ method: "GET", url: "/events?after=2" })).json()).toEqual({ events: [], hw: 2 });
+  });
+
   it("does not restart the adapter for an unchanged config", async () => {
     const app = make();
     await app.inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias } });

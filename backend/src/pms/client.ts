@@ -25,7 +25,8 @@ export class PmsServiceError extends Error {
 export interface PmsClient {
   putConfig(c: PmsConfig): Promise<void>;
   status(): Promise<PmsStatus>;
-  events(after: number): Promise<PmsEvent[]>;
+  /** `hw`: pms-service's highest sequence; below our saved one means its outbox was reset. */
+  events(after: number): Promise<{ events: PmsEvent[]; hw: number }>;
   ack(seq: number): Promise<void>;
   test(c: PmsConfig): Promise<TestResult>;
   resync(): Promise<void>;
@@ -64,7 +65,8 @@ export class HttpPmsClient implements PmsClient {
   }
 
   async events(after: number) {
-    return ((await this.call(`/events?after=${after}`)).events as PmsEvent[]) ?? [];
+    const body = await this.call(`/events?after=${after}`);
+    return { events: (body.events as PmsEvent[]) ?? [], hw: typeof body.hw === "number" ? body.hw : Infinity };
   }
 
   async ack(seq: number) {

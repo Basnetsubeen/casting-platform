@@ -37,17 +37,18 @@ export class PmsApplier {
     private settings: () => Promise<PmsSettings>,
   ) {}
 
-  apply(e: PmsEventBody): Promise<void> {
+  /** Resolves to the logged result of a room event (undefined for resync markers). */
+  apply(e: PmsEventBody): Promise<PmsLogEntry["result"] | void> {
     const run = this.chain.then(() => this.run(e));
-    this.chain = run.catch(() => {}); // a rejected chain would drop every later event
+    this.chain = run.then(() => {}, () => {}); // a rejected chain would drop every later event
     return run;
   }
 
   private async run(e: PmsEventBody) {
     try {
-      await this.handle(e, await this.settings());
+      return await this.handle(e, await this.settings());
     } catch (err) {
-      await this.fail(e, err);
+      return this.fail(e, err);
     }
   }
 
@@ -178,8 +179,13 @@ export class PmsApplier {
     let out = 0;
     if (complete) {
       // Only PMS guests: staff-entered (MANUAL) guests are never cleared by a resync.
-      for (const r of await this.store.rooms()) {
-        if (r.guestSource !== "PMS" || rs.keep.has(roomKey(r.roomNumber, s.ignoreZeros))) continue;
+      const gone = (await this.store.rooms()).filter((r) => r.guestSource === "PMS" && !rs.keep.has(roomKey(r.roomNumber, s.ignoreZeros)));
+      // An empty snapshot is far likelier a PMS fault than a hotel with no guests: never check everyone out on it.
+      if (rs.keep.size === 0 && gone.length) {
+        const note = `empty snapshot ignored — would have checked out ${gone.length} room${gone.length === 1 ? "" : "s"}`;
+        return this.safeLog({ type: "resync", room: null, reservationId: null, result: "IGNORED", note });
+      }
+      for (const r of gone) {
         const entry = { type: "checkOut", room: r.roomNumber, reservationId: r.reservationId };
         try {
           await this.checkOutRoom(r.roomNumber);
@@ -203,8 +209,9 @@ export class PmsApplier {
     return this.safeLog({ type: "unknown", room: null, reservationId: null, result: "IGNORED", note: "unknown event type" });
   }
 
-  private log(e: PmsEventBody, o: Outcome) {
-    return this.safeLog({ type: e.type, reservationId: "reservationId" in e ? e.reservationId : null, ...o });
+  private async log(e: PmsEventBody, o: Outcome) {
+    await this.safeLog({ type: e.type, reservationId: "reservationId" in e ? e.reservationId : null, ...o });
+    return o.result;
   }
 
   private fail(e: PmsEventBody, err: unknown) {

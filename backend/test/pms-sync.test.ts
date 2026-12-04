@@ -51,6 +51,18 @@ describe("PmsSync", () => {
     expect(store.events.at(-1)).toMatchObject({ result: "IGNORED", note: "no change" });
   });
 
+  it("starts over from 0 when pms-service's outbox was reset", async () => {
+    const warnings: string[] = [];
+    sync = new PmsSync(client, applier, store, { ...quiet, warn: (m) => warnings.push(m) }, () => clock);
+    store.seq = 50;
+    client.outbox = [{ seq: 1, at, type: "checkIn", room: "101", reservationId: "R1", guest, arrival: null, departure: null }];
+    await sync.runOnce();
+    expect(store.byRoom.get("101")!.reservationId).toBe("R1");
+    expect(store.seq).toBe(1);
+    expect(client.acked).toEqual([1]);
+    expect(warnings).toEqual([expect.stringContaining("reset")]);
+  });
+
   it("keeps going when pms-service is down", async () => {
     client.outbox = [{ seq: 1, at, type: "checkIn", room: "101", reservationId: "R1", guest, arrival: null, departure: null }];
     await sync.runOnce();
