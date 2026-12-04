@@ -130,7 +130,7 @@ function ManagementOverview({ token }: { token: string }) {
         <StatusBadge label="Cast stack" ok={badgeOk} />
         <StatusBadge
           label="PMS interface"
-          ok={pms?.state === "connected"}
+          ok={pms ? pms.state === "connected" : null}
           neutral={pms?.adapter === "manual" ? "Manual" : undefined}
         />
         <StatusBadge label="Internet path" ok={badgeOk} />

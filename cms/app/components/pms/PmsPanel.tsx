@@ -117,7 +117,7 @@ export default function PmsPanel() {
           onSubmit={(e) => { e.preventDefault(); run("save"); }}
           style={{ display: "grid", gap: 16, padding: 16 }}
         >
-          {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role="status" style={{ margin: 0 }}>{msg.text}</p>}
+          {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
           <label className="field">
             <span>Interface</span>
             <select className="select" value={adapter} onChange={(e) => setAdapter(e.target.value as PmsAdapter)}>
@@ -203,7 +203,7 @@ export default function PmsPanel() {
                 <div className="notice notice-ok" role="status">
                   <div>Copy this token now. It is shown only once.</div>
                   <code className="mono" style={{ wordBreak: "break-all" }}>{newToken}</code>{" "}
-                  <button type="button" className="btn btn-sm" onClick={() => navigator.clipboard.writeText(newToken).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button>
+                  <button type="button" className="btn btn-sm" onClick={() => navigator.clipboard.writeText(newToken).then(() => setCopied(true)).catch(() => setMsg({ ok: false, text: "Copy failed — select and copy the token" }))}>{copied ? "Copied" : "Copy"}</button>
                 </div>
               )}
             </div>
@@ -231,8 +231,8 @@ export default function PmsPanel() {
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, alignItems: "center" }}>
             {busy === "test" && adapter === "fias" && fias.mode === "listen" && <span className="muted" style={{ fontSize: 13 }}>Waiting up to 30 seconds for IFC to connect…</span>}
-            <button type="button" className="btn btn-sm" disabled={busy !== ""} onClick={() => run("test")}>{busy === "test" ? "Testing…" : "Test connection"}</button>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={busy !== ""}>{busy === "save" ? "Saving…" : "Save"}</button>
+            <button type="button" className="btn btn-sm" disabled={busy !== "" || adapter === "manual" || adapter === "webhook"} onClick={() => run("test")}>{busy === "test" ? "Testing…" : "Test connection"}</button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy !== "" || !cfg}>{busy === "save" ? "Saving…" : "Save"}</button>
           </div>
         </form>
       </section>
@@ -240,7 +240,7 @@ export default function PmsPanel() {
       <section className="panel">
         <div className="panel-head">
           <h2 className="panel-title">Status</h2>
-          <button type="button" className="btn btn-sm" disabled={busy !== "" || !status || status.adapter === "manual"} onClick={() => run("resync")}>Resync now</button>
+          <button type="button" className="btn btn-sm" disabled={busy !== "" || !status || status.adapter === "manual" || status.adapter === "webhook"} onClick={() => run("resync")}>Resync now</button>
         </div>
         <div style={{ padding: 16, display: "grid", gap: 6, fontSize: 14 }}>
           <span className={`status ${status ? stateClass(status.state) : ""}`}>{status ? status.state : "Loading…"}</span>
