@@ -1,0 +1,35 @@
+import { describe, it, expect } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Outbox } from "../src/outbox.js";
+import type { PmsEventBody } from "../src/types.js";
+
+const ev = (room: string): PmsEventBody => ({ type: "checkOut", room, reservationId: "r" });
+const file = () => join(mkdtempSync(join(tmpdir(), "outbox-")), "outbox.jsonl");
+
+describe("Outbox", () => {
+  it("numbers events and returns them after a sequence", () => {
+    const o = new Outbox(file());
+    o.push(ev("1")); o.push(ev("2")); o.push(ev("3"));
+    expect(o.after(0).map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(o.after(2)).toHaveLength(1);
+  });
+
+  it("keeps unacknowledged events and the sequence across a restart", async () => {
+    const f = file();
+    const o = new Outbox(f);
+    o.push(ev("1")); o.push(ev("2"));
+    await o.ack(1);
+    const o2 = new Outbox(f);
+    await o2.load();
+    expect(o2.after(0).map((e) => e.seq)).toEqual([2]);
+    expect(o2.push(ev("3")).seq).toBe(3);
+  });
+
+  it("drops the oldest events past the cap", () => {
+    const o = new Outbox(file(), 3);
+    for (let i = 0; i < 5; i++) o.push(ev(String(i)));
+    expect(o.after(0).map((e) => e.seq)).toEqual([3, 4, 5]);
+  });
+});
