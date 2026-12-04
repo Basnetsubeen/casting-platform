@@ -36,8 +36,12 @@ describe("Outbox", () => {
   it("keeps the file bounded when events past the cap are dropped", async () => {
     const f = file();
     const o = new Outbox(f, 3);
-    for (let i = 0; i < 8; i++) o.push(ev(String(i)));
-    expect(readFileSync(f, "utf8").trim().split("\n").length).toBeLessThanOrEqual(4);
+    const lines = () => readFileSync(f, "utf8").trim().split("\n").length;
+    const sizes: number[] = [];
+    for (let i = 0; i < 8; i++) { o.push(ev(String(i))); sizes.push(lines()); }
+    // Bounded at 2×cap (+ header), but not rewritten on every push past the cap.
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(7);
+    expect(sizes.slice(3)).not.toEqual([4, 4, 4, 4, 4]);
     const o2 = new Outbox(f, 3);
     await o2.load();
     expect(o2.after(0).map((e) => e.seq)).toEqual([6, 7, 8]);
