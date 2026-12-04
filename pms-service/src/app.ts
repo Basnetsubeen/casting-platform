@@ -50,7 +50,12 @@ export function buildApp(opts: {
   let adapter: Adapter | null = null;
   const run = (c: PmsConfig) => {
     const a = c.adapter === "none" ? null : makeAdapter(c, (e) => void outbox.push(e));
-    a?.start(); // if this throws, nothing is recorded as running
+    try {
+      a?.start(); // if this throws, nothing is recorded as running
+    } catch (e) {
+      void a?.stop().catch(() => undefined); // half-started: release sockets and timers
+      throw e;
+    }
     config = c;
     adapter = a;
   };
@@ -89,7 +94,7 @@ export function buildApp(opts: {
     const next = parsed.data as PmsConfig;
     return serial(async () => {
       if (JSON.stringify(next) === JSON.stringify(config)) return reply.code(204).send(); // zod fixes key order
-      await adapter?.stop();
+      await adapter?.stop().catch(() => console.error("pms-service: stopping the old adapter failed"));
       adapter = null;
       config = { adapter: "none" };
       try {
@@ -99,6 +104,7 @@ export function buildApp(opts: {
         await (adapter as Adapter | null)?.stop().catch(() => undefined); // set only if persist failed
         adapter = null;
         config = { adapter: "none" };
+        try { persist(config); } catch { console.error("pms-service: could not persist the stopped state"); } // disk must match memory
         return reply.code(500).send({ message: "Could not start the PMS interface" });
       }
       return reply.code(204).send();

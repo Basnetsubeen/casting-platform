@@ -105,7 +105,11 @@ describe("pms app", () => {
     const r = await app.inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias: { ...fias, port: 5012 } } });
     expect(r.statusCode).toBe(500);
     expect(r.json()).toEqual({ message: "Could not start the PMS interface" });
-    expect(readFileSync(path.join(dir, "config.json"), "utf8")).toBe(saved);
+    expect(JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8"))).toEqual({ adapter: "none" });
+    expect(saved).toContain("fias");
+    made = [];
+    expect((await make().inject({ method: "GET", url: "/status" })).json().adapter).toBe("none");
+    expect(made).toHaveLength(0);
   });
 
   it("resumes the saved config on start", async () => {
