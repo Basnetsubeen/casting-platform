@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { tvAppOrigin } from "./lib/cms-config";
+import { api } from "./lib/api";
 
 export type CustomPageRow = {
   id: string;
@@ -24,7 +25,6 @@ type Props = {
 const teal = "var(--accent)";
 
 export default function CustomPagesEditor({
-  backendUrl,
   token,
   pages,
   onRefresh,
@@ -84,18 +84,7 @@ export default function CustomPagesEditor({
         sortOrder: editing?.sortOrder ?? pages.length,
       };
 
-      const url = editing
-        ? `${backendUrl}/api/pages/${editing.id}`
-        : `${backendUrl}/api/pages`;
-      const res = await fetch(url, {
-        method: editing ? "PUT" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await api(token, editing ? `/api/pages/${editing.id}` : "/api/pages", { method: editing ? "PUT" : "POST", body });
       resetForm();
       onRefresh();
       setMessage("Saved.");
@@ -110,15 +99,12 @@ export default function CustomPagesEditor({
     if (!confirm("Delete this custom page?")) return;
     setBusy(true);
     try {
-      const res = await fetch(`${backendUrl}/api/pages/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error("Delete failed");
+      await api(token, `/api/pages/${id}`, { method: "DELETE" });
       if (editing?.id === id) resetForm();
       onRefresh();
-    } catch {
-      setMessage("Could not delete.");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Could not delete.");
+      onRefresh();
     } finally {
       setBusy(false);
     }

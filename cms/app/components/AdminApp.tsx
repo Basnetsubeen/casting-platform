@@ -269,6 +269,9 @@ export default function AdminApp() {
                     <option value="HIGH">High</option>
                     <option value="URGENT">Urgent</option>
                   </select>
+                  {data.announcementError && (
+                    <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{data.announcementError}</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => data.handleAddAnnouncement()}

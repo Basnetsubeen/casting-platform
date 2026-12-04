@@ -351,6 +351,9 @@ export default function ManagementApp() {
                     }
                     style={{ padding: "10px", border: "1px solid var(--line)", borderRadius: "6px", minHeight: "80px" }}
                   />
+                  {data.announcementError && (
+                    <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{data.announcementError}</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => data.handleAddAnnouncement()}
