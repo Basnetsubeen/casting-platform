@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Outbox } from "../src/outbox.js";
@@ -31,5 +31,28 @@ describe("Outbox", () => {
     const o = new Outbox(file(), 3);
     for (let i = 0; i < 5; i++) o.push(ev(String(i)));
     expect(o.after(0).map((e) => e.seq)).toEqual([3, 4, 5]);
+  });
+
+  it("keeps the sequence after everything is acknowledged", async () => {
+    const f = file();
+    const o = new Outbox(f);
+    o.push(ev("1")); o.push(ev("2"));
+    await o.ack(2);
+    const o2 = new Outbox(f);
+    await o2.load();
+    expect(o2.push(ev("3")).seq).toBe(3);
+  });
+
+  it("repairs a torn last line so the next push survives", async () => {
+    const f = file();
+    const o = new Outbox(f);
+    const first = o.push(ev("1"));
+    writeFileSync(f, JSON.stringify(first) + "\n" + '{"type":');
+    const o2 = new Outbox(f);
+    await o2.load();
+    o2.push(ev("2"));
+    const o3 = new Outbox(f);
+    await o3.load();
+    expect(o3.after(0).map((e) => e.seq)).toEqual([1, 2]);
   });
 });

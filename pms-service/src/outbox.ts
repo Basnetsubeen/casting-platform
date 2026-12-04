@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { writeFile, rename } from "node:fs/promises";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { PmsEvent, PmsEventBody } from "./types.js";
 
 // JSON-lines file; push is synchronous so an event is on disk before the caller continues.
+// A rewrite starts with a {"hw":N} header so the sequence survives when every event is acked.
 export class Outbox {
   private events: PmsEvent[] = [];
   private seq = 0;
@@ -11,22 +11,26 @@ export class Outbox {
 
   async load(): Promise<void> {
     if (!existsSync(this.file)) return;
-    for (const line of readFileSync(this.file, "utf8").split("\n")) {
+    const text = readFileSync(this.file, "utf8");
+    for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
-        const e = JSON.parse(line) as PmsEvent;
-        this.events.push(e);
-        this.seq = Math.max(this.seq, e.seq);
+        const o = JSON.parse(line);
+        if (typeof o.hw === "number" && !o.type) { this.seq = Math.max(this.seq, o.hw); continue; }
+        this.events.push(o as PmsEvent);
+        this.seq = Math.max(this.seq, o.seq);
       } catch { /* torn last line from a crash: skip */ }
     }
     this.events = this.events.slice(-this.cap);
+    if (text && !text.endsWith("\n")) this.rewrite(); // else the next push would glue onto the fragment
   }
 
   push(e: PmsEventBody): PmsEvent {
-    const ev = { ...e, seq: ++this.seq, at: new Date().toISOString() } as PmsEvent;
+    const ev = { ...e, seq: this.seq + 1, at: new Date().toISOString() } as PmsEvent;
+    appendFileSync(this.file, JSON.stringify(ev) + "\n"); // disk first: if it throws, memory is unchanged
+    this.seq = ev.seq;
     this.events.push(ev);
     if (this.events.length > this.cap) this.events.shift(); // file is trimmed on next ack/load
-    appendFileSync(this.file, JSON.stringify(ev) + "\n");
     return ev;
   }
 
@@ -36,8 +40,13 @@ export class Outbox {
 
   async ack(seq: number): Promise<void> {
     this.events = this.events.filter((e) => e.seq > seq);
+    this.rewrite();
+  }
+
+  // Synchronous so a concurrent push cannot land in the old file and be lost by the rename.
+  private rewrite(): void {
     const tmp = this.file + ".tmp";
-    await writeFile(tmp, this.events.map((e) => JSON.stringify(e) + "\n").join(""));
-    await rename(tmp, this.file);
+    writeFileSync(tmp, JSON.stringify({ hw: this.seq }) + "\n" + this.events.map((e) => JSON.stringify(e) + "\n").join(""));
+    renameSync(tmp, this.file);
   }
 }
