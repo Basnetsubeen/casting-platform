@@ -7,6 +7,7 @@ type RoomRow = {
   roomNumber: string;
   chromecastIp: string;
   guestDisplayName?: string | null;
+  guestSource?: "PMS" | "MANUAL" | null;
   isActive: boolean;
 };
 
@@ -156,6 +157,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                   </span>
                   <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)" }}>
                     Chromecast IP: {rm.chromecastIp}
+                    {rm.guestSource && ` · ${rm.guestSource === "PMS" ? "From PMS" : "Entered by staff"}`}
                   </p>
                 </div>
                 <div

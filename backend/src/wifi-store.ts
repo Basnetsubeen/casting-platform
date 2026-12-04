@@ -61,7 +61,8 @@ export interface WifiStore {
   savePortalSettings(settings: Partial<PortalSettings>): Promise<void>;
 
   /** The room's check-in state, or null for an unknown room. */
-  roomGuest(roomNumber: string): Promise<{ isActive: boolean; guestName: string | null } | null>;
+  /** `lastName` is the PMS (or staff) surname; null for older rows that only have a display name. */
+  roomGuest(roomNumber: string): Promise<{ isActive: boolean; guestName: string | null; lastName: string | null } | null>;
   /** The room's codes that aren't revoked. */
   roomCodes(roomNumber: string): Promise<WifiCode[]>;
 }
@@ -75,10 +76,11 @@ export class MemoryWifiStore implements WifiStore {
   sessions = new Map<string, WifiSession>();
   usageRows = new Map<string, UsageRow>();
   assets = new Map<string, Asset>();
-  rooms = new Map<string, { isActive: boolean; guestName: string | null }>();
+  rooms = new Map<string, { isActive: boolean; guestName: string | null; lastName?: string | null }>();
 
   async roomGuest(roomNumber: string) {
-    return this.rooms.get(roomNumber) ?? null;
+    const r = this.rooms.get(roomNumber);
+    return r ? { ...r, lastName: r.lastName ?? null } : null;
   }
   async roomCodes(roomNumber: string) {
     return [...this.codes.values()].filter((c) => c.roomNumber === roomNumber && !c.revokedAt);
@@ -258,8 +260,8 @@ export class PrismaWifiStore implements WifiStore {
   constructor(private readonly db: PrismaClient) {}
 
   async roomGuest(roomNumber: string) {
-    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true } });
-    return room ? { isActive: room.isActive, guestName: room.guestDisplayName } : null;
+    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true, guestLastName: true } });
+    return room ? { isActive: room.isActive, guestName: room.guestDisplayName, lastName: room.guestLastName } : null;
   }
   roomCodes(roomNumber: string) {
     return this.db.wifiCode.findMany({ where: { roomNumber, revokedAt: null } });

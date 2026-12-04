@@ -22,6 +22,11 @@ import { AttemptLimiter } from "./attempt-limiter.js";
 import { registerErrorHandler } from "./error-handler.js";
 import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
+import { HttpPmsClient } from "./pms/client.js";
+import { wirePms } from "./pms/routes.js";
+import { personalizedWelcome, staffGuestFields } from "./pms/settings.js";
+import { PrismaPmsStore } from "./pms/store.js";
+import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
 
 const app = Fastify({ logger: true });
@@ -47,6 +52,8 @@ const deviceManagerSocketPath =
 const deviceManagerUrl = process.env.DEVICE_MANAGER_URL || undefined;
 const portalServiceSocketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/run/portal-service/portal.sock";
 const portalServiceUrl = process.env.PORTAL_SERVICE_URL || undefined;
+const pmsServiceSocketPath = process.env.PMS_SERVICE_SOCKET_PATH ?? "/run/pms-service/pms.sock";
+const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -84,6 +91,11 @@ app.decorate("users", new PrismaUserStore(prisma));
 app.decorate("wifi", new PrismaWifiStore(prisma));
 app.decorate("portal", new HttpPortalClient({ socketPath: portalServiceSocketPath, url: portalServiceUrl }));
 app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log));
+wirePms(app, {
+  client: new HttpPmsClient({ socketPath: pmsServiceSocketPath, url: pmsServiceUrl }),
+  store: new PrismaPmsStore(prisma),
+  rotatePairing: async (room) => void (await rotateCodeByRoomNumber(room)),
+});
 registerAudit(app);
 registerUserRoutes(app);
 
@@ -155,17 +167,15 @@ app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
     select: { hotelName: true, guestName: true },
   });
   const hotelName = landing?.hotelName ?? "Hotel";
-  const guestName = room.guestDisplayName?.trim();
-  const personalizedWelcome = guestName
-    ? `Welcome to ${hotelName} ${guestName}`
-    : null;
+  // Guest Wi-Fi can reach this API (pairing); names go only to TV and staff networks.
+  const guestName = fromGuestWifi(req.ip) ? undefined : room.guestDisplayName?.trim();
 
   return {
     roomNumber,
     guestDisplayName: guestName ?? null,
     checkedIn: Boolean(guestName),
     hotelName,
-    personalizedWelcome,
+    personalizedWelcome: await personalizedWelcome(app.pmsStore, guestName, hotelName),
     cmsFallbackGuestName: landing?.guestName ?? null,
   };
 });
@@ -190,7 +200,7 @@ app.put(
 
     const updated = await prisma.room.update({
       where: { roomNumber },
-      data: { guestDisplayName: nextName },
+      data: staffGuestFields(nextName, existing.guestDisplayName),
     });
     // A new name or a checkout ends the last guest's room Wi-Fi.
     if ((existing.guestDisplayName ?? null) !== nextName) await endRoomStay(app, roomNumber);
@@ -1052,6 +1062,10 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     // Push the allowlist straight away: portal-service blocks everyone until it gets one.
     void app.reconciler.runOnce();
     app.reconciler.start();
+    if (process.env.NODE_ENV !== "test") {
+      void app.pmsSync.runOnce();
+      app.pmsSync.start();
+    }
   })
   .catch((err) => {
     app.log.error(err);

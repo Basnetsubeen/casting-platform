@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomGuestEditor from "../RoomGuestEditor";
 import CodesPanel from "./wifi/CodesPanel";
 import OnlinePanel from "./wifi/OnlinePanel";
 import UsagePanel from "./wifi/UsagePanel";
+import PmsPanel from "./pms/PmsPanel";
+import { api } from "../lib/api";
+import type { PmsStatus } from "./pms/types";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
@@ -59,14 +62,16 @@ const teal = "var(--accent)";
 function StatusBadge({
   label,
   ok,
+  neutral,
 }: {
   label: string;
   ok: boolean | null;
+  neutral?: string;
 }) {
   const text =
-    ok === null ? "…" : ok ? "ONLINE" : "OFFLINE";
+    neutral ? neutral.toUpperCase() : ok === null ? "…" : ok ? "ONLINE" : "OFFLINE";
   const color =
-    ok === null ? "var(--muted)" : ok ? "var(--success)" : "var(--danger)";
+    neutral || ok === null ? "var(--muted)" : ok ? "var(--success)" : "var(--danger)";
   return (
     <div style={{ textAlign: "center" }}>
       <div
@@ -101,6 +106,10 @@ function fmtBytes(n: number) {
 function ManagementOverview({ token }: { token: string }) {
   const { info, error } = useSystemInfo(token);
   const badgeOk = error ? false : info ? true : null;
+  const [pms, setPms] = useState<PmsStatus | null>(null);
+  useEffect(() => {
+    api<PmsStatus>(token, "/api/pms/status").then(setPms).catch(() => setPms(null));
+  }, [token]);
 
   return (
     <div>
@@ -119,7 +128,11 @@ function ManagementOverview({ token }: { token: string }) {
       >
         <StatusBadge label="JSON API" ok={badgeOk} />
         <StatusBadge label="Cast stack" ok={badgeOk} />
-        <StatusBadge label="PMS interface" ok={false} />
+        <StatusBadge
+          label="PMS interface"
+          ok={pms ? pms.state === "connected" : null}
+          neutral={pms?.adapter === "manual" ? "Manual" : undefined}
+        />
         <StatusBadge label="Internet path" ok={badgeOk} />
       </div>
       {info && (
@@ -299,12 +312,7 @@ export default function ManagementApp() {
               </Link>
             </div>
           )}
-          {secondary === "pms-integration" && (
-            <Placeholder
-              title="PMS / property management interface"
-              body="Connect your PMS for reservations and guest names — your API already supports per-room guest display names via Operations → Guests and rooms. Extend webhooks here when you integrate."
-            />
-          )}
+          {secondary === "pms-integration" && <PmsPanel />}
           {secondary === "maintenance" && (
             <Placeholder
               title="Maintenance"

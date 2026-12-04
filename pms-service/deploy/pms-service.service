@@ -1,0 +1,19 @@
+[Unit]
+Description=Hotel gateway PMS interface (FIAS / Oracle OHIP guest data)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=pms-service
+RuntimeDirectoryPreserve=yes
+StateDirectory=pms-service
+Environment=PMS_SERVICE_SOCKET_PATH=/run/pms-service/pms.sock
+Environment=PMS_STATE_DIR=/var/lib/pms-service
+ExecStart=/usr/bin/node /opt/pms-service/dist/index.js
+Restart=on-failure
+RestartSec=2
+User=root
+
+[Install]
+WantedBy=multi-user.target

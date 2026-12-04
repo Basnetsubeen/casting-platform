@@ -129,6 +129,18 @@ cp "$REPO_ROOT/portal-service/deploy/portal-block.nft" "$LB_DIR/config/includes.
 cp "$REPO_ROOT/portal-service/deploy/portal-block.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/portal-block.service"
 
+echo "==> Building and staging pms-service"
+# Same pattern again (fastify, @fastify/sensible, zod; all pure JS).
+(cd "$REPO_ROOT/pms-service" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/pms-service"
+cp -r "$REPO_ROOT/pms-service/dist" \
+      "$REPO_ROOT/pms-service/package.json" \
+      "$REPO_ROOT/pms-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/pms-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/pms-service"
+cp "$REPO_ROOT/pms-service/deploy/pms-service.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/pms-service.service"
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -182,6 +194,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
     -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
     -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
+    -e 's#\${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}#/run/pms-service#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 # NOTE: the socket-dir sed above only works while the repo compose file's default string is
@@ -202,6 +215,12 @@ fi
 if ! grep -q -- '- /run/portal-service:/run/portal-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/portal-service — the sed for PORTAL_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/pms-service:/run/pms-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/pms-service — the sed for PMS_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 
