@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const SRC = path.resolve(__dirname, "../src");
 
-/** `METHOD /url` → permission for every route in index.ts that names a requirePermission guard. */
+/** `METHOD /url` → permission for every route in a file that names a requirePermission guard. */
 function guardedRoutes(source: string): Record<string, string> {
   const out: Record<string, string> = {};
   const re = /app\.(get|post|put|patch|delete)\(\s*"([^"]+)",\s*\{\s*preHandler:\s*requirePermission\("([a-z.]+)"\)/g;
@@ -48,11 +48,19 @@ const EXPECTED: Record<string, string> = {
   "POST /api/media": "content.manage",
   "PUT /api/media/:id": "content.manage",
   "DELETE /api/media/:id": "content.manage",
+  "GET /api/pms/config": "config.manage",
+  "PUT /api/pms/config": "config.manage",
+  "POST /api/pms/test": "config.manage",
+  "POST /api/pms/resync": "config.manage",
+  "POST /api/pms/webhook/token": "config.manage",
+  "GET /api/pms/status": "system.view",
+  "GET /api/pms/events": "system.view",
 };
 
-describe("route permissions in index.ts", () => {
+describe("route permissions in index.ts and pms/routes.ts", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    expect(guardedRoutes(readFileSync(path.join(SRC, "index.ts"), "utf8"))).toEqual(EXPECTED);
+    const source = ["index.ts", "pms/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 
   it("no longer uses the old admin-only guard anywhere", () => {

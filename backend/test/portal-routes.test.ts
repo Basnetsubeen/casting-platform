@@ -211,6 +211,13 @@ describe("room number and surname sign-in", () => {
     expect(store.codes.size).toBe(1);
   });
 
+  it("room sign-in matches the PMS surname", async () => {
+    await stayPlan();
+    store.rooms.set("101", { isActive: true, guestName: "MR Subin BASNET", lastName: "Basnet" });
+    expect((await signin({ method: "room", room: "101", surname: "MR" })).statusCode).toBe(400);
+    expect((await signin({ method: "room", room: "101", surname: "basnet" })).statusCode).toBe(200);
+  });
+
   it("gives the same answer for a wrong surname, a title, an empty room and an unknown room", async () => {
     await stayPlan();
     store.rooms.set("102", { isActive: true, guestName: null });

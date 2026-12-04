@@ -1,0 +1,91 @@
+import { Agent, fetch } from "undici";
+import type { PmsEventBody } from "./types.js";
+
+// Copied from pms-service (the two packages don't share code).
+export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252" };
+export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number };
+export type PmsConfig = { adapter: "none" } | { adapter: "fias"; fias: FiasConfig } | { adapter: "ohip"; ohip: OhipConfig };
+export type PmsStatus = {
+  adapter: "none" | "fias" | "ohip";
+  state: "off" | "connecting" | "connected" | "error";
+  message: string | null;
+  lastEventAt: string | null;
+  lastResyncAt: string | null;
+};
+export type PmsEvent = PmsEventBody & { seq: number; at: string };
+export type TestResult = { ok: boolean; message: string };
+
+/** pms-service answered with an error status (it is reachable). */
+export class PmsServiceError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface PmsClient {
+  putConfig(c: PmsConfig): Promise<void>;
+  status(): Promise<PmsStatus>;
+  events(after: number): Promise<PmsEvent[]>;
+  ack(seq: number): Promise<void>;
+  test(c: PmsConfig): Promise<TestResult>;
+  resync(): Promise<void>;
+}
+
+/** Talks to pms-service over its Unix socket, like HttpPortalClient; `url` is for development. */
+export class HttpPmsClient implements PmsClient {
+  private agent: Agent | null = null;
+  private readonly base: string;
+
+  constructor(private readonly target: { socketPath: string; url?: string }) {
+    this.base = target.url?.replace(/\/$/, "") || "http://localhost";
+  }
+
+  private async call(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}) {
+    if (!this.target.url) this.agent ??= new Agent({ connect: { socketPath: this.target.socketPath } });
+    const res = await fetch(`${this.base}${path}`, {
+      method: init.method ?? "GET",
+      headers: init.body === undefined ? undefined : { "content-type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      dispatcher: this.target.url ? undefined : this.agent!,
+      signal: AbortSignal.timeout(init.timeoutMs ?? 10_000),
+    });
+    const text = await res.text();
+    const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    if (res.status >= 400) throw new PmsServiceError(res.status, String(body.message ?? `pms-service error ${res.status}`));
+    return body;
+  }
+
+  async putConfig(c: PmsConfig) {
+    await this.call("/config", { method: "PUT", body: c });
+  }
+
+  async status() {
+    return (await this.call("/status")) as unknown as PmsStatus;
+  }
+
+  async events(after: number) {
+    return ((await this.call(`/events?after=${after}`)).events as PmsEvent[]) ?? [];
+  }
+
+  async ack(seq: number) {
+    await this.call("/ack", { method: "POST", body: { seq } });
+  }
+
+  async test(c: PmsConfig) {
+    // A listening FIAS test waits up to 30 s for IFC to connect.
+    try {
+      return (await this.call("/test", { method: "POST", body: c, timeoutMs: 40_000 })) as unknown as TestResult;
+    } catch (err) {
+      if (err instanceof PmsServiceError && err.status === 400) return { ok: false, message: err.message };
+      throw err;
+    }
+  }
+
+  async resync() {
+    await this.call("/resync", { method: "POST" });
+  }
+
+  async close() {
+    await this.agent?.close();
+  }
+}

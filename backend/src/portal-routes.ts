@@ -159,7 +159,9 @@ export function registerPortalRoutes(app: FastifyInstance) {
     if (parsed.data.method === "room") {
       const room = parsed.data.room.trim();
       const guest = room ? await app.wifi.roomGuest(room) : null;
-      if (!guest?.isActive || !guest.guestName || !surnameMatches(guest.guestName, parsed.data.surname)) return fail(ROOM_NO_MATCH);
+      // The surname alone when the PMS or staff gave one, so a title like "MR" doesn't match.
+      const known = guest?.lastName || guest?.guestName;
+      if (!guest?.isActive || !known || !surnameMatches(known, parsed.data.surname)) return fail(ROOM_NO_MATCH);
       plan = await app.wifi.getPlan(settings.roomPlanId!);
       if (!plan?.active) return reply.serviceUnavailable("Room Wi-Fi isn't available right now. Ask the front desk.");
       // Identify before making a code, so a device we can't see leaves nothing behind.
