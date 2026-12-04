@@ -3,9 +3,10 @@ type Charset = "utf-8" | "windows-1252";
 
 const STX = 0x02;
 const ETX = 0x03;
+const MAX_BUF = 64 * 1024;
 
 export function encode(r: FiasRecord, charset: Charset): Buffer {
-  const text = r.type + "|" + Object.entries(r.fields).map(([k, v]) => `${k}${v}|`).join("");
+  const text = r.type + "|" + Object.entries(r.fields).map(([k, v]) => `${k}${v.replace(/[|\x02\x03]/g, "")}|`).join("");
   // shortcut: windows-1252 encode treats U+0080-U+009F as Latin-1 and non-Latin-1 as "?", upgrade if € etc. is needed
   const body =
     charset === "utf-8"
@@ -25,10 +26,15 @@ export class FiasDecoder {
     this.buf = Buffer.concat([this.buf, chunk]);
     const out: FiasRecord[] = [];
     for (;;) {
-      const s = this.buf.indexOf(STX);
-      if (s < 0) { this.buf = Buffer.alloc(0); break; }
-      const e = this.buf.indexOf(ETX, s + 1);
-      if (e < 0) { this.buf = this.buf.subarray(s); break; }
+      const first = this.buf.indexOf(STX);
+      if (first < 0) { this.buf = Buffer.alloc(0); break; }
+      const e = this.buf.indexOf(ETX, first + 1);
+      if (e < 0) {
+        // cap: a peer sending STX without ETX must not grow the buffer forever
+        this.buf = this.buf.length > MAX_BUF ? Buffer.alloc(0) : this.buf.subarray(first);
+        break;
+      }
+      const s = this.buf.lastIndexOf(STX, e); // resync: restart at the last STX before ETX
       const [type, ...segs] = this.td.decode(this.buf.subarray(s + 1, e)).split("|");
       this.buf = this.buf.subarray(e + 1);
       const fields: Record<string, string> = {};
@@ -41,5 +47,8 @@ export class FiasDecoder {
 
 export function fiasDate(yymmdd: string): string | null {
   const m = /^(\d\d)(\d\d)(\d\d)$/.exec(yymmdd);
-  return m ? `20${m[1]}-${m[2]}-${m[3]}` : null;
+  if (!m) return null;
+  const iso = `20${m[1]}-${m[2]}-${m[3]}`;
+  const d = new Date(iso + "T00:00:00Z");
+  return d.toISOString().slice(0, 10) === iso ? iso : null;
 }

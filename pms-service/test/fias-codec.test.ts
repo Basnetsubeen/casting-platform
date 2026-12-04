@@ -16,7 +16,33 @@ describe("fias codec", () => {
     const b = encode({ type: "LA", fields: { DA: "261204" } }, "utf-8");
     const d = new FiasDecoder("utf-8");
     expect(d.push(a.subarray(0, 5))).toEqual([]);
-    expect(d.push(Buffer.concat([a.subarray(5), b]))).toHaveLength(2);
+    expect(d.push(Buffer.concat([a.subarray(5), b]))).toEqual([gi, { type: "LA", fields: { DA: "261204" } }]);
+    const bytewise = new FiasDecoder("utf-8");
+    const got = [...a].flatMap((x) => bytewise.push(Buffer.from([x])));
+    expect(got).toEqual([gi]);
+  });
+
+  it("skips garbage between frames", () => {
+    const d = new FiasDecoder("utf-8");
+    const out = d.push(Buffer.concat([Buffer.from("junk"), encode(gi, "utf-8"), Buffer.from("\r\n"), encode(gi, "utf-8")]));
+    expect(out).toEqual([gi, gi]);
+  });
+
+  it("resyncs on a stray STX", () => {
+    const raw = Buffer.concat([Buffer.from([2]), Buffer.from("GI|RN1"), Buffer.from([2]), Buffer.from("GO|RN101|G#9|"), Buffer.from([3])]);
+    const out = new FiasDecoder("utf-8").push(raw);
+    expect(out).toEqual([{ type: "GO", fields: { RN: "101", "G#": "9" } }]);
+  });
+
+  it("drops an oversized unterminated frame", () => {
+    const d = new FiasDecoder("utf-8");
+    d.push(Buffer.concat([Buffer.from([2]), Buffer.alloc(70000, 0x41)]));
+    expect(d.push(encode(gi, "utf-8"))).toEqual([gi]);
+  });
+
+  it("strips frame characters from values", () => {
+    const out = new FiasDecoder("utf-8").push(encode({ type: "GI", fields: { GN: "a|b\x02c\x03d" } }, "utf-8"));
+    expect(out).toEqual([{ type: "GI", fields: { GN: "abcd" } }]);
   });
 
   it("reads Windows-1252 names", () => {
@@ -28,5 +54,8 @@ describe("fias codec", () => {
   it("converts FIAS dates", () => {
     expect(fiasDate("261204")).toBe("2026-12-04");
     expect(fiasDate("")).toBeNull();
+    expect(fiasDate("269999")).toBeNull();
+    expect(fiasDate("260230")).toBeNull();
+    expect(fiasDate("240229")).toBe("2024-02-29");
   });
 });
