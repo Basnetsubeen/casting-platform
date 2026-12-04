@@ -19,6 +19,14 @@ model Room {
   brandTheme       String?
   /// Shown on in-room TV when set; clear on checkout (null).
   guestDisplayName String?
+  guestTitle       String?
+  guestFirstName   String?
+  guestLastName    String?
+  guestLanguage    String?
+  guestVip         String?
+  reservationId    String?
+  guestDeparture   DateTime?
+  guestSource      String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
   castSessions     CastSession[]
@@ -344,4 +352,16 @@ model PortalAsset {
   mime      String
   data      Bytes
   createdAt DateTime @default(now())
+}
+
+model PmsEvent {
+  id            String   @id @default(cuid())
+  at            DateTime @default(now())
+  type          String
+  room          String?
+  reservationId String?
+  result        String
+  note          String?
+
+  @@index([at])
 }
