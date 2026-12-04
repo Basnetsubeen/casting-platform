@@ -18,6 +18,8 @@ import { registerWifiRoutes } from "./wifi-routes.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
 import { zodMessage } from "./zod-message.js";
+import { AttemptLimiter } from "./attempt-limiter.js";
+import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
 import { z } from "zod";
 
@@ -61,7 +63,7 @@ const proxyAuthorizeSchema = z.object({
 });
 
 function generatePairingCode(): string {
-  return `${Math.floor(1000 + Math.random() * 9000)}`;
+  return String(randomInt(1000, 10000));
 }
 
 async function rotateCodeByRoomNumber(roomNumber: string) {
@@ -199,9 +201,13 @@ app.put(
   },
 );
 
+// Codes are 4 digits, so wrong guesses are capped per device address.
+const pairFailures = new AttemptLimiter(10, 10 * 60_000);
+
 app.post("/api/pair", async (req, reply) => {
   const parsed = pairSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+  if (pairFailures.blocked(req.ip)) return reply.tooManyRequests("Too many tries. Wait a few minutes and scan the code on the TV again.");
 
   const room = await prisma.room.findFirst({
     where: {
@@ -211,7 +217,10 @@ app.post("/api/pair", async (req, reply) => {
     },
   });
 
-  if (!room) return reply.unauthorized("Invalid or expired pairing code");
+  if (!room) {
+    pairFailures.fail(req.ip);
+    return reply.unauthorized("Invalid or expired pairing code");
+  }
 
   const session = await prisma.castSession.create({
     data: {
@@ -857,11 +866,14 @@ const pageSchema = z.object({
   sortOrder: z.number().optional(),
 });
 
+// Public: guests and TVs see only published pages.
 app.get("/api/pages", async () => {
-  const pages = await prisma.customPage.findMany({
-    orderBy: { sortOrder: "asc" },
-  });
-  return pages;
+  return prisma.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } });
+});
+
+// The console also needs drafts.
+app.get("/api/admin/pages", { preHandler: requirePermission("content.manage") }, async () => {
+  return prisma.customPage.findMany({ orderBy: { sortOrder: "asc" } });
 });
 
 app.post("/api/pages", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

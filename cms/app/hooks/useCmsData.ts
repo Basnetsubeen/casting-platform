@@ -38,7 +38,7 @@ export function useCmsData(token: string | null) {
         fetch(`${backendUrl}/api/menus`),
         fetch(`${backendUrl}/api/announcements`),
         fetch(`${backendUrl}/api/services`),
-        fetch(`${backendUrl}/api/pages`),
+        fetch(`${backendUrl}/api/admin/pages`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${backendUrl}/api/schedules`),
         fetch(`${backendUrl}/api/media`),
       ]);
@@ -52,7 +52,7 @@ export function useCmsData(token: string | null) {
     } catch (error) {
       console.error("Data load error:", error);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
