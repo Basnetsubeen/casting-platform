@@ -217,8 +217,13 @@ body {
   border-radius: 10px;
 }
 
+/* As large as the card allows, so a phone can scan it from the bed; the white margin is the quiet zone scanners need. */
 .ec-qr {
-  padding: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  padding: 12px;
   border-radius: 6px;
   background: #fff;
 }

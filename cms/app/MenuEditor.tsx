@@ -19,6 +19,7 @@ type HotelMenu = {
   description?: string | null;
   category: string;
   sortOrder: number;
+  isActive?: boolean;
   items: MenuItem[];
 };
 
@@ -111,6 +112,16 @@ export default function MenuEditor({
     }
   };
 
+  // Switched-off menus and sold-out dishes stay here for staff but disappear from guest screens.
+  const update = async (path: string, body: object) => {
+    const res = await fetch(`${backendUrl}${path}`, {
+      method: "PUT",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) await onMenusUpdated();
+  };
+
   const deleteItem = async (itemId: string) => {
     if (!confirm("Remove this dish from the menu?")) return;
     const res = await fetch(`${backendUrl}/api/menus/items/${itemId}`, {
@@ -127,7 +138,7 @@ export default function MenuEditor({
         <code style={{ background: "var(--line)", padding: "2px 6px", borderRadius: 4 }}>
           GET /api/menus
         </code>{" "}
-        returns whatever you create here. Nothing is pre-filled until you add menus.
+        shows guests the menus that are switched on, without dishes marked sold out. Nothing is pre-filled until you add menus.
       </p>
 
       <section
@@ -217,13 +228,25 @@ export default function MenuEditor({
                 flexWrap: "wrap",
               }}
             >
-              <div>
-                <h3 style={{ margin: "0 0 6px 0" }}>{menu.name}</h3>
+              <div style={menu.isActive === false ? { opacity: 0.6 } : undefined}>
+                <h3 style={{ margin: "0 0 6px 0" }}>
+                  {menu.name}
+                  {menu.isActive === false && <span style={{ marginLeft: 8, fontSize: 13, fontWeight: 500, color: "var(--muted)" }}>Hidden from guests</span>}
+                </h3>
                 <p style={{ margin: 0, color: "var(--muted)", fontSize: "14px" }}>
                   {menu.category}
                   {menu.description ? ` · ${menu.description}` : ""}
                 </p>
               </div>
+              <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={menu.isActive !== false}
+                  onChange={(e) => void update(`/api/menus/${menu.id}`, { isActive: e.target.checked })}
+                />
+                <span>Show to guests</span>
+              </label>
               <button
                 type="button"
                 onClick={() => deleteMenu(menu.id)}
@@ -239,20 +262,31 @@ export default function MenuEditor({
               >
                 Delete menu
               </button>
+              </div>
             </div>
 
             <h4 style={{ margin: "20px 0 12px", fontSize: "15px" }}>Dishes</h4>
             {menu.items?.length ? (
               <ul style={{ margin: "0 0 16px", paddingLeft: "18px", color: "var(--ink-soft)" }}>
                 {menu.items.map((it) => (
-                  <li key={it.id} style={{ marginBottom: "8px" }}>
+                  <li key={it.id} style={{ marginBottom: "8px", opacity: it.isAvailable === false ? 0.6 : 1 }}>
                     <strong>{it.name}</strong>
+                    {it.isAvailable === false && <span style={{ color: "var(--muted)" }}> · Sold out</span>}
                     {it.price ? (
                       <span style={{ color: "var(--accent)" }}> · {it.price}</span>
                     ) : null}
                     {it.description ? (
                       <span style={{ color: "var(--muted)" }}> — {it.description}</span>
                     ) : null}{" "}
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label={it.isAvailable === false ? `Mark ${it.name} available` : `Mark ${it.name} sold out`}
+                      onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: it.isAvailable === false })}
+                      style={{ marginLeft: 8, height: 24, padding: "0 8px", fontSize: 12, fontWeight: 500 }}
+                    >
+                      {it.isAvailable === false ? "Available again" : "Sold out"}
+                    </button>
                     <button
                       type="button"
                       className="btn btn-danger"

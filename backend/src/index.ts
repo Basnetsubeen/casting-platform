@@ -653,6 +653,7 @@ const menuSchema = z.object({
   description: z.string().optional(),
   category: z.string().optional(),
   sortOrder: z.number().optional(),
+  isActive: z.boolean().optional(),
 });
 
 const menuItemSchema = z.object({
@@ -691,7 +692,8 @@ app.post("/api/menus", { preHandler: requirePermission("content.manage") }, asyn
 
 app.put("/api/menus/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
-  const parsed = menuSchema.safeParse(req.body);
+  // Partial, so the console can switch a menu on or off without resending it.
+  const parsed = menuSchema.partial().safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const menu = await prisma.hotelMenu.update({
@@ -731,7 +733,7 @@ app.put(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
-    const parsed = menuItemSchema.safeParse(req.body);
+    const parsed = menuItemSchema.partial().safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const item = await prisma.menuItemEntry.update({
