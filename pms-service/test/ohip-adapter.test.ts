@@ -95,6 +95,76 @@ describe("OhipAdapter", () => {
   });
 });
 
+describe("OhipAdapter safety", () => {
+  const tokenOr = (u: string, h: () => Response | Promise<Response>) => (u.endsWith("/tokens") ? token() : h());
+
+  it("treats an unexpected body as incomplete, not as an empty hotel", async () => {
+    const { a, events } = setup((u) => tokenOr(u, () => json({})));
+    await a.poll();
+    expect(events.at(-1)).toEqual({ type: "resyncEnd", complete: false });
+    expect(a.status().state).toBe("error");
+  });
+
+  it("accepts an explicit empty hotel as a complete snapshot", async () => {
+    const { a, events } = setup((u) => tokenOr(u, () => json({ totalResults: 0 })));
+    await a.poll();
+    expect(events.map((e) => e.type)).toEqual(["resyncStart", "resyncEnd"]);
+    expect(events[1]).toEqual({ type: "resyncEnd", complete: true });
+  });
+
+  it("fetches the next page when a full page has no paging fields", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => "R" + i);
+    const { a, events, urls } = setup((u) => tokenOr(u, () => (u.includes("offset=0") ? page(full, undefined as unknown as boolean) : page(["X"], false))));
+    await a.poll();
+    expect(urls.some((u) => u.includes("offset=100"))).toBe(true);
+    expect(events.filter((e) => e.type === "checkIn")).toHaveLength(101);
+  });
+
+  it("gives up with complete:false when hasMore never clears", async () => {
+    const { a, events } = setup((u) => tokenOr(u, () => page(["1"], true)));
+    await a.poll();
+    expect(events.at(-1)).toEqual({ type: "resyncEnd", complete: false });
+    expect(a.status().message).toBe("OHIP kept returning more pages");
+  });
+
+  it("emits nothing after stop(), and start() runs a fresh poll", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    const { a, events } = setup(async (u) => {
+      if (u.endsWith("/tokens")) return token();
+      if (first) { first = false; await gate; return page(["old"], false); }
+      return page(["new"], false);
+    });
+    a.start();
+    await new Promise((r) => setTimeout(r, 5));
+    await a.stop();
+    const n = events.length;
+    release();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(events.length).toBe(n);
+    a.start();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events.some((e) => e.type === "checkIn" && e.room === "new")).toBe(true);
+    expect(events.some((e) => e.type === "checkIn" && e.room === "old")).toBe(false);
+    await a.stop();
+  });
+
+  it("survives a throwing emit", async () => {
+    const a = new OhipAdapter(cfg, () => { throw new Error("x"); }, { fetch: (async (u: string) => tokenOr(u, () => page(["1"], false))) as unknown as typeof fetch });
+    await expect(a.poll()).resolves.toBeUndefined();
+    expect(a.status().state).toBe("connected");
+  });
+
+  it("sends the documented headers", async () => {
+    const seen: Record<string, Record<string, string>> = {};
+    const { a } = setup((u, init) => { seen[u.includes("/tokens") ? "token" : "rsv"] = init.headers as Record<string, string>; return tokenOr(u, () => page(["1"], false)); });
+    await a.poll();
+    expect(seen.token).toMatchObject({ "x-app-key": "key", "Content-Type": "application/x-www-form-urlencoded", Authorization: "Basic " + Buffer.from("id:SECRET").toString("base64") });
+    expect(seen.rsv).toMatchObject({ "x-hotelid": "H1", "x-app-key": "key" });
+  });
+});
+
 describe("testOhip", () => {
   it("reports a bad secret", async () => {
     const r = await testOhip(cfg, (async () => json({}, 401)) as unknown as typeof fetch);
