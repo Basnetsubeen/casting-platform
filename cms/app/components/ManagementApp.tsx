@@ -8,6 +8,7 @@ import CodesPanel from "./wifi/CodesPanel";
 import OnlinePanel from "./wifi/OnlinePanel";
 import UsagePanel from "./wifi/UsagePanel";
 import PmsPanel from "./pms/PmsPanel";
+import TvHomePanel from "./tv/TvHomePanel";
 import { api } from "../lib/api";
 import type { PmsStatus } from "./pms/types";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -33,7 +34,9 @@ const NAV: NavGroup[] = [
     items: [
       { id: "announcements", label: "Announcements", icon: "bell", perm: "content.manage" },
       { id: "media", label: "Media gallery", icon: "image", perm: "content.manage" },
-      { id: "landing", label: "Landing and TV shell", icon: "home", perm: "content.manage" },
+      { id: "landing", label: "Landing page", icon: "home", perm: "content.manage" },
+      { id: "tv-home", label: "TV home", icon: "home", perm: "content.manage" },
+      { id: "tv-assign", label: "TV assignments", icon: "list", perm: "content.manage" },
       { id: "vod", label: "VoD playlists", icon: "play", perm: "content.manage" },
       { id: "iptv", label: "IPTV and radio", icon: "radio", perm: "content.manage" },
     ],
@@ -471,10 +474,11 @@ export default function ManagementApp() {
 
           {secondary === "landing" && token && (
             <div>
-              <h2 style={{ marginTop: 0 }}>Landing &amp; TV shell</h2>
+              <h2 style={{ marginTop: 0 }}>Landing page</h2>
               <LandingEditor backendUrl={backendUrl} token={token} />
             </div>
           )}
+          {secondary === "tv-home" && token && <TvHomePanel token={token} />}
 
           {secondary === "vod" && (
             <Placeholder

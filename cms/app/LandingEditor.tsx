@@ -33,7 +33,6 @@ type LandingPayload = {
   weatherLabel?: string | null;
   weatherDisplay?: string | null;
   tvBackgroundImageUrl?: string | null;
-  tvNavItems?: unknown;
   instructions: Instruction[];
 };
 
@@ -52,7 +51,6 @@ const inputStyle: CSSProperties = {
 
 export default function LandingEditor({ backendUrl, token }: Props) {
   const [landing, setLanding] = useState<LandingPayload | null>(null);
-  const [tvNavJson, setTvNavJson] = useState("");
   const [instrEdits, setInstrEdits] = useState<Record<string, Instruction>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -66,9 +64,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
       if (!res.ok) throw new Error("Failed to load");
       const data = (await res.json()) as LandingPayload;
       setLanding(data);
-      setTvNavJson(
-        JSON.stringify(data.tvNavItems ?? [], null, 2),
-      );
       const map: Record<string, Instruction> = {};
       for (const i of data.instructions) {
         map[i.id] = { ...i };
@@ -90,15 +85,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
     setSaving(true);
     setMessage(null);
     try {
-      let parsedNav: unknown = landing.tvNavItems;
-      try {
-        parsedNav = tvNavJson.trim() ? JSON.parse(tvNavJson) : null;
-      } catch {
-        setMessage("TV navigation JSON is invalid.");
-        setSaving(false);
-        return;
-      }
-
       const body = {
         hotelName: landing.hotelName,
         subtitle: landing.subtitle,
@@ -120,7 +106,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         weatherLabel: landing.weatherLabel || null,
         weatherDisplay: landing.weatherDisplay || null,
         tvBackgroundImageUrl: landing.tvBackgroundImageUrl || null,
-        tvNavItems: parsedNav as unknown[],
       };
 
       const putRes = await fetch(`${backendUrl}/api/landing-page`, {
@@ -384,17 +369,8 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
         }}
       >
-        <h3 style={{ marginTop: 0 }}>TV top navigation (JSON)</h3>
-        <p style={{ marginTop: 0, fontSize: "13px", color: "var(--muted)" }}>
-          Array of objects:{" "}
-          <code>{`{ "label": "CAST", "icon": "cast", "highlight": true }`}</code>
-          . Icons: radio, tv, cast, link, wifi, concierge.
-        </p>
-        <textarea
-          style={{ ...inputStyle, fontFamily: "monospace", fontSize: 12, minHeight: 160 }}
-          value={tvNavJson}
-          onChange={(e) => setTvNavJson(e.target.value)}
-        />
+        <h3 style={{ marginTop: 0 }}>TV tiles</h3>
+        <p style={{ margin: 0, color: "var(--muted)" }}>TV tiles moved to TV home</p>
       </section>
 
       <section
