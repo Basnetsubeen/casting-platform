@@ -33,7 +33,7 @@ const NAV: NavGroup[] = [
     items: [
       { id: "announcements", label: "Announcements", icon: "bell", perm: "content.manage" },
       { id: "media", label: "Media gallery", icon: "image", perm: "content.manage" },
-      { id: "landing", label: "Landing and TV shell", icon: "home", perm: "content.manage" },
+      { id: "landing", label: "Landing page", icon: "home", perm: "content.manage" },
       { id: "vod", label: "VoD playlists", icon: "play", perm: "content.manage" },
       { id: "iptv", label: "IPTV and radio", icon: "radio", perm: "content.manage" },
     ],
@@ -277,7 +277,7 @@ function Placeholder({ title, body }: { title: string; body: string }) {
 }
 
 export default function ManagementApp() {
-  const { token, backendUrl } = useCmsAuth();
+  const { token, backendUrl, can } = useCmsAuth();
   const data = useCmsData(token);
   const [secondary, setSecondary] = useState<string>("system-status");
 
@@ -471,7 +471,7 @@ export default function ManagementApp() {
 
           {secondary === "landing" && token && (
             <div>
-              <h2 style={{ marginTop: 0 }}>Landing &amp; TV shell</h2>
+              <h2 style={{ marginTop: 0 }}>Landing page</h2>
               <LandingEditor backendUrl={backendUrl} token={token} />
             </div>
           )}

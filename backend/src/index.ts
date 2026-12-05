@@ -13,10 +13,12 @@ import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
-import { endRoomStay, registerPortalRoutes } from "./portal-routes.js";
+import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
+import { PrismaTvStore } from "./tv/store.js";
+import { registerTvRoutes, seedIfEmpty } from "./tv/routes.js";
 import { zodMessage } from "./zod-message.js";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { registerErrorHandler } from "./error-handler.js";
@@ -89,6 +91,7 @@ registerErrorHandler(app);
 app.register(jwt, { secret: jwtSecret });
 app.decorate("users", new PrismaUserStore(prisma));
 app.decorate("wifi", new PrismaWifiStore(prisma));
+app.decorate("tv", new PrismaTvStore(prisma));
 app.decorate("portal", new HttpPortalClient({ socketPath: portalServiceSocketPath, url: portalServiceUrl }));
 app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log));
 wirePms(app, {
@@ -424,6 +427,7 @@ registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 registerPortalRoutes(app);
 registerWifiRoutes(app);
+registerTvRoutes(app);
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
@@ -1059,6 +1063,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
   })
   .then(() => app.listen({ port, host: "0.0.0.0" }))
   .then(() => {
+    portalSettings(app).then((s) => seedIfEmpty(app.tv, app.log, s.networkName)).catch((err) => app.log.error(err, "Could not seed TV classes"));
     // Push the allowlist straight away: portal-service blocks everyone until it gets one.
     void app.reconciler.runOnce();
     app.reconciler.start();

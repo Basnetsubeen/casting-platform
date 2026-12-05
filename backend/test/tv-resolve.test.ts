@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { buildHome, emptyTiles, resolveClass } from "../src/tv/resolve.js";
+import type { ClassRow, Content } from "../src/tv/store.js";
+import type { ClassJson, ThemeJson, Tile } from "../src/tv/schema.js";
+
+const theme: ThemeJson = { colors: { primary: "#111111", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "rounded" };
+const json = (tiles: Tile[] = [], over: Partial<ClassJson> = {}): ClassJson => ({ themeId: "t", showWelcome: true, showClock: true, showWeather: false, showAnnouncements: true, tiles, ...over });
+const row = (id: string, o: Partial<ClassRow> = {}): ClassRow => ({ id, name: id, version: 1, isDefault: false, draft: json(), published: json(), publishedAt: new Date(), ...o });
+const svc = (id: string) => ({ id, name: id, description: null, category: "c", phoneNumber: null, email: null, hours: null, iconUrl: null, isActive: true, sortOrder: 0 });
+const content = (o: Partial<Content> = {}): Content => ({ menus: [], services: [], events: [], pages: [], gallery: [], announcements: [], ...o });
+const tile = (o: Partial<Tile> & Pick<Tile, "id" | "type">): Tile => ({ label: o.id, icon: "x", items: "all", ...o });
+
+describe("resolveClass", () => {
+  const classes = [row("def", { isDefault: true }), row("roomc"), row("tvc")];
+  const rooms = [{ roomNumber: "101", isActive: true, tvClassId: "roomc" }];
+  const overrides = [{ deviceId: "d1", tvClassId: "tvc" }];
+  const themes = [{ id: "t", published: theme }];
+  it("prefers the TV override, then the room, then the default", () => {
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "101", tv: "d1" })?.id).toBe("tvc");
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "101", tv: "d2" })?.id).toBe("roomc");
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "202" })?.id).toBe("def");
+  });
+  it("uses the default for an unknown room", () => {
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "999" })?.id).toBe("def");
+  });
+  it("skips a class with no published version", () => {
+    const cs = [row("def", { isDefault: true }), row("draftonly", { published: null })];
+    const rs = [{ roomNumber: "101", isActive: true, tvClassId: "draftonly" }];
+    expect(resolveClass({ classes: cs, themes, rooms: rs, overrides: [], room: "101" })?.id).toBe("def");
+  });
+  it("room class whose theme is unpublished falls back to the default class", () => {
+    const cs = [row("def", { isDefault: true }), row("roomc", { published: json([], { themeId: "draft-theme" }) })];
+    const ts = [...themes, { id: "draft-theme", published: null }];
+    expect(resolveClass({ classes: cs, themes: ts, rooms, overrides: [], room: "101" })?.id).toBe("def");
+  });
+  it("returns null when no default is published", () => {
+    expect(resolveClass({ classes: [row("def", { isDefault: true, published: null })], themes, rooms: [], overrides: [] })).toBeNull();
+  });
+});
+
+describe("buildHome", () => {
+  it("picks items in the chosen order and skips missing ones", () => {
+    const home = buildHome("C", json([tile({ id: "a", type: "services", items: ["s3", "gone", "s1"] })]), theme, content({ services: [svc("s1"), svc("s2"), svc("s3")] }));
+    expect(home.tiles[0].items.map((i: any) => i.id)).toEqual(["s3", "s1"]);
+    expect(home.className).toBe("C");
+  });
+  it("uses every active item for 'all'", () => {
+    const home = buildHome("C", json([tile({ id: "a", type: "services" })]), theme, content({ services: [svc("s1"), svc("s2")] }));
+    expect(home.tiles[0].items).toHaveLength(2);
+  });
+  it("hides a tile whose picked items are all gone", () => {
+    const cls = json([tile({ id: "a", type: "services", items: ["gone"] })]);
+    expect(buildHome("C", cls, theme, content()).tiles).toEqual([]);
+    expect(emptyTiles(cls, content())).toEqual(["a"]);
+  });
+  it("never hides cast or wifi tiles", () => {
+    const cls = json([tile({ id: "c", type: "cast" }), tile({ id: "w", type: "wifi", wifi: { networkName: "N" } })]);
+    const home = buildHome("C", cls, theme, content());
+    expect(home.tiles.map((t) => t.id)).toEqual(["c", "w"]);
+    expect(home.tiles[1].wifi).toEqual({ networkName: "N" });
+    expect(home.tiles[0].items).toEqual([]);
+    expect(emptyTiles(cls, content())).toEqual([]);
+  });
+  it("sends a page without content", () => {
+    const page = { id: "p1", title: "T", slug: "t", backgroundColor: null, textColor: null, isActive: true, sortOrder: 0, content: "secret" };
+    const home = buildHome("C", json([tile({ id: "p", type: "page", items: ["p1"] })]), theme, content({ pages: [page] }));
+    expect(home.tiles[0].items[0]).not.toHaveProperty("content");
+  });
+  it("leaves announcements out when the class turns them off", () => {
+    const ann = { id: "n", title: "t", message: "m", priority: "normal", isActive: true, startDate: null, endDate: null, backgroundColor: null, textColor: null };
+    expect(buildHome("C", json([], { showAnnouncements: false }), theme, content({ announcements: [ann] })).announcements).toEqual([]);
+    expect(buildHome("C", json([]), theme, content({ announcements: [ann] })).announcements).toHaveLength(1);
+  });
+});

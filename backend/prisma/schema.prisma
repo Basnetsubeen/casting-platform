@@ -31,6 +31,42 @@ model Room {
   updatedAt        DateTime      @updatedAt
   castSessions     CastSession[]
   menuItems        MenuItem[]
+  tvClassId        String?
+  tvClass          TvClass?      @relation(fields: [tvClassId], references: [id], onDelete: Restrict)
+}
+
+model TvTheme {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  version     Int       @default(1)
+  draft       Json
+  published   Json?
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model TvClass {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  version     Int          @default(1)
+  draft       Json
+  published   Json?
+  publishedAt DateTime?
+  isDefault   Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  rooms       Room[]
+  overrides   TvOverride[]
+}
+
+model TvOverride {
+  id        String   @id @default(cuid())
+  deviceId  String   @unique
+  tvClassId String
+  tvClass   TvClass  @relation(fields: [tvClassId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model CastSession {

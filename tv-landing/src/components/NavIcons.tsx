@@ -34,8 +34,41 @@ export function NavIcon({ name }: { name: string }) {
           <rect x="14" y="5" width="7" height="5" rx="1" />
         </svg>
       );
-    case "link":
     case "wifi":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0" />
+          <circle cx="12" cy="19" r="1.2" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "services":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M4 17h16M6 17a6 6 0 0 1 12 0M12 7v4M10 7h4" />
+        </svg>
+      );
+    case "events":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="4" y="5" width="16" height="15" rx="2" />
+          <path d="M4 10h16M9 3v4M15 3v4" />
+        </svg>
+      );
+    case "gallery":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <circle cx="9" cy="10" r="1.5" />
+          <path d="M3 17l5-4 4 3 3-2 6 4" />
+        </svg>
+      );
+    case "page":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" />
+        </svg>
+      );
+    case "link":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
           <path d="M10 13a5 5 0 0 1 0-7l1-1a5 5 0 0 1 7 7l-1 1" />
