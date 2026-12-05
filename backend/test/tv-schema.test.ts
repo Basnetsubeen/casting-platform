@@ -25,4 +25,8 @@ describe("tv schema", () => {
     const t = (primary: string) => themeJson.safeParse({ colors: { primary, secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font: "modern", tileStyle: "rounded" }).success;
     expect([t("red"), t("#8A6A2F")]).toEqual([false, true]);
   });
+  it("rejects fonts and tile styles outside the spec", () => {
+    const t = (font: string, tileStyle: string) => themeJson.safeParse({ colors: { primary: "#000000", secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font, tileStyle }).success;
+    expect([t("mono", "rounded"), t("modern", "glass"), t("classic", "pill")]).toEqual([false, false, true]);
+  });
 });
