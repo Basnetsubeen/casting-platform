@@ -232,8 +232,22 @@ model MediaGallery {
   category    String   @default("General")
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
+  uploaded    Boolean  @default(false)
+  fileName    String?
+  mime        String?
+  bytes       BigInt?
+  posterId    String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model MediaPlaylist {
+  id        String   @id @default(cuid())
+  name      String
+  kind      String
+  itemIds   String[] @default([])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 /// Singleton row (`id = "default"`) for integration-style settings (network, TV inventory, feature flags).

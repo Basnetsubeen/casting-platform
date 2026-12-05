@@ -30,4 +30,9 @@ describe("tv schema", () => {
     const t = (font: string, tileStyle: string) => themeJson.safeParse({ colors: { primary: "#000000", secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font, tileStyle }).success;
     expect([t("mono", "rounded"), t("modern", "glass"), t("classic", "pill")]).toEqual([false, false, true]);
   });
+  it("accepts media tiles and a theme background video", () => {
+    expect(classJson.safeParse(cls([tile({ type: "videos", items: ["p1"] })])).success).toBe(true);
+    const th = (backgroundVideoId: unknown) => themeJson.safeParse({ colors: { primary: "#000000", secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font: "modern", tileStyle: "rounded", backgroundVideoId }).success;
+    expect([th("v1"), th(null)]).toEqual([true, true]);
+  });
 });

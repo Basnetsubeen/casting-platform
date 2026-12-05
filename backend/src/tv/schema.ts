@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents"] as const;
 export const FONTS = ["classic", "modern", "rounded"] as const;
 export const TILE_STYLES = ["rounded", "square", "pill"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
@@ -14,6 +14,7 @@ export const themeJson = z.object({
   colors: z.object({ primary: colour, secondary: colour, tertiary: colour, quaternary: colour, text: colour }),
   backgroundImageUrl: url,
   logoUrl: url,
+  backgroundVideoId: z.string().min(1).max(60).nullish(),
   font: z.enum(FONTS),
   tileStyle: z.enum(TILE_STYLES),
 });
