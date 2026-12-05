@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather"] as const;
 export const FONTS = ["classic", "modern", "rounded"] as const;
 export const TILE_STYLES = ["rounded", "square", "pill"] as const;
 export type TileType = (typeof TILE_TYPES)[number];

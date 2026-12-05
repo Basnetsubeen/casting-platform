@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { GuestExperience } from "../types/guest";
 import type { LandingPageData } from "../types/landing";
 import type { TvHome } from "../types/tvHome";
+import { fresh, unitMark, type LocalInfo } from "../types/localInfo";
 import { themeVars, tileHref } from "../utils/theme";
 import { NavIcon } from "../components/NavIcons";
 
@@ -11,9 +12,10 @@ type Props = {
   roomNumber: string;
   guestExperience: GuestExperience | null;
   tv: string | null;
+  localInfo?: LocalInfo | null;
 };
 
-export function TvHomeView({ home, landing: data, roomNumber, guestExperience, tv }: Props) {
+export function TvHomeView({ home, landing: data, roomNumber, guestExperience, tv, localInfo }: Props) {
   const [now, setNow] = useState(() => new Date());
   const { theme } = home;
 
@@ -40,9 +42,15 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
   });
 
   // No reading, no weather line: never show a made-up temperature to a guest.
-  const weatherLine = data.weatherDisplay?.trim()
-    ? [data.weatherLabel?.trim() || "Outside", data.weatherDisplay.trim()].join(" ")
-    : "";
+  // A live reading wins; the typed line is the fallback.
+  const label = data.weatherLabel?.trim() || "Outside";
+  const info = fresh(localInfo ?? null, now.getTime());
+  const live = info?.weather;
+  const weatherLine = live
+    ? `${label} ${live.now.temp}${unitMark(info!.units)}${live.now.text ? ` · ${live.now.text}` : ""}`
+    : data.weatherDisplay?.trim()
+      ? [label, data.weatherDisplay.trim()].join(" ")
+      : "";
 
   const guestName = data.guestName?.trim();
   const headline =

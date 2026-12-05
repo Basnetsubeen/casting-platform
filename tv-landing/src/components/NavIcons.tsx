@@ -34,6 +34,14 @@ export function NavIcon({ name }: { name: string }) {
           <rect x="14" y="5" width="7" height="5" rx="1" />
         </svg>
       );
+    case "weather":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <circle cx="8" cy="8" r="3" />
+          <path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1" />
+          <path d="M9 19h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A2.8 2.8 0 0 0 9 19z" />
+        </svg>
+      );
     case "wifi":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>

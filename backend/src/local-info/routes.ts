@@ -1,0 +1,96 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { requirePermission } from "../auth.js";
+import { zodMessage } from "../zod-message.js";
+import type { LocalInfo, LocalInfoSettings } from "./service.js";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    localInfo: LocalInfo;
+  }
+}
+
+// undefined or blank keeps the stored key; null removes it.
+const key = z.string().max(300).nullable().optional();
+const settingsBody = z
+  .object({
+    latitude: z.number().min(-90).max(90).nullable(),
+    longitude: z.number().min(-180).max(180).nullable(),
+    units: z.enum(["celsius", "fahrenheit"]),
+    airportIata: z.string().regex(/^[A-Za-z]{3}$/, "Airport code is 3 letters").nullable(),
+    flightsVia: z.enum(["rapidapi", "apimarket"]),
+    weatherKey: key,
+    flightsKey: key,
+  })
+  .refine((b) => (b.latitude === null) === (b.longitude === null), "Enter both latitude and longitude");
+const coord = (max: number) => z.string().trim().min(1, "Enter the hotel location").pipe(z.coerce.number().min(-max).max(max));
+const nearQuery = z.object({ lat: coord(90), lon: coord(180) });
+// Each Check now is a paid flights call.
+const CHECK_EVERY = 60_000;
+
+function nextKey(input: string | null | undefined, stored: string | undefined) {
+  if (input === null) return undefined;
+  return input?.trim() || stored;
+}
+
+export function registerLocalInfoRoutes(app: FastifyInstance) {
+  const svc = () => app.localInfo;
+  let lastCheck = 0;
+
+  /** Settings as the console sees them: keys become booleans. */
+  const view = (s: LocalInfoSettings) => ({
+    latitude: s.latitude,
+    longitude: s.longitude,
+    units: s.units,
+    airportIata: s.airportIata,
+    airport: svc().airport(s.airportIata),
+    flightsVia: s.flightsVia,
+    weatherKeySet: Boolean(s.weatherKey),
+    flightsKeySet: Boolean(s.flightsKey),
+  });
+
+  app.get("/api/tv/local-info", async (_req, reply) => {
+    reply.header("Cache-Control", "public, max-age=30");
+    return svc().snapshot();
+  });
+
+  app.get("/api/local-info/settings", { preHandler: requirePermission("config.manage") }, async () => view(await svc().settings()));
+
+  app.put("/api/local-info/settings", { preHandler: requirePermission("config.manage") }, async (req, reply) => {
+    const parsed = settingsBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const b = parsed.data;
+    const iata = b.airportIata?.toUpperCase() ?? null;
+    if (iata && svc().hasAirports() && !svc().airport(iata)) return reply.badRequest("Unknown airport code");
+    const prev = await svc().settings();
+    const next: LocalInfoSettings = {
+      latitude: b.latitude,
+      longitude: b.longitude,
+      units: b.units,
+      airportIata: iata,
+      flightsVia: b.flightsVia,
+    };
+    const wk = nextKey(b.weatherKey, prev.weatherKey);
+    const fk = nextKey(b.flightsKey, prev.flightsKey);
+    if (wk) next.weatherKey = wk;
+    if (fk) next.flightsKey = fk;
+    await svc().saveSettings(next);
+    svc().refreshCleared(req.log);
+    return view(next);
+  });
+
+  app.get("/api/local-info/airports", { preHandler: requirePermission("config.manage") }, async (req, reply) => {
+    const parsed = nearQuery.safeParse(req.query);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    return svc().nearest(parsed.data.lat, parsed.data.lon);
+  });
+
+  // Fetch both now, so staff see straight away whether the location and key work.
+  app.post("/api/local-info/refresh", { preHandler: requirePermission("config.manage") }, async (_req, reply) => {
+    if (Date.now() - lastCheck < CHECK_EVERY) return reply.code(429).send({ statusCode: 429, error: "Too Many Requests", message: "Checked less than a minute ago — try again shortly" });
+    lastCheck = Date.now();
+    const outcome = (p: Promise<boolean>) => p.then((ran) => (ran ? "ok" : "not set up"), (err: Error) => err.message);
+    const [weather, flights] = await Promise.all([outcome(svc().refreshWeather()), outcome(svc().refreshFlights())]);
+    return { weather, flights };
+  });
+}

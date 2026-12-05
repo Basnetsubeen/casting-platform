@@ -1,0 +1,195 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api } from "../../lib/api";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+
+// Mirrors the view in backend/src/local-info/routes.ts.
+type Units = "celsius" | "fahrenheit";
+type Via = "rapidapi" | "apimarket";
+type Airport = { iata: string; name: string; city: string; country: string; distanceKm?: number };
+type Settings = {
+  latitude: number | null;
+  longitude: number | null;
+  units: Units;
+  airportIata: string | null;
+  airport: Airport | null;
+  flightsVia: Via;
+  weatherKeySet: boolean;
+  flightsKeySet: boolean;
+};
+
+const num = (s: string) => (s.trim() === "" ? null : Number(s));
+
+/** Configuration → Location, weather and flights. Keys are write-only: the backend only says whether one is set. */
+export default function LocalInfoPanel() {
+  const { token } = useCmsAuth();
+  const [saved, setSaved] = useState<Settings | null>(null);
+  const [lat, setLat] = useState("");
+  const [lon, setLon] = useState("");
+  const [units, setUnits] = useState<Units>("celsius");
+  const [iata, setIata] = useState("");
+  const [via, setVia] = useState<Via>("rapidapi");
+  const [flightsKey, setFlightsKey] = useState("");
+  const [weatherKey, setWeatherKey] = useState("");
+  const [nearby, setNearby] = useState<Airport[] | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const apply = (s: Settings) => {
+    setSaved(s);
+    setLat(s.latitude?.toString() ?? "");
+    setLon(s.longitude?.toString() ?? "");
+    setUnits(s.units);
+    setIata(s.airportIata ?? "");
+    setVia(s.flightsVia);
+    setFlightsKey("");
+    setWeatherKey("");
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    api<Settings>(token, "/api/local-info/settings").then(apply, (e: Error) => setMsg({ ok: false, text: e.message }));
+  }, [token]);
+
+  async function act(f: () => Promise<string>) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setMsg({ ok: true, text: await f() });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const findAirports = () =>
+    act(async () => {
+      const list = await api<Airport[]>(token!, `/api/local-info/airports?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+      setNearby(list);
+      return list.length ? "Pick the airport guests use." : "No airport list on this server.";
+    });
+
+  const save = (clear?: "weatherKey" | "flightsKey") =>
+    act(async () => {
+      const la = num(lat), lo = num(lon);
+      if ((la !== null && !Number.isFinite(la)) || (lo !== null && !Number.isFinite(lo))) throw new Error("Latitude and longitude must be numbers, e.g. -33.8688");
+      const body = {
+        latitude: la,
+        longitude: lo,
+        units,
+        airportIata: iata.trim() || null,
+        flightsVia: via,
+        ...(flightsKey.trim() && { flightsKey: flightsKey.trim() }),
+        ...(weatherKey.trim() && { weatherKey: weatherKey.trim() }),
+        ...(clear && { [clear]: null }),
+      };
+      apply(await api<Settings>(token!, "/api/local-info/settings", { method: "PUT", body }));
+      return clear ? "Key removed." : "Saved.";
+    });
+
+  const check = () =>
+    act(async () => {
+      const r = await api<{ weather: string; flights: string }>(token!, "/api/local-info/refresh", { method: "POST", body: {} });
+      return `Weather: ${r.weather}. Flights: ${r.flights}.`;
+    });
+
+  if (!saved) return <p style={{ color: "var(--muted)" }}>{msg?.text ?? "Loading…"}</p>;
+  const dirty =
+    lat !== (saved.latitude?.toString() ?? "") || lon !== (saved.longitude?.toString() ?? "") || units !== saved.units ||
+    iata.trim().toUpperCase() !== (saved.airportIata ?? "") || via !== saved.flightsVia || Boolean(flightsKey.trim() || weatherKey.trim());
+
+  return (
+    <div style={{ maxWidth: 760, display: "grid", gap: 20 }}>
+      <div>
+        <h2 style={{ marginTop: 0 }}>Location, weather and flights</h2>
+        <p style={{ color: "var(--muted)", margin: 0 }}>
+          The TV shows local weather and the nearest airport's flights from the hotel's location. Add the
+          Weather &amp; flights tile to a class under Guest content → TV home.
+        </p>
+      </div>
+
+      {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role="status" style={{ margin: 0 }}>{msg.text}</p>}
+
+      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
+        <h3 style={{ margin: 0 }}>Hotel location</h3>
+        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Decimal degrees, e.g. -33.8688 and 151.2093. In most map apps, right-click the hotel to copy them.</p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+          <label className="field"><span>Latitude</span><input className="input" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} /></label>
+          <label className="field"><span>Longitude</span><input className="input" inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} /></label>
+          <label className="field">
+            <span>Temperature</span>
+            <select className="input" value={units} onChange={(e) => setUnits(e.target.value as Units)}>
+              <option value="celsius">Celsius (°C)</option>
+              <option value="fahrenheit">Fahrenheit (°F)</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
+        <h3 style={{ margin: 0 }}>Airport</h3>
+        <div style={{ display: "flex", gap: 12, alignItems: "end" }}>
+          <label className="field" style={{ width: 140 }}>
+            <span>IATA code</span>
+            <input className="input" value={iata} maxLength={3} onChange={(e) => setIata(e.target.value.toUpperCase())} />
+          </label>
+          <button type="button" className="btn btn-sm" disabled={busy || num(lat) === null || num(lon) === null} onClick={findAirports}>Find nearest airports</button>
+        </div>
+        {saved.airport && <p style={{ margin: 0 }}>Saved: {saved.airport.name}, {saved.airport.city} ({saved.airport.iata})</p>}
+        {nearby && nearby.length > 0 && (
+          <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 6 }}>
+            <legend style={{ fontSize: 13, color: "var(--muted)" }}>Nearest airports</legend>
+            {nearby.map((a) => (
+              <label key={a.iata} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input type="radio" name="airport" checked={iata === a.iata} onChange={() => setIata(a.iata)} />
+                {a.name}, {a.city} ({a.iata}) · {a.distanceKm} km
+              </label>
+            ))}
+          </fieldset>
+        )}
+      </section>
+
+      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
+        <h3 style={{ margin: 0 }}>Flight data (AeroDataBox)</h3>
+        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>
+          Needs an AeroDataBox key bought through RapidAPI or API.market (the Pro plan covers a refresh every 20 minutes).
+          Without a key the TV shows weather and the airport name only.
+        </p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 12 }}>
+          <label className="field">
+            <span>Bought through</span>
+            <select className="input" value={via} onChange={(e) => setVia(e.target.value as Via)}>
+              <option value="rapidapi">RapidAPI</option>
+              <option value="apimarket">API.market</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Key</span>
+            <input className="input" type="password" autoComplete="off" value={flightsKey} placeholder={saved.flightsKeySet ? "Key saved — leave blank to keep" : "Paste the key"} onChange={(e) => setFlightsKey(e.target.value)} />
+          </label>
+        </div>
+        {saved.flightsKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy || dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={() => confirm("Remove the flight data key? The TV stops showing flights.") && save("flightsKey")}>Remove key</button>}
+      </section>
+
+      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
+        <h3 style={{ margin: 0 }}>Weather data (Open-Meteo)</h3>
+        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>
+          Works without a key for trying it out. Open-Meteo's free service is for non-commercial use, so a hotel needs
+          a commercial Open-Meteo key here.
+        </p>
+        <label className="field">
+          <span>Key (optional)</span>
+          <input className="input" type="password" autoComplete="off" value={weatherKey} placeholder={saved.weatherKeySet ? "Key saved — leave blank to keep" : "No key: free service"} onChange={(e) => setWeatherKey(e.target.value)} />
+        </label>
+        {saved.weatherKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy || dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={() => confirm("Remove the weather key? Weather falls back to the free, non-commercial service.") && save("weatherKey")}>Remove key</button>}
+      </section>
+
+      <div style={{ display: "flex", gap: 10 }}>
+        <button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={() => save()}>Save</button>
+        <button type="button" className="btn" disabled={busy || dirty} onClick={check} title={dirty ? "Save first" : undefined}>Check now</button>
+      </div>
+    </div>
+  );
+}
