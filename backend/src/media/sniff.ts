@@ -24,11 +24,14 @@ async function readAt(fh: FileHandle, pos: number, len: number): Promise<Buffer>
 
 type Box = { type: string; data: number; end: number };
 
-// Boxes in [start, end); a box running past its parent (or the file) is damaged. size 0 = to the end.
-async function boxes(fh: FileHandle, start: number, end: number): Promise<Box[]> {
-  const out: Box[] = [];
+const MAX_BOXES = 100_000;
+type Budget = { left: number };
+
+// Lazily yields the boxes in [start, end); a box running past its parent (or the file) is damaged. size 0 = to the end.
+async function* boxes(fh: FileHandle, start: number, end: number, budget: Budget): AsyncGenerator<Box> {
   let pos = start;
   while (pos < end) {
+    if (--budget.left < 0) throw new Damaged();
     const head = await readAt(fh, pos, 8);
     let size = head.readUInt32BE(0);
     let hdr = 8;
@@ -37,43 +40,47 @@ async function boxes(fh: FileHandle, start: number, end: number): Promise<Box[]>
       hdr = 16;
     } else if (size === 0) size = end - pos;
     if (size < hdr || pos + size > end) throw new Damaged();
-    out.push({ type: head.toString("latin1", 4, 8), data: pos + hdr, end: pos + size });
+    yield { type: head.toString("latin1", 4, 8), data: pos + hdr, end: pos + size };
     pos += size;
   }
-  return out;
 }
 
-const child = async (fh: FileHandle, b: Box, type: string) => (await boxes(fh, b.data, b.end)).find((c) => c.type === type);
+async function child(fh: FileHandle, b: Box, type: string, budget: Budget) {
+  for await (const c of boxes(fh, b.data, b.end, budget)) if (c.type === type) return c;
+}
 
 type Track = { handler: string; codec: string; width: number; height: number };
 
-async function readTrack(fh: FileHandle, trak: Box): Promise<Track> {
-  const tkhd = await child(fh, trak, "tkhd");
-  const mdia = await child(fh, trak, "mdia");
-  const hdlr = mdia && (await child(fh, mdia, "hdlr"));
-  const minf = mdia && (await child(fh, mdia, "minf"));
-  const stbl = minf && (await child(fh, minf, "stbl"));
-  const stsd = stbl && (await child(fh, stbl, "stsd"));
+async function readTrack(fh: FileHandle, trak: Box, budget: Budget): Promise<Track> {
+  const tkhd = await child(fh, trak, "tkhd", budget);
+  const mdia = await child(fh, trak, "mdia", budget);
+  const hdlr = mdia && (await child(fh, mdia, "hdlr", budget));
+  const minf = mdia && (await child(fh, mdia, "minf", budget));
+  const stbl = minf && (await child(fh, minf, "stbl", budget));
+  const stsd = stbl && (await child(fh, stbl, "stsd", budget));
   const t: Track = { handler: "", codec: "", width: 0, height: 0 };
   if (hdlr) t.handler = (await readAt(fh, hdlr.data + 8, 4)).toString("latin1");
   if (stsd) t.codec = (await readAt(fh, stsd.data + 12, 4)).toString("latin1");
   if (tkhd) {
     const v1 = (await readAt(fh, tkhd.data, 1))[0] === 1;
-    const wh = await readAt(fh, tkhd.data + (v1 ? 80 : 76), 8);
+    const wh = await readAt(fh, tkhd.data + (v1 ? 88 : 76), 8);
     t.width = wh.readUInt32BE(0) / 65536;
     t.height = wh.readUInt32BE(4) / 65536;
   }
   return t;
 }
 
-async function checkIsoBmff(fh: FileHandle, size: number): Promise<Check> {
-  const top = await boxes(fh, 0, size);
-  const moov = top.find((b) => b.type === "moov");
+async function checkIsoBmff(fh: FileHandle, size: number, budget: Budget): Promise<Check> {
+  let moov: Box | undefined;
+  let mdatFirst = false;
+  for await (const b of boxes(fh, 0, size, budget)) {
+    if (b.type === "mdat") mdatFirst = true;
+    else if (b.type === "moov") { moov = b; break; }
+  }
   if (!moov) return bad(DAMAGED);
-  const mdat = top.find((b) => b.type === "mdat");
-  const fastStart = !mdat || moov.data < mdat.data;
+  const fastStart = !mdatFirst;
   const tracks: Track[] = [];
-  for (const b of await boxes(fh, moov.data, moov.end)) if (b.type === "trak") tracks.push(await readTrack(fh, b));
+  for await (const b of boxes(fh, moov.data, moov.end, budget)) if (b.type === "trak") tracks.push(await readTrack(fh, b, budget));
   const vid = tracks.find((t) => t.handler === "vide");
   if (vid) {
     if (vid.codec !== "avc1" && vid.codec !== "avc3") return bad(NOT_H264);
@@ -84,7 +91,7 @@ async function checkIsoBmff(fh: FileHandle, size: number): Promise<Check> {
   return bad(UNSUPPORTED);
 }
 
-export async function checkFile(path: string): Promise<Check> {
+export async function checkFile(path: string, maxBoxes = MAX_BOXES): Promise<Check> {
   const fh = await open(path, "r");
   try {
     const { size } = await fh.stat();
@@ -98,13 +105,13 @@ export async function checkFile(path: string): Promise<Check> {
     if (is("RIFF") && is("WEBP", 8)) return good("IMAGE", "image/webp", "webp");
     if (is("%PDF-")) return good("PDF", "application/pdf", "pdf");
     if (is("ID3")) return good("AUDIO", "audio/mpeg", "mp3");
-    if (h[0] === 0xff && (h[1] & 0xe0) === 0xe0) {
-      // Same frame sync: layer bits 00 mean ADTS (AAC), anything else is MPEG audio.
-      return (h[1] >> 1) & 3 ? good("AUDIO", "audio/mpeg", "mp3") : good("AUDIO", "audio/aac", "aac");
+    if (h[0] === 0xff && (h[1] & 0xf6) === 0xf0) return good("AUDIO", "audio/aac", "aac"); // ADTS: sync, layer 00
+    if (h[0] === 0xff && (h[1] & 0xe0) === 0xe0 && ((h[1] >> 3) & 3) !== 1 && ((h[1] >> 1) & 3) !== 0 && h[2] >> 4 !== 15 && ((h[2] >> 2) & 3) !== 3) {
+      return good("AUDIO", "audio/mpeg", "mp3");
     }
     if (is("ftyp", 4)) {
       try {
-        return await checkIsoBmff(fh, size);
+        return await checkIsoBmff(fh, size, { left: maxBoxes });
       } catch (e) {
         if (e instanceof Damaged) return bad(DAMAGED);
         throw e;
