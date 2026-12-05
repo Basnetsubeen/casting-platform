@@ -5,8 +5,8 @@ import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
 import { classJson, themeJson, type ClassJson } from "./schema.js";
 import { seedDefaults, type LandingSeed } from "./migrate.js";
-import { emptyTiles } from "./resolve.js";
-import { InUse, NameTaken, NotFound, VersionConflict, type ClassRow, type Content, type ContentIds, type ThemeRow, type TvStore } from "./store.js";
+import { buildHome, emptyTiles, resolveClass } from "./resolve.js";
+import { InUse, NameTaken, NotFound, VersionConflict, type ClassRow, type Content, type ContentIds, type RoomAssign, type ThemeRow, type TvStore } from "./store.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -24,6 +24,25 @@ const themeCreate = z.object({ name, draft: themeJson });
 const themeUpdate = z.object({ version, name: name.optional(), draft: themeJson.optional() });
 const classCreate = z.object({ name, draft: classJson });
 const classUpdate = z.object({ version, name: name.optional(), draft: classJson.optional() });
+
+const deviceId = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/, "Invalid device id");
+const homeQuery = z.object({ room: z.string().max(64).optional(), tv: deviceId.optional() });
+const roomSelect = z.union([
+  z.object({ roomNumbers: z.array(z.string().max(64)).max(5000) }),
+  z.object({ from: z.number().int(), to: z.number().int() }),
+  z.object({ prefix: z.string().min(1).max(64) }),
+]);
+const roomsAssign = z.object({ select: roomSelect, tvClassId: z.string().nullable() });
+const tvAssign = z.object({ tvClassId: z.string().nullable() });
+type RoomSelect = z.infer<typeof roomSelect>;
+
+/** Ranges only touch all-digit room numbers, compared as numbers; a prefix matches the text start. */
+export function selectRooms(rooms: RoomAssign[], select: RoomSelect): string[] {
+  const nums = rooms.map((r) => r.roomNumber);
+  if ("roomNumbers" in select) { const want = new Set(select.roomNumbers); return nums.filter((n) => want.has(n)); }
+  if ("prefix" in select) return nums.filter((n) => n.startsWith(select.prefix));
+  return nums.filter((n) => /^\d+$/.test(n) && Number(n) >= select.from && Number(n) <= select.to);
+}
 
 const DEFAULT_LANDING: LandingSeed = {
   primaryColor: "#8A6A2F", secondaryColor: "#23262B", tertiaryColor: "#CCCC00", quaternaryColor: "#00CC00",
@@ -217,5 +236,40 @@ export function registerTvRoutes(app: FastifyInstance) {
       await app.tv.setDefault(c.id);
       return reply.code(204).send();
     });
+  });
+
+  // ---- public home, preview, assignments
+  app.get("/api/tv/home", async (req, reply) => {
+    const q = parse(homeQuery, req.query, reply); if (!q) return;
+    reply.header("Cache-Control", "no-store");
+    const [classes, rooms, overrides] = await Promise.all([app.tv.classes(), app.tv.rooms(), app.tv.overrides()]);
+    const c = resolveClass({ classes, rooms, overrides, room: q.room, tv: q.tv });
+    const theme = c?.published ? (await app.tv.theme(c.published.themeId))?.published : null;
+    if (!c?.published || !theme) return bad(reply, "TV home not set up", 503);
+    return buildHome(c.name, c.published, theme, await app.tv.content());
+  });
+
+  app.get("/api/tv/preview", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
+    const q = parse(z.object({ class: z.string().max(128) }), req.query, reply); if (!q) return;
+    const c = await app.tv.cls(q.class); if (!c) return bad(reply, "Not found", 404);
+    const t = await app.tv.theme(c.draft.themeId); if (!t) return bad(reply, "Pick a theme");
+    return { ...buildHome(c.name, c.draft, t.draft, await app.tv.content()), themeHasDraft: hasDraft(t) };
+  });
+
+  app.get("/api/tv/assignments", { preHandler: requirePermission("content.manage") }, async () => ({
+    rooms: await app.tv.rooms(), overrides: await app.tv.overrides(),
+  }));
+
+  app.put("/api/tv/assignments/rooms", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
+    const b = parse(roomsAssign, req.body, reply); if (!b) return;
+    if (b.tvClassId && !(await app.tv.cls(b.tvClassId))) return bad(reply, "Unknown class");
+    return guard(reply, "class", async () => ({ updated: await app.tv.setRoomClass(selectRooms(await app.tv.rooms(), b.select), b.tvClassId) }));
+  });
+
+  app.put("/api/tv/assignments/tvs/:deviceId", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
+    const d = parse(deviceId, (req.params as { deviceId: string }).deviceId, reply); if (!d) return;
+    const b = parse(tvAssign, req.body, reply); if (!b) return;
+    if (b.tvClassId && !(await app.tv.cls(b.tvClassId))) return bad(reply, "Unknown class");
+    return guard(reply, "class", async () => { await app.tv.setOverride(d, b.tvClassId); return reply.code(204).send(); });
   });
 }

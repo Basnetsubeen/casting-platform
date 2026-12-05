@@ -70,6 +70,10 @@ const EXPECTED: Record<string, string> = {
   "POST /api/tv/classes/:id/discard": "content.manage",
   "DELETE /api/tv/classes/:id": "content.manage",
   "PUT /api/tv/classes/:id/default": "content.manage",
+  "GET /api/tv/preview": "content.manage",
+  "GET /api/tv/assignments": "content.manage",
+  "PUT /api/tv/assignments/rooms": "content.manage",
+  "PUT /api/tv/assignments/tvs/:deviceId": "content.manage",
 };
 
 describe("route permissions in index.ts, pms/routes.ts and tv/routes.ts", () => {
