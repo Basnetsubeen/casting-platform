@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { GuestExperience } from "./types/guest";
 import type { LandingPageData } from "./types/landing";
 import { CustomPageView } from "./views/CustomPageView";
@@ -8,6 +9,7 @@ import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
 import { defaultApiBase } from "./utils/apiBase";
 import { fetchWithTimeout } from "./utils/fetchWithTimeout";
+import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
 // Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
 import "@fontsource/dm-sans/latin-400.css";
@@ -49,6 +51,8 @@ export function App() {
   const view = params.get("view");
   const customPageSlug = params.get("slug")?.trim() ?? "";
   const roomFromUrl = params.get("room") ?? "101";
+  const tv = params.get("tv");
+  const preview = params.get("preview") === "1";
 
   const codeFromQuery = params.get("code");
   const wantsPair =
@@ -70,6 +74,21 @@ export function App() {
     [roomFromUrl, wantsPair],
   );
   const menus = useLiveData(view === "menus" ? () => getJson<MenuApi[]>("/api/menus") : null, 60_000, [view]);
+
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi"].includes(view ?? "");
+  const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
+  const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
+  // The console embeds the TV in an iframe and posts the draft home to it.
+  const [previewHome, setPreviewHome] = useState<TvHome | null>(null);
+  useEffect(() => {
+    if (!preview) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source === window.parent && e.data?.type === "tv-preview") setPreviewHome(e.data.home as TvHome);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [preview]);
+  const home = preview ? previewHome : live.data;
 
   const landingPageData = landing.data;
   const guestExperience = guest.data;
@@ -111,14 +130,9 @@ export function App() {
     );
   }
 
-  if (view === "tv" && landingPageData) {
-    return (
-      <TvHomeView
-        data={landingPageData}
-        roomNumber={roomFromUrl}
-        guestExperience={guestExperience}
-      />
-    );
+  if (view === "tv") {
+    if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />;
+    return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} />;
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;

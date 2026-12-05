@@ -1,29 +1,21 @@
 import { useEffect, useState } from "react";
 import type { GuestExperience } from "../types/guest";
-import type { LandingPageData, TvNavItem } from "../types/landing";
+import type { LandingPageData } from "../types/landing";
+import type { TvHome } from "../types/tvHome";
+import { themeVars, tileHref } from "../utils/theme";
 import { NavIcon } from "../components/NavIcons";
 
-const DEFAULT_NAV: TvNavItem[] = [
-  { label: "Radio", icon: "radio" },
-  { label: "TV", icon: "tv" },
-  { label: "Cast", icon: "cast", highlight: true },
-  { label: "Menus", icon: "menus", view: "menus" },
-  { label: "Connect", icon: "link" },
-  { label: "Concierge", icon: "concierge" },
-];
-
 type Props = {
-  data: LandingPageData;
+  home: TvHome;
+  landing: LandingPageData;
   roomNumber: string;
   guestExperience: GuestExperience | null;
+  tv: string | null;
 };
 
-export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
+export function TvHomeView({ home, landing: data, roomNumber, guestExperience, tv }: Props) {
   const [now, setNow] = useState(() => new Date());
-  const navItems =
-    Array.isArray(data.tvNavItems) && data.tvNavItems.length > 0
-      ? (data.tvNavItems as TvNavItem[])
-      : DEFAULT_NAV;
+  const { theme } = home;
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -31,6 +23,7 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
   }, []);
 
   const bg =
+    theme.backgroundImageUrl?.trim() ||
     data.tvBackgroundImageUrl?.trim() ||
     data.backgroundImageUrl?.trim() ||
     undefined;
@@ -55,71 +48,72 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
   const headline =
     guestExperience?.personalizedWelcome ||
     (guestName ? `Welcome, ${guestName}` : data.hotelName);
-  const menusHref = `?view=menus&room=${encodeURIComponent(roomNumber)}`;
+  const menusTile = home.tiles.find((t) => t.type === "menus");
+  const logo = theme.logoUrl?.trim() || data.logoUrl;
 
   return (
     <div
       className="tv-shell"
-      style={
-        bg
+      style={{
+        ...themeVars(theme),
+        ...(bg
           ? {
               backgroundImage: `linear-gradient(90deg, rgba(28,30,34,0.82) 0%, rgba(28,30,34,0.35) 60%, rgba(28,30,34,0.2) 100%), url(${bg})`,
             }
-          : undefined
-      }
+          : {}),
+      }}
     >
       <header className="tv-topbar">
         <div className="tv-topbar-inner">
           <div className="tv-brand">
-            {data.logoUrl ? (
-              <img src={data.logoUrl} alt="" className="tv-logo" />
+            {logo ? (
+              <img src={logo} alt="" className="tv-logo" />
             ) : (
               <span className="tv-logo-text">{data.hotelName}</span>
             )}
           </div>
           <nav className="tv-nav" aria-label="Main">
             <div className="tv-nav-scroll">
-              {navItems.map((item) => {
-                const href = item.view
-                  ? `?view=${encodeURIComponent(item.view)}&room=${encodeURIComponent(roomNumber)}`
-                  : undefined;
-                const cls =
-                  item.highlight && !item.view
-                    ? "tv-nav-item tv-nav-item--active"
-                    : "tv-nav-item";
-                const inner = (
-                  <>
-                    <NavIcon name={item.icon} />
-                    <span>{item.label}</span>
-                  </>
-                );
-                return href ? (
-                  <a key={item.label} href={href} className={cls}>
-                    {inner}
-                  </a>
-                ) : (
-                  <button type="button" key={item.label} className={cls}>
-                    {inner}
-                  </button>
-                );
-              })}
+              {home.tiles.map((tile) => (
+                <a
+                  key={tile.id}
+                  href={tileHref(tile, roomNumber, tv)}
+                  className={tile.highlight ? "tv-nav-item tv-nav-item--active" : "tv-nav-item"}
+                >
+                  <NavIcon name={tile.icon} />
+                  <span>{tile.label}</span>
+                </a>
+              ))}
             </div>
           </nav>
         </div>
       </header>
 
-      <div className="tv-welcome-block">
-        <h1 className="tv-headline">{headline}</h1>
-        <div className="tv-cta-row">
-          <a href={menusHref} className="tv-cta">
-            Dining &amp; menus
-          </a>
+      {home.announcements.length > 0 && (
+        <div className="tv-announcements" role="status">
+          {home.announcements.map((a) => (
+            <p key={a.id} className="tv-announcement" style={{ background: a.backgroundColor ?? undefined, color: a.textColor ?? undefined }}>
+              <strong>{a.title}</strong> <span>{a.message}</span>
+            </p>
+          ))}
         </div>
+      )}
+
+      <div className="tv-welcome-block">
+        {home.showWelcome && <h1 className="tv-headline">{headline}</h1>}
+        {menusTile && (
+          <div className="tv-cta-row">
+            <a href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
+              Dining &amp; menus
+            </a>
+          </div>
+        )}
+        {data.remoteHint?.trim() && <p className="tv-hint">{data.remoteHint}</p>}
       </div>
 
       <div className="tv-meta-bar">
         <div className="tv-meta-left">
-          {data.showDateTime ? (
+          {home.showClock && data.showDateTime ? (
             <>
               <p className="tv-time">{timeStr}</p>
               <p className="tv-date">{dateStr}</p>
@@ -127,7 +121,7 @@ export function TvHomeView({ data, roomNumber, guestExperience }: Props) {
           ) : null}
         </div>
         <div className="tv-meta-center">
-          {data.showTemperature !== false && weatherLine ? (
+          {home.showWeather && data.showTemperature !== false && weatherLine ? (
             <p className="tv-weather">{weatherLine}</p>
           ) : null}
         </div>

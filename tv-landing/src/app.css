@@ -392,10 +392,38 @@ body {
   flex-shrink: 0;
 }
 
+.tv-nav-item {
+  border-radius: var(--tv-tile-radius, 10px);
+}
+
 .tv-nav-item:hover,
 .tv-nav-item:focus-visible {
   color: var(--ec-on-night);
   background: rgba(244, 239, 230, 0.08);
+}
+
+/* Remote-control focus ring in the class's primary colour. */
+.tv-nav-item:focus-visible,
+.tv-cta:focus-visible {
+  outline: 3px solid var(--tv-primary, #fff);
+  outline-offset: 3px;
+}
+
+.tv-announcements {
+  margin: 16px 64px 0;
+}
+
+.tv-announcement {
+  margin: 0 0 8px;
+  padding: 12px 20px;
+  border-radius: var(--tv-tile-radius, 10px);
+  background: rgba(244, 239, 230, 0.12);
+  font-size: 1.125rem;
+}
+
+.tv-hint {
+  margin: 24px 0 0;
+  color: var(--ec-on-night-muted);
 }
 
 .tv-nav-item--active {
