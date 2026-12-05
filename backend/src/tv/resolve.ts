@@ -1,0 +1,51 @@
+import type { ClassJson, ThemeJson, TileType } from "./schema.js";
+import type { ClassRow, Content, PublicAnnouncement, RoomAssign } from "./store.js";
+
+export function resolveClass(input: { classes: ClassRow[]; rooms: RoomAssign[]; overrides: { deviceId: string; tvClassId: string }[]; room?: string; tv?: string }): ClassRow | null {
+  const live = (id: string | null | undefined) => (id ? input.classes.find((c) => c.id === id && c.published) ?? null : null);
+  return (
+    live(input.overrides.find((o) => o.deviceId === input.tv)?.tvClassId) ??
+    live(input.rooms.find((r) => r.roomNumber === input.room)?.tvClassId) ??
+    input.classes.find((c) => c.isDefault && c.published) ??
+    null
+  );
+}
+
+export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
+export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
+
+const pool = (type: TileType, c: Content): { id: string }[] => {
+  switch (type) {
+    case "menus": return c.menus;
+    case "services": return c.services;
+    case "events": return c.events;
+    case "gallery": return c.gallery;
+    // The TV fetches the page body by slug; never ship it here.
+    case "page": return c.pages.map(({ content: _drop, ...rest }: any) => rest);
+    default: return [];
+  }
+};
+
+function pick(tile: ClassJson["tiles"][number], c: Content): unknown[] {
+  if (tile.type === "cast" || tile.type === "wifi") return [];
+  const all = pool(tile.type, c);
+  if (tile.items === "all") return all;
+  const byId = new Map(all.map((i) => [i.id, i]));
+  return tile.items.flatMap((id) => byId.get(id) ?? []);
+}
+
+const keeps = (t: ClassJson["tiles"][number], items: unknown[]) => t.type === "cast" || t.type === "wifi" || items.length > 0;
+
+export function buildHome(name: string, cls: ClassJson, theme: ThemeJson, content: Content): TvHome {
+  const tiles: HomeTile[] = [];
+  for (const t of cls.tiles) {
+    const items = pick(t, content);
+    if (!keeps(t, items)) continue;
+    tiles.push({ id: t.id, type: t.type, label: t.label, icon: t.icon, highlight: t.highlight ?? false, items, ...(t.wifi && { wifi: t.wifi }) });
+  }
+  return { className: name, theme, showWelcome: cls.showWelcome, showClock: cls.showClock, showWeather: cls.showWeather, announcements: cls.showAnnouncements ? content.announcements : [], tiles };
+}
+
+export function emptyTiles(cls: ClassJson, content: Content): string[] {
+  return cls.tiles.filter((t) => !keeps(t, pick(t, content))).map((t) => t.id);
+}
