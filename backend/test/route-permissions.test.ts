@@ -20,6 +20,10 @@ const EXPECTED: Record<string, string> = {
   "GET /api/ops/active-sessions": "system.view",
   "GET /api/ops/system-info": "system.view",
   "GET /api/admin/site-config": "config.manage",
+  "GET /api/local-info/settings": "config.manage",
+  "PUT /api/local-info/settings": "config.manage",
+  "GET /api/local-info/airports": "config.manage",
+  "POST /api/local-info/refresh": "config.manage",
   "PUT /api/admin/site-config": "config.manage",
   "PUT /api/landing-page": "content.manage",
   "POST /api/landing-page/instructions": "content.manage",
@@ -76,9 +80,9 @@ const EXPECTED: Record<string, string> = {
   "PUT /api/tv/assignments/tvs/:deviceId": "content.manage",
 };
 
-describe("route permissions in index.ts, pms/routes.ts and tv/routes.ts", () => {
+describe("route permissions in index.ts, pms/routes.ts, tv/routes.ts and local-info/routes.ts", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "pms/routes.ts", "tv/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 

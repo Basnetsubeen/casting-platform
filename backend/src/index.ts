@@ -19,6 +19,9 @@ import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
 import { PrismaTvStore } from "./tv/store.js";
 import { registerTvRoutes, seedIfEmpty } from "./tv/routes.js";
+import { registerLocalInfoRoutes } from "./local-info/routes.js";
+import { LocalInfo, PrismaLocalInfoStore } from "./local-info/service.js";
+import { loadAirports } from "./local-info/airports.js";
 import { zodMessage } from "./zod-message.js";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { registerErrorHandler } from "./error-handler.js";
@@ -428,6 +431,8 @@ registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceMana
 registerPortalRoutes(app);
 registerWifiRoutes(app);
 registerTvRoutes(app);
+app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
+registerLocalInfoRoutes(app);
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
@@ -1064,6 +1069,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
   .then(() => app.listen({ port, host: "0.0.0.0" }))
   .then(() => {
     portalSettings(app).then((s) => seedIfEmpty(app.tv, app.log, s.networkName)).catch((err) => app.log.error(err, "Could not seed TV classes"));
+    app.localInfo.start(app.log);
     // Push the allowlist straight away: portal-service blocks everyone until it gets one.
     void app.reconciler.runOnce();
     app.reconciler.start();

@@ -61,6 +61,11 @@ describe("buildHome", () => {
     expect(home.tiles[0].items).toEqual([]);
     expect(emptyTiles(cls, content())).toEqual([]);
   });
+  it("never hides the weather tile (it has no items)", () => {
+    const cls = json([tile({ id: "w", type: "weather" })]);
+    expect(buildHome("C", cls, theme, content()).tiles.map((t) => [t.id, t.type])).toEqual([["w", "weather"]]);
+    expect(emptyTiles(cls, content())).toEqual([]);
+  });
   it("sends a page without content", () => {
     const page = { id: "p1", title: "T", slug: "t", backgroundColor: null, textColor: null, isActive: true, sortOrder: 0, content: "secret" };
     const home = buildHome("C", json([tile({ id: "p", type: "page", items: ["p1"] })]), theme, content({ pages: [page] }));

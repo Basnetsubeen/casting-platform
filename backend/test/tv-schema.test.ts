@@ -15,6 +15,7 @@ describe("tv schema", () => {
     expect(classJson.safeParse(cls([tile({ type: "wifi" })])).success).toBe(false);
     expect(classJson.safeParse(cls([tile({ type: "wifi", wifi: { networkName: "X" } })])).success).toBe(true);
   });
+  it("accepts a weather tile", () => expect(classJson.safeParse(cls([tile({ type: "weather" })])).success).toBe(true));
   it("rejects duplicate tile ids", () => expect(classJson.safeParse(cls([tile(), tile()])).success).toBe(false));
   it("caps tiles at 12 and labels at 24 chars", () => {
     const many = Array.from({ length: 13 }, (_, i) => tile({ id: `i${i}` }));
