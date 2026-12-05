@@ -99,6 +99,41 @@ describe("tv assignments, home and preview", () => {
   it("rejects a bad device id", async () => {
     const { app, h } = await setup();
     expect((await app.inject({ method: "PUT", url: "/api/tv/assignments/tvs/..%2Fx", headers: h, payload: { tvClassId: null } })).statusCode).toBe(400);
-    expect((await home(app, "?tv=../x")).statusCode).toBe(400);
+    const res = await home(app, "?tv=../x");
+    expect(res.statusCode).toBe(503);
+  });
+
+  it("ignores a bad tv or long room and falls back", async () => {
+    const { app, store, t } = await setup();
+    const d = await store.createClass("Default", cls(t.id), cls(t.id)); await store.setDefault(d.id);
+    for (const q of ["?tv=../x", `?room=${"1".repeat(65)}`]) {
+      const res = await home(app, q);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.json().className).toBe("Default");
+    }
+  });
+
+  it("rejects ambiguous room selections", async () => {
+    const { app, h } = await setup();
+    for (const select of [{ roomNumbers: ["101"], prefix: "1" }, { from: 1, to: 2, prefix: "1" }]) {
+      const res = await app.inject({ method: "PUT", url: "/api/tv/assignments/rooms", headers: h, payload: { select, tvClassId: null } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
+  it("home serves the theme's published value, not its draft", async () => {
+    const { app, store, h, t } = await setup();
+    const c = await store.createClass("D", cls(t.id), cls(t.id)); await store.setDefault(c.id);
+    await app.inject({ method: "PUT", url: `/api/tv/themes/${t.id}`, headers: h, payload: { version: 1, draft: { ...theme, font: "classic" } } });
+    expect((await home(app)).json().theme.font).toBe("modern");
+  });
+
+  it("null removes a TV override", async () => {
+    const { app, store, h, t } = await setup();
+    const c = await store.createClass("S", cls(t.id), cls(t.id));
+    const put = (tvClassId: string | null) => app.inject({ method: "PUT", url: "/api/tv/assignments/tvs/tv1", headers: h, payload: { tvClassId } });
+    await put(c.id); await put(null);
+    expect((await app.inject({ method: "GET", url: "/api/tv/assignments", headers: h })).json().overrides).toEqual([]);
   });
 });

@@ -26,11 +26,13 @@ const classCreate = z.object({ name, draft: classJson });
 const classUpdate = z.object({ version, name: name.optional(), draft: classJson.optional() });
 
 const deviceId = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/, "Invalid device id");
-const homeQuery = z.object({ room: z.string().max(64).optional(), tv: deviceId.optional() });
+// A bad value counts as absent so a TV with an odd id still gets the default home.
+const lenient = <S extends z.ZodTypeAny>(f: S) => z.preprocess((v) => (f.safeParse(v).success ? v : undefined), f.optional());
+const homeQuery = z.object({ room: lenient(z.string().max(64)), tv: lenient(deviceId) });
 const roomSelect = z.union([
-  z.object({ roomNumbers: z.array(z.string().max(64)).max(5000) }),
-  z.object({ from: z.number().int(), to: z.number().int() }),
-  z.object({ prefix: z.string().min(1).max(64) }),
+  z.object({ roomNumbers: z.array(z.string().max(64)).max(5000) }).strict(),
+  z.object({ from: z.number().int(), to: z.number().int() }).strict(),
+  z.object({ prefix: z.string().min(1).max(64) }).strict(),
 ]);
 const roomsAssign = z.object({ select: roomSelect, tvClassId: z.string().nullable() });
 const tvAssign = z.object({ tvClassId: z.string().nullable() });
@@ -240,8 +242,8 @@ export function registerTvRoutes(app: FastifyInstance) {
 
   // ---- public home, preview, assignments
   app.get("/api/tv/home", async (req, reply) => {
-    const q = parse(homeQuery, req.query, reply); if (!q) return;
     reply.header("Cache-Control", "no-store");
+    const q = homeQuery.parse(req.query ?? {});
     const [classes, rooms, overrides] = await Promise.all([app.tv.classes(), app.tv.rooms(), app.tv.overrides()]);
     const c = resolveClass({ classes, rooms, overrides, room: q.room, tv: q.tv });
     const theme = c?.published ? (await app.tv.theme(c.published.themeId))?.published : null;
