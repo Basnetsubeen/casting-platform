@@ -58,7 +58,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
         ...themeVars(theme),
         ...(bg
           ? {
-              backgroundImage: `linear-gradient(90deg, rgba(28,30,34,0.82) 0%, rgba(28,30,34,0.35) 60%, rgba(28,30,34,0.2) 100%), url(${bg})`,
+              backgroundImage: `linear-gradient(90deg, rgba(28,30,34,0.82) 0%, rgba(28,30,34,0.35) 60%, rgba(28,30,34,0.2) 100%), url("${bg.replace(/["\\\n\r]/g, "")}")`,
             }
           : {}),
       }}

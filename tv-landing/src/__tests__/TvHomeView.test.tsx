@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -52,6 +54,19 @@ describe("TvHomeView", () => {
     const shell = container.firstElementChild as HTMLElement;
     expect(shell.style.getPropertyValue("--tv-primary")).toBe("#123456");
     expect(shell.style.getPropertyValue("--tv-tile-radius")).toBe("999px");
+  });
+
+  it("puts the class font on the shell the headline inherits from", () => {
+    const { container } = view(home);
+    expect((container.firstElementChild as HTMLElement).style.getPropertyValue("--tv-font")).toContain("DM Sans");
+    const rule = readFileSync(resolve(__dirname, "../app.css"), "utf8").match(/\.tv-headline \{[^}]*\}/)![0];
+    expect(rule).toContain("var(--tv-font");
+  });
+
+  it("quotes the background url and strips characters that break it", () => {
+    const { container } = view({ ...home, theme: { ...home.theme, backgroundImageUrl: 'http://x/a".png' } });
+    const bg = (container.firstElementChild as HTMLElement).style.backgroundImage;
+    expect(bg).toContain('url("http://x/a.png")');
   });
 
   it("shows the welcome line, clock and weather when the class allows them", () => {
