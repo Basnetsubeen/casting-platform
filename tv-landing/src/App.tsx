@@ -57,9 +57,10 @@ export function App() {
     (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000,
   );
   const guest = useLiveData(
-    wantsPair ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
+    // The console preview must never show a real guest's name.
+    wantsPair || preview ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
     15_000,
-    [roomFromUrl, wantsPair],
+    [roomFromUrl, wantsPair, preview],
   );
 
   const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi"].includes(view ?? "");

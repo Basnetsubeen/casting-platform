@@ -320,7 +320,7 @@ body {
   background-color: var(--tv-secondary, var(--ec-night));
   background-size: cover;
   background-position: center;
-  color: var(--tv-text, var(--ec-on-night));
+  color: var(--ec-on-night);
   display: flex;
   flex-direction: column;
   font-family: var(--tv-font);
@@ -376,9 +376,8 @@ body {
   padding: 10px 16px;
   border: none;
   border-radius: var(--tv-tile-radius, 10px);
-  background: var(--tv-secondary, transparent);
-  background: color-mix(in srgb, var(--tv-secondary, transparent) 60%, transparent);
-  color: var(--tv-text, var(--ec-on-night-muted));
+  background: none;
+  color: var(--ec-on-night-muted);
   cursor: pointer;
   font: inherit;
   font-size: 1rem;
@@ -395,8 +394,8 @@ body {
 
 .tv-nav-item:hover,
 .tv-nav-item:focus-visible {
-  color: var(--tv-text, #fff);
-  background: var(--tv-primary, rgba(244, 239, 230, 0.08));
+  color: var(--ec-on-night);
+  background: rgba(244, 239, 230, 0.08);
 }
 
 /* Remote-control focus ring in the class's primary colour. */
@@ -425,7 +424,7 @@ body {
 }
 
 .tv-nav-item--active {
-  color: var(--tv-text, var(--ec-on-night));
+  color: var(--ec-on-night);
   background: var(--tv-primary, rgba(244, 239, 230, 0.1));
   box-shadow: inset 0 0 0 1px var(--ec-night-line);
 }
@@ -485,13 +484,12 @@ body {
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  color: var(--tv-quaternary, inherit);
 }
 
 .tv-date {
   margin: 8px 0 0;
   font-size: 1rem;
-  color: var(--tv-quaternary, var(--ec-on-night-muted));
+  color: var(--ec-on-night-muted);
 }
 
 .tv-meta-center {
@@ -977,7 +975,7 @@ body {
   min-height: 100vh;
   padding: 48px 64px;
   background-color: var(--tv-secondary, var(--ec-night));
-  color: var(--tv-text, var(--ec-on-night));
+  color: var(--ec-on-night);
   font-family: var(--tv-font);
 }
 .tv-sub-head { display: flex; align-items: center; gap: 24px; margin-bottom: 32px; }
@@ -987,6 +985,7 @@ body {
   border-radius: var(--tv-tile-radius, 10px);
   color: inherit;
   text-decoration: none;
+  background: rgba(244, 239, 230, 0.12);
   background: color-mix(in srgb, var(--tv-primary, #fff) 30%, transparent);
 }
 .tv-sub-back:focus-visible,
@@ -995,10 +994,11 @@ body {
   outline-offset: 3px;
 }
 .tv-sub-list { list-style: none; margin: 0; padding: 0; max-height: 75vh; overflow-y: auto; display: grid; gap: 16px; }
-.tv-sub-item { padding: 20px 24px; border-radius: var(--tv-tile-radius, 10px); background: color-mix(in srgb, var(--tv-text, #fff) 8%, transparent); }
+.tv-sub-item { padding: 20px 24px; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.08); }
 .tv-sub-item h2 { margin: 0 0 6px; font-size: 1.6rem; }
 .tv-sub-item p { margin: 4px 0; font-size: 1.15rem; }
-.tv-sub-meta { color: var(--tv-quaternary, inherit); }
+.tv-sub-meta { color: var(--ec-on-night-muted); }
+.tv-sub-empty { font-size: 1.4rem; color: var(--ec-on-night-muted); }
 .tv-sub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 .tv-sub-grid img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--tv-tile-radius, 10px); }
 .tv-sub-wifi { text-align: center; padding-top: 10vh; font-size: 1.4rem; }

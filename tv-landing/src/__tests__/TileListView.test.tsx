@@ -50,6 +50,18 @@ describe("tile views", () => {
     expect(screen.getByText("Open any web page to sign in.")).toBeTruthy();
   });
 
+  it("says so when a list has nothing to show", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-05T12:00:00") });
+    render(<EventsView {...props(tile("e", "events", "Events", { items: [{ id: "1", title: "Old", startTime: "2026-12-04T19:00:00", endTime: null, location: null }] }))} />);
+    expect(screen.getByText("Nothing scheduled right now.")).toBeTruthy();
+    cleanup();
+    render(<GalleryView {...props(tile("g", "gallery", "Gallery", { items: [{ id: "2", title: "Film", url: "/f.mp4", type: "VIDEO" }] }))} />);
+    expect(screen.getByText("No photos yet.")).toBeTruthy();
+    cleanup();
+    render(<ServicesView {...props(tile("s", "services", "Services"))} />);
+    expect(screen.getByText("No services listed right now.")).toBeTruthy();
+  });
+
   it("shows only images in the gallery", () => {
     const t = tile("g", "gallery", "Gallery", { items: [{ id: "1", title: "Pool", url: "/p.jpg", type: "IMAGE" }, { id: "2", title: "Film", url: "/f.mp4", type: "VIDEO" }] });
     const { container } = render(<GalleryView {...props(t)} />);

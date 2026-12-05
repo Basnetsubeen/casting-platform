@@ -83,6 +83,31 @@ describe("TvHomeView", () => {
     expect(document.querySelector(".tv-time")).toBeNull();
   });
 
+  it("uses the class switches alone for the clock and weather", () => {
+    render(<TvHomeView home={home} landing={{ ...landing, showDateTime: false, showTemperature: false }} roomNumber="101" guestExperience={guest} tv={null} />);
+    expect(document.querySelector(".tv-time")).toBeTruthy();
+    expect(screen.getByText("Outside 21°C")).toBeTruthy();
+  });
+
+  it("names the logo after the hotel", () => {
+    view({ ...home, theme: { ...home.theme, logoUrl: "/logo.png" } });
+    expect(screen.getByAltText("Hotel Lumen").getAttribute("src")).toBe("/logo.png");
+  });
+
+  it("keeps the pre-class look for the clock, tiles and shell text", () => {
+    const css = readFileSync(resolve(__dirname, "../app.css"), "utf8");
+    const rule = (sel: string) => css.match(new RegExp(`(^|\\n)${sel.replace(/[.]/g, "\\.")} \\{[^}]*\\}`))![0];
+    expect(css).not.toContain("--tv-quaternary");
+    expect(rule(".tv-shell")).toContain("color: var(--ec-on-night);");
+    expect(rule(".tv-date")).toContain("color: var(--ec-on-night-muted);");
+    expect(rule(".tv-time")).not.toContain("color:");
+    expect(rule(".tv-nav-item")).toContain("background: none;");
+    expect(rule(".tv-nav-item")).toContain("color: var(--ec-on-night-muted);");
+    expect(css).toMatch(/\.tv-nav-item:hover,\n\.tv-nav-item:focus-visible \{[^}]*background: rgba\(244, 239, 230, 0\.08\);/);
+    expect(css).toMatch(/\.tv-nav-item:focus-visible,\n\.tv-cta:focus-visible \{[^}]*outline: 3px solid var\(--tv-primary/);
+    expect(rule(".tv-nav-item--active")).toContain("background: var(--tv-primary");
+  });
+
   it("shows the announcements banner", () => {
     view({ ...home, announcements: [{ id: "a", title: "Pool closed", message: "Maintenance until 5pm", priority: "high", isActive: true, startDate: null, endDate: null, backgroundColor: null, textColor: null }] });
     expect(screen.getByText("Pool closed")).toBeTruthy();
@@ -133,5 +158,7 @@ describe("App home", () => {
     act(() => { window.dispatchEvent(new MessageEvent("message", { data: { type: "tv-preview", home }, source: window.parent })); });
     await waitFor(() => expect(screen.getByText("Menus")).toBeTruthy());
     expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/tv/home"))).toBe(false);
+    // The console preview must not show a real guest's name.
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/guest-experience"))).toBe(false);
   });
 });

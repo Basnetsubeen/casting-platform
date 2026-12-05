@@ -67,7 +67,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
         <div className="tv-topbar-inner">
           <div className="tv-brand">
             {logo ? (
-              <img src={logo} alt="" className="tv-logo" />
+              <img src={logo} alt={data.hotelName} className="tv-logo" />
             ) : (
               <span className="tv-logo-text">{data.hotelName}</span>
             )}
@@ -113,7 +113,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
 
       <div className="tv-meta-bar">
         <div className="tv-meta-left">
-          {home.showClock && data.showDateTime ? (
+          {home.showClock ? (
             <>
               <p className="tv-time">{timeStr}</p>
               <p className="tv-date">{dateStr}</p>
@@ -121,7 +121,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
           ) : null}
         </div>
         <div className="tv-meta-center">
-          {home.showWeather && data.showTemperature !== false && weatherLine ? (
+          {home.showWeather && weatherLine ? (
             <p className="tv-weather">{weatherLine}</p>
           ) : null}
         </div>

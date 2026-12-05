@@ -26,12 +26,13 @@ export function TileFrame({ tile, theme, roomNumber, tv, children }: TileViewPro
 const List = ({ label, children }: { label: string; children: ReactNode }) => (
   <ul className="tv-sub-list" tabIndex={0} aria-label={label}>{children}</ul>
 );
+const Empty = ({ text }: { text: string }) => <p className="tv-sub-empty">{text}</p>;
 
 export function ServicesView(p: TileViewProps) {
   const items = p.tile.items as PublicService[];
   return (
     <TileFrame {...p}>
-      <List label={p.tile.label}>
+      {items.length === 0 ? <Empty text="No services listed right now." /> : <List label={p.tile.label}>
         {items.map((s) => (
           <li key={s.id} className="tv-sub-item">
             <h2>{s.name}</h2>
@@ -40,7 +41,7 @@ export function ServicesView(p: TileViewProps) {
             {s.description && <p>{s.description}</p>}
           </li>
         ))}
-      </List>
+      </List>}
     </TileFrame>
   );
 }
@@ -50,7 +51,7 @@ export function EventsView(p: TileViewProps) {
   const items = (p.tile.items as PublicEvent[]).filter((e) => new Date(e.endTime ?? e.startTime).getTime() >= now);
   return (
     <TileFrame {...p}>
-      <List label={p.tile.label}>
+      {items.length === 0 ? <Empty text="Nothing scheduled right now." /> : <List label={p.tile.label}>
         {items.map((e) => (
           <li key={e.id} className="tv-sub-item">
             <h2>{e.title}</h2>
@@ -58,7 +59,7 @@ export function EventsView(p: TileViewProps) {
             {e.location && <p className="tv-sub-meta">{e.location}</p>}
           </li>
         ))}
-      </List>
+      </List>}
     </TileFrame>
   );
 }
@@ -67,9 +68,9 @@ export function GalleryView(p: TileViewProps) {
   const items = (p.tile.items as PublicMedia[]).filter((m) => m.type === "IMAGE");
   return (
     <TileFrame {...p}>
-      <div className="tv-sub-grid">
+      {items.length === 0 ? <Empty text="No photos yet." /> : <div className="tv-sub-grid">
         {items.map((m) => <img key={m.id} src={m.url} alt={m.title} />)}
-      </div>
+      </div>}
     </TileFrame>
   );
 }
