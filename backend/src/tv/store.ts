@@ -8,6 +8,8 @@ export class VersionConflict extends Error {
   constructor() { super("Someone else changed this — reload"); }
 }
 export class InUse extends Error {}
+export class NameTaken extends Error {}
+export class NotFound extends Error {}
 
 export type ThemeRow = { id: string; name: string; version: number; draft: ThemeJson; published: ThemeJson | null; publishedAt: Date | null };
 export type ClassRow = { id: string; name: string; version: number; isDefault: boolean; draft: ClassJson; published: ClassJson | null; publishedAt: Date | null };
@@ -63,30 +65,38 @@ export class MemoryTvStore implements TvStore {
 
   private bump<R extends { id: string; version: number }>(rows: R[], id: string, version: number, patch: object): R {
     const row = rows.find((r) => r.id === id);
-    if (!row) throw new Error("Not found");
+    if (!row) throw new NotFound("Not found");
     if (row.version !== version) throw new VersionConflict();
-    Object.assign(row, patch, { version: version + 1 });
-    return row;
+    const next = structuredClone(patch) as { name?: string };
+    if (next.name !== undefined && rows.some((r) => r !== row && (r as unknown as { name: string }).name === next.name)) throw new NameTaken("Name taken");
+    Object.assign(row, next, { version: version + 1 });
+    return structuredClone(row);
   }
+  private taken(rows: { name: string }[], name: string) { if (rows.some((r) => r.name === name)) throw new NameTaken("Name taken"); }
 
-  async themes() { return [...this.themeRows]; }
-  async theme(id: string) { return this.themeRows.find((t) => t.id === id) ?? null; }
+  async themes() { return structuredClone(this.themeRows); }
+  async theme(id: string) { return structuredClone(this.themeRows.find((t) => t.id === id) ?? null); }
   async createTheme(name: string, draft: ThemeJson, published: ThemeJson | null = null) {
-    const row: ThemeRow = { id: randomUUID(), name, version: 1, draft, published, publishedAt: published ? new Date() : null };
-    this.themeRows.push(row); return row;
+    this.taken(this.themeRows, name);
+    const row: ThemeRow = { id: randomUUID(), name, version: 1, draft: structuredClone(draft), published: structuredClone(published), publishedAt: published ? new Date() : null };
+    this.themeRows.push(row); return structuredClone(row);
   }
   async updateTheme(id: string, version: number, patch: Patch<ThemeRow>) { return this.bump(this.themeRows, id, version, patch); }
   async deleteTheme(id: string) { this.themeRows = this.themeRows.filter((t) => t.id !== id); }
 
-  async classes() { return [...this.classRows]; }
-  async cls(id: string) { return this.classRows.find((c) => c.id === id) ?? null; }
+  async classes() { return structuredClone(this.classRows); }
+  async cls(id: string) { return structuredClone(this.classRows.find((c) => c.id === id) ?? null); }
   async createClass(name: string, draft: ClassJson, published: ClassJson | null = null) {
-    const row: ClassRow = { id: randomUUID(), name, version: 1, isDefault: false, draft, published, publishedAt: published ? new Date() : null };
-    this.classRows.push(row); return row;
+    this.taken(this.classRows, name);
+    const row: ClassRow = { id: randomUUID(), name, version: 1, isDefault: false, draft: structuredClone(draft), published: structuredClone(published), publishedAt: published ? new Date() : null };
+    this.classRows.push(row); return structuredClone(row);
   }
   async updateClass(id: string, version: number, patch: Patch<ClassRow>) { return this.bump(this.classRows, id, version, patch); }
   async deleteClass(id: string) { this.classRows = this.classRows.filter((c) => c.id !== id); }
-  async setDefault(id: string) { for (const c of this.classRows) c.isDefault = c.id === id; }
+  async setDefault(id: string) {
+    if (!this.classRows.some((c) => c.id === id)) throw new NotFound("Not found");
+    for (const c of this.classRows) c.isDefault = c.id === id;
+  }
 
   async rooms() { return this.roomRows.map((r) => ({ ...r })); }
   async setRoomClass(roomNumbers: string[], tvClassId: string | null) {
@@ -98,8 +108,8 @@ export class MemoryTvStore implements TvStore {
   async setOverride(deviceId: string, tvClassId: string | null) {
     if (tvClassId === null) this.over.delete(deviceId); else this.over.set(deviceId, tvClassId);
   }
-  async content() { return this.contentData; }
-  async landingSeed() { return this.landing; }
+  async content() { return structuredClone(this.contentData); }
+  async landingSeed() { return structuredClone(this.landing); }
 }
 
 const asTheme = (r: { id: string; name: string; version: number; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ThemeRow =>
@@ -112,17 +122,22 @@ function jsonPatch(patch: Patch<ThemeRow> | Patch<ClassRow>) {
   return { ...rest, ...(draft !== undefined && { draft: draft as Prisma.InputJsonValue }), ...(published !== undefined && { published: jsonOrNull(published) as Prisma.InputJsonValue | Prisma.JsonNullValueInput }) };
 }
 
+const isCode = (e: unknown, code: string) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === code;
+async function mapNameTaken<T>(run: () => Promise<T>): Promise<T> {
+  try { return await run(); } catch (e) { throw isCode(e, "P2002") ? new NameTaken("Name taken") : e; }
+}
+
 export class PrismaTvStore implements TvStore {
   constructor(private db: PrismaClient) {}
 
   async themes() { return (await this.db.tvTheme.findMany({ orderBy: { name: "asc" } })).map(asTheme); }
   async theme(id: string) { const r = await this.db.tvTheme.findUnique({ where: { id } }); return r && asTheme(r); }
   async createTheme(name: string, draft: ThemeJson, published: ThemeJson | null = null) {
-    return asTheme(await this.db.tvTheme.create({ data: { name, draft: draft as object, published: jsonOrNull(published) as Prisma.InputJsonValue | Prisma.JsonNullValueInput, publishedAt: published ? new Date() : null } }));
+    return asTheme(await mapNameTaken(() => this.db.tvTheme.create({ data: { name, draft: draft as object, published: jsonOrNull(published) as Prisma.InputJsonValue | Prisma.JsonNullValueInput, publishedAt: published ? new Date() : null } })));
   }
   async updateTheme(id: string, version: number, patch: Patch<ThemeRow>) {
-    const { count } = await this.db.tvTheme.updateMany({ where: { id, version }, data: { ...jsonPatch(patch), version: { increment: 1 } } });
-    if (count === 0) throw (await this.db.tvTheme.count({ where: { id } })) ? new VersionConflict() : new Error("Not found");
+    const { count } = await mapNameTaken(() => this.db.tvTheme.updateMany({ where: { id, version }, data: { ...jsonPatch(patch), version: { increment: 1 } } }));
+    if (count === 0) throw (await this.db.tvTheme.count({ where: { id } })) ? new VersionConflict() : new NotFound("Not found");
     return asTheme(await this.db.tvTheme.findUniqueOrThrow({ where: { id } }));
   }
   async deleteTheme(id: string) { await this.guardDelete(() => this.db.tvTheme.delete({ where: { id } })); }
@@ -130,15 +145,16 @@ export class PrismaTvStore implements TvStore {
   async classes() { return (await this.db.tvClass.findMany({ orderBy: { name: "asc" } })).map(asClass); }
   async cls(id: string) { const r = await this.db.tvClass.findUnique({ where: { id } }); return r && asClass(r); }
   async createClass(name: string, draft: ClassJson, published: ClassJson | null = null) {
-    return asClass(await this.db.tvClass.create({ data: { name, draft: draft as object, published: jsonOrNull(published) as Prisma.InputJsonValue | Prisma.JsonNullValueInput, publishedAt: published ? new Date() : null } }));
+    return asClass(await mapNameTaken(() => this.db.tvClass.create({ data: { name, draft: draft as object, published: jsonOrNull(published) as Prisma.InputJsonValue | Prisma.JsonNullValueInput, publishedAt: published ? new Date() : null } })));
   }
   async updateClass(id: string, version: number, patch: Patch<ClassRow>) {
-    const { count } = await this.db.tvClass.updateMany({ where: { id, version }, data: { ...jsonPatch(patch), version: { increment: 1 } } });
-    if (count === 0) throw (await this.db.tvClass.count({ where: { id } })) ? new VersionConflict() : new Error("Not found");
+    const { count } = await mapNameTaken(() => this.db.tvClass.updateMany({ where: { id, version }, data: { ...jsonPatch(patch), version: { increment: 1 } } }));
+    if (count === 0) throw (await this.db.tvClass.count({ where: { id } })) ? new VersionConflict() : new NotFound("Not found");
     return asClass(await this.db.tvClass.findUniqueOrThrow({ where: { id } }));
   }
   async deleteClass(id: string) { await this.guardDelete(() => this.db.tvClass.delete({ where: { id } })); }
   async setDefault(id: string) {
+    if (!(await this.db.tvClass.count({ where: { id } }))) throw new NotFound("Not found");
     await this.db.$transaction([
       this.db.tvClass.updateMany({ where: { id: { not: id } }, data: { isDefault: false } }),
       this.db.tvClass.update({ where: { id }, data: { isDefault: true } }),

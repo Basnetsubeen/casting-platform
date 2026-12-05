@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemoryTvStore, VersionConflict } from "../src/tv/store.js";
+import { MemoryTvStore, NameTaken, NotFound, VersionConflict } from "../src/tv/store.js";
 import type { ClassJson, ThemeJson } from "../src/tv/schema.js";
 
 const theme: ThemeJson = { colors: { primary: "#111111", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "rounded" };
@@ -31,5 +31,28 @@ describe("MemoryTvStore", () => {
     expect(await s.overrides()).toEqual([{ deviceId: "tv1", tvClassId: c.id }]);
     await s.setOverride("tv1", null);
     expect(await s.overrides()).toEqual([]);
+  });
+});
+
+describe("MemoryTvStore isolation and errors", () => {
+  it("returns copies, so later updates don't change what a caller holds", async () => {
+    const s = new MemoryTvStore(); const t = await s.createTheme("A", theme);
+    await s.updateTheme(t.id, 1, { name: "B" });
+    expect(t.name).toBe("A");
+    const read = await s.theme(t.id); read!.draft.font = "classic";
+    expect((await s.theme(t.id))!.draft.font).toBe("modern");
+  });
+  it("rejects duplicate names", async () => {
+    const s = new MemoryTvStore(); const t = await s.createTheme("A", theme); const t2 = await s.createTheme("B", theme);
+    await expect(s.createTheme("A", theme)).rejects.toBeInstanceOf(NameTaken);
+    await expect(s.updateTheme(t2.id, 1, { name: "A" })).rejects.toBeInstanceOf(NameTaken);
+    const c = await s.createClass("c", cls(t.id));
+    await expect(s.createClass("c", cls(t.id))).rejects.toBeInstanceOf(NameTaken);
+    expect(c.name).toBe("c");
+  });
+  it("throws NotFound for an unknown id", async () => {
+    const s = new MemoryTvStore();
+    await expect(s.updateTheme("x", 1, { name: "B" })).rejects.toBeInstanceOf(NotFound);
+    await expect(s.setDefault("x")).rejects.toBeInstanceOf(NotFound);
   });
 });
