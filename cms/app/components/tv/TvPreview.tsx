@@ -5,7 +5,7 @@ import { tvAppOrigin } from "../../lib/cms-config";
 import type { PreviewHome } from "./types";
 
 /** The real TV app in preview mode, scaled from 1920×1080 to the panel width; the draft home is posted in. */
-export default function TvPreview({ home }: { home: PreviewHome | null }) {
+export default function TvPreview({ home, error }: { home: PreviewHome | null; error?: string | null }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(0);
@@ -19,12 +19,13 @@ export default function TvPreview({ home }: { home: PreviewHome | null }) {
   }, []);
 
   const post = () => {
-    if (home) frame.current?.contentWindow?.postMessage({ type: "tv-preview", home }, "*");
+    if (home) frame.current?.contentWindow?.postMessage({ type: "tv-preview", home }, new URL(tvAppOrigin, location.href).origin);
   };
   useEffect(post, [home]);
 
   return (
     <div style={{ display: "grid", gap: 8 }}>
+      {error && <p className="notice notice-error" role="alert" style={{ margin: 0 }}>Preview unavailable: {error}</p>}
       {home?.themeHasDraft && <p className="notice" role="status" style={{ margin: 0 }}>Preview includes unpublished theme changes</p>}
       <div ref={box} style={{ position: "relative", width: "100%", height: (width * 9) / 16, overflow: "hidden", borderRadius: 8, border: "1px solid var(--line)", background: "#000" }}>
         <iframe

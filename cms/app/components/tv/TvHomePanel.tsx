@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import ClassEditor from "./ClassEditor";
 import ThemeEditor from "./ThemeEditor";
-import { badge, type ClassJson, type ClassOut, type ThemeJson, type ThemeOut } from "./types";
+import { UNSAVED, badge, type ClassJson, type ClassOut, type ThemeJson, type ThemeOut } from "./types";
 
 type Sel = { kind: "class" | "theme"; id: string } | null;
 
@@ -26,6 +26,15 @@ export default function TvHomePanel({ token }: { token: string }) {
   const [themes, setThemes] = useState<ThemeOut[]>([]);
   const [sel, setSel] = useState<Sel>(null);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  // Every way out of the open editor (other row, New, Duplicate, closing the tab) asks first.
+  const leave = () => !dirty || confirm(UNSAVED);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async (note?: string) => {
@@ -56,7 +65,7 @@ export default function TvHomePanel({ token }: { token: string }) {
     }
   }
 
-  const create = (kind: "class" | "theme") => act(async () => {
+  const create = (kind: "class" | "theme") => leave() && act(async () => {
     if (kind === "theme") {
       const t = await api<ThemeOut>(token, "/api/tv/themes", { method: "POST", body: { name: freeName("New theme", themes.map((x) => x.name)), draft: NEW_THEME } });
       return { kind, id: t.id };
@@ -65,7 +74,7 @@ export default function TvHomePanel({ token }: { token: string }) {
     const c = await api<ClassOut>(token, "/api/tv/classes", { method: "POST", body: { name: freeName("New class", classes.map((x) => x.name)), draft: newClass(themes[0].id) } });
     return { kind, id: c.id };
   });
-  const duplicate = (kind: "class" | "theme", id: string) => act(async () => {
+  const duplicate = (kind: "class" | "theme", id: string) => leave() && act(async () => {
     const r = await api<{ id: string }>(token, `/api/tv/${kind === "class" ? "classes" : "themes"}/${id}/duplicate`, { method: "POST" });
     return { kind, id: r.id };
   });
@@ -91,7 +100,7 @@ export default function TvHomePanel({ token }: { token: string }) {
           const active = sel?.kind === kind && sel.id === r.id;
           return (
             <li key={r.id} style={{ borderRadius: 8, padding: 8, background: active ? "var(--canvas)" : undefined, display: "grid", gap: 6 }}>
-              <button type="button" aria-pressed={active} onClick={() => setSel({ kind, id: r.id })} style={{ all: "unset", cursor: "pointer", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontWeight: active ? 600 : 500 }}>
+              <button type="button" aria-pressed={active} onClick={() => { if (!active && leave()) setSel({ kind, id: r.id }); }} style={{ all: "unset", cursor: "pointer", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontWeight: active ? 600 : 500 }}>
                 {r.name} {extra(r)} {r.hasDraft && <span style={badge}>Draft</span>}
               </button>
               <div style={{ display: "flex", gap: 6 }}>
@@ -124,8 +133,8 @@ export default function TvHomePanel({ token }: { token: string }) {
           {list("theme", "Themes", themes, () => null)}
         </div>
         <div>
-          {selClass && <ClassEditor key={`${selClass.id}:${selClass.version}`} token={token} cls={selClass} themes={themes} onChanged={load} />}
-          {selTheme && <ThemeEditor key={`${selTheme.id}:${selTheme.version}`} token={token} theme={selTheme} onChanged={load} />}
+          {selClass && <ClassEditor key={`${selClass.id}:${selClass.version}`} token={token} cls={selClass} themes={themes} onChanged={load} onDirty={setDirty} />}
+          {selTheme && <ThemeEditor key={`${selTheme.id}:${selTheme.version}`} token={token} theme={selTheme} onChanged={load} onDirty={setDirty} />}
           {!selClass && !selTheme && <div className="empty">Pick a class or theme to edit.</div>}
         </div>
       </div>

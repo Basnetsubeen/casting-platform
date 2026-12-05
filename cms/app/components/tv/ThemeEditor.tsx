@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { STALE, type ThemeJson, type ThemeOut } from "./types";
 
@@ -20,7 +20,7 @@ export function contrast(a: string, b: string): number {
 }
 
 /** Edits one theme's draft. The panel remounts it (keyed by version) after every change. */
-export default function ThemeEditor({ token, theme, onChanged }: { token: string; theme: ThemeOut; onChanged: (note?: string) => void }) {
+export default function ThemeEditor({ token, theme, onChanged, onDirty }: { token: string; theme: ThemeOut; onChanged: (note?: string) => void; onDirty: (dirty: boolean) => void }) {
   const [name, setName] = useState(theme.name);
   const [draft, setDraft] = useState<ThemeJson>(theme.draft);
   const [ver, setVer] = useState(theme.version);
@@ -28,6 +28,8 @@ export default function ThemeEditor({ token, theme, onChanged }: { token: string
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const dirty = name !== theme.name || JSON.stringify(draft) !== JSON.stringify(theme.draft);
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => () => onDirty(false), [onDirty]);
   const set = (p: Partial<ThemeJson>) => setDraft((d) => ({ ...d, ...p }));
   const url = (v: string) => v.trim() || null;
   const lowContrast = contrast(draft.colors.text, draft.colors.primary) < 4.5;

@@ -43,6 +43,7 @@ export type PreviewHome = TvHome & { themeHasDraft: boolean };
 export type PickItem = { id: string; name: string; hidden: boolean };
 export type ContentLists = Record<"menus" | "services" | "events" | "page" | "gallery", PickItem[]>;
 
+export const UNSAVED = "You have unsaved changes. Leave without saving?";
 export const STALE = "Someone else changed this — reload";
 
 export const TYPE_LABEL: Record<TileType, string> = {

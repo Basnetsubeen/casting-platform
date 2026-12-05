@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import TileCard from "./TileCard";
 import TvPreview from "./TvPreview";
-import { STALE, TILE_TYPES, TYPE_LABEL, move, type ClassJson, type ClassOut, type ContentLists, type PickItem, type PreviewHome, type ThemeOut, type Tile, type TileType } from "./types";
+import { STALE, UNSAVED, TILE_TYPES, TYPE_LABEL, move, type ClassJson, type ClassOut, type ContentLists, type PickItem, type PreviewHome, type ThemeOut, type Tile, type TileType } from "./types";
 
 type Row = { id: string; isActive?: boolean; name?: string; title?: string };
 const pick = (rows: Row[]): PickItem[] => rows.map((r) => ({ id: r.id, name: r.name ?? r.title ?? r.id, hidden: r.isActive === false }));
@@ -14,12 +14,13 @@ const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).sli
 const SWITCHES = [["showWelcome", "Welcome line"], ["showClock", "Clock"], ["showWeather", "Weather"], ["showAnnouncements", "Announcements banner"]] as const;
 
 /** Edits one class's draft: theme, switches and tiles, with a live preview. The panel remounts it (keyed by version) after every change. */
-export default function ClassEditor({ token, cls, themes, onChanged }: { token: string; cls: ClassOut; themes: ThemeOut[]; onChanged: (note?: string) => void }) {
+export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: { token: string; cls: ClassOut; themes: ThemeOut[]; onChanged: (note?: string) => void; onDirty: (dirty: boolean) => void }) {
   const [name, setName] = useState(cls.name);
   const [draft, setDraft] = useState<ClassJson>(cls.draft);
   const [ver, setVer] = useState(cls.version);
   const [content, setContent] = useState<ContentLists>(EMPTY);
   const [preview, setPreview] = useState<PreviewHome | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [addType, setAddType] = useState<TileType>("menus");
   const [addPage, setAddPage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,10 +35,12 @@ export default function ClassEditor({ token, cls, themes, onChanged }: { token: 
         setAddPage((p) => p || page[0]?.id || "");
       })
       .catch((e) => setMsg(`Could not load content to pick from: ${(e as Error).message}`));
-    api<PreviewHome>(token, `/api/tv/preview?class=${encodeURIComponent(cls.id)}`).then(setPreview).catch(() => setPreview(null));
+    api<PreviewHome>(token, `/api/tv/preview?class=${encodeURIComponent(cls.id)}`).then(setPreview).catch((e) => setPreviewError((e as Error).message));
   }, [token, cls.id]);
 
   const dirty = name !== cls.name || JSON.stringify(draft) !== JSON.stringify(cls.draft);
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => () => onDirty(false), [onDirty]);
   const set = (p: Partial<ClassJson>) => setDraft((d) => ({ ...d, ...p }));
   const setTiles = (f: (t: Tile[]) => Tile[]) => setDraft((d) => ({ ...d, tiles: f(d.tiles) }));
 
@@ -54,6 +57,7 @@ export default function ClassEditor({ token, cls, themes, onChanged }: { token: 
   }
 
   async function run(kind: "save" | "publish" | "discard" | "default") {
+    if (kind === "default" && dirty && !confirm(UNSAVED)) return;
     if (kind === "discard" && !confirm(`Discard the draft changes to "${cls.name}"?`)) return;
     setBusy(true);
     setMsg(null);
@@ -171,7 +175,7 @@ export default function ClassEditor({ token, cls, themes, onChanged }: { token: 
 
       <section className="panel">
         <div className="panel-head"><h2 className="panel-title">Preview of the saved draft</h2></div>
-        <div style={{ padding: 16 }}><TvPreview home={preview} /></div>
+        <div style={{ padding: 16 }}><TvPreview home={preview} error={previewError} /></div>
       </section>
     </div>
   );
