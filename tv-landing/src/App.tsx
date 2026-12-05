@@ -6,6 +6,8 @@ import { EnterpriseCastingView } from "./views/EnterpriseCastingView";
 import { PairDeviceView } from "./views/PairDeviceView";
 import { MenusView } from "./views/MenusView";
 import { EventsView, GalleryView, ServicesView, WifiView } from "./views/TileListView";
+import { WeatherView } from "./views/WeatherView";
+import type { LocalInfo } from "./types/localInfo";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
 import { defaultApiBase } from "./utils/apiBase";
@@ -63,9 +65,10 @@ export function App() {
     [roomFromUrl, wantsPair, preview],
   );
 
-  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi"].includes(view ?? "");
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather"].includes(view ?? "");
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
+  const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
   // The console embeds the TV in an iframe and posts the draft home to it.
   const [previewHome, setPreviewHome] = useState<TvHome | null>(null);
   useEffect(() => {
@@ -106,20 +109,21 @@ export function App() {
     return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
   }
 
-  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi") {
+  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather") {
     if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading…" />;
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
-    if (!tile) return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} />;
+    if (!tile) return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
     const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
     if (view === "menus") return <MenusView landing={landingPageData} {...p} />;
+    if (view === "weather") return <WeatherView {...p} info={local.data} />;
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView }[view];
     return <V {...p} />;
   }
 
   if (view === "tv") {
     if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />;
-    return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} />;
+    return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;

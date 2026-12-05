@@ -1,0 +1,87 @@
+import { useState } from "react";
+import type { Flight, LocalInfo } from "../types/localInfo";
+import { unitMark } from "../types/localInfo";
+import { TileFrame, type TileViewProps } from "./TileListView";
+
+const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long" });
+// "2026-12-06" is the hotel's local date; read it as a calendar day, not a UTC instant.
+const dayName = (date: string, i: number) => {
+  if (i === 0) return "Today";
+  const [y, m, d] = date.split("-").map(Number);
+  return weekday.format(new Date(y, m - 1, d));
+};
+
+function FlightRow({ f }: { f: Flight }) {
+  const where = [f.terminal && `T${f.terminal}`, f.gate && `Gate ${f.gate}`].filter(Boolean).join(" · ");
+  return (
+    <li className="tv-flight">
+      <span className="tv-flight-time">
+        {f.time}
+        {f.expected && <small>Now {f.expected}</small>}
+      </span>
+      <span className="tv-flight-no">{f.number}</span>
+      <span className="tv-flight-place">{f.place}</span>
+      <span className={`tv-flight-status${f.status === "Cancelled" || f.status === "Delayed" ? " tv-flight-status--warn" : ""}`}>{f.status}</span>
+      <span className="tv-flight-where">{where}</span>
+    </li>
+  );
+}
+
+export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
+  const [dir, setDir] = useState<"departures" | "arrivals">("departures");
+  const { info } = p;
+  const w = info?.weather;
+  const deg = unitMark(info?.units ?? "celsius");
+  const flights = info?.flights?.[dir] ?? [];
+  return (
+    <TileFrame {...p}>
+      <section className="tv-wx" aria-label="Weather">
+        {w ? (
+          <>
+            <div className="tv-wx-now">
+              <span className="tv-wx-temp">{w.now.temp}{deg}</span>
+              <span className="tv-wx-text">{w.now.text}</span>
+            </div>
+            <ul className="tv-wx-days">
+              {w.days.map((d, i) => (
+                <li key={d.date}>
+                  <strong>{dayName(d.date, i)}</strong>
+                  <span>{d.text}</span>
+                  <span className="tv-sub-meta">{d.max}° / {d.min}°</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="tv-sub-empty">Weather isn't available right now.</p>
+        )}
+      </section>
+
+      {info?.airport && (
+        <section className="tv-fl" aria-label="Flights">
+          <div className="tv-fl-head">
+            <h2>{info.airport.name} ({info.airport.iata})</h2>
+            <div className="tv-fl-tabs">
+              {(["departures", "arrivals"] as const).map((d) => (
+                <button key={d} type="button" aria-pressed={dir === d} onClick={() => setDir(d)}>
+                  {d === "departures" ? "Departures" : "Arrivals"}
+                </button>
+              ))}
+            </div>
+          </div>
+          {!info.flights ? (
+            <p className="tv-sub-empty">Flight times aren't available right now.</p>
+          ) : flights.length === 0 ? (
+            <p className="tv-sub-empty">No {dir} in the next few hours.</p>
+          ) : (
+            <ul className="tv-sub-list tv-fl-list" tabIndex={0} aria-label={dir === "departures" ? "Departures" : "Arrivals"}>
+              {flights.map((f) => <FlightRow key={`${f.number}-${f.time}`} f={f} />)}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {info && info.attribution.length > 0 && <p className="tv-wx-credit">{info.attribution.join(" · ")}</p>}
+    </TileFrame>
+  );
+}

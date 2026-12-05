@@ -1003,3 +1003,24 @@ body {
 .tv-sub-grid img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--tv-tile-radius, 10px); }
 .tv-sub-wifi { text-align: center; padding-top: 10vh; font-size: 1.4rem; }
 .tv-sub-network { font-size: 4rem; font-weight: 500; margin: 0 0 16px; }
+
+/* Weather & flights tile */
+.tv-wx { margin-bottom: 32px; }
+.tv-wx-now { display: flex; align-items: baseline; gap: 20px; margin-bottom: 20px; }
+.tv-wx-temp { font-size: 4.5rem; font-family: var(--tv-font, var(--ec-headline)); line-height: 1; }
+.tv-wx-text { font-size: 1.6rem; color: var(--ec-on-night-muted); }
+.tv-wx-days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.tv-wx-days li { display: grid; gap: 4px; padding: 16px 20px; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.08); font-size: 1.15rem; }
+.tv-wx-days strong { font-size: 1.3rem; }
+.tv-fl-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.tv-fl-head h2 { margin: 0; font-size: 1.5rem; }
+.tv-fl-tabs { display: flex; gap: 8px; }
+.tv-fl-tabs button { font: inherit; font-size: 1.15rem; padding: 10px 20px; border: 0; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.08); color: inherit; cursor: pointer; }
+.tv-fl-tabs button[aria-pressed="true"] { background: var(--tv-primary, var(--ec-gold)); color: #fff; }
+.tv-fl-tabs button:focus-visible { outline: 3px solid var(--tv-primary, var(--ec-gold)); outline-offset: 3px; }
+.tv-fl-list { max-height: 48vh; gap: 6px; }
+.tv-flight { display: grid; grid-template-columns: 7rem 7rem 1fr 9rem 9rem; align-items: baseline; gap: 16px; padding: 12px 20px; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.06); font-size: 1.2rem; }
+.tv-flight-time small { display: block; font-size: 0.9rem; color: var(--ec-on-night-muted); }
+.tv-flight-where, .tv-flight-no { color: var(--ec-on-night-muted); }
+.tv-flight-status--warn { color: #f0b35a; }
+.tv-wx-credit { margin-top: 24px; font-size: 0.9rem; color: var(--ec-on-night-muted); }
