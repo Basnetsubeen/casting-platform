@@ -9,6 +9,8 @@ import OnlinePanel from "./wifi/OnlinePanel";
 import UsagePanel from "./wifi/UsagePanel";
 import PmsPanel from "./pms/PmsPanel";
 import TvHomePanel from "./tv/TvHomePanel";
+import AssignmentsPanel from "./tv/AssignmentsPanel";
+import { UNSAVED } from "./tv/types";
 import { api } from "../lib/api";
 import type { PmsStatus } from "./pms/types";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -280,12 +282,18 @@ function Placeholder({ title, body }: { title: string; body: string }) {
 }
 
 export default function ManagementApp() {
-  const { token, backendUrl } = useCmsAuth();
+  const { token, backendUrl, can } = useCmsAuth();
   const data = useCmsData(token);
   const [secondary, setSecondary] = useState<string>("system-status");
+  const [tvDirty, setTvDirty] = useState(false);
+  // Leaving TV home with unsaved edits asks first.
+  const select = (id: string) => {
+    if (id !== secondary && secondary === "tv-home" && tvDirty && !confirm(UNSAVED)) return;
+    setSecondary(id);
+  };
 
   return (
-    <ConsoleShell workspace="operations" nav={NAV} current={secondary} onSelect={setSecondary}>
+    <ConsoleShell workspace="operations" nav={NAV} current={secondary} onSelect={select}>
 
           {secondary === "wifi-codes" && <CodesPanel />}
           {secondary === "wifi-online" && <OnlinePanel />}
@@ -478,7 +486,8 @@ export default function ManagementApp() {
               <LandingEditor backendUrl={backendUrl} token={token} />
             </div>
           )}
-          {secondary === "tv-home" && token && <TvHomePanel token={token} />}
+          {secondary === "tv-home" && token && <TvHomePanel token={token} onDirty={setTvDirty} />}
+          {secondary === "tv-assign" && token && <AssignmentsPanel token={token} canViewDevices={can("devices.view")} />}
 
           {secondary === "vod" && (
             <Placeholder

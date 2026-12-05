@@ -21,13 +21,14 @@ const freeName = (base: string, taken: string[]) => {
 };
 
 /** Content → TV home: classes and themes on the left, the selected one's editor on the right. */
-export default function TvHomePanel({ token }: { token: string }) {
+export default function TvHomePanel({ token, onDirty }: { token: string; onDirty?: (dirty: boolean) => void }) {
   const [classes, setClasses] = useState<ClassOut[]>([]);
   const [themes, setThemes] = useState<ThemeOut[]>([]);
   const [sel, setSel] = useState<Sel>(null);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   // Every way out of the open editor (other row, New, Duplicate, closing the tab) asks first.
+  useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   const leave = () => !dirty || confirm(UNSAVED);
   useEffect(() => {
     if (!dirty) return;
