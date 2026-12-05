@@ -127,6 +127,13 @@ describe("flights provider", () => {
   });
 });
 
+describe("flight times", () => {
+  it("falls back to the predicted time when the revised one has no local time", () => {
+    const raw = { departures: [{ number: "X 1", status: "Delayed", movement: { scheduledTime: { utc: "2026-12-05 05:30Z", local: "2026-12-05 16:30+11:00" }, revisedTime: { utc: "2026-12-05 06:00Z" }, predictedTime: { local: "2026-12-05 17:05+11:00" } } }] };
+    expect(parseFlights(raw).departures[0].expected).toBe("17:05");
+  });
+});
+
 describe("nearest airports", () => {
   it("orders airports by distance from the hotel", () => {
     const n = nearestAirports(AIRPORTS, -33.87, 151.21, 2);
@@ -176,6 +183,34 @@ describe("local info service", () => {
     const svc = new LocalInfo(new MemoryLocalInfoStore(settings()), fakeFetch(calls), AIRPORTS);
     await svc.refreshFlights();
     expect(calls).toEqual([]);
+  });
+
+  it("never stores a reading fetched for settings that changed meanwhile", async () => {
+    const store = new MemoryLocalInfoStore(settings({ flightsKey: "abc" }));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetchFn = async (url: string, init?: { headers?: Record<string, string> }) => { await gate; return fakeFetch([])(url, init); };
+    const svc = new LocalInfo(store, fetchFn, AIRPORTS);
+    const pending = svc.refreshFlights();
+    await svc.saveSettings({ ...(await store.settings()), airportIata: "MEL" });
+    release();
+    await pending;
+    expect((await svc.snapshot()).flights).toBeNull();
+  });
+
+  it("keeps showing flights for an airport missing from the list", async () => {
+    const svc = new LocalInfo(new MemoryLocalInfoStore(settings({ airportIata: "XYZ", flightsKey: "abc" })), fakeFetch([]), []);
+    await svc.refreshFlights();
+    const s = await svc.snapshot();
+    expect(s.airport).toEqual({ iata: "XYZ", name: "XYZ", city: "" });
+    expect(s.flights?.departures).toHaveLength(2);
+  });
+
+  it("does not put the key in a provider error", async () => {
+    const fetchFn = async () => new Response("no", { status: 500 });
+    const svc = new LocalInfo(new MemoryLocalInfoStore(settings({ weatherKey: "SECRETKEY", flightsKey: "SECRETKEY" })), fetchFn, AIRPORTS);
+    await expect(svc.refreshWeather()).rejects.toThrow("Weather service answered 500");
+    await expect(svc.refreshFlights()).rejects.toThrow("Flight service answered 500");
   });
 
   it("forgets readings when the location or units change", async () => {
@@ -231,6 +266,38 @@ describe("local info routes", () => {
     const nope = await app.inject({ method: "PUT", url: "/api/local-info/settings", headers: h, payload: { latitude: 1, longitude: 2, units: "celsius", airportIata: "ZZZ", flightsVia: "rapidapi" } });
     expect(nope.statusCode).toBe(400);
     expect(nope.json().message).toBe("Unknown airport code");
+  });
+
+  it("accepts any 3-letter code when no airport list is installed", async () => {
+    const store = new MemoryLocalInfoStore();
+    const svc = new LocalInfo(store, fakeFetch([]), []);
+    const { app, tokenFor } = await buildTestApp((a) => { a.decorate("localInfo", svc); registerLocalInfoRoutes(a); });
+    const h = bearer((await tokenFor("ADMINISTRATOR")).token);
+    const res = await app.inject({ method: "PUT", url: "/api/local-info/settings", headers: h, payload: { latitude: 1, longitude: 2, units: "celsius", airportIata: "xyz", flightsVia: "rapidapi" } });
+    expect(res.statusCode).toBe(200);
+    expect((await store.settings()).airportIata).toBe("XYZ");
+  });
+
+  it("fetches fresh data straight after a save", async () => {
+    const { app, h, svc } = await setupRoutes();
+    await app.inject({ method: "PUT", url: "/api/local-info/settings", headers: h, payload: { latitude: -33.87, longitude: 151.21, units: "celsius", airportIata: "SYD", flightsVia: "rapidapi", flightsKey: "k" } });
+    await new Promise((r) => setTimeout(r, 20));
+    const s = await svc.snapshot();
+    expect(s.weather?.now.temp).toBe(25);
+    expect(s.flights?.departures).toHaveLength(2);
+  });
+
+  it("allows Check now once a minute", async () => {
+    const { app, h } = await setupRoutes(settings({ flightsKey: "abc" }));
+    expect((await app.inject({ method: "POST", url: "/api/local-info/refresh", headers: h, payload: {} })).statusCode).toBe(200);
+    const again = await app.inject({ method: "POST", url: "/api/local-info/refresh", headers: h, payload: {} });
+    expect(again.statusCode).toBe(429);
+    expect(again.json().message).toBe("Checked less than a minute ago — try again shortly");
+  });
+
+  it("rejects an empty location in the airport search", async () => {
+    const { app, h } = await setupRoutes();
+    expect((await app.inject({ method: "GET", url: "/api/local-info/airports?lat=&lon=", headers: h })).statusCode).toBe(400);
   });
 
   it("suggests the nearest airports", async () => {

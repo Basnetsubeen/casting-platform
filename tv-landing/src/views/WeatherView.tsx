@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Flight, LocalInfo } from "../types/localInfo";
-import { unitMark } from "../types/localInfo";
+import { fresh, unitMark } from "../types/localInfo";
 import { TileFrame, type TileViewProps } from "./TileListView";
 
+const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long" });
 // "2026-12-06" is the hotel's local date; read it as a calendar day, not a UTC instant.
 const dayName = (date: string, i: number) => {
@@ -17,7 +18,7 @@ function FlightRow({ f }: { f: Flight }) {
     <li className="tv-flight">
       <span className="tv-flight-time">
         {f.time}
-        {f.expected && <small>Now {f.expected}</small>}
+        {f.expected && <small>{f.status === "Departed" ? "Left" : f.status === "Landed" ? "Landed" : "Now"} {f.expected}</small>}
       </span>
       <span className="tv-flight-no">{f.number}</span>
       <span className="tv-flight-place">{f.place}</span>
@@ -29,7 +30,13 @@ function FlightRow({ f }: { f: Flight }) {
 
 export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
   const [dir, setDir] = useState<"departures" | "arrivals">("departures");
-  const { info } = p;
+  // Re-check data age every 30 s even when no new data arrives.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const info = fresh(p.info, now);
   const w = info?.weather;
   const deg = unitMark(info?.units ?? "celsius");
   const flights = info?.flights?.[dir] ?? [];
@@ -74,9 +81,12 @@ export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
           ) : flights.length === 0 ? (
             <p className="tv-sub-empty">No {dir} in the next few hours.</p>
           ) : (
+            <>
+            <p className="tv-wx-updated">Updated {clock.format(new Date(info.flights.updatedAt))}</p>
             <ul className="tv-sub-list tv-fl-list" tabIndex={0} aria-label={dir === "departures" ? "Departures" : "Arrivals"}>
               {flights.map((f) => <FlightRow key={`${f.number}-${f.time}`} f={f} />)}
             </ul>
+            </>
           )}
         </section>
       )}

@@ -4,13 +4,15 @@ import { App } from "../App";
 import { WeatherView } from "../views/WeatherView";
 import { TvHomeView } from "../views/TvHomeView";
 import type { HomeTile, TvHome } from "../types/tvHome";
-import type { LocalInfo } from "../types/localInfo";
+import { fresh, type LocalInfo } from "../types/localInfo";
 import type { LandingPageData } from "../types/landing";
 
 const theme: TvHome["theme"] = { colors: { primary: "#123456", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "pill" };
 const tile: HomeTile = { id: "w1", type: "weather", label: "Weather & flights", icon: "weather", highlight: false, items: [] };
 const props = { tile, theme, roomNumber: "101", tv: null };
 
+// Readings taken a minute ago, so they count as current.
+const UPDATED = new Date(Date.now() - 60_000).toISOString();
 const info: LocalInfo = {
   units: "celsius",
   weather: {
@@ -20,13 +22,13 @@ const info: LocalInfo = {
       { date: "2026-12-06", max: 25, min: 17, text: "Slight rain", code: 61 },
       { date: "2026-12-07", max: 30, min: 20, text: "Clear sky", code: 0 },
     ],
-    updatedAt: "2026-12-05T01:00:00.000Z",
+    updatedAt: UPDATED,
   },
   airport: { iata: "SYD", name: "Sydney Kingsford Smith International Airport", city: "Sydney" },
   flights: {
     departures: [{ number: "QF 1", airline: "Qantas", place: "Singapore", placeIata: "SIN", time: "16:30", expected: "16:45", status: "Boarding", terminal: "1", gate: "54" }],
     arrivals: [{ number: "JQ 502", airline: "Jetstar", place: "Coolangatta", placeIata: "OOL", time: "15:10", status: "" }],
-    updatedAt: "2026-12-05T01:00:00.000Z",
+    updatedAt: UPDATED,
   },
   attribution: ["Weather data by Open-Meteo.com", "Flight data by AeroDataBox"],
 };
@@ -79,6 +81,26 @@ describe("weather and flights view", () => {
   it("uses Fahrenheit when the hotel chose it", () => {
     render(<WeatherView {...props} info={{ ...info, units: "fahrenheit" }} />);
     expect(screen.getByText("25°F")).toBeTruthy();
+  });
+});
+
+describe("data age on the TV", () => {
+  it("drops weather after 3 hours and flights after 1 hour, even when the backend can't be reached", () => {
+    const at = Date.parse(UPDATED);
+    expect(fresh(info, at + 59 * 60_000)).toEqual(info);
+    const later = fresh(info, at + 61 * 60_000)!;
+    expect(later.flights).toBeNull();
+    expect(later.weather).not.toBeNull();
+    expect(later.attribution).toEqual(["Weather data by Open-Meteo.com"]);
+    expect(fresh(info, at + 181 * 60_000)!.weather).toBeNull();
+    expect(fresh(null, at)).toBeNull();
+  });
+
+  it("says when the board was updated and labels departed and landed times", () => {
+    const f = info.flights!;
+    render(<WeatherView {...props} info={{ ...info, flights: { ...f, departures: [{ ...f.departures[0], status: "Departed" }] } }} />);
+    expect(screen.getByText(/^Updated /)).toBeTruthy();
+    expect(screen.getByText("Left 16:45")).toBeTruthy();
   });
 });
 

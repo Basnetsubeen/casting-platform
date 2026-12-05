@@ -73,9 +73,11 @@ export default function LocalInfoPanel() {
 
   const save = (clear?: "weatherKey" | "flightsKey") =>
     act(async () => {
+      const la = num(lat), lo = num(lon);
+      if ((la !== null && !Number.isFinite(la)) || (lo !== null && !Number.isFinite(lo))) throw new Error("Latitude and longitude must be numbers, e.g. -33.8688");
       const body = {
-        latitude: num(lat),
-        longitude: num(lon),
+        latitude: la,
+        longitude: lo,
         units,
         airportIata: iata.trim() || null,
         flightsVia: via,
@@ -168,7 +170,7 @@ export default function LocalInfoPanel() {
             <input className="input" type="password" autoComplete="off" value={flightsKey} placeholder={saved.flightsKeySet ? "Key saved — leave blank to keep" : "Paste the key"} onChange={(e) => setFlightsKey(e.target.value)} />
           </label>
         </div>
-        {saved.flightsKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy} onClick={() => confirm("Remove the flight data key? The TV stops showing flights.") && save("flightsKey")}>Remove key</button>}
+        {saved.flightsKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy || dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={() => confirm("Remove the flight data key? The TV stops showing flights.") && save("flightsKey")}>Remove key</button>}
       </section>
 
       <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
@@ -181,7 +183,7 @@ export default function LocalInfoPanel() {
           <span>Key (optional)</span>
           <input className="input" type="password" autoComplete="off" value={weatherKey} placeholder={saved.weatherKeySet ? "Key saved — leave blank to keep" : "No key: free service"} onChange={(e) => setWeatherKey(e.target.value)} />
         </label>
-        {saved.weatherKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy} onClick={() => save("weatherKey")}>Remove key</button>}
+        {saved.weatherKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy || dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={() => confirm("Remove the weather key? Weather falls back to the free, non-commercial service.") && save("weatherKey")}>Remove key</button>}
       </section>
 
       <div style={{ display: "flex", gap: 10 }}>

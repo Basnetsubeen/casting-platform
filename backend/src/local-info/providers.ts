@@ -97,7 +97,7 @@ function toFlight(f: RawFlight): (Flight & { sortKey: string }) | null {
   const m = f.movement;
   const time = hhmm(m?.scheduledTime);
   if (!f.number || !time) return null;
-  const expected = hhmm(m?.revisedTime ?? m?.predictedTime);
+  const expected = hhmm(m?.revisedTime) ?? hhmm(m?.predictedTime);
   const place = m?.airport?.municipalityName || m?.airport?.name || "";
   return {
     number: f.number,

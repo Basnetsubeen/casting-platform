@@ -67,6 +67,8 @@ export class LocalInfo {
   private weather: { data: Weather; at: number } | null = null;
   private flights: { data: Board; at: number } | null = null;
   private timers: NodeJS.Timeout[] = [];
+  // Bumped on every save; a fetch started under older settings is thrown away.
+  private generation = 0;
 
   constructor(
     private store: LocalInfoStore,
@@ -87,6 +89,7 @@ export class LocalInfo {
 
   async saveSettings(next: LocalInfoSettings) {
     const prev = await this.store.settings();
+    this.generation++;
     await this.store.save(next);
     if (prev.latitude !== next.latitude || prev.longitude !== next.longitude || prev.units !== next.units || prev.weatherKey !== next.weatherKey) this.weather = null;
     if (prev.airportIata !== next.airportIata || prev.flightsKey !== next.flightsKey || prev.flightsVia !== next.flightsVia) this.flights = null;
@@ -96,8 +99,9 @@ export class LocalInfo {
   async refreshWeather(): Promise<boolean> {
     const s = await this.store.settings();
     if (s.latitude === null || s.longitude === null) return false;
+    const gen = this.generation;
     const data = parseWeather(await getJson(this.fetchFn, weatherUrl(s), {}, "Weather"));
-    this.weather = { data, at: this.now() };
+    if (gen === this.generation) this.weather = { data, at: this.now() };
     return true;
   }
 
@@ -106,8 +110,9 @@ export class LocalInfo {
     const s = await this.store.settings();
     if (!s.airportIata || !s.flightsKey) return false;
     const { url, headers } = flightsRequest({ via: s.flightsVia, key: s.flightsKey }, s.airportIata);
+    const gen = this.generation;
     const data = parseFlights(await getJson(this.fetchFn, url, headers, "Flight"));
-    this.flights = { data, at: this.now() };
+    if (gen === this.generation) this.flights = { data, at: this.now() };
     return true;
   }
 
@@ -120,10 +125,21 @@ export class LocalInfo {
     return {
       units: s.units,
       weather: w,
-      airport: a && { iata: a.iata, name: a.name, city: a.city },
+      // An airport missing from the list still gets its flights, under its code.
+      airport: a ? { iata: a.iata, name: a.name, city: a.city } : s.airportIata ? { iata: s.airportIata, name: s.airportIata, city: "" } : null,
       flights: f,
       attribution: [...(w ? ["Weather data by Open-Meteo.com"] : []), ...(f ? ["Flight data by AeroDataBox"] : [])],
     };
+  }
+
+  /** Whether an airport list is installed (without one, any 3-letter code is accepted). */
+  hasAirports() { return this.airports.length > 0; }
+
+  /** Fetches whatever a save cleared, in the background. */
+  refreshCleared(log?: { warn: (o: object, m: string) => void }) {
+    const warn = (what: string) => (err: Error) => log?.warn({ err: err.message }, `${what} refresh failed`);
+    if (!this.weather) this.refreshWeather().catch(warn("Weather"));
+    if (!this.flights) this.refreshFlights().catch(warn("Flights"));
   }
 
   /** Background refresh; failures are logged (never the key) and the last good copy stays. */

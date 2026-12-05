@@ -23,7 +23,10 @@ const settingsBody = z
     flightsKey: key,
   })
   .refine((b) => (b.latitude === null) === (b.longitude === null), "Enter both latitude and longitude");
-const nearQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lon: z.coerce.number().min(-180).max(180) });
+const coord = (max: number) => z.string().trim().min(1, "Enter the hotel location").pipe(z.coerce.number().min(-max).max(max));
+const nearQuery = z.object({ lat: coord(90), lon: coord(180) });
+// Each Check now is a paid flights call.
+const CHECK_EVERY = 60_000;
 
 function nextKey(input: string | null | undefined, stored: string | undefined) {
   if (input === null) return undefined;
@@ -32,6 +35,7 @@ function nextKey(input: string | null | undefined, stored: string | undefined) {
 
 export function registerLocalInfoRoutes(app: FastifyInstance) {
   const svc = () => app.localInfo;
+  let lastCheck = 0;
 
   /** Settings as the console sees them: keys become booleans. */
   const view = (s: LocalInfoSettings) => ({
@@ -57,7 +61,7 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const b = parsed.data;
     const iata = b.airportIata?.toUpperCase() ?? null;
-    if (iata && !svc().airport(iata)) return reply.badRequest("Unknown airport code");
+    if (iata && svc().hasAirports() && !svc().airport(iata)) return reply.badRequest("Unknown airport code");
     const prev = await svc().settings();
     const next: LocalInfoSettings = {
       latitude: b.latitude,
@@ -71,6 +75,7 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
     if (wk) next.weatherKey = wk;
     if (fk) next.flightsKey = fk;
     await svc().saveSettings(next);
+    svc().refreshCleared(req.log);
     return view(next);
   });
 
@@ -81,7 +86,9 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
   });
 
   // Fetch both now, so staff see straight away whether the location and key work.
-  app.post("/api/local-info/refresh", { preHandler: requirePermission("config.manage") }, async () => {
+  app.post("/api/local-info/refresh", { preHandler: requirePermission("config.manage") }, async (_req, reply) => {
+    if (Date.now() - lastCheck < CHECK_EVERY) return reply.code(429).send({ statusCode: 429, error: "Too Many Requests", message: "Checked less than a minute ago — try again shortly" });
+    lastCheck = Date.now();
     const outcome = (p: Promise<boolean>) => p.then((ran) => (ran ? "ok" : "not set up"), (err: Error) => err.message);
     const [weather, flights] = await Promise.all([outcome(svc().refreshWeather()), outcome(svc().refreshFlights())]);
     return { weather, flights };

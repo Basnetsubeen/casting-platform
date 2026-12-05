@@ -1024,3 +1024,4 @@ body {
 .tv-flight-where, .tv-flight-no { color: var(--ec-on-night-muted); }
 .tv-flight-status--warn { color: #f0b35a; }
 .tv-wx-credit { margin-top: 24px; font-size: 0.9rem; color: var(--ec-on-night-muted); }
+.tv-wx-updated { margin: 0 0 8px; font-size: 0.95rem; color: var(--ec-on-night-muted); }
