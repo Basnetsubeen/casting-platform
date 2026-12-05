@@ -22,3 +22,12 @@ describe("build-airports", () => {
     ]);
   });
 });
+
+describe("bundled airport list", () => {
+  it("ships with the backend and finds Sydney's airport", async () => {
+    const { loadAirports, nearestAirports } = await import("../src/local-info/airports.js");
+    const list = loadAirports();
+    expect(list.length).toBeGreaterThan(3000);
+    expect(nearestAirports(list, -33.8688, 151.2093, 1)[0].iata).toBe("SYD");
+  });
+});
