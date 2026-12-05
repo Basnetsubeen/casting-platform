@@ -1,6 +1,6 @@
 // Mirrors backend/src/tv/schema.ts and routes.ts (ThemeOut, ClassOut, Tile, TvHome).
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
 export type Font = "classic" | "modern" | "rounded";
 export type TileStyle = "rounded" | "square" | "pill";
@@ -47,10 +47,10 @@ export const UNSAVED = "You have unsaved changes. Leave without saving?";
 export const STALE = "Someone else changed this — reload";
 
 export const TYPE_LABEL: Record<TileType, string> = {
-  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi",
+  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights",
 };
 // Names NavIcon draws in tv-landing.
-export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "concierge", "link", "tv", "radio"] as const;
+export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "concierge", "link", "tv", "radio"] as const;
 
 /** Moves item i by d (−1 up, +1 down); out-of-range moves return the list unchanged. */
 export function move<T>(list: T[], i: number, d: number): T[] {

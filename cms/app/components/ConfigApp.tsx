@@ -13,12 +13,14 @@ import UsersPanel from "./UsersPanel";
 import AuditPanel from "./AuditPanel";
 import PlansPanel from "./wifi/PlansPanel";
 import PortalDesignPanel from "./wifi/PortalDesignPanel";
+import LocalInfoPanel from "./localinfo/LocalInfoPanel";
 
 const teal = "var(--accent)";
 
 type Section =
   | "network"
   | "general"
+  | "local-info"
   | "vod"
   | "tv"
   | "status"
@@ -41,6 +43,7 @@ const NAV: NavGroup[] = [
     label: "Property",
     items: [
       { id: "general", label: "General and hotspot", icon: "globe", perm: "config.manage" },
+      { id: "local-info", label: "Location, weather and flights", icon: "globe", perm: "config.manage" },
       { id: "vod", label: "VoD and media", icon: "play", perm: "config.manage" },
       { id: "administration", label: "Modules", icon: "layers", perm: "config.manage" },
     ],
@@ -126,6 +129,8 @@ export default function ConfigApp() {
 
   return (
     <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={(id) => setSection(id as Section)}>
+
+          {section === "local-info" && <LocalInfoPanel />}
 
           {!site.loaded && (
             <p style={{ color: "var(--muted)" }}>Loading configuration…</p>

@@ -17,7 +17,7 @@ type Props = {
 export default function TileCard({ tile, index, count, content, warnings, onChange, onMove, onRemove }: Props) {
   const set = (p: Partial<Tile>) => onChange({ ...tile, ...p });
   const n = index + 1;
-  const pool: PickItem[] | null = tile.type === "cast" || tile.type === "wifi" ? null : content[tile.type];
+  const pool: PickItem[] | null = tile.type === "cast" || tile.type === "wifi" || tile.type === "weather" ? null : content[tile.type];
   const name = (id: string) => pool?.find((i) => i.id === id);
 
   return (
