@@ -118,6 +118,25 @@ describe("tv staff routes", () => {
     expect(res.json().hasDraft).toBe(true);
   });
 
+  it("keeps a deactivated pick at publish", async () => {
+    const { app, store, h, t } = await setup({ content: { menus: [{ ...menu, isActive: false }] } });
+    const c = await store.createClass("A", cls(t.id, { tiles: [{ id: "t1", type: "menus", label: "Menus", icon: "menus", items: ["m1"] }] }));
+    const res = await app.inject({ method: "POST", url: `/api/tv/classes/${c.id}/publish`, headers: h, payload: { version: 1 } });
+    expect(res.json().removed).toEqual([]);
+    expect(res.json().published.tiles[0].items).toEqual(["m1"]);
+  });
+
+  it("finishes seeding after a partial run", async () => {
+    const store = new MemoryTvStore();
+    const t = await store.createTheme("Classic", theme, theme);
+    await seedIfEmpty(store, { info: () => {} } as never);
+    const classes = await store.classes();
+    expect(classes).toHaveLength(1);
+    expect(classes[0]).toMatchObject({ isDefault: true });
+    expect(classes[0].published?.themeId).toBe(t.id);
+    expect(await store.themes()).toHaveLength(1);
+  });
+
   it("warns about tiles with nothing to show and counts rooms", async () => {
     const { app, store, h, t } = await setup({ rooms: [{ roomNumber: "1", isActive: true, tvClassId: null }, { roomNumber: "2", isActive: false, tvClassId: null }] });
     const c = await store.createClass("A", cls(t.id, { tiles: [{ id: "t1", type: "events", label: "Events", icon: "events", items: "all" }] }), cls(t.id));

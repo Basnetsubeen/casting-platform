@@ -1063,8 +1063,8 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
   })
   .then(() => app.listen({ port, host: "0.0.0.0" }))
   .then(() => {
-    // Push the allowlist straight away: portal-service blocks everyone until it gets one.
     seedIfEmpty(app.tv, app.log).catch((err) => app.log.error(err, "Could not seed TV classes"));
+    // Push the allowlist straight away: portal-service blocks everyone until it gets one.
     void app.reconciler.runOnce();
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {

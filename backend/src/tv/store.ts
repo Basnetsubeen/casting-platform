@@ -25,6 +25,8 @@ export type PublicMedia = { id: string; title: string; description: string | nul
 export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: Date | null; endDate: Date | null; backgroundColor: string | null; textColor: string | null };
 export type Content = { menus: PublicMenu[]; services: PublicService[]; events: PublicEvent[]; pages: PublicPage[]; gallery: PublicMedia[]; announcements: PublicAnnouncement[] };
 
+export type ContentIds = Record<"menus" | "services" | "events" | "pages" | "gallery", Set<string>>;
+
 type Patch<R> = Partial<Pick<R, Extract<keyof R, "name" | "draft" | "published" | "publishedAt">>>;
 
 export interface TvStore {
@@ -46,6 +48,8 @@ export interface TvStore {
   setOverride(deviceId: string, tvClassId: string | null): Promise<void>;
   /** Active items only, each list in its existing sortOrder. */
   content(): Promise<Content>;
+  /** Ids of every row, active or not, so publish only drops items that were deleted. */
+  contentIds(): Promise<ContentIds>;
   landingSeed(): Promise<LandingSeed | null>;
 }
 
@@ -108,7 +112,15 @@ export class MemoryTvStore implements TvStore {
   async setOverride(deviceId: string, tvClassId: string | null) {
     if (tvClassId === null) this.over.delete(deviceId); else this.over.set(deviceId, tvClassId);
   }
-  async content() { return structuredClone(this.contentData); }
+  async content() {
+    const d = structuredClone(this.contentData);
+    const live = <T extends { isActive: boolean }>(a: T[]) => a.filter((i) => i.isActive);
+    return { ...d, menus: live(d.menus), services: live(d.services), events: live(d.events), pages: live(d.pages), gallery: live(d.gallery) };
+  }
+  async contentIds(): Promise<ContentIds> {
+    const d = this.contentData; const ids = (a: { id: string }[]) => new Set(a.map((i) => i.id));
+    return { menus: ids(d.menus), services: ids(d.services), events: ids(d.events), pages: ids(d.pages), gallery: ids(d.gallery) };
+  }
   async landingSeed() { return structuredClone(this.landing); }
 }
 
@@ -190,6 +202,16 @@ export class PrismaTvStore implements TvStore {
       this.db.announcement.findMany({ where: { isActive: true, AND: [{ OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gte: now } }] }] }, orderBy: { createdAt: "desc" } }),
     ]);
     return { menus, services, events, pages, gallery, announcements };
+  }
+
+  async contentIds(): Promise<ContentIds> {
+    const ids = async (rows: Promise<{ id: string }[]>) => new Set((await rows).map((r) => r.id));
+    const sel = { select: { id: true } };
+    const [menus, services, events, pages, gallery] = await Promise.all([
+      ids(this.db.hotelMenu.findMany(sel)), ids(this.db.hotelService.findMany(sel)), ids(this.db.schedule.findMany(sel)),
+      ids(this.db.customPage.findMany(sel)), ids(this.db.mediaGallery.findMany(sel)),
+    ]);
+    return { menus, services, events, pages, gallery };
   }
 
   async landingSeed(): Promise<LandingSeed | null> {

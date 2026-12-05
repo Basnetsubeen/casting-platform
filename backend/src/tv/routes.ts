@@ -6,7 +6,7 @@ import { zodMessage } from "../zod-message.js";
 import { classJson, themeJson, type ClassJson } from "./schema.js";
 import { seedDefaults, type LandingSeed } from "./migrate.js";
 import { emptyTiles } from "./resolve.js";
-import { NameTaken, NotFound, VersionConflict, type ClassRow, type Content, type ThemeRow, type TvStore } from "./store.js";
+import { InUse, NameTaken, NotFound, VersionConflict, type ClassRow, type Content, type ContentIds, type ThemeRow, type TvStore } from "./store.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -33,7 +33,8 @@ const DEFAULT_LANDING: LandingSeed = {
 export async function seedIfEmpty(store: TvStore, log: FastifyBaseLogger): Promise<void> {
   if ((await store.classes()).length) return;
   const { theme, cls, dropped } = seedDefaults((await store.landingSeed()) ?? DEFAULT_LANDING);
-  const t = await store.createTheme(theme.name, theme.json, theme.json);
+  // Reuse rows from an earlier partial run so seeding can finish.
+  const t = (await store.themes()).find((x) => x.name === theme.name) ?? (await store.createTheme(theme.name, theme.json, theme.json));
   const json: ClassJson = { ...cls.json, themeId: t.id };
   const c = await store.createClass(cls.name, json, json);
   await store.setDefault(c.id);
@@ -58,14 +59,14 @@ async function classOut(store: TvStore, c: ClassRow, ctx?: { rooms: Awaited<Retu
 }
 const classCtx = async (store: TvStore) => ({ rooms: await store.rooms(), overrides: await store.overrides(), content: await store.content() });
 
-/** Picked ids that no longer exist are dropped from the published copy. Inactive items count as gone. */
-function dropMissing(cls: ClassJson, c: Content): { json: ClassJson; removed: string[] } {
-  const pool: Record<string, { id: string }[]> = { menus: c.menus, services: c.services, events: c.events, gallery: c.gallery, page: c.pages };
+/** Picked ids that no longer exist are dropped from the published copy. Inactive items stay; the TV skips them. */
+function dropMissing(cls: ClassJson, c: ContentIds): { json: ClassJson; removed: string[] } {
+  const pool: Record<string, Set<string>> = { menus: c.menus, services: c.services, events: c.events, gallery: c.gallery, page: c.pages };
   const removed: string[] = [];
   const json = clone(cls);
   for (const t of json.tiles) {
     if (t.items === "all" || !pool[t.type]) continue;
-    const have = new Set(pool[t.type].map((i) => i.id));
+    const have = pool[t.type];
     t.items = t.items.filter((id) => (have.has(id) ? true : (removed.push(id), false)));
   }
   return { json, removed };
@@ -90,6 +91,7 @@ export function registerTvRoutes(app: FastifyInstance) {
     try { return await run(); } catch (e) {
       if (e instanceof VersionConflict) return bad(reply, e.message, 409);
       if (e instanceof NameTaken) return bad(reply, `A ${kind} with that name exists`, 409);
+      if (e instanceof InUse) return bad(reply, "This is still in use", 409);
       if (e instanceof NotFound) return bad(reply, "Not found", 404);
       throw e;
     }
@@ -179,7 +181,7 @@ export function registerTvRoutes(app: FastifyInstance) {
     return guard(reply, "class", async () => {
       const c = await app.tv.cls(id(req)); if (!c) return bad(reply, "Not found", 404);
       if (!(await themeExists(c.draft.themeId))) return bad(reply, "Pick a theme");
-      const { json, removed } = dropMissing(c.draft, await app.tv.content());
+      const { json, removed } = dropMissing(c.draft, await app.tv.contentIds());
       const row = await app.tv.updateClass(c.id, b.version, { published: json, publishedAt: new Date() });
       return { ...(await classOut(app.tv, row)), removed };
     });
