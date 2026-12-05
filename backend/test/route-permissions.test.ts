@@ -55,11 +55,26 @@ const EXPECTED: Record<string, string> = {
   "POST /api/pms/webhook/token": "config.manage",
   "GET /api/pms/status": "system.view",
   "GET /api/pms/events": "system.view",
+  "GET /api/tv/themes": "content.manage",
+  "POST /api/tv/themes": "content.manage",
+  "PUT /api/tv/themes/:id": "content.manage",
+  "POST /api/tv/themes/:id/duplicate": "content.manage",
+  "POST /api/tv/themes/:id/publish": "content.manage",
+  "POST /api/tv/themes/:id/discard": "content.manage",
+  "DELETE /api/tv/themes/:id": "content.manage",
+  "GET /api/tv/classes": "content.manage",
+  "POST /api/tv/classes": "content.manage",
+  "PUT /api/tv/classes/:id": "content.manage",
+  "POST /api/tv/classes/:id/duplicate": "content.manage",
+  "POST /api/tv/classes/:id/publish": "content.manage",
+  "POST /api/tv/classes/:id/discard": "content.manage",
+  "DELETE /api/tv/classes/:id": "content.manage",
+  "PUT /api/tv/classes/:id/default": "content.manage",
 };
 
-describe("route permissions in index.ts and pms/routes.ts", () => {
+describe("route permissions in index.ts, pms/routes.ts and tv/routes.ts", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "pms/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "pms/routes.ts", "tv/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 
