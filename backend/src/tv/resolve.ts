@@ -1,12 +1,14 @@
 import type { ClassJson, ThemeJson, TileType } from "./schema.js";
-import type { ClassRow, Content, PublicAnnouncement, RoomAssign } from "./store.js";
+import type { ClassRow, Content, PublicAnnouncement, RoomAssign, ThemeRow } from "./store.js";
 
-export function resolveClass(input: { classes: ClassRow[]; rooms: RoomAssign[]; overrides: { deviceId: string; tvClassId: string }[]; room?: string; tv?: string }): ClassRow | null {
-  const live = (id: string | null | undefined) => (id ? input.classes.find((c) => c.id === id && c.published) ?? null : null);
+/** A class is live only when it and its published theme both have a published value. */
+export function resolveClass(input: { classes: ClassRow[]; themes: Pick<ThemeRow, "id" | "published">[]; rooms: RoomAssign[]; overrides: { deviceId: string; tvClassId: string }[]; room?: string; tv?: string }): ClassRow | null {
+  const ok = (c: ClassRow) => !!c.published && !!input.themes.find((t) => t.id === c.published!.themeId)?.published;
+  const live = (id: string | null | undefined) => (id ? input.classes.find((c) => c.id === id && ok(c)) ?? null : null);
   return (
     live(input.overrides.find((o) => o.deviceId === input.tv)?.tvClassId) ??
     live(input.rooms.find((r) => r.roomNumber === input.room)?.tvClassId) ??
-    input.classes.find((c) => c.isDefault && c.published) ??
+    input.classes.find((c) => c.isDefault && ok(c)) ??
     null
   );
 }

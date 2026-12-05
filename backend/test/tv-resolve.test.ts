@@ -14,21 +14,27 @@ describe("resolveClass", () => {
   const classes = [row("def", { isDefault: true }), row("roomc"), row("tvc")];
   const rooms = [{ roomNumber: "101", isActive: true, tvClassId: "roomc" }];
   const overrides = [{ deviceId: "d1", tvClassId: "tvc" }];
+  const themes = [{ id: "t", published: theme }];
   it("prefers the TV override, then the room, then the default", () => {
-    expect(resolveClass({ classes, rooms, overrides, room: "101", tv: "d1" })?.id).toBe("tvc");
-    expect(resolveClass({ classes, rooms, overrides, room: "101", tv: "d2" })?.id).toBe("roomc");
-    expect(resolveClass({ classes, rooms, overrides, room: "202" })?.id).toBe("def");
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "101", tv: "d1" })?.id).toBe("tvc");
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "101", tv: "d2" })?.id).toBe("roomc");
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "202" })?.id).toBe("def");
   });
   it("uses the default for an unknown room", () => {
-    expect(resolveClass({ classes, rooms, overrides, room: "999" })?.id).toBe("def");
+    expect(resolveClass({ classes, themes, rooms, overrides, room: "999" })?.id).toBe("def");
   });
   it("skips a class with no published version", () => {
     const cs = [row("def", { isDefault: true }), row("draftonly", { published: null })];
     const rs = [{ roomNumber: "101", isActive: true, tvClassId: "draftonly" }];
-    expect(resolveClass({ classes: cs, rooms: rs, overrides: [], room: "101" })?.id).toBe("def");
+    expect(resolveClass({ classes: cs, themes, rooms: rs, overrides: [], room: "101" })?.id).toBe("def");
+  });
+  it("room class whose theme is unpublished falls back to the default class", () => {
+    const cs = [row("def", { isDefault: true }), row("roomc", { published: json([], { themeId: "draft-theme" }) })];
+    const ts = [...themes, { id: "draft-theme", published: null }];
+    expect(resolveClass({ classes: cs, themes: ts, rooms, overrides: [], room: "101" })?.id).toBe("def");
   });
   it("returns null when no default is published", () => {
-    expect(resolveClass({ classes: [row("def", { isDefault: true, published: null })], rooms: [], overrides: [] })).toBeNull();
+    expect(resolveClass({ classes: [row("def", { isDefault: true, published: null })], themes, rooms: [], overrides: [] })).toBeNull();
   });
 });
 

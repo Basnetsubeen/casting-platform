@@ -13,7 +13,7 @@ import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
-import { endRoomStay, registerPortalRoutes } from "./portal-routes.js";
+import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
@@ -1063,7 +1063,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
   })
   .then(() => app.listen({ port, host: "0.0.0.0" }))
   .then(() => {
-    seedIfEmpty(app.tv, app.log).catch((err) => app.log.error(err, "Could not seed TV classes"));
+    portalSettings(app).then((s) => seedIfEmpty(app.tv, app.log, s.networkName)).catch((err) => app.log.error(err, "Could not seed TV classes"));
     // Push the allowlist straight away: portal-service blocks everyone until it gets one.
     void app.reconciler.runOnce();
     app.reconciler.start();

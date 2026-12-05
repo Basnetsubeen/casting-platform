@@ -51,9 +51,10 @@ const DEFAULT_LANDING: LandingSeed = {
   showDateTime: true, showTemperature: true, tvNavItems: null,
 };
 
-export async function seedIfEmpty(store: TvStore, log: FastifyBaseLogger): Promise<void> {
+/** networkName: the portal's Wi-Fi name for the seeded Wi-Fi tile. */
+export async function seedIfEmpty(store: TvStore, log: FastifyBaseLogger, networkName?: string): Promise<void> {
   if ((await store.classes()).length) return;
-  const { theme, cls, dropped } = seedDefaults((await store.landingSeed()) ?? DEFAULT_LANDING);
+  const { theme, cls, dropped } = seedDefaults((await store.landingSeed()) ?? DEFAULT_LANDING, networkName);
   // Reuse rows from an earlier partial run so seeding can finish.
   const t = (await store.themes()).find((x) => x.name === theme.name) ?? (await store.createTheme(theme.name, theme.json, theme.json));
   const json: ClassJson = { ...cls.json, themeId: t.id };
@@ -80,7 +81,7 @@ async function classOut(store: TvStore, c: ClassRow, ctx?: { rooms: Awaited<Retu
 }
 const classCtx = async (store: TvStore) => ({ rooms: await store.rooms(), overrides: await store.overrides(), content: await store.content() });
 
-/** Picked ids that no longer exist are dropped from the published copy. Inactive items stay; the TV skips them. */
+/** Picked ids that no longer exist are dropped at publish. Inactive items stay; the TV skips them. */
 function dropMissing(cls: ClassJson, c: ContentIds): { json: ClassJson; removed: string[] } {
   const pool: Record<string, Set<string>> = { menus: c.menus, services: c.services, events: c.events, gallery: c.gallery, page: c.pages };
   const removed: string[] = [];
@@ -119,6 +120,8 @@ export function registerTvRoutes(app: FastifyInstance) {
   };
   const id = (req: { params: unknown }) => (req.params as { id: string }).id;
   const themeExists = async (themeId: string) => !!(await app.tv.theme(themeId));
+  const themeLive = async (themeId: string) => !!(await app.tv.theme(themeId))?.published;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   // ---- themes
   app.get("/api/tv/themes", { preHandler: requirePermission("content.manage") }, async () => {
@@ -202,8 +205,10 @@ export function registerTvRoutes(app: FastifyInstance) {
     return guard(reply, "class", async () => {
       const c = await app.tv.cls(id(req)); if (!c) return bad(reply, "Not found", 404);
       if (!(await themeExists(c.draft.themeId))) return bad(reply, "Pick a theme");
+      if (!(await themeLive(c.draft.themeId))) return bad(reply, "Publish the theme first", 409);
       const { json, removed } = dropMissing(c.draft, await app.tv.contentIds());
-      const row = await app.tv.updateClass(c.id, b.version, { published: json, publishedAt: new Date() });
+      // The draft gets the cleaned copy too, or the class would show unpublished changes forever.
+      const row = await app.tv.updateClass(c.id, b.version, { draft: json, published: json, publishedAt: new Date() });
       return { ...(await classOut(app.tv, row)), removed };
     });
   });
@@ -223,9 +228,9 @@ export function registerTvRoutes(app: FastifyInstance) {
       if (c.isDefault) return bad(reply, "This is the default class", 409);
       // Any room, active or not: the foreign key would refuse it anyway.
       const rooms = (await app.tv.rooms()).filter((r) => r.tvClassId === c.id).length;
-      if (rooms) return bad(reply, `${rooms} rooms use this class`, 409);
+      if (rooms) return bad(reply, `${plural(rooms, "room uses", "rooms use")} this class`, 409);
       const tvs = (await app.tv.overrides()).filter((o) => o.tvClassId === c.id).length;
-      if (tvs) return bad(reply, `${tvs} TVs use this class`, 409);
+      if (tvs) return bad(reply, `${plural(tvs, "TV uses", "TVs use")} this class`, 409);
       await app.tv.deleteClass(c.id);
       return reply.code(204).send();
     });
@@ -235,6 +240,7 @@ export function registerTvRoutes(app: FastifyInstance) {
     return guard(reply, "class", async () => {
       const c = await app.tv.cls(id(req)); if (!c) return bad(reply, "Not found", 404);
       if (!c.published) return bad(reply, "Publish this class before making it the default", 409);
+      if (!(await themeLive(c.published.themeId))) return bad(reply, "Publish the theme first", 409);
       await app.tv.setDefault(c.id);
       return reply.code(204).send();
     });
@@ -244,8 +250,8 @@ export function registerTvRoutes(app: FastifyInstance) {
   app.get("/api/tv/home", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const q = homeQuery.parse(req.query ?? {});
-    const [classes, rooms, overrides] = await Promise.all([app.tv.classes(), app.tv.rooms(), app.tv.overrides()]);
-    const c = resolveClass({ classes, rooms, overrides, room: q.room, tv: q.tv });
+    const [classes, themes, rooms, overrides] = await Promise.all([app.tv.classes(), app.tv.themes(), app.tv.rooms(), app.tv.overrides()]);
+    const c = resolveClass({ classes, themes, rooms, overrides, room: q.room, tv: q.tv });
     const theme = c?.published ? (await app.tv.theme(c.published.themeId))?.published : null;
     if (!c?.published || !theme) return bad(reply, "TV home not set up", 503);
     return buildHome(c.name, c.published, theme, await app.tv.content());

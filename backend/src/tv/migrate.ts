@@ -18,7 +18,7 @@ const BY_KEY: Record<string, TileType> = {
 };
 const key = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
 
-export function navToTiles(nav: unknown): { tiles: Tile[]; dropped: string[] } {
+export function navToTiles(nav: unknown, networkName = ""): { tiles: Tile[]; dropped: string[] } {
   const items = Array.isArray(nav) && nav.length ? nav : DEFAULT_NAV;
   const tiles: Tile[] = [];
   const dropped: string[] = [];
@@ -29,7 +29,7 @@ export function navToTiles(nav: unknown): { tiles: Tile[]; dropped: string[] } {
     if (!type) { if (label) dropped.push(label); continue; }
     const tile: Tile = { id: `t${tiles.length + 1}`, type, label: (label || type).slice(0, 24), icon: typeof e.icon === "string" && e.icon ? e.icon : type, items: "all" };
     if (e.highlight === true) tile.highlight = true;
-    if (type === "wifi") tile.wifi = { networkName: "HotelGuest" };
+    if (type === "wifi") tile.wifi = { networkName: networkName.trim().slice(0, 60) || "HotelGuest" };
     tiles.push(tile);
   }
   return { tiles, dropped };
@@ -37,12 +37,12 @@ export function navToTiles(nav: unknown): { tiles: Tile[]; dropped: string[] } {
 
 const hex = (v: string, fallback: string) => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback);
 
-export function seedDefaults(l: LandingSeed): {
+export function seedDefaults(l: LandingSeed, networkName?: string): {
   theme: { name: "Classic"; json: ThemeJson };
   cls: { name: "Guest room"; json: Omit<ClassJson, "themeId"> };
   dropped: string[];
 } {
-  const { tiles, dropped } = navToTiles(l.tvNavItems);
+  const { tiles, dropped } = navToTiles(l.tvNavItems, networkName);
   return {
     theme: {
       name: "Classic",

@@ -89,10 +89,10 @@ describe("tv staff routes", () => {
     await store.setRoomClass(["101"], b.id); await store.setOverride("tv1", c.id);
     const del = (id: string) => app.inject({ method: "DELETE", url: `/api/tv/classes/${id}`, headers: h });
     expect((await del(a.id)).json().message).toBe("This is the default class");
-    expect((await del(b.id)).json().message).toBe("1 rooms use this class");
+    expect((await del(b.id)).json().message).toBe("1 room uses this class");
     const r = await del(c.id);
     expect(r.statusCode).toBe(409);
-    expect(r.json().message).toBe("1 TVs use this class");
+    expect(r.json().message).toBe("1 TV uses this class");
     await store.setOverride("tv1", null);
     expect((await del(c.id)).statusCode).toBe(204);
     expect((await del(c.id)).statusCode).toBe(404);
@@ -115,7 +115,30 @@ describe("tv staff routes", () => {
     const res = await app.inject({ method: "POST", url: `/api/tv/classes/${c.id}/publish`, headers: h, payload: { version: 1 } });
     expect(res.json().removed).toEqual(["gone"]);
     expect(res.json().published.tiles[0].items).toEqual(["m1"]);
-    expect(res.json().hasDraft).toBe(true);
+    expect(res.json().hasDraft).toBe(false);
+  });
+
+  it("won't publish or default a class whose theme is unpublished", async () => {
+    const { app, store, h } = await setup();
+    const fresh = await store.createTheme("Fresh", theme);
+    const c = await store.createClass("A", cls(fresh.id));
+    const pub = await app.inject({ method: "POST", url: `/api/tv/classes/${c.id}/publish`, headers: h, payload: { version: 1 } });
+    expect(pub.statusCode).toBe(409);
+    expect(pub.json().message).toBe("Publish the theme first");
+    const p = await store.createClass("P", cls(fresh.id), cls(fresh.id));
+    const def = await app.inject({ method: "PUT", url: `/api/tv/classes/${p.id}/default`, headers: h });
+    expect(def.statusCode).toBe(409);
+    expect(def.json().message).toBe("Publish the theme first");
+  });
+
+  it("pluralises the in-use counts", async () => {
+    const { app, store, h, t } = await setup({ rooms: [{ roomNumber: "101", isActive: true, tvClassId: null }, { roomNumber: "102", isActive: true, tvClassId: null }] });
+    const b = await store.createClass("B", cls(t.id), cls(t.id));
+    const c = await store.createClass("C", cls(t.id), cls(t.id));
+    await store.setRoomClass(["101", "102"], b.id); await store.setOverride("tv1", c.id); await store.setOverride("tv2", c.id);
+    const del = (id: string) => app.inject({ method: "DELETE", url: `/api/tv/classes/${id}`, headers: h });
+    expect((await del(b.id)).json().message).toBe("2 rooms use this class");
+    expect((await del(c.id)).json().message).toBe("2 TVs use this class");
   });
 
   it("keeps a deactivated pick at publish", async () => {
@@ -169,5 +192,17 @@ describe("tv staff routes", () => {
     const themes = await store.themes();
     expect(themes.map((x) => x.name)).toEqual(["Classic"]);
     expect(classes[0].draft.themeId).toBe(themes[0].id);
+  });
+
+  it("seeds the Wi-Fi tile with the portal network name, else HotelGuest", async () => {
+    const log = { info: () => {} } as never;
+    const wifi = async (networkName?: string) => {
+      const store = new MemoryTvStore();
+      await seedIfEmpty(store, log, networkName);
+      return (await store.classes())[0].published!.tiles.find((x) => x.type === "wifi")?.wifi;
+    };
+    expect(await wifi("Grand-Guest")).toEqual({ networkName: "Grand-Guest" });
+    expect(await wifi("")).toEqual({ networkName: "HotelGuest" });
+    expect(await wifi()).toEqual({ networkName: "HotelGuest" });
   });
 });
