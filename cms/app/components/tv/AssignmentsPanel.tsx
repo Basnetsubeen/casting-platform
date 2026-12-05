@@ -30,16 +30,21 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
 
   const load = useCallback(async (note?: string) => {
     try {
-      const [a, c, d] = await Promise.all([
+      const [a, c] = await Promise.all([
         api<{ rooms: RoomRow[]; overrides: Override[] }>(token, "/api/tv/assignments"),
         api<ClassOut[]>(token, "/api/tv/classes"),
-        canViewDevices ? dm<Device[]>(token, "/devices") : Promise.resolve(null),
       ]);
+      // Device manager being down must not hide rooms and classes.
+      let d: Device[] | null = null;
+      let devErr = "";
+      if (canViewDevices) {
+        try { d = await dm<Device[]>(token, "/devices"); } catch (e) { devErr = `TV list unavailable: ${(e as Error).message}`; }
+      }
       setRooms(a.rooms);
       setOverrides(a.overrides);
       setClasses(c);
       setDevices(d);
-      setMsg(note ? { ok: true, text: note } : null);
+      setMsg(devErr ? { ok: false, text: devErr } : note ? { ok: true, text: note } : null);
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     }
@@ -66,7 +71,14 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
   }
 
   const classId = target || null;
-  const assign = (select: Select) => act(async () => {
+  const assign = (select: Select, names: string[], confirmIt: boolean) => {
+    const n = names.length;
+    if (n === 0) return setMsg({ ok: false, text: "No rooms match" });
+    const what = classId ? `"${className(classId)}"` : "the default class";
+    if (confirmIt && !confirm(`Set ${n} ${n === 1 ? "room" : "rooms"} to ${what}?`)) return;
+    return send(select);
+  };
+  const send = (select: Select) => act(async () => {
     const r = await api<{ updated: number }>(token, "/api/tv/assignments/rooms", { method: "PUT", body: { select, tvClassId: classId } });
     setTicked(new Set());
     return `${r.updated} ${r.updated === 1 ? "room" : "rooms"} set to ${className(classId)}.`;
@@ -92,7 +104,10 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
   const ovr = (id: string) => overrides.find((o) => o.deviceId === id)?.tvClassId ?? null;
   const orphans = overrides.filter((o) => !devices || !devices.some((d) => d.id === o.deviceId));
   const fromN = Number(from), toN = Number(to);
-  const rangeOk = /^\d+$/.test(from) && /^\d+$/.test(to) && fromN <= toN;
+  const rangeOk = /^\d{1,9}$/.test(from) && /^\d{1,9}$/.test(to) && fromN <= toN;
+  const digits = (v: string) => v.slice(0, 9);
+  const inRange = rooms.filter((r) => /^\d+$/.test(r.roomNumber) && Number(r.roomNumber) >= fromN && Number(r.roomNumber) <= toN).map((r) => r.roomNumber);
+  const onFloor = rooms.filter((r) => r.roomNumber.startsWith(prefix.trim())).map((r) => r.roomNumber);
 
   const picker = (label: string, value: string, onChange: (v: string) => void, none: string) => (
     <select aria-label={label} value={value} disabled={busy} onChange={(e) => onChange(e.target.value)}>
@@ -116,19 +131,20 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
             <label style={{ display: "grid", gap: 2 }}>Set class…{" "}
               {picker("Class to assign", target, setTarget, "Default")}
             </label>
-            <button type="button" className="btn btn-sm" disabled={busy || ticked.size === 0} onClick={() => assign({ roomNumbers: [...ticked] })}>Set class for {ticked.size} ticked {ticked.size === 1 ? "room" : "rooms"}</button>
+            <button type="button" className="btn btn-sm" disabled={busy || ticked.size === 0} onClick={() => assign({ roomNumbers: [...ticked] }, [...ticked], ticked.size > 1)}>Set class for {ticked.size} ticked {ticked.size === 1 ? "room" : "rooms"}</button>
           </div>
           {unpublished(classId) && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{NOT_PUBLISHED}.</p>}
           <fieldset style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end", border: 0, padding: 0, margin: 0 }}>
             <legend style={{ fontWeight: 600, marginBottom: 4 }}>Select range</legend>
-            <label>From <input inputMode="numeric" value={from} onChange={(e) => setFrom(e.target.value)} style={{ width: 80 }} /></label>
-            <label>To <input inputMode="numeric" value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 80 }} /></label>
-            <button type="button" className="btn btn-sm" disabled={busy || !rangeOk} onClick={() => assign({ from: fromN, to: toN })}>Set class for range</button>
+            <label>From <input inputMode="numeric" value={from} onChange={(e) => setFrom(digits(e.target.value))} style={{ width: 80 }} /></label>
+            <label>To <input inputMode="numeric" value={to} onChange={(e) => setTo(digits(e.target.value))} style={{ width: 80 }} /></label>
+            <button type="button" className="btn btn-sm" disabled={busy || !rangeOk} onClick={() => assign({ from: fromN, to: toN }, inRange, true)}>Set class for range</button>
           </fieldset>
+          {(from || to) && !rangeOk && <p className="muted" style={{ margin: 0, fontSize: 13 }}>From must be a number no larger than To (up to 9 digits).</p>}
           <fieldset style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end", border: 0, padding: 0, margin: 0 }}>
             <legend style={{ fontWeight: 600, marginBottom: 4 }}>Select floor</legend>
             <label>Room number starts with <input value={prefix} onChange={(e) => setPrefix(e.target.value)} style={{ width: 80 }} /></label>
-            <button type="button" className="btn btn-sm" disabled={busy || !prefix.trim()} onClick={() => assign({ prefix: prefix.trim() })}>Set class for floor</button>
+            <button type="button" className="btn btn-sm" disabled={busy || !prefix.trim()} onClick={() => assign({ prefix: prefix.trim() }, onFloor, true)}>Set class for floor</button>
           </fieldset>
           <label>Filter rooms <input value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
