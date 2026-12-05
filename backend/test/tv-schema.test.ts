@@ -1,0 +1,28 @@
+import { describe, it, expect } from "vitest";
+import { classJson, themeJson } from "../src/tv/schema.js";
+
+const tile = (o: object = {}) => ({ id: "a", type: "menus", label: "Menus", icon: "menus", items: "all", ...o });
+const cls = (tiles: unknown[]) => ({ themeId: "t1", showWelcome: true, showClock: true, showWeather: false, showAnnouncements: true, tiles });
+
+describe("tv schema", () => {
+  it("accepts a valid class", () => expect(classJson.safeParse(cls([tile()])).success).toBe(true));
+  it("rejects an unknown tile type", () => expect(classJson.safeParse(cls([tile({ type: "radio" })])).success).toBe(false));
+  it("needs exactly one page id on a page tile", () => {
+    const p = (items: unknown) => classJson.safeParse(cls([tile({ type: "page", items })])).success;
+    expect([p("all"), p(["p1", "p2"]), p(["p1"])]).toEqual([false, false, true]);
+  });
+  it("needs networkName on a wifi tile", () => {
+    expect(classJson.safeParse(cls([tile({ type: "wifi" })])).success).toBe(false);
+    expect(classJson.safeParse(cls([tile({ type: "wifi", wifi: { networkName: "X" } })])).success).toBe(true);
+  });
+  it("rejects duplicate tile ids", () => expect(classJson.safeParse(cls([tile(), tile()])).success).toBe(false));
+  it("caps tiles at 12 and labels at 24 chars", () => {
+    const many = Array.from({ length: 13 }, (_, i) => tile({ id: `i${i}` }));
+    expect(classJson.safeParse(cls(many)).success).toBe(false);
+    expect(classJson.safeParse(cls([tile({ label: "x".repeat(25) })])).success).toBe(false);
+  });
+  it("accepts only #rrggbb colours", () => {
+    const t = (primary: string) => themeJson.safeParse({ colors: { primary, secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font: "modern", tileStyle: "rounded" }).success;
+    expect([t("red"), t("#8A6A2F")]).toEqual([false, true]);
+  });
+});

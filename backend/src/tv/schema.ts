@@ -1,0 +1,48 @@
+import { z } from "zod";
+
+export const TILE_TYPES = ["menus", "cast", "wifi", "services", "events", "gallery", "page"] as const;
+export const FONTS = ["modern", "classic", "rounded", "mono"] as const;
+export const TILE_STYLES = ["rounded", "square", "glass"] as const;
+export type TileType = (typeof TILE_TYPES)[number];
+export type Font = (typeof FONTS)[number];
+export type TileStyle = (typeof TILE_STYLES)[number];
+
+const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const url = z.string().trim().max(500).nullish();
+
+export const themeJson = z.object({
+  colors: z.object({ primary: colour, secondary: colour, tertiary: colour, quaternary: colour, text: colour }),
+  backgroundImageUrl: url,
+  logoUrl: url,
+  font: z.enum(FONTS),
+  tileStyle: z.enum(TILE_STYLES),
+});
+export type ThemeJson = z.infer<typeof themeJson>;
+
+export const tileSchema = z
+  .object({
+    id: z.string().trim().min(1).max(40),
+    type: z.enum(TILE_TYPES),
+    label: z.string().trim().min(1).max(24),
+    icon: z.string().trim().min(1).max(40),
+    highlight: z.boolean().optional(),
+    items: z.union([z.literal("all"), z.array(z.string().min(1)).max(100)]),
+    wifi: z.object({ networkName: z.string().trim().min(1).max(60), note: z.string().trim().max(200).optional() }).optional(),
+  })
+  .superRefine((t, ctx) => {
+    if (t.type === "page" && !(Array.isArray(t.items) && t.items.length === 1)) ctx.addIssue({ code: "custom", path: ["items"], message: "A page tile needs exactly one page" });
+    if (t.type === "wifi" && !t.wifi) ctx.addIssue({ code: "custom", path: ["wifi"], message: "A Wi-Fi tile needs a network name" });
+  });
+export type Tile = z.infer<typeof tileSchema>;
+
+export const classJson = z
+  .object({
+    themeId: z.string().min(1),
+    showWelcome: z.boolean(),
+    showClock: z.boolean(),
+    showWeather: z.boolean(),
+    showAnnouncements: z.boolean(),
+    tiles: z.array(tileSchema).max(12),
+  })
+  .refine((c) => new Set(c.tiles.map((t) => t.id)).size === c.tiles.length, { message: "Tile ids must be unique", path: ["tiles"] });
+export type ClassJson = z.infer<typeof classJson>;
