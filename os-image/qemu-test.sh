@@ -13,11 +13,20 @@ if [[ ! -f "$SRC_IMG" ]]; then
   exit 1
 fi
 
-# NOTE: boot a copy grown to 16G (the built image is ~4G of persistence) so grow-persistence
+cleanup() {
+  rm -f "$IMG"
+  if [[ -f /tmp/os-image-qemu.pid ]]; then
+    kill "$(cat /tmp/os-image-qemu.pid)" 2>/dev/null || true
+    rm -f /tmp/os-image-qemu.pid
+  fi
+}
+trap cleanup EXIT
+
+# NOTE: boot a copy grown to 24G (partition 1 is 8192 MB, so 24G leaves persistence ~15 GiB, over the 8 GiB check; the built one is 4 GB) so grow-persistence
 # has something to grow; the same copy is reused across every reboot below.
-echo "==> Copying the image and resizing the copy to 16G"
+echo "==> Copying the image and resizing the copy to 24G"
 cp "$SRC_IMG" "$IMG"
-qemu-img resize -f raw "$IMG" 16G
+qemu-img resize -f raw "$IMG" 24G
 
 echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
 qemu-system-x86_64 \
@@ -31,15 +40,6 @@ qemu-system-x86_64 \
   -display none \
   -daemonize \
   -pidfile /tmp/os-image-qemu.pid
-
-cleanup() {
-  rm -f "$IMG"
-  if [[ -f /tmp/os-image-qemu.pid ]]; then
-    kill "$(cat /tmp/os-image-qemu.pid)" 2>/dev/null || true
-    rm -f /tmp/os-image-qemu.pid
-  fi
-}
-trap cleanup EXIT
 
 # NOTE: this image's kernel is not configured to mirror console output to
 # ttyS0 (confirmed during investigation — the serial log stays empty through
@@ -147,7 +147,7 @@ check_grow_persistence() {
   fi
 }
 
-echo "==> Checking the persistence partition was grown to fill the 16G disk (first boot)"
+echo "==> Checking the persistence partition was grown to fill the 24G disk (first boot)"
 check_grow_persistence "first boot" grow
 
 echo "==> Checking password authentication is disabled"
@@ -370,6 +370,15 @@ done
 
 echo "==> Checking the real backend client reaches network-config-service over the bind-mounted socket (fetchPorts inside the backend container)"
 check_backend_to_daemon "initial"
+
+echo "==> Checking the media volume exists (compose prefixes the project name)"
+VOLS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker volume ls --format '{{.Name}}'" 2>/dev/null || true)
+if grep -qE '(^|_)media$' <<<"$VOLS"; then
+  echo "PASS: docker volume media present"
+else
+  echo "FAIL: no media docker volume; volumes: $VOLS" >&2
+  exit 1
+fi
 
 # NOTE: simulates a missing baseline (e.g. an operator flushed it, or it was
 # never applied), then proves two things on real Linux: (1) the daemon applies
