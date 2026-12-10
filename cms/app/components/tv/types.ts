@@ -1,6 +1,6 @@
 // Mirrors backend/src/tv/schema.ts and routes.ts (ThemeOut, ClassOut, Tile, TvHome).
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
 export type Font = "classic" | "modern" | "rounded";
 export type TileStyle = "rounded" | "square" | "pill";
@@ -8,6 +8,7 @@ export type TileStyle = "rounded" | "square" | "pill";
 export type ThemeJson = {
   colors: { primary: string; secondary: string; tertiary: string; quaternary: string; text: string };
   backgroundImageUrl?: string | null;
+  backgroundVideoId?: string | null;
   logoUrl?: string | null;
   font: Font;
   tileStyle: TileStyle;
@@ -41,13 +42,13 @@ export type PreviewHome = TvHome & { themeHasDraft: boolean };
 
 /** Item choices for a tile's picker; `hidden` items are inactive and skipped on the TV. */
 export type PickItem = { id: string; name: string; hidden: boolean };
-export type ContentLists = Record<"menus" | "services" | "events" | "page" | "gallery", PickItem[]>;
+export type ContentLists = Record<"menus" | "services" | "events" | "page" | "gallery" | "videos" | "music" | "documents", PickItem[]>;
 
 export const UNSAVED = "You have unsaved changes. Leave without saving?";
 export const STALE = "Someone else changed this — reload";
 
 export const TYPE_LABEL: Record<TileType, string> = {
-  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights",
+  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights", videos: "Videos", music: "Music", documents: "Documents",
 };
 // Names NavIcon draws in tv-landing.
 export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "concierge", "link", "tv", "radio"] as const;

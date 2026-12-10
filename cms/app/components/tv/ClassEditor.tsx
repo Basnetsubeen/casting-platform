@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import TileCard from "./TileCard";
+import type { Library } from "../media/types";
 import TvPreview from "./TvPreview";
 import { STALE, UNSAVED, TILE_TYPES, TYPE_LABEL, move, type ClassJson, type ClassOut, type ContentLists, type PickItem, type PreviewHome, type ThemeOut, type Tile, type TileType } from "./types";
 
 type Row = { id: string; isActive?: boolean; name?: string; title?: string };
 const pick = (rows: Row[]): PickItem[] => rows.map((r) => ({ id: r.id, name: r.name ?? r.title ?? r.id, hidden: r.isActive === false }));
-const EMPTY: ContentLists = { menus: [], services: [], events: [], page: [], gallery: [] };
+const EMPTY: ContentLists = { menus: [], services: [], events: [], page: [], gallery: [], videos: [], music: [], documents: [] };
+// NavIcon in tv-landing has no videos/music/documents glyphs, so new tiles borrow tv, radio and page.
+const DEFAULT_ICON: Partial<Record<TileType, string>> = { videos: "tv", music: "radio", documents: "page" };
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 const SWITCHES = [["showWelcome", "Welcome line"], ["showClock", "Clock"], ["showWeather", "Weather"], ["showAnnouncements", "Announcements banner"]] as const;
@@ -29,9 +32,12 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
 
   useEffect(() => {
     const get = (path: string) => api<Row[]>(token, path).then(pick);
-    Promise.all([get("/api/admin/menus"), get("/api/services"), get("/api/schedules"), get("/api/admin/pages"), get("/api/media")])
-      .then(([menus, services, events, page, gallery]) => {
-        setContent({ menus, services, events, page, gallery });
+    Promise.all([get("/api/admin/menus"), get("/api/services"), get("/api/schedules"), get("/api/admin/pages"), get("/api/media"), api<Library>(token, "/api/library")])
+      .then(([menus, services, events, page, links, lib]) => {
+        const up = (f: (i: Library["items"][number]) => boolean) => lib.items.filter(f).map((i) => ({ id: i.id, name: i.title, hidden: false }));
+        const pl = (k: "VIDEO" | "AUDIO") => lib.playlists.filter((p) => p.kind === k).map((p) => ({ id: p.id, name: p.name, hidden: false }));
+        const gallery = [...links, ...up((i) => i.type === "IMAGE" && i.uploaded).filter((u) => !links.some((l) => l.id === u.id))];
+        setContent({ menus, services, events, page, gallery, videos: pl("VIDEO"), music: pl("AUDIO"), documents: up((i) => i.type === "PDF" && i.uploaded) });
         setAddPage((p) => p || page[0]?.id || "");
       })
       .catch((e) => setMsg(`Could not load content to pick from: ${(e as Error).message}`));
@@ -48,7 +54,7 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
     const page = content.page.find((p) => p.id === addPage);
     if (addType === "page" && !page) return;
     const tile: Tile = {
-      id: newId(), type: addType, icon: addType,
+      id: newId(), type: addType, icon: DEFAULT_ICON[addType] ?? addType,
       label: (page ? page.name : TYPE_LABEL[addType]).slice(0, 24),
       items: page ? [page.id] : "all",
       ...(addType === "wifi" && { wifi: { networkName: "" } }),

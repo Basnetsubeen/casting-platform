@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import type { Library, MediaItem } from "../media/types";
 import { STALE, type ThemeJson, type ThemeOut } from "./types";
 
 const COLOURS = [["primary", "Primary"], ["secondary", "Secondary"], ["tertiary", "Tertiary"], ["quaternary", "Quaternary"], ["text", "Text"]] as const;
@@ -24,8 +25,13 @@ export default function ThemeEditor({ token, theme, onChanged, onDirty }: { toke
   const [name, setName] = useState(theme.name);
   const [draft, setDraft] = useState<ThemeJson>(theme.draft);
   const [ver, setVer] = useState(theme.version);
+  const [videos, setVideos] = useState<MediaItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api<Library>(token, "/api/library").then((l) => setVideos(l.items.filter((i) => i.type === "VIDEO" && i.uploaded))).catch((e) => setMsg({ ok: false, text: `Could not load videos: ${(e as Error).message}` }));
+  }, [token]);
 
   const dirty = name !== theme.name || JSON.stringify(draft) !== JSON.stringify(theme.draft);
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
@@ -87,6 +93,15 @@ export default function ThemeEditor({ token, theme, onChanged, onDirty }: { toke
           <label className="field">
             <span>Background image URL</span>
             <input className="input mono" value={draft.backgroundImageUrl ?? ""} maxLength={500} onChange={(e) => set({ backgroundImageUrl: url(e.target.value) })} placeholder="https://" />
+          </label>
+          <label className="field">
+            <span>Background video</span>
+            <select className="select" value={draft.backgroundVideoId ?? ""} onChange={(e) => set({ backgroundVideoId: e.target.value || null })}>
+              <option value="">None</option>
+              {draft.backgroundVideoId && !videos.some((v) => v.id === draft.backgroundVideoId) && <option value={draft.backgroundVideoId}>(removed video)</option>}
+              {videos.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
+            </select>
+            <small className="muted">Plays muted on a loop behind the TV home. The background image shows if the video can't play.</small>
           </label>
           <label className="field">
             <span>Font</span>
