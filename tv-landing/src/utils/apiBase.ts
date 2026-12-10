@@ -9,3 +9,6 @@
 export function defaultApiBase(port: number): string {
   return `${window.location.protocol}//${window.location.hostname}:${port}`;
 }
+
+/** The backend origin every screen talks to. */
+export const API_BASE: string = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);

@@ -19,6 +19,28 @@ export function NavIcon({ name }: { name: string }) {
           <path d="M4 8v8M20 8v8M8 4l-2 2M16 4l2 2M8 20l-2-2M16 20l2-2" />
         </svg>
       );
+    case "videos":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="M10 9v6l5-3z" />
+        </svg>
+      );
+    case "music":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M9 18V5l11-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="17" cy="16" r="3" />
+        </svg>
+      );
+    case "documents":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M6 3h8l4 4v14H6zM14 3v4h4" />
+          <path d="M9 13h6M9 17h4" />
+        </svg>
+      );
     case "tv":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>

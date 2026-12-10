@@ -7,10 +7,13 @@ import { PairDeviceView } from "./views/PairDeviceView";
 import { MenusView } from "./views/MenusView";
 import { EventsView, GalleryView, ServicesView, WifiView } from "./views/TileListView";
 import { WeatherView } from "./views/WeatherView";
+import { VideosView } from "./views/VideosView";
+import { MusicView } from "./views/MusicView";
+import { DocumentsView } from "./views/DocumentsView";
 import type { LocalInfo } from "./types/localInfo";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
-import { defaultApiBase } from "./utils/apiBase";
+import { API_BASE } from "./utils/apiBase";
 import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
@@ -20,8 +23,6 @@ import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/newsreader/latin-500.css";
 import "./app.css";
-
-const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
 async function getJson<T>(path: string): Promise<T> {
@@ -65,7 +66,7 @@ export function App() {
     [roomFromUrl, wantsPair, preview],
   );
 
-  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather"].includes(view ?? "");
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents"].includes(view ?? "");
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
@@ -109,7 +110,7 @@ export function App() {
     return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
   }
 
-  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather") {
+  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents") {
     if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading…" />;
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
@@ -117,7 +118,7 @@ export function App() {
     const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
     if (view === "menus") return <MenusView landing={landingPageData} {...p} />;
     if (view === "weather") return <WeatherView {...p} info={local.data} />;
-    const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView }[view];
+    const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
     return <V {...p} />;
   }
 

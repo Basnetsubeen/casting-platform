@@ -5,6 +5,7 @@ import type { TvHome } from "../types/tvHome";
 import { fresh, unitMark, type LocalInfo } from "../types/localInfo";
 import { themeVars, tileHref } from "../utils/theme";
 import { NavIcon } from "../components/NavIcons";
+import { mediaUrl } from "../utils/mediaUrl";
 
 type Props = {
   home: TvHome;
@@ -18,6 +19,9 @@ type Props = {
 export function TvHomeView({ home, landing: data, roomNumber, guestExperience, tv, localInfo }: Props) {
   const [now, setNow] = useState(() => new Date());
   const { theme } = home;
+  // A video that fails to play is dropped; the background image behind it stays.
+  const [badVideo, setBadVideo] = useState<string | null>(null);
+  const bgVideo = theme.backgroundVideoId && theme.backgroundVideoId !== badVideo ? theme.backgroundVideoId : null;
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -71,6 +75,9 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
           : {}),
       }}
     >
+      {bgVideo && (
+        <video className="tv-bg-video" src={mediaUrl(bgVideo)} muted loop autoPlay playsInline aria-hidden onError={() => setBadVideo(bgVideo)} />
+      )}
       <header className="tv-topbar">
         <div className="tv-topbar-inner">
           <div className="tv-brand">
