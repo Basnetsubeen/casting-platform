@@ -27,20 +27,27 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
   const [addType, setAddType] = useState<TileType>("menus");
   const [addPage, setAddPage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [libFailed, setLibFailed] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const dragFrom = useRef<number | null>(null);
 
   useEffect(() => {
     const get = (path: string) => api<Row[]>(token, path).then(pick);
-    Promise.all([get("/api/admin/menus"), get("/api/services"), get("/api/schedules"), get("/api/admin/pages"), get("/api/media"), api<Library>(token, "/api/library")])
-      .then(([menus, services, events, page, links, lib]) => {
-        const up = (f: (i: Library["items"][number]) => boolean) => lib.items.filter(f).map((i) => ({ id: i.id, name: i.title, hidden: false }));
-        const pl = (k: "VIDEO" | "AUDIO") => lib.playlists.filter((p) => p.kind === k).map((p) => ({ id: p.id, name: p.name, hidden: false }));
-        const gallery = [...links, ...up((i) => i.type === "IMAGE" && i.uploaded).filter((u) => !links.some((l) => l.id === u.id))];
-        setContent({ menus, services, events, page, gallery, videos: pl("VIDEO"), music: pl("AUDIO"), documents: up((i) => i.type === "PDF" && i.uploaded) });
+    Promise.all([get("/api/admin/menus"), get("/api/services"), get("/api/schedules"), get("/api/admin/pages"), get("/api/media")])
+      .then(([menus, services, events, page, links]) => {
+        setContent((c) => ({ ...c, menus, services, events, page, gallery: [...links, ...c.gallery.filter((g) => !links.some((l) => l.id === g.id))] }));
         setAddPage((p) => p || page[0]?.id || "");
       })
       .catch((e) => setMsg(`Could not load content to pick from: ${(e as Error).message}`));
+    api<Library>(token, "/api/library").catch(() => null).then((lib) => {
+      if (!lib) return setLibFailed(true);
+      const up = (f: (i: Library["items"][number]) => boolean) => lib.items.filter(f).map((i) => ({ id: i.id, name: i.title, hidden: !i.isActive }));
+      const pl = (k: "VIDEO" | "AUDIO") => lib.playlists.filter((p) => p.kind === k).map((p) => ({ id: p.id, name: p.name, hidden: false }));
+      setContent((c) => ({
+        ...c, videos: pl("VIDEO"), music: pl("AUDIO"), documents: up((i) => i.type === "PDF" && i.uploaded),
+        gallery: [...c.gallery, ...up((i) => i.type === "IMAGE" && i.uploaded).filter((u) => !c.gallery.some((g) => g.id === u.id))],
+      }));
+    });
     api<PreviewHome>(token, `/api/tv/preview?class=${encodeURIComponent(cls.id)}`).then(setPreview).catch((e) => setPreviewError((e as Error).message));
   }, [token, cls.id]);
 
@@ -97,6 +104,7 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
           <span className="muted" style={{ fontSize: 13 }}>{cls.rooms} {cls.rooms === 1 ? "room" : "rooms"}{cls.isDefault ? " · Default" : ""}{cls.hasDraft ? " · Unpublished changes" : ""}</span>
         </div>
         <form onSubmit={(e) => { e.preventDefault(); run("save"); }} style={{ display: "grid", gap: 16, padding: 16 }}>
+          {libFailed && <p className="notice notice-error" role="status" style={{ margin: 0 }}>Couldn't load the media library. Videos, Music and Documents can't be picked right now.</p>}
           {msg && (
             <p className="notice notice-error" role="alert" style={{ margin: 0 }}>
               {msg}{" "}
