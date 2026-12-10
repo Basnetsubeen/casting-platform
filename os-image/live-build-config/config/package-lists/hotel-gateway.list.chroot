@@ -42,3 +42,6 @@ adb
 # portal-service: guest DHCP/DNS and per-device speed limits (tc, IFB)
 dnsmasq
 iproute2
+
+# growpart, used by grow-persistence to fill the disk on every boot
+cloud-guest-utils

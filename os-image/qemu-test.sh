@@ -2,15 +2,22 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMG="$REPO_ROOT/os-image/live-build-config/live-image-amd64.img"
+SRC_IMG="$REPO_ROOT/os-image/live-build-config/live-image-amd64.img"
+IMG="$(mktemp -t os-image-grow.XXXXXX)"
 SSH_KEY="${1:?usage: qemu-test.sh <path-to-private-key-matching-the-authorized_keys-baked-into-the-image>}"
 SERIAL_LOG="$(mktemp)"
 SSH_PORT=2222
 
-if [[ ! -f "$IMG" ]]; then
-  echo "error: image not found at $IMG — run build.sh first" >&2
+if [[ ! -f "$SRC_IMG" ]]; then
+  echo "error: image not found at $SRC_IMG — run build.sh first" >&2
   exit 1
 fi
+
+# NOTE: boot a copy grown to 16G (the built image is ~4G of persistence) so grow-persistence
+# has something to grow; the same copy is reused across every reboot below.
+echo "==> Copying the image and resizing the copy to 16G"
+cp "$SRC_IMG" "$IMG"
+qemu-img resize -f raw "$IMG" 16G
 
 echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
 qemu-system-x86_64 \
@@ -26,6 +33,7 @@ qemu-system-x86_64 \
   -pidfile /tmp/os-image-qemu.pid
 
 cleanup() {
+  rm -f "$IMG"
   if [[ -f /tmp/os-image-qemu.pid ]]; then
     kill "$(cat /tmp/os-image-qemu.pid)" 2>/dev/null || true
     rm -f /tmp/os-image-qemu.pid
@@ -113,6 +121,34 @@ for i in $(seq 1 72); do
   fi
   sleep 5
 done
+
+# NOTE: grow-persistence is a oneshot, so a healthy run ends "inactive" with Result=success.
+# The persistence mount is found via its label rather than guessed (live-boot mounts it under
+# /run/live/persistence/<dev>). Used for the first boot (real grow) and the second (NOCHANGE).
+check_grow_persistence() {
+  local label="$1" want_nochange="$2" res mnt size
+  res=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl show -p Result -p ActiveState grow-persistence.service" 2>/dev/null || true)
+  if ! grep -q "^Result=success" <<<"$res"; then
+    echo "FAIL: grow-persistence did not succeed ($label): $res" >&2
+    ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u grow-persistence --no-pager -l | tail -30" >&2 || true
+    exit 1
+  fi
+  mnt=$(ssh "${SSH_OPTS[@]}" root@localhost "findmnt -no TARGET -S LABEL=persistence" 2>/dev/null || true)
+  size=$(ssh "${SSH_OPTS[@]}" root@localhost "df --output=size -B1 '$mnt' | tail -1 | tr -d ' '" 2>/dev/null || true)
+  if [[ -z "$mnt" || ! "$size" =~ ^[0-9]+$ || "$size" -le 8589934592 ]]; then
+    echo "FAIL: persistence mount '$mnt' is '$size' bytes, expected > 8 GiB ($label)" >&2
+    exit 1
+  fi
+  echo "PASS: grow-persistence succeeded and $mnt is $size bytes ($label)"
+  if [[ "$want_nochange" == nochange ]]; then
+    ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u grow-persistence --no-pager" 2>/dev/null | grep -q NOCHANGE \
+      && echo "PASS: grow-persistence logged NOCHANGE ($label)" \
+      || { echo "FAIL: grow-persistence did not log NOCHANGE ($label)" >&2; exit 1; }
+  fi
+}
+
+echo "==> Checking the persistence partition was grown to fill the 16G disk (first boot)"
+check_grow_persistence "first boot" grow
 
 echo "==> Checking password authentication is disabled"
 ssh "${SSH_OPTS[@]}" root@localhost "sshd -T | grep -i passwordauthentication" | grep -qi "passwordauthentication no" \
@@ -397,6 +433,9 @@ reboot_and_wait_for_new_boot
 ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "persisted-ok" \
   && echo "PASS: state survives reboot (persistence overlay working)" \
   || { echo "FAIL: marker file did not survive reboot — persistence is not actually working" >&2; exit 1; }
+
+echo "==> Checking grow-persistence is a no-op on the second boot"
+check_grow_persistence "second boot" nochange
 
 # NOTE: the daemon is the only thing that loads the hotelgw ruleset at runtime, and it exits 1
 # when its startup apply fails (corrupt ports.json, networkctl trouble, or a future validation
