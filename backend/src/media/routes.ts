@@ -137,12 +137,15 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string })
     app.patch("/api/library/items/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
       const parsed = itemPatch.safeParse(req.body);
       if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+      const item = await app.media.item(id(req));
+      if (!item) throw new NotFound("Not found");
       const { posterId } = parsed.data;
       if (posterId) {
-        const poster = await app.media.item(posterId);
+        if (item.type !== "VIDEO") return reply.badRequest("Only videos have a poster");
+        const poster = posterId === item.id ? null : await app.media.item(posterId);
         if (!poster?.uploaded || poster.type !== "IMAGE") return reply.badRequest("Pick an uploaded image as the poster");
       }
-      return app.media.updateItem(id(req), parsed.data);
+      return app.media.updateItem(item.id, parsed.data);
     });
 
     app.delete("/api/library/items/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

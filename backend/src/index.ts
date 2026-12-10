@@ -1029,12 +1029,15 @@ const mediaSchema = z.object({
   sortOrder: z.number().optional(),
 });
 
+// Every column but the BIGINT bytes, which JSON can't carry.
+const linkSelect = { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, fileName: true, mime: true, posterId: true, createdAt: true, updatedAt: true } as const;
+
 app.get("/api/media", async () => {
   // Link rows only: uploads belong to /api/library, and their BIGINT bytes can't be sent as JSON.
   const media = await prisma.mediaGallery.findMany({
     where: { isActive: true, uploaded: false },
     orderBy: { sortOrder: "asc" },
-    select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, fileName: true, mime: true, posterId: true, createdAt: true, updatedAt: true },
+    select: linkSelect,
   });
   return media;
 });
@@ -1052,11 +1055,10 @@ app.put("/api/media/:id", { preHandler: requirePermission("content.manage") }, a
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const media = await prisma.mediaGallery.update({
-    where: { id },
-    data: parsed.data,
-  });
-  return media;
+  // Link rows only: uploaded files are managed through /api/library.
+  const { count } = await prisma.mediaGallery.updateMany({ where: { id, uploaded: false }, data: parsed.data });
+  if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
+  return prisma.mediaGallery.findUnique({ where: { id }, select: linkSelect });
 });
 
 app.delete(
@@ -1064,7 +1066,8 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.mediaGallery.delete({ where: { id } });
+    const { count } = await prisma.mediaGallery.deleteMany({ where: { id, uploaded: false } });
+    if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
     return { message: "Media deleted" };
   },
 );

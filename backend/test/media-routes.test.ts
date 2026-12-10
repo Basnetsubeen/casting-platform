@@ -232,6 +232,14 @@ describe("library routes", () => {
     expect((await patch({ posterId: img.id, title: "Lobby" })).json()).toMatchObject({ posterId: img.id, title: "Lobby" });
     expect((await patch({ posterId: null })).json().posterId).toBeNull();
     expect((await app.inject({ method: "PATCH", url: "/api/library/items/nope", headers: h, payload: { title: "x" } })).statusCode).toBe(404);
+    const self = await patch({ posterId: video.id });
+    expect(self.json().message).toBe("Pick an uploaded image as the poster");
+    const onImage = await app.inject({ method: "PATCH", url: `/api/library/items/${img.id}`, headers: h, payload: { posterId: img.id } });
+    expect(onImage.statusCode).toBe(400);
+    expect(onImage.json().message).toBe("Only videos have a poster");
+    const other = (await upload(PNG, "q.png")).json().item;
+    const onOther = await app.inject({ method: "PATCH", url: `/api/library/items/${other.id}`, headers: h, payload: { posterId: img.id } });
+    expect(onOther.json().message).toBe("Only videos have a poster");
   });
 
   it("staff routes need content.manage", async () => {
