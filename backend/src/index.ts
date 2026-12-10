@@ -33,6 +33,11 @@ import { personalizedWelcome, staffGuestFields } from "./pms/settings.js";
 import { PrismaPmsStore } from "./pms/store.js";
 import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { PrismaMediaStore } from "./media/store.js";
+import { Uploads } from "./media/uploads.js";
+import { registerMediaRoutes } from "./media/routes.js";
 
 const app = Fastify({ logger: true });
 const port = Number(process.env.BACKEND_PORT ?? 4000);
@@ -433,6 +438,14 @@ registerWifiRoutes(app);
 registerTvRoutes(app);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
+const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
+mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
+app.decorate("media", new PrismaMediaStore(prisma));
+app.decorate("uploads", new Uploads(MEDIA_DIR));
+registerMediaRoutes(app, { dir: MEDIA_DIR });
+setInterval(() => {
+  app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
+}, 3600_000).unref();
 
 app.get("/api/sessions/:guestSessionId", async (req, reply) => {
   const guestSessionId = (req.params as { guestSessionId: string })
@@ -1017,9 +1030,11 @@ const mediaSchema = z.object({
 });
 
 app.get("/api/media", async () => {
+  // Link rows only: uploads belong to /api/library, and their BIGINT bytes can't be sent as JSON.
   const media = await prisma.mediaGallery.findMany({
-    where: { isActive: true },
+    where: { isActive: true, uploaded: false },
     orderBy: { sortOrder: "asc" },
+    select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, fileName: true, mime: true, posterId: true, createdAt: true, updatedAt: true },
   });
   return media;
 });

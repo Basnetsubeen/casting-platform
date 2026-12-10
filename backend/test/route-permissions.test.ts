@@ -78,11 +78,23 @@ const EXPECTED: Record<string, string> = {
   "GET /api/tv/assignments": "content.manage",
   "PUT /api/tv/assignments/rooms": "content.manage",
   "PUT /api/tv/assignments/tvs/:deviceId": "content.manage",
+  "POST /api/library/uploads": "content.manage",
+  "GET /api/library/uploads": "content.manage",
+  "GET /api/library/uploads/:id": "content.manage",
+  "PUT /api/library/uploads/:id": "content.manage",
+  "POST /api/library/uploads/:id/finish": "content.manage",
+  "DELETE /api/library/uploads/:id": "content.manage",
+  "GET /api/library": "content.manage",
+  "PATCH /api/library/items/:id": "content.manage",
+  "DELETE /api/library/items/:id": "content.manage",
+  "POST /api/library/playlists": "content.manage",
+  "PUT /api/library/playlists/:id": "content.manage",
+  "DELETE /api/library/playlists/:id": "content.manage",
 };
 
-describe("route permissions in index.ts, pms/routes.ts, tv/routes.ts and local-info/routes.ts", () => {
+describe("route permissions in index.ts, pms/routes.ts, tv/routes.ts, local-info/routes.ts and media/routes.ts", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 

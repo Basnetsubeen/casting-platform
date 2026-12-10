@@ -40,6 +40,7 @@ services:
       - ${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}:/run/device-manager
       - ${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}:/run/portal-service
       - ${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}:/run/pms-service
+      - media:/data/media
     ports:
       - "4000:4000"
 
@@ -77,3 +78,4 @@ services:
 
 volumes:
   pgdata:
+  media:
