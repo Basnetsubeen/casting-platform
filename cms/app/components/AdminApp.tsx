@@ -8,6 +8,7 @@ import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
 import TvHomePanel from "./tv/TvHomePanel";
+import MediaLibraryPanel from "./media/MediaLibraryPanel";
 import AssignmentsPanel from "./tv/AssignmentsPanel";
 import { UNSAVED } from "./tv/types";
 
@@ -22,7 +23,8 @@ type AdminSection =
   | "landing"
   | "announcements"
   | "tv-home"
-  | "tv-assign";
+  | "tv-assign"
+  | "media-library";
 
 const NAV: NavGroup[] = [
   {
@@ -30,6 +32,7 @@ const NAV: NavGroup[] = [
     items: [
       { id: "tv-home", label: "TV home", icon: "home", perm: "content.manage" },
       { id: "tv-assign", label: "TV assignments", icon: "list", perm: "content.manage" },
+      { id: "media-library", label: "Media library", icon: "play", perm: "content.manage" },
       { id: "landing", label: "Landing and TV shell", icon: "home" },
       { id: "menus", label: "Menus and dining", icon: "dining" },
       { id: "services", label: "Hotel services", icon: "list" },
@@ -60,6 +63,7 @@ export default function AdminApp() {
   return (
     <ConsoleShell workspace="content" nav={NAV} current={section} onSelect={select}>
           {section === "tv-home" && token && <TvHomePanel token={token} onDirty={setTvDirty} />}
+          {section === "media-library" && token && <MediaLibraryPanel token={token} />}
           {section === "tv-assign" && token && <AssignmentsPanel token={token} canViewDevices={can("devices.view")} />}
 
           {section === "menus" && token && (

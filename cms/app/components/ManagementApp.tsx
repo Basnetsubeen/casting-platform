@@ -34,7 +34,6 @@ const NAV: NavGroup[] = [
       { id: "announcements", label: "Announcements", icon: "bell", perm: "content.manage" },
       { id: "media", label: "Media gallery", icon: "image", perm: "content.manage" },
       { id: "landing", label: "Landing page", icon: "home", perm: "content.manage" },
-      { id: "vod", label: "VoD playlists", icon: "play", perm: "content.manage" },
       { id: "iptv", label: "IPTV and radio", icon: "radio", perm: "content.manage" },
     ],
   },
@@ -476,12 +475,6 @@ export default function ManagementApp() {
             </div>
           )}
 
-          {secondary === "vod" && (
-            <Placeholder
-              title="VoD / video playlists"
-              body="Video-on-demand catalogues and playlist scheduling can be integrated here. Your API currently focuses on casting and hotel content."
-            />
-          )}
           {secondary === "iptv" && (
             <Placeholder
               title="IPTV & radio"
