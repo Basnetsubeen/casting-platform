@@ -23,7 +23,10 @@ const pool = (type: TileType, c: Content): { id: string }[] => {
     case "menus": return c.menus;
     case "services": return c.services;
     case "events": return c.events;
-    case "gallery": return c.gallery;
+    case "gallery": return c.gallery.filter((m) => m.type === "IMAGE");
+    case "videos": return c.playlists.filter((p) => p.kind === "VIDEO" && p.items.length);
+    case "music": return c.playlists.filter((p) => p.kind === "AUDIO" && p.items.length);
+    case "documents": return c.documents;
     // The TV fetches the page body by slug; never ship it here.
     case "page": return c.pages.map(({ content: _drop, ...rest }: any) => rest);
     default: return [];

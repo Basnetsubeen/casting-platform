@@ -7,6 +7,10 @@ const cls = (themeId: string): ClassJson => ({ themeId, showWelcome: true, showC
 const rooms = [{ roomNumber: "101", isActive: true, tvClassId: null }, { roomNumber: "102", isActive: true, tvClassId: null }];
 
 describe("MemoryTvStore", () => {
+  it("content() defaults to no playlists or documents", async () => {
+    const c = await new MemoryTvStore().content();
+    expect(c.playlists).toEqual([]); expect(c.documents).toEqual([]);
+  });
   it("bumps the version on update and rejects a stale one", async () => {
     const s = new MemoryTvStore(); const t = await s.createTheme("A", theme);
     const t2 = await s.updateTheme(t.id, 1, { name: "B" });
