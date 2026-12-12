@@ -32,7 +32,8 @@ export function createHcapTuner(): Tuner {
       const s = parseSource(source);
       if (!s) return void queueMicrotask(() => mine === generation && emit({ type: "failed", reason: "tune_failed", source }));
       const { channel } = api();
-      const settle = (e: TunerEvent) => { if (mine !== generation) return; clearTimeout(timer); emit(e); };
+      let settled = false; // one answer per tune: drop HCAP's late or repeated callbacks
+      const settle = (e: TunerEvent) => { if (settled || mine !== generation) return; settled = true; clearTimeout(timer); emit(e); };
       timer = setTimeout(() => settle({ type: "failed", reason: "no_signal", source }), TUNE_TIMEOUT_MS);
       channel.requestChangeCurrentChannel({
         channelType: channel.ChannelType.IP,

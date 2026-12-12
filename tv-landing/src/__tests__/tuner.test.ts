@@ -81,6 +81,19 @@ describe("tuner", () => {
       expect(seen.map((e) => (e as { type: string }).type)).toEqual(["playing"]);
     });
 
+    it("a late callback after the timeout, or a second callback, emits nothing more", () => {
+      const { t, calls, seen } = setup();
+      t.tune("udp://239.1.1.5:1234");
+      vi.advanceTimersByTime(10_000);
+      calls[0].onSuccess();
+      calls[0].onFailure();
+      expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "udp://239.1.1.5:1234" }]);
+      t.tune("udp://239.1.1.6:1234");
+      calls[1].onSuccess();
+      calls[1].onFailure();
+      expect(seen.slice(1)).toEqual([{ type: "playing", source: "udp://239.1.1.6:1234" }]);
+    });
+
     it("stop() or a retune before 10 s cancels the old timer", () => {
       const { t, seen } = setup();
       t.tune("udp://239.1.1.5:1234");
