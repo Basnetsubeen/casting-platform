@@ -46,10 +46,10 @@ it("rejects old reasons, extra fields and the old source name; 404 for inactive"
   expect((await post(app, { channelId: "c1", event: "started", source: "backup" })).statusCode).toBe(404);
 });
 
-it("429 after 300 reports per IP per minute; admin route needs a role", async () => {
+it("429 after 60 reports per IP per minute; admin route needs a role", async () => {
   const { app } = await setup();
   const body = { channelId: "c1", event: "started", source: "primary" };
-  for (let i = 0; i < 300; i++) expect((await post(app, body)).statusCode).toBe(204);
+  for (let i = 0; i < 60; i++) expect((await post(app, body)).statusCode).toBe(204);
   expect((await post(app, body)).statusCode).toBe(429);
   expect((await app.inject({ method: "GET", url: "/api/admin/iptv/playback" })).statusCode).toBe(401);
 });
@@ -65,7 +65,18 @@ it("403 for guest Wi-Fi before validation, rate limit or DB", async () => {
     }
   }
   expect(channels.findUnique).not.toHaveBeenCalled();
-  // 300 guest posts did not use the counters: the default-IP budget is still full.
-  for (let i = 0; i < 300; i++) await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: "10.10.20.7" });
-  for (let i = 0; i < 300; i++) expect((await post(app, body)).statusCode).toBe(204);
+  // 60 guest posts did not use the counters: the default-IP budget is still full.
+  for (let i = 0; i < 60; i++) await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: "10.10.20.7" });
+  for (let i = 0; i < 60; i++) expect((await post(app, body)).statusCode).toBe(204);
+});
+
+it("21 TVs at their limit still leave room for another TV", async () => {
+  const { app } = await setup();
+  const body = { channelId: "c1", event: "started", source: "primary" };
+  for (let tv = 1; tv <= 21; tv++) {
+    const remoteAddress = `10.20.0.${tv}`;
+    for (let i = 0; i < 60; i++) await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress });
+    expect((await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress })).statusCode).toBe(429);
+  }
+  expect((await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: "10.20.0.99" })).statusCode).toBe(204);
 });

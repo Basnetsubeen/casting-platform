@@ -5,7 +5,7 @@ import { noHealth, registerIptvRoutes } from "../src/iptv/routes.js";
 
 const url = "/api/admin/iptv/channels";
 const body = { number: 10, name: "Hotel TV", kind: "TV", source: "udp://@239.1.1.5:1234", isActive: true };
-const channels = { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() };
+const channels = { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() };
 const refreshTargets = vi.fn(async () => {});
 
 async function setup() {
@@ -40,13 +40,12 @@ it("400 when the backup equals the primary", async () => {
   expect(channels.create).not.toHaveBeenCalled();
 });
 
-it("PUT without a backup refuses a primary equal to the stored backup", async () => {
+it("PUT replaces the channel: a left-out backup or guide ID is cleared", async () => {
   const { app, h } = await setup();
-  channels.findFirst.mockResolvedValue({ backupSource: "udp://239.1.1.5:1234" });
+  channels.updateMany.mockResolvedValue({ count: 1 });
   const res = await app.inject({ method: "PUT", url: `${url}/c1`, headers: h, payload: { ...body, version: 1 } });
-  expect(res.statusCode).toBe(400);
-  expect(res.json().message).toBe("Use a different address for the backup source.");
-  expect(channels.updateMany).not.toHaveBeenCalled();
+  expect(res.statusCode).toBe(204);
+  expect(channels.updateMany.mock.calls[0][0].data).toMatchObject({ backupSource: null, guideId: null });
 });
 
 it("409 on a stale version for PUT and DELETE", async () => {
@@ -137,4 +136,12 @@ it("import accepts application/x-mpegurl", async () => {
   const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import", headers: { ...h, "content-type": "application/x-mpegurl" }, payload: m3u });
   expect(res.statusCode).toBe(200);
   expect(res.json().create).toHaveLength(1);
+});
+
+it("import apply=1 is 409 when a channel vanished since the preview", async () => {
+  const { app, h } = await importApp();
+  txUpdate.mockRejectedValue(new Prisma.PrismaClientKnownRequestError("gone", { code: "P2025", clientVersion: "x" }));
+  const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import?apply=1", headers: h, payload: m3u });
+  expect(res.statusCode).toBe(409);
+  expect(res.json().message).toBe("The lineup changed during the import. Preview it again.");
 });

@@ -80,7 +80,8 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
       sources.clear();
     }
     const used = sources.get(req.ip) ?? 0;
-    if (admitted >= 6000 || used >= 300 || (!used && sources.size >= 1024)) return reply.tooManyRequests();
+    // 60 per TV (about one per channel change) means at least 100 sources to use up the shared 6000.
+    if (admitted >= 6000 || used >= 60 || (!used && sources.size >= 1024)) return reply.tooManyRequests();
     admitted++;
     sources.set(req.ip, used + 1);
     const channel = await channels.findUnique({

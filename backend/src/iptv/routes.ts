@@ -33,7 +33,8 @@ const channel = z.object({
   isActive: z.boolean(),
 });
 const version = z.number().int().min(1).max(2_147_483_647);
-const update = channel.extend({ version });
+// PUT replaces the channel: a left-out backup or guide ID clears it.
+const update = channel.extend({ version, backupSource: channel.shape.backupSource.default(null), guideId: channel.shape.guideId.default(null) });
 const deletion = z.object({ version: z.coerce.number().pipe(version) });
 const orderBy = { number: "asc" } as const;
 const publicFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true } as const;
@@ -81,9 +82,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const parsed = update.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const { version, ...data } = parsed.data;
-    // An omitted backup keeps the stored one, so compare against that.
-    const backup = data.backupSource !== undefined ? data.backupSource : (await channels.findFirst({ where: { id }, select: { backupSource: true } }))?.backupSource;
-    if (backup === data.source) return reply.badRequest("Use a different address for the backup source.");
+    if (data.backupSource === data.source) return reply.badRequest("Use a different address for the backup source.");
     try {
       const result = await channels.updateMany({ where: { id, version }, data: { ...data, version: { increment: 1 } } });
       if (!result.count) return reply.conflict(STALE);
@@ -122,7 +121,8 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
           for (const row of create) await tx.iptvChannel.create({ data: { ...row, isActive: false } });
         });
       } catch (error) {
-        if (duplicate(error)) return reply.conflict("The lineup changed during the import. Preview it again.");
+        const vanished = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025";
+        if (duplicate(error) || vanished) return reply.conflict("The lineup changed during the import. Preview it again.");
         throw error;
       }
       refresh();

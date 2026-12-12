@@ -5,6 +5,13 @@ export type Rejected = { line: number; text: string; reason: string };
 
 const attrs = (line: string) => Object.fromEntries([...line.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1].toLowerCase(), m[2]]));
 
+// At most max UTF-16 units (the editor's limit), never splitting an emoji.
+const cut = (s: string, max: number) => {
+  let out = "";
+  for (const ch of s) { if (out.length + ch.length > max) break; out += ch; }
+  return out.trim();
+};
+
 export function parseM3u(text: string): { channels: ImportRow[]; rejected: Rejected[] } {
   const channels: ImportRow[] = [];
   const rejected: Rejected[] = [];
@@ -32,10 +39,11 @@ export function parseM3u(text: string): { channels: ImportRow[]; rejected: Rejec
     seen.add(number);
     // Blank the quoted attribute values first so a comma inside one isn't taken as the name separator.
     const bare = entry?.text.replace(/"[^"]*"/g, (q) => " ".repeat(q.length)) ?? "";
-    const name = (bare.includes(",") ? entry!.text.slice(bare.lastIndexOf(",") + 1).trim() : "") || `Channel ${number}`;
+    // The name starts after the first comma outside quotes, so it may hold commas of its own.
+    const name = (bare.includes(",") ? entry!.text.slice(bare.indexOf(",") + 1).trim() : "") || `Channel ${number}`;
     channels.push({
       number,
-      name: name.slice(0, 80),
+      name: cut(name, 80),
       kind: /radio/i.test(a["group-title"] ?? "") ? "RADIO" : "TV",
       source,
       guideId: a["tvg-id"]?.trim() || null,
