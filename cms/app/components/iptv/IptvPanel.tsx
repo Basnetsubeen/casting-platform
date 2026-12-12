@@ -131,7 +131,7 @@ export default function IptvPanel() {
     void run(async () => {
       const r = await upload("/api/admin/iptv/guide", "application/xml", guideFile) as { programmes: number; guideChannels: number; skipped: number };
       setGuideFile(null); setInputs((i) => i + 1);
-      return `Imported ${r.programmes} programmes for ${r.guideChannels} guide IDs.${r.skipped ? ` Skipped ${r.skipped}.` : ""}`;
+      return `Imported ${r.programmes} ${r.programmes === 1 ? "programme" : "programmes"} for ${r.guideChannels} ${r.guideChannels === 1 ? "guide ID" : "guide IDs"}.${r.skipped ? ` Skipped ${r.skipped}.` : ""}`;
     }, "");
   }
 

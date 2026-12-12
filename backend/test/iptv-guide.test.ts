@@ -36,7 +36,8 @@ it("xmltv: refuses hostile input and keeps the old guide", async () => {
 
   const cases: [string, number, string?][] = [
     [`<!DOCTYPE tv [<!ENTITY x "y">]>${good}`, 400, "The guide file can't define its own DOCTYPE or entities."],
-    [xml("20261212180000", "20261212190000 +0000"), 400, "Programme times need a UTC offset. (1 programmes skipped.)"],
+    [xml("20261212180000", "20261212190000 +0000"), 400, "Programme times need a UTC offset. (1 programme skipped.)"],
+    [`<tv>${xml("20261212180000", "20261212190000 +0000").slice(4, -5).repeat(2)}</tv>`, 400, "Programme times need a UTC offset. (2 programmes skipped.)"],
     [xml("20261201180000 +0000", "20261201190000 +0000"), 400],
     [`<tv>${"x".repeat(8 * 1024 * 1024 + 1)}</tv>`, 413],
   ];

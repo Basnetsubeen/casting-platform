@@ -57,7 +57,7 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
           const bad = parsed.invalid.filter((row) => mapped.has(row.guideId));
           const skipped = bad.length;
           const eligible = parsed.rows.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
-          if (!eligible.length) return bad.length ? `${bad[0].reason} (${skipped} programmes skipped.)` : null;
+          if (!eligible.length) return bad.length ? `${bad[0].reason} (${skipped} ${skipped === 1 ? "programme" : "programmes"} skipped.)` : null;
           // Over the cap, keep the earliest programmes.
           const rows = [...new Map(eligible.map((row) => [JSON.stringify([row.guideId, row.startsAt]), row])).values()]
             .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()).slice(0, maxProgrammes);
