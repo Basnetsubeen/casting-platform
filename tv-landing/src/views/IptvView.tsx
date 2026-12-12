@@ -45,7 +45,9 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
 
   const [phase, setPhase] = useState<Phase>("list");
   const [current, setCurrent] = useState<IptvChannel | null>(null);
-  const [focus, setFocus] = useState(0);
+  const [rawFocus, setFocus] = useState(0);
+  // The lineup refreshes under us and can shrink: never point past its end.
+  const focus = Math.max(0, Math.min(rawFocus, channels.length - 1));
   const [typed, setTyped] = useState("");
   const box = useRef<HTMLDivElement>(null);
   // One attempt: the sources to try in order, and which one is on the air.

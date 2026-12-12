@@ -174,4 +174,22 @@ describe("App wiring", () => {
       cleanup();
     }
   });
+
+  it("Enter still tunes after the lineup shrinks under the focus", async () => {
+    const f = await open();
+    key("ArrowDown"); key("ArrowDown"); // row 3 of 3
+    lineup = [ch(1), ch(2)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    key("Enter");
+    expect(f.tuner.tune).toHaveBeenCalledWith("udp://239.1.1.2:1234");
+  });
+
+  it("Enter on an emptied lineup is a no-op", async () => {
+    const f = await open();
+    key("ArrowDown");
+    lineup = [];
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    expect(() => key("Enter")).not.toThrow();
+    expect(f.tuner.tune).not.toHaveBeenCalled();
+  });
 });
