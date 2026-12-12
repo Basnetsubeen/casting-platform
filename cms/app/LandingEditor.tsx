@@ -279,7 +279,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
             />
           </label>
           <label>
-            TV home full-screen background
+            TV home image URL
             <input
               style={inputStyle}
               value={landing.tvBackgroundImageUrl ?? ""}

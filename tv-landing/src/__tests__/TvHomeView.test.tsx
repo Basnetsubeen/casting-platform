@@ -63,10 +63,27 @@ describe("TvHomeView", () => {
     expect(rule).toContain("var(--tv-font");
   });
 
-  it("quotes the background url and strips characters that break it", () => {
-    const { container } = view({ ...home, theme: { ...home.theme, backgroundImageUrl: 'http://x/a".png' } });
-    const bg = (container.firstElementChild as HTMLElement).style.backgroundImage;
-    expect(bg).toContain('url("http://x/a.png")');
+  it("keeps the image separate from welcome text and handles URLs as image sources, not CSS", () => {
+    const src = 'http://x/a".png';
+    const { container } = view({ ...home, theme: { ...home.theme, backgroundImageUrl: src } });
+    expect((container.firstElementChild as HTMLElement).style.backgroundImage).toBe("");
+    expect(container.querySelector(".tv-stage--split > .tv-feature > img")?.getAttribute("src")).toBe(src);
+    expect(screen.getByRole("heading").closest(".tv-welcome-block")).toBeTruthy();
+  });
+
+  it("avoids repeating the hotel name when it is already the welcome headline", () => {
+    render(<TvHomeView home={home} landing={landing} roomNumber="101" guestExperience={null} tv={null} />);
+    expect(screen.getAllByText(landing.hotelName)).toHaveLength(1);
+    expect(screen.getByRole("heading").textContent).toBe(landing.hotelName);
+  });
+
+  it("lets media use the entire central area when there is no welcome copy", () => {
+    const { container } = render(<TvHomeView home={{ ...home, showWelcome: false, tiles: [] }}
+      landing={{ ...landing, tvBackgroundImageUrl: "/poster.jpg" }} roomNumber="101" guestExperience={null} tv={null} />);
+    expect(container.querySelector(".tv-stage > .tv-feature > img")?.getAttribute("src")).toBe("/poster.jpg");
+    expect(container.querySelector(".tv-stage--split")).toBeNull();
+    expect(container.querySelector(".tv-welcome-block")).toBeNull();
+    expect(screen.getByText(landing.hotelName)).toBeTruthy();
   });
 
   it("shows the welcome line, clock and weather when the class allows them", () => {

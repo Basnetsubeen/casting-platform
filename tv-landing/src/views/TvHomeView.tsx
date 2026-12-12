@@ -19,20 +19,20 @@ type Props = {
 export function TvHomeView({ home, landing: data, roomNumber, guestExperience, tv, localInfo }: Props) {
   const [now, setNow] = useState(() => new Date());
   const { theme } = home;
-  // A video that fails to play is dropped; the background image behind it stays.
   const [badVideo, setBadVideo] = useState<string | null>(null);
-  const bgVideo = theme.backgroundVideoId && theme.backgroundVideoId !== badVideo ? theme.backgroundVideoId : null;
+  const [badImage, setBadImage] = useState<string | null>(null);
+  const video = theme.backgroundVideoId !== badVideo ? theme.backgroundVideoId : null;
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const bg =
+  const imageUrl =
     theme.backgroundImageUrl?.trim() ||
     data.tvBackgroundImageUrl?.trim() ||
-    data.backgroundImageUrl?.trim() ||
-    undefined;
+    data.backgroundImageUrl?.trim();
+  const image = imageUrl !== badImage ? imageUrl : null;
 
   const dateStr = now.toLocaleDateString("en-US", {
     month: "long",
@@ -62,31 +62,21 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
     (guestName ? `Welcome, ${guestName}` : data.hotelName);
   const menusTile = home.tiles.find((t) => t.type === "menus");
   const logo = theme.logoUrl?.trim() || data.logoUrl;
+  const showBrand = logo || !home.showWelcome || headline.trim() !== data.hotelName.trim();
+  const showCopy = home.showWelcome || menusTile || data.remoteHint?.trim();
+  const showMedia = video || image;
 
   return (
-    <div
-      className="tv-shell"
-      style={{
-        ...themeVars(theme),
-        ...(bg
-          ? {
-              backgroundImage: `linear-gradient(90deg, rgba(28,30,34,0.82) 0%, rgba(28,30,34,0.35) 60%, rgba(28,30,34,0.2) 100%), url("${bg.replace(/["\\\n\r]/g, "")}")`,
-            }
-          : {}),
-      }}
-    >
-      {bgVideo && (
-        <video className="tv-bg-video" src={mediaUrl(bgVideo)} muted loop autoPlay playsInline aria-hidden onError={() => setBadVideo(bgVideo)} />
-      )}
+    <div className="tv-shell" style={themeVars(theme)}>
       <header className="tv-topbar">
         <div className="tv-topbar-inner">
-          <div className="tv-brand">
+          {showBrand && <div className="tv-brand">
             {logo ? (
               <img src={logo} alt={data.hotelName} className="tv-logo" />
             ) : (
               <span className="tv-logo-text">{data.hotelName}</span>
             )}
-          </div>
+          </div>}
           <nav className="tv-nav" aria-label="Main">
             <div className="tv-nav-scroll">
               {home.tiles.map((tile) => (
@@ -114,17 +104,32 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
         </div>
       )}
 
-      <div className="tv-welcome-block">
-        {home.showWelcome && <h1 className="tv-headline">{headline}</h1>}
-        {menusTile && (
-          <div className="tv-cta-row">
-            <a href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
-              Dining &amp; menus
-            </a>
+      <main className={showMedia && showCopy ? "tv-stage tv-stage--split" : "tv-stage"}>
+        {showCopy && (
+          <div className="tv-welcome-block">
+            {home.showWelcome && <h1 className="tv-headline">{headline}</h1>}
+            {menusTile && (
+              <div className="tv-cta-row">
+                <a href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
+                  Dining &amp; menus
+                </a>
+              </div>
+            )}
+            {data.remoteHint?.trim() && <p className="tv-hint">{data.remoteHint}</p>}
           </div>
         )}
-        {data.remoteHint?.trim() && <p className="tv-hint">{data.remoteHint}</p>}
-      </div>
+        {/* Slides can have their own titles and captions. Never layer hotel UI over them. */}
+        {showMedia && (
+          <div className="tv-feature">
+            {video ? (
+              <video key={video} src={mediaUrl(video)} muted loop autoPlay playsInline
+                aria-label="Hotel video" onError={() => setBadVideo(video)} />
+            ) : image && (
+              <img key={image} src={image} alt="" onError={() => setBadImage(image)} />
+            )}
+          </div>
+        )}
+      </main>
 
       <div className="tv-meta-bar">
         <div className="tv-meta-left">

@@ -159,17 +159,23 @@ describe("empty states", () => {
 
 const landing = { id: "l", hotelName: "Hotel Lumen", showDateTime: false, showTemperature: false } as never;
 
-describe("background video", () => {
-  it("background video falls back", () => {
+describe("TV home media", () => {
+  it("uses a separate video area and falls back to the image, then the welcome alone", () => {
     const home: TvHome = { className: "C", theme: { ...theme, backgroundImageUrl: "http://x/bg.jpg", backgroundVideoId: "vid9" }, showWelcome: true, showClock: false, showWeather: false, announcements: [], tiles: [] };
     const { container } = render(<TvHomeView home={home} landing={landing} roomNumber="101" guestExperience={null} tv={null} />);
     const v = container.querySelector("video")!;
     expect(v.getAttribute("src")).toMatch(/\/media\/files\/vid9$/);
     expect(v.muted).toBe(true);
     expect(v.loop).toBe(true);
+    expect(container.querySelector(".tv-stage--split > .tv-feature > video")).toBe(v);
+    expect(container.querySelector("img")).toBeNull();
     fireEvent.error(v);
     expect(container.querySelector("video")).toBeNull();
-    expect((container.firstElementChild as HTMLElement).style.backgroundImage).toContain('url("http://x/bg.jpg")');
+    const image = container.querySelector(".tv-stage--split > .tv-feature > img")!;
+    expect(image.getAttribute("src")).toBe("http://x/bg.jpg");
+    fireEvent.error(image);
+    expect(container.querySelector(".tv-stage--split")).toBeNull();
+    expect(screen.getByRole("heading").textContent).toBe("Hotel Lumen");
   });
 });
 

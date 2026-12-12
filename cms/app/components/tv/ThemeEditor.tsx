@@ -91,17 +91,17 @@ export default function ThemeEditor({ token, theme, onChanged, onDirty }: { toke
             <input className="input mono" value={draft.logoUrl ?? ""} maxLength={500} onChange={(e) => set({ logoUrl: url(e.target.value) })} placeholder="https://" />
           </label>
           <label className="field">
-            <span>Background image URL</span>
+            <span>TV home image URL</span>
             <input className="input mono" value={draft.backgroundImageUrl ?? ""} maxLength={500} onChange={(e) => set({ backgroundImageUrl: url(e.target.value) })} placeholder="https://" />
           </label>
           <label className="field">
-            <span>Background video</span>
+            <span>TV home video</span>
             <select className="select" value={draft.backgroundVideoId ?? ""} onChange={(e) => set({ backgroundVideoId: e.target.value || null })}>
               <option value="">None</option>
               {draft.backgroundVideoId && !videos.some((v) => v.id === draft.backgroundVideoId) && <option value={draft.backgroundVideoId}>(removed video)</option>}
               {videos.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
             </select>
-            <small className="muted">Plays muted on a loop behind the TV home. The background image shows if the video can't play.</small>
+            <small className="muted">Plays muted on a loop beside the welcome message. The image appears if the video cannot play.</small>
           </label>
           <label className="field">
             <span>Font</span>
