@@ -21,7 +21,7 @@ export const dbTargets = (db: PrismaClient) => async (): Promise<ProbeTargets> =
 
 const withTimeout = <T>(p: Promise<T>) => {
   let timer: NodeJS.Timeout;
-  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("probe timeout")), TIMEOUT_MS); });
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("probe timeout")), TIMEOUT_MS); timer.unref(); });
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 };
 
@@ -89,15 +89,22 @@ export class ProbeHealth implements ChannelHealth {
     } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
   }
 
-  async refreshTargets() {
+  private chain: Promise<void> = Promise.resolve();
+
+  /** Serialized: each call reads the DB after the previous push finished, so the last push is the newest snapshot. */
+  refreshTargets(): Promise<void> {
+    return (this.chain = this.chain.then(() => this.pushOnce()));
+  }
+
+  private async pushOnce() {
     this.pushed = false;
     try {
       const targets = await this.opts.loadTargets?.();
       if (!targets) return;
-      this.targetCount = targets.sources.length;
       await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
+      this.targetCount = targets.sources.length;
       this.pushed = true;
-    } catch { /* the next refresh or restart will retry */ }
+    } catch { /* the next refresh or poll will retry */ }
   }
 
   private reading(source: string): Health {

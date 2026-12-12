@@ -77,3 +77,21 @@ it("poll pushes targets once the probe comes up after a failed first push", asyn
   await h.poll();
   expect(pushTargets).toHaveBeenCalledTimes(2);
 });
+
+it("overlapping refreshTargets: the last push carries the newest sources", async () => {
+  let reads = 0;
+  const current = [[P], [P, B]];
+  const pushed: string[][] = [];
+  const h = new ProbeHealth({
+    socketPath: "/x",
+    loadTargets: async () => {
+      const n = reads++;
+      const snapshot = current[Math.min(n, 1)];
+      if (n === 0) await new Promise((r) => setTimeout(r, 50)); // slow first read
+      return { interfaceName: null, sources: snapshot };
+    },
+    pushTargets: async (t) => { pushed.push(t.sources); },
+  });
+  await Promise.all([h.refreshTargets(), h.refreshTargets()]);
+  expect(pushed.at(-1)).toEqual([P, B]);
+});
