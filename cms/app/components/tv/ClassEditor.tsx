@@ -58,7 +58,7 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
   const setTiles = (f: (t: Tile[]) => Tile[]) => setDraft((d) => ({ ...d, tiles: f(d.tiles) }));
 
   function addTile() {
-    const page = content.page.find((p) => p.id === addPage);
+    const page = addType === "page" ? content.page.find((p) => p.id === addPage) : undefined;
     if (addType === "page" && !page) return;
     const tile: Tile = {
       id: newId(), type: addType, icon: DEFAULT_ICON[addType] ?? addType,
