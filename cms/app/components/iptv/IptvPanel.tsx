@@ -57,20 +57,31 @@ export default function IptvPanel() {
       const [l, p] = await Promise.all([api<Lineup>(token, "/api/admin/iptv/channels"), api<PlaybackRow[]>(token, "/api/admin/iptv/playback")]);
       setLineup(l);
       setPlayback(p);
-    } catch (e) { setError((e as Error).message); }
+      return l;
+    } catch (e) { setError((e as Error).message); return null; }
   }, [token]);
   useEffect(() => { void load(); }, [load]);
 
   if (!token) return null;
 
   // Any failure, including a 409, shows the server's message and reloads the lineup.
-  async function run(action: () => Promise<string | void>, done: string) {
+  // `reset` closes the edit form and the remove confirm; only channel saves and removes pass it.
+  async function run(action: () => Promise<string | void>, done: string, reset = false) {
     setBusy(true); setError(""); setNotice("");
     try {
       setNotice((await action()) || done);
-      setEditing(null); setRemove(null); setFields(empty);
+      if (reset) { setEditing(null); setRemove(null); setFields(empty); }
     } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); await load(); }
+    finally {
+      const fresh = await load();
+      // Keep typed fields but use the reloaded version; if the channel is gone, close the form or confirm.
+      if (fresh) {
+        const again = (c: Channel | null) => (c ? fresh.channels.find((x) => x.id === c.id) ?? null : null);
+        setEditing((c) => { const n = again(c); if (c && !n) setFields(empty); return n; });
+        setRemove(again);
+      }
+      setBusy(false);
+    }
   }
 
   function edit(c: Channel | null) {
@@ -86,7 +97,7 @@ export default function IptvPanel() {
     void run(async () => {
       if (editing) await api(token!, `/api/admin/iptv/channels/${editing.id}`, { method: "PUT", body: { ...body, version: editing.version } });
       else await api(token!, "/api/admin/iptv/channels", { method: "POST", body });
-    }, editing ? "Channel saved." : "Channel added.");
+    }, editing ? "Channel saved." : "Channel added.", true);
   }
 
   // The import and guide routes take the file as raw text, which api() can't send.
@@ -173,7 +184,7 @@ export default function IptvPanel() {
       {remove && (
         <div role="group" aria-label="Confirm channel removal" className="notice notice-error">
           <p>Remove {remove.name} from the lineup?</p>
-          <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void run(() => api(token, `/api/admin/iptv/channels/${remove.id}?version=${remove.version}`, { method: "DELETE" }), "Channel removed.")}>Remove channel</button>{" "}
+          <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void run(() => api(token, `/api/admin/iptv/channels/${remove.id}?version=${remove.version}`, { method: "DELETE" }), "Channel removed.", true)}>Remove channel</button>{" "}
           <button type="button" className="btn btn-sm" onClick={() => setRemove(null)}>Keep channel</button>
         </div>
       )}
