@@ -106,8 +106,11 @@ describe("music", () => {
     key("ArrowDown");
     key("Enter");
     expect(screen.getByText("Two")).toBeTruthy();
+    const pause = HTMLMediaElement.prototype.pause as unknown as ReturnType<typeof vi.fn>;
+    pause.mockClear();
     rerender(<MusicView {...props(tile("m1", "music", "Music", [playlist("p1", "A", "AUDIO", [media("s1", "One", "AUDIO")])]))} />);
     expect(screen.queryByText("Now playing")).toBeNull();
+    expect(pause).toHaveBeenCalled(); // the old track must actually stop
   });
 
   it("closes the video player when its playlist disappears", () => {

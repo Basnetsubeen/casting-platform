@@ -26,6 +26,11 @@ export function MusicView(p: TileViewProps) {
     return () => stopMedia(a);
   }, []);
 
+  // Dropping src doesn't stop an element that already loaded: stop it when the track vanishes.
+  useEffect(() => {
+    if (!track) stopMedia(audio.current);
+  }, [track]);
+
   const step = (d: 1 | -1) => {
     if (!now) return;
     const n = tracks.length;
