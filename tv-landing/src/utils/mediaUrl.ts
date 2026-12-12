@@ -14,4 +14,4 @@ export function stopMedia(el: HTMLMediaElement | null) {
   el.load();
 }
 
-export const isBack = (key: string) => key === "Escape" || key === "Backspace" || key === "GoBack";
+export const isBack = (key: string) => key === "Escape" || key === "Backspace" || key === "GoBack" || key === "BrowserBack" || key === "XF86Back";

@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { EventsView, GalleryView, ServicesView, WifiView } from "../views/TileListView";
+import { API_BASE } from "../utils/apiBase";
 import type { HomeTile, TvHome } from "../types/tvHome";
 
 const theme: TvHome["theme"] = { colors: { primary: "#123456", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "pill" };
@@ -66,7 +67,15 @@ describe("tile views", () => {
     const t = tile("g", "gallery", "Gallery", { items: [{ id: "1", title: "Pool", url: "/p.jpg", type: "IMAGE" }, { id: "2", title: "Film", url: "/f.mp4", type: "VIDEO" }] });
     const { container } = render(<GalleryView {...props(t)} />);
     expect(container.querySelectorAll("img").length).toBe(1);
-    expect(container.querySelector("img")?.getAttribute("src")).toBe("/p.jpg");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(`${API_BASE}/p.jpg`);
+  });
+
+  it("serves uploaded gallery images from the API and leaves absolute urls alone", () => {
+    const t = tile("g", "gallery", "Gallery", { items: [{ id: "1", title: "Up", url: "/media/files/abc", type: "IMAGE" }, { id: "2", title: "Link", url: "https://cdn.example.com/x.jpg", type: "IMAGE" }] });
+    const { container } = render(<GalleryView {...props(t)} />);
+    const srcs = [...container.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(srcs).toEqual([`${API_BASE}/media/files/abc`, "https://cdn.example.com/x.jpg"]);
+    expect(API_BASE).toMatch(/^https?:\/\//);
   });
 });
 

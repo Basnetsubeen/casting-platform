@@ -99,6 +99,26 @@ describe("music", () => {
     unmount();
     expect(pause).toHaveBeenCalled();
   });
+
+  it("survives the published lists shrinking while a track plays", () => {
+    const two = tile("m1", "music", "Music", [playlist("p1", "A", "AUDIO", [media("s1", "One", "AUDIO")]), playlist("p2", "B", "AUDIO", [media("s2", "Two", "AUDIO")])]);
+    const { rerender } = render(<MusicView {...props(two)} />);
+    key("ArrowDown");
+    key("Enter");
+    expect(screen.getByText("Two")).toBeTruthy();
+    rerender(<MusicView {...props(tile("m1", "music", "Music", [playlist("p1", "A", "AUDIO", [media("s1", "One", "AUDIO")])]))} />);
+    expect(screen.queryByText("Now playing")).toBeNull();
+  });
+
+  it("closes the video player when its playlist disappears", () => {
+    const two = tile("v1", "videos", "Videos", [playlist("p1", "A", "VIDEO", [media("a", "One", "VIDEO")]), playlist("p2", "B", "VIDEO", [media("b", "Two", "VIDEO")])]);
+    const { container, rerender } = render(<VideosView {...props(two)} />);
+    key("ArrowDown");
+    key("Enter");
+    expect(container.querySelector("video")).toBeTruthy();
+    rerender(<VideosView {...props(tile("v1", "videos", "Videos", [playlist("p1", "A", "VIDEO", [media("a", "One", "VIDEO")])]))} />);
+    expect(container.querySelector("video")).toBeNull();
+  });
 });
 
 describe("documents", () => {

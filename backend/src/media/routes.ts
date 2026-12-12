@@ -94,7 +94,12 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string })
       return { received: u.received, size: u.size };
     });
 
-    app.put("/api/library/uploads/:id", { preHandler: requirePermission("content.manage"), bodyLimit: CHUNK_SIZE + 1024 }, async (req, reply) => {
+    app.put("/api/library/uploads/:id", {
+      preHandler: requirePermission("content.manage"),
+      // Also checked before Fastify buffers the 8 MB body, so anonymous clients can't make us read it.
+      onRequest: requirePermission("content.manage"),
+      bodyLimit: CHUNK_SIZE + 1024,
+    }, async (req, reply) => {
       const q = offsetQuery.safeParse(req.query);
       if (!q.success) return reply.badRequest(zodMessage(q.error));
       if (!Buffer.isBuffer(req.body)) return reply.code(415).send({ message: "Send the chunk as application/octet-stream" });

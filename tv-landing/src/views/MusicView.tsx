@@ -7,10 +7,12 @@ export function MusicView(p: TileViewProps) {
   const lists = (p.tile.items as PublicPlaylist[]).filter((l) => l.items.length > 0);
   // Focus runs over the playlists, then the Shuffle button (index lists.length) once something plays.
   const [focus, setFocus] = useState(0);
-  const [now, setNow] = useState<{ list: number; track: number } | null>(null);
+  const [picked, setNow] = useState<{ list: number; track: number } | null>(null);
   const [shuffle, setShuffle] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
+  // A refresh can shrink the published lists under the player: if its list is gone, close it.
+  const now = picked && lists[picked.list] ? picked : null;
   const tracks = now ? lists[now.list].items : [];
   const track = now ? tracks[now.track] : null;
 

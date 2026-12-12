@@ -14,7 +14,7 @@ const FILTERS = [
   { id: "PDF", label: "Documents" },
 ] as const;
 const KIND: Record<MediaItem["type"], string> = { VIDEO: "Video", AUDIO: "Music", IMAGE: "Image", PDF: "Document" };
-const ACCEPT = "video/mp4,audio/mpeg,audio/aac,audio/mp4,image/jpeg,image/png,image/webp,application/pdf";
+const ACCEPT = "video/mp4,audio/mpeg,audio/aac,audio/mp4,image/jpeg,image/png,image/webp,application/pdf,.mp4,.m4a,.mp3,.aac,.jpg,.jpeg,.png,.webp,.pdf";
 
 function size(n: number | null) {
   if (n === null) return "";

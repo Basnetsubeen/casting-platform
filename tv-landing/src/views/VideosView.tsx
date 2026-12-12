@@ -8,10 +8,12 @@ type Pos = [row: number, col: number];
 export function VideosView(p: TileViewProps) {
   const lists = (p.tile.items as PublicPlaylist[]).filter((l) => l.items.length > 0);
   const [focus, setFocus] = useState<Pos>([0, 0]);
-  const [open, setOpen] = useState<Pos | null>(null);
+  const [opened, setOpen] = useState<Pos | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const playing = open && lists[open[0]]?.items[open[1]];
+  // A refresh can shrink the published lists under the player: if its video is gone, close it.
+  const playing = opened && lists[opened[0]]?.items[opened[1]];
+  const open = playing ? opened : null;
 
   // Remotes send arrow keys; keep DOM focus on the card the guest is on.
   useEffect(() => {
@@ -37,7 +39,7 @@ export function VideosView(p: TileViewProps) {
       } else if (lists.length) {
         const [r, c] = focus;
         const row = (n: number) => Math.min(Math.max(n, 0), lists.length - 1);
-        const col = (r2: number, n: number) => Math.min(Math.max(n, 0), lists[r2].items.length - 1);
+        const col = (r2: number, n: number) => Math.min(Math.max(n, 0), (lists[r2]?.items.length ?? 1) - 1);
         if (e.key === "ArrowUp" || e.key === "ArrowDown") {
           const r2 = row(r + (e.key === "ArrowUp" ? -1 : 1));
           setFocus([r2, col(r2, c)]);
@@ -55,7 +57,7 @@ export function VideosView(p: TileViewProps) {
     if (!open) return;
     const [r, c] = open;
     // Last video of the playlist: back to the grid.
-    setOpen(c + 1 < lists[r].items.length ? [r, c + 1] : null);
+    setOpen(c + 1 < (lists[r]?.items.length ?? 0) ? [r, c + 1] : null);
   };
 
   return (

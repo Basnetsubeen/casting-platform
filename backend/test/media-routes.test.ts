@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildTestApp, bearer } from "./helpers.js";
+import { registerAudit } from "../src/audit.js";
 import { registerMediaRoutes } from "../src/media/routes.js";
 import { MemoryMediaStore } from "../src/media/store.js";
 import { Uploads } from "../src/media/uploads.js";
@@ -34,6 +35,7 @@ async function setup() {
     a.decorate("media", media);
     a.decorate("uploads", uploads);
     a.decorate("tv", tv);
+    registerAudit(a);
     registerMediaRoutes(a, { dir });
   });
   const h = bearer((await tokenFor("CONTENT_EDITOR")).token);
@@ -46,7 +48,7 @@ async function setup() {
     expect((await put(id, 0, bytes)).json()).toEqual({ received: bytes.length });
     return app.inject({ method: "POST", url: `/api/library/uploads/${id}/finish`, headers: h, payload: title ? { title } : {} });
   }
-  return { app, h, dir, media, tv, put, upload, tokenFor };
+  return { app, h, dir, media, tv, put, upload, tokenFor, uploads };
 }
 
 describe("library routes", () => {
@@ -255,5 +257,24 @@ describe("library routes", () => {
       expect(res.statusCode, `${method} ${url}`).toBe(403);
     }
     expect((await app.inject({ method: "GET", url: "/api/library" })).statusCode).toBe(401);
+  });
+
+  it("rejects an anonymous chunk before the body is read or the handler runs", async () => {
+    const { app, uploads } = await setup();
+    const append = vi.spyOn(uploads, "append");
+    // Larger than the chunk body limit: a 413 would mean Fastify read the body before the guard ran.
+    const res = await app.inject({ method: "PUT", url: "/api/library/uploads/x?offset=0", headers: { "content-type": "application/octet-stream" }, payload: Buffer.alloc(8 * 1024 ** 2 + 2048) });
+    expect(res.statusCode).toBe(401);
+    expect(append).not.toHaveBeenCalled();
+  });
+
+  it("audits start and finish but not every chunk", async () => {
+    const { app, upload } = await setup();
+    const done = await upload(VIDEO, "a.mp4");
+    expect(done.statusCode).toBe(201);
+    const routes = (await app.users.listAudit(50)).map((r) => `${r.method} ${r.route}`);
+    expect(routes).toContain("POST /api/library/uploads");
+    expect(routes).toContain("POST /api/library/uploads/:id/finish");
+    expect(routes).not.toContain("PUT /api/library/uploads/:id");
   });
 });
