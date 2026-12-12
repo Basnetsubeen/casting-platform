@@ -433,3 +433,14 @@ model IptvChannel {
   isActive     Boolean         @default(false)
   version      Int             @default(1)
 }
+
+model IptvGuideProgramme {
+  guideId     String
+  startsAt    DateTime
+  endsAt      DateTime
+  title       String
+  description String?
+
+  @@id([guideId, startsAt])
+  @@index([endsAt])
+}
