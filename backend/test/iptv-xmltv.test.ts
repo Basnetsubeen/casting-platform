@@ -27,7 +27,12 @@ it("xmltv: skips bad programmes and reports their channels", () => {
     <programme start="20261212180000 +0000" channel="b"><title>No stop</title></programme></tv>`;
   const out = parseXmltv(xml);
   expect(out.rows).toHaveLength(1);
-  expect(out.invalid).toEqual(["b", "b", "b", "b"]);
+  expect(out.invalid).toEqual([
+    { guideId: "b", reason: "Each programme must last more than zero and at most 24 hours." },
+    { guideId: "b", reason: "Programme times need a UTC offset." },
+    { guideId: "b", reason: "Every programme needs a channel and a title." },
+    { guideId: "b", reason: "Programme times must look like 20261212180000 +0000." },
+  ]);
 });
 
 it("xmltv: accepts a plain DOCTYPE, refuses internal subsets and entities", () => {

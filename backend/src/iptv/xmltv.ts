@@ -31,15 +31,15 @@ function time(value: unknown): Date {
   return date;
 }
 
-/** Valid rows, plus the channel id of every programme that was skipped as invalid. */
-export function parseXmltv(xml: string): { rows: GuideRow[]; invalid: string[] } {
+/** Valid rows, plus the channel id and reason of every programme skipped as invalid. */
+export function parseXmltv(xml: string): { rows: GuideRow[]; invalid: { guideId: string; reason: string }[] } {
   if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(xml)) throw new XmltvError("The guide file can't define its own DOCTYPE or entities.");
   let doc: { tv?: { programme?: unknown } };
   try { doc = parser.parse(xml); } catch { throw new XmltvError("The guide file isn't valid XML."); }
   const list = arr(doc.tv && typeof doc.tv === "object" ? (doc.tv.programme as Record<string, unknown> | Record<string, unknown>[] | undefined) : undefined);
   if (!list.length) throw new XmltvError("The guide file has no programmes.");
   const rows: GuideRow[] = [];
-  const invalid: string[] = [];
+  const invalid: { guideId: string; reason: string }[] = [];
   for (const p of list) {
     const guideId = decode(String(p["@_channel"] ?? "")).trim().slice(0, 128);
     try {
@@ -52,7 +52,7 @@ export function parseXmltv(xml: string): { rows: GuideRow[]; invalid: string[] }
       rows.push({ guideId, startsAt, endsAt, title: title.slice(0, 200), description: text(p.desc).slice(0, 500) || null });
     } catch (error) {
       if (!(error instanceof XmltvError)) throw error;
-      invalid.push(guideId);
+      invalid.push({ guideId, reason: error.message });
     }
   }
   return { rows, invalid };

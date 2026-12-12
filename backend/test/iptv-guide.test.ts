@@ -36,7 +36,7 @@ it("xmltv: refuses hostile input and keeps the old guide", async () => {
 
   const cases: [string, number, string?][] = [
     [`<!DOCTYPE tv [<!ENTITY x "y">]>${good}`, 400, "The guide file can't define its own DOCTYPE or entities."],
-    [xml("20261212180000", "20261212190000 +0000"), 400],
+    [xml("20261212180000", "20261212190000 +0000"), 400, "Programme times need a UTC offset. (1 programmes skipped.)"],
     [xml("20261201180000 +0000", "20261201190000 +0000"), 400],
     [`<tv>${"x".repeat(8 * 1024 * 1024 + 1)}</tv>`, 413],
   ];
@@ -81,4 +81,15 @@ it("applies the programme cap after filtering to mapped channels", async () => {
   const res = await app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: h, payload: `<tv>${body}</tv>` });
   expect(res.statusCode).toBe(200);
   expect(res.json().programmes).toBe(50);
+});
+
+it("keeps only the earliest 10,000 programmes over the cap", async () => {
+  const { app, h } = await setup();
+  const f = (ms: number) => new Date(ms).toISOString().replace(/\D/g, "").slice(0, 14);
+  let body = "";
+  for (let i = 10_499; i >= 0; i--) body += `<programme start="${f(now + i * 1000)} +0000" stop="${f(now + i * 1000 + 60_000)} +0000" channel="bbc1.uk"><title>T</title></programme>`;
+  const res = await app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: h, payload: `<tv>${body}</tv>` });
+  expect(res.json().programmes).toBe(10_000);
+  expect(store).toHaveLength(10_000);
+  expect(Math.max(...store.map((r) => r.startsAt.getTime()))).toBe(now + 9_999 * 1000);
 });

@@ -54,9 +54,10 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
         const result = await db.$transaction(async (tx) => {
           const channels = await tx.iptvChannel.findMany({ where: { guideId: { not: null } }, select: { guideId: true } });
           const mapped = new Set(channels.map((row) => row.guideId));
-          const skipped = parsed.invalid.filter((id) => mapped.has(id)).length;
+          const bad = parsed.invalid.filter((row) => mapped.has(row.guideId));
+          const skipped = bad.length;
           const eligible = parsed.rows.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
-          if (!eligible.length) return null;
+          if (!eligible.length) return bad.length ? `${bad[0].reason} (${skipped} programmes skipped.)` : null;
           // Over the cap, keep the earliest programmes.
           const rows = [...new Map(eligible.map((row) => [JSON.stringify([row.guideId, row.startsAt]), row])).values()]
             .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()).slice(0, maxProgrammes);
@@ -64,6 +65,7 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
           for (let start = 0; start < rows.length; start += 1000) await tx.iptvGuideProgramme.createMany({ data: rows.slice(start, start + 1000) });
           return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size, skipped };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        if (typeof result === "string") return reply.badRequest(result);
         return result ?? reply.badRequest("No current or upcoming programmes match the configured guide IDs");
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") return reply.conflict("The guide changed during import. Try again.");
