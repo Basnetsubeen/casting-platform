@@ -10,6 +10,7 @@ import { WeatherView } from "./views/WeatherView";
 import { VideosView } from "./views/VideosView";
 import { MusicView } from "./views/MusicView";
 import { DocumentsView } from "./views/DocumentsView";
+import { IptvView } from "./views/IptvView";
 import type { LocalInfo } from "./types/localInfo";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
@@ -66,7 +67,7 @@ export function App() {
     [roomFromUrl, wantsPair, preview],
   );
 
-  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents"].includes(view ?? "");
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv"].includes(view ?? "");
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
@@ -110,13 +111,15 @@ export function App() {
     return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
   }
 
-  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents") {
+  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv") {
     if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading…" />;
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
     if (!tile) return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
     const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
     if (view === "menus") return <MenusView landing={landingPageData} {...p} />;
+    // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
+    if (view === "iptv") return home.liveTv === "lg-native" ? <IptvView {...p} /> : <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
     if (view === "weather") return <WeatherView {...p} info={local.data} />;
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
     return <V {...p} />;

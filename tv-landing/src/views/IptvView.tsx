@@ -1,0 +1,190 @@
+import { useEffect, useRef, useState } from "react";
+import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
+import { API_BASE } from "../utils/apiBase";
+import { fetchWithTimeout } from "../utils/fetchWithTimeout";
+import { isBack } from "../utils/mediaUrl";
+import { useLiveData } from "../utils/useLiveData";
+import { getTuner, type Tuner } from "../tuner";
+import { TileFrame, type TileViewProps } from "./TileListView";
+
+const DIGIT_WINDOW_MS = 1500;
+type Phase = "list" | "tuning" | "playing" | "unavailable";
+type Reason = "tune_failed" | "no_signal";
+type Source = "primary" | "backup";
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+function report(body: { event: "started" | "source_error" | "fallback" | "unavailable"; channelId: string; source: Source; reason?: Reason }) {
+  // Diagnostics only: a lost report must never disturb the picture.
+  void fetchWithTimeout(`${API_BASE}/api/iptv/playback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 5_000).catch(() => {});
+}
+
+function nowNext(programmes: IptvProgramme[] | undefined, now: number) {
+  const list = programmes ?? [];
+  return {
+    now: list.filter((p) => Date.parse(p.startsAt) <= now && Date.parse(p.endsAt) > now).pop(),
+    next: list.find((p) => Date.parse(p.startsAt) > now),
+  };
+}
+
+/** CH+/CH- arrive as ChannelUp/Down, PageUp/Down, or the LG key codes 427/428. */
+function keyName(e: KeyboardEvent): string {
+  if (e.keyCode === 427) return "ChannelUp";
+  if (e.keyCode === 428) return "ChannelDown";
+  return e.key === "PageUp" ? "ChannelUp" : e.key === "PageDown" ? "ChannelDown" : e.key;
+}
+
+export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tuner?: Tuner }) {
+  const lineup = useLiveData(() => getJson<IptvChannel[]>("/api/iptv/channels"), 30_000, []);
+  const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide"), 30_000, []);
+  const channels = [...(lineup.data ?? [])].sort((a, b) => a.number - b.number);
+
+  const [phase, setPhase] = useState<Phase>("list");
+  const [current, setCurrent] = useState<IptvChannel | null>(null);
+  const [focus, setFocus] = useState(0);
+  const [typed, setTyped] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  // One attempt: the sources to try in order, and which one is on the air.
+  const attempt = useRef<{ channel: IptvChannel; order: Source[]; i: number } | null>(null);
+  const phaseRef = useRef<Phase>("list");
+  const digits = useRef({ text: "", timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  const setPhaseBoth = (p: Phase) => { phaseRef.current = p; setPhase(p); };
+
+  const tuneCurrent = () => {
+    const a = attempt.current!;
+    tuner.tune(a.order[a.i] === "backup" ? a.channel.backupSource! : a.channel.source);
+  };
+
+  const start = (channel: IptvChannel) => {
+    const order: Source[] = !channel.backupSource ? ["primary"] : channel.preferred === "backup" ? ["backup", "primary"] : ["primary", "backup"];
+    attempt.current = { channel, order, i: 0 };
+    setCurrent(channel);
+    setPhaseBoth("tuning");
+    tuneCurrent();
+  };
+
+  const leavePlayback = () => {
+    tuner.stop();
+    attempt.current = null;
+    setCurrent(null);
+    setPhaseBoth("list");
+  };
+
+  const step = (d: 1 | -1) => {
+    if (!channels.length) return;
+    const at = current ? channels.findIndex((c) => c.id === current.id) : focus;
+    start(channels[(at + d + channels.length) % channels.length]);
+  };
+
+  /** Returns whether the key was used. */
+  const onKey = (key: string): boolean => {
+    if (/^(Digit)?\d$/.test(key)) {
+      const d = digits.current;
+      d.text = (d.text + key.slice(-1)).slice(-4);
+      setTyped(d.text);
+      clearTimeout(d.timer);
+      d.timer = setTimeout(() => {
+        const picked = keyRef.current.channels.find((c) => c.number === Number(d.text));
+        d.text = "";
+        setTyped("");
+        if (picked) keyRef.current.start(picked);
+      }, DIGIT_WINDOW_MS);
+    } else if (key === "ChannelUp") step(1);
+    else if (key === "ChannelDown") step(-1);
+    else if (isBack(key) || key === "Back") {
+      if (phase === "list") document.querySelector<HTMLAnchorElement>("a.tv-sub-back")?.click();
+      else leavePlayback();
+    } else if (phase === "list" && channels.length) {
+      if (key === "ArrowUp") setFocus(Math.max(focus - 1, 0));
+      else if (key === "ArrowDown") setFocus(Math.min(focus + 1, channels.length - 1));
+      else if (key === "Enter") start(channels[focus]);
+      else return false;
+    } else return false;
+    return true;
+  };
+
+  // Listeners registered once read the latest closures through this ref.
+  const keyRef = useRef({ onKey, channels, start });
+  keyRef.current = { onKey, channels, start };
+
+  useEffect(() => tuner.subscribe((e) => {
+    if (e.type === "key") return void keyRef.current.onKey(e.key);
+    const a = attempt.current;
+    if (!a || phaseRef.current !== "tuning") return; // a late answer for an abandoned tune
+    const source = a.order[a.i];
+    if (e.type === "playing") {
+      report({ event: "started", channelId: a.channel.id, source });
+      return setPhaseBoth("playing");
+    }
+    report({ event: "source_error", channelId: a.channel.id, source, reason: e.reason });
+    if (a.i + 1 < a.order.length) {
+      a.i++;
+      report({ event: "fallback", channelId: a.channel.id, source: a.order[a.i], reason: e.reason });
+      tuneCurrent();
+    } else {
+      report({ event: "unavailable", channelId: a.channel.id, source, reason: e.reason });
+      tuner.stop();
+      setPhaseBoth("unavailable");
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [tuner]);
+
+  // Leaving the screen releases the tuner.
+  useEffect(() => () => { tuner.stop(); clearTimeout(digits.current.timer); }, [tuner]);
+
+  // The tuner paints below the page while a channel is on.
+  useEffect(() => {
+    document.body.classList.toggle("iptv-live", phase === "tuning" || phase === "playing");
+    return () => document.body.classList.remove("iptv-live");
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase === "list") box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
+  }, [focus, phase, channels.length]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => { if (keyRef.current.onKey(keyName(e))) e.preventDefault(); };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  const typedBanner = typed && <p className="iptv-live-banner" role="status">{typed}</p>;
+
+  if (phase === "tuning" || phase === "playing") {
+    return <>
+      <p className="iptv-live-banner" role="status">{current?.number} {current?.name}{phase === "tuning" ? " · Tuning…" : ""}</p>
+      {typedBanner}
+    </>;
+  }
+
+  const t = Date.now();
+  return (
+    <TileFrame {...frame}>
+      {typedBanner}
+      {phase === "unavailable" && <p role="alert" className="tv-sub-empty">This channel isn't available right now.</p>}
+      {phase === "list" && <>
+        {lineup.failing && !lineup.data && <p role="status">Live TV isn't available right now.</p>}
+        {!lineup.data && !lineup.failing && <p role="status">Loading channels…</p>}
+        {lineup.data && !channels.length && <p className="tv-sub-empty">No channels are available right now.</p>}
+        {!!channels.length && <div ref={box}>
+          <ul className="tv-sub-list iptv-lineup" aria-label="Channel lineup">
+            {channels.map((c, i) => {
+              const { now, next } = nowNext(guide.data?.[c.id], t);
+              return <li key={c.id}>
+                <button type="button" className="tv-sub-item tv-pick" data-i={i} tabIndex={focus === i ? 0 : -1} onClick={() => { setFocus(i); start(c); }}>
+                  <h2><span className="iptv-number">{c.number}</span>{c.name}{c.kind === "RADIO" ? " · Radio" : ""}</h2>
+                  {now && <span className="tv-sub-meta iptv-now">Now · {now.title}</span>}
+                  {next && <span className="tv-sub-meta iptv-now">Next · {next.title}</span>}
+                </button>
+              </li>;
+            })}
+          </ul>
+        </div>}
+      </>}
+    </TileFrame>
+  );
+}
