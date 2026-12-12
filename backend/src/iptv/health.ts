@@ -19,14 +19,19 @@ export const dbTargets = (db: PrismaClient) => async (): Promise<ProbeTargets> =
   return { interfaceName: (await getIptvSettings(db)).interfaceName, sources: rows.flatMap((r) => (r.backupSource ? [r.source, r.backupSource] : [r.source])) };
 };
 
-const withTimeout = <T>(p: Promise<T>) =>
-  Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("probe timeout")), TIMEOUT_MS).unref())]);
+const withTimeout = <T>(p: Promise<T>) => {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("probe timeout")), TIMEOUT_MS); });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+};
 
 /** Channel health from the host iptv-probe. It never throws into a request: no answer means "unchecked". */
 export class ProbeHealth implements ChannelHealth {
   private readings = new Map<string, Health>();
   private lastSuccess: number;
   private found: boolean | null = null;
+  private pushed = false; // the probe holds our latest targets
+  private targetCount = 0;
   private timer: NodeJS.Timeout | null = null;
   private agent: Agent | null = null;
   private readonly now: () => number;
@@ -79,14 +84,19 @@ export class ProbeHealth implements ChannelHealth {
       this.readings = next;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
       this.lastSuccess = this.now();
+      // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
+      if (!this.pushed || (this.targetCount > 0 && next.size === 0)) await this.refreshTargets();
     } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
   }
 
   async refreshTargets() {
+    this.pushed = false;
     try {
       const targets = await this.opts.loadTargets?.();
       if (!targets) return;
+      this.targetCount = targets.sources.length;
       await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
+      this.pushed = true;
     } catch { /* the next refresh or restart will retry */ }
   }
 

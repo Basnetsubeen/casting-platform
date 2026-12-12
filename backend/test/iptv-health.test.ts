@@ -55,3 +55,25 @@ it("refreshTargets sends active sources, backups and the saved interface", async
   expect(findMany.mock.calls[0][0].where).toEqual({ isActive: true });
   expect(pushTargets).toHaveBeenCalledWith({ interfaceName: "eth1", sources: [P, B, "udp://239.1.1.7:1"] });
 });
+
+it("poll re-pushes targets when the probe came back empty", async () => {
+  const pushTargets = vi.fn(async () => {});
+  const targets = { interfaceName: null, sources: [P] };
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, loadTargets: async () => targets, pushTargets, fetchResults: async () => ({ results: {} }) as never });
+  await h.refreshTargets();
+  expect(pushTargets).toHaveBeenCalledTimes(1);
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+});
+
+it("poll pushes targets once the probe comes up after a failed first push", async () => {
+  let up = false;
+  const pushTargets = vi.fn(async () => { if (!up) throw new Error("down"); });
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources: [P] }), pushTargets, fetchResults: async () => ({ results: { [P]: reading("healthy") } }) as never });
+  await h.refreshTargets();
+  up = true;
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+});
