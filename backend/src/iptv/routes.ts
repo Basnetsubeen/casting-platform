@@ -1,0 +1,101 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { requirePermission } from "../auth.js";
+import { fromGuestWifi } from "../guest-network.js";
+import { zodMessage } from "../zod-message.js";
+import { parseSource } from "./source.js";
+
+export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
+export type ChannelHealth = {
+  view(c: { id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
+  probeStale(): boolean;
+  refreshTargets?(): Promise<void>;
+};
+const unchecked: Health = { status: "unchecked", checkedAt: null };
+export const noHealth: ChannelHealth = {
+  view: (c) => ({ primary: unchecked, backup: c.backupSource ? unchecked : null, preferred: "primary" }),
+  probeStale: () => false,
+};
+
+const source = z.string().trim().max(2048).refine((v) => !!parseSource(v), "Enter a udp:// or rtp:// multicast address (224.0.0.0-239.255.255.255) with a port");
+const normalised = z.string().transform((v) => parseSource(v) as string);
+const channel = z.object({
+  number: z.number().int().min(1).max(9999),
+  name: z.string().trim().min(1).max(80),
+  kind: z.enum(["TV", "RADIO"]),
+  source: source.pipe(normalised),
+  backupSource: source.pipe(normalised).nullable().optional(),
+  guideId: z.string().trim().min(1).max(128).nullable().optional(),
+  isActive: z.boolean(),
+});
+const version = z.number().int().min(1).max(2_147_483_647);
+const update = channel.extend({ version });
+const deletion = z.object({ version: z.coerce.number().pipe(version) });
+const orderBy = { number: "asc" } as const;
+const publicFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true } as const;
+const duplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+const STALE = "This channel changed or was removed. Reload the lineup.";
+
+export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth) {
+  const channels = db.iptvChannel;
+  const canManage = requirePermission("content.manage");
+  const refresh = () => void health.refreshTargets?.().catch(() => {});
+  // Checked in onRequest so an anonymous write is refused before the body is read.
+  const write = { onRequest: canManage, preHandler: canManage };
+  const guard = (req: FastifyRequest, reply: FastifyReply) => (fromGuestWifi(req.ip) ? reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." }) : undefined);
+
+  app.get("/api/iptv/channels", async (req, reply) => {
+    if (guard(req, reply)) return reply;
+    reply.header("Cache-Control", "no-store");
+    const rows = await channels.findMany({ where: { isActive: true }, orderBy, select: publicFields });
+    return rows.map((row) => ({ ...row, preferred: health.view(row).preferred }));
+  });
+
+  app.get("/api/admin/iptv/channels", { preHandler: canManage }, async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const rows = await channels.findMany({ orderBy });
+    return { channels: rows.map((row) => ({ ...row, health: health.view(row) })), probeStale: health.probeStale() };
+  });
+
+  app.post("/api/admin/iptv/channels", write, async (req, reply) => {
+    const parsed = channel.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if (parsed.data.backupSource === parsed.data.source) return reply.badRequest("Use a different address for the backup source.");
+    try {
+      const created = await channels.create({ data: parsed.data });
+      refresh();
+      return reply.code(201).send(created);
+    } catch (error) {
+      if (duplicate(error)) return reply.conflict("That channel number is already in use.");
+      throw error;
+    }
+  });
+
+  app.put("/api/admin/iptv/channels/:id", write, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = update.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const { version, ...data } = parsed.data;
+    if (data.backupSource === data.source) return reply.badRequest("Use a different address for the backup source.");
+    try {
+      const result = await channels.updateMany({ where: { id, version }, data: { ...data, version: { increment: 1 } } });
+      if (!result.count) return reply.conflict(STALE);
+      refresh();
+      return reply.code(204).send();
+    } catch (error) {
+      if (duplicate(error)) return reply.conflict("That channel number is already in use.");
+      throw error;
+    }
+  });
+
+  app.delete("/api/admin/iptv/channels/:id", write, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = deletion.safeParse(req.query);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const result = await channels.deleteMany({ where: { id, version: parsed.data.version } });
+    if (!result.count) return reply.conflict(STALE);
+    refresh();
+    return reply.code(204).send();
+  });
+}

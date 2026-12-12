@@ -415,3 +415,21 @@ model PmsEvent {
 
   @@index([at])
 }
+
+enum IptvChannelKind {
+  TV
+  RADIO
+}
+
+/// One hotel-wide multicast lineup. Sources are normalised udp:// or rtp:// addresses.
+model IptvChannel {
+  id           String          @id @default(cuid())
+  number       Int             @unique
+  name         String
+  kind         IptvChannelKind
+  source       String
+  backupSource String?
+  guideId      String?
+  isActive     Boolean         @default(false)
+  version      Int             @default(1)
+}

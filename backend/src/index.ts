@@ -38,6 +38,7 @@ import { join } from "node:path";
 import { PrismaMediaStore } from "./media/store.js";
 import { Uploads } from "./media/uploads.js";
 import { registerMediaRoutes } from "./media/routes.js";
+import { noHealth, registerIptvRoutes } from "./iptv/routes.js";
 
 const app = Fastify({ logger: true });
 const port = Number(process.env.BACKEND_PORT ?? 4000);
@@ -443,6 +444,7 @@ mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
 registerMediaRoutes(app, { dir: MEDIA_DIR });
+registerIptvRoutes(app, prisma, noHealth);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();
