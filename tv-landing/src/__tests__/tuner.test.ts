@@ -47,4 +47,53 @@ describe("tuner", () => {
     expect(calls[0]).toMatchObject({ channelType: "IP", ip: "239.1.1.5", port: 1234, ipBroadcastType: "RTP" });
     expect(seen).toEqual(["playing"]);
   });
+
+  describe("hcap tune timeout", () => {
+    const setup = () => {
+      vi.useFakeTimers();
+      const calls: { onSuccess(): void; onFailure(): void }[] = [];
+      const stop = vi.fn();
+      (window as unknown as { hcap: unknown }).hcap = {
+        channel: { ChannelType: { IP: "IP" }, IpBroadcastType: { UDP: "UDP", RTP: "RTP" }, requestChangeCurrentChannel: (o: never) => { calls.push(o); }, stopCurrentChannel: stop },
+      };
+      const t = createHcapTuner();
+      const seen: unknown[] = [];
+      t.subscribe((e) => seen.push(e));
+      return { t, calls, seen };
+    };
+    afterEach(() => vi.useRealTimers());
+
+    it("no callback within 10 s fails once with no_signal", () => {
+      const { t, seen } = setup();
+      t.tune("udp://239.1.1.5:1234");
+      vi.advanceTimersByTime(9_999);
+      expect(seen).toEqual([]);
+      vi.advanceTimersByTime(30_000);
+      expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "udp://239.1.1.5:1234" }]);
+    });
+
+    it("a callback before 10 s means no timeout event", () => {
+      const { t, calls, seen } = setup();
+      t.tune("udp://239.1.1.5:1234");
+      vi.advanceTimersByTime(5_000);
+      calls[0].onSuccess();
+      vi.advanceTimersByTime(20_000);
+      expect(seen.map((e) => (e as { type: string }).type)).toEqual(["playing"]);
+    });
+
+    it("stop() or a retune before 10 s cancels the old timer", () => {
+      const { t, seen } = setup();
+      t.tune("udp://239.1.1.5:1234");
+      t.stop();
+      vi.advanceTimersByTime(20_000);
+      expect(seen).toEqual([]);
+      t.tune("udp://239.1.1.5:1234");
+      vi.advanceTimersByTime(6_000);
+      t.tune("udp://239.1.1.6:1234");
+      vi.advanceTimersByTime(6_000);
+      expect(seen).toEqual([]);
+      vi.advanceTimersByTime(5_000);
+      expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "udp://239.1.1.6:1234" }]);
+    });
+  });
 });
