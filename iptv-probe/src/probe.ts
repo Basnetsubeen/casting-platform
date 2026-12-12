@@ -38,7 +38,8 @@ export const dgramJoin: JoinFn = (group, port, iface, ms, onPacket) =>
     const timer = setTimeout(() => finish(), ms);
     sock.on("error", finish);
     sock.on("message", onPacket);
-    sock.bind(port, () => {
+    // Bound to the group, not 0.0.0.0, so parallel probes sharing a port don't see each other's streams.
+    sock.bind({ port, address: group }, () => {
       try { sock.addMembership(group, iface); joined = true; } catch (e) { finish(e as Error); }
     });
   });
@@ -48,6 +49,7 @@ export class Prober {
   private readonly now: () => number;
   private readonly windowMs: number;
   private readonly intervalMs: number;
+  private readonly concurrency: number;
   private interfaceName: string | null = null;
   private sources: string[] = [];
   private data = new Map<string, Result>();
@@ -56,11 +58,13 @@ export class Prober {
   private rerun = false;
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(opts: { join: JoinFn; now?: () => number; windowMs?: number; intervalMs?: number }) {
+  constructor(opts: { join: JoinFn; now?: () => number; windowMs?: number; intervalMs?: number; concurrency?: number }) {
     this.join = opts.join;
     this.now = opts.now ?? Date.now;
     this.windowMs = opts.windowMs ?? 3000;
     this.intervalMs = opts.intervalMs ?? 5 * 60_000;
+    // 8 at a time: 300 sources x 3 s finish in about 2 minutes, well inside the 15-minute stale window.
+    this.concurrency = opts.concurrency ?? 8;
   }
 
   start(): void {
@@ -111,19 +115,25 @@ export class Prober {
   private async run(): Promise<void> {
     const addr = ifaceAddress(this.interfaceName);
     if (addr) {
-      for (const source of [...this.sources]) {
-        const p = parseSource(source);
-        let ok = false;
-        if (p) {
-          try {
-            await this.join(p.group, p.port, addr, this.windowMs, (b) => { if (!ok && hasTsPacket(b, p.rtp)) ok = true; });
-          } catch { /* join failed: unhealthy */ }
-        }
-        if (this.sources.includes(source)) {
-          this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt: new Date(this.now()).toISOString() });
-        }
-      }
+      const queue = [...this.sources];
+      const worker = async () => {
+        for (let source = queue.shift(); source !== undefined; source = queue.shift()) await this.check(source, addr);
+      };
+      await Promise.all(Array.from({ length: Math.min(this.concurrency, queue.length) }, worker));
     }
     this.lastRun = new Date(this.now()).toISOString();
+  }
+
+  private async check(source: string, addr: string): Promise<void> {
+    const p = parseSource(source);
+    let ok = false;
+    if (p) {
+      try {
+        await this.join(p.group, p.port, addr, this.windowMs, (b) => { if (!ok && hasTsPacket(b, p.rtp)) ok = true; });
+      } catch { /* join failed: unhealthy */ }
+    }
+    if (this.sources.includes(source)) {
+      this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt: new Date(this.now()).toISOString() });
+    }
   }
 }
