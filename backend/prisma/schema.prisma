@@ -470,3 +470,27 @@ model RoomRequest {
 
   @@index([roomId, createdAt])
 }
+
+// Used only by the separately deployed central monitoring service.
+model FleetHotel {
+  id          String    @id
+  name        String
+  region      String
+  keyHash     String?
+  received    DateTime?
+  captured    DateTime?
+  rooms       Int       @default(0)
+  inactive    Int       @default(0)
+  tablets     Int       @default(0)
+  overdue     Int       @default(0)
+  devices     Int       @default(0)
+  faults      Int       @default(0)
+  unknown     Int       @default(0)
+  requests    Int       @default(0)
+  managerDown Boolean   @default(false)
+  issues      Boolean   @default(false)
+  inventory   Json?
+
+  @@index([received])
+  @@index([region, name, id])
+}

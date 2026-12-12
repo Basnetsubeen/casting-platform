@@ -1,3 +1,4 @@
+import type { Observation } from "./fleet/report.js";
 import { z } from "zod";
 
 export const scene = z.enum(["Bright", "Cinema", "Reading", "All off", "Sleep"]);
@@ -118,7 +119,22 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       waiting.values().next().value?.();
     }
   }
+  // Reuse tablet readings. Central monitoring must never poll physical equipment.
+  const observed = new Map<string, Pick<Observation, "status" | "checked">>();
   return {
+    observations(): Observation[] {
+      const rows: Observation[] = [];
+      for (const [room, m] of mappings) {
+        const add = (kind: Observation["kind"], label: Observation["label"], id?: string) => {
+          if (id) rows.push({ room, kind, label, ...(observed.get(id) ?? { status: "unknown", checked: null }) });
+        };
+        for (const [name,id] of Object.entries(m.lights)) add("light",name as Observation["label"],id);
+        for (const [name,id] of Object.entries(m.shades)) add("shade",name as Observation["label"],id);
+        add("climate", "Climate", m.climate);
+        add("media", "TV", m.tv);
+      }
+      return rows;
+    },
     async snapshot(room: string) {
       const m = mappings.get(room);
       if (!m) return null;
@@ -138,6 +154,12 @@ export function roomControls(env: NodeJS.ProcessEnv) {
         }
       }
       await Promise.all(Array.from({ length: 4 }, poll));
+      if (env.FLEET_URL) {
+        const checked = new Date().toISOString();
+        for (const id of [m.climate, m.tv, ...Object.values(m.lights), ...Object.values(m.shades)]) {
+          if (id) observed.set(id, { status: readings.has(id) ? "online" : "unavailable", checked });
+        }
+      }
       const group = (items: Record<string, string>) =>
         Object.entries(items).map(([name, id]) => ({ name, state: readings.get(id)?.state ?? null }));
       const climate = readings.get(m.climate ?? "");

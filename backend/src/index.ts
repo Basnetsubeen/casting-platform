@@ -1,3 +1,4 @@
+import { startReporter } from "./fleet/reporter.js";
 import { registerTablets } from "./tablets.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -447,7 +448,8 @@ registerWifiRoutes(app);
 registerTvRoutes(app);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
-registerTablets(app, prisma);
+const roomDevices = registerTablets(app, prisma);
+startReporter(app, prisma, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }, roomDevices.observations);
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));

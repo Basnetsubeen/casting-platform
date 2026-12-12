@@ -6,6 +6,9 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },
+  async redirects() {
+    return process.env.FLEET_CONSOLE === "1" ? [{ source: "/", destination: "/fleet", permanent: false }] : [];
+  },
   async rewrites() {
     return [
       {

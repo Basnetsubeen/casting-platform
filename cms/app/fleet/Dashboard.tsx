@@ -1,0 +1,749 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Activity,
+  ArrowLeft,
+  BedDouble,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Globe2,
+  Monitor,
+  Plus,
+  RefreshCw,
+  Search,
+  Tablet,
+  X,
+} from "lucide-react";
+
+type Status = "healthy" | "attention" | "offline" | "waiting" | "revoked";
+type Room = { number: string; active: boolean; status: string; tablet: string | null; requests: number };
+type Device = {
+  room: string | null;
+  id?: string;
+  kind: string;
+  platform?: string;
+  label?: string;
+  status: string;
+  checked: string | null;
+  seen?: string | null;
+};
+type Counts = {
+  rooms: number;
+  tablets: number;
+  devices: number;
+  faults: number;
+  overdue: number;
+  unknown: number;
+  requests: number;
+};
+type Hotel = Counts & {
+  id: string;
+  name: string;
+  region: string;
+  captured: string | null;
+  received: string | null;
+  status: Status;
+  managerDown: boolean;
+  inactive: number;
+};
+type Detail = Hotel & { inventory: { rooms: Room[]; devices: Device[]; controls: Device[] } | null };
+type List = {
+  total: number;
+  size: number;
+  rows: Hotel[];
+  summary: Counts & {
+    hotels: number;
+    online: number;
+    offline: number;
+    attention: number;
+    waiting: number;
+    revoked: number;
+  };
+};
+type Key = { id: string; key: string | null };
+export type Client = (path: string, body?: object, signal?: AbortSignal) => Promise<List | Detail | Key>;
+type Props = {
+  call: Client;
+  admin?: boolean;
+  account?: ReactNode;
+  audit?: ReactNode;
+  users?: ReactNode;
+  demo?: boolean;
+};
+const fmt = (n: number) => n.toLocaleString("en-US");
+const date = (t?: string | null) => (t ? new Date(t).toLocaleString() : "No report");
+const labels: Record<string, string> = {
+  healthy: "Reporting",
+  attention: "Needs attention",
+  offline: "Offline",
+  waiting: "Awaiting report",
+  revoked: "Revoked",
+  tablets: "Overdue iPads",
+  devices: "Device faults",
+  requests: "Open requests",
+  all: "All hotels",
+  unknown: "Unknown",
+  overdue: "Overdue",
+  unassigned: "Unassigned",
+};
+const live = (hotel: Hotel) => ["healthy", "attention"].includes(hotel.status);
+const fault = (d: Device) => ["offline", "degraded", "unavailable"].includes(d.status);
+const age = (t: string | null) => {
+  if (!t) return "—";
+  const secs = Math.max(0, Math.floor((Date.now() - Date.parse(t)) / 1000));
+  return secs < 60
+    ? "Just now"
+    : secs < 3600
+      ? Math.floor(secs / 60) + " min ago"
+      : secs < 86400
+        ? Math.floor(secs / 3600) + " hr ago"
+        : Math.floor(secs / 86400) + " d ago";
+};
+function Badge({ status }: { status: string }) {
+  return (
+    <span className={"fl-badge " + status}>
+      {labels[status] || status.charAt(0).toUpperCase() + status.slice(1)}
+    </span>
+  );
+}
+function SearchBox({ value, set, placeholder }: { value: string; set: (v: string) => void; placeholder: string }) {
+  return (
+    <label className="fl-search">
+      <Search size={17} />
+      <input
+        type="search"
+        aria-label={placeholder}
+        maxLength={100}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+    </label>
+  );
+}
+function Pager({ page, total, set }: { page: number; total: number; set: (v: number) => void }) {
+  return (
+    <footer className="fl-flex fl-pager">
+      <span>
+        {total
+          ? fmt((page - 1) * 25 + 1) + "–" + fmt(Math.min(page * 25, total)) + " of " + fmt(total)
+          : "No results"}
+      </span>
+      <div>
+        <button className="fl-btn" disabled={page <= 1} aria-label="Previous page" onClick={() => set(page - 1)}>
+          <ChevronLeft size={16} />
+        </button>
+        <button
+          className="fl-btn"
+          disabled={page * 25 >= total}
+          aria-label="Next page"
+          onClick={() => set(page + 1)}
+        >
+          <ChevronRight size={16} />
+        </button>
+      </div>
+    </footer>
+  );
+}
+
+function Inventory({ hotel }: { hotel: Detail }) {
+  const [section, select] = useState("Rooms");
+  const [q, search] = useState("");
+  const [filter, setFilter] = useState("");
+  const [room, setRoom] = useState("");
+  const [page, go] = useState(1);
+  if (!hotel.inventory) return <p className="fl-panel fl-empty">Waiting for the first hotel report.</p>;
+  const inv = hotel.inventory;
+  const all = [...inv.devices, ...inv.controls];
+  const rooms = section === "Rooms",
+    devices = section === "Devices";
+  const needle = q.trim().toLowerCase();
+  const grouped = new Map<string, Device[]>();
+  for (const d of all)
+    if (d.room) {
+      if (!grouped.has(d.room)) grouped.set(d.room, []);
+      grouped.get(d.room)!.push(d);
+    }
+  const options = devices
+    ? ["faults", "offline", "degraded", "unknown", "online", "unavailable", "unassigned"]
+    : rooms
+      ? ["requests", "inactive", "faults", "overdue", "unassigned"]
+      : ["overdue", "online", "unassigned"];
+  const roomRows = inv.rooms.filter(
+    (r) =>
+      (rooms || !!r.tablet || filter === "unassigned") &&
+      r.number.toLowerCase().includes(needle) &&
+      (!filter ||
+        r.status === filter ||
+        (filter === "requests" && r.requests) ||
+        (filter === "inactive" && !r.active) ||
+        (filter === "faults" && grouped.get(r.number)?.some(fault))),
+  );
+  const endpoints = all.filter(
+    (d) =>
+      (!room || d.room === room) &&
+      [d.room, d.id, d.platform, d.kind, d.label].join(" ").toLowerCase().includes(needle) &&
+      (!filter ||
+        filter === d.status ||
+        (filter === "faults" && fault(d)) ||
+        (filter === "unassigned" && !d.room)),
+  );
+  const total = devices ? endpoints.length : roomRows.length;
+  const current = Math.min(page, Math.max(1, Math.ceil(total / 25))),
+    start = (current - 1) * 25;
+  const change = (s: string, r = "") => {
+    select(s);
+    setRoom(r);
+    search("");
+    setFilter("");
+    go(1);
+  };
+  return (
+    <>
+      {!live(hotel) && (
+        <p className="fl-warning">
+          Historical inventory from {date(hotel.captured)}. Current room and device status is unknown.
+        </p>
+      )}
+      {hotel.managerDown && (
+        <p className="fl-warning">Device manager unreachable. Previously reported devices are marked unknown.</p>
+      )}
+      <div className="fl-panel">
+        <nav className="fl-tabs">
+          {["Rooms", "iPads", "Devices"].map((s, i) => (
+            <button
+              key={s}
+              className="fl-tab"
+              aria-label={s}
+              aria-pressed={s === section}
+              onClick={() => change(s)}
+            >
+              {s} <span>{fmt([hotel.rooms, hotel.tablets, hotel.devices][i])}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="fl-tools">
+          {room && (
+            <button className="fl-btn" onClick={() => change(section)}>
+              Room {room} <X size={15} />
+            </button>
+          )}
+          <SearchBox
+            value={q}
+            placeholder={devices ? "Find room, type or device ID" : "Find room number"}
+            set={(v) => {
+              search(v);
+              go(1);
+            }}
+          />
+          <select
+            aria-label="Inventory status"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              go(1);
+            }}
+          >
+            <option value="">All statuses</option>
+            {options.map((k) => (
+              <option key={k} value={k}>
+                {k === "faults" ? "Device faults" : labels[k] || k}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="fl-scroll">
+          <table>
+            <thead>
+              <tr>
+                {(devices
+                  ? ["Device / control", "Room", "Source", "Status", "Last check", "Last seen"]
+                  : ["Room", "In service", "iPad", "Last check-in", "Requests", "Devices"]
+                ).map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {devices
+                ? endpoints.slice(start, start + 25).map((d) => (
+                    <tr key={d.id || JSON.stringify([d.room, d.kind, d.label])}>
+                      <td>
+                        <b>{d.label || d.kind.toUpperCase()}</b>
+                        <small>{d.id || d.kind}</small>
+                      </td>
+                      <td>{d.room || "Unassigned"}</td>
+                      <td>{d.platform || "Room controller"}</td>
+                      <td>
+                        <Badge status={live(hotel) ? d.status : "unknown"} />
+                      </td>
+                      <td>{date(d.checked)}</td>
+                      <td>{d.id ? date(d.seen) : "—"}</td>
+                    </tr>
+                  ))
+                : roomRows.slice(start, start + 25).map((r) => {
+                    const items = grouped.get(r.number) ?? [],
+                      bad = items.filter(fault).length;
+                    return (
+                      <tr key={r.number}>
+                        <td>
+                          <b>Room {r.number}</b>
+                        </td>
+                        <td>{r.active ? "Yes" : "No"}</td>
+                        <td>
+                          <Badge status={live(hotel) || !r.tablet ? r.status : "unknown"} />
+                        </td>
+                        <td>{date(r.tablet)}</td>
+                        <td>{r.requests}</td>
+                        <td>
+                          {items.length ? (
+                            <button
+                              className="fl-link"
+                              aria-label={"View devices for room " + r.number}
+                              onClick={() => change("Devices", r.number)}
+                            >
+                              {items.length} {items.length === 1 ? "device" : "devices"}
+                              {bad && live(hotel) ? " · " + bad + (bad === 1 ? " fault" : " faults") : ""}{" "}
+                              <ChevronRight size={15} />
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+            </tbody>
+          </table>
+        </div>
+        <Pager page={current} total={total} set={go} />
+      </div>
+      <p className="fl-note">
+        {devices
+          ? "Devices include managed hardware and separate room control endpoints. Controls rely on recent tablet observations. A TV can have both entries."
+          : "iPads are identified by their assigned room. Use Unassigned to find rooms without one. Overdue means the iPad was silent for over 100 seconds at the time of the report."}
+      </p>
+    </>
+  );
+}
+
+type Operation = { action: "register" | "rotate" | "revoke"; id?: string };
+function Enrollment({
+  call,
+  op,
+  close,
+  done,
+}: {
+  call: Client;
+  op: Operation;
+  close: () => void;
+  done: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [result, set] = useState<Key>(),
+    [busy, lock] = useState(false),
+    [error, fail] = useState("");
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const add = op.action === "register";
+  const title = add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
+  return (
+    <dialog
+      className="fl-dialog"
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <header className="fl-flex">
+        <h2>{result ? "Reporting key" : title}</h2>
+        <button className="fl-btn" disabled={busy} onClick={close} aria-label="Close">
+          <X size={16} />
+        </button>
+      </header>
+      {result ? (
+        <>
+          <p>Save this key in the appliance’s secret store. It is shown only once.</p>
+          <pre>
+            {"FLEET_URL=" + location.origin + "\nFLEET_HOTEL_ID=" + result.id + "\nFLEET_REPORT_KEY=" + result.key}
+          </pre>
+          <button className="fl-btn fl-primary" onClick={close}>
+            Done
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            lock(true);
+            fail("");
+            const data = Object.fromEntries(new FormData(e.currentTarget));
+            try {
+              const r = (await call(
+                add ? "" : "/" + op.id + "/" + op.action,
+                data,
+                AbortSignal.timeout(15000),
+              )) as Key;
+              done();
+              if (r.key) set(r);
+              else close();
+            } catch (ex) {
+              fail((ex as Error).message);
+            } finally {
+              lock(false);
+            }
+          }}
+        >
+          {add ? (
+            <>
+              <label>
+                Hotel name
+                <input name="name" maxLength={100} required />
+              </label>
+              <label>
+                Hotel ID
+                <input
+                  name="id"
+                  placeholder="sydney-01"
+                  pattern={"[a-z0-9][a-z0-9\\-]{1,62}"}
+                  maxLength={63}
+                  required
+                />
+              </label>
+              <label>
+                Region
+                <input name="region" maxLength={64} required />
+              </label>
+            </>
+          ) : (
+            <p>
+              The current key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new
+              key is installed.
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <button className="fl-btn fl-primary" disabled={busy}>
+            {busy ? "Saving…" : title}
+          </button>
+        </form>
+      )}
+    </dialog>
+  );
+}
+
+export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
+  const [area, setArea] = useState("Hotels");
+  const [q, search] = useState(""),
+    [filter, choose] = useState("all"),
+    [page, go] = useState(1);
+  const [id, select] = useState("");
+  const [op, manage] = useState<Operation>();
+  const [revision, refresh] = useState(0);
+  const [data, setData] = useState<{ path: string; value: List | Detail; at: Date }>();
+  const [error, fail] = useState(""),
+    [loading, load] = useState(false);
+  const path = id ? "/" + id : "?" + new URLSearchParams({ q, filter, page: String(page) });
+  const update = () => refresh((r) => r + 1);
+  useEffect(() => {
+    if (area !== "Hotels") return;
+    let disposed = false,
+      timer: ReturnType<typeof setTimeout>;
+    const controller = new AbortController();
+    async function read() {
+      load(true);
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const value = (await call(path, undefined, controller.signal)) as List | Detail;
+        if (!disposed) {
+          setData({ path, value, at: new Date() });
+          fail("");
+        }
+      } catch {
+        if (!disposed) fail("Could not refresh. Check the fleet service and your connection.");
+      } finally {
+        clearTimeout(timeout);
+        if (!disposed) {
+          load(false);
+          timer = setTimeout(update, 30000);
+        }
+      }
+    }
+    timer = setTimeout(read, 180);
+    return () => {
+      disposed = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [path, call, revision, area]);
+  const list = !id && data?.path.startsWith("?") ? (data.value as List) : undefined;
+  const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
+  const summary = list?.summary;
+  const show = (roomId: string) => {
+    select(roomId);
+    window.scrollTo(0, 0);
+  };
+  const setFilter = (value: string) => {
+    choose(value);
+    go(1);
+  };
+  const home = () => {
+    setArea("Hotels");
+    show("");
+    search("");
+    setFilter("all");
+  };
+  const current = summary || hotel;
+  return (
+    <div className="fleet">
+      <header className="fl-top">
+        <div className="fl-wrap fl-flex">
+          <button className="fl-brand" onClick={home}>
+            <Globe2 size={26} /> Hotel fleet
+          </button>
+          <nav>
+            {(admin ? ["Hotels", "Users", "Audit log"] : ["Hotels"]).map((t) => (
+              <button key={t} aria-pressed={t === area} onClick={() => (t === "Hotels" ? home() : setArea(t))}>
+                {t}
+              </button>
+            ))}
+          </nav>
+          {demo ? <span>Interactive demo</span> : account}
+        </div>
+      </header>
+      <main className="fl-wrap">
+        {area !== "Hotels" ? (
+          <div className="fl-panel fl-admin">
+            <h1>{area}</h1>
+            {area === "Users" ? (
+              <>
+                <p>
+                  Administrators manage every hotel. Viewers can inspect all hotels without changing keys or
+                  accounts.
+                </p>
+                {users}
+              </>
+            ) : (
+              audit
+            )}
+          </div>
+        ) : (
+          <>
+            {id && (
+              <button className="fl-link fl-back" onClick={() => show("")}>
+                <ArrowLeft size={16} /> Back to hotels
+              </button>
+            )}
+            <div className="fl-flex fl-title">
+              <div>
+                <div className="fl-region">{id ? hotel?.region || id : "Central operations"}</div>
+                <h1>{id ? hotel?.name || id : "Fleet overview"}</h1>
+                {hotel && (
+                  <div className="fl-sub">
+                    <Badge status={hotel.status} /> {id} · Last report {date(hotel.captured)}
+                  </div>
+                )}
+              </div>
+              <div className="fl-actions">
+                <span className="fl-note" role="status">
+                  {loading
+                    ? "Refreshing…"
+                    : error
+                      ? "Refresh failed"
+                      : data
+                        ? "Updated " + data.at.toLocaleTimeString()
+                        : ""}
+                </span>
+                <button className="fl-btn" aria-label="Refresh" onClick={update}>
+                  <RefreshCw size={16} />
+                </button>
+                {admin && !id && (
+                  <button className="fl-btn fl-primary" onClick={() => manage({ action: "register" })}>
+                    <Plus size={17} /> Register hotel
+                  </button>
+                )}
+                {admin && hotel && (
+                  <>
+                    <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>
+                      Rotate key
+                    </button>
+                    {hotel.status !== "revoked" && (
+                      <button className="fl-btn" onClick={() => manage({ action: "revoke", id })}>
+                        Revoke key
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            {error && (
+              <p className="fl-warning" role="alert">
+                {error}{" "}
+                <button className="fl-link" onClick={update}>
+                  Retry
+                </button>
+              </p>
+            )}
+            {!error && current && (
+              <div className="fl-metrics">
+                {summary ? (
+                  <article>
+                    <Building2 />
+                    <span>Hotels</span>
+                    <strong>{fmt(summary.hotels)}</strong>
+                    <small>{fmt(summary.online)} reporting</small>
+                  </article>
+                ) : (
+                  <article>
+                    <Activity />
+                    <span>Service requests</span>
+                    <strong>{fmt(current.requests)}</strong>
+                    <small>Open at last report</small>
+                  </article>
+                )}
+                <article>
+                  <BedDouble />
+                  <span>Rooms</span>
+                  <strong>{fmt(current.rooms)}</strong>
+                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : "Across all hotels"}</small>
+                </article>
+                <article>
+                  <Tablet />
+                  <span>Enrolled iPads</span>
+                  <strong>{fmt(current.tablets)}</strong>
+                  <small>{fmt(current.overdue)} overdue</small>
+                </article>
+                <article>
+                  <Monitor />
+                  <span>Device endpoints</span>
+                  <strong>{fmt(current.devices)}</strong>
+                  <small>
+                    {fmt(current.faults)} {current.faults === 1 ? "fault" : "faults"} · {fmt(current.unknown)}{" "}
+                    unknown
+                  </small>
+                </article>
+              </div>
+            )}
+            {!error && summary && list && (
+              <>
+                <div className="fl-alerts">
+                  <CircleAlert size={18} />
+                  {(["offline", "attention", "waiting", "revoked"] as const).map((k) => (
+                    <button
+                      key={k}
+                      aria-pressed={filter === k}
+                      onClick={() => setFilter(filter === k ? "all" : k)}
+                    >
+                      <b>{fmt(summary[k])}</b> {labels[k]}
+                    </button>
+                  ))}
+                </div>
+                <section className="fl-panel">
+                  <div className="fl-tools">
+                    <h2>Hotels</h2>
+                    <SearchBox
+                      placeholder="Search name, ID or region"
+                      value={q}
+                      set={(s) => {
+                        search(s);
+                        go(1);
+                      }}
+                    />
+                    <select aria-label="Hotel status" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                      {[
+                        "all",
+                        "healthy",
+                        "attention",
+                        "offline",
+                        "waiting",
+                        "revoked",
+                        "tablets",
+                        "devices",
+                        "requests",
+                      ].map((k) => (
+                        <option value={k} key={k}>
+                          {k === "healthy" ? "Reporting normally" : labels[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="fl-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          {["Hotel", "Region", "Status", "Rooms", "iPads", "Devices", "Last report", ""].map(
+                            (t) => (
+                              <th key={t}>{t}</th>
+                            ),
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.rows.map((h) => (
+                          <tr key={h.id} className="fl-row" onClick={() => show(h.id)}>
+                            <td>
+                              <button className="fl-name">{h.name}</button>
+                              <small>{h.id}</small>
+                            </td>
+                            <td>{h.region}</td>
+                            <td>
+                              <Badge status={h.status} />
+                              {h.managerDown && live(h) && <small>Manager unreachable</small>}
+                            </td>
+                            <td>{h.captured ? fmt(h.rooms) : "—"}</td>
+                            <td>
+                              {h.captured ? fmt(h.tablets) : "—"}
+                              {live(h) && h.overdue > 0 && <small className="fl-fault">{h.overdue} overdue</small>}
+                            </td>
+                            <td>
+                              {h.captured ? fmt(h.devices) : "—"}
+                              {live(h) && h.faults > 0 && (
+                                <small className="fl-fault">
+                                  {h.faults} {h.faults === 1 ? "fault" : "faults"}
+                                </small>
+                              )}
+                            </td>
+                            <td title={date(h.captured)}>{age(h.captured)}</td>
+                            <td>
+                              <ChevronRight size={17} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!list.rows.length && (
+                    <p className="fl-empty">
+                      {summary.hotels ? "No matching hotels." : "No hotels registered."}
+                      {summary.hotels > 0 && (
+                        <button className="fl-link" onClick={home}>
+                          Reset search
+                        </button>
+                      )}
+                    </p>
+                  )}
+                  <Pager
+                    page={page}
+                    total={list.total}
+                    set={(n) => {
+                      go(n);
+                      window.scrollTo(0, 0);
+                    }}
+                  />
+                </section>
+                <p className="fl-note">
+                  Totals include last known inventory. Faults and overdue counts cover reporting hotels only. A
+                  hotel is offline after three minutes without a report.
+                </p>
+              </>
+            )}
+            {!error && hotel && <Inventory key={id} hotel={hotel} />}
+          </>
+        )}
+      </main>
+      {op && <Enrollment call={call} op={op} done={update} close={() => manage(undefined)} />}
+    </div>
+  );
+}

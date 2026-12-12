@@ -191,4 +191,5 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
       return reply.serviceUnavailable("Could not confirm the change. Check the room and try again.");
     }
   });
+  return controls;
 }
