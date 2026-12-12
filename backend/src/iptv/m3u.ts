@@ -30,7 +30,9 @@ export function parseM3u(text: string): { channels: ImportRow[]; rejected: Rejec
     if (number < 1 || number > 9999) return reject("Channel number must be 1–9999");
     if (seen.has(number)) return reject(`Duplicate channel number ${number}`);
     seen.add(number);
-    const name = (entry ? entry.text.slice(entry.text.lastIndexOf(",") + 1).trim() : "") || `Channel ${number}`;
+    // Blank the quoted attribute values first so a comma inside one isn't taken as the name separator.
+    const bare = entry?.text.replace(/"[^"]*"/g, (q) => " ".repeat(q.length)) ?? "";
+    const name = (bare.includes(",") ? entry!.text.slice(bare.lastIndexOf(",") + 1).trim() : "") || `Channel ${number}`;
     channels.push({
       number,
       name: name.slice(0, 80),

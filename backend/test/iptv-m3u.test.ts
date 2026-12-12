@@ -45,3 +45,12 @@ it("m3u: messy export", () => {
     { line: 12, text: "udp://@239.1.1.9:1234", reason: "Channel number must be 1–9999" },
   ]);
 });
+
+it("m3u: name edge cases", () => {
+  const { channels } = parseM3u([
+    '#EXTINF:-1 tvg-chno="5"', "udp://@239.1.1.5:1234",
+    '#EXTINF:-1 tvg-chno="6" group-title="A,B"', "udp://@239.1.1.6:1234",
+    '#EXTINF:-1 tvg-chno="7" group-title="A,B",Real Name', "udp://@239.1.1.7:1234",
+  ].join("\n"));
+  expect(channels.map((c) => c.name)).toEqual(["Channel 5", "Channel 6", "Real Name"]);
+});
