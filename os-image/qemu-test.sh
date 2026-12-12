@@ -133,7 +133,7 @@ check_grow_persistence() {
     ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u grow-persistence --no-pager -l | tail -30" >&2 || true
     exit 1
   fi
-  mnt=$(ssh "${SSH_OPTS[@]}" root@localhost "findmnt -no TARGET -S LABEL=persistence" 2>/dev/null || true)
+  mnt=$(ssh "${SSH_OPTS[@]}" root@localhost "findmnt -no TARGET -S LABEL=persistence | head -1" 2>/dev/null || true)
   size=$(ssh "${SSH_OPTS[@]}" root@localhost "df --output=size -B1 '$mnt' | tail -1 | tr -d ' '" 2>/dev/null || true)
   if [[ -z "$mnt" || ! "$size" =~ ^[0-9]+$ || "$size" -le 8589934592 ]]; then
     echo "FAIL: persistence mount '$mnt' is '$size' bytes, expected > 8 GiB ($label)" >&2
