@@ -81,7 +81,9 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const parsed = update.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const { version, ...data } = parsed.data;
-    if (data.backupSource === data.source) return reply.badRequest("Use a different address for the backup source.");
+    // An omitted backup keeps the stored one, so compare against that.
+    const backup = data.backupSource !== undefined ? data.backupSource : (await channels.findFirst({ where: { id }, select: { backupSource: true } }))?.backupSource;
+    if (backup === data.source) return reply.badRequest("Use a different address for the backup source.");
     try {
       const result = await channels.updateMany({ where: { id, version }, data: { ...data, version: { increment: 1 } } });
       if (!result.count) return reply.conflict(STALE);
@@ -107,13 +109,16 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
   app.post("/api/admin/iptv/import", { ...write, bodyLimit: 1_048_576 }, async (req, reply) => {
     if (typeof req.body !== "string") return reply.badRequest("Send the M3U file as text.");
     const { channels: rows, rejected } = parseM3u(req.body);
-    const existing = new Set((await channels.findMany({ where: { number: { in: rows.map((r) => r.number) } }, select: { number: true } })).map((r) => r.number));
+    const found = await channels.findMany({ where: { number: { in: rows.map((r) => r.number) } }, select: { number: true, backupSource: true } });
+    const backups = new Map(found.map((r) => [r.number, r.backupSource]));
+    const existing = new Set(backups.keys());
     const create: ImportRow[] = rows.filter((r) => !existing.has(r.number));
     const updates: ImportRow[] = rows.filter((r) => existing.has(r.number));
     if ((req.query as { apply?: string }).apply === "1") {
       try {
         await db.$transaction(async (tx) => {
-          for (const { number, ...data } of updates) await tx.iptvChannel.update({ where: { number }, data: { ...data, version: { increment: 1 } } });
+          // An M3U has one address per channel: if it now matches the backup, the backup is gone, not a duplicate.
+          for (const { number, ...data } of updates) await tx.iptvChannel.update({ where: { number }, data: { ...data, ...(backups.get(number) === data.source && { backupSource: null }), version: { increment: 1 } } });
           for (const row of create) await tx.iptvChannel.create({ data: { ...row, isActive: false } });
         });
       } catch (error) {

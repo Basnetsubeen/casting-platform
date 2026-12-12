@@ -5,7 +5,7 @@ import { noHealth, registerIptvRoutes } from "../src/iptv/routes.js";
 
 const url = "/api/admin/iptv/channels";
 const body = { number: 10, name: "Hotel TV", kind: "TV", source: "udp://@239.1.1.5:1234", isActive: true };
-const channels = { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() };
+const channels = { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() };
 const refreshTargets = vi.fn(async () => {});
 
 async function setup() {
@@ -38,6 +38,15 @@ it("400 when the backup equals the primary", async () => {
   expect(res.statusCode).toBe(400);
   expect(res.json().message).toBe("Use a different address for the backup source.");
   expect(channels.create).not.toHaveBeenCalled();
+});
+
+it("PUT without a backup refuses a primary equal to the stored backup", async () => {
+  const { app, h } = await setup();
+  channels.findFirst.mockResolvedValue({ backupSource: "udp://239.1.1.5:1234" });
+  const res = await app.inject({ method: "PUT", url: `${url}/c1`, headers: h, payload: { ...body, version: 1 } });
+  expect(res.statusCode).toBe(400);
+  expect(res.json().message).toBe("Use a different address for the backup source.");
+  expect(channels.updateMany).not.toHaveBeenCalled();
 });
 
 it("409 on a stale version for PUT and DELETE", async () => {
@@ -110,9 +119,17 @@ it("import apply=1 creates inactive, updates keeping isActive and bumping versio
   expect(upd.where).toEqual({ number: 2 });
   expect(upd.data.version).toEqual({ increment: 1 });
   expect(upd.data).not.toHaveProperty("isActive");
+  expect(upd.data).not.toHaveProperty("backupSource");
   expect(txUpdate).toHaveBeenCalledTimes(1);
   expect(channels.deleteMany).not.toHaveBeenCalled();
   expect(refreshTargets).toHaveBeenCalled();
+});
+
+it("import clears a backup that the new primary now equals", async () => {
+  const { app, h } = await importApp();
+  channels.findMany.mockResolvedValue([{ number: 2, backupSource: "udp://239.1.1.2:1234" }]);
+  await app.inject({ method: "POST", url: "/api/admin/iptv/import?apply=1", headers: h, payload: m3u });
+  expect(txUpdate.mock.calls[0][0].data).toMatchObject({ source: "udp://239.1.1.2:1234", backupSource: null });
 });
 
 it("import accepts application/x-mpegurl", async () => {
