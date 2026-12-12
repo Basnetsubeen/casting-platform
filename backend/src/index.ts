@@ -44,6 +44,7 @@ import { dbTargets, ProbeHealth } from "./iptv/health.js";
 import { registerIptvRoutes } from "./iptv/routes.js";
 import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
+import { registerIptvPlayback } from "./iptv/playback.js";
 
 const app = Fastify({ logger: true });
 const port = Number(process.env.BACKEND_PORT ?? 4000);
@@ -458,6 +459,7 @@ const iptvHealth = new ProbeHealth({
   loadTargets: dbTargets(prisma),
 });
 registerIptvRoutes(app, prisma, iptvHealth);
+registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);
 registerIptvGuide(app, prisma);
 setInterval(() => {
