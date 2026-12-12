@@ -44,6 +44,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(`    iifname "${tvIf}" udp dport 5353 accept comment "mDNS to Avahi reflector"`);
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
   }
+  // The iptv-probe joins channel groups on the headend-facing port (WAN or a TV VLAN). Never on the guest interface.
+  for (const iif of [wanPort.interfaceName, ...tvInterfaces]) {
+    lines.push(`    iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`);
+    lines.push(`    iifname "${iif}" ip protocol igmp accept comment "IGMP for IPTV health probe"`);
+  }
   lines.push(
     `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,
   );

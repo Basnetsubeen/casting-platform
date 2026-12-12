@@ -484,7 +484,7 @@ Checklist for an install:
 1. Confirm the HCAP call names (tune, channel list, radio) against LG's SDK for the TV model on site. The TV code uses the names from our notes; check them before relying on them.
 2. Test a radio channel on a real TV. Radio plays through the same tuner call; check that audio starts and the screen shows the radio state.
 3. Check how the TVs load the app: the TV must open the guest TV page from the gateway (not over guest Wi-Fi), because the channel and guide routes answer 403 on guest Wi-Fi.
-4. In the console, set the probe's network interface (needs `config.manage`) to the port that faces the headend (the multicast source). Health stays "Not checked" until this is right.
+4. In the console, set the probe's network interface (needs `config.manage`) to the port that faces the headend (the multicast source). Health stays "Not checked" until this is right. It must be the port or VLAN facing the core switch, and it must have an IPv4 address; the console only offers WAN, the corporate port and the TV VLANs.
 5. Import the real M3U from the headend. Read the preview first (it lists every unusable line), then import. Imported channels start inactive: activate them, then check the preview on a TV in a test room. Upload the XMLTV guide if there is one.
 
 Dev (Mac): Docker Desktop can't bind-mount a host socket, so run the probe with `IPTV_PROBE_TCP_PORT=4330 npm start` in `iptv-probe/` and start the backend with `IPTV_PROBE_URL=http://host.docker.internal:4330`. As with PMS, there is no headend on a Mac, so health shows "Not checked" with the warning.
