@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseXmltv, XmltvError } from "../src/iptv/xmltv.js";
+import { decodeXmltv, parseXmltv, XmltvError } from "../src/iptv/xmltv.js";
 
 const prog = (attrs: string, inner = "<title>News</title>") => `<?xml version="1.0"?><tv><programme ${attrs}>${inner}</programme></tv>`;
 
@@ -48,4 +48,16 @@ it("xmltv: accepts a plain DOCTYPE, refuses internal subsets and entities", () =
 it("xmltv: still refuses empty or invalid files", () => {
   expect(() => parseXmltv("<tv></tv>")).toThrow("The guide file has no programmes.");
   expect(() => parseXmltv("not xml")).toThrow("The guide file has no programmes.");
+});
+
+it("xmltv: decodes the file by its declared encoding", () => {
+  const body = '<tv><programme start="20261212180000 +0000" stop="20261212190000 +0000" channel="a"><title>Café Noël</title></programme></tv>';
+  const latin1 = Buffer.from(`<?xml version="1.0" encoding="ISO-8859-1"?>\n${body}`, "latin1");
+  expect(parseXmltv(decodeXmltv(latin1)).rows[0].title).toBe("Café Noël");
+  const cp1252 = Buffer.concat([Buffer.from("<?xml version='1.0' encoding='windows-1252'?><tv><programme start=\"20261212180000 +0000\" stop=\"20261212190000 +0000\" channel=\"a\"><title>Price "), Buffer.from([0x80]), Buffer.from("5</title></programme></tv>")]);
+  expect(parseXmltv(decodeXmltv(cp1252)).rows[0].title).toBe("Price €5");
+  expect(decodeXmltv(Buffer.from(`﻿<?xml version="1.0" encoding="UTF-8"?>${body}`))).toBe(`<?xml version="1.0" encoding="UTF-8"?>${body}`);
+  expect(decodeXmltv(Buffer.from(body))).toBe(body);
+  expect(() => decodeXmltv(Buffer.from(`<?xml version="1.0" encoding="EBCDIC-XYZ"?>${body}`))).toThrow("The guide file uses an encoding we can't read (EBCDIC-XYZ). Save it as UTF-8.");
+  expect(() => decodeXmltv(Buffer.from([0x3c, 0x74, 0x76, 0x3e, 0xe9, 0x3c]))).toThrow("The guide file isn't valid UTF-8. Save it as UTF-8 or declare its encoding.");
 });

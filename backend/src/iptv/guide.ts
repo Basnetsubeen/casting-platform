@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
-import { parseXmltv, XmltvError } from "./xmltv.js";
+import { decodeXmltv, parseXmltv, XmltvError } from "./xmltv.js";
 
 const hour = 60 * 60 * 1000;
 const maxProgrammes = 10_000;
@@ -13,7 +13,7 @@ type Programme = Prisma.IptvGuideProgrammeGetPayload<{ select: typeof fields }>;
 export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock = Date.now) {
   // Own plugin scope so the XML parsers don't leak into other routes.
   void app.register(async (scope) => {
-    scope.addContentTypeParser(["application/xml", "text/xml"], { parseAs: "string", bodyLimit }, (_req, body, done) => done(null, body));
+    scope.addContentTypeParser(["application/xml", "text/xml"], { parseAs: "buffer", bodyLimit }, (_req, body, done) => done(null, body));
     const canManage = requirePermission("content.manage");
 
     scope.get("/api/iptv/guide", async (req, reply) => {
@@ -43,9 +43,9 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
 
     // Checked in onRequest so an anonymous upload is refused before the body is read.
     scope.put("/api/admin/iptv/guide", { onRequest: canManage, preHandler: canManage, bodyLimit }, async (req, reply) => {
-      if (typeof req.body !== "string") return reply.badRequest("Send the guide as an XML file.");
+      if (!Buffer.isBuffer(req.body)) return reply.badRequest("Send the guide as an XML file.");
       let parsed;
-      try { parsed = parseXmltv(req.body); } catch (error) {
+      try { parsed = parseXmltv(decodeXmltv(req.body)); } catch (error) {
         if (error instanceof XmltvError) return reply.badRequest(error.message);
         throw error;
       }

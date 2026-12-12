@@ -102,7 +102,7 @@ export default function IptvPanel() {
 
   // The import and guide routes take the file as raw text, which api() can't send.
   async function upload(path: string, type: string, file: File) {
-    const res = await fetch(`${backendUrl}${path}`, { method: path.includes("guide") ? "PUT" : "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": type }, body: await file.text() });
+    const res = await fetch(`${backendUrl}${path}`, { method: path.includes("guide") ? "PUT" : "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": type }, body: file });
     const body = await res.json().catch(() => null);
     if (!res.ok) throw new Error((body as { message?: string } | null)?.message ?? `HTTP ${res.status}`);
     return body;

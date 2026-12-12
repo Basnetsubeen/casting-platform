@@ -31,6 +31,19 @@ function time(value: unknown): Date {
   return date;
 }
 
+/** Bytes to text, by the XML declaration's encoding (UTF-8 when none is declared). */
+export function decodeXmltv(bytes: Uint8Array): string {
+  // The declaration is ASCII in every encoding we read, so sniff it as latin1.
+  const declared = /^(?:\xEF\xBB\xBF)?<\?xml[^>]*?encoding\s*=\s*["']([A-Za-z0-9._-]{1,40})["']/.exec(Buffer.from(bytes.subarray(0, 200)).toString("latin1"))?.[1];
+  let decoder: TextDecoder;
+  try { decoder = new TextDecoder(declared ?? "utf-8", { fatal: true }); } catch {
+    throw new XmltvError(`The guide file uses an encoding we can't read (${declared}). Save it as UTF-8.`);
+  }
+  try { return decoder.decode(bytes); } catch {
+    throw new XmltvError(declared ? `The guide file isn't valid ${declared}.` : "The guide file isn't valid UTF-8. Save it as UTF-8 or declare its encoding.");
+  }
+}
+
 /** Valid rows, plus the channel id and reason of every programme skipped as invalid. */
 export function parseXmltv(xml: string): { rows: GuideRow[]; invalid: { guideId: string; reason: string }[] } {
   if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(xml)) throw new XmltvError("The guide file can't define its own DOCTYPE or entities.");

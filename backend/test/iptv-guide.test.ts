@@ -93,3 +93,11 @@ it("keeps only the earliest 10,000 programmes over the cap", async () => {
   expect(store).toHaveLength(10_000);
   expect(Math.max(...store.map((r) => r.startsAt.getTime()))).toBe(now + 9_999 * 1000);
 });
+
+it("reads an ISO-8859-1 guide upload", async () => {
+  const { app, h } = await setup();
+  const payload = Buffer.from(`<?xml version="1.0" encoding="ISO-8859-1"?>${good.replace("News", "Météo")}`, "latin1");
+  const res = await app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: h, payload });
+  expect(res.statusCode).toBe(200);
+  expect(store[0].title).toBe("Météo");
+});
