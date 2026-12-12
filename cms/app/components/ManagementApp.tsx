@@ -10,6 +10,7 @@ import OnlinePanel from "./wifi/OnlinePanel";
 import UsagePanel from "./wifi/UsagePanel";
 import PmsPanel from "./pms/PmsPanel";
 import BackupStatusPanel from "./BackupStatusPanel";
+import IptvPanel from "./iptv/IptvPanel";
 import { api } from "../lib/api";
 import type { PmsStatus } from "./pms/types";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -476,12 +477,7 @@ export default function ManagementApp() {
             </div>
           )}
 
-          {secondary === "iptv" && (
-            <Placeholder
-              title="IPTV & radio"
-              body="Channel line-ups and radio streams — connect your stream registry or middleware when ready."
-            />
-          )}
+          {secondary === "iptv" && can("content.manage") && <IptvPanel />}
           {secondary === "connectivity" && (
             <Placeholder
               title="Internet & guest connectivity"
