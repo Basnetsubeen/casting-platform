@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
-import { backendUrl } from "../../lib/cms-config";
 import { useNetworkPorts } from "../../hooks/useNetworkPorts";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 
@@ -37,10 +36,13 @@ function SourceHealth({ label, health }: { label: string; health: Health }) {
 /** Console → IPTV and radio: lineup, M3U import, XMLTV guide, probe network and playback. */
 export default function IptvPanel() {
   const { token, can } = useCmsAuth();
-  const { ports } = useNetworkPorts(token);
+  // The port list needs network.manage; without it the network picker just shows the saved value.
+  const { ports } = useNetworkPorts(can("network.manage") ? token : null);
   const [lineup, setLineup] = useState<Lineup | null>(null);
   const [playback, setPlayback] = useState<PlaybackRow[] | null>(null);
   const [editing, setEditing] = useState<Channel | null>(null);
+  const editingRef = useRef(editing); // the latest value, for run()'s finally after an await
+  editingRef.current = editing;
   const [fields, setFields] = useState<Fields>(empty);
   const [remove, setRemove] = useState<Channel | null>(null);
   const [error, setError] = useState("");
@@ -70,14 +72,17 @@ export default function IptvPanel() {
     setBusy(true); setError(""); setNotice("");
     try {
       setNotice((await action()) || done);
-      if (reset) { setEditing(null); setRemove(null); setFields(empty); }
+      if (reset) { setEditing(null); setRemove(null); setFields(empty); editingRef.current = null; }
     } catch (e) { setError((e as Error).message); }
     finally {
       const fresh = await load();
       // Keep typed fields but use the reloaded version; if the channel is gone, close the form or confirm.
       if (fresh) {
         const again = (c: Channel | null) => (c ? fresh.channels.find((x) => x.id === c.id) ?? null : null);
-        setEditing((c) => { const n = again(c); if (c && !n) setFields(empty); return n; });
+        const c = editingRef.current;
+        const n = again(c);
+        setEditing(n);
+        if (c && !n) setFields(empty);
         setRemove(again);
       }
       setBusy(false);
@@ -100,18 +105,14 @@ export default function IptvPanel() {
     }, editing ? "Channel saved." : "Channel added.", true);
   }
 
-  // The import and guide routes take the file as raw text, which api() can't send.
-  async function upload(path: string, type: string, file: File) {
-    const res = await fetch(`${backendUrl}${path}`, { method: path.includes("guide") ? "PUT" : "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": type }, body: file });
-    const body = await res.json().catch(() => null);
-    if (!res.ok) throw new Error((body as { message?: string } | null)?.message ?? `HTTP ${res.status}`);
-    return body;
-  }
+  // The import and guide routes take the file's raw bytes, with the file format as the content type.
+  const upload = <T,>(path: string, contentType: string, file: File) =>
+    api<T>(token!, path, { method: path.includes("guide") ? "PUT" : "POST", body: file, contentType });
 
   async function previewM3u(file: File | undefined) {
     setM3u(null); setError(""); setNotice("");
     if (!file) return;
-    try { setM3u({ file, preview: await upload("/api/admin/iptv/import?apply=0", "application/x-mpegurl", file) }); }
+    try { setM3u({ file, preview: await upload<Preview>("/api/admin/iptv/import?apply=0", "application/x-mpegurl", file) }); }
     catch (e) { setError((e as Error).message); }
   }
 
@@ -129,7 +130,7 @@ export default function IptvPanel() {
     event.preventDefault();
     if (!guideFile) return;
     void run(async () => {
-      const r = await upload("/api/admin/iptv/guide", "application/xml", guideFile) as { programmes: number; guideChannels: number; skipped: number };
+      const r = await upload<{ programmes: number; guideChannels: number; skipped: number }>("/api/admin/iptv/guide", "application/xml", guideFile);
       setGuideFile(null); setInputs((i) => i + 1);
       return `Imported ${r.programmes} ${r.programmes === 1 ? "programme" : "programmes"} for ${r.guideChannels} ${r.guideChannels === 1 ? "guide ID" : "guide IDs"}.${r.skipped ? ` Skipped ${r.skipped}.` : ""}`;
     }, "");
