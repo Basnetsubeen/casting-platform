@@ -47,8 +47,8 @@ describe("room controls", () => {
       await Promise.resolve();
       concurrent--;
       if (url.pathname.includes("bath")) throw new Error("offline");
-      const state = url.pathname.includes("scene.") ? "unknown" : "on";
-      return Response.json({ state, attributes: { media_content_id: "ABC", temperature: 21 } });
+      const state = url.pathname.includes("scene.") ? "unknown" : url.pathname.includes("media_player") ? "paused" : "on";
+      return Response.json({ state, attributes: { media_content_id: "ABC", volume_level: 0.32, temperature: 21 } });
     });
     vi.stubGlobal("fetch", fetch);
     const snapshot = await roomControls(config).snapshot("201");
@@ -57,7 +57,34 @@ describe("room controls", () => {
     expect(snapshot?.lights.find(l => l.name === "Bath")?.state).toBeNull();
     expect(snapshot?.scenes[0].state).toBe("unknown");
     expect(snapshot?.climate?.temp).toBe(21);
-    expect(snapshot?.tv?.channel).toBe(5);
+    expect(snapshot?.tv).toMatchObject({ channel: 5, volume: 32, paused: true });
     expect(JSON.stringify(snapshot)).not.toContain("media_player.");
+  });
+
+  it("limits property bursts, backs off on outage and recovers without sharing device state", async () => {
+    let active = 0, peak = 0, down = false;
+    const fetch = vi.fn(async (url: URL) => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      if (down) return new Response(null, { status: 503 });
+      return Response.json({ state: url.pathname.endsWith("201") ? "on" : "off", attributes: {} });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const ctl = roomControls(config);
+    const burst = () => Promise.all(Array.from({ length: 300 }, (_, i) => ctl.snapshot(i % 2 ? "201" : "202")));
+    const rooms = await burst();
+    expect(peak).toBeLessThanOrEqual(48);
+    expect(rooms.every((room, i) => room?.lights[0].state === (i % 2 ? "on" : "off"))).toBe(true);
+    down = true;
+    fetch.mockClear();
+    expect((await burst()).every(room => room?.lights[0].state === null)).toBe(true);
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(54);
+    down = false;
+    expect((await ctl.snapshot("201"))?.tv).toBeNull();
+    expect((await roomControls(config).snapshot("201"))?.tv).toBeTruthy();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2100);
+    try { expect((await ctl.snapshot("201"))?.tv).toBeTruthy(); }
+    finally { clock.mockRestore(); }
   });
 });

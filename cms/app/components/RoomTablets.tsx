@@ -16,18 +16,27 @@ export default function RoomTablets({ token }: { token: string }) {
   const [code, setCode] = useState<{ room: string; code: string; codeUntil: string }>();
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("All rooms");
+  const [lastSync, setLastSync] = useState<number>();
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
   useEffect(() => {
     let live = true;
+    let loading = false;
     async function load() {
+      if (loading) return;
+      loading = true;
       try {
         const data = await api<Room[]>(token, "/api/ops/tablets");
         if (!live) return;
         setRooms(data);
+        setLastSync(Date.now());
+        setStale(false);
         setCode(c => data.some(r => r.roomNumber === c?.room && r.tablet?.codeUntil === c.codeUntil
           && Date.parse(c.codeUntil) > Date.now()) ? c : undefined);
-      } catch { if (live) setError("Room status unavailable. Refresh to try again."); }
+      } catch { if (live) setStale(true); }
+      finally { loading = false; }
     }
     void load();
     const timer = setInterval(load, 8000);
@@ -48,23 +57,47 @@ export default function RoomTablets({ token }: { token: string }) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); refresh(v => v + 1); }
   }
+  const now = Date.now();
+  function status(room: Room) {
+    const seen = room.tablet?.lastSeen;
+    if (!seen) return "Unassigned";
+    return now - Date.parse(seen) < 100_000 ? "Online" : "Overdue";
+  }
+  const groups = ["All rooms", "Open requests", "Overdue", "Online", "Unassigned"];
+  const matches = (room: Room, group: string) => group === "All rooms" ||
+    (group === "Open requests" ? room.requests.length > 0 : status(room) === group);
+  const visible = rooms.filter(r => matches(r, filter) && r.roomNumber.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => b.requests.length - a.requests.length || a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
+  const locked = busy || stale;
   return <section>
     <h2>Room iPads</h2>
+    <p><a className="btn" href="/tablet/demo" target="_blank" rel="noopener noreferrer">Try interactive demo</a>{" "}
+      Explore a simulated room without sending commands to hotel devices.</p>
     {can("tablets.manage") && <p>Enter a one-time code in the hotel app at <strong>/tablet</strong>. Enrolling a replacement disconnects the previous iPad.</p>}
     {code && <div className="notice" role="status">Room {code.room} · <strong style={{ letterSpacing: 3 }}>{code.code}</strong> · Expires at {new Date(code.codeUntil).toLocaleTimeString()} <button className="btn" onClick={() => setCode(undefined)}>Hide code</button></div>}
     {error && <p role="alert">{error}</p>}
+    {stale && <p role="alert">Room status unavailable. {lastSync && "Last updated " + new Date(lastSync).toLocaleTimeString() + ". "}
+      <button className="btn" onClick={() => refresh(n => n + 1)}>Retry</button></p>}
+    <div role="group" aria-label="Filter room iPads" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+      {groups.map(group => <button key={group} className="btn" aria-label={group} aria-pressed={filter === group}
+        style={filter === group ? { outline: "2px solid currentColor" } : undefined}
+        onClick={() => setFilter(group)}>{group} · {rooms.filter(room => matches(room, group)).length}</button>)}
+    </div>
+    {filter === "Overdue" && <p>These iPads have not checked in for at least 100 seconds. Check power, connectivity and whether the app is open.</p>}
     <input className="input" type="search" aria-label="Find room" placeholder="Find room" value={query} onChange={e => setQuery(e.target.value)} />
     <div style={{ overflowX: "auto" }}><table style={{ width: "100%", marginTop: 20 }}>
       <thead><tr><th>Room</th><th>iPad</th><th>Guest requests</th>{can("tablets.manage") && <th>Enrollment</th>}</tr></thead>
-      <tbody>{rooms.filter(r => r.roomNumber.includes(query)).sort((a,b) => b.requests.length - a.requests.length).map(({roomNumber, tablet, requests}) =>
+      <tbody>{visible.map(({roomNumber, tablet, requests}) =>
         <tr key={roomNumber}>
           <td><strong>{roomNumber}</strong>{tablet?.privacy && <p>Do not disturb</p>}</td>
-          <td>{tablet?.lastSeen ? Date.now() - Date.parse(tablet.lastSeen) < 100000 ? "Online" : "Last seen " + new Date(tablet.lastSeen).toLocaleString() : "Unassigned"}</td>
-          <td>{requests.map(r => <p key={r.id}>{r.title} · {new Date(r.createdAt).toLocaleTimeString()} <button className="btn" disabled={busy} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></p>)}</td>
-          {can("tablets.manage") && <td><button className="btn" disabled={busy} onClick={() => send(roomNumber, "code")}>Get setup code</button>{" "}
-            {(tablet?.lastSeen || tablet?.codeUntil) && <button className="btn" disabled={busy} onClick={() => send(roomNumber, "revoke")}>Revoke</button>}</td>}
+          <td>{tablet?.lastSeen ? !stale && now - Date.parse(tablet.lastSeen) < 100000 ? "Online" : "Last seen " + new Date(tablet.lastSeen).toLocaleString() : "Unassigned"}</td>
+          <td>{requests.map(r => <p key={r.id}>{r.title} · {new Date(r.createdAt).toLocaleTimeString()} <button className="btn" disabled={locked} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></p>)}</td>
+          {can("tablets.manage") && <td><button className="btn" disabled={locked} onClick={() => send(roomNumber, "code")}>Get setup code</button>{" "}
+            {(tablet?.lastSeen || tablet?.codeUntil) && <button className="btn" disabled={locked} onClick={() => send(roomNumber, "revoke")}>Revoke</button>}</td>}
         </tr>)}</tbody>
     </table></div>
-    {!rooms.length && <p>Add an active room under Guests and rooms to begin.</p>}
+    {lastSync && rooms.length > 0 && !visible.length && <p>No rooms match this filter.</p>}
+    {!lastSync && !stale && <p>Loading rooms…</p>}
+    {lastSync && !rooms.length && <p>Add an active room under Guests and rooms to begin.</p>}
   </section>;
 }

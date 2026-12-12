@@ -248,6 +248,46 @@
   display: block;
   filter: drop-shadow(0 26px 18px #0d0c1888);
 }
+.suite .rail button.home-mark {
+  min-width: 46px;
+  width: 46px;
+  height: 46px;
+  padding: 4px;
+  color: var(--accent);
+}
+.suite .rail .home-mark .monogram { width: 100%; height: 100%; }
+.suite .model-space .room-target {
+  position: absolute;
+  padding: 0;
+  min-width: 44px;
+  min-height: 44px;
+  background: transparent;
+}
+.suite .model-space .room-target:is(:active,:focus-visible) {
+  background: #ffc29745;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.suite .left-lamp, .suite .right-lamp {
+  width: 11%;
+  height: 15%;
+  translate: -50% -50%;
+  border-radius: 50%;
+}
+.suite .left-lamp { left: 13.5%; top: 46.2%; }
+.suite .right-lamp { left: 47.1%; top: 24.7%; }
+.suite .window-area {
+  left: 51%; top: 6%; width: 24%; height: 45%;
+  clip-path: polygon(0 0, 100% 34%, 100% 100%, 0 65%);
+}
+.suite .television-area {
+  left: 76%; top: 27%; width: 18%; height: 27%;
+  clip-path: polygon(0 0, 100% 35%, 100% 100%, 0 65%);
+}
+.suite .bed-area {
+  left: 16%; top: 30%; width: 54%; height: 47%;
+  clip-path: polygon(0 32%, 45% 0, 100% 40%, 100% 60%, 52% 100%, 0 56%);
+}
+.suite .pin { z-index: 1; }
 .suite .pin {
   position: absolute;
   border-radius: 40px;
@@ -797,6 +837,7 @@
   }
 }
 @media (max-width: 740px) {
+  .suite .rail button.home-mark { display: none; }
   .suite .monogram,
   .suite .utilities .weather,
   .suite .routines svg:last-child {

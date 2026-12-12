@@ -2,6 +2,12 @@
 
 The guest screen at `/tablet` works with the CMS and the backend. Each enrolled tablet belongs to one room. The iPad app opens that screen without general browsing controls. Apple device management enforces the device lock.
 
+## Try the controls
+
+Open **Management → Hotel → Room iPads → Try interactive demo** or visit `/tablet/demo` in a browser. The demo uses the same guest interface with in-memory fixtures. Reload to reset it. Requests complete automatically after about 12 seconds. It never calls the tablet API. Casting and Wi-Fi show guidance only. Use `/tablet` for enrolled devices.
+
+Tap a pendant to switch it, the bed to set an alarm, the window for shades or the TV for its remote. The labelled shortcuts and control list are also available. When a device is unreachable, **Check connection** refreshes the readings and **Request help** opens the service request options.
+
 ## Prepare the property
 
 1. Deploy the updated backend and CMS together. Install dependencies, generate the Prisma client and run `npx prisma migrate deploy` from the backend against the intended database. Use the migration, since it includes the stay reset trigger and an index that prevents duplicate open requests.
@@ -38,10 +44,18 @@ ROOM_CONTROL_MAP='{"201":{"lights":{"Left pendant":"light.s201_left","Right pend
 - **Watch** provides the remote, casting instructions and a searchable TV and radio lineup. **Hotel** groups guest services and hotel information. **Requests** shows pending and completed requests with timestamps. Guests can cancel pending items.
 - **Bedside** offers a dim clock, a local alarm and a nine-minute snooze. Times use the iPad's time zone.
 
+## Operate a large property
+
+Use a separate backend, database, device mapping, credentials and origin per property. Room numbers and device assignments are local to one installation. This API has no shared multi-hotel tenant boundary.
+
+Room iPads shows counts of rooms in each group. **Open requests** counts rooms with pending work. **Overdue** means an enrolled device has not reported for at least 100 seconds. A sleeping or backgrounded iPad can appear overdue. Verify the app is awake and connected. The dashboard disables changes if a refresh fails.
+
+Public hotel information and listings can lag by three seconds plus the tablet refresh interval. Each refresh reads the guest, requests and mapped devices separately. Per backend process the controller adapter allows 48 simultaneous background reads, four per room, with a three-second snapshot deadline. Six consecutive transport or controller overload failures pause reads for two seconds. Commands are never automatically replayed. For capacity planning, multiply mapped device count by occupied rooms and divide by the average eight-second refresh interval. Validate the actual controller under that sustained load before rollout.
+
 ## Run a pilot
 
 - With two empty test rooms, confirm both display the check-in screen. Check in distinct test guests. Verify each light, scene, shade, thermostat and TV against the room label and ensure the other room does not change. Confirm unavailable devices show no false success when disconnected.
 - Request towels twice and confirm one pending request. Front desk staff can view Do not disturb and complete requests in Room iPads. Do not disturb is a staff indicator. Dining and concierge requests ask staff for assistance and do not create paid orders.
 - Test the alarm with the app in the foreground, connected, powered and audible. It uses the tablet clock and app audio for up to five minutes. Use a separate staff wake-up service for guaranteed calls.
-- Check out through the PMS or clear the guest in Guests and rooms. This removes requests, privacy and the alarm and invalidates the previous stay. Ending a casting session alone does not check the guest out. The display refreshes every eight seconds. Confirm the welcome screen before releasing the room. Check the next guest starts clean, including if they share the previous guest's name.
+- Check out through the PMS or clear the guest in Guests and rooms. This removes requests, privacy and the alarm and invalidates the previous stay. Ending a casting session alone does not check the guest out. The display refreshes about every eight seconds. Confirm the welcome screen before releasing the room. Check the next guest starts clean, including if they share the previous guest's name.
 - Test revocation, code reuse, reconnecting after a network interruption and MDM recovery before rollout. Run the automated backend checks with `npm test` from `backend`.

@@ -71,8 +71,52 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       headers: { authorization: "Bearer " + env.ROOM_CONTROL_TOKEN, "content-type": "application/json" },
       body: body && JSON.stringify(body),
     });
-    if (!response.ok) throw new Error("Controller unavailable");
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status >= 500 || response.status === 429) throw new ControllerBusy();
+      throw new Error("Controller unavailable");
+    }
     return response.json();
+  }
+  // Bound background reads across the property. Commands never wait behind
+  // polling, and queued reads share the original room snapshot deadline.
+  class ControllerBusy extends Error {}
+  const waiting = new Set<() => void>();
+  let active = 0, failures = 0, retryAt = 0;
+  async function read(id: string, signal: AbortSignal) {
+    if (active >= 48) {
+      if (waiting.size >= 4096) return;
+      const acquired = await new Promise<boolean>(resolve => {
+        function resume() {
+          waiting.delete(resume);
+          signal.removeEventListener("abort", abort);
+          active++;
+          resolve(true);
+        }
+        function abort() {
+          waiting.delete(resume);
+          resolve(false);
+        }
+        waiting.add(resume);
+        signal.addEventListener("abort", abort, { once: true });
+      });
+      if (!acquired) return;
+    } else active++;
+    try {
+      if (signal.aborted || Date.now() < retryAt) return;
+      const data = await call("states/" + id, undefined, signal);
+      failures = 0;
+      return telemetry.parse(data);
+    } catch (error) {
+      // A missing entity or malformed reading must not trip a property outage.
+      if ((error instanceof ControllerBusy || error instanceof TypeError || signal.aborted) && ++failures >= 6) {
+        retryAt = Date.now() + 2000;
+        failures = 0;
+      }
+    } finally {
+      active--;
+      waiting.values().next().value?.();
+    }
   }
   return {
     async snapshot(room: string) {
@@ -84,15 +128,13 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       const readings = new Map<string, z.infer<typeof telemetry>>();
       const signal = AbortSignal.timeout(3000);
       async function poll() {
-        while (queue.length && !signal.aborted) {
+        while (queue.length && !signal.aborted && Date.now() >= retryAt) {
           const id = queue.shift()!;
-          try {
-            const value = telemetry.parse(await call("states/" + id, undefined, signal));
-            // Unused scenes have no last activation timestamp.
-            if (value.state !== "unavailable" && (value.state !== "unknown" || id.startsWith("scene."))) {
-              readings.set(id, value);
-            }
-          } catch { /* Disable only the unavailable control. */ }
+          const value = await read(id, signal);
+          // Unused scenes have no last activation timestamp.
+          if (value && value.state !== "unavailable" && (value.state !== "unknown" || id.startsWith("scene."))) {
+            readings.set(id, value);
+          }
         }
       }
       await Promise.all(Array.from({ length: 4 }, poll));
@@ -102,6 +144,7 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       const tv = readings.get(m.tv ?? "") ?? null;
       const temp = climate?.attributes.temperature;
       const title = tv?.attributes.media_title;
+      const volume = tv?.attributes.volume_level;
       const available = (a: unknown, allowed: string[]) => allowed.filter(v => Array.isArray(a) && a.includes(v));
       return {
         lights: group(m.lights), shades: group(m.shades), scenes: group(m.scenes), channels: Object.keys(m.channels).map(Number),
@@ -111,6 +154,8 @@ export function roomControls(env: NodeJS.ProcessEnv) {
           fans: available(climate.attributes.fan_modes, fan.options),
         } : null,
         tv: tv && { on: tv.state !== "off", title: typeof title === "string" ? title : "Room TV",
+          paused: tv.state === "paused",
+          volume: typeof volume === "number" && volume >= 0 && volume <= 1 ? Math.round(volume * 100) : null,
           muted: tv.attributes.is_volume_muted === true,
           channel: Number(Object.keys(m.channels).find(n => m.channels[n] === String(tv.attributes.media_content_id)
             || n === String(tv.attributes.media_channel))) || null },

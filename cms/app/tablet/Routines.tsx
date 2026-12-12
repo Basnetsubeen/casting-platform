@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Sunrise, BookOpen, Clapperboard, MoonStar, Check, AlertCircle, LoaderCircle } from "lucide-react";
-import type { Hardware } from "./page";
+import type { Hardware } from "./Stay";
 
 export const routines = {
   morning: { name: "Rise & shine", icon: Sunrise, scene: "Bright", curtain: "open", privacy: false },

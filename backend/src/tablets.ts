@@ -1,3 +1,4 @@
+import { sharedRead } from "./tablet-catalog.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -38,6 +39,24 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
   const controls = roomControls(process.env);
   const attempts = new AttemptLimiter(12, 60_000);
   const commands = new AttemptLimiter(60, 60_000);
+  const readHotel = sharedRead(async () => db.hotelLandingPage.findFirst({ select: { hotelName: true, heroImageUrl: true,
+      backgroundImageUrl: true, weatherDisplay: true, pairingSiteHost: true } }));
+  const readCatalog = sharedRead(async () => {
+    const now = new Date();
+    return Promise.all([
+      app.localInfo.snapshot(),
+      db.hotelMenu.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
+        select: { name: true, category: true, items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" },
+          select: { name: true, price: true, description: true } } } }),
+      db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
+        select: { name: true, description: true, phoneNumber: true, hours: true } }),
+      db.announcement.findMany({ where: { isActive: true, AND: [
+        { OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gt: now } }] },
+      ] }, select: { title: true, message: true }, take: 12 }),
+      db.iptvChannel.findMany({ where: { isActive: true }, select: { number: true, name: true, kind: true }, orderBy: { number: "asc" } }),
+    ] as const);
+  });
+
   app.get("/api/ops/tablets", { preHandler: requirePermission("guests.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     return db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" },
@@ -96,22 +115,11 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     if (!tablet.lastSeen || Date.now() - tablet.lastSeen.getTime() > 60_000) {
       await db.roomTablet.updateMany({ where: { tokenHash }, data: { lastSeen: new Date() } });
     }
-    const hotel = await db.hotelLandingPage.findFirst({ select: { hotelName: true, heroImageUrl: true,
-      backgroundImageUrl: true, weatherDisplay: true, pairingSiteHost: true } });
+    const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
     if (!occupied(room)) return { ...base, stay: null };
-    const now = new Date();
-    const [hardware, info, menus, services, announcements, channels, requests] = await Promise.all([
-      controls.snapshot(room.roomNumber), app.localInfo.snapshot(),
-      db.hotelMenu.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
-        select: { name: true, category: true, items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" },
-          select: { name: true, price: true, description: true } } } }),
-      db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
-        select: { name: true, description: true, phoneNumber: true, hours: true } }),
-      db.announcement.findMany({ where: { isActive: true, AND: [
-        { OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gt: now } }] },
-      ] }, select: { title: true, message: true }, take: 12 }),
-      db.iptvChannel.findMany({ where: { isActive: true }, select: { number: true, name: true, kind: true }, orderBy: { number: "asc" } }),
+    const [hardware, [info, menus, services, announcements, channels], requests] = await Promise.all([
+      controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
     const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: true } });
@@ -166,9 +174,11 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
           case "request":
             await tx.roomRequest.createMany({ data: [{ roomId, title: command.title }], skipDuplicates: true });
             break;
-          case "cancel":
-            await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });
+          case "cancel": {
+            const result = await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });
+            if (!result.count) return reply.conflict("This request is no longer pending.");
             break;
+          }
           default:
             if (command.type === "channel" && !await tx.iptvChannel.count({ where: { number: command.number, isActive: true } })) {
               return reply.badRequest("Channel unavailable.");

@@ -7,6 +7,8 @@ type Props = {
   sheer?: string | null;
   tv?: boolean;
   open: (page: string) => void;
+  busy: boolean;
+  toggleLamp: (name: string, on: boolean) => void;
 };
 
 const draw = (x: number, y: number, z: number) => [360 + x - y, 182 + 0.44 * (x + y) - z].join(",");
@@ -203,7 +205,7 @@ const Illustration = memo(function Illustration({
   );
 });
 
-export function RoomMap({ lights, shade, sheer, tv, open }: Props) {
+export function RoomMap({ lights, shade, sheer, tv, open, busy, toggleLamp }: Props) {
   const on = (name: string) => lights.some((l) => l.name === name && l.state === "on");
   const lit = lights.filter((l) => l.state === "on").length;
   return (
@@ -218,6 +220,23 @@ export function RoomMap({ lights, shade, sheer, tv, open }: Props) {
         sheer={sheer === "closed"}
         tv={!!tv}
       />
+      {/* Native buttons follow the drawing's viewBox as the tablet rotates. */}
+      <button className="room-target bed-area" aria-label="Bed alarm" onClick={() => open("Wake-up alarm")} />
+      <button className="room-target window-area" aria-label="Window shades" onClick={() => open("Shades")} />
+      <button className="room-target television-area" aria-label="Room television" onClick={() => open("TV remote")} />
+      {["Left pendant", "Right pendant"].map((name, index) => {
+        const lamp = lights.find((l) => l.name === name);
+        return (
+          <button
+            key={name}
+            className={"room-target " + (index ? "right-lamp" : "left-lamp")}
+            aria-label={name + " lamp"}
+            aria-pressed={lamp?.state ? lamp.state === "on" : undefined}
+            disabled={busy}
+            onClick={() => lamp?.state ? toggleLamp(name, lamp.state !== "on") : open("Lighting")}
+          />
+        );
+      })}
       {lights.some((l) => l.state) && (
         <button className="pin lamp" aria-label="Lighting" onClick={() => open("Lighting")}>
           <Lightbulb />
