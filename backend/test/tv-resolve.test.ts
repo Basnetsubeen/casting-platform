@@ -113,3 +113,14 @@ describe("iptv tile", () => {
     expect(home.tiles.map((x) => [x.type, x.items])).toEqual([["iptv", []]]);
   });
 });
+
+describe("legacy stored class without liveTv", () => {
+  it("reads back as off and resolves to a home with liveTv off", async () => {
+    const { asClass } = await import("../src/tv/store.js");
+    const { liveTv: _drop, ...legacy } = json([tile({ id: "l", type: "iptv" })]);
+    const r = asClass({ id: "c", name: "c", version: 1, isDefault: false, draft: legacy as any, published: legacy as any, publishedAt: null });
+    expect(r.draft.liveTv).toBe("off");
+    expect(r.published!.liveTv).toBe("off");
+    expect(buildHome("C", r.published!, theme, content()).liveTv).toBe("off");
+  });
+});
