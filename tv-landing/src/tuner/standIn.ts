@@ -17,7 +17,7 @@ export function createStandInTuner(): Tuner {
         overlay.textContent = "Live TV plays on the hotel TV";
         document.body.appendChild(overlay);
       }
-      const e: TunerEvent = failing().includes(source) ? { type: "failed", reason: "no_signal" } : { type: "playing" };
+      const e: TunerEvent = failing().includes(source) ? { type: "failed", reason: "no_signal", source } : { type: "playing", source };
       timer = setTimeout(() => listeners.forEach((cb) => cb(e)), 400);
     },
     stop() {

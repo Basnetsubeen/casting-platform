@@ -12,8 +12,9 @@ const ch = (n: number, over: Partial<IptvChannel> = {}): IptvChannel =>
 
 function fakeTuner() {
   const subs = new Set<(e: TunerEvent) => void>();
-  const tuner = { tune: vi.fn(), stop: vi.fn(), subscribe: (cb: (e: TunerEvent) => void) => { subs.add(cb); return () => void subs.delete(cb); } } satisfies Tuner;
-  return { tuner, emit: (e: TunerEvent) => act(() => subs.forEach((cb) => cb(e))) };
+  const unsubscribe = vi.fn();
+  const tuner = { tune: vi.fn(), stop: vi.fn(), subscribe: (cb: (e: TunerEvent) => void) => { subs.add(cb); return () => { unsubscribe(); subs.delete(cb); }; } } satisfies Tuner;
+  return { tuner, unsubscribe, emit: (e: TunerEvent) => act(() => subs.forEach((cb) => cb(e))) };
 }
 
 let lineup: IptvChannel[];
@@ -118,6 +119,39 @@ describe("IptvView", () => {
     expect((home.mock.calls[0][0].target as HTMLAnchorElement).getAttribute("href")).toBe("?view=tv&room=101");
   });
 
+  it("a late playing after Back leaves the list alone and reports nothing", async () => {
+    const f = await open();
+    key("Enter");
+    key("Escape");
+    await f.emit({ type: "playing" });
+    expect(screen.getByLabelText("Channel lineup")).toBeTruthy();
+    expect(document.querySelector(".iptv-live-banner")).toBeNull();
+    expect(document.body.classList.contains("iptv-live")).toBe(false);
+    expect(posts).toEqual([]);
+  });
+
+  it("a stale failure for the channel we left does not touch the new one", async () => {
+    const f = await open();
+    key("Enter"); // channel 1
+    key("ChannelUp"); // channel 2
+    await f.emit({ type: "failed", reason: "no_signal", source: "udp://239.1.1.1:1234" });
+    expect(f.tuner.tune).toHaveBeenCalledTimes(2);
+    expect(posts).toEqual([]);
+    expect(screen.getByText(/Channel 2 · Tuning/)).toBeTruthy();
+  });
+
+  it("unmounting while playing releases everything", async () => {
+    const f = await open();
+    key("Enter");
+    await f.emit({ type: "playing" });
+    expect(document.body.classList.contains("iptv-live")).toBe(true);
+    f.tuner.stop.mockClear();
+    cleanup();
+    expect(document.body.classList.contains("iptv-live")).toBe(false);
+    expect(f.tuner.stop).toHaveBeenCalled();
+    expect(f.unsubscribe).toHaveBeenCalled();
+  });
+
   it("leaving the view stops the tuner", async () => {
     const f = await open();
     f.tuner.stop.mockClear();
@@ -136,7 +170,7 @@ describe("App wiring", () => {
       render(<App />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       if (expected) expect(screen.getByLabelText(expected)).toBeTruthy();
-      else expect(screen.queryByLabelText("Channel lineup")).toBeNull();
+      else { expect(screen.queryByLabelText("Channel lineup")).toBeNull(); expect(screen.getByText("Live TV")).toBeTruthy(); expect(document.querySelector(".tv-sub-back")).toBeNull(); }
       cleanup();
     }
   });

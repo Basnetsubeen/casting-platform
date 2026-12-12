@@ -27,15 +27,15 @@ export function createHcapTuner(): Tuner {
     tune(source) {
       const mine = ++generation;
       const s = parseSource(source);
-      if (!s) return void queueMicrotask(() => mine === generation && emit({ type: "failed", reason: "tune_failed" }));
+      if (!s) return void queueMicrotask(() => mine === generation && emit({ type: "failed", reason: "tune_failed", source }));
       const { channel } = api();
       channel.requestChangeCurrentChannel({
         channelType: channel.ChannelType.IP,
         ip: s.ip,
         port: s.port,
         ipBroadcastType: s.protocol === "rtp" ? channel.IpBroadcastType.RTP : channel.IpBroadcastType.UDP,
-        onSuccess: () => mine === generation && emit({ type: "playing" }),
-        onFailure: () => mine === generation && emit({ type: "failed", reason: "tune_failed" }),
+        onSuccess: () => mine === generation && emit({ type: "playing", source }),
+        onFailure: () => mine === generation && emit({ type: "failed", reason: "tune_failed", source }),
       });
     },
     stop() {
@@ -48,3 +48,6 @@ export function createHcapTuner(): Tuner {
     },
   };
 }
+
+/** True on an LG Pro:Centric TV. */
+export const hasHcap = () => "hcap" in window;

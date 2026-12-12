@@ -116,6 +116,8 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
     const a = attempt.current;
     if (!a || phaseRef.current !== "tuning") return; // a late answer for an abandoned tune
     const source = a.order[a.i];
+    // A tuner that names the source it answered for must not have a stale answer applied to the channel now on air.
+    if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source)) return;
     if (e.type === "playing") {
       report({ event: "started", channelId: a.channel.id, source });
       return setPhaseBoth("playing");

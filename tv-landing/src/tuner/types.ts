@@ -1,6 +1,6 @@
 export type TunerEvent =
-  | { type: "playing" }
-  | { type: "failed"; reason: "tune_failed" | "no_signal" }
+  | { type: "playing"; source?: string }
+  | { type: "failed"; reason: "tune_failed" | "no_signal"; source?: string }
   | { type: "key"; key: "ChannelUp" | "ChannelDown" | "Back" | `Digit${number}` };
 
 export interface Tuner {
