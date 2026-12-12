@@ -76,3 +76,48 @@ it("anonymous POST is 401 and never reaches the handler", async () => {
   expect(res.statusCode).toBe(401);
   expect(channels.create).not.toHaveBeenCalled();
 });
+
+const m3u = ['#EXTINF:-1 tvg-chno="1",One', "udp://@239.1.1.1:1234", '#EXTINF:-1 tvg-chno="2" tvg-id="two",Two', "udp://@239.1.1.2:1234", "http://x/y"].join("\n");
+const txUpdate = vi.fn();
+const importDb = () => {
+  channels.findMany.mockResolvedValue([{ number: 2 }]);
+  return { iptvChannel: { ...channels, update: txUpdate }, $transaction: async (fn: (tx: unknown) => unknown) => fn({ iptvChannel: { create: channels.create, update: txUpdate } }) };
+};
+async function importApp() {
+  const { app, tokenFor } = await buildTestApp((a) => registerIptvRoutes(a, importDb() as unknown as PrismaClient, { ...noHealth, refreshTargets }));
+  return { app, h: { ...bearer((await tokenFor("CONTENT_EDITOR")).token), "content-type": "text/plain" } };
+}
+
+it("import apply=0 previews and writes nothing", async () => {
+  const { app, h } = await importApp();
+  const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import?apply=0", headers: h, payload: m3u });
+  expect(res.statusCode).toBe(200);
+  const json = res.json();
+  expect(json.create.map((r: { number: number }) => r.number)).toEqual([1]);
+  expect(json.update.map((r: { number: number }) => r.number)).toEqual([2]);
+  expect(json.rejected).toHaveLength(1);
+  expect(channels.create).not.toHaveBeenCalled();
+  expect(txUpdate).not.toHaveBeenCalled();
+  expect(refreshTargets).not.toHaveBeenCalled();
+});
+
+it("import apply=1 creates inactive, updates keeping isActive and bumping version", async () => {
+  const { app, h } = await importApp();
+  const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import?apply=1", headers: h, payload: m3u });
+  expect(res.statusCode).toBe(200);
+  expect(channels.create.mock.calls[0][0].data).toMatchObject({ number: 1, isActive: false });
+  const upd = txUpdate.mock.calls[0][0];
+  expect(upd.where).toEqual({ number: 2 });
+  expect(upd.data.version).toEqual({ increment: 1 });
+  expect(upd.data).not.toHaveProperty("isActive");
+  expect(txUpdate).toHaveBeenCalledTimes(1);
+  expect(channels.deleteMany).not.toHaveBeenCalled();
+  expect(refreshTargets).toHaveBeenCalled();
+});
+
+it("import accepts application/x-mpegurl", async () => {
+  const { app, h } = await importApp();
+  const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import", headers: { ...h, "content-type": "application/x-mpegurl" }, payload: m3u });
+  expect(res.statusCode).toBe(200);
+  expect(res.json().create).toHaveLength(1);
+});

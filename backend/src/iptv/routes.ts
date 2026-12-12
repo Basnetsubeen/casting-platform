@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { zodMessage } from "../zod-message.js";
+import { parseM3u, type ImportRow } from "./m3u.js";
 import { parseSource } from "./source.js";
 
 export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
@@ -97,5 +98,27 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     if (!result.count) return reply.conflict(STALE);
     refresh();
     return reply.code(204).send();
+  });
+
+  app.addContentTypeParser("application/x-mpegurl", { parseAs: "string", bodyLimit: 1_048_576 }, (_req, body, done) => done(null, body));
+  app.post("/api/admin/iptv/import", { ...write, bodyLimit: 1_048_576 }, async (req, reply) => {
+    if (typeof req.body !== "string") return reply.badRequest("Send the M3U file as text.");
+    const { channels: rows, rejected } = parseM3u(req.body);
+    const existing = new Set((await channels.findMany({ where: { number: { in: rows.map((r) => r.number) } }, select: { number: true } })).map((r) => r.number));
+    const create: ImportRow[] = rows.filter((r) => !existing.has(r.number));
+    const updates: ImportRow[] = rows.filter((r) => existing.has(r.number));
+    if ((req.query as { apply?: string }).apply === "1") {
+      try {
+        await db.$transaction(async (tx) => {
+          for (const { number, ...data } of updates) await tx.iptvChannel.update({ where: { number }, data: { ...data, version: { increment: 1 } } });
+          for (const row of create) await tx.iptvChannel.create({ data: { ...row, isActive: false } });
+        });
+      } catch (error) {
+        if (duplicate(error)) return reply.conflict("The lineup changed during the import. Preview it again.");
+        throw error;
+      }
+      refresh();
+    }
+    return { create, update: updates, rejected };
   });
 }
