@@ -1,0 +1,112 @@
+import type { PrismaClient } from "@prisma/client";
+import { Agent, fetch } from "undici";
+import type { ChannelHealth, Health } from "./routes.js";
+import { getIptvSettings } from "./settings.js";
+
+export type ProbeResults = {
+  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string }>;
+  interfaceFound?: boolean;
+};
+export type ProbeTargets = { interfaceName: string | null; sources: string[] };
+
+const STALE_MS = 15 * 60_000;
+const TIMEOUT_MS = 2000;
+const unchecked: Health = { status: "unchecked", checkedAt: null };
+
+/** What the probe should watch: every active channel's sources plus the saved interface. */
+export const dbTargets = (db: PrismaClient) => async (): Promise<ProbeTargets> => {
+  const rows = await db.iptvChannel.findMany({ where: { isActive: true }, select: { source: true, backupSource: true } });
+  return { interfaceName: (await getIptvSettings(db)).interfaceName, sources: rows.flatMap((r) => (r.backupSource ? [r.source, r.backupSource] : [r.source])) };
+};
+
+const withTimeout = <T>(p: Promise<T>) =>
+  Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("probe timeout")), TIMEOUT_MS).unref())]);
+
+/** Channel health from the host iptv-probe. It never throws into a request: no answer means "unchecked". */
+export class ProbeHealth implements ChannelHealth {
+  private readings = new Map<string, Health>();
+  private lastSuccess: number;
+  private found: boolean | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private agent: Agent | null = null;
+  private readonly now: () => number;
+  private readonly base: string;
+
+  constructor(private readonly opts: {
+    socketPath: string; url?: string; now?: () => number;
+    loadTargets?: () => Promise<ProbeTargets>;
+    fetchResults?: () => Promise<ProbeResults>;
+    pushTargets?: (t: ProbeTargets) => Promise<void>;
+  }) {
+    this.now = opts.now ?? Date.now;
+    this.lastSuccess = this.now();
+    this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
+  }
+
+  private async call(path: string, init: { method?: string; body?: unknown } = {}) {
+    if (!this.opts.url) this.agent ??= new Agent({ connect: { socketPath: this.opts.socketPath } });
+    const res = await fetch(`${this.base}${path}`, {
+      method: init.method ?? "GET",
+      headers: init.body === undefined ? undefined : { "content-type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      dispatcher: this.opts.url ? undefined : this.agent!,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status >= 400) throw new Error(`probe error ${res.status}`);
+    return res.status === 204 ? null : res.json();
+  }
+
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.poll(), 60_000);
+    this.timer.unref();
+    void this.refreshTargets().then(() => this.poll());
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async poll() {
+    try {
+      const raw = (await withTimeout((this.opts.fetchResults ?? (() => this.call("/results") as Promise<ProbeResults>))())) as ProbeResults | null;
+      if (!raw || typeof raw.results !== "object" || raw.results === null) throw new Error("bad probe answer");
+      const next = new Map<string, Health>();
+      for (const [source, r] of Object.entries(raw.results)) {
+        if (r && (r.status === "healthy" || r.status === "unhealthy") && typeof r.checkedAt === "string" && !Number.isNaN(Date.parse(r.checkedAt))) next.set(source, { status: r.status, checkedAt: r.checkedAt });
+      }
+      this.readings = next;
+      this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
+      this.lastSuccess = this.now();
+    } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
+  }
+
+  async refreshTargets() {
+    try {
+      const targets = await this.opts.loadTargets?.();
+      if (!targets) return;
+      await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
+    } catch { /* the next refresh or restart will retry */ }
+  }
+
+  private reading(source: string): Health {
+    const h = this.readings.get(source);
+    return h?.checkedAt && this.now() - Date.parse(h.checkedAt) <= STALE_MS ? h : unchecked;
+  }
+
+  view(c: { source: string; backupSource: string | null }) {
+    const primary = this.reading(c.source);
+    const backup = c.backupSource ? this.reading(c.backupSource) : null;
+    const preferred = primary.status === "unhealthy" && backup && backup.status !== "unhealthy" ? ("backup" as const) : ("primary" as const);
+    return { primary, backup, preferred };
+  }
+
+  probeStale() {
+    return this.now() - this.lastSuccess > STALE_MS;
+  }
+
+  interfaceFound() {
+    return this.found;
+  }
+}

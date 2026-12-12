@@ -1,0 +1,57 @@
+import type { PrismaClient } from "@prisma/client";
+import { expect, it, vi } from "vitest";
+import { ProbeHealth } from "../src/iptv/health.js";
+import { registerIptvRoutes } from "../src/iptv/routes.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+const T0 = Date.parse("2026-12-12T12:00:00Z");
+const iso = (agoMin: number) => new Date(T0 - agoMin * 60_000).toISOString();
+const P = "udp://239.1.1.5:1234";
+const B = "udp://239.1.1.6:1234";
+const reading = (status: "healthy" | "unhealthy", ago = 1) => ({ status, checkedAt: iso(ago) });
+
+async function health(results: Record<string, unknown>, now = T0) {
+  const h = new ProbeHealth({ socketPath: "/x", now: () => now, fetchResults: async () => ({ results }) as never });
+  await h.poll();
+  return h;
+}
+
+it("preferred rules", async () => {
+  expect((await health({ [P]: reading("unhealthy"), [B]: reading("healthy") })).view({ source: P, backupSource: B }).preferred).toBe("backup");
+  expect((await health({ [P]: reading("unhealthy"), [B]: reading("unhealthy") })).view({ source: P, backupSource: B }).preferred).toBe("primary");
+  expect((await health({ [P]: reading("unhealthy") })).view({ source: P, backupSource: null }).preferred).toBe("primary");
+  const old = (await health({ [P]: reading("unhealthy", 16), [B]: reading("healthy") })).view({ source: P, backupSource: B });
+  expect(old.primary.status).toBe("unchecked");
+  expect(old.preferred).toBe("primary");
+});
+
+it("probe failures never block", async () => {
+  let now = T0;
+  for (const fetchResults of [async () => { throw new Error("down"); }, () => new Promise<never>(() => {}), async () => "garbage" as never]) {
+    const h = new ProbeHealth({ socketPath: "/x", now: () => now, fetchResults });
+    const channels = { findMany: vi.fn(async () => [{ id: "c1", number: 1, name: "A", kind: "TV", source: P, backupSource: B, isActive: true }]) };
+    const { app, tokenFor } = await buildTestApp((a) => registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient, h));
+    const t = Date.now();
+    await h.poll();
+    const res = await app.inject({ method: "GET", url: "/api/admin/iptv/channels", headers: bearer((await tokenFor("CONTENT_EDITOR")).token) });
+    expect(Date.now() - t).toBeLessThan(2500);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().channels[0].health.primary.status).toBe("unchecked");
+    expect(h.probeStale()).toBe(false);
+    now += 15 * 60_000 + 1;
+    expect(h.probeStale()).toBe(true);
+    const pub = await app.inject({ method: "GET", url: "/api/iptv/channels" });
+    expect(pub.json()[0].preferred).toBe("primary");
+    now = T0;
+  }
+}, 15_000);
+
+it("refreshTargets sends active sources, backups and the saved interface", async () => {
+  const pushTargets = vi.fn(async () => {});
+  const findMany = vi.fn(async () => [{ source: P, backupSource: B }, { source: "udp://239.1.1.7:1", backupSource: null }]);
+  const { dbTargets } = await import("../src/iptv/health.js");
+  const db = { iptvChannel: { findMany }, siteConfig: { findUnique: async () => ({ payload: { interfaceName: "eth1" } }) } } as unknown as PrismaClient;
+  await new ProbeHealth({ socketPath: "/x", loadTargets: dbTargets(db), pushTargets }).refreshTargets();
+  expect(findMany.mock.calls[0][0].where).toEqual({ isActive: true });
+  expect(pushTargets).toHaveBeenCalledWith({ interfaceName: "eth1", sources: [P, B, "udp://239.1.1.7:1"] });
+});

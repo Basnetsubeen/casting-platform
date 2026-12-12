@@ -40,7 +40,9 @@ import { join } from "node:path";
 import { PrismaMediaStore } from "./media/store.js";
 import { Uploads } from "./media/uploads.js";
 import { registerMediaRoutes } from "./media/routes.js";
-import { noHealth, registerIptvRoutes } from "./iptv/routes.js";
+import { dbTargets, ProbeHealth } from "./iptv/health.js";
+import { registerIptvRoutes } from "./iptv/routes.js";
+import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
 
 const app = Fastify({ logger: true });
@@ -450,7 +452,13 @@ mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
 registerMediaRoutes(app, { dir: MEDIA_DIR });
-registerIptvRoutes(app, prisma, noHealth);
+const iptvHealth = new ProbeHealth({
+  socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
+  url: process.env.IPTV_PROBE_URL || undefined,
+  loadTargets: dbTargets(prisma),
+});
+registerIptvRoutes(app, prisma, iptvHealth);
+registerIptvSettings(app, prisma, iptvHealth);
 registerIptvGuide(app, prisma);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
@@ -1101,6 +1109,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     void app.reconciler.runOnce();
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {
+      iptvHealth.start();
       void app.pmsSync.runOnce();
       app.pmsSync.start();
     }

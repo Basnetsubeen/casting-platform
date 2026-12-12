@@ -5,6 +5,7 @@ import { requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { zodMessage } from "../zod-message.js";
 import { parseM3u, type ImportRow } from "./m3u.js";
+import { getIptvSettings } from "./settings.js";
 import { parseSource } from "./source.js";
 
 export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
@@ -12,6 +13,7 @@ export type ChannelHealth = {
   view(c: { id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
   probeStale(): boolean;
   refreshTargets?(): Promise<void>;
+  interfaceFound?(): boolean | null;
 };
 const unchecked: Health = { status: "unchecked", checkedAt: null };
 export const noHealth: ChannelHealth = {
@@ -56,7 +58,8 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
   app.get("/api/admin/iptv/channels", { preHandler: canManage }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const rows = await channels.findMany({ orderBy });
-    return { channels: rows.map((row) => ({ ...row, health: health.view(row) })), probeStale: health.probeStale() };
+    const interfaceName = await getIptvSettings(db).then((s) => s.interfaceName, () => null);
+    return { channels: rows.map((row) => ({ ...row, health: health.view(row) })), probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 
   app.post("/api/admin/iptv/channels", write, async (req, reply) => {
