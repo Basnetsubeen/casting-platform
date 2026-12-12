@@ -8,6 +8,7 @@ import { getTuner, type Tuner } from "../tuner";
 import { TileFrame, type TileViewProps } from "./TileListView";
 
 const DIGIT_WINDOW_MS = 1500;
+const BANNER_MS = 5000;
 type Phase = "list" | "tuning" | "playing" | "unavailable";
 type Reason = "tune_failed" | "no_signal";
 type Source = "primary" | "backup";
@@ -48,6 +49,8 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
   const [rawFocus, setFocus] = useState(0);
   // The lineup refreshes under us and can shrink: never point past its end.
   const focus = Math.max(0, Math.min(rawFocus, channels.length - 1));
+  const [banner, setBanner] = useState(false);
+  const bannerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [typed, setTyped] = useState("");
   const box = useRef<HTMLDivElement>(null);
   // One attempt: the sources to try in order, and which one is on the air.
@@ -55,6 +58,13 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
   const phaseRef = useRef<Phase>("list");
   const digits = useRef({ text: "", timer: undefined as ReturnType<typeof setTimeout> | undefined });
   const setPhaseBoth = (p: Phase) => { phaseRef.current = p; setPhase(p); };
+
+  /** Show the channel banner, hiding it BANNER_MS after the last call. */
+  const flashBanner = () => {
+    setBanner(true);
+    clearTimeout(bannerTimer.current);
+    bannerTimer.current = setTimeout(() => setBanner(false), BANNER_MS);
+  };
 
   const tuneCurrent = () => {
     const a = attempt.current!;
@@ -65,11 +75,14 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
     const order: Source[] = !channel.backupSource ? ["primary"] : channel.preferred === "backup" ? ["backup", "primary"] : ["primary", "backup"];
     attempt.current = { channel, order, i: 0 };
     setCurrent(channel);
+    flashBanner();
     setPhaseBoth("tuning");
     tuneCurrent();
   };
 
   const leavePlayback = () => {
+    clearTimeout(bannerTimer.current);
+    setBanner(false);
     tuner.stop();
     attempt.current = null;
     setCurrent(null);
@@ -88,6 +101,7 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
       const d = digits.current;
       d.text = (d.text + key.slice(-1)).slice(-4);
       setTyped(d.text);
+      flashBanner();
       clearTimeout(d.timer);
       d.timer = setTimeout(() => {
         const picked = keyRef.current.channels.find((c) => c.number === Number(d.text));
@@ -122,6 +136,7 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
     if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source)) return;
     if (e.type === "playing") {
       report({ event: "started", channelId: a.channel.id, source });
+      flashBanner();
       return setPhaseBoth("playing");
     }
     report({ event: "source_error", channelId: a.channel.id, source, reason: e.reason });
@@ -132,13 +147,14 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
     } else {
       report({ event: "unavailable", channelId: a.channel.id, source, reason: e.reason });
       tuner.stop();
+      clearTimeout(bannerTimer.current);
       setPhaseBoth("unavailable");
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [tuner]);
 
   // Leaving the screen releases the tuner.
-  useEffect(() => () => { tuner.stop(); clearTimeout(digits.current.timer); }, [tuner]);
+  useEffect(() => () => { tuner.stop(); clearTimeout(digits.current.timer); clearTimeout(bannerTimer.current); }, [tuner]);
 
   // The tuner paints below the page while a channel is on.
   useEffect(() => {
@@ -160,7 +176,7 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
 
   if (phase === "tuning" || phase === "playing") {
     return <>
-      <p className="iptv-live-banner" role="status">{current?.number} {current?.name}{phase === "tuning" ? " · Tuning…" : ""}</p>
+      {(banner || phase === "tuning") && <p className="iptv-live-banner" role="status">{current?.number} {current?.name}{phase === "tuning" ? " · Tuning…" : ""}</p>}
       {typedBanner}
     </>;
   }

@@ -175,6 +175,18 @@ describe("App wiring", () => {
     }
   });
 
+  it("the channel banner hides 5 s after playing and returns on CH+", async () => {
+    const f = await open();
+    key("Enter");
+    await f.emit({ type: "playing" });
+    expect(document.querySelector(".iptv-live-banner")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(5_001); });
+    expect(document.querySelector(".iptv-live-banner")).toBeNull();
+    key("ChannelUp");
+    await f.emit({ type: "playing" });
+    expect(document.querySelector(".iptv-live-banner")).not.toBeNull();
+  });
+
   it("Enter still tunes after the lineup shrinks under the focus", async () => {
     const f = await open();
     key("ArrowDown"); key("ArrowDown"); // row 3 of 3
