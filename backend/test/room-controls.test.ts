@@ -40,6 +40,18 @@ describe("room controls", () => {
     expect(options.redirect).toBe("error");
   });
 
+  it("uses channel numbers only in opted-in rooms, with local overrides first", async () => {
+    const fetch = vi.fn(async (_url: URL, _options: RequestInit) => Response.json([]));
+    vi.stubGlobal("fetch", fetch);
+    const rooms = JSON.parse(config.ROOM_CONTROL_MAP);
+    rooms["201"].tuneByNumber = true;
+    rooms["202"].tv = "media_player.room202";
+    const ctl = roomControls({ ...config, ROOM_CONTROL_MAP: JSON.stringify(rooms) });
+    expect(await ctl.send("202", {type:"channel",number:10})).toBe(false);
+    for (const number of [10, 5]) await ctl.send("201", {type:"channel",number});
+    expect(fetch.mock.calls.map(([,opts]) => JSON.parse(String(opts.body)).media_content_id)).toEqual(["10","ABC"]);
+  });
+
   it("bounds concurrent reads and isolates missing devices without losing the rest of the room", async () => {
     let concurrent = 0, peak = 0;
     const fetch = vi.fn(async (url: URL) => {

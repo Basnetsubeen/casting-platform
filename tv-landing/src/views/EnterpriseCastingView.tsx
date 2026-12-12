@@ -1,10 +1,12 @@
-import type { CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
+import { isBack } from "../utils/mediaUrl";
 import { QRCodeSVG } from "qrcode.react";
 import type { LandingPageData } from "../types/landing";
 import { RichDescription } from "../components/RichDescription";
 import { CastBrandIcon } from "../components/NavIcons";
 
 type Props = {
+  homeHref?: string;
   data: LandingPageData;
   roomNumber: string;
   pairingUrl: string;
@@ -19,7 +21,20 @@ export function EnterpriseCastingView({
   pairingUrl,
   pairingLoading,
   guestBanner,
+  homeHref,
 }: Props) {
+  const home = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const move = (e: KeyboardEvent) => {
+      if (!home.current || e.defaultPrevented) return;
+      if (isBack(e.key) || e.key === "Back") home.current.click();
+      else if (e.key === "ArrowLeft" || e.key === "ArrowRight") home.current.focus();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", move);
+    return () => window.removeEventListener("keydown", move);
+  }, []);
   const hero =
     data.heroImageUrl?.trim() ||
     data.backgroundImageUrl?.trim() ||
@@ -49,7 +64,10 @@ export function EnterpriseCastingView({
       ) : null}
       <header className="ec-welcome-line">
         <div>
-          <p className="ec-kicker">Guest casting guide</p>
+          <div className="ec-kicker">
+            <CastBrandIcon size={28} /> Guest casting guide
+            {homeHref && <a ref={home} href={homeHref}>← TV home</a>}
+          </div>
           <h1 className="ec-title">{data.welcomeTitle}</h1>
         </div>
         <div className="doorplate doorplate--light">

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import {Activity,ArrowUpRight,Cast,Radio,Tablet,Server,MonitorPlay,PanelTop,ConciergeBell,Network,Users} from "lucide-react";
 import { useEffect, useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomTablets from "./RoomTablets";
@@ -62,118 +63,53 @@ const NAV: NavGroup[] = [
 
 const teal = "var(--accent)";
 
-function StatusBadge({
-  label,
-  ok,
-  neutral,
-}: {
-  label: string;
-  ok: boolean | null;
-  neutral?: string;
-}) {
-  const text =
-    neutral ? neutral.toUpperCase() : ok === null ? "…" : ok ? "ONLINE" : "OFFLINE";
-  const color =
-    neutral || ok === null ? "var(--muted)" : ok ? "var(--success)" : "var(--danger)";
-  return (
-    <div style={{ textAlign: "center" }}>
-      <div
-        style={{
-          width: "120px",
-          height: "120px",
-          borderRadius: "50%",
-          background: `${color}22`,
-          border: `3px solid ${color}`,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          margin: "0 auto 10px",
-          fontWeight: 600,
-          fontSize: "13px",
-          color,
-        }}
-      >
-        {text}
-      </div>
-      <div style={{ fontSize: "13px", color: "var(--muted)", fontWeight: 600 }}>{label}</div>
-    </div>
-  );
-}
-
 function fmtBytes(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 ** 2).toFixed(1)} MB`;
 }
 
-function ManagementOverview({ token }: { token: string }) {
+function ManagementOverview({ token, go }: { token: string; go: (s:string)=>void }) {
   const { info, error } = useSystemInfo(token);
-  const badgeOk = error ? false : info ? true : null;
+  const {can}=useCmsAuth();
   const [pms, setPms] = useState<PmsStatus | null>(null);
   useEffect(() => {
-    api<PmsStatus>(token, "/api/pms/status").then(setPms).catch(() => setPms(null));
+    let live=true;
+    const check=()=>api<PmsStatus>(token, "/api/pms/status").then(s=>{if(live)setPms(s)}).catch(()=>{if(live)setPms(null)});
+    void check();
+    const timer=setInterval(check,30000);
+    return ()=>{live=false;clearInterval(timer)};
   }, [token]);
-
-  return (
-    <div>
-      <h2 style={{ marginTop: 0, color: "var(--ink)" }}>System status</h2>
-      <p style={{ color: "var(--muted)", maxWidth: 720, lineHeight: 1.6 }}>
-        Live operations dashboard for guest internet and in-room TV status — API-backed where available.
-      </p>
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "28px",
-          marginTop: "24px",
-          justifyContent: "flex-start",
-        }}
-      >
-        <StatusBadge label="JSON API" ok={badgeOk} />
-        <StatusBadge label="Cast stack" ok={badgeOk} />
-        <StatusBadge
-          label="PMS interface"
-          ok={pms ? pms.state === "connected" : null}
-          neutral={pms?.adapter === "manual" ? "Manual" : undefined}
-        />
-        <StatusBadge label="Internet path" ok={badgeOk} />
-      </div>
-      <BackupStatusPanel token={token} />
-      {info && (
-        <div
-          style={{
-            marginTop: "28px",
-            padding: "18px",
-            background: "white",
-            borderRadius: "8px",
-            maxWidth: "520px",
-            boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
-            fontSize: "14px",
-            color: "var(--ink-soft)",
-          }}
-        >
-          <div>
-            <strong>Rooms:</strong> {info.hotelData.roomCount}
-          </div>
-          <div style={{ marginTop: "6px" }}>
-            <strong>Active casts:</strong> {info.hotelData.activeCastSessions}
-          </div>
-          <div style={{ marginTop: "6px" }}>
-            <strong>Checked-in names:</strong> {info.hotelData.roomsWithGuestName}
-          </div>
-          <div style={{ marginTop: "6px" }}>
-            <strong>Memory (heap):</strong> {fmtBytes(info.runtimeMemory.heapUsed)} /{" "}
-            {fmtBytes(info.runtimeMemory.heapTotal)}
-          </div>
-        </div>
-      )}
-      {error && (
-        <p style={{ color: "var(--danger)", marginTop: "16px" }}>
-          Could not load live metrics — verify admin token and API.
-        </p>
-      )}
+  const cards=[
+    {id:"backend-detail",title:"Server",icon:Server,value:error?"Unreachable":info?"Online":"Checking",detail:info?"Release "+info.release:"System details"},
+    {id:"cast-controller",title:"Casting",icon:Cast,value:info&&!error?String(info.hotelData.activeCastSessions):"—",detail:"Active sessions"},
+    {id:"pms-integration",title:"Property system",icon:ConciergeBell,value:pms?.adapter==="manual"?"Manual":pms?.state??"Unknown",detail:"PMS integration"},
+    {id:"network-iptv",title:"Network",icon:Network,value:"Ports",detail:"Network & IPTV setup"},
+  ];
+  return <div>
+    <div className="op-hero">
+      <span className="op-kicker"><Activity size={16}/>Property operations</span>
+      <h1>System status</h1>
+      <p>{info&&!error?info.hotelData.roomCount+" rooms · "+info.hotelData.roomsWithGuestName+" with guest names · "+fmtBytes(info.runtimeMemory.heapUsed)+" heap in use":error||"Checking the hotel server…"}</p>
     </div>
-  );
+    <div className="op-cards">{cards.map(({id,title,icon:Icon,value,detail})=>
+      <button key={id} className="op-card" onClick={()=>go(id)}><span><Icon/>{title}<ArrowUpRight/></span>
+      <strong>{value}</strong><small>{detail}</small></button>)}</div>
+    <h2 className="op-heading">Manage the guest experience</h2>
+    <div className="op-links">
+      {can("devices.view") && <Link href="/devices"><MonitorPlay/>TVs & receivers</Link>}
+      {can("content.manage") && <>
+        <button onClick={()=>go("iptv")}><Radio/>IPTV & radio</button>
+        <Link href="/admin?section=tv-home"><PanelTop/>TV home</Link>
+        <button onClick={()=>go("landing")}><Cast/>Casting page</button>
+      </>}
+      {can("guests.manage") && <>
+        <button onClick={()=>go("room-tablets")}><Tablet/>Room iPads</button>
+        <button onClick={()=>go("guest-list")}><Users/>Guests & rooms</button>
+      </>}
+    </div>
+    <BackupStatusPanel token={token}/>
+  </div>;
 }
 
 function BackendDetailPanel({ token }: { token: string }) {
@@ -217,7 +153,10 @@ function CastControllerPanel({ token }: { token: string }) {
   const { sessions, error } = useCastSessions(token);
   return (
     <div style={{ maxWidth: "960px" }}>
-      <h2 style={{ marginTop: 0 }}>Cast controller</h2>
+      <div className="op-hero"><span className="op-kicker"><Cast size={17}/>Guest entertainment</span><h1>Cast controller</h1>
+        <p>{error?"Status unavailable":sessions.length+" active sessions"}</p>
+        <Link className="btn" href="/devices?section=casting">Inspect receivers <ArrowUpRight size={16}/></Link>
+      </div>
       <p style={{ color: "var(--muted)" }}>
         Every active Chromecast session on the property, live.
       </p>
@@ -258,32 +197,13 @@ function CastControllerPanel({ token }: { token: string }) {
   );
 }
 
-function Placeholder({ title, body }: { title: string; body: string }) {
-  return (
-    <div>
-      <h2 style={{ marginTop: 0, color: "var(--ink)" }}>{title}</h2>
-      <p style={{ color: "var(--muted)", lineHeight: 1.7, maxWidth: 720 }}>{body}</p>
-      <div
-        style={{
-          marginTop: "20px",
-          padding: "20px",
-          background: "var(--surface)",
-          borderRadius: "8px",
-          border: "1px dashed var(--line)",
-          color: "var(--muted)",
-          fontSize: "14px",
-        }}
-      >
-        Feature scaffold — wire your IPTV, VoD, or network appliances here.
-      </div>
-    </div>
-  );
-}
-
 export default function ManagementApp() {
   const { token, backendUrl, can } = useCmsAuth();
   const data = useCmsData(token);
   const [secondary, setSecondary] = useState<string>("system-status");
+  useEffect(()=>{const next=new URLSearchParams(location.search).get("section");
+    if(next&&NAV.some(group=>group.items.some(item=>item.id===next)))setSecondary(next);
+  },[]);
 
   return (
     <ConsoleShell workspace="operations" nav={NAV} current={secondary} onSelect={setSecondary}>
@@ -292,7 +212,7 @@ export default function ManagementApp() {
           {secondary === "wifi-online" && <OnlinePanel />}
           {secondary === "wifi-usage" && <UsagePanel />}
           {secondary === "system-status" && token && (
-            <ManagementOverview token={token} />
+            <ManagementOverview token={token} go={setSecondary} />
           )}
           {secondary === "cast-controller" && token && (
             <CastControllerPanel token={token} />
@@ -307,6 +227,7 @@ export default function ManagementApp() {
                 Addressing and DHCP ranges for the management and guest networks are stored and edited
                 under <strong>Configuration → Network ports</strong>.
               </p>
+              {can("content.manage") && <button className="btn" onClick={()=>setSecondary("iptv")}><Radio size={18}/>Manage TV & radio channels</button>}{" "}
               <Link
                 href="/config"
                 className="btn btn-primary"
@@ -473,17 +394,26 @@ export default function ManagementApp() {
           {secondary === "landing" && token && (
             <div>
               <h2 style={{ marginTop: 0 }}>Landing page</h2>
+              <div className="op-hero"><span className="op-kicker"><Cast size={17}/>Guest display</span><h1>Casting page</h1><p>Customise the welcome message, hotel artwork and pairing instructions.</p></div>
               <LandingEditor backendUrl={backendUrl} token={token} />
             </div>
           )}
 
-          {secondary === "iptv" && can("content.manage") && <IptvPanel />}
-          {secondary === "connectivity" && (
-            <Placeholder
-              title="Internet & guest connectivity"
-              body="Show captive portal status, bandwidth notes, or VPN health for your property network."
-            />
-          )}
+          {secondary === "iptv" && can("content.manage") && <section className="op-iptv">
+            <div className="op-hero"><span className="op-kicker"><Radio size={16}/>Headend inputs</span>
+              <h1>Live TV & radio</h1>
+              <p>Use a UDP or RTP multicast output from the headend. Add one TV or radio service below, or import an M3U lineup.</p>
+              <div className="op-actions">
+                <button className="btn" onClick={()=>{const field=document.querySelector<HTMLInputElement>('.op-iptv input[type=number]');field?.scrollIntoView({block:"center"});field?.focus({preventScroll:true})}}>Channel editor</button>
+                <Link className="btn" href="/admin?section=tv-home"><MonitorPlay size={16}/>TV classes</Link>
+                <button className="btn" onClick={()=>setSecondary("landing")}><Cast size={16}/>Casting page</button>
+              </div>
+            </div><IptvPanel/></section>}
+          {secondary === "connectivity" && <div className="op-links">
+            {can("guests.manage") && <button onClick={()=>setSecondary("wifi-codes")}>Guest access codes</button>}
+            {(can("guests.manage")||can("network.manage")) && <button onClick={()=>setSecondary("wifi-online")}>Connected devices</button>}
+            <button onClick={()=>setSecondary("network-iptv")}>Network and IPTV</button>
+          </div>}
           {secondary === "directory" && (
             <div>
               <h2 style={{ marginTop: 0 }}>Hotel services directory</h2>

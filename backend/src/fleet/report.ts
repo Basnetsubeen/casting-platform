@@ -1,3 +1,4 @@
+import { configuration } from "./commands.js";
 import { z } from "zod";
 
 export const hotelId = z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/);
@@ -38,6 +39,7 @@ export type Observation = z.infer<typeof control>;
 export const report = z
   .object({
     version: z.literal(1),
+    configuration: configuration.optional(),
     captured: z.string().datetime(),
     rooms: z
       .array(
@@ -98,7 +100,12 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
   const faults = all.filter((d) => ["offline", "degraded", "unavailable"].includes(d.status)).length;
   const unknown = all.filter((d) => d.status === "unknown").length;
   return {
-    inventory: { rooms, devices, controls },
+    inventory: {
+      rooms,
+      devices,
+      controls,
+      ...(input.configuration ? { configuration: input.configuration } : {}),
+    },
     rooms: rooms.length,
     inactive: rooms.filter((r) => !r.active).length,
     tablets: rooms.filter((r) => r.tablet).length,

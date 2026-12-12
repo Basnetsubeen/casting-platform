@@ -62,6 +62,10 @@ export default function ConsoleShell({
   const firstAllowed = visibleNav?.[0]?.items[0]?.id;
   const currentVisible = visibleNav?.some((g) => g.items.some((i) => i.id === current));
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [current]);
+
   // A section the role can't use is never shown: fall back to the first one it can.
   useEffect(() => {
     if (visibleNav && !currentVisible && firstAllowed) onSelect?.(firstAllowed);
@@ -71,6 +75,7 @@ export default function ConsoleShell({
     <div className="console">
       <header className="console-top">
         <div className="console-brand">
+          <svg className="op-crest" viewBox="0 0 44 44" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.3"><path d="M2 39H42M5 39V21a17 17 0 1 1 34 0V39M11 39V21a11 11 0 1 1 22 0V39M17 39V21a5 5 0 1 1 10 0V39"/></svg>
           <span className="console-property">{propertyName}</span>
           <span className="console-product">TV &amp; casting server</span>
         </div>
@@ -90,6 +95,10 @@ export default function ConsoleShell({
       </header>
       <div className="console-body">
         {allowed && visibleNav && visibleNav.length > 0 && (
+          <><label className="op-choose">Section
+          <select value={current} onChange={e=>onSelect?.(e.target.value)}>
+            {visibleNav.map((g,i)=><optgroup label={g.label||"Sections"} key={i}>{g.items.map(item=><option value={item.id} key={item.id}>{item.label}</option>)}</optgroup>)}
+          </select></label>
           <aside className="sidenav">
             {visibleNav.map((group, gi) => (
               <div className="sidenav-group" key={group.label ?? gi}>
@@ -108,7 +117,7 @@ export default function ConsoleShell({
                 ))}
               </div>
             ))}
-          </aside>
+          </aside></>
         )}
         <main className="console-main">{allowed && (!visibleNav || currentVisible) ? children : allowed ? null : <NoAccess />}</main>
       </div>

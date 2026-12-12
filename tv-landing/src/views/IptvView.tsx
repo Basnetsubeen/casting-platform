@@ -5,6 +5,8 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { isBack } from "../utils/mediaUrl";
 import { useLiveData } from "../utils/useLiveData";
 import { getTuner, type Tuner } from "../tuner";
+import { tileHref } from "../utils/theme";
+import { CastBrandIcon } from "../components/NavIcons";
 import { TileFrame, type TileViewProps } from "./TileListView";
 
 const DIGIT_WINDOW_MS = 1500;
@@ -39,7 +41,8 @@ function keyName(e: KeyboardEvent): string {
   return e.key === "PageUp" ? "ChannelUp" : e.key === "PageDown" ? "ChannelDown" : e.key;
 }
 
-export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tuner?: Tuner }) {
+export function IptvView({ tuner = getTuner(), castTile, ...frame }: TileViewProps & { tuner?: Tuner; castTile?: TileViewProps["tile"] }) {
+  const cast = useRef<HTMLAnchorElement>(null);
   const lineup = useLiveData(() => getJson<IptvChannel[]>("/api/iptv/channels"), 30_000, []);
   const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide"), 30_000, []);
   const channels = [...(lineup.data ?? [])].sort((a, b) => a.number - b.number);
@@ -114,6 +117,14 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
     else if (isBack(key) || key === "Back") {
       if (phase === "list") document.querySelector<HTMLAnchorElement>("a.tv-sub-back")?.click();
       else leavePlayback();
+    } else if (phase === "list" && cast.current && document.activeElement === cast.current) {
+      if (key === "Enter") cast.current.click();
+      else if (["ArrowDown", "ArrowLeft", "ArrowRight"].includes(key))
+        box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
+      else return false;
+    } else if (phase === "list" && cast.current &&
+        (key === "ArrowLeft" || key === "ArrowRight" || (key === "ArrowUp" && focus === 0))) {
+      cast.current.focus();
     } else if (phase === "list" && channels.length) {
       if (key === "ArrowUp") setFocus(Math.max(focus - 1, 0));
       else if (key === "ArrowDown") setFocus(Math.min(focus + 1, channels.length - 1));
@@ -163,7 +174,7 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
   }, [phase]);
 
   useEffect(() => {
-    if (phase === "list") box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
+    if (phase === "list" && document.activeElement !== cast.current) box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
   }, [focus, phase, channels.length]);
 
   useEffect(() => {
@@ -187,6 +198,9 @@ export function IptvView({ tuner = getTuner(), ...frame }: TileViewProps & { tun
       {typedBanner}
       {phase === "unavailable" && <p role="alert" className="tv-sub-empty">This channel isn't available right now.</p>}
       {phase === "list" && <>
+        {castTile && <a className="live-cast" ref={cast} href={tileHref(castTile, frame.roomNumber, frame.tv)}>
+          <CastBrandIcon size={27} /> Cast to this TV
+        </a>}
         {lineup.failing && !lineup.data && <p role="status">Live TV isn't available right now.</p>}
         {!lineup.data && !lineup.failing && <p role="status">Loading channels…</p>}
         {lineup.data && !channels.length && <p className="tv-sub-empty">No channels are available right now.</p>}

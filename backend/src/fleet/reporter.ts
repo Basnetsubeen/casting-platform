@@ -1,3 +1,4 @@
+import { execute, readPolicy } from "./execute.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { Agent, fetch } from "undici";
@@ -48,6 +49,7 @@ export function startReporter(
   db: PrismaClient,
   dm: DeviceManagerTarget,
   observations: () => Observation[],
+  refreshTargets?: () => Promise<void>,
 ) {
   let config;
   try {
@@ -80,7 +82,65 @@ export function startReporter(
       return null;
     }
   }
-  async function send() {
+  const enabled = process.env.FLEET_REMOTE_ENABLED === "1";
+  let sending = false,
+    pollTimer: NodeJS.Timeout;
+  const request = async (path: string, body: object) => {
+    const res = await fetch(endpoint + path, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw Error("Control service unavailable");
+    }
+    return res.status === 204 ? null : res.json();
+  };
+  async function poll() {
+    try {
+      const task = await request("/next", {});
+      if (task && !stopped) {
+        const result = await execute(db, process.env.FLEET_HOTEL_ID!, task, async (path, post, actor) => {
+          const res = await fetch(new URL(path, dm.url || "http://localhost"), {
+            dispatcher: agent,
+            redirect: "error",
+            signal: AbortSignal.timeout(20000),
+            headers: { "x-actor": "fleet:" + actor, ...(post ? { "content-type": "application/json" } : {}) },
+            method: post ? "POST" : "GET",
+            body: post ? "{}" : undefined,
+          });
+          if (!res.ok && res.status !== 422) {
+            await res.body?.cancel();
+            throw Error();
+          }
+          return res.json();
+        });
+        if (result.state === "completed") void refreshTargets?.().catch(() => {});
+        // Publish the new configuration before waking the operator's dashboard.
+        if (!stopped) {
+          if (sending) await inFlight;
+          if (!stopped) {
+            clearTimeout(timer);
+            await send();
+          }
+        }
+        await request("/result", result);
+      }
+    } catch {
+      app.log.warn("Fleet action exchange failed. Check connectivity and the action history.");
+    } finally {
+      if (!stopped) pollTimer = setTimeout(poll, 5000 + Math.random() * 2000).unref();
+    }
+  }
+  let inFlight: Promise<void> | undefined;
+  function send() {
+    return (inFlight = heartbeat());
+  }
+  async function heartbeat() {
+    sending = true;
     try {
       const [rooms, managed] = await Promise.all([
         db.room.findMany({
@@ -98,6 +158,27 @@ export function startReporter(
         captured: new Date().toISOString(),
         devices: managed,
         controls: observations(),
+        ...(enabled
+          ? {
+              configuration: {
+                policy: await readPolicy(db),
+                channels: await db.iptvChannel.findMany({
+                  orderBy: { number: "asc" },
+                  select: {
+                    id: true,
+                    number: true,
+                    version: true,
+                    name: true,
+                    kind: true,
+                    source: true,
+                    backupSource: true,
+                    guideId: true,
+                    isActive: true,
+                  },
+                }),
+              },
+            }
+          : {}),
         rooms: rooms.map((r) => ({
           number: r.roomNumber,
           active: r.isActive,
@@ -121,16 +202,19 @@ export function startReporter(
       failures++;
       app.log.warn("Fleet heartbeat failed. Check connectivity, clock, inventory and enrollment.");
     } finally {
+      sending = false;
       const delay = Math.min(300000, 60000 * 2 ** Math.min(3, failures));
       if (!stopped) timer = setTimeout(send, delay * (0.9 + Math.random() * 0.2)).unref();
     }
   }
   app.addHook("onReady", async () => {
+    if (enabled) pollTimer = setTimeout(poll, 1000).unref();
     timer = setTimeout(send, Math.random() * 10000).unref();
   });
   app.addHook("onClose", async () => {
     stopped = true;
     clearTimeout(timer);
+    clearTimeout(pollTimer);
     await agent?.close();
   });
 }

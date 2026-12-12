@@ -1,3 +1,4 @@
+import { registerTasks, expire } from "./tasks.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -17,7 +18,18 @@ const search = z
     q: z.string().trim().max(100).default(""),
     page: z.coerce.number().int().min(1).max(100000).default(1),
     filter: z
-      .enum(["all", "offline", "attention", "healthy", "waiting", "revoked", "tablets", "devices", "requests"])
+      .enum([
+        "all",
+        "rooms",
+        "offline",
+        "attention",
+        "healthy",
+        "waiting",
+        "revoked",
+        "tablets",
+        "devices",
+        "requests",
+      ])
       .default("all"),
   })
   .strict();
@@ -79,9 +91,13 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     app.post("/api/fleet/hotels/:id/" + action, manage, async (req, reply) => {
       const id = site(req);
       const key = action === "rotate" ? randomBytes(32).toString("hex") : null;
-      const changed = await db.fleetHotel.updateMany({
-        where: { id },
-        data: { keyHash: key && hash(key), received: null },
+      const changed = await db.$transaction(async (tx) => {
+        const updated = await tx.fleetHotel.updateMany({
+          where: { id },
+          data: { keyHash: key && hash(key), received: null },
+        });
+        await expire(tx, id, true);
+        return updated;
       });
       if (!changed.count) return reply.notFound("Hotel not found.");
       return { id, key };
@@ -98,6 +114,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!found) return reply.unauthorized();
   }
+  registerTasks(app, db, guard(true), sender);
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");
@@ -131,6 +148,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const active = { keyHash: { not: null }, received: { gte: cutoff } };
     const filters: Record<typeof filter, Prisma.FleetHotelWhereInput> = {
       all: {},
+      rooms: { rooms: { gt: 0 } },
       healthy: { ...active, issues: false },
       attention: { ...active, issues: true },
       offline: { keyHash: { not: null }, received: { lt: cutoff } },
@@ -203,6 +221,13 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!hotel) return reply.notFound("Hotel not found.");
     const { keyHash, ...row } = hotel;
+    if (
+      req.account?.role !== "ADMINISTRATOR" &&
+      row.inventory &&
+      typeof row.inventory === "object" &&
+      !Array.isArray(row.inventory)
+    )
+      delete row.inventory.configuration;
     return { ...row, status: health({ ...row, revoked: keyHash === null }, Date.now()) };
   });
 }

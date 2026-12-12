@@ -74,36 +74,36 @@ export default function OverviewHome() {
 
       <div className="kpis">
         {seeDevices && (<>
-        <div className="kpi">
+        <Link className="kpi" href="/devices?section=online">
           <div className="kpi-label">Devices online</div>
           <div className="kpi-value">
             {summary ? summary.byStatus.online : "—"}
             {summary && <span className="muted" style={{ fontSize: 16 }}> / {summary.total}</span>}
           </div>
           <div className="kpi-note">{summary ? `Last sweep ${timeAgo(summary.lastSweep)}` : dmError ?? "Loading"}</div>
-        </div>
-        <div className="kpi">
+        </Link>
+        <Link className="kpi" href="/devices?section=attention">
           <div className="kpi-label">Needs attention</div>
           <div className="kpi-value">{summary ? summary.byStatus.degraded + summary.byStatus.offline : "—"}</div>
           <div className="kpi-note">{summary ? `${summary.byStatus.offline} offline` : ""}</div>
-        </div>
+        </Link>
         </>)}
         {seeSystem && (<>
-        <div className="kpi">
+        <Link className="kpi" href="/management?section=cast-controller">
           <div className="kpi-label">Guests casting</div>
           <div className="kpi-value">{sessions.length}</div>
           <div className="kpi-note">Paired phone sessions</div>
-        </div>
-        <div className="kpi">
+        </Link>
+        <Link className="kpi" href={can("guests.manage")?"/management?section=guest-list":"/management"}>
           <div className="kpi-label">Rooms</div>
           <div className="kpi-value">{info ? info.hotelData.roomCount : "—"}</div>
           <div className="kpi-note">{info ? `${info.hotelData.roomsWithGuestName} with a guest name` : ""}</div>
-        </div>
-        <div className="kpi">
+        </Link>
+        <Link className="kpi" href="/management?section=backend-detail">
           <div className="kpi-label">Server uptime</div>
           <div className="kpi-value" style={{ fontSize: 22, paddingTop: 6 }}>{info ? fmtUptime(info.process.uptimeSeconds) : "—"}</div>
           <div className="kpi-note">{sysError ? "API not answering" : info ? `Release ${info.release}` : ""}</div>
-        </div>
+        </Link>
         </>)}
       </div>
 

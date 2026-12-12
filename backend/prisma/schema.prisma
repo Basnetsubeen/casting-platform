@@ -494,3 +494,22 @@ model FleetHotel {
   @@index([received])
   @@index([region, name, id])
 }
+
+model FleetTask {
+  id        String    @id
+  hotelId   String
+  actorId   String
+  actor     String
+  kind      String
+  target    String
+  payload   Json
+  slot      String?   @unique
+  state     String
+  created   DateTime  @default(now())
+  expires   DateTime
+  claimed   DateTime?
+  finished  DateTime?
+  outcome   String?
+
+  @@index([hotelId, created])
+}

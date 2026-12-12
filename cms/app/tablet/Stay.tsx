@@ -53,6 +53,7 @@ export type Hardware = {
   lights: Device[];
   shades: Device[];
   channels: number[];
+  tuneByNumber?: boolean;
   climate: { temp: number; mode: string; modes: string[]; fans: string[]; fan: string } | null;
   tv: { on: boolean; title: string; muted: boolean; paused?: boolean; volume?: number | null; channel: number | null } | null;
 };
@@ -69,8 +70,9 @@ export type Snapshot = {
   routines: Saved;
   requests: { createdAt: string; id: string; title: string; doneAt: string | null }[];
   wifi: { ssid: string; password: string } | null;
-  pairingHost?: string;
-  pairingCode?: string;
+  features?: {cast:boolean;tv:boolean;radio:boolean};
+  pairingHost?: string | null;
+  pairingCode?: string | null;
   menus: { name: string; category: string; items: { name: string; price?: string; description?: string }[] }[];
   announcements: { title: string; message: string }[];
   services: { name: string; description?: string; phoneNumber?: string; hours?: string }[];
@@ -124,7 +126,8 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   const audio = useRef<AudioContext | null>(null);
   const hw = data.hardware;
   const tv = hw?.tv;
-  const lineup = data.channels.filter((c) => hw?.channels.includes(c.number));
+  const canTune = (n:number) => !!tv && (hw?.tuneByNumber || hw?.channels.includes(n));
+  const lineup = data.channels.filter((c) => canTune(c.number));
   const currentChannel = lineup.findIndex((c) => c.number === tv?.channel);
   const climate = hw?.climate;
   const unavailable = (screenName: string) => {
@@ -248,6 +251,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   const menus = data.menus.filter(
     (m) => /wine|bar|beverage/i.test(m.category + " " + m.name) === (modal === "Wine cellar"),
   );
+  useEffect(()=>{if(data.features?.cast===false && modal==="Connect your phone") open("");},[data.features?.cast,modal]);
   const screen = ringing ? "Good morning" : modal;
   useEffect(() => {
     if (screen) {
@@ -522,15 +526,15 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           <div className="watch">
             <section>
               {remote}
-              <button className="cast" onClick={() => open("Connect your phone")}>
+              {data.features?.cast!==false && <button className="cast" onClick={() => open("Connect your phone")}>
                 <Cast />
                 Cast or AirPlay
                 <ArrowUpRight />
-              </button>
+              </button>}
             </section>
-            <section className="panel guide">
+            {(data.features?.tv !== false || data.features.radio) && <section className="panel guide">
               <div className="line">
-                <h2>TV &amp; radio</h2>
+                <h2>{data.features?.tv === false ? "Radio" : data.features?.radio === false ? "Live TV" : "TV & radio"}</h2>
                 <AudioLines />
               </div>
               <input
@@ -549,14 +553,14 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                   <button
                     key={c.number}
                     aria-pressed={tv?.channel === c.number}
-                    disabled={busy || !hw?.channels.includes(c.number) || !tv}
+                    disabled={busy || !canTune(c.number)}
                     onClick={() => send({ type: "channel", number: c.number }, "Channel requested")}
                   >
                     {c.kind === "RADIO" ? <Radio /> : <Tv />} {c.number} · {c.name}
-                    <ChevronRight />
+                    {canTune(c.number) ? <ChevronRight /> : <small>{tv ? "On TV only" : "TV unavailable"}</small>}
                   </button>
                 ))}
-            </section>
+            </section>}
           </div>
         )}
         {tab === "Hotel" && (

@@ -1,3 +1,4 @@
+import { Controls, type Configuration, type Task } from "./Controls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -47,7 +48,9 @@ type Hotel = Counts & {
   managerDown: boolean;
   inactive: number;
 };
-type Detail = Hotel & { inventory: { rooms: Room[]; devices: Device[]; controls: Device[] } | null };
+type Detail = Hotel & {
+  inventory: { rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
+};
 type List = {
   total: number;
   size: number;
@@ -62,7 +65,7 @@ type List = {
   };
 };
 type Key = { id: string; key: string | null };
-export type Client = (path: string, body?: object, signal?: AbortSignal) => Promise<List | Detail | Key>;
+export type Client = (path: string, body?: object, signal?: AbortSignal) => Promise<List | Detail | Key | Task[]>;
 type Props = {
   call: Client;
   admin?: boolean;
@@ -83,6 +86,7 @@ const labels: Record<string, string> = {
   devices: "Device faults",
   requests: "Open requests",
   all: "All hotels",
+  rooms: "Hotels with rooms",
   unknown: "Unknown",
   overdue: "Overdue",
   unassigned: "Unassigned",
@@ -147,10 +151,26 @@ function Pager({ page, total, set }: { page: number; total: number; set: (v: num
   );
 }
 
-function Inventory({ hotel }: { hotel: Detail }) {
-  const [section, select] = useState("Rooms");
+type Drill = { section: string; filter: string };
+function Inventory({
+  hotel,
+  actions,
+  drill,
+}: {
+  hotel: Detail;
+  drill: Drill;
+  actions?: (d: Device) => ReactNode;
+}) {
+  const [section, select] = useState(drill.section);
+  useEffect(() => {
+    select(drill.section);
+    setRoom("");
+    search("");
+    setFilter(drill.filter);
+    go(1);
+  }, [drill]);
   const [q, search] = useState("");
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(drill.filter);
   const [room, setRoom] = useState("");
   const [page, go] = useState(1);
   if (!hotel.inventory) return <p className="fl-panel fl-empty">Waiting for the first hotel report.</p>;
@@ -258,7 +278,15 @@ function Inventory({ hotel }: { hotel: Detail }) {
             <thead>
               <tr>
                 {(devices
-                  ? ["Device / control", "Room", "Source", "Status", "Last check", "Last seen"]
+                  ? [
+                      "Device / control",
+                      "Room",
+                      "Source",
+                      "Status",
+                      "Last check",
+                      "Last seen",
+                      ...(actions ? ["Remote actions"] : []),
+                    ]
                   : ["Room", "In service", "iPad", "Last check-in", "Requests", "Devices"]
                 ).map((t) => (
                   <th key={t}>{t}</th>
@@ -280,6 +308,7 @@ function Inventory({ hotel }: { hotel: Detail }) {
                       </td>
                       <td>{date(d.checked)}</td>
                       <td>{d.id ? date(d.seen) : "—"}</td>
+                      {actions && <td>{actions(d)}</td>}
                     </tr>
                   ))
                 : roomRows.slice(start, start + 25).map((r) => {
@@ -435,6 +464,7 @@ function Enrollment({
 }
 
 export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
+  const [drill, drillDown] = useState<Drill>({ section: "Rooms", filter: "" });
   const [area, setArea] = useState("Hotels");
   const [q, search] = useState(""),
     [filter, choose] = useState("all"),
@@ -482,6 +512,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
   const show = (roomId: string) => {
+    drillDown({ section: "Rooms", filter: "" });
     select(roomId);
     window.scrollTo(0, 0);
   };
@@ -494,6 +525,16 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     show("");
     search("");
     setFilter("all");
+  };
+  const drillInto = (section: string, filter: string) => {
+    if (!hotel) {
+      search("");
+      setFilter(filter);
+      document.querySelector(".fl-alerts")?.scrollIntoView({ block: "start" });
+    } else {
+      drillDown({ section, filter: filter === "requests" ? filter : "" });
+      requestAnimationFrame(() => document.querySelector(".fl-tabs")?.scrollIntoView({ block: "center" }));
+    }
   };
   const current = summary || hotel;
   return (
@@ -589,33 +630,58 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             {!error && current && (
               <div className="fl-metrics">
                 {summary ? (
-                  <article>
+                  <button
+                    type="button"
+                    title="Show all hotels"
+                    disabled={!!hotel && !hotel.inventory}
+                    onClick={() => drillInto("", "all")}
+                  >
                     <Building2 />
                     <span>Hotels</span>
                     <strong>{fmt(summary.hotels)}</strong>
                     <small>{fmt(summary.online)} reporting</small>
-                  </article>
+                  </button>
                 ) : (
-                  <article>
+                  <button
+                    type="button"
+                    title="Show rooms with requests"
+                    disabled={!!hotel && !hotel.inventory}
+                    onClick={() => drillInto("Rooms", "requests")}
+                  >
                     <Activity />
                     <span>Service requests</span>
                     <strong>{fmt(current.requests)}</strong>
                     <small>Open at last report</small>
-                  </article>
+                  </button>
                 )}
-                <article>
+                <button
+                  type="button"
+                  title="Browse rooms"
+                  disabled={!!hotel && !hotel.inventory}
+                  onClick={() => drillInto("Rooms", "rooms")}
+                >
                   <BedDouble />
                   <span>Rooms</span>
                   <strong>{fmt(current.rooms)}</strong>
                   <small>{hotel ? fmt(hotel.inactive) + " inactive" : "Across all hotels"}</small>
-                </article>
-                <article>
+                </button>
+                <button
+                  type="button"
+                  title={hotel ? "Browse enrolled iPads" : "Show hotels with overdue iPads"}
+                  disabled={!!hotel && !hotel.inventory}
+                  onClick={() => drillInto("iPads", "tablets")}
+                >
                   <Tablet />
                   <span>Enrolled iPads</span>
                   <strong>{fmt(current.tablets)}</strong>
                   <small>{fmt(current.overdue)} overdue</small>
-                </article>
-                <article>
+                </button>
+                <button
+                  type="button"
+                  title={hotel ? "Browse device endpoints" : "Show hotels with device faults"}
+                  disabled={!!hotel && !hotel.inventory}
+                  onClick={() => drillInto("Devices", "devices")}
+                >
                   <Monitor />
                   <span>Device endpoints</span>
                   <strong>{fmt(current.devices)}</strong>
@@ -623,7 +689,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                     {fmt(current.faults)} {current.faults === 1 ? "fault" : "faults"} · {fmt(current.unknown)}{" "}
                     unknown
                   </small>
-                </article>
+                </button>
               </div>
             )}
             {!error && summary && list && (
@@ -654,6 +720,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                     <select aria-label="Hotel status" value={filter} onChange={(e) => setFilter(e.target.value)}>
                       {[
                         "all",
+                        "rooms",
                         "healthy",
                         "attention",
                         "offline",
@@ -739,7 +806,24 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 </p>
               </>
             )}
-            {!error && hotel && <Inventory key={id} hotel={hotel} />}
+            {!error &&
+              hotel &&
+              (admin || demo ? (
+                <Controls
+                  key={id}
+                  id={id}
+                  name={hotel.name}
+                  managerDown={hotel.managerDown}
+                  enabled={live(hotel)}
+                  config={hotel.inventory?.configuration}
+                  call={call}
+                  refresh={update}
+                >
+                  {(actions) => <Inventory drill={drill} hotel={hotel} actions={actions} />}
+                </Controls>
+              ) : (
+                <Inventory key={id} drill={drill} hotel={hotel} />
+              ))}
           </>
         )}
       </main>

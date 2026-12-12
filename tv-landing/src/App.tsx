@@ -24,6 +24,7 @@ import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/newsreader/latin-500.css";
 import "./app.css";
+import "./polish.css";
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
 async function getJson<T>(path: string): Promise<T> {
@@ -119,7 +120,7 @@ export function App() {
     const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
     if (view === "menus") return <MenusView landing={landingPageData} {...p} />;
     // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
-    if (view === "iptv") return home.liveTv === "lg-native" ? <IptvView {...p} /> : <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
+    if (view === "iptv") return home.liveTv === "lg-native" ? <IptvView {...p} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
     if (view === "weather") return <WeatherView {...p} info={local.data} />;
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
     return <V {...p} />;
@@ -138,6 +139,7 @@ export function App() {
 
   return (
     <EnterpriseCastingView
+      homeHref={`?view=tv&${homeQuery}`}
       data={landingPageData}
       roomNumber={roomFromUrl}
       pairingUrl={pairUrl}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import CustomPagesEditor from "../CustomPagesEditor";
 import LandingEditor from "../LandingEditor";
 import MenuEditor from "../MenuEditor";
@@ -53,6 +53,7 @@ export default function AdminApp() {
   const { token, backendUrl, can } = useCmsAuth();
   const data = useCmsData(token);
   const [section, setSection] = useState<AdminSection>("menus");
+  useEffect(()=>{if(new URLSearchParams(location.search).get("section")==="tv-home") setSection("tv-home");},[]);
   const [tvDirty, setTvDirty] = useState(false);
   // Leaving TV home with unsaved edits asks first.
   const select = (id: string) => {

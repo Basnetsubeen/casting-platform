@@ -1,3 +1,4 @@
+import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient, Room } from "@prisma/client";
@@ -44,7 +45,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
   const readCatalog = sharedRead(async () => {
     const now = new Date();
     return Promise.all([
-      app.localInfo.snapshot(),
+      readPolicy(db), app.localInfo.snapshot(),
       db.hotelMenu.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
         select: { name: true, category: true, items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" },
           select: { name: true, price: true, description: true } } } }),
@@ -118,7 +119,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [info, menus, services, announcements, channels], requests] = await Promise.all([
+    const [hardware, [features, info, menus, services, announcements, channels], requests] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
@@ -127,11 +128,13 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
     return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: current.wakeAt,
-      requests, hardware, menus, services, channels, announcements, routines: routines.parse(current.routines),
+      requests, hardware, menus, services, features,
+      channels: channels.filter(c => c.kind === "TV" ? features.tv : features.radio),
+      announcements, routines: routines.parse(current.routines),
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
       attribution: info.attribution, flights: info.flights?.departures.slice(0, 8),
       wifi: ssid ? { ssid, password: process.env.TABLET_WIFI_PASSWORD || "" } : null,
-      pairingHost: hotel?.pairingSiteHost, pairingCode: room.pairingCodeUntil > new Date() ? room.pairingCode : null };
+      pairingHost: features.cast ? hotel?.pairingSiteHost : null, pairingCode: features.cast && room.pairingCodeUntil > new Date() ? room.pairingCode : null };
   });
 
   app.post("/api/tablet/actions", async (req, reply) => {
@@ -180,8 +183,12 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
             break;
           }
           default:
-            if (command.type === "channel" && !await tx.iptvChannel.count({ where: { number: command.number, isActive: true } })) {
-              return reply.badRequest("Channel unavailable.");
+            if (command.type === "channel") {
+              const features = await readPolicy(tx);
+              const c = await tx.iptvChannel.findUnique({ where: { number: command.number } });
+              if (!c?.isActive || !(c.kind === "TV" ? features.tv : features.radio)) {
+                return reply.badRequest("Channel unavailable.");
+              }
             }
             if (!await controls.send(room.roomNumber, command)) return reply.conflict("Control unavailable in this room.");
         }

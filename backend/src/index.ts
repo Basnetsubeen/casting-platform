@@ -449,7 +449,7 @@ registerTvRoutes(app);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
 const roomDevices = registerTablets(app, prisma);
-startReporter(app, prisma, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }, roomDevices.observations);
+
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
@@ -461,6 +461,12 @@ const iptvHealth = new ProbeHealth({
   loadTargets: dbTargets(prisma),
 });
 registerIptvRoutes(app, prisma, iptvHealth);
+startReporter(
+  app, prisma,
+  { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
+  roomDevices.observations,
+  () => iptvHealth.refreshTargets(),
+);
 registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);
 registerIptvGuide(app, prisma);

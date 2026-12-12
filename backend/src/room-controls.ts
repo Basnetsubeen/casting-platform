@@ -27,6 +27,7 @@ const mapping = z.object({
   shades: z.record(shade, entity("cover")).default({}),
   climate: entity("climate").optional(),
   tv: entity("media_player").optional(),
+  tuneByNumber: z.boolean().default(false),
   channels: z.record(z.string().regex(/^[0-9]+$/), z.string().min(1)).default({}),
 }).strict();
 type Mapping = z.infer<typeof mapping>;
@@ -42,8 +43,12 @@ function service(m: Mapping, command: Command) {
     case "fan": return [m.climate, "set_fan_mode", { fan_mode: command.value }] as const;
     case "tv": return [m.tv, command.action, {}] as const;
     case "mute": return [m.tv, "volume_mute", { is_volume_muted: command.value }] as const;
-    case "channel": return [m.channels[command.number] ? m.tv : undefined, "play_media",
-      { media_content_type: "channel", media_content_id: m.channels[command.number] }] as const;
+    case "channel": {
+      // The tablet route checks active lineup membership and hotel policy before dispatch.
+      const channel = m.channels[command.number] ?? (m.tuneByNumber ? String(command.number) : undefined);
+      return [channel ? m.tv : undefined, "play_media",
+        { media_content_type: "channel", media_content_id: channel }] as const;
+    }
   }
 }
 
@@ -169,7 +174,8 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       const volume = tv?.attributes.volume_level;
       const available = (a: unknown, allowed: string[]) => allowed.filter(v => Array.isArray(a) && a.includes(v));
       return {
-        lights: group(m.lights), shades: group(m.shades), scenes: group(m.scenes), channels: Object.keys(m.channels).map(Number),
+        lights: group(m.lights), shades: group(m.shades), scenes: group(m.scenes),
+        tuneByNumber: m.tuneByNumber, channels: Object.keys(m.channels).map(Number),
         climate: climate && typeof temp === "number" && temp >= 10 && temp <= 35 ? {
           temp, mode: climate.state, fan: String(climate.attributes.fan_mode ?? ""),
           modes: available(climate.attributes.hvac_modes, mode.options),
@@ -180,7 +186,7 @@ export function roomControls(env: NodeJS.ProcessEnv) {
           volume: typeof volume === "number" && volume >= 0 && volume <= 1 ? Math.round(volume * 100) : null,
           muted: tv.attributes.is_volume_muted === true,
           channel: Number(Object.keys(m.channels).find(n => m.channels[n] === String(tv.attributes.media_content_id)
-            || n === String(tv.attributes.media_channel))) || null },
+            || n === String(tv.attributes.media_channel)) ?? (m.tuneByNumber ? tv.attributes.media_channel ?? tv.attributes.media_content_id : null)) || null },
       };
     },
     async send(room: string, command: Command) {
