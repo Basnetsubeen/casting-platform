@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import LandingEditor from "../LandingEditor";
+import RoomTablets from "./RoomTablets";
 import RoomGuestEditor from "../RoomGuestEditor";
 import CodesPanel from "./wifi/CodesPanel";
 import OnlinePanel from "./wifi/OnlinePanel";
 import UsagePanel from "./wifi/UsagePanel";
 import PmsPanel from "./pms/PmsPanel";
+import BackupStatusPanel from "./BackupStatusPanel";
 import { api } from "../lib/api";
 import type { PmsStatus } from "./pms/types";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -40,6 +42,7 @@ const NAV: NavGroup[] = [
   {
     label: "Hotel",
     items: [
+      { id: "room-tablets", label: "Room iPads", icon: "devices", perm: "guests.manage" },
       { id: "guest-list", label: "Guests and rooms", icon: "users", perm: "guests.manage" },
       { id: "schedules", label: "Events and schedules", icon: "calendar", perm: "content.manage" },
       { id: "directory", label: "Services directory", icon: "list", perm: "content.manage" },
@@ -134,6 +137,7 @@ function ManagementOverview({ token }: { token: string }) {
         />
         <StatusBadge label="Internet path" ok={badgeOk} />
       </div>
+      <BackupStatusPanel token={token} />
       {info && (
         <div
           style={{
@@ -312,11 +316,8 @@ export default function ManagementApp() {
             </div>
           )}
           {secondary === "pms-integration" && <PmsPanel />}
-          {secondary === "maintenance" && (
-            <Placeholder
-              title="Maintenance"
-              body="Schedule backups, reboot windows, and upgrade casting middleware from this panel once wired to your orchestration layer."
-            />
+          {secondary === "maintenance" && token && can("system.view") && (
+            <BackupStatusPanel token={token} />
           )}
 
           {secondary === "announcements" && token && (
@@ -516,6 +517,7 @@ export default function ManagementApp() {
               </div>
             </div>
           )}
+          {secondary === "room-tablets" && token && <RoomTablets token={token} />}
           {secondary === "guest-list" && token && (
             <div>
               <h2 style={{ marginTop: 0 }}>Guest list &amp; rooms</h2>

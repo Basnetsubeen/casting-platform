@@ -45,3 +45,10 @@ iproute2
 
 # growpart, used by grow-persistence to fill the disk on every boot
 cloud-guest-utils
+
+# Encrypted appliance backups and backup health reporting
+age
+python3
+qemu-system-x86
+# Docker loads its container profile when the verification guest boots.
+apparmor

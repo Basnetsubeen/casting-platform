@@ -1,0 +1,13 @@
+[Unit]
+Description=Verify a backup in a disposable casting appliance
+ConditionKernelCommandLine=casting.verify
+Requires=casting-platform-load-images.service
+After=casting-platform-load-images.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/casting-restore-guest
+ExecStopPost=/usr/bin/systemctl --no-block poweroff
+TimeoutStartSec=100min
+StandardOutput=journal+console
+StandardError=journal+console

@@ -8,6 +8,7 @@ import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { canOpen, type Workspace } from "../lib/permissions";
 import ConsoleShell from "./ConsoleShell";
+import BackupStatusPanel from "./BackupStatusPanel";
 import { StatusLabel } from "./DevicesWorkspace";
 
 const WORKSPACE_LINKS: { id: Workspace; href: string; label: string; note: string }[] = [
@@ -105,6 +106,8 @@ export default function OverviewHome() {
         </div>
         </>)}
       </div>
+
+      {seeSystem && token && <BackupStatusPanel token={token} />}
 
       {seeDevices && (
       <div className="overview-grid">

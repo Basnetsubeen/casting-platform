@@ -1,3 +1,4 @@
+import { registerTablets } from "./tablets.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
@@ -7,6 +8,7 @@ import os from "node:os";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
 import { requirePermission } from "./auth.js";
+import { registerBackupStatus } from "./backup-status.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
@@ -375,6 +377,8 @@ const siteConfigPayloadSchema = z
   })
   .passthrough();
 
+registerBackupStatus(app, process.env.CASTING_BACKUP_STATUS_PATH);
+
 app.get("/api/ops/system-info", { preHandler: requirePermission("system.view") }, async () => {
   const mem = process.memoryUsage();
   const [roomCount, activeCastSessions, guestRoomsNamed] = await Promise.all([
@@ -440,6 +444,7 @@ registerWifiRoutes(app);
 registerTvRoutes(app);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
+registerTablets(app, prisma);
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));

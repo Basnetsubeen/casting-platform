@@ -29,6 +29,8 @@ model Room {
   guestSource      String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
+  tablet           RoomTablet?
+  requests         RoomRequest[]
   castSessions     CastSession[]
   menuItems        MenuItem[]
   tvClassId        String?
@@ -443,4 +445,28 @@ model IptvGuideProgramme {
 
   @@id([guideId, startsAt])
   @@index([endsAt])
+}
+
+model RoomTablet {
+  roomId       String   @id
+  room         Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  codeHash     String?  @unique
+  codeUntil    DateTime?
+  tokenHash    String?  @unique
+  lastSeen     DateTime?
+  stay         String   @default(dbgenerated("gen_random_uuid()::text"))
+  privacy      Boolean  @default(false)
+  wakeAt       DateTime?
+  routines     Json     @default("{}")
+}
+
+model RoomRequest {
+  id        String   @id @default(cuid())
+  roomId    String
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  title     String
+  createdAt DateTime @default(now())
+  doneAt    DateTime?
+
+  @@index([roomId, createdAt])
 }

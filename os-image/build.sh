@@ -195,6 +195,8 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
     -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
     -e 's#\${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}#/run/pms-service#' \
+    -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
+    -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 # NOTE: the socket-dir sed above only works while the repo compose file's default string is
@@ -221,6 +223,18 @@ fi
 if ! grep -q -- '- /run/pms-service:/run/pms-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/pms-service — the sed for PMS_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -qF -- '- /run/casting-backup-control:/run/casting-backup-control:ro' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml lacks the backup request socket mount" >&2
+  exit 1
+fi
+
+if ! grep -qF -- '- /var/lib/casting-backup-status:/run/casting-backup-status:ro' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml lacks the read-only backup status mount" >&2
   exit 1
 fi
 

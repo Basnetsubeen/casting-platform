@@ -1,5 +1,7 @@
 # Running and Testing the Casting Platform
 
+For the guest controller at `/tablet`, see [Room iPads, hardware mapping and Single App Mode](../ipad/README.md).
+
 This covers every piece built so far: the app stack, the network-config daemon, the
 device manager, and the bootable appliance OS image. See `docs/superpowers/specs/` for the design rationale behind
 each piece, and the bottom of this doc for what's still incomplete or explicitly deferred.
@@ -433,3 +435,42 @@ Still open, in rough priority order:
 
 1. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
    section 2). Use the appliance image or a Linux host.
+
+## Appliance backups and disaster recovery
+
+The appliance installs and enables `casting-backup.timer`. It runs daily at 02:15 appliance local time with a delay of up to 15 minutes. It catches up after a missed run. The backup uses the bundled PostgreSQL database, completed media from the same database snapshot, and the last confirmed gateway port configuration. Provisioning secrets and keys, external IPTV media, and uploads still in progress need separate handling. [PostgreSQL backup snapshots](https://www.postgresql.org/docs/16/app-pgdump.html#APP-PGDUMP-OPTIONS) · [systemd timers](https://www.freedesktop.org/software/systemd/man/256/systemd.timer.html)
+
+### Enable scheduled backups
+
+1. Generate an age identity with `age-keygen -o appliance-recovery.agekey` on a trusted recovery machine. Escrow the identity securely and record its public recipient. The source appliance only needs the public recipient.
+2. Mount a dedicated off-appliance backup destination at `/mnt/appliance-backups`. Give the appliance's root user write access and use a separate destination for each appliance. The job requires the configured path to be an actual mount point by default.
+3. Create `/var/lib/casting-backup` with `install -d -m 0700 /var/lib/casting-backup`. Install the sample with `install -m 0600 /etc/casting-backup/backup.example.json /var/lib/casting-backup/backup.json`, then set the recipient and destination. The default retention is seven successful archives. Keep an independent copy or snapshot of the backup destination.
+4. Run `systemctl start casting-backup.service` and check `journalctl -u casting-backup.service` for completion. Use `systemctl list-timers casting-backup.timer` to confirm the next run. A missing configuration skips the job. A missing mount or a failed backup appears in the service journal.
+
+### Restore onto a fresh appliance
+
+1. Use a fresh appliance with the same port map and the same release as the source. Confirm that the archive is from the intended appliance. Prepare its normal commissioning configuration and access credentials. At first boot, add `systemd.mask=casting-platform.service systemd.mask=network-config-service.service` to the kernel command line for that boot. This keeps first-run migrations from filling the empty target database. If the target image has an A/B health check, also mask `casting-boot-health.service` during the restore boot to prevent an automatic rollback while the application is held offline. Use local console access.
+2. Start `casting-platform-load-images.service` to load the bundled containers. Make the archive and recovery identity available locally on the target, then run `casting-backup restore /path/to/backup.tar.age --identity /path/to/appliance-recovery.agekey` as root. Leave free space in `/var/lib` for the decrypted archive components, PostgreSQL and the restored media. The restore validates the archive, refuses populated targets and checks the restored media files and database inventory.
+3. Once the command reports success, disconnect the recovery identity and reboot normally. Verify admin sign-in, a room's published TV content and media playback, and the gateway ports and VLANs from the console. For A/B systems, verify backup and restore before any upgrade that changes the shared database schema. [PostgreSQL restore](https://www.postgresql.org/docs/16/app-pgrestore.html)
+
+### Backup status and alerts
+
+Open **Overview**, **Operations → System status**, or **Operations → Maintenance** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
+
+The appliance writes alerts to the system journal. Use `journalctl -u casting-backup.service -u casting-backup-health.service` for job and alert details. To send alerts to an operations receiver, install `/etc/casting-backup/alerts.example.json` as `/var/lib/casting-backup/alerts.json` with mode 0600. Set a trusted HTTPS receiver URL and its optional bearer token. The appliance POSTs `backup.failed` or `backup.overdue` with a stable event ID and retries unsuccessful delivery on the next check. The receiver can deduplicate using the `Idempotency-Key` header. The dashboard receives only status and times through a read-only mount.
+
+#### Manual backups and history
+
+An Administrator can open **Appliance backups** on the Overview or Operations dashboard and select **Run backup now**. A queued request survives a restart and uses the same backup configuration and service as the scheduled job. A second request while one is queued or running returns HTTP 409. **Backup history** shows the 50 most recent completed attempts, newest first. Each manual entry records the signed-in account ID and username at the time of the request. Service-initiated runs are labeled **Appliance service**. On upgrade, the last known attempt is retained with an unknown initiator.
+
+The backend passes requests over the root-only `casting-backup-control.socket`. The `casting-backup-request.path` unit watches the private request file. The existing general status endpoint stays available to system viewers. Both history and manual execution at `/api/ops/backups` require the Administrator-only `backups.manage` permission.
+
+#### Verify a restore from backup history
+
+Open **Backup history → Verify restore** on a successful backup. The row shows the latest verification status, requester, request time, completion time and result. The audit log records each request. The appliance admits one verification at a time. A verification failure leaves the backup outcome intact. Archives created before per-run archive receipts were introduced, and archives removed by retention, are shown as unavailable.
+
+Provision the local verifier on the appliance before the first drill.
+
+1. On a Linux build machine, unpack the clean appliance root filesystem for the same release, with its bundled container images, commissioning configuration, kernel and matching initrd. Run `sudo os-image/prepare-restore-template.sh CLEAN_ROOT NEW_TEMPLATE_DIRECTORY`. Install the resulting `root.ext4`, `kernel` and `initrd` in root-owned `/var/lib/casting-restore-verifier/` (directory mode 0700). Size the template for the encrypted input, decrypted restore staging, imported images, database and media. The builder adds 16 GiB of spare capacity by default. Set `RESTORE_FREE_MIB` to adjust it.
+2. For separate recovery and verification keys, add the verifier's native age public recipient as `verification_recipient` in `/var/lib/casting-backup/backup.json`. Subsequent archives can be decrypted with either corresponding identity. During a drill, provision the matching verification identity as a root-owned regular file at `/run/casting-restore-verifier/identity` with mode 0600 inside a private directory. Keep the disaster-recovery identity in escrow.
+3. The updated image enables `casting-restore-verify.path`. The worker checks the selected ciphertext against its recorded SHA-256 and boots QEMU with a disposable root snapshot and no network adapter. It runs the appliance restore command against a fresh database, media volume and gateway configuration. A pass requires guest confirmation and VM exit. Inspect `journalctl -u casting-restore-verify.service` for failure details. Allow 1.5 GiB of guest RAM, emulator overhead and free host disk space for the input and a full root snapshot plus a reserve.

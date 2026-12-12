@@ -1,0 +1,128 @@
+import { z } from "zod";
+
+export const scene = z.enum(["Bright", "Cinema", "Reading", "All off", "Sleep"]);
+export const temperature = z.number().min(18).max(26).multipleOf(0.5);
+const light = z.enum(["Left pendant", "Right pendant", "Cove", "Ceiling", "Night", "Bath"]);
+const shade = z.enum(["Curtain", "Sheer"]);
+const mode = z.enum(["cool", "heat", "auto", "off"]);
+const fan = z.enum(["low", "medium", "high", "auto"]);
+const remote = z.enum(["volume_up", "volume_down", "turn_on", "turn_off", "media_play_pause", "media_next_track", "media_previous_track"]);
+export const control = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("scene"), name: scene }).strict(),
+  z.object({ type: z.literal("light"), name: light, on: z.boolean() }).strict(),
+  z.object({ type: z.literal("shade"), name: shade, action: z.enum(["open", "stop", "close"]) }).strict(),
+  z.object({ type: z.literal("temperature"), value: temperature }).strict(),
+  z.object({ type: z.literal("mode"), value: mode }).strict(),
+  z.object({ type: z.literal("fan"), value: fan }).strict(),
+  z.object({ type: z.literal("tv"), action: remote }).strict(),
+  z.object({ type: z.literal("mute"), value: z.boolean() }).strict(),
+  z.object({ type: z.literal("channel"), number: z.number().int().min(1).max(9999) }).strict(),
+]);
+type Command = z.infer<typeof control>;
+const entity = (domain: string) => z.string().regex(new RegExp("^" + domain + "[.][a-z0-9_]+$"));
+const mapping = z.object({
+  scenes: z.record(scene, entity("scene")).default({}),
+  lights: z.record(light, entity("light")).default({}),
+  shades: z.record(shade, entity("cover")).default({}),
+  climate: entity("climate").optional(),
+  tv: entity("media_player").optional(),
+  channels: z.record(z.string().regex(/^[0-9]+$/), z.string().min(1)).default({}),
+}).strict();
+type Mapping = z.infer<typeof mapping>;
+const telemetry = z.object({ state: z.string(), attributes: z.record(z.unknown()) });
+
+function service(m: Mapping, command: Command) {
+  switch (command.type) {
+    case "scene": return [m.scenes[command.name], "turn_on", {}] as const;
+    case "light": return [m.lights[command.name], command.on ? "turn_on" : "turn_off", {}] as const;
+    case "shade": return [m.shades[command.name], command.action + "_cover", {}] as const;
+    case "temperature": return [m.climate, "set_temperature", { temperature: command.value }] as const;
+    case "mode": return [m.climate, "set_hvac_mode", { hvac_mode: command.value }] as const;
+    case "fan": return [m.climate, "set_fan_mode", { fan_mode: command.value }] as const;
+    case "tv": return [m.tv, command.action, {}] as const;
+    case "mute": return [m.tv, "volume_mute", { is_volume_muted: command.value }] as const;
+    case "channel": return [m.channels[command.number] ? m.tv : undefined, "play_media",
+      { media_content_type: "channel", media_content_id: m.channels[command.number] }] as const;
+  }
+}
+
+/** The tablet never supplies a controller URL, entity ID, service name or stream URL. */
+export function roomControls(env: NodeJS.ProcessEnv) {
+  const mappings = new Map<string, Mapping>();
+  const url = env.ROOM_CONTROL_URL ? new URL(env.ROOM_CONTROL_URL) : null;
+  if (url) {
+    if (!env.ROOM_CONTROL_TOKEN || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
+      throw new Error("Room control requires HTTPS and a controller token.");
+    }
+    const ids = new Set<string>();
+    const rooms = z.record(mapping).parse(JSON.parse(env.ROOM_CONTROL_MAP || "{}"));
+    for (const [number, m] of Object.entries(rooms)) {
+      for (const id of [...Object.values(m.lights), ...Object.values(m.scenes), ...Object.values(m.shades), m.tv, m.climate]) {
+        if (!id) continue;
+        if (ids.has(id)) throw new Error("Duplicate room controller entity " + id);
+        ids.add(id);
+      }
+      mappings.set(number, m);
+    }
+  }
+  async function call(path: string, body?: object, signal = AbortSignal.timeout(3000)) {
+    const response = await fetch(new URL("/api/" + path, url!), {
+      method: body ? "POST" : "GET", redirect: "error", signal,
+      headers: { authorization: "Bearer " + env.ROOM_CONTROL_TOKEN, "content-type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error("Controller unavailable");
+    return response.json();
+  }
+  return {
+    async snapshot(room: string) {
+      const m = mappings.get(room);
+      if (!m) return null;
+      // Limit bursts, only read this room, and give the entire refresh one deadline.
+      const queue = [m.climate, m.tv, ...Object.values(m.lights), ...Object.values(m.shades),
+        ...Object.values(m.scenes)].filter((id): id is string => !!id);
+      const readings = new Map<string, z.infer<typeof telemetry>>();
+      const signal = AbortSignal.timeout(3000);
+      async function poll() {
+        while (queue.length && !signal.aborted) {
+          const id = queue.shift()!;
+          try {
+            const value = telemetry.parse(await call("states/" + id, undefined, signal));
+            // Unused scenes have no last activation timestamp.
+            if (value.state !== "unavailable" && (value.state !== "unknown" || id.startsWith("scene."))) {
+              readings.set(id, value);
+            }
+          } catch { /* Disable only the unavailable control. */ }
+        }
+      }
+      await Promise.all(Array.from({ length: 4 }, poll));
+      const group = (items: Record<string, string>) =>
+        Object.entries(items).map(([name, id]) => ({ name, state: readings.get(id)?.state ?? null }));
+      const climate = readings.get(m.climate ?? "");
+      const tv = readings.get(m.tv ?? "") ?? null;
+      const temp = climate?.attributes.temperature;
+      const title = tv?.attributes.media_title;
+      const available = (a: unknown, allowed: string[]) => allowed.filter(v => Array.isArray(a) && a.includes(v));
+      return {
+        lights: group(m.lights), shades: group(m.shades), scenes: group(m.scenes), channels: Object.keys(m.channels).map(Number),
+        climate: climate && typeof temp === "number" && temp >= 10 && temp <= 35 ? {
+          temp, mode: climate.state, fan: String(climate.attributes.fan_mode ?? ""),
+          modes: available(climate.attributes.hvac_modes, mode.options),
+          fans: available(climate.attributes.fan_modes, fan.options),
+        } : null,
+        tv: tv && { on: tv.state !== "off", title: typeof title === "string" ? title : "Room TV",
+          muted: tv.attributes.is_volume_muted === true,
+          channel: Number(Object.keys(m.channels).find(n => m.channels[n] === String(tv.attributes.media_content_id)
+            || n === String(tv.attributes.media_channel))) || null },
+      };
+    },
+    async send(room: string, command: Command) {
+      const m = mappings.get(room);
+      if (!m) return false;
+      const [id, action, data] = service(m, command);
+      if (!id) return false;
+      await call("services/" + id.split(".")[0] + "/" + action, { entity_id: id, ...data });
+      return true;
+    },
+  };
+}
