@@ -1,6 +1,6 @@
 // Mirrors backend/src/tv/schema.ts and routes.ts (ThemeOut, ClassOut, Tile, TvHome).
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
 export type Font = "classic" | "modern" | "rounded";
 export type TileStyle = "rounded" | "square" | "pill";
@@ -29,6 +29,7 @@ export type ClassJson = {
   showWelcome: boolean;
   showClock: boolean;
   showWeather: boolean;
+  liveTv: "lg-native" | "off";
   showAnnouncements: boolean;
   tiles: Tile[];
 };
@@ -37,7 +38,7 @@ export type ThemeOut = { id: string; name: string; version: number; draft: Theme
 export type ClassOut = { id: string; name: string; version: number; isDefault: boolean; draft: ClassJson; published: ClassJson | null; publishedAt: string | null; hasDraft: boolean; rooms: number; warnings: string[] };
 
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
-export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; announcements: unknown[]; tiles: HomeTile[] };
+export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "off"; announcements: unknown[]; tiles: HomeTile[] };
 export type PreviewHome = TvHome & { themeHasDraft: boolean };
 
 /** Item choices for a tile's picker; `hidden` items are inactive and skipped on the TV. */
@@ -48,7 +49,7 @@ export const UNSAVED = "You have unsaved changes. Leave without saving?";
 export const STALE = "Someone else changed this — reload";
 
 export const TYPE_LABEL: Record<TileType, string> = {
-  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights", videos: "Videos", music: "Music", documents: "Documents",
+  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights", videos: "Videos", music: "Music", documents: "Documents", iptv: "Live TV",
 };
 // Names NavIcon draws in tv-landing.
 export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "concierge", "link", "tv", "radio"] as const;

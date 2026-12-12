@@ -13,7 +13,7 @@ const NEW_THEME: ThemeJson = {
   font: "modern",
   tileStyle: "rounded",
 };
-const newClass = (themeId: string): ClassJson => ({ themeId, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: true, tiles: [] });
+const newClass = (themeId: string): ClassJson => ({ themeId, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: true, liveTv: "off", tiles: [] });
 const freeName = (base: string, taken: string[]) => {
   let n = base;
   for (let i = 2; taken.includes(n); i++) n = `${base} ${i}`;

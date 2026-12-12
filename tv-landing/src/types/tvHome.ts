@@ -1,5 +1,5 @@
 // Copy of the payload shapes in backend/src/tv (resolve.ts, schema.ts, store.ts); dates arrive as ISO strings.
-export type TileType = "cast" | "menus" | "services" | "events" | "page" | "gallery" | "wifi" | "weather" | "videos" | "music" | "documents";
+export type TileType = "cast" | "menus" | "services" | "events" | "page" | "gallery" | "wifi" | "weather" | "videos" | "music" | "documents" | "iptv";
 
 export type ThemeJson = {
   colors: { primary: string; secondary: string; tertiary: string; quaternary: string; text: string };
@@ -20,4 +20,4 @@ export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"
 export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; backgroundColor: string | null; textColor: string | null };
 
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
-export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
+export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "off"; announcements: PublicAnnouncement[]; tiles: HomeTile[] };

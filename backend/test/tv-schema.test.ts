@@ -36,3 +36,14 @@ describe("tv schema", () => {
     expect([th("v1"), th(null)]).toEqual([true, true]);
   });
 });
+
+describe("liveTv", () => {
+  it("defaults to off and accepts lg-native", () => {
+    expect(classJson.parse(cls([])).liveTv).toBe("off");
+    expect(classJson.parse({ ...cls([]), liveTv: "lg-native" }).liveTv).toBe("lg-native");
+  });
+  it("rejects an unknown value and accepts an iptv tile", () => {
+    expect(classJson.safeParse({ ...cls([]), liveTv: "x" }).success).toBe(false);
+    expect(classJson.safeParse(cls([tile({ type: "iptv" })])).success).toBe(true);
+  });
+});
