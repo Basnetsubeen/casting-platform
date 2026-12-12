@@ -61,3 +61,8 @@ it("xmltv: decodes the file by its declared encoding", () => {
   expect(() => decodeXmltv(Buffer.from(`<?xml version="1.0" encoding="EBCDIC-XYZ"?>${body}`))).toThrow("The guide file uses an encoding we can't read (EBCDIC-XYZ). Save it as UTF-8.");
   expect(() => decodeXmltv(Buffer.from([0x3c, 0x74, 0x76, 0x3e, 0xe9, 0x3c]))).toThrow("The guide file isn't valid UTF-8. Save it as UTF-8 or declare its encoding.");
 });
+
+it("xmltv: deeply nested junk is refused as invalid, not a crash", () => {
+  const xml = "<tv>" + "<a>".repeat(100_000) + "</a>".repeat(100_000) + "</tv>";
+  expect(() => parseXmltv(xml)).toThrow(XmltvError);
+});

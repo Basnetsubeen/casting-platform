@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { beforeEach, expect, it, vi } from "vitest";
-import { registerIptvPlayback } from "../src/iptv/playback.js";
+import { IptvPlaybackDiagnostics, registerIptvPlayback } from "../src/iptv/playback.js";
 import { noHealth } from "../src/iptv/routes.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -79,4 +79,35 @@ it("21 TVs at their limit still leave room for another TV", async () => {
     expect((await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress })).statusCode).toBe(429);
   }
   expect((await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: "10.20.0.99" })).statusCode).toBe(204);
+});
+
+it("limits: 1024 TVs a minute, 6000 reports a minute in all, both reset next minute", async () => {
+  let clock = Date.parse("2026-12-12T18:00:00Z");
+  const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  try {
+    const { app } = await setup();
+    const body = { channelId: "c1", event: "started", source: "primary" };
+    const send = (ip: string) => app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: ip });
+    const ip = (n: number) => `10.30.${n >> 8}.${n & 255}`;
+    for (let n = 0; n < 1024; n++) expect((await send(ip(n))).statusCode).toBe(204);
+    expect((await send(ip(1024))).statusCode).toBe(429); // a 1025th TV waits for the next minute
+    expect((await send(ip(5))).statusCode).toBe(204); // known TVs carry on
+    clock += 60_000;
+    expect((await send(ip(1024))).statusCode).toBe(204);
+    // 100 TVs at 60 use up the shared 6000 (the one above counts too).
+    for (let n = 0; n < 100; n++) for (let i = n === 0 ? 1 : 0; i < 60; i++) await send(ip(2000 + n));
+    expect((await send(ip(3000))).statusCode).toBe(429);
+    clock += 60_000;
+    expect((await send(ip(3000))).statusCode).toBe(204);
+  } finally { spy.mockRestore(); }
+});
+
+it("diagnostics forget reports older than an hour", () => {
+  let clock = 0;
+  const d = new IptvPlaybackDiagnostics(() => clock);
+  d.record({ channelId: "c1", event: "started", source: "primary" });
+  clock = 60 * 60_000 - 1;
+  expect(d.view(new Set(["c1"])).get("c1")?.summary.starts).toBe(1);
+  clock = 60 * 60_000;
+  expect(d.view(new Set(["c1"])).size).toBe(0);
 });

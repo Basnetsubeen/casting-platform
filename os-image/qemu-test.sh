@@ -275,14 +275,17 @@ ssh "${SSH_OPTS[@]}" root@localhost 'B=$(docker ps -q --filter name=backend --fi
 # port model and firewall are keyed on port1..port6.
 echo "==> Checking iptv-probe is active and answering on its socket"
 IP_OK=""
+IP_LAST=""
 for i in $(seq 1 12); do
-  if ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-probe && test -S /run/iptv-probe/probe.sock && curl -sf --unix-socket /run/iptv-probe/probe.sock http://localhost/results" 2>/dev/null | grep -q '"results"'; then
+  # Keep the last attempt's output and ssh errors so a failure says why.
+  IP_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-probe && test -S /run/iptv-probe/probe.sock && curl -sf --unix-socket /run/iptv-probe/probe.sock http://localhost/results" 2>&1 || true)
+  if echo "$IP_LAST" | grep -q '"results"'; then
     IP_OK=1; break
   fi
   sleep 5
 done
 [ -n "$IP_OK" ] && echo "PASS: iptv-probe is active and /results answers over its socket" \
-  || { echo "FAIL: iptv-probe is not active or its socket did not answer" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-probe --no-pager -l | tail -30" >&2 || true; exit 1; }
+  || { echo "FAIL: iptv-probe is not active or its socket did not answer. Last attempt:" >&2; echo "$IP_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-probe --no-pager -l | tail -30" >&2 || true; exit 1; }
 
 echo "==> Checking the NIC was renamed to its stable port name"
 LINKS=$(ssh "${SSH_OPTS[@]}" root@localhost "ip -br link" 2>/dev/null || true)

@@ -11,7 +11,7 @@ const refreshTargets = vi.fn(async () => {});
 async function setup() {
   const { app, tokenFor } = await buildTestApp((a) =>
     registerIptvRoutes(a, { iptvChannel: channels } as unknown as PrismaClient, { ...noHealth, refreshTargets }));
-  return { app, h: bearer((await tokenFor("CONTENT_EDITOR")).token) };
+  return { app, h: bearer((await tokenFor("CONTENT_EDITOR")).token), tokenFor };
 }
 beforeEach(() => { vi.resetAllMocks(); refreshTargets.mockResolvedValue(); });
 
@@ -46,6 +46,20 @@ it("PUT replaces the channel: a left-out backup or guide ID is cleared", async (
   const res = await app.inject({ method: "PUT", url: `${url}/c1`, headers: h, payload: { ...body, version: 1 } });
   expect(res.statusCode).toBe(204);
   expect(channels.updateMany.mock.calls[0][0].data).toMatchObject({ backupSource: null, guideId: null });
+});
+
+it("400 for a non-multicast source; 403 for a role without content.manage", async () => {
+  const { app, h, tokenFor } = await setup();
+  const http = await app.inject({ method: "POST", url, headers: h, payload: { ...body, source: "http://example.com/live.m3u8" } });
+  expect(http.statusCode).toBe(400);
+  const viewer = bearer((await tokenFor("VIEWER")).token);
+  for (const req of [
+    { method: "POST" as const, url, payload: body },
+    { method: "PUT" as const, url: `${url}/c1`, payload: { ...body, version: 1 } },
+    { method: "DELETE" as const, url: `${url}/c1?version=1` },
+    { method: "POST" as const, url: "/api/admin/iptv/import", payload: "#EXTM3U", headers: { "content-type": "text/plain" } },
+  ]) expect((await app.inject({ ...req, headers: { ...viewer, ...req.headers } })).statusCode).toBe(403);
+  expect(channels.create).not.toHaveBeenCalled();
 });
 
 it("409 on a stale version for PUT and DELETE", async () => {
@@ -144,4 +158,10 @@ it("import apply=1 is 409 when a channel vanished since the preview", async () =
   const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import?apply=1", headers: h, payload: m3u });
   expect(res.statusCode).toBe(409);
   expect(res.json().message).toBe("The lineup changed during the import. Preview it again.");
+});
+
+it("import over 1 MB is 413", async () => {
+  const { app, h } = await importApp();
+  const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import", headers: h, payload: "#".repeat(1_048_577) });
+  expect(res.statusCode).toBe(413);
 });

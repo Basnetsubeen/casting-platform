@@ -9,7 +9,8 @@ describe("tuner", () => {
     vi.useFakeTimers();
     const t = getTuner();
     const seen: string[] = [];
-    t.subscribe((e) => seen.push(e.type));
+    const sources: unknown[] = [];
+    t.subscribe((e) => { seen.push(e.type); sources.push((e as { source?: string }).source); });
     t.tune("udp://239.1.1.5:1234");
     expect(document.body.textContent).toContain("Live TV plays on the hotel TV");
     vi.advanceTimersByTime(500);
@@ -18,6 +19,7 @@ describe("tuner", () => {
     t.tune("udp://239.1.1.5:1234");
     vi.advanceTimersByTime(500);
     expect(seen).toEqual(["playing", "failed"]);
+    expect(sources).toEqual(["udp://239.1.1.5:1234", "udp://239.1.1.5:1234"]);
     t.stop();
     expect(document.body.textContent).not.toContain("Live TV plays");
     localStorage.clear();
@@ -42,7 +44,8 @@ describe("tuner", () => {
     };
     const t = createHcapTuner();
     const seen: string[] = [];
-    t.subscribe((e) => seen.push(e.type));
+    const sources: unknown[] = [];
+    t.subscribe((e) => { seen.push(e.type); sources.push((e as { source?: string }).source); });
     t.tune("rtp://239.1.1.5:1234");
     expect(calls[0]).toMatchObject({ channelType: "IP", ip: "239.1.1.5", port: 1234, ipBroadcastType: "RTP" });
     expect(seen).toEqual(["playing"]);
