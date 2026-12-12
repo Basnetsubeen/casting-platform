@@ -17,3 +17,5 @@ live-build-config/config/includes.chroot/etc/systemd/system/device-manager.servi
 live-build-config/config/includes.chroot/opt/portal-service/
 live-build-config/config/includes.chroot/etc/systemd/system/portal-service.service
 live-build-config/config/includes.chroot/etc/systemd/system/portal-block.service
+live-build-config/config/includes.chroot/opt/iptv-probe/
+live-build-config/config/includes.chroot/etc/systemd/system/iptv-probe.service

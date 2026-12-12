@@ -141,6 +141,18 @@ npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/pms-service"
 cp "$REPO_ROOT/pms-service/deploy/pms-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/pms-service.service"
 
+echo "==> Building and staging iptv-probe"
+# Same pattern (fastify, zod; pure JS).
+(cd "$REPO_ROOT/iptv-probe" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/iptv-probe"
+cp -r "$REPO_ROOT/iptv-probe/dist" \
+      "$REPO_ROOT/iptv-probe/package.json" \
+      "$REPO_ROOT/iptv-probe/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/iptv-probe/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/iptv-probe"
+cp "$REPO_ROOT/iptv-probe/deploy/iptv-probe.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/iptv-probe.service"
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -195,6 +207,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
     -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
     -e 's#\${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}#/run/pms-service#' \
+    -e 's#\${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}#/run/iptv-probe#' \
     -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
     -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
@@ -223,6 +236,12 @@ fi
 if ! grep -q -- '- /run/pms-service:/run/pms-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/pms-service — the sed for PMS_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/iptv-probe:/run/iptv-probe' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/iptv-probe — the sed for IPTV_PROBE_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 

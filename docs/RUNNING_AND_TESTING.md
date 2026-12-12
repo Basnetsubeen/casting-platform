@@ -474,3 +474,17 @@ Provision the local verifier on the appliance before the first drill.
 1. On a Linux build machine, unpack the clean appliance root filesystem for the same release, with its bundled container images, commissioning configuration, kernel and matching initrd. Run `sudo os-image/prepare-restore-template.sh CLEAN_ROOT NEW_TEMPLATE_DIRECTORY`. Install the resulting `root.ext4`, `kernel` and `initrd` in root-owned `/var/lib/casting-restore-verifier/` (directory mode 0700). Size the template for the encrypted input, decrypted restore staging, imported images, database and media. The builder adds 16 GiB of spare capacity by default. Set `RESTORE_FREE_MIB` to adjust it.
 2. For separate recovery and verification keys, add the verifier's native age public recipient as `verification_recipient` in `/var/lib/casting-backup/backup.json`. Subsequent archives can be decrypted with either corresponding identity. During a drill, provision the matching verification identity as a root-owned regular file at `/run/casting-restore-verifier/identity` with mode 0600 inside a private directory. Keep the disaster-recovery identity in escrow.
 3. The updated image enables `casting-restore-verify.path`. The worker checks the selected ciphertext against its recorded SHA-256 and boots QEMU with a disposable root snapshot and no network adapter. It runs the appliance restore command against a fresh database, media volume and gateway configuration. A pass requires guest confirmation and VM exit. Inspect `journalctl -u casting-restore-verify.service` for failure details. Allow 1.5 GiB of guest RAM, emulator overhead and free host disk space for the input and a full root snapshot plus a reserve.
+
+## IPTV on site
+
+The gateway runs `iptv-probe` (a host service, like `pms-service`). Every 5 minutes it joins each channel's multicast group for about 3 seconds and reports whether MPEG-TS packets arrived. The console shows this as channel health, and the TV uses it to pick the primary or backup source.
+
+Checklist for an install:
+
+1. Confirm the HCAP call names (tune, channel list, radio) against LG's SDK for the TV model on site. The TV code uses the names from our notes; check them before relying on them.
+2. Test a radio channel on a real TV. Radio plays through the same tuner call; check that audio starts and the screen shows the radio state.
+3. Check how the TVs load the app: the TV must open the guest TV page from the gateway (not over guest Wi-Fi), because the channel and guide routes answer 403 on guest Wi-Fi.
+4. In the console, set the probe's network interface (needs `config.manage`) to the port that faces the headend (the multicast source). Health stays "Not checked" until this is right.
+5. Import the real M3U from the headend. Read the preview first (it lists every unusable line), then import. Imported channels start inactive: activate them, then check the preview on a TV in a test room. Upload the XMLTV guide if there is one.
+
+Dev (Mac): Docker Desktop can't bind-mount a host socket, so run the probe with `IPTV_PROBE_TCP_PORT=4330 npm start` in `iptv-probe/` and start the backend with `IPTV_PROBE_URL=http://host.docker.internal:4330`. As with PMS, there is no headend on a Mac, so health shows "Not checked" with the warning.
