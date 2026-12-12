@@ -6,6 +6,7 @@ import { getIptvSettings } from "./settings.js";
 export type ProbeResults = {
   results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string }>;
   interfaceFound?: boolean;
+  targetCount?: number; // sources the probe holds; 0 after it restarts
 };
 export type ProbeTargets = { interfaceName: string | null; sources: string[] };
 
@@ -85,7 +86,9 @@ export class ProbeHealth implements ChannelHealth {
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
       this.lastSuccess = this.now();
       // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
-      if (!this.pushed || (this.targetCount > 0 && next.size === 0)) await this.refreshTargets();
+      // Empty results alone could just be a first sweep still running; an older probe without targetCount falls back to that.
+      const lost = typeof raw.targetCount === "number" ? raw.targetCount === 0 : next.size === 0;
+      if (!this.pushed || (this.targetCount > 0 && lost)) await this.refreshTargets();
     } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
   }
 

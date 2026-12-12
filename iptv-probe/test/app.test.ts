@@ -9,7 +9,7 @@ describe("app", () => {
     const put = await app.inject({ method: "PUT", url: "/targets", payload: { interfaceName: "nope0", sources: ["udp://239.1.1.5:1234"] } });
     expect(put.statusCode).toBe(204);
     const got = (await app.inject({ method: "GET", url: "/results" })).json();
-    expect(got).toMatchObject({ interfaceName: "nope0", interfaceFound: false });
+    expect(got).toMatchObject({ interfaceName: "nope0", interfaceFound: false, targetCount: 1 });
     expect(got).toHaveProperty("results");
   });
   it("rejects bad bodies", async () => {

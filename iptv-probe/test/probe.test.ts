@@ -1,6 +1,6 @@
 import dgram from "node:dgram";
 import os from "node:os";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { dgramJoin, Prober, parseSource, type JoinFn } from "../src/probe.js";
 
 const ts = Buffer.alloc(188);
@@ -65,6 +65,36 @@ describe("Prober", () => {
   });
 });
 
+describe("Prober pacing", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("a join that never settles is unhealthy after the window plus 2 s", async () => {
+    vi.useFakeTimers();
+    const p = new Prober({ join: () => new Promise(() => {}), windowMs: 3000 });
+    p.setTargets({ interfaceName: iface, sources: ["udp://239.1.1.1:1234"] });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(p.results()).toEqual({});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(p.results()["udp://239.1.1.1:1234"].status).toBe("unhealthy");
+    await p.idle();
+  });
+
+  it("a timer tick during a sweep doesn't queue another sweep", async () => {
+    vi.useFakeTimers();
+    let joins = 0;
+    const join: JoinFn = (_g, _p, _a, ms) => { joins++; return new Promise((r) => setTimeout(r, ms)); };
+    const p = new Prober({ join, windowMs: 150, intervalMs: 100 });
+    p.setTargets({ interfaceName: iface, sources: ["udp://239.1.1.1:1234"] });
+    p.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    p.stop();
+    // Sweeps start only on an idle tick (0, 200, 400, 600, 800), never back to back.
+    expect(joins).toBeLessThanOrEqual(6);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await p.idle();
+  });
+});
+
 describe("dgramJoin", () => {
   // Parallel probes often share a port; a probe must count only packets sent to its own group.
   it("ignores packets on its port that aren't addressed to its group", async () => {
@@ -92,5 +122,14 @@ describe("dgramJoin", () => {
     clearInterval(tick);
     sender.close();
     expect(seen).toBeGreaterThan(0);
+  });
+
+  it("rejects, and closes its socket, when the interface address isn't on this machine", async () => {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    await expect(dgramJoin("239.255.77.3", port, "203.0.113.9", 300, () => {})).rejects.toThrow();
+    // The port is free again, so the socket was closed.
+    const again = dgram.createSocket("udp4");
+    await new Promise<void>((resolve, reject) => { again.once("error", reject); again.bind(port, "239.255.77.3", resolve); });
+    again.close();
   });
 });

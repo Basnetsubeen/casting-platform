@@ -66,6 +66,18 @@ it("poll re-pushes targets when the probe came back empty", async () => {
   expect(pushTargets).toHaveBeenCalledTimes(2);
 });
 
+it("poll trusts the probe's target count: an unfinished first sweep is not a restart", async () => {
+  const pushTargets = vi.fn(async () => {});
+  let targetCount = 1;
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources: [P] }), pushTargets, fetchResults: async () => ({ results: {}, targetCount }) as never });
+  await h.refreshTargets();
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(1);
+  targetCount = 0; // the probe restarted and lost its list
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+});
+
 it("poll pushes targets once the probe comes up after a failed first push", async () => {
   let up = false;
   const pushTargets = vi.fn(async () => { if (!up) throw new Error("down"); });

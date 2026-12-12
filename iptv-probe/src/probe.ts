@@ -69,9 +69,14 @@ export class Prober {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.trigger(), this.intervalMs);
+    this.timer = setInterval(() => this.tick(), this.intervalMs);
     this.timer.unref();
-    void this.trigger();
+    this.tick();
+  }
+
+  // The timer only starts an idle sweep; queueing one behind a long sweep would run them back to back.
+  private tick(): void {
+    if (!this.running) void this.trigger();
   }
 
   stop(): void {
@@ -92,7 +97,7 @@ export class Prober {
   }
 
   info() {
-    return { interfaceName: this.interfaceName, interfaceFound: ifaceAddress(this.interfaceName) !== null, lastRunAt: this.lastRun };
+    return { interfaceName: this.interfaceName, interfaceFound: ifaceAddress(this.interfaceName) !== null, lastRunAt: this.lastRun, targetCount: this.sources.length };
   }
 
   // Resolves when no run is in progress (used by tests and shutdown).
@@ -129,7 +134,11 @@ export class Prober {
     let ok = false;
     if (p) {
       try {
-        await this.join(p.group, p.port, addr, this.windowMs, (b) => { if (!ok && hasTsPacket(b, p.rtp)) ok = true; });
+        // The join should end itself after windowMs; give up 2 s later so one stuck socket can't stall the sweep.
+        let limit: NodeJS.Timeout | undefined;
+        const stuck = new Promise<void>((resolve) => { limit = setTimeout(resolve, this.windowMs + 2000); });
+        await Promise.race([this.join(p.group, p.port, addr, this.windowMs, (b) => { if (!ok && hasTsPacket(b, p.rtp)) ok = true; }), stuck])
+          .finally(() => clearTimeout(limit));
       } catch { /* join failed: unhealthy */ }
     }
     if (this.sources.includes(source)) {
