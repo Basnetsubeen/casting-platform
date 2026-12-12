@@ -53,3 +53,19 @@ it("429 after 300 reports per IP per minute; admin route needs a role", async ()
   expect((await post(app, body)).statusCode).toBe(429);
   expect((await app.inject({ method: "GET", url: "/api/admin/iptv/playback" })).statusCode).toBe(401);
 });
+
+it("403 for guest Wi-Fi before validation, rate limit or DB", async () => {
+  const { app } = await setup();
+  const body = { channelId: "c1", event: "started", source: "primary" };
+  for (const remoteAddress of ["10.10.20.7", "::ffff:10.10.20.7"]) {
+    for (const payload of [body, { junk: 1 }]) {
+      const res = await app.inject({ method: "POST", url: "/api/iptv/playback", payload, remoteAddress });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().message).toBe("Live TV isn't available on guest Wi-Fi.");
+    }
+  }
+  expect(channels.findUnique).not.toHaveBeenCalled();
+  // 300 guest posts did not use the counters: the default-IP budget is still full.
+  for (let i = 0; i < 300; i++) await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: "10.10.20.7" });
+  for (let i = 0; i < 300; i++) expect((await post(app, body)).statusCode).toBe(204);
+});
