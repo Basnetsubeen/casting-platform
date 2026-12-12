@@ -6,7 +6,12 @@ export type GuideRow = { guideId: string; startsAt: Date; endsAt: Date; title: s
 const hour = 60 * 60 * 1000;
 const parser = new XMLParser({ ignoreAttributes: false, processEntities: false });
 // processEntities is off (no entity expansion), so decode only the five predefined ones.
-const decode = (s: string) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_m, n: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[n]!);
+const named: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+const decode = (s: string) => s.replace(/&(?:(lt|gt|quot|apos|amp)|#(\d+)|#x([0-9a-fA-F]+));/g, (m, n?: string, dec?: string, hex?: string) => {
+  if (n) return named[n];
+  const cp = dec ? Number(dec) : parseInt(hex!, 16);
+  return cp >= 1 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m;
+});
 const arr = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 const text = (v: unknown): string => {
   const first = arr(v as unknown)[0];
@@ -26,20 +31,29 @@ function time(value: unknown): Date {
   return date;
 }
 
-export function parseXmltv(xml: string): GuideRow[] {
-  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new XmltvError("The guide file can't contain a DOCTYPE.");
+/** Valid rows, plus the channel id of every programme that was skipped as invalid. */
+export function parseXmltv(xml: string): { rows: GuideRow[]; invalid: string[] } {
+  if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(xml)) throw new XmltvError("The guide file can't define its own DOCTYPE or entities.");
   let doc: { tv?: { programme?: unknown } };
   try { doc = parser.parse(xml); } catch { throw new XmltvError("The guide file isn't valid XML."); }
   const list = arr(doc.tv && typeof doc.tv === "object" ? (doc.tv.programme as Record<string, unknown> | Record<string, unknown>[] | undefined) : undefined);
   if (!list.length) throw new XmltvError("The guide file has no programmes.");
-  return list.map((p) => {
-    const guideId = decode(String(p["@_channel"] ?? "")).trim();
-    const title = text(p.title);
-    if (!guideId || !title) throw new XmltvError("Every programme needs a channel and a title.");
-    const startsAt = time(p["@_start"]);
-    const endsAt = time(p["@_stop"]);
-    const span = endsAt.getTime() - startsAt.getTime();
-    if (span <= 0 || span > 24 * hour) throw new XmltvError("Each programme must last more than zero and at most 24 hours.");
-    return { guideId: guideId.slice(0, 128), startsAt, endsAt, title: title.slice(0, 200), description: text(p.desc).slice(0, 500) || null };
-  });
+  const rows: GuideRow[] = [];
+  const invalid: string[] = [];
+  for (const p of list) {
+    const guideId = decode(String(p["@_channel"] ?? "")).trim().slice(0, 128);
+    try {
+      const title = text(p.title);
+      if (!guideId || !title) throw new XmltvError("Every programme needs a channel and a title.");
+      const startsAt = time(p["@_start"]);
+      const endsAt = time(p["@_stop"]);
+      const span = endsAt.getTime() - startsAt.getTime();
+      if (span <= 0 || span > 24 * hour) throw new XmltvError("Each programme must last more than zero and at most 24 hours.");
+      rows.push({ guideId, startsAt, endsAt, title: title.slice(0, 200), description: text(p.desc).slice(0, 500) || null });
+    } catch (error) {
+      if (!(error instanceof XmltvError)) throw error;
+      invalid.push(guideId);
+    }
+  }
+  return { rows, invalid };
 }

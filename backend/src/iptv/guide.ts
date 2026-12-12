@@ -49,18 +49,20 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
         if (error instanceof XmltvError) return reply.badRequest(error.message);
         throw error;
       }
-      if (parsed.length > maxProgrammes) return reply.badRequest(`The guide can't have more than ${maxProgrammes} programmes.`);
       const now = clock();
       try {
         const result = await db.$transaction(async (tx) => {
           const channels = await tx.iptvChannel.findMany({ where: { guideId: { not: null } }, select: { guideId: true } });
           const mapped = new Set(channels.map((row) => row.guideId));
-          const eligible = parsed.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
+          const skipped = parsed.invalid.filter((id) => mapped.has(id)).length;
+          const eligible = parsed.rows.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
           if (!eligible.length) return null;
-          const rows = [...new Map(eligible.map((row) => [JSON.stringify([row.guideId, row.startsAt]), row])).values()];
+          // Over the cap, keep the earliest programmes.
+          const rows = [...new Map(eligible.map((row) => [JSON.stringify([row.guideId, row.startsAt]), row])).values()]
+            .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()).slice(0, maxProgrammes);
           await tx.iptvGuideProgramme.deleteMany();
           for (let start = 0; start < rows.length; start += 1000) await tx.iptvGuideProgramme.createMany({ data: rows.slice(start, start + 1000) });
-          return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size };
+          return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size, skipped };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         return result ?? reply.badRequest("No current or upcoming programmes match the configured guide IDs");
       } catch (error) {

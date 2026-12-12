@@ -30,13 +30,13 @@ it("xmltv: refuses hostile input and keeps the old guide", async () => {
   const put = (payload: string) => app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: h, payload });
   const ok = await put(good);
   expect(ok.statusCode).toBe(200);
-  expect(ok.json()).toEqual({ programmes: 1, guideChannels: 1 });
+  expect(ok.json()).toEqual({ programmes: 1, guideChannels: 1, skipped: 0 });
   const before = (await app.inject({ url: "/api/iptv/guide" })).json();
   expect(before.c1).toHaveLength(1);
 
   const cases: [string, number, string?][] = [
-    [`<!DOCTYPE tv [<!ENTITY x "y">]>${good}`, 400, "The guide file can't contain a DOCTYPE."],
-    [xml("20261212180000", "20261212190000 +0000"), 400, "Programme times need a UTC offset."],
+    [`<!DOCTYPE tv [<!ENTITY x "y">]>${good}`, 400, "The guide file can't define its own DOCTYPE or entities."],
+    [xml("20261212180000", "20261212190000 +0000"), 400],
     [xml("20261201180000 +0000", "20261201190000 +0000"), 400],
     [`<tv>${"x".repeat(8 * 1024 * 1024 + 1)}</tv>`, 413],
   ];
@@ -58,4 +58,27 @@ it("guide GET from guest Wi-Fi is 403", async () => {
 it("anonymous PUT is 401", async () => {
   const { app } = await setup();
   expect((await app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: { "content-type": "text/xml" }, payload: good })).statusCode).toBe(401);
+});
+
+it("skips bad programmes on mapped channels only, counting just those", async () => {
+  const { app, h } = await setup();
+  const payload = `<tv>${good.slice(4, -5)}
+    <programme start="20261212190000 +0000" stop="20261212190000 +0000" channel="bbc1.uk"><title>Zero</title></programme>
+    <programme start="x" stop="y" channel="other"><title>Broken</title></programme></tv>`;
+  const res = await app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: h, payload });
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toEqual({ programmes: 1, guideChannels: 1, skipped: 1 });
+});
+
+it("applies the programme cap after filtering to mapped channels", async () => {
+  const { app, h } = await setup();
+  let body = "";
+  for (let i = 0; i < 12_000; i++) {
+    const m = String(i % 60).padStart(2, "0");
+    const ch = i < 50 ? "bbc1.uk" : "other";
+    body += `<programme start="2026121219${m}00 +0000" stop="2026121220${m}00 +0000" channel="${ch}${i < 50 ? "" : i}"><title>T</title></programme>`;
+  }
+  const res = await app.inject({ method: "PUT", url: "/api/admin/iptv/guide", headers: h, payload: `<tv>${body}</tv>` });
+  expect(res.statusCode).toBe(200);
+  expect(res.json().programmes).toBe(50);
 });
