@@ -11,7 +11,6 @@ import { VideosView } from "./views/VideosView";
 import { MusicView } from "./views/MusicView";
 import { DocumentsView } from "./views/DocumentsView";
 import { IptvView } from "./views/IptvView";
-import { PhoneLiveView } from "./views/PhoneLiveView";
 import type { LocalInfo } from "./types/localInfo";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
@@ -89,8 +88,6 @@ export function App() {
   const guestExperience = guest.data;
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
-
-  if (view === "live") return <PhoneLiveView />;
 
   if (wantsPair) {
     return <PairDeviceView />;
