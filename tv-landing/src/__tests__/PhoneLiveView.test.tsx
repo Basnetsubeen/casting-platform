@@ -62,4 +62,27 @@ describe("PhoneLiveView", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Live TV is for hotel guests. Ask the front desk for a Wi-Fi code.");
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  const reports = () => (fetch as ReturnType<typeof vi.fn>).mock.calls
+    .filter(([u]) => String(u).includes("/api/iptv/playback"))
+    .map(([, init]) => JSON.parse((init as RequestInit).body as string));
+
+  it("reports started when playing begins and unavailable when it gives up", async () => {
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    act(() => subs.forEach((cb) => cb({ type: "playing", source: "c1" })));
+    act(() => subs.forEach((cb) => cb({ type: "failed", reason: "no_signal", source: "c1" })));
+    expect(reports()).toEqual([
+      { event: "started", channelId: "c1", source: "primary" },
+      { event: "unavailable", channelId: "c1", source: "primary", reason: "no_signal" },
+    ]);
+  });
+
+  it("a lost report never disturbs playback", async () => {
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    (fetch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("offline"));
+    act(() => subs.forEach((cb) => cb({ type: "playing", source: "c1" })));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

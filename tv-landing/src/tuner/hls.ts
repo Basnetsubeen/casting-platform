@@ -52,8 +52,10 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       v.className = "iptv-video";
       v.autoplay = true;
       v.controls = !!opts.controls;
+      let stale = false; // recovering: `playing` from the stream being replaced must not clear the deadline
+      let wasPaused = false; // the guest paused before the recovery: reload without playing
       v.addEventListener("playing", () => {
-        if (!alive()) return;
+        if (!alive() || stale) return;
         clearTimeout(timer);
         if (state === "tuning") emit({ type: "playing", source: channelId });
         state = "playing";
@@ -103,9 +105,16 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         if (ready === "forbidden" && !refreshed) { refreshed = true; return load(); }
         if (ready !== "ok") return failNow();
         hls?.destroy(); hls = null;
+        stale = false;
+        const play = () => { if (!wasPaused) void v.play?.()?.catch(() => {}); };
+        if (wasPaused) { // nothing will play until the guest resumes: the recovery is done
+          v.autoplay = false;
+          clearTimeout(timer);
+          state = "playing";
+        }
         if (v.canPlayType("application/vnd.apple.mpegurl")) {
           v.src = url;
-          void v.play?.()?.catch(() => {});
+          play();
         } else {
           const { default: Hls } = await import("hls.js");
           if (!alive()) return;
@@ -115,7 +124,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           h.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal) void fail(); });
           h.loadSource(url);
           h.attachMedia(v);
-          void v.play?.()?.catch(() => {});
+          play();
         }
       };
       // An expired or forgotten ticket (backend restart) looks like a playback error or a stall: fetch a new one once,
@@ -126,6 +135,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         refreshed = true;
         if (state === "playing") {
           state = "recovering";
+          stale = true;
+          wasPaused = v.paused;
           clearTimers();
           timer = setTimeout(failNow, TUNE_TIMEOUT_MS);
         }

@@ -231,7 +231,7 @@ describe("hls tuner", () => {
       s.t.tune("c1");
       await vi.advanceTimersByTimeAsync(0);
       const v = document.querySelector<HTMLVideoElement>("video")!;
-      Object.defineProperty(v, "paused", { get: () => false });
+      Object.defineProperty(v, "paused", { configurable: true, get: () => false });
       let frozen = 5;
       Object.defineProperty(v, "currentTime", { get: () => (moving ? Date.now() / 1000 : frozen) });
       v.dispatchEvent(new Event("playing"));
@@ -290,6 +290,30 @@ describe("hls tuner", () => {
       freeze();
       await vi.advanceTimersByTimeAsync(11_000);
       expect(fetchTicket).toHaveBeenCalledTimes(2);
+    });
+
+    it("a guest's pause survives a recovery: the reloaded stream is not played", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8", "http://b/live/y/index.m3u8");
+      const { v, seen } = await playing(fetchTicket);
+      Object.defineProperty(v, "paused", { configurable: true, get: () => true });
+      const play = HTMLVideoElement.prototype.play as unknown as { mockClear(): void; mock: { calls: unknown[] } };
+      play.mockClear();
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(v.src).toBe("http://b/live/y/index.m3u8");
+      expect(play.mock.calls.length).toBe(0);
+      await vi.advanceTimersByTimeAsync(11_000); // still paused: no recovery deadline failure
+      expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    });
+
+    it("a late playing event from the stream being replaced does not clear the recovery deadline", async () => {
+      const { v, seen } = await playing(urls("http://b/live/x/index.m3u8"), true);
+      answers(503);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      v.dispatchEvent(new Event("playing")); // old stream
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect(seen).toEqual([{ type: "playing", source: "c1" }, { type: "failed", reason: "no_signal", source: "c1" }]);
     });
 
     it("stop() during a recovery sets no src", async () => {

@@ -3,6 +3,7 @@ import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
 import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { isBack } from "../utils/mediaUrl";
+import { report } from "../utils/playbackReport";
 import { useLiveData } from "../utils/useLiveData";
 import { getTuner, type Tuner } from "../tuner";
 import { getHlsTuner } from "../tuner/hls";
@@ -21,20 +22,6 @@ async function getJson<T>(path: string): Promise<T> {
   const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
-}
-
-function report(body: {
-  event: "started" | "source_error" | "fallback" | "unavailable";
-  channelId: string;
-  source: Source;
-  reason?: Reason;
-}) {
-  // Diagnostics only: a lost report must never disturb the picture.
-  void fetchWithTimeout(
-    `${API_BASE}/api/iptv/playback`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
-    5_000,
-  ).catch(() => {});
 }
 
 function nowNext(programmes: IptvProgramme[] | undefined, now: number) {
