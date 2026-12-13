@@ -58,6 +58,7 @@ export type Hardware = {
   tv: { on: boolean; title: string; muted: boolean; paused?: boolean; volume?: number | null; channel: number | null } | null;
 };
 export type Snapshot = {
+  requestOptions?: string[];
   room: string;
   guest: string | null;
   hotel: string;
@@ -193,6 +194,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
       setBusy(false);
     }
   }
+  const offered = (title: string) => !data.requestOptions || data.requestOptions.includes(title);
   function request(title: string) {
     const placed = pending.find((r) => r.title === title);
     return (
@@ -589,7 +591,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                     <p>{a.message}</p>
                   </article>
                 ))}
-                {request("Concierge")}
+                {offered("Concierge") && request("Concierge")}
               </div>
             </div>
           </>
@@ -765,7 +767,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           {screen === "New request" && (
             <>
               {data.privacy && <p>Do not disturb is on.</p>}
-              {["Housekeeping", "Fresh towels", "Water", "Front desk", "Concierge", "Dining assistance"].map(
+              {(data.requestOptions ?? ["Housekeeping", "Fresh towels", "Water", "Front desk", "Concierge", "Dining assistance"]).map(
                 request,
               )}
             </>
@@ -869,13 +871,13 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                   ))}
                 </article>
               ))}
-              {request("Dining assistance")}
+              {offered("Dining assistance") && request("Dining assistance")}
             </>
           )}
           {screen === "Services" && (
             <>
-              {request("Front desk")}
-              {request("Housekeeping")}
+              {offered("Front desk") && request("Front desk")}
+              {offered("Housekeeping") && request("Housekeeping")}
               {data.services.map((s, i) => (
                 <article key={i}>
                   <h3>{s.name}</h3>
@@ -887,7 +889,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           )}
           {screen === "Experiences" && (
             <>
-              {request("Concierge")}
+              {offered("Concierge") && request("Concierge")}
               {data.announcements.map((a, i) => (
                 <article key={i}>
                   <h3>{a.title}</h3>

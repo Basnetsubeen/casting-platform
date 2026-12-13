@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomTablets from "./RoomTablets";
 import WakeUpCallsPanel from "./guest/WakeUpCallsPanel";
+import RequestOptionsPanel from "./guest/RequestOptionsPanel";
+import SurveyPanel from "./guest/SurveyPanel";
 import RoomGuestEditor from "../RoomGuestEditor";
 import CodesPanel from "./wifi/CodesPanel";
 import OnlinePanel from "./wifi/OnlinePanel";
@@ -40,6 +42,8 @@ const NAV: NavGroup[] = [
       { id: "media", label: "Media gallery", icon: "image", perm: "content.manage" },
       { id: "landing", label: "Landing page", icon: "home", perm: "content.manage" },
       { id: "iptv", label: "IPTV and radio", icon: "radio", perm: "content.manage" },
+      { id: "guest-requests", label: "Guest requests", icon: "list", perm: "content.manage" },
+      { id: "guest-survey", label: "Guest survey", icon: "content", perm: "content.manage" },
     ],
   },
   {
@@ -446,6 +450,8 @@ export default function ManagementApp() {
             </div>
           )}
           {secondary === "room-tablets" && token && <RoomTablets token={token} />}
+          {secondary === "guest-requests" && token && <RequestOptionsPanel token={token} />}
+          {secondary === "guest-survey" && token && <SurveyPanel token={token} />}
           {secondary === "wake-up-calls" && token && <WakeUpCallsPanel token={token} />}
           {secondary === "guest-list" && token && (
             <div>
