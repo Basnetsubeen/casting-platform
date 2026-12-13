@@ -292,7 +292,7 @@ HLS_OK=""
 HLS_LAST=""
 for i in $(seq 1 12); do
   # Keep the last attempt's output and ssh errors so a failure says why.
-  HLS_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-hls && test -S /run/iptv-hls/hls.sock && curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status && ffmpeg -version | head -1" 2>&1 || true)
+  HLS_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-hls && test -S /run/iptv-hls/hls.sock && curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status && echo && ffmpeg -version | head -1" 2>&1 || true)
   if echo "$HLS_LAST" | grep -q '"max"' && echo "$HLS_LAST" | grep -q '^ffmpeg version'; then
     HLS_OK=1; break
   fi
