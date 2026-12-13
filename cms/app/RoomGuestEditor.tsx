@@ -24,14 +24,16 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
   const [rooms, setRooms] = useState<RoomRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [names, setNames] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessageText] = useState<string | null>(null);
+  const [isError, setIsError] = useState(false);
+  const setMessage = (m: string | null, error = false) => { setMessageText(m); setIsError(error); };
   const [composing, setComposing] = useState<string | null>(null); // room number, or "" for all occupied rooms
   const [last, setLast] = useState<Record<string, Msg | null>>({});
   const loadLast = async (room: string) => {
     try {
       const list = await api<Msg[]>(token, `/api/ops/rooms/${encodeURIComponent(room)}/messages`);
       setLast((m) => ({ ...m, [room]: list[0] ?? null }));
-    } catch (e) { setMessage("Could not load messages: " + (e as Error).message); }
+    } catch (e) { setMessage("Could not load messages: " + (e as Error).message, true); }
   };
   const sendMessage = async (title: string, body: string) => {
     if (composing === "") {
@@ -63,7 +65,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       }
       setNames(n);
     } catch {
-      setMessage("Could not load rooms (admin API).");
+      setMessage("Could not load rooms (admin API).", true);
     } finally {
       setLoading(false);
     }
@@ -90,7 +92,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       setMessage(`Updated room ${roomNumber}.`);
       await load();
     } catch {
-      setMessage("Save failed. Check token and room number.");
+      setMessage("Save failed. Check token and room number.", true);
     }
   };
 
@@ -110,7 +112,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       setMessage(`Checked out room ${roomNumber} — guest name cleared on TV / APIs.`);
       await load();
     } catch {
-      setMessage("Checkout failed.");
+      setMessage("Checkout failed.", true);
     }
   };
 
@@ -136,8 +138,8 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
           style={{
             padding: "12px 16px",
             borderRadius: 8,
-            background: message.includes("failed") ? "var(--danger-soft)" : "var(--success-soft)",
-            color: message.includes("failed") ? "var(--danger)" : "var(--success)",
+            background: isError ? "var(--danger-soft)" : "var(--success-soft)",
+            color: isError ? "var(--danger)" : "var(--success)",
           }}
         >
           {message}
@@ -212,7 +214,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                       fontFamily: "Inter, Arial",
                     }}
                   />
-                  <button type="button" className="btn" onClick={() => setComposing(rm.roomNumber)}>Message room</button>
+                  {rm.guestDisplayName && <button type="button" className="btn" onClick={() => setComposing(rm.roomNumber)}>Message room</button>}
                   <button
                     type="button"
                     onClick={() => saveCheckIn(rm.roomNumber)}

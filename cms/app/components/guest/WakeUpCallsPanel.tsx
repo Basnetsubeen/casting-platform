@@ -41,7 +41,7 @@ export default function WakeUpCallsPanel({ token }: { token: string }) {
     {data && <>
       <h3>Missed</h3>
       {!data.missed.length && <p>No missed calls.</p>}
-      {data.missed.map(r => <div key={r.room} className="notice" role="alert">
+      {data.missed.map(r => <div key={r.room} className="notice notice-error" role="alert">
         <strong>Room {r.room}</strong> · {when(r.at)} · <strong>Not answered — call the room</strong>
         {manage && <>{" "}<button className="btn" disabled={busy} onClick={() => run(base(r.room) + "/handled", { method: "POST" })}>Handled</button></>}
       </div>)}

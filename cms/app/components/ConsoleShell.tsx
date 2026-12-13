@@ -3,6 +3,7 @@
 import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { api } from "../lib/api";
 import { appVersion, propertyName } from "../lib/cms-config";
 import { canOpen, type Permission, type Workspace } from "../lib/permissions";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -55,7 +56,23 @@ export default function ConsoleShell({
   onSelect?: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { user, can } = useCmsAuth();
+  const { user, can, token } = useCmsAuth();
+  const [missed, setMissed] = useState<string[]>([]);
+  const watchWakeUps = !!token && can("guests.manage");
+  // One poll feeds the banner and the nav badge on every console page; paused while the tab is hidden.
+  useEffect(() => {
+    if (!watchWakeUps || !token) return;
+    let live = true;
+    const load = () => {
+      if (document.visibilityState === "hidden") return;
+      api<{ missed: { room: string }[] }>(token, "/api/ops/wake-ups")
+        .then(d => { if (live) setMissed(d.missed.map(r => r.room)); }).catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 30_000);
+    document.addEventListener("visibilitychange", load);
+    return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+  }, [watchWakeUps, token]);
   const allowed = canOpen(user, workspace);
   const visibleNav = nav
     ?.map((g) => ({ ...g, items: g.items.filter((i) => !i.perm || [i.perm].flat().some(can)) }))
@@ -114,13 +131,23 @@ export default function ConsoleShell({
                   >
                     <Icon name={item.icon} />
                     <span>{item.label}</span>
+                    {item.id === "wake-up-calls" && missed.length > 0 &&
+                      <span className="notice-error" style={{ marginLeft: "auto", padding: "0 8px", borderRadius: 99, fontWeight: 700 }}
+                        aria-label={missed.length + " missed"}>{missed.length}</span>}
                   </button>
                 ))}
               </div>
             ))}
           </aside></>
         )}
-        <main className="console-main">{allowed && (!visibleNav || currentVisible) ? children : allowed ? null : <NoAccess />}</main>
+        <main className="console-main">
+          {missed.length > 0 && <div className="notice notice-error" role="alert">
+            <strong>Wake-up call not answered: {missed.map(r => "Room " + r).join(", ")} — call the room</strong>{" "}
+            {onSelect && nav?.some(g => g.items.some(i => i.id === "wake-up-calls"))
+              ? <button className="btn" onClick={() => onSelect("wake-up-calls")}>Open wake-up calls</button>
+              : <Link className="btn" href="/management?section=wake-up-calls">Open wake-up calls</Link>}
+          </div>}
+          {allowed && (!visibleNav || currentVisible) ? children : allowed ? null : <NoAccess />}</main>
       </div>
     </div>
   );

@@ -45,6 +45,11 @@ export default function RoomTablets({ token }: { token: string }) {
   }, [token, revision]);
 
   const [tvCode, setTvCode] = useState<{ room: string; code: string; codeUntil: string }>();
+  useEffect(() => {
+    if (!tvCode) return;
+    const t = setTimeout(() => setTvCode(undefined), Math.max(0, Date.parse(tvCode.codeUntil) - Date.now()));
+    return () => clearTimeout(t);
+  }, [tvCode]);
   async function pairTv(room: string) {
     const label = prompt("Name this TV (for example Bedroom)")?.trim();
     if (!label) return;
