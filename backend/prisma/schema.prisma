@@ -440,6 +440,7 @@ model IptvChannel {
   backupSource String?
   guideId      String?
   isActive     Boolean         @default(false)
+  convert      Boolean         @default(true)
   version      Int             @default(1)
 }
 

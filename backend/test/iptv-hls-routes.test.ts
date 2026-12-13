@@ -21,7 +21,7 @@ const rows = [
 const playable = (c: { source: string }) => c.source.startsWith("udp://239.1.");
 const health: ChannelHealth = {
   ...noHealth,
-  outsideLg: (c) => ({ playsOn: playable(c) ? "all" : "lg-only-mpeg2", order: [c.source], aac: () => true }),
+  outsideLg: (c) => ({ playsOn: playable(c) ? "all" : "lg-only-mpeg2", order: [c.source], aac: () => true, convert: () => false }),
 };
 let settings: { phoneLiveTv: boolean };
 const db = {

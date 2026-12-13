@@ -13,7 +13,7 @@ import { parseSource } from "./source.js";
 export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
 export type ChannelHealth = {
   view(c: { id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
-  outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean };
+  outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean; convert: (src: string) => boolean };
   probeStale(): boolean;
   refreshTargets?(): Promise<void>;
   interfaceFound?(): boolean | null;
@@ -21,7 +21,7 @@ export type ChannelHealth = {
 const unchecked: Health = { status: "unchecked", checkedAt: null };
 export const noHealth: ChannelHealth = {
   view: (c) => ({ primary: unchecked, backup: c.backupSource ? unchecked : null, preferred: "primary" }),
-  outsideLg: () => ({ playsOn: "unchecked", order: [], aac: () => false }),
+  outsideLg: () => ({ playsOn: "unchecked", order: [], aac: () => false, convert: () => false }),
   probeStale: () => false,
 };
 
@@ -35,10 +35,11 @@ const channel = z.object({
   backupSource: source.pipe(normalised).nullable().optional(),
   guideId: z.string().trim().min(1).max(128).nullable().optional(),
   isActive: z.boolean(),
+  convert: z.boolean().optional(),
 });
 const version = z.number().int().min(1).max(2_147_483_647);
 // PUT replaces the channel: a left-out backup or guide ID clears it.
-const update = channel.extend({ version, backupSource: channel.shape.backupSource.default(null), guideId: channel.shape.guideId.default(null) });
+const update = channel.extend({ version, convert: z.boolean().default(true), backupSource: channel.shape.backupSource.default(null), guideId: channel.shape.guideId.default(null) });
 const deletion = z.object({ version: z.coerce.number().pipe(version) });
 const orderBy = { number: "asc" } as const;
 const publicFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true } as const;
@@ -67,7 +68,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const interfaceName = settings?.interfaceName ?? null;
     const st = await hls?.status().catch(() => null);
     const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.() } : null;
-    return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (health.outsideLg?.(row) ?? noHealth.outsideLg!(row)).playsOn })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
+    return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }; return (health.outsideLg?.(c) ?? noHealth.outsideLg!(c)).playsOn; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 
   app.post("/api/admin/iptv/channels", write, async (req, reply) => {
@@ -75,7 +76,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     if (parsed.data.backupSource === parsed.data.source) return reply.badRequest("Use a different address for the backup source.");
     try {
-      const created = await channels.create({ data: parsed.data });
+      const created = await channels.create({ data: { ...parsed.data, convert: parsed.data.convert ?? true } });
       refresh();
       return reply.code(201).send(created);
     } catch (error) {

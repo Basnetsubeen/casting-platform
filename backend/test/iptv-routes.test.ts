@@ -184,3 +184,28 @@ it("admin lineup reports the streaming status, or null when the service doesn't 
   expect((await build(async () => { throw new Error("down"); })).json().streaming).toBeNull();
   expect((await build(async () => null)).json().streaming).toBeNull();
 });
+
+it("a new channel defaults convert to true; update can turn it off", async () => {
+  const { app, h } = await setup();
+  channels.create.mockImplementation(async ({ data }) => ({ id: "c1", version: 1, ...data }));
+  await app.inject({ method: "POST", url, headers: h, payload: body });
+  expect(channels.create.mock.calls[0][0].data.convert).toBe(true);
+  channels.updateMany.mockResolvedValue({ count: 1 });
+  await app.inject({ method: "PUT", url: `${url}/c1`, headers: h, payload: { ...body, version: 1, convert: false } });
+  expect(channels.updateMany.mock.calls[0][0].data.convert).toBe(false);
+});
+
+it("the admin list reports all-converted, and off when the cap is 0", async () => {
+  const row = { id: "c1", number: 1, name: "A", kind: "TV", source: "udp://239.1.1.5:1234", backupSource: null, isActive: true, convert: true };
+  channels.findMany.mockResolvedValue([row]);
+  const seen: boolean[] = [];
+  const build = async (payload: unknown) => {
+    const health = { ...noHealth, outsideLg: (c: { convert: boolean }) => { seen.push(c.convert); return { playsOn: c.convert ? "all-converted" : "lg-only-mpeg2-off", order: [], aac: () => false, convert: () => c.convert }; } };
+    const { app, tokenFor } = await buildTestApp((a) =>
+      registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => ({ payload }) } } as unknown as PrismaClient, health as never));
+    return (await app.inject({ method: "GET", url, headers: bearer((await tokenFor("CONTENT_EDITOR")).token) })).json().channels[0].playsOn;
+  };
+  expect(await build({})).toBe("all-converted");
+  expect(await build({ maxConversions: 0 })).toBe("lg-only-mpeg2-off");
+  expect(seen).toEqual([true, false]);
+});

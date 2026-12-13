@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { playsOn, sourceQualifies, type Formats } from "../src/iptv/plays.js";
+import { convertible, playsOn, playsOutsideLg, sourceQualifies, type Formats } from "../src/iptv/plays.js";
 
 const f = (video: Formats["video"], audio: Formats["audio"] = "aac"): Formats => ({ video, audio });
 
@@ -18,11 +18,25 @@ it("radio qualifies on any known audio", () => {
 });
 
 it("playsOn", () => {
-  expect(playsOn("TV", f("mpeg2"), f("h264"))).toBe("all");
-  expect(playsOn("TV", null, null)).toBe("unchecked");
-  expect(playsOn("TV", f("mpeg2"), null)).toBe("lg-only-mpeg2");
-  expect(playsOn("TV", f("h265"), f("mpeg2"))).toBe("lg-only-h265");
-  expect(playsOn("TV", f("other"), null)).toBe("lg-only-unknown");
-  expect(playsOn("TV", null, f("mpeg2"))).toBe("lg-only-unknown");
-  expect(playsOn("RADIO", f("none", "other"), null)).toBe("lg-only-unknown");
+  expect(playsOn("TV", f("mpeg2"), f("h264"), false)).toBe("all");
+  expect(playsOn("TV", f("mpeg2"), f("h264"), true)).toBe("all");
+  expect(playsOn("TV", null, null, true)).toBe("unchecked");
+  expect(playsOn("TV", f("mpeg2"), null, false)).toBe("lg-only-mpeg2-off");
+  expect(playsOn("TV", f("h265"), f("mpeg2"), false)).toBe("lg-only-h265-off");
+  expect(playsOn("TV", null, f("mpeg2"), false)).toBe("lg-only-mpeg2-off");
+  expect(playsOn("TV", f("other"), f("mpeg2"), false)).toBe("lg-only-unknown");
+  expect(playsOn("TV", f("other"), null, true)).toBe("lg-only-unknown");
+  expect(playsOn("TV", f("mpeg2"), null, true)).toBe("all-converted");
+  expect(playsOn("TV", f("other"), f("h265"), true)).toBe("all-converted");
+  expect(playsOn("RADIO", f("none", "other"), null, true)).toBe("lg-only-unknown");
+  expect(playsOn("RADIO", f("mpeg2", "other"), null, true)).toBe("lg-only-mpeg2");
+});
+
+it("convertible and playsOutsideLg", () => {
+  expect(convertible(f("mpeg2"))).toBe(true);
+  expect(convertible(f("h265"))).toBe(true);
+  expect(convertible(f("h264"))).toBe(false);
+  expect(convertible(null)).toBe(false);
+  expect(playsOutsideLg("all") && playsOutsideLg("all-converted")).toBe(true);
+  expect(playsOutsideLg("lg-only-mpeg2-off")).toBe(false);
 });

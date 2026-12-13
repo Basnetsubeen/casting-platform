@@ -2,7 +2,7 @@ import { headendRevision } from "../guest-network.js";
 import type { PrismaClient } from "@prisma/client";
 import { Agent, fetch } from "undici";
 import type { ChannelHealth, Health } from "./routes.js";
-import { playsOn, sourceQualifies, type Formats } from "./plays.js";
+import { convertible, playsOn, sourceQualifies, type Formats } from "./plays.js";
 import { getIptvSettings } from "./settings.js";
 
 export type ProbeResults = {
@@ -134,16 +134,19 @@ export class ProbeHealth implements ChannelHealth {
     return { primary, backup, preferred };
   }
 
-  outsideLg(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null }) {
+  outsideLg(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }) {
     const fp = this.formats.get(c.source) ?? null;
     const fb = c.backupSource ? this.formats.get(c.backupSource) ?? null : null;
     const rank = { healthy: 0, unchecked: 1, unhealthy: 2 };
-    const order = [c.source, ...(c.backupSource ? [c.backupSource] : [])]
-      .filter((s) => sourceQualifies(c.kind, this.formats.get(s) ?? null))
+    const sources = [c.source, ...(c.backupSource ? [c.backupSource] : [])];
+    const ranked = (keep: (f: Formats | null) => boolean) => sources
+      .filter((s) => keep(this.formats.get(s) ?? null))
       .map((s, i) => ({ s, i, r: rank[this.reading(s).status] }))
       .sort((a, b) => a.r - b.r || a.i - b.i)
       .map((x) => x.s);
-    return { playsOn: playsOn(c.kind, fp, fb), order, aac: (src: string) => this.formats.get(src)?.audio === "aac" };
+    const copy = ranked((f) => sourceQualifies(c.kind, f));
+    const converted = c.kind === "TV" && c.convert ? ranked(convertible) : [];
+    return { playsOn: playsOn(c.kind, fp, fb, c.convert), order: [...copy, ...converted], aac: (src: string) => this.formats.get(src)?.audio === "aac", convert: (src: string) => converted.includes(src) };
   }
 
   probeStale() {
