@@ -3,6 +3,7 @@ const backendTarget =
   process.env.BACKEND_URL?.replace(/\/$/, "") || "http://127.0.0.1:4000";
 
 const nextConfig = {
+  ...(process.env.APPLIANCE_BUILD === "1" ? { output: "standalone" } : {}),
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },

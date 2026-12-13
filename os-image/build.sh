@@ -186,11 +186,33 @@ rm -rf "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
 mkdir -p "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
 for svc in backend cms tv-landing casting-proxy; do
   tag="casting-platform/$svc:appliance"
-  docker build --platform linux/amd64 -t "$tag" "$REPO_ROOT/$svc"
+  recipe="$REPO_ROOT/$svc/Dockerfile"
+  if [[ -f "$recipe.appliance" ]]; then recipe="$recipe.appliance"; fi
+  docker build --platform linux/amd64 -f "$recipe" -t "$tag" "$REPO_ROOT/$svc"
   docker save "$tag" -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
 done
-docker pull --platform linux/amd64 postgres:16
+if [[ "${OS_LOCAL_POSTGRES:-0}" != 1 ]]; then docker pull --platform linux/amd64 postgres:16; fi
+test "$(docker image inspect postgres:16 --format '{{.Architecture}}')" = amd64
 docker save postgres:16 -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
+
+stage="$LB_DIR/config/includes.chroot"
+# Verify exact image IDs, even when a subsequent release reuses an appliance tag.
+for svc in backend cms tv-landing casting-proxy db; do
+  tag="casting-platform/$svc:appliance"
+  if [[ "$svc" == db ]]; then tag=postgres:16; fi
+  id=$(docker image inspect --format '{{.Id}}' "$tag")
+  echo "$tag $id" > "$stage/opt/casting-platform/images/$svc.tar.id"
+done
+
+# Bookworm's distribution Node is too old for the appliance services.
+mkdir -p "$stage/usr/local/bin"
+docker run --rm --network none --platform linux/amd64 --entrypoint cat casting-platform/backend:appliance /usr/local/bin/node > "$stage/usr/local/bin/node"
+chmod 755 "$stage/usr/local/bin/node" "$stage/opt/device-manager/dist/cli.js"
+for svc in network-config-service device-manager portal-service pms-service iptv-probe iptv-hls; do
+  unit="$stage/etc/systemd/system/$svc.service"
+  sed 's|ExecStart=/usr/bin/node |ExecStart=/usr/local/bin/node |' "$unit" > "$unit.new"
+  mv "$unit.new" "$unit"
+done
 
 echo "==> Generating appliance docker-compose.yml"
 # NOTE: the repo's docker-compose.yml has no top-level `version:` key (it's
@@ -211,7 +233,7 @@ echo "==> Generating appliance docker-compose.yml"
   echo 'version: "3.8"'
   sed \
     -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"#' \
-    -e 's#build: \./backend#image: casting-platform/backend:appliance#' \
+    -e 's#build: \./backend#image: casting-platform/backend:appliance\n    restart: on-failure#' \
     -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
     -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
@@ -293,12 +315,13 @@ cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EO
 #!/bin/sh
 set -e
 for tarball in /opt/casting-platform/images/*.tar; do
-  tag=$(tar -xOf "$tarball" manifest.json | grep -o '"RepoTags":\["[^"]*"' | sed -E 's/.*\["([^"]*)"/\1/')
-  if [ -n "$tag" ] && docker image inspect "$tag" > /dev/null 2>&1; then
+  read -r tag expected < "$tarball.id"
+  if [ "$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || true)" = "$expected" ]; then
     echo "already loaded: $tag"
   else
     echo "loading: $tarball"
     docker load -i "$tarball"
+    test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$expected"
   fi
 done
 EOF
@@ -315,6 +338,7 @@ Requires=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=45min
 ExecStart=/opt/casting-platform/load-images.sh
 
 [Install]
@@ -331,12 +355,18 @@ Requires=casting-platform-load-images.service
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/casting-platform
+TimeoutStartSec=10min
 ExecStart=/usr/bin/docker-compose up -d
-ExecStop=/usr/bin/docker-compose down
+ExecStop=/usr/bin/docker-compose stop
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+if [[ "${OS_STAGE_ONLY:-0}" == 1 ]]; then
+  echo "==> Staged host services, Compose configuration and offline images"
+  exit 0
+fi
 
 echo "==> Running live-build"
 # NOTE: live-build (debootstrap) must run on a filesystem that supports device
@@ -392,6 +422,8 @@ echo "==> Running live-build"
 # a read-only squashfs with a tmpfs overlay for writes, discarded on every
 # shutdown, which would silently discard network-config-service's config
 # changes and all other appliance state on every reboot.
+# Installed servers must never auto-login a live user or wait for media removal.
+# Separate persistence sources keep Docker on ext4, outside the live root overlay.
 docker run --rm --privileged \
   --platform linux/amd64 \
   -v "$LB_DIR:/build-src" \
@@ -402,7 +434,7 @@ docker run --rm --privileged \
     cd /build && \
     lb config --distribution bookworm --architectures amd64 --binary-images hdd \
       --hdd-size 8192 \
-      --bootappend-live 'boot=live components persistence net.ifnames=0 biosdevname=0' \
+      --bootappend-live 'boot=live live-config.noautologin noeject components persistence net.ifnames=0 biosdevname=0' \
       --archive-areas 'main contrib non-free non-free-firmware' && \
     lb build && \
     cp /build/live-image-amd64.img /build-src/live-image-amd64.img && \
@@ -421,7 +453,7 @@ docker run --rm --privileged \
     mkfs.ext4 -L persistence \"\$MAPDEV\" && \
     mkdir -p /mnt/persist && \
     mount \"\$MAPDEV\" /mnt/persist && \
-    echo '/ union' > /mnt/persist/persistence.conf && \
+    printf '%s\n' '/ union,source=rootfs' '/var/lib/docker bind,source=containers' > /mnt/persist/persistence.conf && \
     umount /mnt/persist && \
     kpartx -d \"\$LOOP\" && \
     losetup -d \"\$LOOP\""
