@@ -200,13 +200,14 @@ judged on its own, and a channel plays outside LG when at least one of its sourc
     appliance's own guest-side address and source port 4000 goes to the unshaped default class.
   - That port also carries small API answers to the same devices, which is harmless.
   - Only hotel traffic from inside the appliance is exempt. Internet traffic stays limited by the plan.
-- **Project 2's guest-Wi-Fi refusal:** it stays on every existing IPTV route. Phones get their own routes under
-  `/api/iptv/guest/`:
+- **Project 2's guest-Wi-Fi refusal:** it stays on every existing address-bearing IPTV route. Phones, and the
+  `appliance-hls` TVs, use their own routes under `/api/iptv/hls/`:
   - the channel list, without addresses, limited to channels that play outside LG;
   - the guide for those channels;
   - watch tickets;
   - playback reports.
-  These are allowed only from guest Wi-Fi with an active session, and only while "Live TV on guests' phones" is on.
+  From guest Wi-Fi they need an active code session and "Live TV on guests' phones" turned on. From any other
+  network they're allowed, as Project 2's TV routes are.
   *(Builder call: separate routes mean the TV routes' address-bearing answers can never leak to a phone by mistake.)*
 - **Finding the session:** guest Wi-Fi sessions already store the device's IP (`WifiSession.ip`, with `endedAt` null
   while active), and the backend finds a device's session by IP the same way the portal does.
@@ -227,7 +228,8 @@ judged on its own, and a channel plays outside LG when at least one of its sourc
 - **IPTV settings:**
   - "Channels streaming at once" (`maxChannels`, 1–64, default 16);
   - "Live TV on guests' phones" (on or off).
-  Both are new columns on the existing IPTV settings record (one migration), next to the probe interface.
+  Both are stored in the existing IPTV settings record (`SiteConfig` id `iptv`, a JSON payload) next to the probe
+  interface, so no database migration is needed.
 - **Status line:** how many channels are streaming now, out of the cap, and how many devices are watching.
 - **Playback table:** reports from HLS TVs and phones are counted like LG reports, with no new columns.
 
