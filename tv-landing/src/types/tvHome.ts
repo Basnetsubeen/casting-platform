@@ -2,6 +2,12 @@
 export type TileType = "cast" | "menus" | "services" | "events" | "page" | "gallery" | "wifi" | "weather" | "videos" | "music" | "documents" | "iptv";
 
 export type ThemeJson = {
+  scene?: "auto" | "day" | "dusk" | "plain";
+  dayStart?: number;
+  duskStart?: number;
+  motion?: boolean;
+  idleClock?: boolean;
+  idleSeconds?: 0 | 30 | 60 | 120 | 300;
   colors: { primary: string; secondary: string; tertiary: string; quaternary: string; text: string };
   backgroundImageUrl?: string | null;
   logoUrl?: string | null;

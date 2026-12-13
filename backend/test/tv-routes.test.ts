@@ -206,3 +206,19 @@ describe("tv staff routes", () => {
     expect(await wifi()).toEqual({ networkName: "HotelGuest" });
   });
 });
+
+it("keeps the scene schedule in preview until the theme is published", async () => {
+  const { app, store, h, t } = await setup();
+  const c = await store.createClass("Guest", cls(t.id), cls(t.id));
+  await app.inject({ method: "PUT", url: `/api/tv/classes/${c.id}/default`, headers: h });
+  const url = `/api/tv/themes/${t.id}`;
+  const draft = { ...theme, scene:"auto", dayStart:7, duskStart:21, idleSeconds:120, idleClock:true, motion:true };
+  const edited = await app.inject({method:"PUT", url, headers:h, payload:{version:t.version, draft}});
+  expect(edited.statusCode).toBe(200);
+  const read = async (url:string) => (await app.inject({method:"GET",url,headers:h})).json().theme;
+  expect(await read(`/api/tv/preview?class=${c.id}`)).toEqual(draft);
+  expect(await read("/api/tv/home?room=201")).toEqual(theme);
+  const published = await app.inject({method:"POST",url:url+"/publish",headers:h,payload:{version:edited.json().version}});
+  expect(published.statusCode).toBe(200);
+  expect(await read("/api/tv/home?room=201")).toEqual(draft);
+});

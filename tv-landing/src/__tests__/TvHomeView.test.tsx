@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { TvHomeView } from "../views/TvHomeView";
@@ -11,7 +11,7 @@ import type { HomeTile, TvHome } from "../types/tvHome";
 const tile = (id: string, type: HomeTile["type"], label: string, extra: Partial<HomeTile> = {}): HomeTile => ({ id, type, label, icon: type, highlight: false, items: [], ...extra });
 
 const home: TvHome = {
-  className: "Standard",
+  className: "Standard", liveTv: "off",
   theme: { colors: { primary: "#123456", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "pill" },
   showWelcome: true,
   showClock: true,
@@ -178,4 +178,79 @@ describe("App home", () => {
     // The console preview must not show a real guest's name.
     expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/guest-experience"))).toBe(false);
   });
+});
+
+describe("Scheduled TV home", () => {
+  const scheduled: TvHome = { ...home, theme: { ...home.theme, dayStart: 8, duskStart: 20, idleSeconds: 60, backgroundVideoId:"film" } };
+  const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  it("changes scene at the configured hour without refreshing the feed", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 13, 19, 59, 55));
+    const {container} = view(scheduled);
+    expect(container.firstElementChild?.getAttribute("data-scene")).toBe("day");
+    advance(10000);
+    expect(container.firstElementChild?.getAttribute("data-scene")).toBe("dusk");
+    expect(screen.getByText("Good evening")).toBeTruthy();
+  });
+
+  it("resets idle on a remote command, survives a poll and consumes the wake key", () => {
+    vi.useFakeTimers();
+    const {container,rerender} = view(scheduled);
+    advance(50000);
+    fireEvent.keyDown(document,{key:"ArrowRight"});
+    const target = document.activeElement;
+    expect(target?.textContent).toBe("Menus");
+    const click = vi.fn((e: Event) => e.preventDefault());
+    target?.addEventListener("click",click);
+    advance(30000);
+    rerender(<TvHomeView home={{...scheduled}} landing={landing} roomNumber="101" guestExperience={guest} tv={null} />);
+    expect(container.querySelector("video")).toBeNull();
+    advance(30000);
+    expect(container.querySelector("video")).toBeTruthy();
+    fireEvent.keyDown(document,{key:"Enter"});
+    expect(container.querySelector("video")).toBeNull();
+    expect(document.activeElement).toBe(target);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("can display a quiet clock instead and wakes when an announcement arrives", () => {
+    vi.useFakeTimers();
+    const quiet = {...scheduled,theme:{...scheduled.theme,idleClock:true}};
+    const {container,rerender} = view(quiet);
+    advance(60000);
+    expect(container.querySelector(".vista-idle time")).toBeTruthy();
+    expect(container.querySelector("video")).toBeNull();
+    const announcements = [{id:"n",title:"Notice",message:"Maintenance",priority:"high",isActive:true,startDate:null,endDate:null,backgroundColor:null,textColor:null}];
+    rerender(<TvHomeView home={{...quiet,announcements}} landing={landing} roomNumber="101" guestExperience={guest} tv={null} />);
+    advance(90000);
+    expect(container.querySelector(".vista-idle")).toBeNull();
+    expect(screen.getByText("Notice")).toBeTruthy();
+  });
+
+  it.each(["theme", "system"])("honours %s reduced motion and permits manual playback", (mode) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia",()=>({matches:mode==="system"}));
+    const {container} = view({...scheduled,theme:{...scheduled.theme,motion:mode!=="theme"}});
+    advance(120000);
+    expect(container.firstElementChild?.getAttribute("data-motion")).toBe("false");
+    expect(container.querySelector("video")).toBeNull();
+    fireEvent.click(screen.getByText("Watch hotel film"));
+    expect(container.querySelector("video")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button",{name:"Return to TV home"}));
+    expect(container.querySelector("video")).toBeNull();
+  });
+});
+
+it("honours fleet skyline and suppresses property film without disabling the remote", () => {
+  const {container}=view({...home,theme:{...home.theme,backgroundVideoId:"hidden"},landing:{title:"Skyline suite",subtitle:"Rest well",art:"skyline"}});
+  expect(container.querySelector(".tv-horizon")).toBeTruthy();
+  expect(screen.queryByText("Watch hotel film")).toBeNull();
+  expect(screen.getByText("Skyline suite")).toBeTruthy();
+  const click = vi.fn((e: Event)=>e.preventDefault());
+  screen.getByText("Connect").closest("a")!.addEventListener("click", click);
+  fireEvent.keyDown(window, {key:"ArrowLeft"});
+  fireEvent.keyDown(window, {key:"Select"});
+  fireEvent.keyDown(window, {key:"Select",repeat:true});
+  expect(click).toHaveBeenCalledOnce();
 });

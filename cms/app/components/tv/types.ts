@@ -6,6 +6,12 @@ export type Font = "classic" | "modern" | "rounded";
 export type TileStyle = "rounded" | "square" | "pill";
 
 export type ThemeJson = {
+  scene?: "auto" | "day" | "dusk" | "plain";
+  dayStart?: number;
+  duskStart?: number;
+  motion?: boolean;
+  idleClock?: boolean;
+  idleSeconds?: 0 | 30 | 60 | 120 | 300;
   colors: { primary: string; secondary: string; tertiary: string; quaternary: string; text: string };
   backgroundImageUrl?: string | null;
   backgroundVideoId?: string | null;
@@ -52,7 +58,7 @@ export const TYPE_LABEL: Record<TileType, string> = {
   cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights", videos: "Videos", music: "Music", documents: "Documents", iptv: "Live TV",
 };
 // Names NavIcon draws in tv-landing.
-export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "concierge", "link", "tv", "radio"] as const;
+export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "concierge", "link", "tv", "radio", "videos", "music", "documents"] as const;
 
 /** Moves item i by d (−1 up, +1 down); out-of-range moves return the list unchanged. */
 export function move<T>(list: T[], i: number, d: number): T[] {

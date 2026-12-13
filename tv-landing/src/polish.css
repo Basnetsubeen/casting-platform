@@ -1,20 +1,8 @@
-/* TV navigation stays in its own band, outside the property's media. */
-.tv-shell, .tv-sub {
+.tv-sub {
   --ec-on-night-muted: #c2d4da;
   --ec-night-line: #accfd338;
   background-image: linear-gradient(110deg, #041f2ceb, #0d3740bc);
 }
-.tv-shell .tv-nav-scroll { gap: .45vw; }
-.tv-shell .tv-nav-item {
-  flex: 1 0 auto;
-  flex-direction: column;
-  justify-content: center;
-  padding: .68em 1em;
-  font-weight: 500;
-}
-.tv-shell .tv-nav-item svg { width: 1.65em; height: 1.65em; }
-.tv-shell .tv-nav-item:not(.tv-nav-item--active) { color: #e1eeef; }
-.tv-shell .tv-nav-item:focus,
 .tv-sub .tv-pick:focus, .live-cast:focus, .tv-sub .tv-sub-back:focus {
   background: #c3f9e8;
   color: #072933;
@@ -22,24 +10,6 @@
   outline-offset: -3px;
 }
 .tv-sub .tv-pick:focus .tv-sub-meta, .tv-sub .tv-pick:focus .iptv-number { color: inherit; }
-.tv-shell .tv-stage--vista { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
-.tv-horizon { width: 100%; max-height: 54vh; }
-.tv-stage--vista .tv-headline {
-  font-size: clamp(2rem, 5.25vw, 9rem);
-  letter-spacing: -.045em;
-  text-wrap: balance;
-}
-.tv-shell .tv-headline { letter-spacing: -.038em; }
-.tv-shell .tv-meta-bar { align-items: center; }
-.tv-shell .doorplate { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 1vw; }
-.tv-shell .doorplate::before { display: none; }
-.tv-shell .doorplate-num, .tv-shell .tv-time {
-  font-size: clamp(24px, 2.7vw, 68px);
-  color: #effffa;
-  font-variant-numeric: tabular-nums;
-}
-.tv-shell .doorplate-label { color: #c2d4da; margin: 0; }
-.tv-shell .tv-weather { color: #bfefe6; }
 .tv-sub .tv-sub-item { border-bottom: 1px solid #ffffff28; border-radius: 5px; }
 .live-cast, .ec-kicker a {
   display: inline-flex;
@@ -190,8 +160,6 @@
 .pair-shell .pair-submit { background: var(--ticket); border-radius: 6px; }
 .pair-shell .pair-submit:enabled:hover { background: #0d348b; }
 @media (max-width: 760px) {
-  .tv-shell .tv-stage--vista { grid-template-columns: minmax(0, 1fr); }
-  .tv-horizon { max-height: 32vh; }
   .tv-sub { padding: 24px; }
   .ec-page .ec-split, .ec-page .ec-steps-grid.ec-with-code { grid-template-columns: minmax(0, 1fr); }
   .ec-page .doorplate--light .doorplate-num { font-size: 30px; }

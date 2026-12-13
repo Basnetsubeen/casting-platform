@@ -1,0 +1,423 @@
+/* Full-bleed art is built in. Hotel uploads can contain typography, so keep
+   them on their own surface, clear of the remote interface. */
+.tv-shell.panorama {
+  --tv-gutter: 5.2vw;
+  --gold: #ffdf9d;
+  position: relative;
+  isolation: isolate;
+  color: #fffaf0;
+}
+.panorama-sky,
+.panorama-sky div,
+.panorama-sky::after {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+}
+.panorama-sky {
+  z-index: -1;
+  background: #0d283d;
+}
+.panorama-sky .scene-day {
+  background-image: url("../scenes/day.jpg");
+}
+.panorama-sky .scene-dusk {
+  background-image: url("../scenes/dusk.jpg");
+}
+.panorama-sky .scene-plain {
+  background: linear-gradient(125deg, var(--tv-secondary), var(--tv-primary));
+}
+.panorama-sky::after {
+  content: "";
+  background:
+    linear-gradient(180deg, #021324ad, transparent 31%, transparent 53%, #04141fe6 86%, #03111bf7),
+    linear-gradient(95deg, #041628bb, #06192f63 39%, transparent 67%);
+}
+.vista-header,
+.vista-brand,
+.vista-local,
+.panorama .tv-weather,
+.vista-guide,
+.vista-actions {
+  display: flex;
+  align-items: center;
+}
+.vista-header {
+  justify-content: space-between;
+  padding: 5.5vh var(--tv-gutter) 0;
+  gap: 2vw;
+  text-shadow: 0 1px 6px #00122299;
+}
+.vista-brand {
+  gap: 1.35vw;
+  max-width: 55%;
+  font: 400 2.1vw/1.1 var(--ec-headline);
+  overflow-wrap: anywhere;
+}
+.vista-brand img {
+  max-width: 22vw;
+  height: 5vw;
+}
+.vista-mark {
+  width: 4.6vw;
+  flex-shrink: 0;
+  color: var(--gold);
+}
+.vista-room {
+  font:
+    500 1.15vw/1.4 "DM Sans",
+    sans-serif;
+  white-space: nowrap;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  padding-left: 1.55vw;
+  border-left: 1px solid #fff7;
+}
+.vista-room b {
+  font-weight: 500;
+  font-size: 1.5vw;
+  letter-spacing: 0.06em;
+  vertical-align: -0.06em;
+}
+.vista-local {
+  gap: 2vw;
+  text-align: right;
+}
+.panorama .tv-weather {
+  font-size: 1.18vw;
+  color: inherit;
+  gap: 0.65em;
+  max-width: 25vw;
+  line-height: 1.35;
+}
+.panorama .tv-weather svg {
+  color: var(--gold);
+  flex-shrink: 0;
+  width: 2.4vw !important;
+  height: 2.4vw !important;
+}
+.tv-weather + .vista-clock {
+  border-left: 1px solid #fff7;
+  padding-left: 2vw;
+}
+.panorama .tv-time {
+  font-size: 2vw;
+}
+.panorama .tv-date {
+  font-size: 1.06vw;
+  margin: 0.3em 0 0;
+  color: #f5f0e6;
+}
+.panorama .tv-stage {
+  padding-top: 5vh;
+}
+.panorama .tv-welcome-block {
+  max-width: 49vw;
+}
+.panorama .tv-stage--split {
+  grid-template-columns: 4fr 5fr;
+}
+.panorama .tv-feature {
+  background: #040e19cc;
+}
+.vista-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin: 0 0 1.3em;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.24em;
+  font:
+    500 1.12vw "DM Sans",
+    sans-serif;
+}
+.vista-eyebrow::before {
+  content: "";
+  width: 3.3em;
+  height: 1px;
+  background: currentColor;
+}
+.panorama .tv-headline {
+  font: 400 min(7.7vw, 14vh)/0.97 var(--ec-headline);
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+  text-shadow: 0 0.03em 0.3em #00152452;
+}
+.panorama .tv-headline[data-long="true"],
+.panorama .tv-stage--split .tv-headline {
+  font-size: min(4.9vw, 9vh);
+}
+.panorama .tv-hint {
+  margin: 0.75em 0 0;
+  color: inherit;
+  font-size: 1.5vw;
+  line-height: 1.45;
+}
+.vista-actions {
+  margin-top: 2.7vh;
+  gap: 2vw;
+  flex-wrap: wrap;
+}
+.panorama .tv-cta {
+  cursor: pointer;
+  gap: 0.8em;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: 500 1.38vw var(--tv-font);
+  padding: 0.3em 0;
+}
+.panorama .tv-cta svg {
+  width: 2.2em !important;
+  height: 2.2em !important;
+}
+.panorama .tv-cta:hover,
+.panorama .tv-cta:focus {
+  color: var(--gold);
+}
+.panorama .tv-cta:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 0.4em;
+}
+.panorama .tv-nav {
+  padding: 0 var(--tv-gutter) 5.25vh;
+}
+.vista-guide {
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0 0.35vw 1.9vh;
+  margin-bottom: 1.35vh;
+  border-bottom: 1px solid #fef2db55;
+  font-size: 1.32vw;
+}
+.vista-guide span + span {
+  font-size: 1.05vw;
+  color: #e7ecee;
+  white-space: nowrap;
+}
+.vista-guide b {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.55em;
+  height: 1.55em;
+  font-weight: 500;
+  border: 1px solid #fff7;
+  border-radius: 0.37em;
+  padding: 0 0.26em;
+  margin-right: 0.12em;
+}
+.vista-guide b:last-child {
+  margin-left: 1em;
+}
+.panorama .tv-nav-scroll {
+  padding: 0.55vw 0.32vw;
+  gap: 0.35vw;
+}
+.panorama .tv-nav-item {
+  flex: 1 0 auto;
+  min-width: 7vw;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0.8em 0.56em;
+  color: #f5f7f9;
+  font-size: 1.28vw;
+  line-height: 1.2;
+  font-weight: 500;
+}
+.panorama .tv-nav-item svg {
+  width: 1.95em !important;
+  height: 1.95em !important;
+}
+.panorama .tv-nav-item:hover,
+.panorama .tv-nav-item--active,
+.panorama .tv-nav-item:focus {
+  background: #fff4de;
+  color: #0d2433;
+}
+.panorama .tv-nav-item:focus {
+  outline: 0.14vw solid #ffe4b3;
+  outline-offset: 0.16vw;
+}
+.vista-idle {
+  position: fixed;
+  inset: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  background: #020915;
+  color: #fff;
+  font:
+    400 2vw "DM Sans",
+    sans-serif;
+}
+.vista-idle video,
+.vista-idle img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.vista-idle time {
+  display: block;
+  font: 400 12vw var(--ec-headline);
+}
+@media (max-aspect-ratio: 6/5) {
+  .panorama .tv-stage--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panorama .tv-welcome-block {
+    max-width: 80vw;
+  }
+  .vista-header {
+    flex-wrap: wrap;
+  }
+  .panorama .tv-nav-item {
+    font-size: 2.25vw;
+    min-width: 20vw;
+  }
+  .vista-guide,
+  .vista-eyebrow,
+  .panorama .tv-cta,
+  .panorama .tv-time,
+  .vista-brand {
+    font-size: 2.6vw;
+  }
+  .vista-room,
+  .vista-room b,
+  .panorama .tv-weather,
+  .panorama .tv-date,
+  .vista-guide span + span,
+  .panorama .tv-hint {
+    font-size: 2vw;
+  }
+  .panorama .tv-headline {
+    font-size: 10.5vw;
+  }
+  .panorama-sky {
+    background-position: 60% center;
+  }
+}
+@keyframes vista-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.8em);
+  }
+}
+@keyframes vista-light {
+  from {
+    opacity: 0.25;
+  }
+}
+@keyframes vista-rays {
+  from {
+    stroke-dasharray: 0 10;
+  }
+  to {
+    stroke-dasharray: 10 10;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panorama[data-motion="true"] .panorama-sky div {
+    animation: vista-light 1.1s ease-out;
+  }
+  .panorama[data-motion="true"] .vista-mark g {
+    animation: vista-rays 1.35s ease-out;
+  }
+  .panorama[data-motion="true"] .tv-welcome-block {
+    animation: vista-rise 0.75s ease-out backwards;
+  }
+  .panorama[data-motion="true"] .tv-nav-item {
+    animation: vista-rise 0.45s ease-out backwards;
+    transition:
+      background-color 0.2s,
+      color 0.2s;
+  }
+  .panorama[data-motion="true"] .tv-nav-item svg {
+    transition: transform 0.25s;
+  }
+  .panorama[data-motion="true"] .tv-nav-item--active svg {
+    transform: scale(1.1);
+  }
+  .panorama[data-motion="true"] .vista-guide span:first-child {
+    animation: vista-rise 0.24s ease-out;
+  }
+}
+.panorama[data-motion="false"] * {
+  transition: none;
+}
+
+.panorama[data-idle="true"] > :not(.vista-idle, .panorama-sky) {
+  visibility: hidden;
+}
+.vista-idle[data-clock="true"] {
+  background: linear-gradient(110deg, #021227c9, #03223780);
+  text-shadow: 0 3px 16px #01101f88;
+}
+.vista-idle small {
+  display: block;
+  font-size: 1.25vw;
+  letter-spacing: 0.04em;
+  margin-top: 6vh;
+  color: #fff2d8;
+}
+.vista-idle span {
+  display: block;
+}
+@keyframes clock-shift {
+  0% {
+    transform: translate(-15vw, -4vh);
+  }
+  50% {
+    transform: translate(3vw, 7vh);
+  }
+  100% {
+    transform: translate(14vw, -6vh);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panorama[data-motion="true"] .vista-idle span {
+    animation: clock-shift 150s ease-in-out alternate infinite;
+  }
+}
+
+/* Keep centrally published skyline art, typography and tile colour. */
+.panorama-sky .tv-horizon {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.panorama[data-branded="true"] .tv-headline {
+  font-family: var(--tv-font);
+  line-height: 1.06;
+}
+.panorama[data-branded="true"] .tv-nav-item--active,
+.panorama .tv-nav-item:focus {
+  color: var(--focus-ink);
+  background: var(--tv-primary);
+}
+.panorama .tv-headline[data-extended="true"] {
+  font-size: min(3.8vw, 6.7vh);
+}
+.panorama .tv-nav-scroll[data-dense="true"] .tv-nav-item {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: 1.16vw;
+  padding-inline: 0.15em;
+}
+.panorama .tv-nav-scroll[data-dense="true"] span {
+  max-width: 100%;
+}
+@media (max-aspect-ratio: 6/5) {
+  .panorama .tv-nav-scroll[data-dense="true"] .tv-nav-item {
+    flex-basis: 21%;
+    font-size: 2vw;
+  }
+}

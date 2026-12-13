@@ -11,12 +11,20 @@ const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const url = z.string().trim().max(500).nullish();
 
 export const themeJson = z.object({
+  scene: z.enum(["auto", "day", "dusk", "plain"]).optional(),
+  dayStart: z.number().int().min(0).max(22).optional(),
+  duskStart: z.number().int().min(1).max(23).optional(),
+  motion: z.boolean().optional(),
+  idleClock: z.boolean().optional(),
+  idleSeconds: z.union([z.literal(0), z.literal(30), z.literal(60), z.literal(120), z.literal(300)]).optional(),
   colors: z.object({ primary: colour, secondary: colour, tertiary: colour, quaternary: colour, text: colour }),
   backgroundImageUrl: url,
   logoUrl: url,
   backgroundVideoId: z.string().min(1).max(60).nullish(),
   font: z.enum(FONTS),
   tileStyle: z.enum(TILE_STYLES),
+}).refine(t => (t.dayStart ?? 6) < (t.duskStart ?? 18), {
+  message: "Day must start before dusk", path: ["dayStart"],
 });
 export type ThemeJson = z.infer<typeof themeJson>;
 

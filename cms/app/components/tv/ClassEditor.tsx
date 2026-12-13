@@ -10,8 +10,7 @@ import { STALE, UNSAVED, TILE_TYPES, TYPE_LABEL, move, type ClassJson, type Clas
 type Row = { id: string; isActive?: boolean; name?: string; title?: string };
 const pick = (rows: Row[]): PickItem[] => rows.map((r) => ({ id: r.id, name: r.name ?? r.title ?? r.id, hidden: r.isActive === false }));
 const EMPTY: ContentLists = { menus: [], services: [], events: [], page: [], gallery: [], videos: [], music: [], documents: [] };
-// NavIcon in tv-landing has no videos/music/documents glyphs, so new tiles borrow tv, radio and page.
-const DEFAULT_ICON: Partial<Record<TileType, string>> = { videos: "tv", iptv: "tv", music: "radio", documents: "page" };
+const DEFAULT_ICON: Partial<Record<TileType, string>> = { iptv: "tv" };
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 const SWITCHES = [["showWelcome", "Welcome line"], ["showClock", "Clock"], ["showWeather", "Weather"], ["showAnnouncements", "Announcements banner"]] as const;

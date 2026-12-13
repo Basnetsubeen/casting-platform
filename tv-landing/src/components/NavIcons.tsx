@@ -68,7 +68,7 @@ export function NavIcon({ name }: { name: string }) {
     case "services":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
-          <path d="M4 17h16M6 17a6 6 0 0 1 12 0M12 7v4M10 7h4" />
+          <path d="M2 19h20M3 16a9 9 0 1 1 18 0ZM12 7V4m-2 0h4M7 13q1-2 3-2.5" />
         </svg>
       );
     case "events":

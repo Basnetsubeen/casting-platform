@@ -73,11 +73,14 @@ export function App() {
   const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
   // The console embeds the TV in an iframe and posts the draft home to it.
+  const [previewHour, setPreviewHour] = useState<number>();
   const [previewHome, setPreviewHome] = useState<TvHome | null>(null);
   useEffect(() => {
     if (!preview) return;
     const onMessage = (e: MessageEvent) => {
-      if (e.source === window.parent && e.data?.type === "tv-preview") setPreviewHome(e.data.home as TvHome);
+      if (e.source !== window.parent || e.data?.type !== "tv-preview") return;
+      setPreviewHome(e.data.home as TvHome);
+      setPreviewHour(Number.isInteger(e.data.hour) && e.data.hour >= 0 && e.data.hour < 24 ? e.data.hour : undefined);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -116,11 +119,11 @@ export function App() {
     if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading…" />;
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
-    if (!tile) return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
+    if (!tile) return <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
     const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
     if (view === "menus") return <MenusView landing={landingPageData} {...p} />;
     // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
-    if (view === "iptv") return home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
+    if (view === "iptv") return home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
     if (view === "weather") return <WeatherView {...p} info={local.data} />;
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
     return <V {...p} />;
@@ -128,7 +131,7 @@ export function App() {
 
   if (view === "tv") {
     if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />;
-    return <TvHomeView home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
+    return <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;

@@ -48,3 +48,13 @@ describe("liveTv", () => {
     expect(classJson.safeParse(cls([tile({ type: "iptv" })])).success).toBe(true);
   });
 });
+
+it("preserves optional scene settings and rejects invalid schedules", () => {
+  const theme = { colors: { primary: "#123456", secondary: "#123456", tertiary: "#123456", quaternary: "#123456", text: "#ffffff" }, font: "modern", tileStyle: "pill" };
+  const draft = { ...theme, scene: "auto", dayStart: 7, duskStart: 19, idleSeconds: 60, motion: false };
+  expect(themeJson.parse(theme)).toEqual(theme);
+  expect(themeJson.parse(draft)).toEqual(draft);
+  for (const invalid of [{dayStart: 19}, {duskStart: 24}, {dayStart: -1}, {idleSeconds: 2}, {scene: "unknown"}, {motion: "true"}]) {
+    expect(themeJson.safeParse({ ...draft, ...invalid }).success).toBe(false);
+  }
+});

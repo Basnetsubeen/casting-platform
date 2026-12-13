@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import SceneEditor from "./SceneEditor";
 import { api } from "../../lib/api";
 import type { Library, MediaItem } from "../media/types";
 import { STALE, type ThemeJson, type ThemeOut } from "./types";
@@ -72,6 +73,7 @@ export default function ThemeEditor({ token, theme, onChanged, onDirty }: { toke
             {msg.text === STALE && <button type="button" className="btn btn-sm" onClick={() => onChanged()}>Reload</button>}
           </p>
         )}
+        <SceneEditor draft={draft} set={set}/>
         <label className="field">
           <span>Name</span>
           <input className="input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
@@ -101,7 +103,7 @@ export default function ThemeEditor({ token, theme, onChanged, onDirty }: { toke
               {draft.backgroundVideoId && !videos.some((v) => v.id === draft.backgroundVideoId) && <option value={draft.backgroundVideoId}>(removed video)</option>}
               {videos.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
             </select>
-            <small className="muted">Plays muted on a loop beside the welcome message. The image appears if the video cannot play.</small>
+            <small className="muted">Guests can play the film full screen. It loops silently and falls back to the image if playback fails.</small>
           </label>
           <label className="field">
             <span>Font</span>

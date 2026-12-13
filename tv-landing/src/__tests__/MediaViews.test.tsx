@@ -160,14 +160,16 @@ describe("empty states", () => {
 const landing = { id: "l", hotelName: "Hotel Lumen", showDateTime: false, showTemperature: false } as never;
 
 describe("TV home media", () => {
-  it("uses a separate video area and falls back to the image, then the welcome alone", () => {
+  it("waits for guest activation, plays full screen and falls back to the image, then the welcome alone", () => {
     const home: TvHome = { className: "C", theme: { ...theme, backgroundImageUrl: "http://x/bg.jpg", backgroundVideoId: "vid9" }, showWelcome: true, showClock: false, showWeather: false, announcements: [], tiles: [] };
     const { container } = render(<TvHomeView home={home} landing={landing} roomNumber="101" guestExperience={null} tv={null} />);
+    expect(container.querySelector("video")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Watch hotel film" }));
     const v = container.querySelector("video")!;
     expect(v.getAttribute("src")).toMatch(/\/media\/files\/vid9$/);
     expect(v.muted).toBe(true);
     expect(v.loop).toBe(true);
-    expect(container.querySelector(".tv-stage--split > .tv-feature > video")).toBe(v);
+    expect(container.querySelector(".vista-idle > video")).toBe(v);
     expect(container.querySelector("img")).toBeNull();
     fireEvent.error(v);
     expect(container.querySelector("video")).toBeNull();
