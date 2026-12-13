@@ -46,7 +46,7 @@ const publicFields = { id: true, number: true, name: true, kind: true, source: t
 const duplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 const STALE = "This channel changed or was removed. Reload the lineup.";
 
-export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ running: number; max: number } | null>; viewers?(): number }) {
+export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ running: number; max: number; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number } | null>; viewers?(): number }) {
   const channels = db.iptvChannel;
   const canManage = requirePermission("content.manage");
   const refresh = () => void health.refreshTargets?.().catch(() => {});
