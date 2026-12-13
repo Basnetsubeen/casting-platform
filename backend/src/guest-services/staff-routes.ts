@@ -98,9 +98,10 @@ export function registerGuestStaffRoutes(app: FastifyInstance, db: PrismaClient)
     const body = z.object({ at: z.string().datetime().nullable() }).strict().safeParse(req.body);
     if (!body.success) return reply.badRequest("Choose a time within the next day.");
     const room = await db.room.findUnique({ where: { roomNumber: roomNo(req) } });
-    if (!room?.isActive) return reply.notFound("Room unavailable.");
-    const now = new Date();
     const at = body.data.at ? new Date(body.data.at) : null;
+    // Clearing stays allowed on any active room so staff can remove a leftover call.
+    if (!room?.isActive || (at && !occupied(room))) return reply.notFound("Room unavailable.");
+    const now = new Date();
     if (at && !validWakeTime(at, now)) return reply.badRequest("Choose a time within the next day.");
     await db.$transaction(tx => setWake(tx, room.id, at, "staff", now));
     return reply.code(204).send();

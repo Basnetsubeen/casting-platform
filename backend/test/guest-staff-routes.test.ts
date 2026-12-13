@@ -101,6 +101,9 @@ it("lists, sets, clears and handles wake-up calls", async () => {
   expect(db.wakeUpCall.updateMany.mock.calls[0][0]).toMatchObject({ where: { roomId: "r1" }, data: { handledAt: expect.any(Date) } });
   db.wakeUpCall.updateMany.mockResolvedValueOnce({ count: 0 });
   expect(msg(await handled())).toEqual([404, "No wake-up call."]);
+  db.room.findUnique.mockResolvedValueOnce(vacant);
+  expect(msg(await put(t(60).toISOString()))).toEqual([404, "Room unavailable."]);
+  expect(db.wakeUpCall.upsert).toHaveBeenCalledTimes(1);
   await app.close();
 });
 

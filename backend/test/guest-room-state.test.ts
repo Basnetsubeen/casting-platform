@@ -178,3 +178,20 @@ it("answers 503 when the transaction fails unexpectedly", async () => {
   await expectError(await act({ type: "snooze" }), 503, "Could not confirm the change. Check the room and try again.");
   await app.close();
 });
+
+it("keeps a deactivated room's TV paired: vacant state, 403 actions, never 401", async () => {
+  const { app, act } = await setup({ isActive: false });
+  const res = await app.inject({ url: "/api/tv/room", headers });
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toMatchObject({ occupied: false, stay: null, requests: [], messages: [], wakeUp: null, survey: null });
+  await expectError(await act({ type: "snooze" }), 403, "Guest services open when you check in.");
+  await app.close();
+});
+
+it("answers 409 when another TV in the room answered the survey at the same moment", async () => {
+  const { app, db, act } = await setup();
+  db.survey.findUnique.mockResolvedValue({ id: "s1", isActive: true, questions: ["Room?"] });
+  db.surveyResponse.create.mockRejectedValueOnce(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }));
+  await expectError(await act({ type: "survey", surveyId: "s1", answers: [5] }), 409, "Already answered.");
+  await app.close();
+});

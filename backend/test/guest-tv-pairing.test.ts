@@ -65,7 +65,7 @@ it("pairs once: a 64-hex token replaces the code, a second use fails, 13 misses 
   await app.close();
 });
 
-it("roomTvFor rejects missing, unknown, deleted and inactive-room TVs and refreshes lastSeen at most once a minute", async () => {
+it("roomTvFor rejects missing, unknown and deleted TVs, keeps inactive-room TVs and refreshes lastSeen at most once a minute", async () => {
   const find = vi.fn();
   const update = vi.fn().mockResolvedValue({ count: 1 });
   const db = { roomTv: { findUnique: find, updateMany: update } } as unknown as PrismaClient;
@@ -77,8 +77,9 @@ it("roomTvFor rejects missing, unknown, deleted and inactive-room TVs and refres
   find.mockResolvedValueOnce(null);
   expect(await roomTvFor(db, req(secret))).toBeNull();
   expect(find).toHaveBeenCalledWith({ where: { tokenHash: sha(secret) }, include: { room: true } });
+  // An inactive room keeps its TV paired; the routes answer it as vacant.
   find.mockResolvedValueOnce({ id: "tv1", lastSeen: new Date(), room: { isActive: false } });
-  expect(await roomTvFor(db, req(secret))).toBeNull();
+  expect((await roomTvFor(db, req(secret)))?.tv.id).toBe("tv1");
   find.mockResolvedValueOnce({ id: "tv1", lastSeen: new Date(), room: { isActive: true } });
   expect((await roomTvFor(db, req(secret)))?.tv.id).toBe("tv1");
   expect(update).not.toHaveBeenCalled();
@@ -89,4 +90,14 @@ it("roomTvFor rejects missing, unknown, deleted and inactive-room TVs and refres
   update.mockResolvedValueOnce({ count: 0 });
   find.mockResolvedValueOnce({ id: "tv1", lastSeen: null, room: { isActive: true } });
   expect((await roomTvFor(db, req(secret)))?.tv.id).toBe("tv1");
+});
+
+it("limits failed setup codes across the whole server to 30 a minute", async () => {
+  const { app, roomTv } = await setup();
+  roomTv.updateMany.mockResolvedValue({ count: 0 });
+  const pair = (remoteAddress: string) => app.inject({ method: "POST", url: "/api/tv/pair", payload: { code: "000000" }, remoteAddress });
+  for (let i = 0; i < 30; i++) expect((await pair(`10.0.${Math.floor(i / 10)}.${i}`)).statusCode).toBe(400);
+  const res = await pair("10.0.9.9");
+  expect([res.statusCode, res.json().message]).toEqual([429, "Try again in a minute."]);
+  await app.close();
 });

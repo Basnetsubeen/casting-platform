@@ -118,7 +118,10 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
       }
       return { ok: true };
       });
-    } catch {
+    } catch (err) {
+      // Another TV in the room answered the survey at the same moment.
+      if (command.type === "survey" && (err as { code?: string }).code === "P2002") return reply.conflict("Already answered.");
+      req.log.error({ err }, "tv room action failed");
       return reply.serviceUnavailable("Could not confirm the change. Check the room and try again.");
     }
   });

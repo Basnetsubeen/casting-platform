@@ -9,6 +9,7 @@ import { hashToken } from "./token.js";
 
 export function registerTvPairing(app: FastifyInstance, db: PrismaClient) {
   const attempts = new AttemptLimiter(12, 60_000);
+  const everyone = new AttemptLimiter(30, 60_000); // caps guessing spread across many IPs
 
   app.post("/api/ops/rooms/:room/tvs", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
     const body = z.object({ label: z.string().min(1).max(40) }).strict().safeParse(req.body);
@@ -36,7 +37,7 @@ export function registerTvPairing(app: FastifyInstance, db: PrismaClient) {
 
   app.post("/api/tv/pair", async (req, reply) => {
     if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
-    if (attempts.blocked(req.ip)) return reply.tooManyRequests("Try again in a minute.");
+    if (attempts.blocked(req.ip) || everyone.blocked("all")) return reply.tooManyRequests("Try again in a minute.");
     const parsed = z.object({ code: z.string().regex(/^[0-9]{6}$/) }).strict().safeParse(req.body);
     const token = randomBytes(32).toString("hex");
     const now = new Date();
@@ -47,6 +48,7 @@ export function registerTvPairing(app: FastifyInstance, db: PrismaClient) {
     const tv = result && result.count ? await db.roomTv.findUnique({ where: { tokenHash: hashToken(token) }, include: { room: true } }) : null;
     if (!tv) {
       attempts.fail(req.ip);
+      everyone.fail("all");
       return reply.badRequest("The setup code is invalid, used or expired.");
     }
     reply.header("Cache-Control", "no-store");
