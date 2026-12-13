@@ -24,6 +24,9 @@ export default function AuthGate({ children, fleet = false }: { children: React.
   return (
     <main className="auth-screen">
       <form className="auth-card" onSubmit={onSubmit}>
+        <svg className="auth-crest" viewBox="0 0 44 44" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.3">
+          <path d="M2 39H42M5 39V21a17 17 0 1 1 34 0V39M11 39V21a11 11 0 1 1 22 0V39M17 39V21a5 5 0 1 1 10 0V39" />
+        </svg>
         <p className="auth-property">{fleet ? "Central operations" : propertyName}</p>
         <h1 className="auth-title">{fleet ? "Sign in to the hotel fleet" : "Sign in to the TV server"}</h1>
         <label className="field">

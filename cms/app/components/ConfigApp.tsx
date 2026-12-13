@@ -86,6 +86,8 @@ export default function ConfigApp() {
   const netPorts = useNetworkPorts(token);
   const [section, setSection] = useState<Section>("network");
 
+  const group = NAV.find(g => g.items.some(item => item.id === section));
+  const title = group?.items.find(item => item.id === section)?.label;
   const p = site.payload;
 
   const updatePayload = (patch: Partial<typeof p>) => {
@@ -130,6 +132,20 @@ export default function ConfigApp() {
   return (
     <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={(id) => setSection(id as Section)}>
 
+      <header className="op-hero property-settings">
+        <div>
+          <div className="op-kicker">Configuration · {group?.label}</div>
+          <h1>{title}</h1>
+        </div>
+        {sys.info && !sys.error && (
+          <div className="property-readings">
+            <div><strong>{sys.info.hotelData.roomCount}</strong>Rooms</div>
+            <div><strong>{sys.info.hotelData.activeCastSessions}</strong>Active casts</div>
+            <div><strong>{fmtUptime(sys.info.process.uptimeSeconds)}</strong>Server uptime</div>
+          </div>
+        )}
+      </header>
+      <div className="property-settings-panel">
           {section === "local-info" && <LocalInfoPanel />}
 
           {!site.loaded && (
@@ -137,16 +153,16 @@ export default function ConfigApp() {
           )}
 
           {section === "network" && (
-            <div style={{ maxWidth: "900px" }}>
+            <div className="property-fields">
               <h2 style={{ marginTop: 0 }}>Physical port roles</h2>
               <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
-                Assigns each of the appliance's 6 physical ports live — applied immediately via
-                systemd-networkd + nftables on the gateway.
+                Saving a port applies its role and VLANs immediately on the gateway.
               </p>
               {netPorts.loadError && (
-                <p style={{ color: "var(--danger)" }}>{netPorts.loadError}</p>
+                <p role="alert" className="property-port-error">{netPorts.loadError} Port changes are unavailable until the service reconnects.</p>
               )}
               {netPorts.loaded && !netPorts.loadError && (
+                <div className="property-ports">
                 <table
                   style={{
                     width: "100%",
@@ -176,6 +192,7 @@ export default function ConfigApp() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
 
               {site.loaded && (
@@ -512,7 +529,7 @@ export default function ConfigApp() {
           )}
 
           {section === "status" && (
-            <div style={{ maxWidth: "1000px" }}>
+            <div className="property-fields">
               <h2 style={{ marginTop: 0 }}>Backend status</h2>
               {sys.error && <p style={{ color: "var(--danger)" }}>{sys.error}</p>}
               {sys.info && (
@@ -672,6 +689,7 @@ export default function ConfigApp() {
               )}
             </div>
           )}
+      </div>
     </ConsoleShell>
   );
 }

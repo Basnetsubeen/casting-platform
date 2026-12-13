@@ -55,8 +55,9 @@ Open:
 - **TV app**: http://localhost:5173
 - **Backend health**: http://localhost:4000/health → `{"ok":true}`
 
-The TV app container serves a production build through nginx, so edits under `tv-landing/src`
-need `docker compose up -d --build tv-landing`. For hot reload, run it on the host instead:
+Both frontend images copy source during the build. Changes on disk do not appear in an existing container, even with the CMS development server running. To refresh only the local frontends from the repository root, run `docker compose up -d --no-deps --build cms tv-landing`. This leaves the existing API, database and casting proxy running. Check the CMS at `/config` and `/management`, casting at `http://localhost:5173/?room=201` and TV home at `http://localhost:5173/?view=tv&room=201`. Substitute a configured test room. Reload open tabs after the build. The central fleet console uses its own hub deployment as described in [FLEET.md](FLEET.md).
+
+The TV app container serves a production build through nginx. For hot reload, run it on the host instead:
 `cd tv-landing && npm install && npm run dev` (still on port 5173; stop the container first). The
 pairing page's "Fill code from API" helper only appears when built with `VITE_PAIR_DEV_TOOLS=1`.
 

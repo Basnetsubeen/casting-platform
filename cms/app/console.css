@@ -466,3 +466,115 @@
 .console .sidenav {
   min-height: calc(100vh - 72px);
 }
+
+/* Hotel and fleet sign-in use the same arch as the property navigation. */
+.auth-screen {
+  --accent: #924428;
+  --accent-strong: #6e301f;
+  background:
+    repeating-radial-gradient(ellipse at 85% 95%, transparent 0 27px, #ffd3b015 28px 29px),
+    radial-gradient(ellipse at 90% 80%, #a96352, transparent 55%), linear-gradient(135deg, #161826, #3e3249);
+}
+.auth-screen .auth-card {
+  max-width: 426px;
+  border-radius: 24px;
+  padding: clamp(24px, 5vw, 44px);
+  box-shadow: 0 26px 80px #13122055;
+  background: #fff;
+}
+.auth-crest {
+  width: 46px;
+  color: var(--accent);
+}
+.auth-screen .auth-property {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1.6px;
+}
+.auth-screen .auth-title {
+  font-size: clamp(26px, 3vw, 34px);
+  margin-top: -10px;
+  color: #222437;
+}
+.auth-screen .input,
+.auth-screen .btn {
+  min-height: 46px;
+  border-radius: 11px;
+}
+.property-settings,
+.property-readings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+.property-settings .property-readings {
+  gap: clamp(18px, 3vw, 40px);
+  border: 1px solid #ffdbc82b;
+  border-radius: 16px;
+  padding: 16px 22px;
+  background: #19192470;
+  color: #efdcd2;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.property-readings strong {
+  display: block;
+  font-size: 21px;
+  color: #fff;
+  margin-bottom: 4px;
+  font-weight: 560;
+}
+.property-settings-panel {
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: clamp(16px, 2.5vw, 32px);
+  overflow-wrap: anywhere;
+}
+.property-settings-panel h2 {
+  font-size: 20px;
+  letter-spacing: -0.45px;
+}
+.property-settings-panel p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.property-ports {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 26px;
+}
+.property-ports table {
+  min-width: 640px;
+  margin-bottom: 0 !important;
+}
+.property-ports th {
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.property-fields input:not([type="checkbox"]),
+.property-fields select,
+.property-fields textarea {
+  background: #fafafd;
+  color: var(--ink);
+  border: 1px solid #d7d7e0;
+  border-radius: 8px;
+  min-height: 40px;
+}
+.property-fields button {
+  border-radius: 10px;
+}
+.property-port-error {
+  color: var(--danger);
+  background: #fff4ec;
+  border-left: 3px solid #b86141;
+  border-radius: 6px;
+  padding: 14px;
+  margin-bottom: 24px;
+}
