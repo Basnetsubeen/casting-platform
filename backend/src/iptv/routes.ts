@@ -38,8 +38,8 @@ const channel = z.object({
   convert: z.boolean().optional(),
 });
 const version = z.number().int().min(1).max(2_147_483_647);
-// PUT replaces the channel: a left-out backup or guide ID clears it.
-const update = channel.extend({ version, convert: z.boolean().default(true), backupSource: channel.shape.backupSource.default(null), guideId: channel.shape.guideId.default(null) });
+// PUT replaces the channel: a left-out backup or guide ID clears it. A left-out convert keeps the stored value.
+const update = channel.extend({ version, backupSource: channel.shape.backupSource.default(null), guideId: channel.shape.guideId.default(null) });
 const deletion = z.object({ version: z.coerce.number().pipe(version) });
 const orderBy = { number: "asc" } as const;
 const publicFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true } as const;

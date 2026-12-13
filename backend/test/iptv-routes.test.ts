@@ -209,3 +209,10 @@ it("the admin list reports all-converted, and off when the cap is 0", async () =
   expect(await build({ maxConversions: 0 })).toBe("lg-only-mpeg2-off");
   expect(seen).toEqual([true, false]);
 });
+
+it("a PUT without convert leaves the stored value alone", async () => {
+  const { app, h } = await setup();
+  channels.updateMany.mockResolvedValue({ count: 1 });
+  await app.inject({ method: "PUT", url: `${url}/c1`, headers: h, payload: { ...body, version: 1 } });
+  expect(channels.updateMany.mock.calls[0][0].data.convert).toBeUndefined();
+});
