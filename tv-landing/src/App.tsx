@@ -56,11 +56,14 @@ export function App() {
     (codeFromQuery !== null && codeFromQuery !== "");
 
   const landing = useLiveData(() => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"].includes(view ?? "");
+  const needsCode = !wantsPair && !wantsHome && view !== "page" && !preview &&
+    !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
-    view === "tv" || wantsPair ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
+    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
     60_000,
-    [roomFromUrl, view, wantsPair],
+    [roomFromUrl, needsCode],
     (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000,
   );
   const guest = useLiveData(
@@ -70,15 +73,26 @@ export function App() {
     [roomFromUrl, wantsPair, preview],
   );
 
-  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"].includes(view ?? "");
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
   // The console embeds the TV in an iframe and posts the draft home to it.
   const [previewHour, setPreviewHour] = useState<number>();
+  const castPreview = preview && view === "cast";
+  const [castDraft, setCastDraft] = useState<LandingPageData | null>(null);
   const [previewHome, setPreviewHome] = useState<TvHome | null>(null);
   useEffect(() => {
     if (!preview) return;
+    if (castPreview && window.parent !== window && document.referrer) {
+      const origin = new URL(document.referrer).origin;
+      const onCast = (e: MessageEvent) => {
+        if (e.source !== window.parent || e.origin !== origin || e.data?.type !== "cast-preview") return;
+        if (Array.isArray(e.data.draft?.instructions)) setCastDraft(e.data.draft);
+      };
+      window.addEventListener("message", onCast);
+      window.parent.postMessage({ type: "cast-preview-ready" }, origin);
+      return () => window.removeEventListener("message", onCast);
+    }
     const onMessage = (e: MessageEvent) => {
       if (e.source !== window.parent || e.data?.type !== "tv-preview") return;
       setPreviewHome(e.data.home as TvHome);
@@ -86,10 +100,10 @@ export function App() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [preview]);
+  }, [preview, castPreview]);
   const home = preview ? previewHome : live.data;
 
-  const landingPageData = landing.data;
+  const landingPageData = castPreview ? castDraft ?? landing.data : landing.data;
   const guestExperience = guest.data;
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
@@ -148,12 +162,15 @@ export function App() {
 
   return withRoom(
     <EnterpriseCastingView
-      homeHref={`?view=tv&${homeQuery}`}
+      homeHref={preview ? undefined : `?view=tv&${homeQuery}`}
       data={landingPageData}
       roomNumber={roomFromUrl}
       pairingUrl={pairUrl}
+      expiresAt={pairing.data?.expiresAt}
+      pairingFailed={pairing.failing}
+      preview={preview}
       pairingLoading={!code}
-      guestBanner={guestExperience?.personalizedWelcome ?? null}
+      guestBanner={guest.failing ? null : guestExperience?.personalizedWelcome ?? null}
     />
   );
 }

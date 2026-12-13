@@ -3,7 +3,7 @@
   --ec-night-line: #accfd338;
   background-image: linear-gradient(110deg, #041f2ceb, #0d3740bc);
 }
-.tv-sub .tv-pick:focus, .live-cast:focus, .tv-sub .tv-sub-back:focus {
+.tv-sub .tv-pick:focus, .tv-sub .tv-sub-back:focus {
   background: #c3f9e8;
   color: #072933;
   outline: 3px solid #fff;
@@ -11,23 +11,8 @@
 }
 .tv-sub .tv-pick:focus .tv-sub-meta, .tv-sub .tv-pick:focus .iptv-number { color: inherit; }
 .tv-sub .tv-sub-item { border-bottom: 1px solid #ffffff28; border-radius: 5px; }
-.live-cast, .ec-kicker a {
-  display: inline-flex;
-  align-items: center;
-  gap: .6em;
-  padding: .55em 1em;
-  border-radius: 6px;
-  background: #d5f5ef;
-  color: #072933;
-  text-decoration: none;
-  letter-spacing: normal;
-  text-transform: none;
-}
-.live-cast { margin-bottom: 2vh; font-size: 1.2rem; }
-.tv-sub .iptv-lineup { max-height: 60vh; padding: 4px; }
-
-/* A printed guide beside one high-contrast pairing ticket. */
-.ec-page, .pair-shell {
+/* Phone pairing form */
+.pair-shell {
   --ec-text: #101e40;
   --ec-muted: #445777;
   --ec-line: #c7d2e5;
@@ -39,120 +24,6 @@
   color: var(--ec-text);
   background: var(--ec-bg);
 }
-.ec-page .ec-root {
-  display: flex;
-  flex-direction: column;
-  max-width: 112rem;
-  padding: 4vh 6vw 2vh;
-}
-.ec-page .ec-kicker {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .9em;
-  color: var(--ticket);
-  font-weight: 600;
-  font-size: clamp(14px, 1.2vw, 23px);
-}
-.ec-page .ec-kicker a { background: #dae6ff; color: var(--ticket); }
-.ec-kicker a:focus { background: var(--ticket); color: white; outline: 3px solid #101e40; }
-.ec-page .ec-welcome-line { margin-bottom: 1.4vh; align-items: center; }
-.ec-page .ec-title {
-  max-width: 32ch;
-  font-size: clamp(29px, 4vw, 78px);
-  font-weight: 650;
-  letter-spacing: -.05em;
-}
-.ec-page .doorplate--light::before { background: var(--ec-accent); }
-.ec-page .doorplate--light .doorplate-num { color: var(--ec-text); font: 550 3.6vw/1 var(--tv-font); }
-.ec-page .doorplate--light .doorplate-label { color: var(--ec-muted); }
-.ec-page .ec-split { margin-bottom: 2.6vh; grid-template-columns: 1fr 35%; }
-.ec-page .ec-split--solo { grid-template-columns: 1fr; }
-.ec-page .ec-brand-panel {
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  align-items: center;
-  gap: .5em 1.25em;
-  background: transparent;
-  padding: .1em 1em;
-  min-height: 0;
-  border: none;
-  border-left: .3em solid var(--ec-accent);
-  border-radius: 0;
-  text-align: left;
-}
-.ec-page .ec-hotel-name { font-size: clamp(18px, 1.45vw, 32px); font-weight: 600; }
-.ec-page .ec-logo-img { max-height: 8vh; }
-.ec-page .ec-hero-panel, .ec-page .ec-hero-img { min-height: 0; height: 11vh; border-radius: 4px; }
-.ec-page .ec-steps-grid {
-  flex: 1;
-  align-content: center;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2vh 6vw;
-}
-.ec-page .ec-steps-grid.ec-with-code { grid-template-columns: minmax(0, 1fr) min(33vw, 49vh); }
-.ec-page .ec-cards-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.ec-page .ec-card {
-  border: 0;
-  border-top: 1px solid var(--ec-line);
-  border-radius: 0;
-  padding: 2.1vh 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: .45vh 1.45vw;
-  background: none;
-}
-.ec-page .ec-card-num {
-  grid-row: span 2;
-  color: var(--ticket);
-  font: 550 clamp(16px,1.45vw,32px)/1 var(--tv-font);
-  width: 2em;
-  height: 2em;
-  margin: 0;
-  background: #dce8ff;
-  border-radius: 50%;
-}
-.ec-page .ec-card-head {
-  font-size: clamp(19px,1.9vw,39px);
-  margin: 0;
-  font-weight: 600;
-  letter-spacing: -.025em;
-}
-.ec-cast-symbol { display: inline-flex; color: var(--ticket); margin-left: .5em; vertical-align: middle; }
-.ec-page .ec-card-body, .ec-page .ec-subtitle-quiet, .ec-page .ec-remote-aside {
-  font-size: clamp(16px,1.35vw,30px);
-  line-height: 1.4;
-}
-.ec-page .ec-qr-wrap {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-  background: var(--ticket);
-  padding: 3.25vh;
-  margin: 0;
-  gap: 2.2vh;
-  border-radius: 1.4vw;
-}
-.ec-page .ec-qr { padding: 0; max-width: 37vh; }
-.ec-page .ec-room-badge, .ec-page .ec-room-badge strong, .ec-page .ec-qr-wrap .ec-muted {
-  color: #fff;
-  font-size: clamp(17px, 1.55vw, 36px);
-}
-.ec-page .ec-room-badge {
-  text-align: center;
-  width: 100%;
-  padding-top: 1.7vh;
-  border-top: 2px dashed #ffffff70;
-}
-.ec-page .ec-remote-aside, .ec-page .ec-guest-banner {
-  color: var(--ec-text);
-  border: none;
-  border-radius: 4px;
-  background: #e3ecfc;
-  padding: 1.35vh 1.3vw;
-}
-.ec-page .ec-footer { margin-top: 2vh; padding-top: 1vh; }
 .pair-shell .pair-card { border-radius: 8px; border-top: 8px solid var(--ticket); }
 .pair-shell .pair-title { font-weight: 650; letter-spacing: -.04em; }
 .pair-shell .pair-kicker { color: var(--ticket); font-weight: 600; }
@@ -161,9 +32,4 @@
 .pair-shell .pair-submit:enabled:hover { background: #0d348b; }
 @media (max-width: 760px) {
   .tv-sub { padding: 24px; }
-  .ec-page .ec-split, .ec-page .ec-steps-grid.ec-with-code { grid-template-columns: minmax(0, 1fr); }
-  .ec-page .doorplate--light .doorplate-num { font-size: 30px; }
-  .ec-page .ec-card { column-gap: 12px; }
-  .ec-page .ec-qr-wrap { grid-column: 1; grid-row: auto; border-radius: 15px; }
-  .ec-page .ec-remote-aside { padding: 16px; }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {Activity,ArrowUpRight,Cast,Radio,Tablet,Server,MonitorPlay,PanelTop,ConciergeBell,Network,Users} from "lucide-react";
+import {ArrowUpRight,Cast,Radio,MonitorPlay} from "lucide-react";
 import { useEffect, useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomTablets from "./RoomTablets";
@@ -15,8 +15,8 @@ import UsagePanel from "./wifi/UsagePanel";
 import PmsPanel from "./pms/PmsPanel";
 import BackupStatusPanel from "./BackupStatusPanel";
 import IptvPanel from "./iptv/IptvPanel";
-import { api } from "../lib/api";
-import type { PmsStatus } from "./pms/types";
+import ManagementOverview from "./ManagementOverview";
+
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
@@ -40,7 +40,7 @@ const NAV: NavGroup[] = [
     items: [
       { id: "announcements", label: "Announcements", icon: "bell", perm: "content.manage" },
       { id: "media", label: "Media gallery", icon: "image", perm: "content.manage" },
-      { id: "landing", label: "Landing page", icon: "home", perm: "content.manage" },
+      { id: "landing", label: "Casting page", icon: "home", perm: "content.manage" },
       { id: "iptv", label: "IPTV and radio", icon: "radio", perm: "content.manage" },
       { id: "guest-requests", label: "Guest requests", icon: "list", perm: "content.manage" },
       { id: "guest-survey", label: "Guest survey", icon: "content", perm: "content.manage" },
@@ -73,49 +73,6 @@ function fmtBytes(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 ** 2).toFixed(1)} MB`;
-}
-
-function ManagementOverview({ token, go }: { token: string; go: (s:string)=>void }) {
-  const { info, error } = useSystemInfo(token);
-  const {can}=useCmsAuth();
-  const [pms, setPms] = useState<PmsStatus | null>(null);
-  useEffect(() => {
-    let live=true;
-    const check=()=>api<PmsStatus>(token, "/api/pms/status").then(s=>{if(live)setPms(s)}).catch(()=>{if(live)setPms(null)});
-    void check();
-    const timer=setInterval(check,30000);
-    return ()=>{live=false;clearInterval(timer)};
-  }, [token]);
-  const cards=[
-    {id:"backend-detail",title:"Server",icon:Server,value:error?"Unreachable":info?"Online":"Checking",detail:info?"Release "+info.release:"System details"},
-    {id:"cast-controller",title:"Casting",icon:Cast,value:info&&!error?String(info.hotelData.activeCastSessions):"—",detail:"Active sessions"},
-    {id:"pms-integration",title:"Property system",icon:ConciergeBell,value:pms?.adapter==="manual"?"Manual":pms?.state??"Unknown",detail:"PMS integration"},
-    {id:"network-iptv",title:"Network",icon:Network,value:"Ports",detail:"Network & IPTV setup"},
-  ];
-  return <div>
-    <div className="op-hero">
-      <span className="op-kicker"><Activity size={16}/>Property operations</span>
-      <h1>System status</h1>
-      <p>{info&&!error?info.hotelData.roomCount+" rooms · "+info.hotelData.roomsWithGuestName+" with guest names · "+fmtBytes(info.runtimeMemory.heapUsed)+" heap in use":error||"Checking the hotel server…"}</p>
-    </div>
-    <div className="op-cards">{cards.map(({id,title,icon:Icon,value,detail})=>
-      <button key={id} className="op-card" onClick={()=>go(id)}><span><Icon/>{title}<ArrowUpRight/></span>
-      <strong>{value}</strong><small>{detail}</small></button>)}</div>
-    <h2 className="op-heading">Manage the guest experience</h2>
-    <div className="op-links">
-      {can("devices.view") && <Link href="/devices"><MonitorPlay/>TVs & receivers</Link>}
-      {can("content.manage") && <>
-        <button onClick={()=>go("iptv")}><Radio/>IPTV & radio</button>
-        <Link href="/admin?section=tv-home"><PanelTop/>TV home</Link>
-        <button onClick={()=>go("landing")}><Cast/>Casting page</button>
-      </>}
-      {can("guests.manage") && <>
-        <button onClick={()=>go("room-tablets")}><Tablet/>Room devices</button>
-        <button onClick={()=>go("guest-list")}><Users/>Guests & rooms</button>
-      </>}
-    </div>
-    <BackupStatusPanel token={token}/>
-  </div>;
 }
 
 function BackendDetailPanel({ token }: { token: string }) {
@@ -205,8 +162,9 @@ function CastControllerPanel({ token }: { token: string }) {
 
 export default function ManagementApp() {
   const { token, backendUrl, can } = useCmsAuth();
-  const data = useCmsData(token);
   const [secondary, setSecondary] = useState<string>("system-status");
+  const usesContent = ["directory", "media", "schedules", "announcements"].includes(secondary);
+  const data = useCmsData(can("content.manage") && usesContent ? token : null);
   useEffect(()=>{const next=new URLSearchParams(location.search).get("section");
     if(next&&NAV.some(group=>group.items.some(item=>item.id===next)))setSecondary(next);
   },[]);
@@ -399,7 +357,6 @@ export default function ManagementApp() {
 
           {secondary === "landing" && token && (
             <div>
-              <h2 style={{ marginTop: 0 }}>Landing page</h2>
               <div className="op-hero"><span className="op-kicker"><Cast size={17}/>Guest display</span><h1>Casting page</h1><p>Customise the welcome message, hotel artwork and pairing instructions.</p></div>
               <LandingEditor backendUrl={backendUrl} token={token} />
             </div>

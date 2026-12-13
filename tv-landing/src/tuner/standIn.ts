@@ -9,6 +9,7 @@ export function createStandInTuner(): Tuner {
   let overlay: HTMLDivElement | null = null;
   const hide = () => { overlay?.remove(); overlay = null; };
   return {
+    preview:true,
     tune(source) {
       clearTimeout(timer);
       if (!overlay) {

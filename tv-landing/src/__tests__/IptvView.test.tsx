@@ -97,6 +97,7 @@ describe("IptvView", () => {
     key("3"); // still inside the window: "23", which does not exist
     act(() => { vi.advanceTimersByTime(1600); });
     expect(f.tuner.tune).not.toHaveBeenCalled();
+    expect(screen.getByText(/Channel 23 isn’t in this lineup/)).toBeTruthy();
     key("3");
     act(() => { vi.advanceTimersByTime(1000); });
     expect(f.tuner.tune).not.toHaveBeenCalled();
@@ -220,10 +221,11 @@ describe("App wiring", () => {
     const home = (liveTv: TvHome["liveTv"]): TvHome => ({ className: "c", theme, showWelcome: false, showClock: false, showWeather: false, liveTv, announcements: [], tiles: [tile] });
     for (const [liveTv, expected] of [["lg-native", "Channel lineup"], ["appliance-hls", "Channel lineup"], ["off", null]] as const) {
       vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
-        url.includes("/api/tv/home") ? home(liveTv) : url.includes("/api/iptv/hls/channels") ? [{ id: "c1", number: 1, name: "One", kind: "TV" }] : url.includes("/api/iptv/channels") ? [ch(1)] : url.includes("/api/landing-page") ? { sections: [] } : {}), { status: 200 })));
+        url.includes("/api/tv/home") ? home(liveTv) : url.includes("/api/iptv/hls/channels") ? [{ id: "c1", number: 1, name: "One", kind: "TV" }] : url.includes("/api/iptv/channels") ? [ch(1)] : url.includes("/api/landing-page") ? { sections: [], instructions: [{ iconType: "qr" }] } : {}), { status: 200 })));
       window.history.replaceState({}, "", "/?view=iptv&room=101&tile=t1");
       render(<App />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/pairing-code"))).toBe(false);
       if (expected) expect(screen.getByLabelText(expected)).toBeTruthy();
       else { expect(screen.queryByLabelText("Channel lineup")).toBeNull(); expect(screen.getByText("Live TV")).toBeTruthy(); expect(document.querySelector(".tv-sub-back")).toBeNull(); }
       cleanup();
@@ -258,5 +260,55 @@ describe("App wiring", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
     expect(() => key("Enter")).not.toThrow();
     expect(f.tuner.tune).not.toHaveBeenCalled();
+  });
+});
+
+describe("Guide controls", () => {
+  it("filters radio stations and accepts a TV number outside the filter", async () => {
+    lineup = [ch(1), ch(2, { kind: "RADIO" })];
+    const f = await open();
+    fireEvent.click(screen.getByRole("button", { name: /Radio 1/i }));
+    expect(document.querySelectorAll(".air-row")).toHaveLength(1);
+    expect(document.querySelector(".air-row")?.textContent).toContain("Channel 2");
+    key("1");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(f.tuner.tune).toHaveBeenCalledWith("udp://239.1.1.1:1234");
+    key("Escape");
+    expect(document.querySelectorAll(".air-row")).toHaveLength(2);
+  });
+
+  it("advances the current programme before the next guide poll", async () => {
+    const iso = (offset: number) => new Date(Date.now() + offset).toISOString();
+    const guide = { c1: [
+      { startsAt: iso(-60000), endsAt: iso(5000), title: "Morning news" },
+      { startsAt: iso(5000), endsAt: iso(60000), title: "Early sport" },
+    ] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.includes("/guide") ? guide : lineup))));
+    await open();
+    expect(screen.getByRole("heading", { name: "Morning news" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.getByRole("heading", { name: "Early sport" })).toBeTruthy();
+  });
+
+  it("stops playback at the deadline and returns to the list", async () => {
+    const f = await open();
+    fireEvent.click(screen.getByRole("button", { name: /Sleep timer/ }));
+    fireEvent.click(document.querySelector(".air-row")!);
+    await f.emit({ type: "playing" });
+    f.tuner.stop.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000); });
+    expect(f.tuner.stop).toHaveBeenCalled();
+    expect(screen.getByText("Sleep timer finished")).toBeTruthy();
+    expect(screen.getByLabelText("Channel lineup")).toBeTruthy();
+  });
+
+  it("does not submit browser previews as real headend diagnostics", async () => {
+    const f = fakeTuner();
+    render(<IptvView tile={tile} theme={theme} roomNumber="101" tv={null} tuner={{ ...f.tuner, preview: true }} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    key("Enter");
+    await f.emit({ type: "playing" });
+    expect(screen.getByText(/Browser preview/)).toBeTruthy();
+    expect(posts).toEqual([]);
   });
 });
