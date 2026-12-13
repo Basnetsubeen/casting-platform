@@ -31,7 +31,11 @@ model Room {
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
   tablet           RoomTablet?
+  stayId           String        @default(dbgenerated("gen_random_uuid()::text"))
   requests         RoomRequest[]
+  messages         RoomMessage[]
+  tvs              RoomTv[]
+  wakeUpCall       WakeUpCall?
   castSessions     CastSession[]
   menuItems        MenuItem[]
   tvClassId        String?
@@ -459,7 +463,6 @@ model RoomTablet {
   lastSeen     DateTime?
   stay         String   @default(dbgenerated("gen_random_uuid()::text"))
   privacy      Boolean  @default(false)
-  wakeAt       DateTime?
   routines     Json     @default("{}")
 }
 
@@ -470,8 +473,74 @@ model RoomRequest {
   title     String
   createdAt DateTime @default(now())
   doneAt    DateTime?
+  source    String   @default("ipad")
 
   @@index([roomId, createdAt])
+}
+
+model RoomTv {
+  id        String    @id @default(cuid())
+  roomId    String
+  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  label     String
+  codeHash  String?   @unique
+  codeUntil DateTime?
+  tokenHash String?   @unique
+  pairedAt  DateTime?
+  lastSeen  DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([roomId])
+}
+
+model RequestOption {
+  id        String  @id @default(cuid())
+  title     String  @unique
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+}
+
+model RoomMessage {
+  id     String    @id @default(cuid())
+  roomId String
+  room   Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  title  String
+  body   String
+  sentBy String
+  sentAt DateTime  @default(now())
+  readAt DateTime?
+
+  @@index([roomId, sentAt])
+}
+
+model WakeUpCall {
+  roomId       String    @id
+  room         Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  at           DateTime
+  setBy        String
+  snoozedUntil DateTime?
+  answeredAt   DateTime?
+  handledAt    DateTime?
+}
+
+model Survey {
+  id        String           @id @default(cuid())
+  title     String
+  questions Json
+  isActive  Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  responses SurveyResponse[]
+}
+
+model SurveyResponse {
+  id        String   @id @default(cuid())
+  surveyId  String
+  survey    Survey   @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  stayKey   String
+  answers   Json
+  createdAt DateTime @default(now())
+
+  @@unique([surveyId, stayKey])
 }
 
 // Used only by the separately deployed central monitoring service.

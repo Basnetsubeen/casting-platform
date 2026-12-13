@@ -62,7 +62,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/ops/tablets", { preHandler: requirePermission("guests.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     return db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" },
-      select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true, wakeAt: true } },
+      select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true } }, wakeUpCall: { select: { at: true } },
         requests: { where: { doneAt: null }, select: fields, orderBy: { createdAt: "asc" } } } });
   });
   app.post("/api/ops/tablets/:room/code", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
@@ -79,7 +79,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
   app.delete("/api/ops/tablets/:room", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
     const roomNumber = (req.params as { room: string }).room;
     await db.roomTablet.updateMany({ where: { room: { roomNumber } },
-      data: { tokenHash: null, lastSeen: null, codeHash: null, codeUntil: null, wakeAt: null } });
+      data: { tokenHash: null, lastSeen: null, codeHash: null, codeUntil: null } });
     return reply.code(204).send();
   });
   app.post("/api/ops/room-requests/:id/complete", { preHandler: requirePermission("guests.manage") }, async (req, reply) => {
@@ -124,14 +124,14 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
-    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia}}} } });
+    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia},wakeUpCall:{select:{at:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
     const pub = current.room.publication;
     const features = mediaPolicy(pub,policy);
     const allowed = pub?.lineup ? new Set(pub.lineup.channelIds) : null;
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
-    return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: current.wakeAt,
+    return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: current.room.wakeUpCall?.at ?? null,
       requests, hardware, menus, services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
       announcements, routines: routines.parse(current.routines),
@@ -175,7 +175,9 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
             if (wakeAt && (wakeAt.getTime() <= Date.now() || wakeAt.getTime() > Date.now() + 26 * 3600_000)) {
               return reply.badRequest("Choose a time within the next day.");
             }
-            await tx.roomTablet.update({ where: { roomId }, data: { wakeAt } });
+            if (wakeAt) await tx.wakeUpCall.upsert({ where: { roomId }, create: { roomId, at: wakeAt, setBy: "ipad" },
+              update: { at: wakeAt, setBy: "ipad", snoozedUntil: null, answeredAt: null, handledAt: null } });
+            else await tx.wakeUpCall.deleteMany({ where: { roomId } });
             break;
           }
           case "request":
