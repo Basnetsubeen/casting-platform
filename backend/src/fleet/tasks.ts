@@ -12,7 +12,13 @@ const senderHash = (req: FastifyRequest) =>
   createHash("sha256").update(req.headers.authorization!.slice(7)).digest("hex");
 const now = () => new Date();
 export async function expire(tx: Prisma.TransactionClient, hotelId: string, revoked = false) {
-  const where = { hotelId, slot: hotelId, ...(!revoked && { expires: { lte: now() } }) };
+  return closeTasks(tx, { hotelId, slot: hotelId }, revoked);
+}
+export async function expireMany(tx: Prisma.TransactionClient, ids: string[]) {
+  if (ids.length) await closeTasks(tx, { slot: { in: ids } }, false);
+}
+async function closeTasks(tx: Prisma.TransactionClient, scope: Prisma.FleetTaskWhereInput, revoked: boolean) {
+  const where = { ...scope, ...(!revoked && { expires: { lte: now() } }) };
   for (const state of ["queued", "claimed"])
     await tx.fleetTask.updateMany({
       where: { ...where, state },

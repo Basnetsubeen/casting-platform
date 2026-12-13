@@ -1,3 +1,5 @@
+import { gunzipSync } from "node:zlib";
+import { expireMany } from "../src/fleet/tasks.js";
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { it, expect, describe, vi } from "vitest";
@@ -68,8 +70,12 @@ describe("bulk publishing", () => {
       received: new Date(),
       config: { publishing: [base, extra], channels: [{ ...tv, id }, radio] },
     }));
-    const create = vi.fn(async ({ data }) => data);
-    const db = { $queryRaw: async () => hotels, fleetBatch: { create, deleteMany: vi.fn() } };
+    const create = vi.fn((actor: string) => [{ actor }]);
+    const db = {
+      $queryRaw: async (sql: TemplateStringsArray, _id: string, _title: string, actor: string) =>
+        sql[0].includes("INSERT") ? create(actor) : hotels,
+      fleetBatch: { deleteMany: vi.fn() },
+    };
     const { app, tokenFor } = await buildTestApp((a) => registerFleet(a, db as unknown as PrismaClient));
     try {
       const { token, user } = await tokenFor("ADMINISTRATOR");
@@ -102,6 +108,81 @@ describe("bulk publishing", () => {
       expect(create).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
+    }
+  });
+  it("bounds query sizes, preserves reviewed rooms and rejects over-capacity targets", async () => {
+    const publishing = Array.from({ length: 200 }, (_, i) => ({ ...base, number: String(100 + i) }));
+    const targets = Array.from({ length: 250 }, (_, i) => ({ id: "hotel-" + i, rooms: null }));
+    const extra = { ...base, number: "301" };
+    let over = false;
+    const reads: number[] = [];
+    const saved = vi.fn();
+    const db = {
+      $queryRaw: async (sql: TemplateStringsArray, ...args: unknown[]) => {
+        if (sql[0].includes("INSERT")) {
+          saved(args[0]);
+          return [{ id: args[0], title: args[1] }];
+        }
+        const {values} = args[0] as {values:string[]};
+        reads.push(values.length);
+        return values.map((id) => ({
+          id,
+          name: id,
+          received: new Date(),
+          config: {
+            publishing: over && id === "hotel-0" ? [...publishing, extra] : publishing,
+            channels: [tv, radio],
+          },
+        }));
+      },
+      fleetBatch: { deleteMany: vi.fn() },
+    };
+    const { app, tokenFor } = await buildTestApp((a) => registerFleet(a, db as unknown as PrismaClient));
+    try {
+      const headers = bearer((await tokenFor("ADMINISTRATOR")).token);
+      const run = (sites: typeof targets, encoding: string) =>
+        app.inject({
+          url: "/api/fleet/hotels/bulk/preview",
+          method: "POST",
+          headers: { ...headers, "accept-encoding": encoding },
+          payload: { title: "Capacity", changes: patch, targets: sites },
+        });
+      expect((await run([...targets, { id: "extra", rooms: null }], "gzip")).statusCode).toBe(400);
+      expect(reads).toHaveLength(0);
+      const response = await run(targets, "br, gzip");
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["content-encoding"]).toBe("gzip");
+      const plan = JSON.parse(gunzipSync(response.rawPayload).toString()).plan;
+      expect(plan.hotels.length).toBe(250);
+      expect(plan.hotels[249].rooms.length).toBe(200);
+      expect(reads).toHaveLength(10);
+      expect(Math.max(...reads)).toBe(25);
+      over = true;
+      expect((await run(targets, "identity")).statusCode).toBe(409);
+      expect(saved).toHaveBeenCalledTimes(1);
+      const identity = await run(targets.slice(1, 5), "gzip;q=0");
+      expect(identity.headers["content-encoding"]).toBeUndefined();
+      expect(identity.json().plan.hotels.length).toBe(4);
+    } finally {
+      await app.close();
+    }
+  });
+  it("expires a whole batch in two updates and distinguishes claimed tasks", async () => {
+    const updateMany = vi.fn();
+    const db = { fleetTask: { updateMany } } as unknown as PrismaClient;
+    const ids = Array.from({ length: 250 }, (_, i) => "hotel-" + i);
+    await expireMany(db, []);
+    expect(updateMany).not.toHaveBeenCalled();
+    await expireMany(db, ids);
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    for (const [index, [state, closed]] of [
+      ["queued", "expired"],
+      ["claimed", "unconfirmed"],
+    ].entries()) {
+      expect(updateMany.mock.calls[index][0]).toMatchObject({
+        where: { slot: { in: ids }, state, expires: { lte: expect.any(Date) } },
+        data: { slot: null, state: closed },
+      });
     }
   });
   it("prevents bypassing preview via single-hotel actions", () => {

@@ -429,10 +429,12 @@ export function Bulk({ call }: { call: Client }) {
   const [batch, select] = useState<Batch>(),
     [log, history] = useState<Log>(),
     [pageNo, go] = useState(1);
+  const [offset, setOffset] = useState(0);
   const [restore, choose] = useState<string[]>([]),
     [error, fail] = useState(""),
     [busy, lock] = useState(false);
   const start = (v: typeof view) => {
+    setOffset(0);
     show(v);
     fail("");
     window.scrollTo(0, 0);
@@ -513,10 +515,11 @@ export function Bulk({ call }: { call: Client }) {
       update([]);
       title("");
       setMode({ lineup: 0, tablet: 0, landing: 0 });
-      select(undefined);
-      start("history");
-      select(await request("history/" + id));
+      // Confirmation freezes this exact preview. Only fetch the small set of outcomes.
+      select(batch);
       start("detail");
+      const result = await request("history/" + id + "/results");
+      select({ ...batch, submitted: result.submitted, tasks: result.tasks });
     });
   const rollback = () =>
     run(async () => {
@@ -743,7 +746,30 @@ export function Bulk({ call }: { call: Client }) {
               </button>
             </p>
           )}
-          {batch.plan.hotels.map((h) => {
+          {batch.plan.hotels.length > 25 && (
+            <div className="fl-actions">
+              <button className="fl-btn" disabled={!offset} onClick={() => setOffset(offset - 25)}>
+                Previous hotels
+              </button>
+              Hotels {offset + 1}–{Math.min(offset + 25, batch.plan.hotels.length)} of {batch.plan.hotels.length}
+              <button
+                className="fl-btn"
+                disabled={offset + 25 >= batch.plan.hotels.length}
+                onClick={() => setOffset(offset + 25)}
+              >
+                Next hotels
+              </button>
+            </div>
+          )}
+          {!!batch.tasks?.length && (
+            <p role="status">
+              {batch.tasks.filter((t) => t.state === "completed").length} completed ·{" "}
+              {batch.tasks.filter((t) => ["queued", "claimed"].includes(t.state)).length} pending ·{" "}
+              {batch.tasks.filter((t) => !["completed", "queued", "claimed"].includes(t.state)).length} need
+              attention
+            </p>
+          )}
+          {batch.plan.hotels.slice(offset, offset + 25).map((h) => {
             const t = batch.tasks?.find((x) => x.hotelId === h.id);
             return (
               <div key={h.id} className="bp-result">

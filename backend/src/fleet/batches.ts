@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
+import { gzip } from "node:zlib";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hotelId } from "./report.js";
 import type { Configuration } from "./commands.js";
 import { changes, nextMark, resolveLineup, sameRoom, type Mark, type Release } from "./editions.js";
-import { expire } from "./tasks.js";
+import { expireMany } from "./tasks.js";
 
+const compress = promisify(gzip);
 const request = z
   .object({
     title: z.string().trim().min(1).max(90),
@@ -38,12 +40,20 @@ const idOf = (req: FastifyRequest) => (req.params as { id: string }).id;
 async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false) {
   if (!ids.length || new Set(ids).size !== ids.length) throw new Conflict("Choose distinct hotels.");
   // Fetch only the configuration portion of each report, never full device inventory.
-  const data = await tx.$queryRaw<
-    { id: string; name: string; received: Date | null; config: Configuration | null }[]
-  >`
+  // Bound transient JSON decoding and acquire all row locks in the same order.
+  const ordered = ids.slice().sort();
+  const byId = new Map<
+    string,
+    { id: string; name: string; received: Date | null; config: Configuration | null }
+  >();
+  for (let i = 0; i < ordered.length; i += 25) {
+    const data = await tx.$queryRaw<
+      { id: string; name: string; received: Date | null; config: Configuration | null }[]
+    >`
    SELECT id,name,received, inventory->'configuration' AS config FROM "FleetHotel"
-   WHERE id IN (${Prisma.join(ids)}) AND "keyHash" IS NOT NULL ORDER BY id ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
-  const byId = new Map(data.map((h) => [h.id, h]));
+   WHERE id IN (${Prisma.join(ordered.slice(i, i + 25))}) AND "keyHash" IS NOT NULL ORDER BY id COLLATE "C" ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
+    for (const hotel of data) byId.set(hotel.id, hotel);
+  }
   return (id: string) => {
     const h = byId.get(id);
     if (!h?.received || Date.now() - h.received.getTime() > 180000 || !h.config?.publishing)
@@ -80,10 +90,14 @@ async function preview(db: PrismaClient, actor: Account, title: string, plan: Pl
     throw new Conflict("Select up to 50,000 rooms per publication.");
   // Only unsubmitted plans expire. Retain all publications and the associated audit events.
   await db.fleetBatch.deleteMany({ where: { submitted: null, created: { lt: new Date(Date.now() - 600000) } } });
-  return db.fleetBatch.create({
-    data: { id: randomUUID(), title, actor: actor.username, actorId: actor.id, plan, rollbackOf },
-    select: { ...fields, plan: true },
-  });
+  // Send the manifest once as a parameter, avoiding a second copy through the ORM.
+  const [batch] = await db.$queryRaw<
+    { id: string; title: string; actor: string; created: Date; submitted: null; rollbackOf: string | null }[]
+  >`
+    INSERT INTO "FleetBatch" (id,title,actor,"actorId",plan,"rollbackOf")
+    VALUES (${randomUUID()},${title},${actor.username},${actor.id},${JSON.stringify(plan)}::jsonb,${rollbackOf})
+    RETURNING id,title,actor,created,submitted,"rollbackOf"`;
+  return { ...batch, plan };
 }
 const planOf = (value: Prisma.JsonValue) => value as unknown as Plan;
 async function jobs(db: PrismaClient, batchId: string) {
@@ -91,7 +105,10 @@ async function jobs(db: PrismaClient, batchId: string) {
     where: { batchId, slot: { not: null }, expires: { lte: new Date() } },
     select: { hotelId: true },
   });
-  for (const task of late) await expire(db, task.hotelId);
+  await expireMany(
+    db,
+    late.map((t) => t.hotelId),
+  );
   return db.fleetTask.findMany({
     where: { batchId },
     orderBy: { hotelId: "asc" },
@@ -113,6 +130,19 @@ export function registerBatches(
 ) {
   const root = "/api/fleet/hotels/bulk";
   const access = { preHandler: admin };
+  const manifest = {
+    ...access,
+    onSend: async (req: FastifyRequest, reply: FastifyReply, payload: unknown) => {
+      if (typeof payload !== "string" || payload.length < 65536 || reply.statusCode !== 200) return payload;
+      reply.header("Vary", "Accept-Encoding");
+      // Only opt in for an explicit unqualified gzip offer. Preserve identity responses.
+      if (!req.headers["accept-encoding"]?.split(",").some((s) => s.trim().toLowerCase() === "gzip"))
+        return payload;
+      const zipped = await compress(payload, { level: 1 });
+      reply.header("Content-Encoding", "gzip");
+      return zipped;
+    },
+  };
   const safe = async (reply: FastifyReply, run: () => Promise<unknown>) => {
     try {
       return await run();
@@ -123,7 +153,7 @@ export function registerBatches(
       throw e;
     }
   };
-  app.post(root + "/preview", { ...access, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) =>
+  app.post(root + "/preview", { ...manifest, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) =>
     safe(reply, async () => {
       const parsed = request.safeParse(req.body);
       if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
@@ -160,15 +190,15 @@ export function registerBatches(
     const id = idOf(req);
     const batch = await db.fleetBatch.findUnique({ where: { id }, select: { submitted: true } });
     if (!batch?.submitted) return reply.notFound("Unknown publication.");
-    return { id, tasks: await jobs(db, id) };
+    return { id, submitted: batch.submitted, tasks: await jobs(db, id) };
   });
-  app.get(root + "/history/:id", access, async (req, reply) => {
+  app.get(root + "/history/:id", manifest, async (req, reply) => {
     const batch = await db.fleetBatch.findUnique({ where: { id: idOf(req) }, select: { ...fields, plan: true } });
     if (!batch?.submitted) return reply.notFound("Unknown publication.");
     return { ...batch, tasks: await jobs(db, batch.id) };
   });
 
-  app.post(root + "/rollback/:id", access, async (req, reply) =>
+  app.post(root + "/rollback/:id", manifest, async (req, reply) =>
     safe(reply, async () => {
       const subset = z
         .object({ hotels: z.array(hotelId).min(1).max(250) })
@@ -230,41 +260,41 @@ export function registerBatches(
           });
           for (const t of busy) {
             if (t.expires > new Date()) throw new Conflict(t.hotelId + " already has an action in progress.");
-            await expire(tx, t.hotelId);
           }
+          await expireMany(
+            tx,
+            busy.map((t) => t.hotelId),
+          );
           const kind = batch.rollbackOf ? "rollback" : "publish";
-          const data = plan.hotels.map((h) => {
+          for (const h of plan.hotels) {
             const current = resolve(
               find(h.id),
               h.rooms.map((r) => r.number),
               plan.changes,
               h.restore,
             );
-            if (!isDeepStrictEqual(h, { ...current, ...(h.previous ? { previous: h.previous } : {}) }))
+            if (
+              current.name !== h.name ||
+              current.rooms.some((r, i) => !sameRoom(r, h.rooms[i])) ||
+              !isDeepStrictEqual(current.channels, h.channels)
+            )
               throw new Conflict(h.name + " has changed. Create a new preview.");
-            const payload: Release = {
-              kind,
-              batchId: id,
-              rooms: h.rooms,
-              channels: h.channels,
-              changes: plan.changes,
-              restore: h.restore,
-            };
-            return {
-              id: randomUUID(),
-              batchId: id,
-              hotelId: h.id,
-              actor: actor.username,
-              actorId: actor.id,
-              kind,
-              target: batch.title + " · " + h.rooms.length + " rooms",
-              payload,
-              slot: h.id,
-              state: "queued",
-              expires: new Date(Date.now() + 90000),
-            };
-          });
-          await tx.fleetTask.createMany({ data });
+          }
+          // Fan out the exact reviewed JSON inside PostgreSQL. Never round-trip all room
+          // marks again through createMany while holding every target's row lock.
+          const written = await tx.$executeRaw`
+            WITH source AS MATERIALIZED (
+              SELECT plan->'hotels' AS hotels,plan->'changes' AS changes
+              FROM "FleetBatch" WHERE id=${id}
+            )
+            INSERT INTO "FleetTask" (id,"batchId","hotelId",actor,"actorId",kind,target,payload,slot,state,expires)
+            SELECT gen_random_uuid()::text,${id},h->>'id',${actor.username},${actor.id},${kind},
+              ${batch.title}::text || ' · ' || jsonb_array_length(h->'rooms') || ' rooms',
+              jsonb_build_object('kind',${kind}::text,'batchId',${id}::text,'rooms',h->'rooms',
+                'channels',h->'channels','changes',changes,'restore',h->'restore'),
+              h->>'id','queued',${new Date(Date.now() + 90000)}
+            FROM source CROSS JOIN LATERAL jsonb_array_elements(hotels) AS entries(h)`;
+          if (written !== ids.length) throw new Conflict("Incomplete publication. Preview again.");
         },
         { timeout: 25000 },
       );

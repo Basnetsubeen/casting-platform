@@ -64,6 +64,8 @@ Upgrade the hub API and console first, then the reporters, property APIs and TV 
 
 ## Verify before deployment
 
+See the [local benchmark](FLEET_LOAD.md) for reproduction steps and results from 2,000 hotels.
+
 Run `npm run prisma:generate`, `npm run build` and `npm test` in the backend, then build the CMS with `FLEET_CONSOLE=1` and the intended internal `BACKEND_URL`. For an isolated test the hub can run as `node dist/fleet/server.js` with its own migrated database, and the reporter accepts HTTP only to 127.0.0.1.
 
 Exercise different hotels with identical room labels, delayed reports, revoked credentials, device-manager loss and restoration, and a disabled console account. Measure sustained report traffic, database growth, restoration and failover on the intended infrastructure. Local synthetic load results are not production capacity guarantees.

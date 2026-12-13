@@ -1,4 +1,4 @@
-import {registerBatches} from "./batches.js";
+import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -116,7 +116,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!found) return reply.unauthorized();
   }
   registerTasks(app, db, guard(true), sender);
-  registerBatches(app,db,guard(true));
+  registerBatches(app, db, guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");
@@ -166,18 +166,26 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     };
     const size = 25;
     const hotels = db.fleetHotel;
-    const [counts, latest, offline, attention, waiting, revoked, total, rows] = await db.$transaction(
+    // Compute all global counters from one snapshot and one pass over the scalar
+    // columns. Never load inventory JSON to count or paginate the fleet.
+    const [[summary], total, rows] = await db.$transaction(
       [
-        hotels.aggregate({ _count: true, _sum: { rooms: true, tablets: true, devices: true } }),
-        hotels.aggregate({
-          where: active,
-          _count: true,
-          _sum: { overdue: true, faults: true, unknown: true, requests: true, devices: true },
-        }),
-        hotels.count({ where: filters.offline }),
-        hotels.count({ where: filters.attention }),
-        hotels.count({ where: filters.waiting }),
-        hotels.count({ where: filters.revoked }),
+        db.$queryRaw<Record<string, number>[]>`
+        SELECT count(*)::int AS hotels,
+          count(*) FILTER (WHERE online)::int AS online,
+          count(*) FILTER (WHERE online AND issues)::int AS attention,
+          count(*) FILTER (WHERE registered AND received IS NOT NULL AND NOT online)::int AS offline,
+          count(*) FILTER (WHERE registered AND received IS NULL)::int AS waiting,
+          count(*) FILTER (WHERE NOT registered)::int AS revoked,
+          coalesce(sum(rooms),0)::float8 AS rooms,coalesce(sum(tablets),0)::float8 AS tablets,
+          coalesce(sum(devices),0)::float8 AS devices,
+          coalesce(sum(overdue) FILTER (WHERE online),0)::float8 AS overdue,
+          coalesce(sum(faults) FILTER (WHERE online),0)::float8 AS faults,
+          coalesce(sum(unknown) FILTER (WHERE online),0)::float8 AS unknown,
+          coalesce(sum(requests) FILTER (WHERE online),0)::float8 AS requests
+        FROM (SELECT rooms,tablets,devices,overdue,faults,unknown,requests,issues,received,
+          "keyHash" IS NOT NULL AS registered, "keyHash" IS NOT NULL AND received>=${cutoff} AS online
+          FROM "FleetHotel") h`,
         hotels.count({ where }),
         hotels.findMany({
           where,
@@ -194,21 +202,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       page,
       size,
       total,
-      summary: {
-        hotels: counts._count,
-        online: latest._count,
-        offline,
-        attention,
-        waiting,
-        revoked,
-        rooms: counts._sum.rooms ?? 0,
-        tablets: counts._sum.tablets ?? 0,
-        devices: counts._sum.devices ?? 0,
-        overdue: latest._sum.overdue ?? 0,
-        faults: latest._sum.faults ?? 0,
-        unknown: latest._sum.unknown ?? 0,
-        requests: latest._sum.requests ?? 0,
-      },
+      summary,
       rows: rows.map(({ keyHash, ...row }) => ({
         ...row,
         status: health({ ...row, revoked: keyHash === null }, now),
