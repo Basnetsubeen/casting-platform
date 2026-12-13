@@ -43,6 +43,7 @@ export function forget(): void {
 }
 
 export async function pair(code: string): Promise<{ room: string; label: string }> {
+  if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit code.");
   const res = await fetchWithTimeout(`${API_BASE}/api/tv/pair`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

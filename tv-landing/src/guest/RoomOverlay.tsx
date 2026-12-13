@@ -4,6 +4,7 @@ import { useRoomState } from "./useRoomState";
 import "./guest.css";
 
 const RING_MS = 5 * 60_000;
+const LEAD_MS = 2 * 60_000;
 
 /** Soft two-tone chime, ~1 s on and ~1.5 s off, until stopped. Never throws (no AudioContext, autoplay blocked). */
 function useChime(on: boolean) {
@@ -46,19 +47,30 @@ export function RoomOverlay() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The call the guest just answered or snoozed stays silent even if the follow-up reload fails.
+  const [handled, setHandled] = useState<string | null>(null);
+
   const wake = state?.wakeUp;
-  const start = wake && !wake.answeredAt ? Date.parse(wake.snoozedUntil ?? wake.at) : null;
+  const callKey = wake ? `${wake.at}|${wake.snoozedUntil}` : null;
+  const start = wake && !wake.answeredAt && callKey !== handled ? Date.parse(wake.snoozedUntil ?? wake.at) : null;
   const serverNow = now + clockOffsetMs;
   const ringing = paired && start !== null && serverNow >= start && serverNow < start + RING_MS;
+  const near = start !== null && serverNow >= start - LEAD_MS && serverNow < start + RING_MS;
   // Messages arrive newest first; show the oldest unread.
   const message = paired && !ringing ? state?.messages[state.messages.length - 1] ?? null : null;
 
-  // Re-check every second while a call is pending so the alarm starts on time, not on the next poll.
+  // Tick every second only near the call so it starts on time; further out, one timeout wakes the ticker.
   useEffect(() => {
     if (start === null) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [start]);
+    if (near) {
+      const id = window.setInterval(() => setNow(Date.now()), 1000);
+      return () => window.clearInterval(id);
+    }
+    const wait = start - LEAD_MS - (Date.now() + clockOffsetMs);
+    if (wait <= 0) return; // the call's window has passed
+    const id = window.setTimeout(() => setNow(Date.now()), wait);
+    return () => window.clearTimeout(id);
+  }, [start, near, clockOffsetMs]);
 
   useChime(ringing);
 
@@ -68,8 +80,10 @@ export function RoomOverlay() {
   const run = async (command: Parameters<typeof act>[0]) => {
     if (busy) return;
     setBusy(true);
+    const key = callKey;
     const result = await act(command);
     setBusy(false);
+    if (!("error" in result) && (command.type === "answer" || command.type === "snooze")) setHandled(key);
     setError("error" in result ? result.error : null);
   };
 

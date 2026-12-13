@@ -77,4 +77,28 @@ describe("RoomOverlay", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(container.innerHTML).toBe("");
   });
+
+  it("answer ok but the reload fails: the alarm and chime stop at once", async () => {
+    const closes: number[] = [];
+    class FakeAudio {
+      currentTime = 0; destination = {};
+      resume() { return Promise.resolve(); }
+      close() { closes.push(1); return Promise.resolve(); }
+      createOscillator() { return { type: "", frequency: { value: 0 }, connect: (n: unknown) => n, start() {}, stop() {} }; }
+      createGain() { const g = { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (n: unknown) => n }; return g; }
+    }
+    vi.stubGlobal("AudioContext", FakeAudio);
+    room.wakeUp = { at: new Date(serverNow() - 10_000).toISOString(), snoozedUntil: null, answeredAt: null, state: "ringing" };
+    render(<RoomOverlay />);
+    await flush();
+    expect(screen.getByText("Good morning")).toBeTruthy();
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { posts.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ ok: true }), { status: 200 }); }
+      throw new TypeError("network down");
+    });
+    await act(async () => { fireEvent.click(screen.getByText("I'm up")); await vi.advanceTimersByTimeAsync(0); });
+    expect(posts).toEqual([{ stay: "stay1", command: { type: "answer" } }]);
+    expect(screen.queryByText("Good morning")).toBeNull();
+    expect(closes.length).toBe(1);
+  });
 });

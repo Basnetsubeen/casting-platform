@@ -51,4 +51,49 @@ describe("roomTv", () => {
     expect(result.current.paired).toBe(true);
     expect(result.current.state?.room).toBe("204");
   });
+
+  it("pair rejects anything but 6 digits without a request", async () => {
+    await expect(pair("12345")).rejects.toThrow("Enter the 6-digit code.");
+    await expect(pair("12a456")).rejects.toThrow("Enter the 6-digit code.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  const roomJson = (over: Record<string, unknown> = {}) => json({ room: "204", now: new Date().toISOString(), occupied: true, stay: "s1",
+    options: [], requests: [], messages: [], wakeUp: null, survey: null, ...over });
+
+  it("a failed action re-syncs the stay at once", async () => {
+    localStorage.setItem("roomTvToken", "tok");
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? json({ message: "This stay has ended." }, 403) : roomJson());
+    const { result } = renderHook(() => useRoomState());
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const gets = () => fetchMock.mock.calls.filter((c) => !c[1]?.method).length;
+    const before = gets();
+    let out: unknown;
+    await act(async () => { out = await result.current.act({ type: "answer" }); await vi.advanceTimersByTimeAsync(0); });
+    expect(out).toEqual({ error: "This stay has ended." });
+    expect(gets()).toBe(before + 1);
+  });
+
+  it("an older poll answering last does not overwrite fresher state", async () => {
+    localStorage.setItem("roomTvToken", "tok");
+    const ringing = { wakeUp: { at: "2026-12-13T06:00:00Z", snoozedUntil: null, answeredAt: null, state: "ringing" } };
+    const answered = { wakeUp: { at: "2026-12-13T06:00:00Z", snoozedUntil: null, answeredAt: "2026-12-13T06:01:00Z", state: "answered" } };
+    let releaseOld: (r: Response) => void = () => {};
+    let getCount = 0;
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return Promise.resolve(json({ ok: true }));
+      getCount++;
+      if (getCount === 1) return Promise.resolve(roomJson(ringing));
+      if (getCount === 2) return new Promise<Response>((r) => { releaseOld = r; }); // the interval poll, slow
+      return Promise.resolve(roomJson(answered));
+    });
+    const { result } = renderHook(() => useRoomState());
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    await act(async () => { await result.current.act({ type: "answer" }); });
+    expect(result.current.state?.wakeUp?.answeredAt).toBeTruthy();
+    await act(async () => { releaseOld(roomJson(ringing)); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.state?.wakeUp?.answeredAt).toBeTruthy();
+  });
 });

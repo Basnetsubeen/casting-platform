@@ -18,12 +18,16 @@ export function useRoomState() {
     return () => { window.removeEventListener("storage", sync); off(); };
   }, []);
 
+  const seq = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
       const res = await roomFetch("/api/tv/room");
       if (!res.ok) return;
       const next = (await res.json()) as RoomState;
-      if (!getToken()) return; // forgotten while this request was in flight
+      // A newer request started meanwhile (or the TV was forgotten): this answer is stale.
+      if (mine !== seq.current || !getToken()) return;
       setClockOffsetMs(Date.parse(next.now) - Date.now());
       setState(next);
     } catch {
@@ -50,6 +54,7 @@ export function useRoomState() {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
+        void load(); // e.g. "This stay has ended." — pick up the new stay at once
         return { error: body?.message ?? "Something went wrong. Try again." };
       }
       await load();
