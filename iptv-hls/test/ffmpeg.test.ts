@@ -49,7 +49,7 @@ describe("ffmpegArgs", () => {
     expect(vf).toContain("bwdif=mode=send_frame:deint=interlaced");
     expect(vf).toContain("scale=-2:'min(ih,1080)'");
     expect(vf.endsWith("format=yuv420p")).toBe(true);
-    for (const [k, v] of [["-c:v", "libx264"], ["-preset", "veryfast"], ["-profile:v", "high"], ["-level", "4.1"], ["-crf", "21"],
+    for (const [k, v] of [["-c:v", "libx264"], ["-threads", "2"], ["-preset", "veryfast"], ["-profile:v", "high"], ["-level", "4.1"], ["-crf", "21"],
       ["-maxrate", "7500k"], ["-bufsize", "10M"], ["-sc_threshold", "0"], ["-force_key_frames", "expr:gte(t,n_forced*2)"]]) expect(pair(a, k, v)).toBe(true);
     expect(a[a.indexOf("-c:v") + 1]).not.toBe("copy");
   });

@@ -41,7 +41,7 @@ export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV"
     : hw ? ["-vf", `format=nv12,hwupload,deinterlace_vaapi=auto=1,scale_vaapi=w=-2:h='min(ih,1080)':format=nv12`,
       "-c:v", "h264_vaapi", "-profile:v", "high", "-level", "41", "-rc_mode", "VBR", "-b:v", "5M", "-maxrate", "7500k", "-bufsize", "10M", ...KEYFRAMES]
     : convert ? ["-vf", `bwdif=mode=send_frame:deint=interlaced,${SCALE},format=yuv420p`,
-      "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1", "-crf", "21", "-maxrate", "7500k", "-bufsize", "10M", "-sc_threshold", "0", ...KEYFRAMES]
+      "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1", "-crf", "21", "-maxrate", "7500k", "-bufsize", "10M", "-sc_threshold", "0", ...KEYFRAMES]
     : o.testInput ? ["-c:v", "libx264", "-preset", "veryfast", "-g", "50"] : ["-c:v", "copy"];
   const hwInit = hw ? ["-init_hw_device", `vaapi=va:${VAAPI_DEVICE}`, "-filter_hw_device", "va"] : [];
   const audio = o.audioIsAac && !o.testInput ? ["-c:a", "copy"] : aac;

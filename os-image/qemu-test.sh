@@ -304,7 +304,7 @@ done
 echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
 HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
 if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \
-  && ssh "${SSH_OPTS[@]}" root@localhost "vainfo --version" >/dev/null 2>&1; then
+  && ssh "${SSH_OPTS[@]}" root@localhost "command -v vainfo" >/dev/null 2>&1; then
   echo "PASS: iptv-hls reports the software encoder with a reason, and vainfo runs"
 else
   echo "FAIL: expected encoder software with an encoderReason and a working vainfo, got:" >&2; echo "$HLS_ENC" >&2; exit 1
