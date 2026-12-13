@@ -256,6 +256,16 @@ describe("hls tuner", () => {
       return { ...s, v, freeze: () => { moving = false; frozen = 7; } };
     };
 
+    it.each([[true, 20_000], [false, 10_000]])("recovery deadline when converted=%s is %i ms", async (converted, ms) => {
+      const ticket = (async () => (converted ? { url: "http://b/live/x/index.m3u8", converted } : "http://b/live/x/index.m3u8")) as never;
+      const { v, seen } = await playing(ticket, true);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(ms - 1_000);
+      expect(seen.map((e) => (e as { type: string }).type)).toEqual(["playing"]);
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(seen.map((e) => (e as { type: string }).type)).toEqual(["playing", "failed"]);
+    });
+
     it("an error (403 after a backend restart) gets one new ticket and resumes, with no failed event", async () => {
       const fetchTicket = urls("http://b/live/x/index.m3u8", "http://b/live/y/index.m3u8");
       const { v, seen } = await playing(fetchTicket);

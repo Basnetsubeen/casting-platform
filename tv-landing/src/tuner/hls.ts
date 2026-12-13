@@ -149,7 +149,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           stale = true;
           wasPaused = !!opts.controls && v.paused; // only a phone guest can pause; a TV must always resume
           clearTimers();
-          timer = setTimeout(failNow, TUNE_TIMEOUT_MS);
+          timer = setTimeout(failNow, deadline());
         }
         return load();
       };
