@@ -287,6 +287,20 @@ done
 [ -n "$IP_OK" ] && echo "PASS: iptv-probe is active and /results answers over its socket" \
   || { echo "FAIL: iptv-probe is not active or its socket did not answer. Last attempt:" >&2; echo "$IP_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-probe --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking iptv-hls is active, answering on its socket, and ffmpeg runs"
+HLS_OK=""
+HLS_LAST=""
+for i in $(seq 1 12); do
+  # Keep the last attempt's output and ssh errors so a failure says why.
+  HLS_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-hls && test -S /run/iptv-hls/hls.sock && curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status && ffmpeg -version | head -1" 2>&1 || true)
+  if echo "$HLS_LAST" | grep -q '"max"' && echo "$HLS_LAST" | grep -q '^ffmpeg version'; then
+    HLS_OK=1; break
+  fi
+  sleep 5
+done
+[ -n "$HLS_OK" ] && echo "PASS: iptv-hls is active, /status answers over its socket and ffmpeg runs" \
+  || { echo "FAIL: iptv-hls is not active, its socket did not answer, or ffmpeg is missing. Last attempt:" >&2; echo "$HLS_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-hls --no-pager -l | tail -30" >&2 || true; exit 1; }
+
 echo "==> Checking the NIC was renamed to its stable port name"
 LINKS=$(ssh "${SSH_OPTS[@]}" root@localhost "ip -br link" 2>/dev/null || true)
 if echo "$LINKS" | grep -q "^port1 " && ! echo "$LINKS" | grep -q "^eth"; then

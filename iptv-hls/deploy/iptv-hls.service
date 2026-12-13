@@ -1,0 +1,25 @@
+[Unit]
+Description=Hotel gateway IPTV to HLS repackager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=iptv-hls
+RuntimeDirectoryPreserve=yes
+Environment=IPTV_HLS_SOCKET_PATH=/run/iptv-hls/hls.sock
+ExecStart=/usr/bin/node /opt/iptv-hls/dist/index.js
+Restart=on-failure
+RestartSec=2
+KillMode=control-group
+MemoryMax=1G
+CPUQuota=200%
+TasksMax=256
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -52,3 +52,6 @@ python3
 qemu-system-x86
 # Docker loads its container profile when the verification guest boots.
 apparmor
+
+# iptv-hls repackages IPTV into HLS
+ffmpeg
