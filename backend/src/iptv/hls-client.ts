@@ -1,4 +1,4 @@
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { Agent, fetch } from "undici";
 import type { IptvSettings } from "./settings.js";
 
@@ -39,20 +39,22 @@ export class HlsClient {
 
   /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */
   async fetchFile(id: string, file: string) {
+    if ([id, file].some((p) => p === "." || p === "..")) throw new Error("bad path segment"); // encodeURIComponent leaves dots alone
     const res = await this.req(`/channels/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { timeout: false });
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => { headers[k] = v; });
-    return { status: res.status, headers, body: res.body as unknown as Readable | null };
+    return { status: res.status, headers, body: res.body ? Readable.fromWeb(res.body as never) : null };
   }
 
   async stop(id: string) {
     try { await (await this.req(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" })).body?.cancel(); } catch { /* best effort */ }
   }
 
-  async status(): Promise<{ running: number; max: number } | null> {
+  async status(): Promise<{ running: number; max: number; channels?: unknown[] } | null> {
     try {
       const res = await this.req("/status");
-      return res.ok ? ((await res.json()) as { running: number; max: number }) : null;
+      if (!res.ok) { await res.body?.cancel(); return null; }
+      return (await res.json()) as { running: number; max: number; channels?: unknown[] };
     } catch { return null; }
   }
 }

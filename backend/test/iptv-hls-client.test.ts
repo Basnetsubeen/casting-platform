@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 import { HlsClient } from "../src/iptv/hls-client.js";
 
@@ -43,5 +44,23 @@ it("fetchFile passes status, headers and bytes through", async () => {
   const chunks: Buffer[] = [];
   for await (const c of r.body!) chunks.push(Buffer.from(c));
   expect([...Buffer.concat(chunks)]).toEqual([1, 2, 3]);
+  await app.close();
+});
+
+it("fetchFile body is a Node Readable; early destroy leaves the agent usable", async () => {
+  const { app, client } = await fake();
+  const r = await client.fetchFile("c1", "x.ts");
+  expect(r.body).toBeInstanceOf(Readable);
+  r.body!.destroy();
+  const again = await client.fetchFile("c1", "y.ts");
+  expect(again.status).toBe(503);
+  again.body!.destroy();
+  await app.close();
+});
+
+it("rejects dot segments", async () => {
+  const { app, client } = await fake();
+  await expect(client.fetchFile("c1", "..")).rejects.toThrow();
+  await expect(client.fetchFile(".", "x.ts")).rejects.toThrow();
   await app.close();
 });
