@@ -117,12 +117,12 @@ describe("tuner", () => {
 
 describe("hls tuner", () => {
   const post503 = (message: string) => async () => { throw Object.assign(new Error(message), { status: 503 }); };
-  const setup = (fetchTicket: (id: string) => Promise<string>) => {
+  const setup = (fetchTicket: (id: string) => Promise<string>, controls = false) => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn(async () => new Response("#EXTM3U", { status: 200 })));
     vi.spyOn(HTMLVideoElement.prototype, "canPlayType").mockReturnValue("maybe");
     vi.spyOn(HTMLVideoElement.prototype, "play").mockResolvedValue();
-    const t = createHlsTuner({ fetchTicket });
+    const t = createHlsTuner({ fetchTicket, controls });
     const seen: unknown[] = [];
     t.subscribe((e) => seen.push(e));
     return { t, seen };
@@ -226,8 +226,8 @@ describe("hls tuner", () => {
   describe("after playing", () => {
     const urls = (...list: string[]) => vi.fn(async () => (list.length > 1 ? list.shift()! : list[0]));
     /** Starts c1 and lets it play; `moving` makes currentTime advance with the clock. */
-    const playing = async (fetchTicket: (id: string) => Promise<string>, moving = false) => {
-      const s = setup(fetchTicket);
+    const playing = async (fetchTicket: (id: string) => Promise<string>, moving = false, controls = false) => {
+      const s = setup(fetchTicket, controls);
       s.t.tune("c1");
       await vi.advanceTimersByTimeAsync(0);
       const v = document.querySelector<HTMLVideoElement>("video")!;
@@ -292,9 +292,19 @@ describe("hls tuner", () => {
       expect(fetchTicket).toHaveBeenCalledTimes(2);
     });
 
+    it("a TV with no controls resumes after a recovery even if the browser reported paused", async () => {
+      const { v } = await playing(urls("http://b/live/x/index.m3u8", "http://b/live/y/index.m3u8"));
+      Object.defineProperty(v, "paused", { configurable: true, get: () => true });
+      const play = HTMLVideoElement.prototype.play as unknown as { mockClear(): void; mock: { calls: unknown[] } };
+      play.mockClear();
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(play.mock.calls.length).toBe(1);
+    });
+
     it("a guest's pause survives a recovery: the reloaded stream is not played", async () => {
       const fetchTicket = urls("http://b/live/x/index.m3u8", "http://b/live/y/index.m3u8");
-      const { v, seen } = await playing(fetchTicket);
+      const { v, seen } = await playing(fetchTicket, false, true); // a phone: the guest has controls
       Object.defineProperty(v, "paused", { configurable: true, get: () => true });
       const play = HTMLVideoElement.prototype.play as unknown as { mockClear(): void; mock: { calls: unknown[] } };
       play.mockClear();

@@ -328,6 +328,14 @@ else
   echo "FAIL: DNS not wired through systemd-resolved:" >&2; echo "$RESOLV" >&2; exit 1
 fi
 
+echo "==> Checking the iptv-hls socket is owner-only (0600, root)"
+HLS_STAT=$(ssh "${SSH_OPTS[@]}" root@localhost "stat -c '%a %U' /run/iptv-hls/hls.sock" 2>/dev/null || true)
+if [[ "$HLS_STAT" == "600 root" ]]; then
+  echo "PASS: /run/iptv-hls/hls.sock is mode 600 owned by root"
+else
+  echo "FAIL: /run/iptv-hls/hls.sock should be 600 root, got: '$HLS_STAT'" >&2; exit 1
+fi
+
 # NOTE: the backend container runs as root, so a regression to a world-writable socket would
 # still pass every functional check; assert the mode/owner explicitly (root-only, 0600).
 echo "==> Checking the daemon's socket is owner-only (0600, root)"

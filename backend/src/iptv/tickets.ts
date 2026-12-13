@@ -10,11 +10,11 @@ export class Tickets {
   /** `onLeave` hears the channel of every ticket that expires, is evicted or is dropped. */
   constructor(private readonly now: () => number = Date.now, private readonly onLeave: (channelId: string) => void = () => {}) {}
 
-  private remove(ticket: string) {
+  private remove(ticket: string, silent = false) {
     const e = this.entries.get(ticket);
     if (!e) return;
     this.entries.delete(ticket);
-    this.onLeave(e.channelId);
+    if (!silent) this.onLeave(e.channelId);
   }
 
   issue(channelId: string, ip: string, phone: boolean): string {
@@ -64,8 +64,11 @@ export class Tickets {
   }
 
   /** Drops this IP's tickets for every channel but `channelId`. */
-  dropOthers(ip: string, channelId: string): void {
-    for (const [t, e] of this.entries) if (e.ip === ip && e.channelId !== channelId) this.remove(t);
+  /** Drops this IP's tickets for other channels without `onLeave`; returns the channels no ticket holds any more, for the caller to stop. */
+  dropOthers(ip: string, channelId: string): string[] {
+    const left = new Set<string>();
+    for (const [t, e] of this.entries) if (e.ip === ip && e.channelId !== channelId) { left.add(e.channelId); this.remove(t, true); }
+    return [...left].filter((c) => !this.hasChannel(c));
   }
 
   drop(ticket: string): void {

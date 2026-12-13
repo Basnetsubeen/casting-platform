@@ -288,6 +288,21 @@ it("a full appliance frees this IP's previous channel and retries; another IP's 
   expect(hls.stop.mock.calls.map(([id]) => id)).not.toContain("o1");
 });
 
+it("the retry waits until the freed channel has stopped", async () => {
+  const watchAs = async (ip: string, id: string) => {
+    db.iptvChannel.findUnique.mockImplementationOnce(async () => ({ ...rows[0], id }));
+    return watch(ip, id);
+  };
+  expect((await watchAs(TV_IP, "m1")).statusCode).toBe(200);
+  const order: string[] = [];
+  hls.stop.mockImplementation(async () => { await new Promise((r) => setTimeout(r, 20)); order.push("stopped"); });
+  hls.start.mockImplementationOnce(async () => "busy").mockImplementationOnce(async () => { order.push("retry"); return "started"; });
+  expect((await watchAs(TV_IP, "m2")).statusCode).toBe(200);
+  expect(order[0]).toBe("stopped");
+  expect(order).toContain("retry");
+  hls.stop.mockReset();
+});
+
 it("viewers() on the registration counts recent /live fetches", async () => {
   const { url } = (await watch(TV_IP)).json();
   expect(routes.viewers()).toBe(0);

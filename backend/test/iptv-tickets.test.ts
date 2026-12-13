@@ -92,9 +92,14 @@ it("dropOthers removes this IP's tickets for other channels only", () => {
   const old = tickets.issue("c1", "10.0.0.1", false);
   const same = tickets.issue("c2", "10.0.0.1", false);
   const other = tickets.issue("c1", "10.0.0.2", false);
-  tickets.dropOthers("10.0.0.1", "c2");
+  // c1 is still held by 10.0.0.2, so nothing is freed; onLeave stays silent (the caller stops what is returned).
+  expect(tickets.dropOthers("10.0.0.1", "c2")).toEqual([]);
   expect(tickets.check(old, "10.0.0.1")).toBeNull();
   expect(tickets.check(same, "10.0.0.1")).not.toBeNull();
   expect(tickets.check(other, "10.0.0.2")).not.toBeNull();
-  expect(left).toEqual(["c1"]);
+  expect(left).toEqual([]);
+  tickets.drop(other);
+  const mine = tickets.issue("c3", "10.0.0.1", false);
+  expect(tickets.dropOthers("10.0.0.1", "c3")).toEqual(["c2"]);
+  expect(tickets.check(mine, "10.0.0.1")).not.toBeNull();
 });

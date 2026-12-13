@@ -215,4 +215,11 @@ describe("Runner", () => {
     expect(r.start("c1", tv(A))).toBe("started");
     expect(procs).toHaveLength(1);
   });
+
+  it("reserves room for channels still starting, so several cold starts can't overrun the disk together", () => {
+    const r = make({ freeBytes: () => 80 * 1024 * 1024 });
+    expect(r.start("c1", tv(A))).toBe("started");
+    expect(r.start("c2", tv(A))).toBe("busy"); // 80 MB minus one starting channel's ~32 MB is under the 64 MB floor
+    expect(procs).toHaveLength(1);
+  });
 });

@@ -67,7 +67,9 @@ export class Runner {
     const addr = this.testInput ? "127.0.0.1" : req.interfaceName ? this.ifaceAddress(req.interfaceName) : null;
     if (!addr) return "no-interface";
     // The segment root is a RAM-backed tmpfs: a new channel must not start where ffmpeg could not write.
-    if (this.running() >= this.max || this.freeBytes() < this.minFreeBytes) return "busy";
+    // Channels still starting haven't filled their segment window yet: hold ~32 MB each for them.
+    const starting = [...this.channels.values()].filter((c) => c.state === "starting").length;
+    if (this.running() >= this.max || this.freeBytes() - starting * 32 * 1024 * 1024 < this.minFreeBytes) return "busy";
     if (existing) {
       this.clearTimers(existing);
       clearTimeout(existing.idle);

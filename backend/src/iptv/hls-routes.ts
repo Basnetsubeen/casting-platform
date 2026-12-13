@@ -74,7 +74,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     let result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, await getIptvSettings(db));
     if (result === "busy") {
       // The guest's own previous channel may be holding the last slot: free it and try once more.
-      tickets.dropOthers(req.ip, channel.id);
+      // Wait for the stop, so the retry finds the slot free (onLeave's own stop is not awaited).
+      await Promise.all(tickets.dropOthers(req.ip, channel.id).map((id) => hls.stop(id)));
       result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, await getIptvSettings(db));
     }
     if (result === "busy") return reply.code(503).send({ message: BUSY });
