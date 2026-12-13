@@ -5,14 +5,24 @@ import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
 import type { ChannelHealth } from "./routes.js";
 
-export type IptvSettings = { interfaceName: string | null };
-const body = z.object({ interfaceName: z.string().trim().regex(/^[A-Za-z0-9_.:@-]{1,15}$/, "Enter a network interface name such as eth1").nullable() });
+export type IptvSettings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean };
+// A settings bag, not a channel: a left-out field keeps its stored value.
+const body = z.object({
+  interfaceName: z.string().trim().regex(/^[A-Za-z0-9_.:@-]{1,15}$/, "Enter a network interface name such as eth1").nullable(),
+  maxChannels: z.number().int("Enter a whole number from 1 to 64").min(1, "Enter a whole number from 1 to 64").max(64, "Enter a whole number from 1 to 64"),
+  phoneLiveTv: z.boolean(),
+}).partial();
 
 /** SiteConfig id "iptv". */
 export async function getIptvSettings(db: PrismaClient): Promise<IptvSettings> {
   const row = await db.siteConfig.findUnique({ where: { id: "iptv" } });
-  const name = (row?.payload as { interfaceName?: unknown } | null)?.interfaceName;
-  return { interfaceName: typeof name === "string" && name ? name : null };
+  const p = (row?.payload ?? {}) as { interfaceName?: unknown; maxChannels?: unknown; phoneLiveTv?: unknown };
+  const max = p.maxChannels;
+  return {
+    interfaceName: typeof p.interfaceName === "string" && p.interfaceName ? p.interfaceName : null,
+    maxChannels: typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= 64 ? max : 16,
+    phoneLiveTv: p.phoneLiveTv === true,
+  };
 }
 
 export function registerIptvSettings(app: FastifyInstance, db: PrismaClient, health: ChannelHealth) {
@@ -25,7 +35,7 @@ export function registerIptvSettings(app: FastifyInstance, db: PrismaClient, hea
   app.put("/api/admin/iptv/settings", opts, async (req, reply) => {
     const parsed = body.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    const payload = { interfaceName: parsed.data.interfaceName };
+    const payload = { ...await getIptvSettings(db), ...parsed.data };
     await db.siteConfig.upsert({ where: { id: "iptv" }, create: { id: "iptv", payload }, update: { payload } });
     void health.refreshTargets?.().catch(() => {});
     return payload;

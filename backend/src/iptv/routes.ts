@@ -7,11 +7,13 @@ import { fromGuestWifi } from "../guest-network.js";
 import { zodMessage } from "../zod-message.js";
 import { parseM3u, type ImportRow } from "./m3u.js";
 import { getIptvSettings } from "./settings.js";
+import type { PlaysOn } from "./plays.js";
 import { parseSource } from "./source.js";
 
 export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
 export type ChannelHealth = {
   view(c: { id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
+  outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean };
   probeStale(): boolean;
   refreshTargets?(): Promise<void>;
   interfaceFound?(): boolean | null;
@@ -19,6 +21,7 @@ export type ChannelHealth = {
 const unchecked: Health = { status: "unchecked", checkedAt: null };
 export const noHealth: ChannelHealth = {
   view: (c) => ({ primary: unchecked, backup: c.backupSource ? unchecked : null, preferred: "primary" }),
+  outsideLg: () => ({ playsOn: "unchecked", order: [], aac: () => false }),
   probeStale: () => false,
 };
 
@@ -61,7 +64,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     reply.header("Cache-Control", "no-store");
     const rows = await channels.findMany({ orderBy });
     const interfaceName = await getIptvSettings(db).then((s) => s.interfaceName, () => null);
-    return { channels: rows.map((row) => ({ ...row, health: health.view(row) })), probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
+    return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (health.outsideLg?.(row) ?? noHealth.outsideLg!(row)).playsOn })), probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 
   app.post("/api/admin/iptv/channels", write, async (req, reply) => {

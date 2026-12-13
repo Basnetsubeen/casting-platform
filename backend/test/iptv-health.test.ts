@@ -107,3 +107,25 @@ it("overlapping refreshTargets: the last push carries the newest sources", async
   await Promise.all([h.refreshTargets(), h.refreshTargets()]);
   expect(pushed.at(-1)).toEqual([P, B]);
 });
+
+it("outsideLg keeps formats and lists qualifying sources", async () => {
+  const h = await health({ [P]: { ...reading("healthy"), video: "h264", audio: "mp2" }, [B]: { ...reading("healthy"), video: "mpeg2" } });
+  const o = h.outsideLg({ kind: "TV", source: P, backupSource: B });
+  expect(o.playsOn).toBe("all");
+  expect(o.order).toEqual([P]);
+  expect(o.aac(P)).toBe(false);
+  expect(h.outsideLg({ kind: "TV", source: "udp://239.9.9.9:1", backupSource: null })).toMatchObject({ playsOn: "unchecked", order: [] });
+});
+
+it("start order puts qualifying healthy sources first", async () => {
+  const h = await health({ [P]: { ...reading("unhealthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } });
+  const o = h.outsideLg({ kind: "TV", source: P, backupSource: B });
+  expect(o.order).toEqual([B, P]);
+  expect(o.aac(B)).toBe(true);
+});
+
+it("formats outlive the 15 minute health rule", async () => {
+  const h = await health({ [P]: { ...reading("healthy", 30), video: "h264", audio: "aac" } });
+  expect(h.view({ source: P, backupSource: null }).primary.status).toBe("unchecked");
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null }).order).toEqual([P]);
+});

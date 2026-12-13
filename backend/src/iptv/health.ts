@@ -1,10 +1,11 @@
 import type { PrismaClient } from "@prisma/client";
 import { Agent, fetch } from "undici";
 import type { ChannelHealth, Health } from "./routes.js";
+import { playsOn, sourceQualifies, type Formats } from "./plays.js";
 import { getIptvSettings } from "./settings.js";
 
 export type ProbeResults = {
-  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string }>;
+  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string } & Partial<Formats>>;
   interfaceFound?: boolean;
   targetCount?: number; // sources the probe holds; 0 after it restarts
 };
@@ -29,6 +30,7 @@ const withTimeout = <T>(p: Promise<T>) => {
 /** Channel health from the host iptv-probe. It never throws into a request: no answer means "unchecked". */
 export class ProbeHealth implements ChannelHealth {
   private readings = new Map<string, Health>();
+  private formats = new Map<string, Formats>(); // not subject to STALE_MS: the last known format stands
   private lastSuccess: number;
   private found: boolean | null = null;
   private pushed = false; // the probe holds our latest targets
@@ -79,10 +81,16 @@ export class ProbeHealth implements ChannelHealth {
       const raw = (await withTimeout((this.opts.fetchResults ?? (() => this.call("/results") as Promise<ProbeResults>))())) as ProbeResults | null;
       if (!raw || typeof raw.results !== "object" || raw.results === null) throw new Error("bad probe answer");
       const next = new Map<string, Health>();
+      const nextFormats = new Map<string, Formats>();
       for (const [source, r] of Object.entries(raw.results)) {
         if (r && (r.status === "healthy" || r.status === "unhealthy") && typeof r.checkedAt === "string" && !Number.isNaN(Date.parse(r.checkedAt))) next.set(source, { status: r.status, checkedAt: r.checkedAt });
+        const f: Formats = { video: r?.video ?? null, audio: r?.audio ?? null };
+        // A window without a PMT reads null/null: keep what we knew.
+        const known = f.video || f.audio ? f : this.formats.get(source);
+        if (known) nextFormats.set(source, known);
       }
       this.readings = next;
+      this.formats = nextFormats;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
       this.lastSuccess = this.now();
       // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
@@ -120,6 +128,18 @@ export class ProbeHealth implements ChannelHealth {
     const backup = c.backupSource ? this.reading(c.backupSource) : null;
     const preferred = primary.status === "unhealthy" && backup && backup.status !== "unhealthy" ? ("backup" as const) : ("primary" as const);
     return { primary, backup, preferred };
+  }
+
+  outsideLg(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null }) {
+    const fp = this.formats.get(c.source) ?? null;
+    const fb = c.backupSource ? this.formats.get(c.backupSource) ?? null : null;
+    const rank = { healthy: 0, unchecked: 1, unhealthy: 2 };
+    const order = [c.source, ...(c.backupSource ? [c.backupSource] : [])]
+      .filter((s) => sourceQualifies(c.kind, this.formats.get(s) ?? null))
+      .map((s, i) => ({ s, i, r: rank[this.reading(s).status] }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .map((x) => x.s);
+    return { playsOn: playsOn(c.kind, fp, fb), order, aac: (src: string) => this.formats.get(src)?.audio === "aac" };
   }
 
   probeStale() {

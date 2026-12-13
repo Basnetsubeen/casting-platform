@@ -165,3 +165,10 @@ it("import over 1 MB is 413", async () => {
   const res = await app.inject({ method: "POST", url: "/api/admin/iptv/import", headers: h, payload: "#".repeat(1_048_577) });
   expect(res.statusCode).toBe(413);
 });
+
+it("admin list rows say where each channel plays", async () => {
+  const { app, h } = await setup();
+  channels.findMany.mockResolvedValue([{ id: "c1", number: 1, name: "A", kind: "TV", source: "udp://239.1.1.5:1234", backupSource: null, isActive: true }]);
+  const res = await app.inject({ method: "GET", url, headers: h });
+  expect(res.json().channels[0].playsOn).toBe("unchecked");
+});
