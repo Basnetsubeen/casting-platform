@@ -149,6 +149,24 @@ describe("hls tuner", () => {
     expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
   });
 
+  it("a converted channel gets 20 s to start", async () => {
+    const { t, seen } = setup((async () => ({ url: "http://b/live/x/index.m3u8", converted: true })) as never);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
+  });
+
+  it("a plain string ticket still uses 10 s", async () => {
+    const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(seen).toHaveLength(1);
+  });
+
   it("a watch 503 is tune_failed and keeps the message", async () => {
     const { t, seen } = setup(post503("This channel is busy right now. Try another channel."));
     t.tune("c1");

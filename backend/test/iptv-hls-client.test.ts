@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 import { HlsClient } from "../src/iptv/hls-client.js";
 
-const settings = { interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true };
+const settings = { interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto" as const };
 
 async function fake() {
   const seen: unknown[] = [];
@@ -22,16 +22,24 @@ async function fake() {
 
 it("start sends sources in order with aac flags", async () => {
   const { app, seen, client } = await fake();
-  const r = await client.start({ id: "c1", kind: "TV" }, ["udp://a", "udp://b"], (s) => s === "udp://b", settings);
+  const r = await client.start({ id: "c1", kind: "TV" }, ["udp://a", "udp://b"], (s) => s === "udp://b", settings, () => false);
   expect(r).toBe("started");
-  expect(seen[0]).toEqual({ kind: "TV", sources: [{ url: "udp://a", audioIsAac: false }, { url: "udp://b", audioIsAac: true }], interfaceName: "eth1", maxChannels: 8 });
+  expect(seen[0]).toEqual({ kind: "TV", sources: [{ url: "udp://a", audioIsAac: false, video: "copy" }, { url: "udp://b", audioIsAac: true, video: "copy" }], interfaceName: "eth1", maxChannels: 8, maxConversions: "auto" });
   expect(await client.status()).toEqual({ running: 2, max: 8, channels: [] });
+  await app.close();
+});
+
+it("start sends video per source and maxConversions", async () => {
+  const { app, seen, client } = await fake();
+  await client.start({ id: "c1", kind: "TV" }, ["udp://a"], () => true, { ...settings, maxConversions: 3 }, () => true);
+  expect((seen[0] as { sources: unknown; maxConversions: unknown }).sources).toEqual([{ url: "udp://a", audioIsAac: true, video: "convert" }]);
+  expect((seen[0] as { maxConversions: unknown }).maxConversions).toBe(3);
   await app.close();
 });
 
 it("down when unreachable; status null; stop does not throw", async () => {
   const client = new HlsClient({ socketPath: join(tmpdir(), "nope.sock") });
-  expect(await client.start({ id: "c1", kind: "TV" }, ["udp://a"], () => false, settings)).toBe("down");
+  expect(await client.start({ id: "c1", kind: "TV" }, ["udp://a"], () => false, settings, () => false)).toBe("down");
   expect(await client.status()).toBeNull();
   await expect(client.stop("c1")).resolves.toBeUndefined();
 });

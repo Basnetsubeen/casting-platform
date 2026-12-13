@@ -3,20 +3,23 @@ import { API_BASE } from "../utils/apiBase";
 import type { Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
+const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its first segment
 const STALL_TICKS = 10; // seconds of no playback progress before a playing stream counts as dead
 const BUDGET_BACK_MS = 60_000; // playing this long after a recovery earns another one
 
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-async function watchTicket(channelId: string): Promise<string> {
+type Ticket = string | { url: string; converted?: boolean };
+async function watchTicket(channelId: string): Promise<Ticket> {
   const res = await fetch(`${API_BASE}/api/iptv/watch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId }) });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  return API_BASE + ((await res.json()) as { url: string }).url;
+  const { url, converted } = (await res.json()) as { url: string; converted?: boolean };
+  return { url: API_BASE + url, converted };
 }
 
-export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<string>; mount?: HTMLElement; controls?: boolean } = {}): Tuner & { lastMessage: string | null } {
+export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean } = {}): Tuner & { lastMessage: string | null } {
   const fetchTicket = opts.fetchTicket ?? watchTicket;
   const listeners = new Set<(e: TunerEvent) => void>();
   const emit = (e: TunerEvent) => listeners.forEach((cb) => cb(e));
@@ -46,7 +49,9 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         clearTimers();
         emit({ type: "failed", reason, source: channelId });
       };
-      timer = setTimeout(failNow, TUNE_TIMEOUT_MS);
+      let converted = false; // from the watch answer; the cold-start deadline starts at 10 s and is stretched once the answer says so
+      const deadline = () => (converted ? CONVERTED_TIMEOUT_MS : TUNE_TIMEOUT_MS);
+      timer = setTimeout(failNow, deadline());
 
       const v = (video = document.createElement("video"));
       v.className = "iptv-video";
@@ -89,7 +94,13 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       };
       const load = async () => {
         let url: string;
-        try { url = await fetchTicket(channelId); }
+        try {
+          const ticket = await fetchTicket(channelId);
+          url = typeof ticket === "string" ? ticket : ticket.url;
+          const was = converted;
+          converted = typeof ticket === "string" ? false : !!ticket.converted;
+          if (converted && !was && alive() && (state === "tuning" || state === "recovering")) { clearTimeout(timer); timer = setTimeout(failNow, deadline()); }
+        }
         catch (err) {
           if (!alive()) return;
           const status = (err as { status?: number }).status;

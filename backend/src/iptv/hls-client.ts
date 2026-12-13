@@ -25,11 +25,11 @@ export class HlsClient {
     });
   }
 
-  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings): Promise<StartResult> {
+  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean): Promise<StartResult> {
     try {
       const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {
         method: "PUT",
-        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url) })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels },
+        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions },
       });
       if (res.status < 200 || res.status > 299) { await res.body?.cancel(); return "down"; }
       const { result } = (await res.json()) as { result?: string };
@@ -54,11 +54,11 @@ export class HlsClient {
     try { await (await this.req(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" })).body?.cancel(); } catch { /* best effort */ }
   }
 
-  async status(): Promise<{ running: number; max: number; channels?: unknown[] } | null> {
+  async status(): Promise<{ running: number; max: number; channels?: unknown[]; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number } | null> {
     try {
       const res = await this.req("/status");
       if (!res.ok) { await res.body?.cancel(); return null; }
-      return (await res.json()) as { running: number; max: number; channels?: unknown[] };
+      return (await res.json()) as NonNullable<Awaited<ReturnType<HlsClient["status"]>>>;
     } catch { return null; }
   }
 }

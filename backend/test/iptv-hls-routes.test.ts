@@ -19,9 +19,10 @@ const rows = [
   { id: "c2", number: 2, name: "Old", kind: "TV", source: "udp://239.9.9.9:1234", backupSource: null, guideId: "old", isActive: true },
 ];
 const playable = (c: { source: string }) => c.source.startsWith("udp://239.1.");
+let plansOverride: ((c: { source: string }) => ReturnType<NonNullable<ChannelHealth["outsideLg"]>>) | null = null;
 const health: ChannelHealth = {
   ...noHealth,
-  outsideLg: (c) => ({ playsOn: playable(c) ? "all" : "lg-only-mpeg2", order: [c.source], aac: () => true, convert: () => false }),
+  outsideLg: (c) => plansOverride?.(c) ?? ({ playsOn: playable(c) ? "all" : "lg-only-mpeg2", order: [c.source], aac: () => true, convert: () => false }),
 };
 let settings: { phoneLiveTv: boolean };
 const db = {
@@ -56,6 +57,7 @@ let t: number;
 beforeEach(async () => {
   vi.clearAllMocks();
   settings = { phoneLiveTv: true };
+  plansOverride = null;
   t = Date.parse("2026-12-13T12:00:00Z");
   store = new MemoryWifiStore();
   ({ app } = await buildTestApp((a) => {
@@ -108,7 +110,7 @@ it("guest Wi-Fi matrix: off, no session, TERMS, CODE", async () => {
 it("a TV-network IP gets 200 and the playlist streams through", async () => {
   const res = await watch(TV_IP);
   expect(res.statusCode).toBe(200);
-  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }));
+  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }), expect.any(Function));
   const file = await live(res.json().url, TV_IP);
   expect(file.statusCode).toBe(200);
   expect(file.headers["content-type"]).toBe("application/vnd.apple.mpegurl");
@@ -251,7 +253,7 @@ it("a playlist 404 (iptv-hls restarted or idle-stopped) restarts the channel and
   let res = await live(url, TV_IP);
   expect(res.statusCode).toBe(503);
   expect(res.headers["retry-after"]).toBe("1");
-  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }));
+  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }), expect.any(Function));
   gone();
   hls.start.mockResolvedValueOnce("busy");
   res = await live(url, TV_IP);
@@ -310,4 +312,35 @@ it("viewers() on the registration counts recent /live fetches", async () => {
   expect(routes.viewers()).toBe(1);
   t += 30_000;
   expect(routes.viewers()).toBe(0);
+});
+
+const converted = (playsOn: "all-converted" | "lg-only-mpeg2-off") => (c: { source: string }) => ({ playsOn, order: [c.source], aac: () => true, convert: () => true });
+
+it("watch answer keeps url and adds converted", async () => {
+  plansOverride = converted("all-converted");
+  const body = (await watch(TV_IP)).json();
+  expect(body).toEqual({ url: expect.stringMatching(/^\/live\/.+\/index\.m3u8$/), converted: true });
+  expect((hls.start.mock.calls[0] as unknown[])[4]).toBeTypeOf("function");
+  plansOverride = null;
+  expect((await watch(TV_IP)).json().converted).toBe(false);
+});
+
+it("all-converted channels appear in the lineup and guide and can be watched", async () => {
+  plansOverride = converted("all-converted");
+  expect((await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: TV_IP })).json()).toHaveLength(2);
+  expect(Object.keys((await app.inject({ url: "/api/iptv/hls/guide", remoteAddress: TV_IP })).json())).toEqual(["c1", "c2"]);
+  expect((await watch(TV_IP, "c2")).statusCode).toBe(200);
+});
+
+it("turning a channel's conversion off ends its playlist", async () => {
+  plansOverride = converted("all-converted");
+  const { url } = (await watch(TV_IP)).json();
+  expect((await live(url, TV_IP)).statusCode).toBe(200);
+  plansOverride = converted("lg-only-mpeg2-off");
+  expect((await live(url, TV_IP)).statusCode).toBe(404);
+});
+
+it("the lineup query selects convert", async () => {
+  await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: TV_IP });
+  expect(db.iptvChannel.findMany.mock.calls[0][0]).toMatchObject({ select: { convert: true } });
 });

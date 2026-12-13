@@ -5,6 +5,7 @@ import { channelScope } from "../fleet/editions.js";
 import { guestAccess } from "./guest-access.js";
 import { guideFor } from "./guide.js";
 import type { HlsClient } from "./hls-client.js";
+import { playsOutsideLg } from "./plays.js";
 import { noHealth, type ChannelHealth } from "./routes.js";
 import { getIptvSettings, type IptvSettings } from "./settings.js";
 import { Tickets } from "./tickets.js";
@@ -31,7 +32,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   const playable = async (query: unknown) => {
     const settings = await getIptvSettings(db);
     return (await db.iptvChannel.findMany({ where: { isActive: true, ...await channelScope(db, query) }, orderBy: { number: "asc" }, select: listFields }))
-      .filter((c) => outsideLg(c, settings).playsOn === "all");
+      .filter((c) => playsOutsideLg(outsideLg(c, settings).playsOn));
   };
 
   app.get("/api/iptv/hls/channels", async (req, reply) => {
@@ -47,8 +48,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   });
 
   /** Asks iptv-hls to run the channel; on busy/down answers the 503 for the guest and returns the reply. */
-  const startOrRefuse = async (channel: { id: string; kind: "TV" | "RADIO" }, plan: ReturnType<typeof outsideLg>, reply: FastifyReply) => {
-    const result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, await getIptvSettings(db));
+  const startOrRefuse = async (channel: { id: string; kind: "TV" | "RADIO" }, plan: ReturnType<typeof outsideLg>, settings: IptvSettings, reply: FastifyReply) => {
+    const result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     return null;
@@ -73,18 +74,18 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const channel = await db.iptvChannel.findUnique({ where: { id: parsed.data.channelId } });
     const settings = await getIptvSettings(db);
     const plan = channel?.isActive ? outsideLg(channel, settings) : null;
-    if (!channel || plan?.playsOn !== "all") return reply.notFound("Channel is unavailable");
-    let result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings);
+    if (!channel || !plan || !playsOutsideLg(plan.playsOn)) return reply.notFound("Channel is unavailable");
+    let result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
     if (result === "busy") {
       // The guest's own previous channel may be holding the last slot: free it and try once more.
       // Wait for the stop, so the retry finds the slot free (onLeave's own stop is not awaited).
       await Promise.all(tickets.dropOthers(req.ip, channel.id).map((id) => hls.stop(id)));
-      result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings);
+      result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
     }
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
-    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8` };
+    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]) };
   });
 
   app.get("/live/:ticket/:file", async (req, reply) => {
@@ -101,10 +102,14 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       tickets.verified(ticket);
     }
     let channel: Awaited<ReturnType<typeof db.iptvChannel.findUnique>> = null;
+    let settings: IptvSettings | undefined;
+    let plan: ReturnType<typeof outsideLg> | undefined;
     if (file === "index.m3u8") {
       // Only the playlist (every few seconds), not each segment: a channel switched off or no longer playable ends here.
       channel = await db.iptvChannel.findUnique({ where: { id: held.channelId } });
-      if (!channel?.isActive || outsideLg(channel, await getIptvSettings(db)).playsOn !== "all") {
+      settings = await getIptvSettings(db);
+      plan = channel?.isActive ? outsideLg(channel, settings) : undefined;
+      if (!channel || !plan || !playsOutsideLg(plan.playsOn)) {
         tickets.drop(ticket);
         return reply.notFound();
       }
@@ -119,7 +124,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (status === 404 && channel) {
       // iptv-hls restarted or stopped the channel when idle: start it again and let the player poll, so playback heals.
       body?.destroy();
-      return (await startOrRefuse(channel, outsideLg(channel, await getIptvSettings(db)), reply)) ?? reply.code(503).header("Retry-After", "1").send();
+      return (await startOrRefuse(channel, plan!, settings!, reply)) ?? reply.code(503).header("Retry-After", "1").send();
     }
     reply.code(status);
     if (headers["content-type"]) reply.type(headers["content-type"]);
