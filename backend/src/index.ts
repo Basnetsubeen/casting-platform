@@ -2,6 +2,7 @@ import { startReporter } from "./fleet/reporter.js";
 import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
+import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
@@ -455,6 +456,7 @@ registerLocalInfoRoutes(app);
 const roomDevices = registerTablets(app, prisma);
 registerTvPairing(app, prisma);
 registerTvRoom(app, prisma);
+registerGuestStaffRoutes(app, prisma);
 
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
