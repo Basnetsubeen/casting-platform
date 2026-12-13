@@ -30,7 +30,7 @@ beforeEach(() => {
     return new Response(JSON.stringify({ ...room, now: new Date().toISOString() }), { status: 200 });
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 const press = (key: string) => act(async () => { fireEvent.keyDown(document.activeElement ?? window, { key }); });
 
@@ -56,6 +56,7 @@ describe("GuestServicesView", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Extra towels" }));
     expect(screen.getByText("Send “Extra towels” to the front desk?")).toBeTruthy();
     expect(posts).toEqual([]);
+    await press("ArrowLeft");
     await press("Enter");
     await waitFor(() => expect(posts).toEqual([{ stay: "stay1", command: { type: "request", optionId: "o1" } }]));
     expect(await screen.findByText("Sent")).toBeTruthy();
@@ -97,6 +98,92 @@ describe("GuestServicesView", () => {
     expect([at.getHours(), at.getMinutes()]).toEqual([7, 0]);
     expect(at.getTime()).toBeGreaterThan(Date.now());
     expect(at.getTime() - Date.now()).toBeLessThanOrEqual(26 * 3600_000);
+  });
+
+  it("Down moves past the time dials without changing them; OK, Up, OK changes the hour", async () => {
+    room.survey = { id: "s1", title: "Your stay", questions: ["How was your room?"] };
+    render(<GuestServicesView {...props} />);
+    (await screen.findByRole("button", { name: "Extra towels" })).focus();
+    const hourDial = screen.getByRole("spinbutton", { name: "Hour" });
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(hourDial);
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(screen.getByRole("slider", { name: "How was your room?" }));
+    expect(hourDial.getAttribute("aria-valuenow")).toBe("7");
+    hourDial.focus();
+    await press("Enter"); await press("ArrowUp"); await press("Enter");
+    expect(hourDial.getAttribute("aria-valuenow")).toBe("8");
+    await press("ArrowUp");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Extra towels" }));
+    expect(hourDial.getAttribute("aria-valuenow")).toBe("8");
+  });
+
+  it("Back on an editing dial leaves edit mode, not the screen", async () => {
+    render(<GuestServicesView {...props} />);
+    const hourDial = await screen.findByRole("spinbutton", { name: "Hour" });
+    hourDial.focus();
+    await press("Enter");
+    await press("Escape");
+    await press("ArrowUp");
+    expect(hourDial.getAttribute("aria-valuenow")).toBe("7");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Extra towels" }));
+  });
+
+  it("pickers start at the current call's time", async () => {
+    const at = new Date(Date.now() + 3600_000);
+    at.setMinutes(30, 0, 0);
+    room.wakeUp = { at: at.toISOString(), snoozedUntil: null, answeredAt: null, state: "upcoming" };
+    render(<GuestServicesView {...props} />);
+    expect((await screen.findByRole("spinbutton", { name: "Hour" })).getAttribute("aria-valuenow")).toBe(String(at.getHours()));
+    expect(screen.getByRole("spinbutton", { name: "Minute" }).getAttribute("aria-valuenow")).toBe("30");
+  });
+
+  it("the confirm opens on Back, and Back closes it", async () => {
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Extra towels" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
+    await press("Escape");
+    expect(screen.queryByText("Send “Extra towels” to the front desk?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Extra towels" })).toBeTruthy();
+    expect(posts).toEqual([]);
+  });
+
+  it("a second Send press is ignored", async () => {
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Extra towels" }));
+    await press("ArrowLeft");
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+      fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    });
+    await screen.findByText("Sent");
+    expect(posts.length).toBe(1);
+  });
+
+  it("Cancel posts cancel and Clear posts a null wake-up", async () => {
+    room.requests = [{ id: "r9", title: "Iron", createdAt: new Date().toISOString(), doneAt: null, source: "tv" }];
+    room.wakeUp = { at: new Date(Date.now() + 3600_000).toISOString(), snoozedUntil: null, answeredAt: null, state: "upcoming" };
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(posts).toEqual([{ stay: "stay1", command: { type: "cancel", id: "r9" } }]));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(posts[1]).toEqual({ stay: "stay1", command: { type: "wake", at: null } }));
+  });
+
+  it("clears an error on the next navigation key, and a new stay starts clean", async () => {
+    room.survey = { id: "s1", title: "Your stay", questions: ["How was your room?"] };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send feedback" }));
+    expect(screen.getByText("Answer every question.")).toBeTruthy();
+    await press("ArrowUp");
+    expect(screen.queryByText("Answer every question.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Extra towels" }));
+    room.stay = "stay2";
+    // The next poll brings the new stay: the open confirm is gone.
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.queryByText("Send “Extra towels” to the front desk?")).toBeNull();
+    vi.useRealTimers();
   });
 });
 

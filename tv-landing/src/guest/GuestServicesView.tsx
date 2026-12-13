@@ -17,20 +17,33 @@ export function nextWakeAt(h: number, m: number, serverNow: number): string {
   return d.toISOString();
 }
 
-/** A remote-controlled value: `inc`/`dec` keys step it; other keys fall through to the row navigation. */
-function Dial({ role, label, value, min, max, row, inc, dec, step, text, children }: {
+/**
+ * A remote-controlled value: `inc`/`dec` keys step it; other keys fall through to the row navigation.
+ * With `edit`, it changes only after OK (so Up/Down still move between rows); OK or Back leaves edit mode.
+ */
+function Dial({ role, label, value, min, max, row, inc, dec, step, text, edit, children }: {
   role: "spinbutton" | "slider"; label: string; value: number; min: number; max: number; row: string;
-  inc: string; dec: string; step(d: 1 | -1): void; text: string; children: ReactNode;
+  inc: string; dec: string; step(d: 1 | -1): void; text: string; edit?: boolean; children: ReactNode;
 }) {
+  const [editing, setEditing] = useState(false);
+  const live = !edit || editing;
   const onKeyDown = (e: ReactKeyboardEvent) => {
     const d = e.key === inc ? 1 : e.key === dec ? -1 : 0;
-    if (!d) return;
-    e.preventDefault();
-    step(d);
+    if (edit && (["Enter", "Select", "OK"].includes(e.key) || (editing && (isBack(e.key) || e.key === "Back")))) {
+      e.preventDefault();
+      if (!e.repeat) setEditing(!editing && ["Enter", "Select", "OK"].includes(e.key));
+    } else if (d && live) {
+      e.preventDefault();
+      step(d);
+    }
   };
   return (
     <div role={role} aria-label={label} aria-valuenow={value} aria-valuemin={min} aria-valuemax={max} aria-valuetext={text}
-      tabIndex={0} data-row={row} className="gs-dial" onKeyDown={onKeyDown}>{children}</div>
+      tabIndex={0} data-row={row} className={`gs-dial${editing ? " is-editing" : ""}`} onKeyDown={onKeyDown} onBlur={() => setEditing(false)}>
+      {editing && <span className="gs-dial__arrow" aria-hidden>▲</span>}
+      {children}
+      {editing && <span className="gs-dial__arrow" aria-hidden>▼</span>}
+    </div>
   );
 }
 
@@ -56,13 +69,20 @@ function Survey({ survey, send }: { survey: NonNullable<RoomState["survey"]>; se
 
 /** Guest services on the room TV: requests to the front desk, the wake-up call and the stay survey, all by remote. */
 export function GuestServicesView(p: TileViewProps) {
-  const { state, paired, clockOffsetMs, act } = useRoomState();
+  const room = useRoomState();
+  // A new stay remounts the screen, so a new guest never sees the last guest's confirm, error or thank-you.
+  return <Screen key={room.state?.stay ?? ""} {...p} {...room} />;
+}
+
+function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & ReturnType<typeof useRoomState>) {
+  const call = state?.wakeUp && (state.wakeUp.state === "upcoming" || state.wakeUp.state === "ringing") ? state.wakeUp : null;
+  const callAt = call ? new Date(call.snoozedUntil ?? call.at) : null;
   const [setup, setSetup] = useState(false);
   const [confirm, setConfirm] = useState<{ id: string; title: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [thanked, setThanked] = useState(false);
-  const [hour, setHour] = useState(7);
-  const [minute, setMinute] = useState(0);
+  const [hour, setHour] = useState(callAt?.getHours() ?? 7);
+  const [minute, setMinute] = useState(callAt?.getMinutes() ?? 0);
   const root = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
   const latest = useRef({ confirm });
@@ -81,6 +101,7 @@ export function GuestServicesView(p: TileViewProps) {
   // Remote navigation: Up/Down between rows, Left/Right within a row, OK presses. Bubble phase, so the room overlay wins.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key.startsWith("Arrow")) setError(null);
       if (e.defaultPrevented) return;
       if (isBack(e.key) || e.key === "Back") {
         e.preventDefault();
@@ -111,7 +132,7 @@ export function GuestServicesView(p: TileViewProps) {
 
   // Keep the remote's focus inside the screen as sections appear and disappear.
   useEffect(() => {
-    if (root.current && !root.current.contains(document.activeElement)) root.current.querySelector<HTMLElement>("[data-row]")?.focus();
+    if (root.current && !root.current.contains(document.activeElement)) (root.current.querySelector<HTMLElement>("[data-autofocus]") ?? root.current.querySelector<HTMLElement>("[data-row]"))?.focus();
   });
 
   if (setup) return <SetupTvView onDone={() => setSetup(false)} onCancel={() => setSetup(false)} />;
@@ -135,13 +156,13 @@ export function GuestServicesView(p: TileViewProps) {
         <div className="gs-row">
           <button type="button" className="gs-button" data-row="confirm"
             onClick={() => void run({ type: "request", optionId: confirm.id }).then(() => setConfirm(null))}>Send</button>
-          <button type="button" className="gs-button" data-row="confirm" onClick={() => setConfirm(null)}>Back</button>
+          {/* Back first in focus: a quick double OK on a card must not send. */}
+          <button type="button" className="gs-button" data-row="confirm" data-autofocus onClick={() => setConfirm(null)}>Back</button>
         </div>
       </div>
     );
   } else {
     const requests = [...state.requests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const call = state.wakeUp && (state.wakeUp.state === "upcoming" || state.wakeUp.state === "ringing") ? state.wakeUp : null;
     body = (
       <>
         <section className="gs-section" aria-label="Requests">
@@ -176,15 +197,15 @@ export function GuestServicesView(p: TileViewProps) {
           <h2 className="gs-heading">Wake-up call</h2>
           {call && (
             <div className="gs-row">
-              <p className="gs-copy">Wake-up call set for {hhmm(call.snoozedUntil ?? call.at)}</p>
+              <p className="gs-copy">Wake-up call set for {hhmm(callAt!.toISOString())}</p>
               <button type="button" className="gs-button gs-button--small" data-row="wake-current" onClick={() => void run({ type: "wake", at: null })}>Clear</button>
             </div>
           )}
           <div className="gs-row">
-            <Dial role="spinbutton" label="Hour" value={hour} min={0} max={23} row="wake" inc="ArrowUp" dec="ArrowDown" text={pad(hour)}
+            <Dial role="spinbutton" label="Hour" value={hour} min={0} max={23} row="wake" inc="ArrowUp" dec="ArrowDown" edit text={pad(hour)}
               step={(d) => setHour((h) => (h + d + 24) % 24)}>{pad(hour)}</Dial>
             <span className="gs-colon" aria-hidden>:</span>
-            <Dial role="spinbutton" label="Minute" value={minute} min={0} max={55} row="wake" inc="ArrowUp" dec="ArrowDown" text={pad(minute)}
+            <Dial role="spinbutton" label="Minute" value={minute} min={0} max={55} row="wake" inc="ArrowUp" dec="ArrowDown" edit text={pad(minute)}
               step={(d) => setMinute((m) => (m + d * 5 + 60) % 60)}>{pad(minute)}</Dial>
             <button type="button" className="gs-button" data-row="wake" aria-label="Set wake-up call"
               onClick={() => void run({ type: "wake", at: nextWakeAt(hour, minute, Date.now() + clockOffsetMs) })}>Set</button>

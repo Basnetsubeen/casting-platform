@@ -145,3 +145,5 @@
 .gs-status--done { color: var(--ec-on-night-muted, #b5aea2); }
 .gs-confirm { display: grid; gap: 48px; justify-items: start; }
 .gs-confirm__title { margin: 0; font-family: var(--ec-headline, Georgia, serif); font-size: 64px; line-height: 1.2; }
+.gs-dial.is-editing { display: inline-flex; flex-direction: column; align-items: center; border-color: var(--ec-brass-light, #c8a86b); background: var(--ec-brass-light, #c8a86b); color: var(--ec-night, #1c1e22); }
+.gs-dial__arrow { font-size: 28px; line-height: 1; }
