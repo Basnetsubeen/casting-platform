@@ -67,8 +67,8 @@ it("pairs once: a 64-hex token replaces the code, a second use fails, 13 misses 
 
 it("roomTvFor rejects missing, unknown, deleted and inactive-room TVs and refreshes lastSeen at most once a minute", async () => {
   const find = vi.fn();
-  const update = vi.fn();
-  const db = { roomTv: { findUnique: find, update } } as unknown as PrismaClient;
+  const update = vi.fn().mockResolvedValue({ count: 1 });
+  const db = { roomTv: { findUnique: find, updateMany: update } } as unknown as PrismaClient;
   const req = (h?: string) => ({ headers: h ? { "x-room-tv": h } : {} }) as never;
   const secret = "a".repeat(64);
   expect(await roomTvFor(db, req())).toBeNull();
@@ -85,4 +85,8 @@ it("roomTvFor rejects missing, unknown, deleted and inactive-room TVs and refres
   find.mockResolvedValueOnce({ id: "tv1", lastSeen: new Date(Date.now() - 120_000), room: { isActive: true } });
   await roomTvFor(db, req(secret));
   expect(update).toHaveBeenCalledWith({ where: { id: "tv1" }, data: { lastSeen: expect.any(Date) } });
+  // A TV removed between the lookup and the refresh still yields its normal result, not a P2025.
+  update.mockResolvedValueOnce({ count: 0 });
+  find.mockResolvedValueOnce({ id: "tv1", lastSeen: null, room: { isActive: true } });
+  expect((await roomTvFor(db, req(secret)))?.tv.id).toBe("tv1");
 });

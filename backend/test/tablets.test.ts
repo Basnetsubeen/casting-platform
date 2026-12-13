@@ -89,3 +89,30 @@ it("blocks guest Wi-Fi, withholds expired guest details and rejects stale action
   expect(roomTablet.update).not.toHaveBeenCalled();
   await app.close();
 });
+
+it("accepts only active request options, saved with source ipad, and sets the alarm through setWake", async () => {
+  const { app, tx } = await setup();
+  const t = tx as typeof tx & Record<string, unknown>;
+  const requestOption = { findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ id: "o1" }) };
+  const roomRequest = { createMany: vi.fn() };
+  const wakeUpCall = { findUnique: vi.fn().mockResolvedValue({ roomId: "r1", at: new Date(Date.now() - 60_000),
+    snoozedUntil: null, answeredAt: null }), update: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() };
+  Object.assign(t, { requestOption, roomRequest, wakeUpCall });
+  tx.$queryRaw.mockResolvedValue([{ roomId: "r1" }]);
+  tx.room.findUniqueOrThrow.mockResolvedValue({ isActive: true, guestDisplayName: "Guest" });
+  const send = (command: object) => app.inject({ method: "POST", url: "/api/tablet/actions",
+    headers: { cookie: "hotelTablet=" + "d".repeat(64) }, payload: { stay: randomUUID(), command } });
+  const gone = await send({ type: "request", title: "Champagne" });
+  expect([gone.statusCode, gone.json().message]).toEqual([400, "Request unavailable."]);
+  expect(requestOption.findFirst).toHaveBeenCalledWith({ where: { title: "Champagne", isActive: true } });
+  expect((await send({ type: "request", title: "Water" })).statusCode).toBe(200);
+  expect(roomRequest.createMany).toHaveBeenCalledWith({ data: [{ roomId: "r1", title: "Water", source: "ipad" }], skipDuplicates: true });
+  expect((await send({ type: "alarm", at: null })).statusCode).toBe(200);
+  expect(wakeUpCall.deleteMany).not.toHaveBeenCalled();
+  expect(wakeUpCall.update).toHaveBeenCalledWith({ where: { roomId: "r1" }, data: { answeredAt: expect.any(Date) } });
+  const at = new Date(Date.now() + 3600_000).toISOString();
+  expect((await send({ type: "alarm", at })).statusCode).toBe(200);
+  expect(wakeUpCall.upsert.mock.calls[0][0].create).toEqual({ roomId: "r1", at: new Date(at), setBy: "ipad" });
+  expect((await send({ type: "alarm", at: new Date(Date.now() - 1000).toISOString() })).statusCode).toBe(400);
+  await app.close();
+});

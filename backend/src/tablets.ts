@@ -2,17 +2,17 @@ import {mediaPolicy,roomMedia} from "./fleet/editions.js";
 import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
 import { createHash, randomBytes } from "node:crypto";
-import type { PrismaClient, Room } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { requirePermission } from "./auth.js";
 import { fromGuestWifi } from "./guest-network.js";
+import { occupied } from "./guest-services/occupied.js";
+import { setWake, validWakeTime } from "./guest-services/wake.js";
 import { control, roomControls, scene, temperature } from "./room-controls.js";
 
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
-const occupied = (room: Room) => room.isActive && Boolean(room.guestDisplayName?.trim() || room.reservationId)
-  && (!room.guestDeparture || room.guestDeparture.getTime() > Date.now());
 const slot = z.enum(["morning", "focus", "movie", "night"]);
 const routine = z.object({
   scene: scene.optional(),
@@ -26,7 +26,7 @@ const request = z.discriminatedUnion("type", [
   z.object({ type: z.literal("routine"), slot, settings: routine.nullable() }).strict(),
   z.object({ type: z.literal("privacy"), value: z.boolean() }).strict(),
   z.object({ type: z.literal("alarm"), at: z.string().datetime().nullable() }).strict(),
-  z.object({ type: z.literal("request"), title: z.enum(["Housekeeping", "Fresh towels", "Water", "Front desk", "Dining assistance", "Concierge"]) }).strict(),
+  z.object({ type: z.literal("request"), title: z.string().min(1).max(60) }).strict(),
   z.object({ type: z.literal("cancel"), id: z.string().max(80) }).strict(),
   ...control.options,
 ]);
@@ -124,9 +124,10 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [policy, info, menus, services, announcements, channels], requests] = await Promise.all([
+    const [hardware, [policy, info, menus, services, announcements, channels], requests, options] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
+      db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
     ]);
     const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia},wakeUpCall:{select:{at:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
@@ -136,7 +137,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
     return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: current.room.wakeUpCall?.at ?? null,
-      requests, hardware, menus, services, features,
+      requests, requestOptions: options.map(o => o.title), hardware, menus, services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
       announcements, routines: routines.parse(current.routines),
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
@@ -175,17 +176,17 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
             await tx.roomTablet.update({ where: { roomId }, data: { privacy: command.value } });
             break;
           case "alarm": {
+            const now = new Date();
             const wakeAt = command.at ? new Date(command.at) : null;
-            if (wakeAt && (wakeAt.getTime() <= Date.now() || wakeAt.getTime() > Date.now() + 26 * 3600_000)) {
-              return reply.badRequest("Choose a time within the next day.");
-            }
-            if (wakeAt) await tx.wakeUpCall.upsert({ where: { roomId }, create: { roomId, at: wakeAt, setBy: "ipad" },
-              update: { at: wakeAt, setBy: "ipad", snoozedUntil: null, answeredAt: null, handledAt: null } });
-            else await tx.wakeUpCall.deleteMany({ where: { roomId } });
+            if (wakeAt && !validWakeTime(wakeAt, now)) return reply.badRequest("Choose a time within the next day.");
+            await setWake(tx, roomId, wakeAt, "ipad", now);
             break;
           }
           case "request":
-            await tx.roomRequest.createMany({ data: [{ roomId, title: command.title }], skipDuplicates: true });
+            if (!await tx.requestOption.findFirst({ where: { title: command.title, isActive: true } })) {
+              return reply.badRequest("Request unavailable.");
+            }
+            await tx.roomRequest.createMany({ data: [{ roomId, title: command.title, source: "ipad" }], skipDuplicates: true });
             break;
           case "cancel": {
             const result = await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });

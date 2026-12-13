@@ -12,7 +12,7 @@ export async function roomTvFor(db: PrismaClient, req: FastifyRequest): Promise<
   if (!found?.room.isActive) return null;
   const { room, ...tv } = found;
   if (!tv.lastSeen || Date.now() - tv.lastSeen.getTime() > 60_000) {
-    await db.roomTv.update({ where: { id: tv.id }, data: { lastSeen: new Date() } });
+    await db.roomTv.updateMany({ where: { id: tv.id }, data: { lastSeen: new Date() } });
   }
   return { tv, room };
 }
