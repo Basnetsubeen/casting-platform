@@ -82,6 +82,7 @@ export default function ConfigApp() {
   const cast = useCastSessions(token);
 
   const [section, setSection] = useState<Section>("network");
+  const [gatewayDirty, setGatewayDirty] = useState(false);
 
   useEffect(() => {
     const open = () => {
@@ -93,6 +94,8 @@ export default function ConfigApp() {
     return () => window.removeEventListener("hashchange", open);
   }, []);
   const selectSection = (id: string) => {
+    if (section === "network" && id !== section && gatewayDirty &&
+        !confirm("Leave without saving your port changes? Choose Cancel to save a draft first.")) return;
     setSection(id as Section);
     const hash = id.startsWith("wifi-") ? "#" + id : "";
     window.history.replaceState(window.history.state, "", location.pathname + location.search + hash);
@@ -160,135 +163,12 @@ export default function ConfigApp() {
       <div className={section === "wifi-portal" ? "portal-studio" : section === "wifi-plans" ? "property-plans" : "property-settings-panel"}>
           {section === "local-info" && <LocalInfoPanel />}
 
-          {!site.loaded && (
+          {section !== "network" && !site.loaded && (
             <p style={{ color: "var(--muted)" }}>Loading configuration…</p>
           )}
 
           {section === "network" && token && can("network.manage") && (
-            <div>
-              <GatewayPanel token={token} />
-              <details style={{marginTop:32}} className="property-fields">
-                <summary style={{cursor:"pointer"}}>Legacy site records · reference only</summary>
-              {site.loaded && (
-                <>
-                  <h2 style={{ marginTop: 0 }}>Management network</h2>
-                  <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
-                    Stored on the API as the record of intent for this property's management network.
-                    These reference fields do not control interfaces. Use the gateway editor above.
-                  </p>
-                  <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
-                    {(
-                      [
-                        ["address", "Management address"],
-                        ["netmask", "Netmask"],
-                        ["gateway", "Gateway"],
-                        ["dnsPrimary", "Primary DNS"],
-                        ["dnsSecondary", "Secondary DNS"],
-                      ] as const
-                    ).map(([key, lab]) => (
-                      <div key={key}>
-                        <label style={labelStyle}>{lab}</label>
-                        <input
-                          style={fieldStyle}
-                          value={p.managementNetwork?.[key] ?? ""}
-                          onChange={(e) =>
-                            updatePayload({
-                              managementNetwork: {
-                                ...p.managementNetwork,
-                                [key]: e.target.value,
-                              },
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-
-                  <h2>Legacy IPTV subnet</h2>
-                  <div style={{ display: "grid", gap: "14px", marginBottom: "16px" }}>
-                    {(
-                      [
-                        ["address", "IPTV interface address"],
-                        ["netmask", "Netmask"],
-                        ["gateway", "Gateway"],
-                        ["dhcpMin", "Address range (min)"],
-                        ["dhcpMax", "Address range (max)"],
-                      ] as const
-                    ).map(([key, lab]) => (
-                      <div key={key}>
-                        <label style={labelStyle}>{lab}</label>
-                        <input
-                          style={fieldStyle}
-                          value={p.iptvNetwork?.[key] ?? ""}
-                          onChange={(e) =>
-                            updatePayload({
-                              iptvNetwork: {
-                                ...p.iptvNetwork,
-                                [key]: e.target.value,
-                              },
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                    <div>
-                      <label style={labelStyle}>Lease time (seconds)</label>
-                      <input
-                        type="number"
-                        style={fieldStyle}
-                        value={p.iptvNetwork?.leaseSeconds ?? 86400}
-                        onChange={(e) =>
-                          updatePayload({
-                            iptvNetwork: {
-                              ...p.iptvNetwork,
-                              leaseSeconds: Number(e.target.value) || 0,
-                            },
-                          })
-                        }
-                      />
-                    </div>
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={p.iptvNetwork?.dhcpEnabled ?? true}
-                        onChange={(e) =>
-                          updatePayload({
-                            iptvNetwork: {
-                              ...p.iptvNetwork,
-                              dhcpEnabled: e.target.checked,
-                            },
-                          })
-                        }
-                      />
-                      <span style={{ fontSize: "14px" }}>DHCP enabled for IPTV range</span>
-                    </label>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => site.save()}
-                    disabled={site.saving}
-                    style={{
-                      padding: "12px 22px",
-                      background: teal,
-                      color: "white",
-                      border: "none",
-                      borderRadius: "6px",
-                      cursor: site.saving ? "wait" : "pointer",
-                      fontWeight: 600,
-                    }}
-                  >
-                    {site.saving ? "Saving…" : "Save reference fields"}
-                  </button>
-                  {site.saveMessage && (
-                    <span style={{ marginLeft: "12px", fontSize: "14px", color: "var(--muted)" }}>
-                      {site.saveMessage}
-                    </span>
-                  )}
-                </>
-              )}
-              </details>
-            </div>
+            <GatewayPanel token={token} onDirty={setGatewayDirty} />
           )}
 
           {section === "vod" && (

@@ -9,9 +9,10 @@ import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
 import { checkPlan, upgrade } from "./plan.js";
-import { PHYSICAL_PORTS, type PortsConfig, type ZoneConfig } from "./types.js";
+import { defaultPortsConfig, PHYSICAL_PORTS, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
+type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
 type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string };
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
@@ -41,11 +42,12 @@ export async function inventory(simulation: boolean) {
 }
 const command = z
   .object({
-    action: z.enum(["preview", "apply", "confirm", "revert"]),
+    action: z.enum(["saveDraft", "deleteDraft", "preview", "apply", "confirm", "revert"]),
     actor: z.string().min(1).max(200),
     base: z.string(),
     plan: z.unknown().optional(),
     changeId: z.string().optional(),
+    draftId: z.string().uuid().optional(),
   })
   .strict();
 async function read<T>(path: string, fallback: T): Promise<T> {
@@ -58,7 +60,7 @@ async function read<T>(path: string, fallback: T): Promise<T> {
 }
 async function write(path: string, data: unknown) {
   await fs.mkdir(dirname(path), { recursive: true });
-  await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600 });
+  await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600, flush: true });
   await fs.rename(path + ".tmp", path);
 }
 async function portalReady(expected: string) {
@@ -88,6 +90,23 @@ async function portalReady(expected: string) {
   }
   throw Error("Portal did not confirm the guest policy");
 }
+export function firstBootPlan(ids: string[], zones: ZoneConfig): PortsConfig {
+  const defaults = upgrade(defaultPortsConfig(), zones);
+  const present = defaults.ports.filter((p) => ids.includes(p.portId));
+  if (present.length < 3 || present[0].portId !== "port1" || present[1].portId !== "port2")
+    throw Error("Check the appliance port map. WAN and guest require port1 and port2 on first boot.");
+  // Port 5 remains management on larger boards. A three-port unit has no spare IPTV trunk.
+  if (!present.some((p) => p.role === "CORPORATE")) {
+    const last = present.length - 1;
+    const id = present[last].portId;
+    present[last] = { ...defaults.ports.find((p) => p.role === "CORPORATE")!, portId: id, interfaceName: id };
+  }
+  const config = { ...defaults, ports: present };
+  const issues = checkPlan(config);
+  if (issues.length) throw Error(issues.join(" · "));
+  return config;
+}
+
 export class Gateway {
   constructor(
     private paths: ApplyPaths,
@@ -97,6 +116,9 @@ export class Gateway {
   ) {}
   private get marker() {
     return this.paths.portsConfigPath + ".pending";
+  }
+  private get draftPath() {
+    return this.paths.portsConfigPath + ".draft";
   }
   private get audit() {
     return this.paths.portsConfigPath + ".history";
@@ -123,10 +145,17 @@ export class Gateway {
           },
       );
     const pending = await read<Pending | null>(this.marker, null);
+    const draft = await read<Draft | null>(this.draftPath, null);
+    const base = revision(live);
+    const stale =
+      draft &&
+      (draft.base !== base ||
+        draft.plan.ports.map((p) => p.portId).join() !== config.ports.map((p) => p.portId).join());
     return {
+      draft: draft && { ...draft, stale },
       ports,
       config,
-      base: revision(live),
+      base,
       simulation: this.options.simulation,
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
@@ -211,6 +240,22 @@ export class Gateway {
   }
   async startup() {
     await this.recover(true);
+    if (!this.options.simulation) {
+      // Only initialise an empty disk. Never renumber an existing site's roles on reboot.
+      const file = this.paths.portsConfigPath;
+      const fresh = await fs.stat(file).then(
+        () => false,
+        (e) => {
+          if (e.code === "ENOENT") return true;
+          throw e;
+        },
+      );
+      if (fresh) {
+        await this.runner.run("udevadm", ["settle", "--timeout=15"]);
+        const ids = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
+        if (ids.length >= 3) await savePortsConfig(firstBootPlan(ids, this.zones), file);
+      }
+    }
     await this.protect(await loadPortsConfig(this.paths.portsConfigPath));
   }
   private async revert(p: Pending, actor: string, reason: string) {
@@ -232,7 +277,8 @@ export class Gateway {
     if (action === "confirm" || action === "revert") {
       if (
         action === "confirm" &&
-        current.config.ports.length !== (await loadPortsConfig(this.paths.portsConfigPath)).ports.length
+        current.config.ports.map((p) => p.portId).join() !==
+          (await loadPortsConfig(this.paths.portsConfigPath)).ports.map((p) => p.portId).join()
       )
         return error("Port inventory changed. Revert and check connections.");
       if (!pending || changeId !== pending.id) return error("This change is no longer pending.");
@@ -242,10 +288,23 @@ export class Gateway {
         await this.protect(current.config);
         await this.record(actor, "Confirmed", [pending.id]);
         await fs.unlink(this.marker);
+        // A saved draft stays available through a revert or timeout.
+        if (current.draft && revision(current.draft.plan) === base)
+          await fs.unlink(this.draftPath).catch((err) => console.error("Draft cleanup failed", err));
       }
       return { status: 200, body: await this.state() };
     }
     if (pending) return error("Confirm or revert the pending change first.");
+    if (action === "saveDraft" || action === "deleteDraft") {
+      if (current.draft?.id !== parsed.data.draftId)
+        return error("Another administrator changed the draft. Reload before saving.");
+      if (action === "deleteDraft") {
+        if (!current.draft) return error("There is no saved draft.");
+        await fs.unlink(this.draftPath);
+        await this.record(actor, "Draft deleted", [current.draft.id]);
+        return { status: 200, body: await this.state() };
+      }
+    }
     const next = plan as PortsConfig;
     const issues = checkPlan(next);
     if (issues.length) return error(issues.join(" · "), 400);
@@ -269,6 +328,12 @@ export class Gateway {
         changes.push(key + " · " + next[key]!.length);
     if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
     if (!changes.length) return error("There are no changes to apply.", 400);
+    if (action === "saveDraft") {
+      const draft: Draft = { id: randomUUID(), actor, time: Date.now(), base, plan: next };
+      await write(this.draftPath, draft);
+      await this.record(actor, "Draft saved", [draft.id, ...changes]);
+      return { status: 200, body: await this.state() };
+    }
     if (action === "preview") {
       const files = generateNetworkdFiles(next, this.zones);
       return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };

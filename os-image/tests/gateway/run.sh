@@ -8,13 +8,24 @@ echo "Disposable fixture and serial log in $disk"
 image=hotel-gateway-vm:local
 docker build --platform linux/amd64 --build-arg "BASE=${GATEWAY_BASE:-debian:bookworm-slim}" \
   -t "$image" -f "$lab/Dockerfile" .
-docker run --rm --platform linux/amd64 --network none -v "$disk:/out" "$image"
+mounts=(-v "$disk:/out")
+if [[ ${1:-} == --persistence ]]; then
+  sourceDir=$PWD/os-image/live-build-config/config/includes.chroot
+  for f in usr/local/sbin/hotelgw-port-name etc/udev/rules.d/70-hotelgw-ports.rules; do
+    mounts+=(-v "$sourceDir/$f:/mapping/$f:ro")
+  done
+fi
+docker run --rm --platform linux/amd64 --network none "${mounts[@]}" "$image"
 if [[ -z "${QEMU_IMAGE:-}" ]]; then
   QEMU_IMAGE=hotel-gateway-qemu:local
   docker build -t "$QEMU_IMAGE" - <<'EOF'
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86
 EOF
+fi
+if [[ ${1:-} == --persistence ]]; then
+  bash "$lab/persistence.sh" "$disk" "$QEMU_IMAGE"
+  exit
 fi
 COPYFILE_DISABLE=1 tar -cf "$disk/lab.tar" -C "$lab" check.sh check.mjs \
   -C "$PWD/portal-service/deploy" portal-block.nft

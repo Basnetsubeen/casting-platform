@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Cable, RefreshCw, Route, ShieldCheck, History, Plus, ArrowRight, Network } from "lucide-react";
+import { Cable, RefreshCw, Route, ShieldCheck, History, Save, Plus, ArrowRight, Network } from "lucide-react";
 import { api } from "../lib/api";
 import s from "./gateway.module.css";
 
@@ -35,6 +35,7 @@ type Plan = {
   rules: { action: "accept" | "drop"; from: string; to: string; port: number; protocol: "tcp" | "udp" }[];
 };
 type State = {
+  draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };
   simulation: boolean;
   legacy: boolean;
   config: Plan;
@@ -129,7 +130,13 @@ function Field({
     </label>
   );
 }
-export default function GatewayPanel({ token }: { token: string }) {
+export default function GatewayPanel({
+  token,
+  onDirty,
+}: {
+  token: string;
+  onDirty: (dirty: boolean) => void;
+}) {
   const [state, set] = useState<State>(),
     [plan, edit] = useState<Plan>(),
     [tab, select] = useState(0),
@@ -165,6 +172,26 @@ export default function GatewayPanel({ token }: { token: string }) {
     }, 1000);
     return () => clearInterval(timer);
   }, [pending, busy, load]);
+  const sameDraft =
+    !!state?.draft && !state.draft.stale && JSON.stringify(plan) === JSON.stringify(state.draft.plan);
+  const dirty = !!state && JSON.stringify(plan) !== JSON.stringify(state.config);
+  const unsaved = dirty && !sameDraft;
+  useEffect(() => {
+    if (!unsaved) return;
+    onDirty(true);
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      onDirty(false);
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [unsaved, onDirty]);
+  useEffect(() => {
+    if (pending || preview) document.getElementById("gateway-review")?.scrollIntoView({ block: "center" });
+  }, [pending, preview]);
   if (!state || !plan)
     return (
       <div className={s.root}>
@@ -178,7 +205,8 @@ export default function GatewayPanel({ token }: { token: string }) {
         )}
       </div>
     );
-  const dirty = JSON.stringify(plan) !== JSON.stringify(state.config);
+  const draft = state.draft;
+  const ready = plan.ports.length >= 3;
   const idx = Math.min(chosen, plan.ports.length - 1),
     p = plan.ports[idx];
   const info = state.ports.find((v) => v.portId === p?.portId);
@@ -189,19 +217,34 @@ export default function GatewayPanel({ token }: { token: string }) {
     review(undefined);
     tell("");
   };
-  const send = async (action: "preview" | "apply" | "confirm" | "revert") => {
+  const send = async (action: "saveDraft" | "deleteDraft" | "preview" | "apply" | "confirm" | "revert") => {
+    if (action === "saveDraft" && draft && !confirm("Replace the shared draft saved by " + draft.actor + "?"))
+      return;
+    if (
+      action === "deleteDraft" &&
+      !confirm("Delete this saved draft? The active network will stay unchanged.")
+    )
+      return;
     tell("");
     work(true);
     try {
-      const body = { action, base: state.base, plan: pending ? undefined : plan, changeId: pending?.id };
+      const body = {
+        action,
+        base: state.base,
+        plan: pending || action === "deleteDraft" ? undefined : plan,
+        changeId: pending?.id,
+        draftId: action === "saveDraft" || action === "deleteDraft" ? draft?.id : undefined,
+      };
       if (action === "preview") review(await api<Preview>(token, endpoint, { method: "POST", body }));
       else {
         const result = await api<State>(token, endpoint, { method: "POST", body });
         set(result);
-        edit(result.config);
+        if (action === "saveDraft") edit(result.draft!.plan);
+        else if (action !== "deleteDraft" || sameDraft) edit(result.config);
         review(undefined);
         tick(Date.now());
-        select(action === "apply" ? 0 : 3);
+        if (action === "apply") select(0);
+        if (action === "confirm" || action === "revert") select(3);
       }
     } catch (e) {
       tell((e as Error).message);
@@ -226,22 +269,67 @@ export default function GatewayPanel({ token }: { token: string }) {
         <button
           disabled={busy}
           onClick={() => {
-            if (!dirty || confirm("Discard unsaved edits and read the gateway again?")) void load();
+            if (!unsaved || confirm("Discard unsaved edits and read the gateway again?")) void load();
           }}
         >
           <RefreshCw size={15} />
           Reload
         </button>
       </div>
+      {!ready && (
+        <div className={s.warn} role="alert">
+          At least three mapped Ethernet ports are required. Check the port map on the server, then reload.
+        </div>
+      )}
+      {!pending && draft && (
+        <div className={s.draft}>
+          <div>
+            <strong>
+              {draft.stale
+                ? "Draft out of date"
+                : sameDraft
+                  ? "Editing saved draft"
+                  : "Saved draft available"}
+            </strong>
+            <p>
+              {draft.actor} · {new Date(draft.time).toLocaleString()}
+            </p>
+            <p>
+              {draft.stale
+                ? "The active configuration or port list changed. Start from the current settings."
+                : "Shared on this gateway. Saving a draft leaves the active network unchanged."}
+            </p>
+          </div>
+          <div className={s.row}>
+            {!sameDraft && !draft.stale && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (unsaved && !confirm("Replace unsaved edits with the saved draft?")) return;
+                  edit(draft.plan);
+                  select(0);
+                  review(undefined);
+                  tell("");
+                }}
+              >
+                Open draft
+              </button>
+            )}
+            <button disabled={busy} onClick={() => send("deleteDraft")}>
+              Delete draft
+            </button>
+          </div>
+        </div>
+      )}
       {pending && (
-        <div className={s.warn} role="status">
+        <div id="gateway-review" className={s.warn} role="status">
           <b>{seconds ? "Confirm connectivity within " + seconds + "s" : "Checking automatic rollback…"}</b>
           <p>
             Started by {pending.actor}. Verify management access and guest sign-in before keeping the change.
           </p>
           <div className={s.row}>
             <button disabled={busy || !seconds} className={s.primary} onClick={() => send("confirm")}>
-              Keep changes
+              Confirm &amp; save
             </button>
             <button disabled={busy} onClick={() => send("revert")}>
               Revert now
@@ -680,12 +768,14 @@ export default function GatewayPanel({ token }: { token: string }) {
       {!pending && (
         <>
           <div className={s.bar}>
-            <span>
-              {dirty
-                ? "Unsaved changes"
-                : state.legacy
-                  ? "Legacy configuration · Review before migrating"
-                  : "Configuration saved"}
+            <span role="status">
+              {sameDraft
+                ? "Draft saved · Network unchanged"
+                : dirty
+                  ? "Unsaved changes"
+                  : state.legacy
+                    ? "Review current settings before applying"
+                    : "Active configuration saved"}
             </span>
             <div className={s.row}>
               <button
@@ -696,11 +786,14 @@ export default function GatewayPanel({ token }: { token: string }) {
                   tell("");
                 }}
               >
-                Discard edits
+                {sameDraft ? "View active" : "Discard edits"}
+              </button>
+              <button disabled={busy || !ready || !unsaved} onClick={() => send("saveDraft")}>
+                <Save size={15} /> Save draft
               </button>
               <button
                 className={s.primary}
-                disabled={busy || (!dirty && !state.legacy)}
+                disabled={busy || !ready || (!dirty && !state.legacy)}
                 onClick={() => send("preview")}
               >
                 Review changes
@@ -708,7 +801,7 @@ export default function GatewayPanel({ token }: { token: string }) {
             </div>
           </div>
           {preview && (
-            <div className={s.review}>
+            <div id="gateway-review" className={s.review}>
               <h3>Review gateway configuration</h3>
               {preview.changes.map((v, i) => (
                 <p key={i}>{v}</p>
@@ -727,7 +820,8 @@ export default function GatewayPanel({ token }: { token: string }) {
                 {state.simulation
                   ? "This applies only to the isolated simulator."
                   : "This can disconnect the property. Verify local console access and the new management address first."}{" "}
-                Changes revert automatically unless confirmed within two minutes.
+                Verify connectivity and select Confirm &amp; save within two minutes to keep these settings
+                after restart. Unconfirmed changes revert automatically.
               </p>
               <button className={s.primary} disabled={busy} onClick={() => send("apply")}>
                 {state.simulation ? "Apply to simulator" : "Apply to appliance"}

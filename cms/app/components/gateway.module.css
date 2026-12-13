@@ -229,3 +229,18 @@
     transition: none;
   }
 }
+
+.draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #f2faf8;
+  border: 1px solid #b6dcd6;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.draft strong { color: #06665f; }
+.draft p { margin: 4px 0 0; font-size: 13px; }

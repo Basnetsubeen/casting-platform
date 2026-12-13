@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 test "$0" = /lab/links.sh && test -b /dev/vdb || exit 1
+if grep -qw gateway_persistence /proc/cmdline; then
+  # Offline QEMU PCI NICs use the same udev mapping as the appliance.
+  udevadm settle --timeout=15
+  ip -br link
+  exit 0
+fi
 for n in {1..6}; do
   ip netns add "room$n"
   ip link add "port$n" type veth peer name "client$n" netns "room$n"

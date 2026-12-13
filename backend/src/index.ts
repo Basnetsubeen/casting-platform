@@ -346,26 +346,10 @@ app.get("/api/ops/active-sessions", { preHandler: requirePermission("system.view
 
 const siteConfigPayloadSchema = z
   .object({
-    managementNetwork: z
-      .object({
-        address: z.string().optional(),
-        netmask: z.string().optional(),
-        gateway: z.string().optional(),
-        dnsPrimary: z.string().optional(),
-        dnsSecondary: z.string().optional(),
-      })
-      .optional(),
-    iptvNetwork: z
-      .object({
-        address: z.string().optional(),
-        netmask: z.string().optional(),
-        gateway: z.string().optional(),
-        dhcpMin: z.string().optional(),
-        dhcpMax: z.string().optional(),
-        leaseSeconds: z.number().optional(),
-        dhcpEnabled: z.boolean().optional(),
-      })
-      .optional(),
+    // Reject stale clients explicitly. Gateway changes require network.manage
+    // and must go through the reviewed configuration workflow.
+    managementNetwork: z.never().optional(),
+    iptvNetwork: z.never().optional(),
     hotspot: z
       .object({
         portalTitle: z.string().optional(),

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Gateway } from "../src/gateway.js";
+import { Gateway, firstBootPlan } from "../src/gateway.js";
 import { checkPlan, upgrade } from "../src/plan.js";
 import { DEFAULT_ZONE_CONFIG as zones, defaultPortsConfig } from "../src/types.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
@@ -49,6 +49,55 @@ describe("Gateway", () => {
   afterEach(async () => {
     vi.useRealTimers();
     await rm(dir, { recursive: true, force: true });
+  });
+  it("commissions three to six jacks with WAN, guest and a reachable management jack", () => {
+    for (const count of [3, 4, 5, 6]) {
+      const ids = Array.from({ length: count }, (_, i) => "port" + (i + 1));
+      const config = firstBootPlan(ids, zones);
+      expect(checkPlan(config)).toEqual([]);
+      expect(config.ports.map((p) => p.portId)).toEqual(ids);
+      expect(config.ports.find((p) => p.role === "CORPORATE")?.portId).toBe(
+        count < 5 ? "port" + count : "port5",
+      );
+    }
+    expect(() => firstBootPlan(["port2", "port3", "port4"], zones)).toThrow(/port map/);
+  });
+  it("stores a shared draft without touching live files and rejects stale writes", async () => {
+    const g = service(),
+      base = (await g.state()).base;
+    const cmd = { action: "saveDraft", actor: "engineer", base, plan: plan() };
+    expect((await g.run({ ...cmd, plan: {} })).status).toBe(400);
+    expect((await g.run(cmd)).status).toBe(200);
+    const saved = await service().state();
+    expect(saved.base).toBe(base);
+    expect(saved.draft).toMatchObject({ actor: "engineer", stale: false, plan: cmd.plan });
+    expect(saved.history[0].event).toBe("Draft saved");
+    expect((await g.run(cmd)).status).toBe(409);
+    const draftId = saved.draft!.id;
+    expect((await g.run({ ...cmd, draftId })).status).toBe(200);
+    expect((await g.run({ ...cmd, action: "deleteDraft", draftId })).status).toBe(409);
+    expect(
+      (await g.run({ ...cmd, action: "deleteDraft", draftId: (await g.state()).draft!.id })).status,
+    ).toBe(200);
+    expect((await g.state()).draft).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+  it("keeps a draft through rollback, clears it only on matching confirmation", async () => {
+    const g = service(),
+      base = (await g.state()).base;
+    const cmd = { actor: "admin", base, plan: plan() };
+    await g.run({ ...cmd, action: "saveDraft" });
+    for (const action of ["revert", "confirm"]) {
+      expect((await g.run({ ...cmd, action: "apply" })).status).toBe(200);
+      const s = await g.state();
+      expect((await g.run({ ...cmd, base: s.base, action: "saveDraft", draftId: s.draft!.id })).status).toBe(
+        409,
+      );
+      expect((await g.run({ action, actor: "admin", base: s.base, changeId: s.pending!.id })).status).toBe(
+        200,
+      );
+      expect(!!(await g.state()).draft).toBe(action === "revert");
+    }
   });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();

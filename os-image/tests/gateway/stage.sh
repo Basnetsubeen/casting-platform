@@ -9,6 +9,10 @@ chmod 1777 "$root/tmp"
 : > "$root/etc/machine-id"
 mkdir -p "$root/lab"
 cp /lab/*.sh "$root/lab/"
+if [[ -d /mapping ]]; then
+  install -Dm755 /mapping/usr/local/sbin/hotelgw-port-name "$root/usr/local/sbin/hotelgw-port-name"
+  install -Dm644 /mapping/etc/udev/rules.d/70-hotelgw-ports.rules "$root/etc/udev/rules.d/70-hotelgw-ports.rules"
+fi
 units="$root/etc/systemd/system"
 mkdir -p "$units"/{multi-user.target.wants,systemd-networkd.service.d}
 for svc in network-config-service portal-service; do

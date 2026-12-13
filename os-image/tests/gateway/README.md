@@ -18,3 +18,7 @@ The guest boots Debian with the repository’s network and portal services under
 With the portal stopped the test loads the early boot policy against the custom guest network. It then applies a temporary configuration removing the route and management grant and moving both VLANs onto port6. It leaves the change unconfirmed, checks the system-generated audit entry and original configuration revision, verifies VLAN parent links and repeats reachability checks.
 
 This tests the gateway services and Linux data path. It does not test the production installer, physical NIC assignment, external switches, or a hotel headend.
+
+## Persistent gateway settings
+
+Run `bash os-image/tests/gateway/run.sh --persistence` for three cold boots of one disposable disk. Four virtual PCI Ethernet adapters are each connected to an isolated QEMU hub. The test installs the custom OS udev rule and port naming helper, verifies port identities and the management assignment, and saves a draft on the first boot. It checks the original live settings before applying and confirming on the second boot. The third boot verifies the kernel addresses, VLAN, route, firewall, DHCP server configuration and confirmation history. The serial logs are named `draft.serial`, `confirm.serial` and `verify.serial`.
