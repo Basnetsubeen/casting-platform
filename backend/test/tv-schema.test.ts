@@ -41,6 +41,7 @@ describe("liveTv", () => {
   it("defaults to off and accepts lg-native", () => {
     expect(classJson.parse(cls([])).liveTv).toBe("off");
     expect(classJson.parse({ ...cls([]), liveTv: "lg-native" }).liveTv).toBe("lg-native");
+    expect(classJson.parse({ ...cls([]), liveTv: "appliance-hls" }).liveTv).toBe("appliance-hls");
   });
   it("rejects an unknown value and accepts an iptv tile", () => {
     expect(classJson.safeParse({ ...cls([]), liveTv: "x" }).success).toBe(false);

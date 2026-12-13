@@ -135,7 +135,8 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
           <label className="field">
             <span>Live TV playback</span>
             <select className="select" value={draft.liveTv ?? "off"} onChange={(e) => set({ liveTv: e.target.value as ClassJson["liveTv"] })}>
-              <option value="lg-native">LG Pro:Centric (native)</option>
+              <option value="lg-native">LG Pro:Centric player</option>
+              <option value="appliance-hls">Stream from the appliance (Samsung, Android TV)</option>
               <option value="off">Off</option>
             </select>
           </label>

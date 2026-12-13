@@ -160,12 +160,50 @@ describe("IptvView", () => {
   });
 });
 
+describe("IptvView with hls", () => {
+  const hlsFetch = (rows: unknown[]) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return new Response(null, { status: 204 });
+    return new Response(JSON.stringify(url.includes("/guide") ? {} : rows), { status: 200 });
+  }));
+  const openHls = async () => {
+    const f = fakeTuner();
+    render(<IptvView hls tile={tile} theme={theme} roomNumber="101" tv={null} tuner={f.tuner} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    return f;
+  };
+
+  it("lists /api/iptv/hls/channels and tunes the channel id", async () => {
+    hlsFetch([{ id: "c1", number: 1, name: "One", kind: "TV" }]);
+    const f = await openHls();
+    expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([u]) => String(u).includes("/api/iptv/hls/channels"))).toBe(true);
+    key("Enter");
+    expect(f.tuner.tune).toHaveBeenCalledWith("c1");
+  });
+
+  it("an empty list says Live TV isn't available on this TV yet", async () => {
+    hlsFetch([]);
+    await openHls();
+    expect(screen.getByText("Live TV isn't available on this TV yet.")).toBeTruthy();
+  });
+
+  it("the unavailable screen shows the tuner's message", async () => {
+    hlsFetch([{ id: "c1", number: 1, name: "One", kind: "TV" }]);
+    const f = fakeTuner();
+    const tuner = Object.assign(f.tuner, { lastMessage: "This channel is busy right now. Try another channel." });
+    render(<IptvView hls tile={tile} theme={theme} roomNumber="101" tv={null} tuner={tuner} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    key("Enter");
+    await f.emit({ type: "failed", reason: "tune_failed", source: "c1" });
+    expect(screen.getByRole("alert").textContent).toBe("This channel is busy right now. Try another channel.");
+  });
+});
+
 describe("App wiring", () => {
   it("shows Live TV only when the class allows it, else the TV home", async () => {
     const home = (liveTv: TvHome["liveTv"]): TvHome => ({ className: "c", theme, showWelcome: false, showClock: false, showWeather: false, liveTv, announcements: [], tiles: [tile] });
-    for (const [liveTv, expected] of [["lg-native", "Channel lineup"], ["off", null]] as const) {
+    for (const [liveTv, expected] of [["lg-native", "Channel lineup"], ["appliance-hls", "Channel lineup"], ["off", null]] as const) {
       vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
-        url.includes("/api/tv/home") ? home(liveTv) : url.includes("/api/iptv/channels") ? [ch(1)] : url.includes("/api/landing-page") ? { sections: [] } : {}), { status: 200 })));
+        url.includes("/api/tv/home") ? home(liveTv) : url.includes("/api/iptv/hls/channels") ? [{ id: "c1", number: 1, name: "One", kind: "TV" }] : url.includes("/api/iptv/channels") ? [ch(1)] : url.includes("/api/landing-page") ? { sections: [] } : {}), { status: 200 })));
       window.history.replaceState({}, "", "/?view=iptv&room=101&tile=t1");
       render(<App />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });

@@ -5,6 +5,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { isBack } from "../utils/mediaUrl";
 import { useLiveData } from "../utils/useLiveData";
 import { getTuner, type Tuner } from "../tuner";
+import { getHlsTuner } from "../tuner/hls";
 import { tileHref } from "../utils/theme";
 import { CastBrandIcon } from "../components/NavIcons";
 import { TileFrame, type TileViewProps } from "./TileListView";
@@ -41,10 +42,13 @@ function keyName(e: KeyboardEvent): string {
   return e.key === "PageUp" ? "ChannelUp" : e.key === "PageDown" ? "ChannelDown" : e.key;
 }
 
-export function IptvView({ tuner = getTuner(), castTile, ...frame }: TileViewProps & { tuner?: Tuner; castTile?: TileViewProps["tile"] }) {
+export function IptvView({ hls, tuner = hls ? getHlsTuner() : getTuner(), castTile, ...frame }: TileViewProps & { hls?: boolean; tuner?: Tuner & { lastMessage?: string | null }; castTile?: TileViewProps["tile"] }) {
   const cast = useRef<HTMLAnchorElement>(null);
   const scope = "?room=" + encodeURIComponent(frame.roomNumber);
-  const lineup = useLiveData(() => getJson<IptvChannel[]>("/api/iptv/channels"+scope), 30_000, [scope]);
+  const lineup = useLiveData(() => hls
+    // The appliance lineup has no sources: the channel id is what gets tuned.
+    ? getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO" }[]>("/api/iptv/hls/channels").then((rows) => rows.map((r): IptvChannel => ({ ...r, source: r.id, backupSource: null, preferred: "primary" })))
+    : getJson<IptvChannel[]>("/api/iptv/channels"+scope), 30_000, [scope, hls]);
   const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide"+scope), 30_000, [scope]);
   const channels = [...(lineup.data ?? [])].sort((a, b) => a.number - b.number);
 
@@ -197,14 +201,14 @@ export function IptvView({ tuner = getTuner(), castTile, ...frame }: TileViewPro
   return (
     <TileFrame {...frame}>
       {typedBanner}
-      {phase === "unavailable" && <p role="alert" className="tv-sub-empty">This channel isn't available right now.</p>}
+      {phase === "unavailable" && <p role="alert" className="tv-sub-empty">{tuner.lastMessage || "This channel isn't available right now."}</p>}
       {phase === "list" && <>
         {castTile && <a className="live-cast" ref={cast} href={tileHref(castTile, frame.roomNumber, frame.tv)}>
           <CastBrandIcon size={27} /> Cast to this TV
         </a>}
         {lineup.failing && !lineup.data && <p role="status">Live TV isn't available right now.</p>}
         {!lineup.data && !lineup.failing && <p role="status">Loading channels…</p>}
-        {lineup.data && !channels.length && <p className="tv-sub-empty">No channels are available right now.</p>}
+        {lineup.data && !channels.length && <p className="tv-sub-empty">{hls ? "Live TV isn't available on this TV yet." : "No channels are available right now."}</p>}
         {!!channels.length && <div ref={box}>
           <ul className="tv-sub-list iptv-lineup" aria-label="Channel lineup">
             {channels.map((c, i) => {

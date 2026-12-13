@@ -43,8 +43,7 @@ export const classJson = z
     showClock: z.boolean(),
     showWeather: z.boolean(),
     showAnnouncements: z.boolean(),
-    // Open set: "appliance-hls" joins later.
-    liveTv: z.enum(["lg-native", "off"]).default("off"),
+    liveTv: z.enum(["lg-native", "appliance-hls", "off"]).default("off"),
     tiles: z.array(tileSchema).max(12),
   })
   .refine((c) => new Set(c.tiles.map((t) => t.id)).size === c.tiles.length, { message: "Tile ids must be unique", path: ["tiles"] });

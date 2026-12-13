@@ -1117,6 +1117,7 @@ body {
 
 /* Live TV: the TV's tuner draws the picture under the page, so the page goes see-through while a channel plays. */
 body.iptv-live { background: transparent; }
+.iptv-video { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; background: #000; object-fit: contain; }
 .iptv-live-banner { position: fixed; z-index: 6; left: 48px; bottom: 40px; padding: 12px 20px; border-radius: var(--tv-tile-radius, 10px); background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 1.5rem; }
 .iptv-standin { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: #111; color: #ddd; font-size: 2rem; pointer-events: none; }
 .iptv-lineup { grid-template-columns: 1fr; }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getTuner } from "../tuner";
+import { createHlsTuner } from "../tuner/hls";
 import { createHcapTuner, parseSource } from "../tuner/hcap";
 
 afterEach(() => { delete (window as unknown as { hcap?: unknown }).hcap; });
@@ -111,5 +112,62 @@ describe("tuner", () => {
       vi.advanceTimersByTime(5_000);
       expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "udp://239.1.1.6:1234" }]);
     });
+  });
+});
+
+describe("hls tuner", () => {
+  const post503 = (message: string) => async () => { throw Object.assign(new Error(message), { status: 503 }); };
+  const setup = (fetchTicket: (id: string) => Promise<string>) => {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLVideoElement.prototype, "canPlayType").mockReturnValue("maybe");
+    vi.spyOn(HTMLVideoElement.prototype, "play").mockResolvedValue();
+    const t = createHlsTuner({ fetchTicket });
+    const seen: unknown[] = [];
+    t.subscribe((e) => seen.push(e));
+    return { t, seen };
+  };
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); document.body.innerHTML = ""; });
+
+  it("plays the ticket URL and emits playing with the channel id", async () => {
+    const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    const v = document.querySelector<HTMLVideoElement>("video.iptv-video")!;
+    expect(v.src).toBe("http://b/live/x/index.m3u8");
+    v.dispatchEvent(new Event("playing"));
+    v.dispatchEvent(new Event("playing"));
+    expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    t.stop();
+    expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("no progress for 10 s is no_signal", async () => {
+    const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
+  });
+
+  it("a watch 503 is tune_failed and keeps the message", async () => {
+    const { t, seen } = setup(post503("This channel is busy right now. Try another channel."));
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual([{ type: "failed", reason: "tune_failed", source: "c1" }]);
+    expect(t.lastMessage).toBe("This channel is busy right now. Try another channel.");
+  });
+
+  it("a video error (expired ticket) refreshes the ticket once, then gives up", async () => {
+    const fetchTicket = vi.fn(async () => "http://b/live/x/index.m3u8");
+    const { t, seen } = setup(fetchTicket);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    const v = document.querySelector("video")!;
+    v.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    v.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
   });
 });
