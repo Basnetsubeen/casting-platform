@@ -241,3 +241,29 @@ it("a passed phone re-check is what restarts the 30 s window", async () => {
   t += 1;
   expect((await live(url, GUEST_IP)).statusCode).toBe(403);
 });
+
+it("a playlist 404 (iptv-hls restarted or idle-stopped) restarts the channel and asks for a retry; a segment 404 does not", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  hls.start.mockClear();
+  const gone = () => hls.fetchFile.mockResolvedValueOnce({ status: 404, headers: {}, body: Readable.from([]) });
+  gone();
+  let res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(503);
+  expect(res.headers["retry-after"]).toBe("1");
+  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }));
+  gone();
+  hls.start.mockResolvedValueOnce("busy");
+  res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(503);
+  expect(res.json().message).toBe("This channel is busy right now. Try another channel.");
+  gone();
+  hls.start.mockResolvedValueOnce("down");
+  res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(503);
+  expect(res.json().message).toBe("This channel isn't available right now.");
+  hls.start.mockClear();
+  gone();
+  res = await live(url.replace("index.m3u8", "seg7.ts"), TV_IP);
+  expect(res.statusCode).toBe(404);
+  expect(hls.start).not.toHaveBeenCalled();
+});
