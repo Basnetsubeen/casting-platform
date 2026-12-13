@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { Runner } from "../src/runner.js";
 class FakeProc extends EventEmitter {
   signals: string[] = [];
   exited = false;
+  stderr?: PassThrough;
   constructor(public args: string[], public stubborn = false) { super(); }
   get outDir() { return path.dirname(this.args[this.args.length - 1]); }
   get startNumber() { const i = this.args.indexOf("-start_number"); return i < 0 ? 0 : Number(this.args[i + 1]); }
@@ -23,7 +25,8 @@ class FakeProc extends EventEmitter {
   }
 }
 
-const tv = (...urls: string[]) => ({ kind: "TV" as const, interfaceName: "eth1", sources: urls.map((url) => ({ url, audioIsAac: true })) });
+const tv = (...urls: string[]) => ({ kind: "TV" as const, interfaceName: "eth1", sources: urls.map((url) => ({ url, audioIsAac: true, video: "copy" as const })) });
+const tvc = (...urls: string[]) => ({ ...tv(...urls), sources: urls.map((url) => ({ url, audioIsAac: false, video: "convert" as const })) });
 const A = "udp://239.1.1.1:1234";
 const B = "udp://239.1.1.2:1234";
 
@@ -31,15 +34,17 @@ describe("Runner", () => {
   let procs: FakeProc[];
   let root: string;
   let stubborn: boolean;
-  const make = (o: { maxChannels?: number; idleMs?: number; freeBytes?: () => number } = {}) => new Runner({
-    root, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
-    spawn: (args) => { const p = new FakeProc(args, stubborn); procs.push(p); return p; },
+  let withStderr: boolean;
+  const make = (o: { maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
+    root, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+    spawn: (args) => { const p = new FakeProc(args, stubborn); if (withStderr) p.stderr = new PassThrough(); procs.push(p); return p; },
   });
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] });
     procs = [];
     stubborn = false;
+    withStderr = false;
     root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-"));
   });
   afterEach(() => vi.useRealTimers());
@@ -176,7 +181,7 @@ describe("Runner", () => {
     expect(procs).toHaveLength(1);
     r.setMax(0);
     expect(r.state("c1")).toBe("ready");
-    expect(r.status()).toEqual({ running: 1, max: 0, channels: [{ id: "c1", state: "ready", source: A }] });
+    expect(r.status()).toMatchObject({ running: 1, max: 0, channels: [{ id: "c1", state: "ready", source: A, converted: false }] });
   });
 
   it("no-interface when the interface is missing or has no IPv4 address", () => {
@@ -202,7 +207,7 @@ describe("Runner", () => {
     r.start("c2", tv(B));
     await r.stopAll();
     expect(procs.map((p) => p.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
-    expect(r.status()).toEqual({ running: 0, max: 4, channels: [] });
+    expect(r.status()).toMatchObject({ running: 0, max: 4, channels: [] });
     expect(existsSync(path.join(root, "c1"))).toBe(false);
   });
 
@@ -221,5 +226,93 @@ describe("Runner", () => {
     expect(r.start("c1", tv(A))).toBe("started");
     expect(r.start("c2", tv(A))).toBe("busy"); // 80 MB minus one starting channel's ~32 MB is under the 64 MB floor
     expect(procs).toHaveLength(1);
+  });
+
+  it("a converting channel spawns conversion args and counts as converting", () => {
+    const r = make();
+    expect(r.start("c1", { ...tv(A), sources: [{ url: A, audioIsAac: false, video: "convert" as const }] })).toBe("started");
+    expect(procs[0].args).toContain("libx264");
+    expect(r.status().converting).toBe(1);
+    expect(r.status().channels[0].converted).toBe(true);
+  });
+
+  it("the conversion cap answers busy for a new conversion", () => {
+    const r = make();
+    r.setMaxConversions(1);
+    expect(r.start("c1", tvc(A))).toBe("started");
+    expect(r.start("c2", tvc(B))).toBe("busy");
+    expect(procs).toHaveLength(1);
+  });
+
+  it("copy channels are not limited by the conversion cap", () => {
+    const r = make();
+    r.setMaxConversions(0);
+    expect(r.start("c1", tv(A))).toBe("started");
+    expect(r.status().converting).toBe(0);
+  });
+
+  it("auto resolves to 8 on hardware and floor(cores/2) (min 1) on software", () => {
+    expect(make({ encoder: { encoder: "hardware" } }).status().maxConversions).toBe(8);
+    expect(make({ cores: 4 }).status().maxConversions).toBe(2);
+    expect(make({ cores: 1 }).status().maxConversions).toBe(1);
+    const r = make({ cores: 4 });
+    r.setMaxConversions(5);
+    expect(r.status().maxConversions).toBe(5);
+    r.setMaxConversions("auto");
+    expect(r.status()).toMatchObject({ maxConversions: 2, encoder: "software", converting: 0 });
+  });
+
+  it("failover to a converting backup is not refused at the cap", async () => {
+    const r = make();
+    r.setMaxConversions(0);
+    expect(r.start("c1", { ...tv(A), sources: [{ url: A, audioIsAac: true, video: "copy" as const }, { url: B, audioIsAac: false, video: "convert" as const }] })).toBe("started");
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
+    expect(procs[1].args).toContain("libx264");
+    expect(r.status().converting).toBe(1);
+  });
+
+  it("a hardware fault restarts the same source in software and switches the service to software", async () => {
+    withStderr = true;
+    const r = make({ encoder: { encoder: "hardware" } });
+    r.start("c1", tvc(A, B));
+    expect(procs[0].args).toContain("h264_vaapi");
+    const p = procs[0];
+    p.stderr!.write("Failed to initialise VAAPI connection: -1 (unknown libva error).\n");
+    await vi.advanceTimersByTimeAsync(0);
+    p.exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2);
+    const next = procs[1];
+    expect(next.args.join(" ")).toContain("239.1.1.1:1234");
+    expect(next.args).toContain("libx264");
+    expect(r.status()).toMatchObject({ encoder: "software", encoderReason: "The hardware encoder failed on a channel; using software until the service restarts." });
+  });
+
+  it("a non-hardware exit on hardware moves to the next source and keeps hardware", async () => {
+    withStderr = true;
+    const r = make({ encoder: { encoder: "hardware" } });
+    r.start("c1", tvc(A, B));
+    procs[0].stderr!.write("udp://239.1.1.1:1234: Connection timed out\n");
+    await vi.advanceTimersByTimeAsync(0);
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
+    expect(procs[1].args).toContain("h264_vaapi");
+    expect(r.status().encoder).toBe("hardware");
+  });
+
+  it("conversions get 12 s for the first segment, copy 10 s", async () => {
+    const r = make();
+    r.start("c1", tvc(A, B));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(procs).toHaveLength(1);
+    expect(procs[0].signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+    expect(procs).toHaveLength(2);
   });
 });

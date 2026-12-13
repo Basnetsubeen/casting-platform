@@ -10,9 +10,11 @@ const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 
 const body = z.object({
   kind: z.enum(["TV", "RADIO"]),
-  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), audioIsAac: z.boolean() })).min(1).max(16),
+  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), audioIsAac: z.boolean(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
   interfaceName: z.string().min(1).max(64).nullable(),
   maxChannels: z.number().int().min(1).max(64),
+  // Optional so an older backend that doesn't send it still works.
+  maxConversions: z.union([z.literal("auto"), z.number().int().min(0).max(32)]).default("auto"),
 });
 
 export function buildApp(runner: Runner) {
@@ -25,8 +27,9 @@ export function buildApp(runner: Runner) {
   app.put<{ Params: { id: string } }>("/channels/:id", async (req, reply) => {
     const parsed = body.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("invalid channel");
-    const { maxChannels, ...start } = parsed.data;
+    const { maxChannels, maxConversions, ...start } = parsed.data;
     runner.setMax(maxChannels);
+    runner.setMaxConversions(maxConversions);
     return { result: runner.start(req.params.id, start) };
   });
   app.get<{ Params: { id: string; file: string } }>("/channels/:id/:file", async (req, reply) => {

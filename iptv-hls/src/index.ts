@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildApp } from "./app.js";
+import { detectEncoder } from "./encoder.js";
 import { Runner } from "./runner.js";
 
 const socketPath = process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock";
@@ -18,7 +19,9 @@ const ifaceAddress = (name: string) => os.networkInterfaces()[name]?.find((a) =>
 
 async function main(): Promise<void> {
   // Every PUT sets maxChannels; 16 is the spec default until then.
-  const runner = new Runner({ root, maxChannels: 16, ifaceAddress, testInput });
+  const encoder = detectEncoder();
+  console.error(`video encoder: ${encoder.encoder}${encoder.reason ? ` (${encoder.reason})` : ""}`);
+  const runner = new Runner({ root, maxChannels: 16, ifaceAddress, testInput, encoder });
   const app = buildApp(runner);
   await fs.rm(root, { recursive: true, force: true }); // leftovers from a crashed run
   await fs.mkdir(root, { recursive: true });

@@ -96,7 +96,37 @@ describe("app", () => {
     const { app, runner } = setup();
     await app.inject({ method: "PUT", url: "/channels/c1", payload: body });
     expect((await app.inject({ method: "GET", url: "/status" })).json())
-      .toEqual({ running: 1, max: 4, channels: [{ id: "c1", state: "starting", source: "udp://239.1.1.5:1234" }] });
+      .toEqual({ running: 1, max: 4, encoder: "software", converting: 0, maxConversions: Math.max(1, Math.floor(os.availableParallelism() / 2)),
+        channels: [{ id: "c1", state: "starting", source: "udp://239.1.1.5:1234", converted: false }] });
+    await runner.stopAll();
+  });
+
+  it("PUT accepts maxConversions and video, and defaults both", async () => {
+    const { app, runner, procs } = setup();
+    expect((await app.inject({ method: "PUT", url: "/channels/c1", payload: body })).json()).toEqual({ result: "started" });
+    expect(procs[0].args).toContain("copy");
+    expect(runner.status().maxConversions).toBe(Math.max(1, Math.floor(os.availableParallelism() / 2)));
+    const conv = { ...body, maxConversions: 3, sources: [{ url: "udp://239.1.1.6:1234", audioIsAac: false, video: "convert" }] };
+    expect((await app.inject({ method: "PUT", url: "/channels/c2", payload: conv })).json()).toEqual({ result: "started" });
+    expect(procs[1].args).toContain("libx264");
+    expect(runner.status()).toMatchObject({ maxConversions: 3, converting: 1 });
+    expect((await app.inject({ method: "PUT", url: "/channels/c3", payload: { ...conv, maxConversions: 0 } })).json()).toEqual({ result: "busy" });
+    expect((await app.inject({ method: "PUT", url: "/channels/c3", payload: { ...conv, maxConversions: "auto" } })).statusCode).toBe(200);
+    await runner.stopAll();
+  });
+
+  it("PUT rejects maxConversions 33 and video \"x\" with 400", async () => {
+    const { app } = setup();
+    for (const payload of [{ ...body, maxConversions: 33 }, { ...body, maxConversions: -1 }, { ...body, maxConversions: "max" },
+      { ...body, sources: [{ url: "udp://239.1.1.5:1234", audioIsAac: true, video: "x" }] }])
+      expect((await app.inject({ method: "PUT", url: "/channels/c1", payload })).statusCode).toBe(400);
+  });
+
+  it("/status carries encoder, converting and maxConversions", async () => {
+    const { app, runner } = setup();
+    await app.inject({ method: "PUT", url: "/channels/c1", payload: { ...body, maxConversions: 2, sources: [{ url: "udp://239.1.1.5:1234", audioIsAac: true, video: "convert" }] } });
+    expect((await app.inject({ method: "GET", url: "/status" })).json())
+      .toMatchObject({ encoder: "software", converting: 1, maxConversions: 2, channels: [{ id: "c1", converted: true }] });
     await runner.stopAll();
   });
 });
