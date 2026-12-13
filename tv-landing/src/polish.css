@@ -1,214 +1,201 @@
-/* Hotel colours and media remain independent of the guest text layer. */
-.tv-shell,
-.tv-sub {
-  background-image:
-    radial-gradient(ellipse at 80% 35%, rgba(172, 89, 98, 0.31), transparent 56%),
-    linear-gradient(145deg, rgba(27, 23, 43, 0.5), rgba(19, 20, 33, 0.9));
+/* TV navigation stays in its own band, outside the property's media. */
+.tv-shell, .tv-sub {
+  --ec-on-night-muted: #c2d4da;
+  --ec-night-line: #accfd338;
+  background-image: linear-gradient(110deg, #041f2ceb, #0d3740bc);
 }
-.tv-shell .tv-stage--vista {
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-}
-.tv-horizon {
-  width: 100%;
-  max-height: 54vh;
-  filter: drop-shadow(0 18px 32px #110e203d);
-}
-.tv-stage--vista .tv-headline {
-  font-size: clamp(2rem, 5.25vw, 9rem);
-  letter-spacing: -0.045em;
-  text-wrap: balance;
-}
+.tv-shell .tv-nav-scroll { gap: .45vw; }
 .tv-shell .tv-nav-item {
-  padding: 0.72em 0.9em;
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  padding: .68em 1em;
+  font-weight: 500;
 }
-.tv-shell .tv-nav-item:not(.tv-nav-item--active) {
-  color: #f7e9de;
-}
+.tv-shell .tv-nav-item svg { width: 1.65em; height: 1.65em; }
+.tv-shell .tv-nav-item:not(.tv-nav-item--active) { color: #e1eeef; }
 .tv-shell .tv-nav-item:focus,
-.tv-sub .tv-pick:focus,
-.live-cast:focus,
-.ec-kicker a:focus,
-.tv-sub .tv-sub-back:focus {
-  background: #ffcca4;
-  color: #241d2b;
+.tv-sub .tv-pick:focus, .live-cast:focus, .tv-sub .tv-sub-back:focus {
+  background: #c3f9e8;
+  color: #072933;
   outline: 3px solid #fff;
   outline-offset: -3px;
 }
-.tv-sub .tv-pick:focus .tv-sub-meta,
-.tv-sub .tv-pick:focus .iptv-number {
-  color: inherit;
+.tv-sub .tv-pick:focus .tv-sub-meta, .tv-sub .tv-pick:focus .iptv-number { color: inherit; }
+.tv-shell .tv-stage--vista { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+.tv-horizon { width: 100%; max-height: 54vh; }
+.tv-stage--vista .tv-headline {
+  font-size: clamp(2rem, 5.25vw, 9rem);
+  letter-spacing: -.045em;
+  text-wrap: balance;
 }
-.tv-shell .doorplate-num,
-.tv-shell .tv-time {
+.tv-shell .tv-headline { letter-spacing: -.038em; }
+.tv-shell .tv-meta-bar { align-items: center; }
+.tv-shell .doorplate { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 1vw; }
+.tv-shell .doorplate::before { display: none; }
+.tv-shell .doorplate-num, .tv-shell .tv-time {
+  font-size: clamp(24px, 2.7vw, 68px);
+  color: #effffa;
   font-variant-numeric: tabular-nums;
 }
-.tv-shell .tv-meta-bar {
-  background: linear-gradient(0deg, #15121f66, transparent);
-}
-.tv-shell .tv-meta-bar .doorplate-num {
-  color: #ffc39a;
-}
-.tv-shell .tv-feature {
-  border-radius: 1vw;
-  overflow: hidden;
-}
-.tv-sub .tv-sub-item {
-  border: 1px solid #ffffff1c;
-  border-radius: 16px;
-}
-.live-cast,
-.ec-kicker a {
+.tv-shell .doorplate-label { color: #c2d4da; margin: 0; }
+.tv-shell .tv-weather { color: #bfefe6; }
+.tv-sub .tv-sub-item { border-bottom: 1px solid #ffffff28; border-radius: 5px; }
+.live-cast, .ec-kicker a {
   display: inline-flex;
   align-items: center;
-  gap: 0.6em;
-  padding: 0.6em 1em;
-  border-radius: 100px;
-  border: 1px solid #ffcca46b;
-  background: #382c3c;
-  color: #ffdbbd;
+  gap: .6em;
+  padding: .55em 1em;
+  border-radius: 6px;
+  background: #d5f5ef;
+  color: #072933;
   text-decoration: none;
   letter-spacing: normal;
   text-transform: none;
 }
-.live-cast {
-  margin-bottom: 2vh;
-  font-size: 1.2rem;
-}
-.tv-sub .iptv-lineup {
-  max-height: 60vh;
-  padding: 4px;
-}
-.ec-page {
-  --ec-text: #fff6ef;
-  --ec-muted: #d7cbd5;
-  --ec-line: #ffffff22;
-  --ec-card: #292735;
-  background:
-    radial-gradient(ellipse at 84% 10%, #683e4f, transparent 48%), linear-gradient(155deg, #181923, #242134);
+.live-cast { margin-bottom: 2vh; font-size: 1.2rem; }
+.tv-sub .iptv-lineup { max-height: 60vh; padding: 4px; }
+
+/* A printed guide beside one high-contrast pairing ticket. */
+.ec-page, .pair-shell {
+  --ec-text: #101e40;
+  --ec-muted: #445777;
+  --ec-line: #c7d2e5;
+  --ec-card: #fff;
+  --ec-bg: #f3f6fc;
+  --ec-headline: var(--tv-font);
+  --ticket: #1349c0;
+  overflow-wrap: anywhere;
   color: var(--ec-text);
+  background: var(--ec-bg);
 }
 .ec-page .ec-root {
-  max-width: 100rem;
-  padding: 4vh 5vw 2vh;
+  display: flex;
+  flex-direction: column;
+  max-width: 112rem;
+  padding: 4vh 6vw 2vh;
 }
 .ec-page .ec-kicker {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1em;
-  color: #ffcca4;
-  text-transform: uppercase;
-  letter-spacing: 0.13em;
+  gap: .9em;
+  color: var(--ticket);
+  font-weight: 600;
+  font-size: clamp(14px, 1.2vw, 23px);
 }
-.ec-page .ec-welcome-line {
-  margin-bottom: 2.6vh;
+.ec-page .ec-kicker a { background: #dae6ff; color: var(--ticket); }
+.ec-kicker a:focus { background: var(--ticket); color: white; outline: 3px solid #101e40; }
+.ec-page .ec-welcome-line { margin-bottom: 1.4vh; align-items: center; }
+.ec-page .ec-title {
+  max-width: 32ch;
+  font-size: clamp(29px, 4vw, 78px);
+  font-weight: 650;
+  letter-spacing: -.05em;
 }
-.ec-page .doorplate-num {
-  color: #ffccaa;
-}
-.ec-page .doorplate--light::before {
-  background: #ffcca4;
-}
-.ec-page .ec-split {
-  margin-bottom: 2.5vh;
-}
+.ec-page .doorplate--light::before { background: var(--ec-accent); }
+.ec-page .doorplate--light .doorplate-num { color: var(--ec-text); font: 550 3.6vw/1 var(--tv-font); }
+.ec-page .doorplate--light .doorplate-label { color: var(--ec-muted); }
+.ec-page .ec-split { margin-bottom: 2.6vh; grid-template-columns: 1fr 35%; }
+.ec-page .ec-split--solo { grid-template-columns: 1fr; }
 .ec-page .ec-brand-panel {
-  padding: 1.25rem;
-  gap: 0.5rem;
-  background: linear-gradient(115deg, #ffffff0d, #ffffff05);
-  border-left: 5px solid var(--ec-accent);
-}
-.ec-page .ec-split--solo .ec-brand-panel {
   flex-direction: row;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: flex-start;
-  gap: 1.4rem;
+  align-items: center;
+  gap: .5em 1.25em;
+  background: transparent;
+  padding: .1em 1em;
+  min-height: 0;
+  border: none;
+  border-left: .3em solid var(--ec-accent);
+  border-radius: 0;
+  text-align: left;
 }
-.ec-page .ec-logo-img {
-  padding: 8px;
-  background: #fffdf9;
-  border-radius: 12px;
+.ec-page .ec-hotel-name { font-size: clamp(18px, 1.45vw, 32px); font-weight: 600; }
+.ec-page .ec-logo-img { max-height: 8vh; }
+.ec-page .ec-hero-panel, .ec-page .ec-hero-img { min-height: 0; height: 11vh; border-radius: 4px; }
+.ec-page .ec-steps-grid {
+  flex: 1;
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2vh 6vw;
 }
-.ec-page .ec-hotel-name {
-  font-size: 1.6rem;
-}
+.ec-page .ec-steps-grid.ec-with-code { grid-template-columns: minmax(0, 1fr) min(33vw, 49vh); }
+.ec-page .ec-cards-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .ec-page .ec-card {
-  background: linear-gradient(145deg, #353041, #252331);
-  padding: 1.25rem;
-  border-radius: 1.4rem;
+  border: 0;
+  border-top: 1px solid var(--ec-line);
+  border-radius: 0;
+  padding: 2.1vh 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .45vh 1.45vw;
+  background: none;
 }
 .ec-page .ec-card-num {
-  background: #ffcca4;
-  color: #211824;
-  margin-bottom: 0.7rem;
+  grid-row: span 2;
+  color: var(--ticket);
+  font: 550 clamp(16px,1.45vw,32px)/1 var(--tv-font);
+  width: 2em;
+  height: 2em;
+  margin: 0;
+  background: #dce8ff;
+  border-radius: 50%;
 }
 .ec-page .ec-card-head {
-  font-size: 1.45rem;
+  font-size: clamp(19px,1.9vw,39px);
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+.ec-cast-symbol { display: inline-flex; color: var(--ticket); margin-left: .5em; vertical-align: middle; }
+.ec-page .ec-card-body, .ec-page .ec-subtitle-quiet, .ec-page .ec-remote-aside {
+  font-size: clamp(16px,1.35vw,30px);
+  line-height: 1.4;
 }
 .ec-page .ec-qr-wrap {
-  background: #151420;
-  padding: 12px;
-  gap: 8px;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  background: var(--ticket);
+  padding: 3.25vh;
+  margin: 0;
+  gap: 2.2vh;
+  border-radius: 1.4vw;
 }
-.ec-page .ec-qr {
-  max-width: min(27vh, 15rem);
+.ec-page .ec-qr { padding: 0; max-width: 37vh; }
+.ec-page .ec-room-badge, .ec-page .ec-room-badge strong, .ec-page .ec-qr-wrap .ec-muted {
+  color: #fff;
+  font-size: clamp(17px, 1.55vw, 36px);
 }
-.ec-page .ec-cast-row,
-.ec-page .ec-room-badge strong,
-.ec-page .ec-cast-row svg {
-  color: #ffcca4;
+.ec-page .ec-room-badge {
+  text-align: center;
+  width: 100%;
+  padding-top: 1.7vh;
+  border-top: 2px dashed #ffffff70;
 }
-.ec-page .ec-guest-banner,
-.ec-page .ec-remote-aside {
-  background: #211e2b;
-  color: #f8e7da;
+.ec-page .ec-remote-aside, .ec-page .ec-guest-banner {
+  color: var(--ec-text);
+  border: none;
+  border-radius: 4px;
+  background: #e3ecfc;
+  padding: 1.35vh 1.3vw;
 }
-.ec-page .ec-footer {
-  margin-top: 2vh;
-  padding-top: 1vh;
-}
+.ec-page .ec-footer { margin-top: 2vh; padding-top: 1vh; }
+.pair-shell .pair-card { border-radius: 8px; border-top: 8px solid var(--ticket); }
+.pair-shell .pair-title { font-weight: 650; letter-spacing: -.04em; }
+.pair-shell .pair-kicker { color: var(--ticket); font-weight: 600; }
+.pair-shell .pair-input--code { background: #f3f6fc; }
+.pair-shell .pair-submit { background: var(--ticket); border-radius: 6px; }
+.pair-shell .pair-submit:enabled:hover { background: #0d348b; }
 @media (max-width: 760px) {
-  .tv-shell .tv-stage--vista {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .tv-horizon {
-    max-height: 32vh;
-  }
-  .tv-sub {
-    padding: 24px;
-  }
-  .ec-page .ec-split,
-  .ec-page .ec-steps-grid {
-    grid-template-columns: 1fr;
-  }
-  .ec-page .ec-title {
-    font-size: 1.9rem;
-  }
-}
-@media (max-height: 800px) and (min-width: 950px) {
-  .ec-page .ec-root {
-    padding-top: 2vh;
-  }
-  .ec-page .ec-brand-panel {
-    padding: 0.7rem 1rem;
-  }
-  .ec-page .ec-card {
-    padding: 1rem;
-  }
-  .ec-page .ec-qr-wrap {
-    margin-top: 0.4rem;
-  }
-  .ec-page .ec-hero-panel {
-    min-height: 0;
-    max-height: 17vh;
-  }
-}
-
-.ec-page .ec-cast-row {
-  background: #171520;
-}
-.ec-page .ec-cast-row .ec-muted {
-  font-size: 1.05rem;
-  color: #ffdbbd;
+  .tv-shell .tv-stage--vista { grid-template-columns: minmax(0, 1fr); }
+  .tv-horizon { max-height: 32vh; }
+  .tv-sub { padding: 24px; }
+  .ec-page .ec-split, .ec-page .ec-steps-grid.ec-with-code { grid-template-columns: minmax(0, 1fr); }
+  .ec-page .doorplate--light .doorplate-num { font-size: 30px; }
+  .ec-page .ec-card { column-gap: 12px; }
+  .ec-page .ec-qr-wrap { grid-column: 1; grid-row: auto; border-radius: 15px; }
+  .ec-page .ec-remote-aside { padding: 16px; }
 }

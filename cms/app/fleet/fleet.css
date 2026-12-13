@@ -33,7 +33,7 @@ main.fl-wrap {
   justify-content: space-between;
 }
 .fl-top {
-  background: #191924;
+  background: #0a3638;
   color: white;
 }
 .fl-top .fl-wrap {
@@ -66,7 +66,7 @@ main.fl-wrap {
   letter-spacing: -0.6px;
 }
 .fl-brand svg {
-  color: #ffbf96;
+  color: #70e3be;
 }
 .fl-top nav button {
   color: #bdd0d4;
@@ -76,7 +76,7 @@ main.fl-wrap {
 }
 .fl-top nav [aria-pressed="true"] {
   color: white;
-  border-color: #ffbf96;
+  border-color: #70e3be;
 }
 .fl-top .account-button,
 .fl-top .account-button span {
@@ -96,7 +96,9 @@ main.fl-wrap {
   color: var(--ink);
 }
 .fl-title {
-  margin-bottom: 24px;
+  padding-bottom: 20px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid #c3d5d6;
 }
 .fleet h1,
 .fleet h2 {
@@ -542,54 +544,6 @@ main.fl-wrap {
   color: white;
 }
 
-.fl-title {
-  padding: clamp(18px, 2.2vw, 32px);
-  border-radius: 20px;
-  background:
-    repeating-radial-gradient(ellipse 14rem 19rem at 67% 150%, transparent 0 14px, #ffd0b11a 15px 16px),
-    linear-gradient(115deg, #201f31 0%, #363045 50%, #633e4c 100%);
-  color: white;
-}
-.fl-title h1 {
-  color: #fff7ef;
-  font-family: Georgia, serif;
-  font-weight: 400;
-  letter-spacing: -0.65px;
-}
-.fl-title .fl-region {
-  color: #ffcca7;
-}
-.fl-title .fl-note,
-.fl-title .fl-sub {
-  color: #f6e9e7;
-}
-.fl-title .fl-btn {
-  background: #ffffff10;
-  color: white;
-  border-color: #ffffff59;
-}
-.fl-title .fl-btn:hover {
-  background: #ffffff28;
-}
-.fl-title .fl-primary {
-  color: #241c2a;
-  background: #ffcca7;
-  border-color: #ffcca7;
-}
-.fl-title .fl-primary:hover {
-  background: #ffe0bf;
-}
-.fl-metrics button {
-  position: relative;
-  overflow: hidden;
-}
-.fl-metrics button > svg {
-  color: #965037;
-}
-.fl-metrics button:enabled:hover {
-  background: #fff9f4;
-  border-color: #d99068;
-}
 .fl-panel .fl-actions {
   row-gap: 10px;
 }

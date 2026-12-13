@@ -33,7 +33,7 @@ export default function PlansPanel() {
       <div className="panel-head">
         <div>
           <h2 className="panel-title">Wi-Fi plans</h2>
-          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Speed, devices and length of access. The free plan is what guests get by accepting the terms.</div>
+          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Guests who accept the terms receive the free plan. Changes here apply to this hotel.</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setEditing("new")}>
           <Icon name="plus" /> Add plan
@@ -50,6 +50,7 @@ export default function PlansPanel() {
               <th>Devices</th>
               <th>Length</th>
               <th>Status</th>
+              <th aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
@@ -64,6 +65,12 @@ export default function PlansPanel() {
                 <td className="mono">{p.maxDevices}</td>
                 <td>{duration(p.durationMinutes)}</td>
                 <td><span className={`status ${p.active ? "status-online" : "status-offline"}`}>{p.active ? "Active" : "Off"}</span></td>
+                <td>
+                  <button type="button" className="btn btn-sm" aria-label={`Edit ${p.name}`}
+                    onClick={(event) => { event.stopPropagation(); setEditing(p); }}>
+                    Edit
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>

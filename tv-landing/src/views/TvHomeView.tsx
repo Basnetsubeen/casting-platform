@@ -179,32 +179,40 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
 
 // Original artwork for properties that haven't supplied a feature image or film.
 function Horizon() {
-  return <svg aria-hidden="true" className="tv-horizon" viewBox="0 0 480 400">
-    <defs>
-      <linearGradient id="twilight" x2="0" y2="1">
-        <stop stopColor="#29243f"/><stop offset=".48" stopColor="#bb7480"/>
-        <stop offset=".75" stopColor="#ffc492"/><stop offset="1" stopColor="#724562"/>
-      </linearGradient>
-      <clipPath id="window"><path d="M65 385V192a175 175 0 1 1 350 0v193Z"/></clipPath>
-      <pattern id="windows" width="12" height="16" patternUnits="userSpaceOnUse">
-        <path d="M3 4h4v7H3" fill="#ffca96" opacity=".75"/>
-      </pattern>
-    </defs>
-    <g clipPath="url(#window)">
-      <path fill="url(#twilight)" d="M0 0h480v400H0z"/>
-      <circle cx="286" cy="186" r="64" fill="#ffe0af"/>
-      <path fill="#864f68" d="M0 151l90 30 28-7 56 31 25-9 48 23 115-32 80 33v44H0"/>
-      <path fill="#503451" d="M0 176l90 30 18-2 128 45 64-14 96-35 84 28v37H0"/>
-      <path fill="#322942" d="M55 268v-65h30v-14h19v33h15v-64h35v-10h8v-35h2v35h10v10h10v65h28v10h16v35Z"/>
-      <path fill="url(#windows)" d="M67 264v-49h26v40h29v-89h48v81h20v17Z"/>
-      <path fill="#271f36" d="M265 276q78-13 146-65l31-4v88Z"/>
-      <path fill="#262137" d="M0 268q90-17 157 6t260 60v80H0Z"/>
-      <g stroke="#ffddbe" strokeLinecap="round" fill="none">
-        <path d="M291 277h23m-60 5h43m-18 6h26m-60 5h33m-6 6h18m-75-27h50M116 104h37m-21 6h61m118 39h37m-11 6h76" />
-        <path d="M205 62v12m-6-6h12m89 24v8m-4-4h8m-142-5v4m-2-2h4"/>
-        {[0,1,2,3,4,5].map(i=><path key={i} opacity=".42" d={`M45 ${282+i*10}C160 ${270+i*7},172 ${368+i*14},420 ${350+i*9}`}/>)}
+  return (
+    <svg aria-hidden="true" className="tv-horizon" viewBox="0 0 600 410">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stopColor="#195161" />
+          <stop offset=".64" stopColor="#7fb9b2" />
+          <stop offset="1" stopColor="#f4dba4" />
+        </linearGradient>
+        <linearGradient id="water" x2="0" y2="1">
+          <stop stopColor="#447f86" />
+          <stop offset="1" stopColor="#092d40" />
+        </linearGradient>
+        <pattern id="windows" width="9" height="11" patternUnits="userSpaceOnUse">
+          <path d="M2 0h3v5H2" fill="#ffe9ab" opacity=".64" />
+        </pattern>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h600v258H0z" />
+      <circle cx="395" cy="171" r="61" fill="#fff4cc" />
+      <path fill="#83a5a0" d="M0 149l109 25 39-12 118 50 66-10 74 19 134-63 60-5v110H0" />
+      <path fill="#527e82" d="M0 201l159-16 196 53 84-12 69-33 25 6 67-28v98H0" />
+      <path fill="#18465a" d="M0 244h32v-68h30v-22h16v39h21V91l26-9v95h19v-53h12v-9h9V68h2v47h9v9h12v90h19v-53h23v43h25v16h36v36H0" />
+      <path fill="url(#windows)" d="M40 225v-42h15v32h50V100h14v124h34v-89h26v94h33v-59h10v65Z" />
+      <path fill="#113445" d="M0 209l102 24 73-7 103 21 89 9 169-30 64-29v70H0" />
+      <path fill="url(#water)" d="M0 256h600v154H0z" />
+      <g stroke="#d5f3ed" fill="none" strokeLinecap="round">
+        <path opacity=".55" d="M246 84h63m-34 6h72m126 38h80m-48 5h58M28 67h88" />
+        <path d="M324 52q10 0 14 7 4-7 12-7m26 27q7 0 10 5 4-5 10-5" />
+        {[0,1,2,3,4,5,6,7,8,9,10].map(i => (
+          <path key={i} opacity={0.95-i*.075} stroke="#ffedbf" strokeWidth={2}
+            d={`M${371+Math.sin(i*4)*19} ${261+i*6}h${52-i*3}m10 0h9m-128 3h22m-194 4h45`} />
+        ))}
       </g>
-    </g>
-    <path d="M55 385V192a185 185 0 1 1 370 0v193M27 385h426" fill="none" stroke="#ffc496" strokeOpacity=".55"/>
-  </svg>;
+      <path fill="#fff0cb" d="M212 310l36-64v64zm41-52 17 52h-17zM486 285l17-37v37z" />
+      <path fill="#071e32" d="M203 314h75l-12 7h-54zm278-26h32l-6 4h-21zM0 337q99 14 166 44t194 29H0M600 318l-93 28-77 11-130 53h300" />
+    </svg>
+  );
 }

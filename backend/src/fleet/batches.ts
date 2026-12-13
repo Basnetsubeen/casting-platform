@@ -1,3 +1,4 @@
+import { artIds, decodeImage, imageBody, projectWireless, type Transition } from "./wireless.js";
 import { randomUUID } from "node:crypto";
 import { gzip } from "node:zlib";
 import { isDeepStrictEqual, promisify } from "node:util";
@@ -25,6 +26,7 @@ const request = z
 const confirm = z.object({ confirmed: z.literal(true) }).strict();
 type Hotel = {
   previous?: Mark[];
+  wifi?: Transition;
   id: string;
   name: string;
   rooms: Mark[];
@@ -37,7 +39,7 @@ class Conflict extends Error {}
 const fields = { id: true, title: true, actor: true, created: true, submitted: true, rollbackOf: true } as const;
 const idOf = (req: FastifyRequest) => (req.params as { id: string }).id;
 
-async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false) {
+async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false, wifi = false) {
   if (!ids.length || new Set(ids).size !== ids.length) throw new Conflict("Choose distinct hotels.");
   // Fetch only the configuration portion of each report, never full device inventory.
   // Bound transient JSON decoding and acquire all row locks in the same order.
@@ -50,15 +52,18 @@ async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false
     const data = await tx.$queryRaw<
       { id: string; name: string; received: Date | null; config: Configuration | null }[]
     >`
-   SELECT id,name,received, inventory->'configuration' AS config FROM "FleetHotel"
-   WHERE id IN (${Prisma.join(ordered.slice(i, i + 25))}) AND "keyHash" IS NOT NULL ORDER BY id COLLATE "C" ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
+   WITH sites AS (
+     SELECT id,name,received,inventory FROM "FleetHotel"
+     WHERE id IN (${Prisma.join(ordered.slice(i, i + 25))}) AND "keyHash" IS NOT NULL ORDER BY id COLLATE "C" ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}
+   )
+   SELECT id,name,received, ${wifi ? Prisma.sql`jsonb_build_object('wifi', inventory->'configuration'->'wifi')` : Prisma.sql`(inventory->'configuration') - 'wifi'`} AS config FROM sites`;
     for (const hotel of data) byId.set(hotel.id, hotel);
   }
   return (id: string) => {
     const h = byId.get(id);
-    if (!h?.received || Date.now() - h.received.getTime() > 180000 || !h.config?.publishing)
+    if (!h?.received || Date.now() - h.received.getTime() > 180000 || !(wifi ? h.config?.wifi : h.config?.publishing))
       throw new Conflict(id + " is offline or has not enabled bulk publishing.");
-    return { id, name: h.name, rooms: h.config.publishing, channels: h.config.channels };
+    return { id, name: h.name, rooms: h.config?.publishing ?? [], channels: h.config?.channels ?? [], wifi: h.config?.wifi };
   };
 }
 function resolve(
@@ -66,7 +71,20 @@ function resolve(
   rooms: string[] | null,
   patch: Plan["changes"],
   restore: string | null,
+  prior?: Transition,
 ): Hotel {
+  if (patch.wifi) {
+    if (rooms !== null || !h.wifi) throw new Conflict("Wi-Fi requires whole hotels.");
+    if (restore && (!prior || !isDeepStrictEqual(h.wifi, prior.after)))
+      throw new Conflict(h.name + " has newer Wi-Fi settings. Exclude it or create a new publication.");
+    try {
+      const after = prior ? { ...prior.before, revision: h.wifi.revision + 1 }
+        : projectWireless(h.id, h.wifi, patch.wifi);
+      return {id:h.id, name:h.name, rooms:[], channels:[], restore, wifi: {before: h.wifi, after}};
+    } catch (error) {
+      throw new Conflict(h.name + " · " + (error as Error).message);
+    }
+  }
   const selected = new Set(rooms);
   const matched = h.rooms
     .filter((r) => !rooms || selected.has(r.number))
@@ -153,14 +171,34 @@ export function registerBatches(
       throw e;
     }
   };
+  app.post(root + "/art", { ...access, bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {
+    const parsed = imageBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Choose a PNG, JPEG or WebP up to 4 MB.");
+    let asset;
+    try { asset = decodeImage(parsed.data); }
+    catch { return reply.badRequest("Invalid or oversized Wi-Fi image."); }
+    await db.portalAsset.upsert({ where:{id: asset.id}, create:asset, update:{} });
+    return { id: asset.id };
+  });
+  app.get(root + "/art/:id", access, async (req, reply) => {
+    if (!/^wf-[a-f0-9]{64}$/.test(idOf(req))) return reply.notFound("Artwork unavailable.");
+    const asset = await db.portalAsset.findUnique({where:{ id:idOf(req) }});
+    if (!asset) return reply.notFound("Artwork unavailable.");
+    return reply.header("Cache-Control", "private, max-age=3600").type(asset.mime).send(asset.data);
+  });
   app.post(root + "/preview", { ...manifest, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) =>
     safe(reply, async () => {
       const parsed = request.safeParse(req.body);
       if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
       const { targets, title, changes } = parsed.data;
+      if (changes.wifi) {
+        const ids = artIds(changes.wifi);
+        if (ids.length && await db.portalAsset.count({where:{id:{in:ids}}}) !== ids.length)
+          return reply.badRequest("Upload missing artwork before previewing.");
+      }
       const find = await catalog(
         db,
-        targets.map((t) => t.id),
+        targets.map((t) => t.id), false, !!changes.wifi,
       );
       const hotels = targets.map((t) => resolve(find(t.id), t.rooms, changes, null));
       return preview(db, req.account!, title, { changes, hotels }, null);
@@ -175,7 +213,15 @@ export function registerBatches(
       .max(100000)
       .safeParse((req.query as { page?: string }).page ?? 1);
     if (!page.success) return reply.badRequest("Invalid page.");
-    const where = { submitted: { not: null } };
+    const scope = (req.query as { scope?: string }).scope;
+    if (scope && scope !== "wifi" && scope !== "rooms") return reply.badRequest("Invalid publication type.");
+    // Filter before pagination. Old clients without a scope still see all releases.
+    const where: Prisma.FleetBatchWhereInput = { submitted: { not: null } };
+    if (scope) {
+      where.plan = scope === "wifi"
+        ? { path: ["changes", "wifi"], not: Prisma.AnyNull }
+        : { path: ["changes", "wifi"], equals: Prisma.DbNull };
+    }
     const rows = await db.fleetBatch.findMany({
       where,
       orderBy: [{ submitted: "desc" }, { id: "desc" }],
@@ -211,16 +257,16 @@ export function registerBatches(
       const completed = new Map(
         (await jobs(db, batch.id)).filter((t) => t.state === "completed").map((t) => [t.hotelId, t.id]),
       );
-      const find = await catalog(db, subset.data.hotels);
+      const find = await catalog(db, subset.data.hotels, false, !!original.changes.wifi);
       const hotels = subset.data.hotels.map((id) => {
         const old = original.hotels.find((h) => h.id === id),
           restore = completed.get(id);
         if (!restore || !old) throw new Conflict("Only successful targets can be restored.");
         const h = resolve(
           find(id),
-          old.rooms.map((r) => r.number),
+          old.wifi ? null : old.rooms.map((r) => r.number),
           original.changes,
-          restore,
+          restore, old.wifi,
         );
         if (h.rooms.some((r, i) => !sameRoom(r, nextMark(old.rooms[i], original.changes, restore))))
           throw new Conflict(h.name + " has changed since publishing. Refresh or exclude it.");
@@ -253,7 +299,7 @@ export function registerBatches(
           const batch = await tx.fleetBatch.findUniqueOrThrow({ where: { id } });
           const plan = planOf(batch.plan);
           const ids = plan.hotels.map((h) => h.id);
-          const find = await catalog(tx, ids, true);
+          const find = await catalog(tx, ids, true, !!plan.changes.wifi);
           const busy = await tx.fleetTask.findMany({
             where: { slot: { in: ids } },
             select: { hotelId: true, expires: true },
@@ -269,12 +315,13 @@ export function registerBatches(
           for (const h of plan.hotels) {
             const current = resolve(
               find(h.id),
-              h.rooms.map((r) => r.number),
+              h.wifi ? null : h.rooms.map((r) => r.number),
               plan.changes,
               h.restore,
+              h.restore && h.wifi ? {before: h.wifi.after, after: h.wifi.before} : undefined,
             );
             if (
-              current.name !== h.name ||
+              current.name !== h.name || !isDeepStrictEqual(current.wifi, h.wifi) ||
               current.rooms.some((r, i) => !sameRoom(r, h.rooms[i])) ||
               !isDeepStrictEqual(current.channels, h.channels)
             )
@@ -289,9 +336,10 @@ export function registerBatches(
             )
             INSERT INTO "FleetTask" (id,"batchId","hotelId",actor,"actorId",kind,target,payload,slot,state,expires)
             SELECT gen_random_uuid()::text,${id},h->>'id',${actor.username},${actor.id},${kind},
-              ${batch.title}::text || ' · ' || jsonb_array_length(h->'rooms') || ' rooms',
+              ${batch.title}::text || CASE WHEN h ? 'wifi' THEN ' · Guest Wi-Fi' ELSE ' · ' || jsonb_array_length(h->'rooms') || ' rooms' END,
               jsonb_build_object('kind',${kind}::text,'batchId',${id}::text,'rooms',h->'rooms',
-                'channels',h->'channels','changes',changes,'restore',h->'restore'),
+                'channels',h->'channels','changes',changes,'restore',h->'restore') ||
+                CASE WHEN h ? 'wifi' THEN jsonb_build_object('wifi',h->'wifi') ELSE '{}'::jsonb END,
               h->>'id','queued',${new Date(Date.now() + 90000)}
             FROM source CROSS JOIN LATERAL jsonb_array_elements(hotels) AS entries(h)`;
           if (written !== ids.length) throw new Conflict("Incomplete publication. Preview again.");

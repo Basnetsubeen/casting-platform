@@ -1,3 +1,4 @@
+import { applyWireless, PlanInUse } from "./wireless.js";
 import { applyRelease } from "./editions.js";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -100,7 +101,7 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
         actorId: "central",
         batchId: "batchId" in c ? c.batchId : null,
         target: "device" in c ? c.device : hotelId,
-        payload: c,
+        payload: "art" in c ? { ...c, art: undefined } : c,
         kind: c.kind,
         state: "claimed",
         claimed: new Date(),
@@ -112,11 +113,18 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
   if (!receipt.count) throw Error("Duplicate delivery");
   let result: Outcome;
   try {
+    if ("batchId" in c && c.wifi && c.changes.wifi) {
+      return { id, ...(await applyWireless(db, hotelId, id, {
+        wifi: c.wifi, restore: c.restore, change: c.changes.wifi, art: c.art ?? [],
+      })) };
+    }
     if ("batchId" in c) return { id, ...(await applyRelease(db, hotelId, id, c)) };
     result = "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
-  } catch {
+  } catch (err) {
     result = failed(
-      "device" in c
+      err instanceof PlanInUse ? "Cannot remove a plan linked to codes or sessions. Publish a replacement instead."
+      : "wifi" in c ? "Wi-Fi update rejected. Check local plans and newer changes before previewing again."
+      : "device" in c
         ? "Device manager unavailable. Check the hotel connection."
         : "batchId" in c
           ? "Publication rejected. Check room assignments, lineup and newer changes."

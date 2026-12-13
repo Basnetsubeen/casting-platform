@@ -471,6 +471,14 @@ function Enrollment({
 export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   const [drill, drillDown] = useState<Drill>({ section: "Rooms", filter: "" });
   const [area, setArea] = useState("Hotels");
+  useEffect(() => {
+    const route = () => {
+      if (admin && location.hash === "#wifi") setArea("Guest Wi-Fi");
+    };
+    route();
+    window.addEventListener("hashchange",route);
+    return () => window.removeEventListener("hashchange",route);
+  },[admin]);
   const [q, search] = useState(""),
     [filter, choose] = useState("all"),
     [page, go] = useState(1);
@@ -526,6 +534,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     go(1);
   };
   const home = () => {
+    if (location.hash === "#wifi") window.history.replaceState(window.history.state,"",location.pathname);
     setArea("Hotels");
     show("");
     search("");
@@ -551,12 +560,16 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
           </button>
           <nav>
             {(admin
-              ? ["Hotels", "Bulk publish", "Users", "Audit log"]
+              ? ["Hotels", "Guest Wi-Fi", "Bulk publish", "Users", "Audit log"]
               : demo
                 ? ["Hotels", "Bulk publish"]
                 : ["Hotels"]
             ).map((t) => (
-              <button key={t} aria-pressed={t === area} onClick={() => (t === "Hotels" ? home() : setArea(t))}>
+              <button key={t} aria-pressed={t === area} onClick={() => {
+                  if (t === "Guest Wi-Fi" || location.hash === "#wifi")
+                    window.history.replaceState(window.history.state, "", location.pathname + (t === "Guest Wi-Fi" ? "#wifi" : ""));
+                  if (t === "Hotels") home(); else setArea(t);
+                }}>
                 {t}
               </button>
             ))}
@@ -565,8 +578,8 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
         </div>
       </header>
       <main className="fl-wrap">
-        {area === "Bulk publish" ? (
-          <Bulk call={call} />
+        {area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+          <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">
             <h1>{area}</h1>

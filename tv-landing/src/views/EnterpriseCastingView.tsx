@@ -44,6 +44,7 @@ export function EnterpriseCastingView({
     (a, b) => a.sortOrder - b.sortOrder,
   );
 
+  const hasQr = sorted.some(step => step.iconType === "qr");
   const accent = data.primaryColor?.trim() || "#8a6a2f";
 
   return (
@@ -94,43 +95,43 @@ export function EnterpriseCastingView({
         ) : null}
       </section>
 
-      <section className="ec-steps-grid">
+      <section className={hasQr ? "ec-steps-grid ec-with-code" : "ec-steps-grid"}>
         <div className="ec-cards-row">
           {sorted.map((inst, idx) => (
             <article key={inst.id} className="ec-card">
               <span className="ec-card-num">{inst.stepNumber ?? idx + 1}</span>
-              <h3 className="ec-card-head">{inst.title}</h3>
+              <h3 className="ec-card-head">
+                {inst.title}
+                {inst.iconType === "cast" && <span className="ec-cast-symbol" aria-label="Google Cast" role="img">
+                  <CastBrandIcon size={30} />
+                </span>}
+              </h3>
               <p className="ec-card-body">
                 <RichDescription text={inst.description} />
               </p>
-              {inst.iconType === "qr" ? (
-                <div className="ec-qr-wrap">
-                  {pairingLoading ? (
-                    <span className="ec-muted">Loading code…</span>
-                  ) : (
-                    <>
-                      <QRCodeSVG
-                        value={pairingUrl}
-                        size={256}
-                        level="M"
-                        className="ec-qr"
-                      />
-                      <p className="ec-room-badge">
-                        Room <strong>{roomNumber}</strong>
-                      </p>
-                    </>
-                  )}
-                </div>
-              ) : null}
-              {inst.iconType === "cast" ? (
-                <div className="ec-cast-row">
-                  <CastBrandIcon size={40} />
-                  <span className="ec-muted">Google Cast</span>
-                </div>
-              ) : null}
             </article>
           ))}
         </div>
+        {hasQr ? (
+          <div className="ec-qr-wrap">
+            {pairingLoading ? (
+              <span className="ec-muted">Loading code…</span>
+            ) : (
+              <>
+                <QRCodeSVG
+                  value={pairingUrl}
+                  includeMargin
+                  size={256}
+                  level="M"
+                  className="ec-qr"
+                />
+                <p className="ec-room-badge">
+                  Room <strong>{roomNumber}</strong>
+                </p>
+              </>
+            )}
+          </div>
+        ) : null}
         {data.remoteHint ? (
           <aside className="ec-remote-aside">
             <RichDescription text={data.remoteHint} />

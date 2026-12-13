@@ -1,3 +1,4 @@
+import { snapshot } from "./wireless.js";
 import { action, marks } from "./editions.js";
 import { z } from "zod";
 import { parseSource } from "../iptv/source.js";
@@ -36,6 +37,7 @@ export const configuration = z
     channels: z.array(entry.extend({ id: channelId, version })).max(9999),
     policy,
     publishing: marks.optional(),
+    wifi: snapshot.optional(),
   })
   .strict();
 export type Configuration = z.infer<typeof configuration>;

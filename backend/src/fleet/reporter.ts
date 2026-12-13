@@ -1,3 +1,4 @@
+import { readWireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import type { PrismaClient } from "@prisma/client";
@@ -166,6 +167,11 @@ export function startReporter(
           ? {
               configuration: {
                 policy: await readPolicy(db),
+                // A legacy or invalid Wi-Fi setup must not interrupt device monitoring.
+                wifi: await readWireless(db).catch(() => {
+                  app.log.warn("Wi-Fi configuration unavailable for fleet publishing.");
+                  return undefined;
+                }),
                 publishing: rooms.filter((r) => r.isActive).map(mark),
                 channels: await db.iptvChannel.findMany({
                   orderBy: { number: "asc" },

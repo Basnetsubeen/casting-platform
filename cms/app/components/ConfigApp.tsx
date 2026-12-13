@@ -158,7 +158,7 @@ export default function ConfigApp() {
           </div>
         )}
       </header>
-      <div className={section === "wifi-portal" ? "portal-studio" : "property-settings-panel"}>
+      <div className={section === "wifi-portal" ? "portal-studio" : section === "wifi-plans" ? "property-plans" : "property-settings-panel"}>
           {section === "local-info" && <LocalInfoPanel />}
 
           {!site.loaded && (

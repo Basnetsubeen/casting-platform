@@ -1,16 +1,16 @@
 .suite {
   --fg: #fbf5ea;
-  --dim: #b3b1c1;
+  --dim: #cbc0b6;
   --accent: #ffbd93;
   --edge: #ffebd916;
   --soft: #ffffff0b;
   --space: clamp(20px, 3.2vw, 56px);
-  --panel: linear-gradient(140deg, #302d39, #222330);
+  --panel: #332d29;
   display: grid;
   grid-template-columns: clamp(92px, 9.5vw, 140px) minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100dvh;
-  background: radial-gradient(ellipse at 42% 40%, #3c3140 0%, transparent 52%), #181923;
+  background: #201c1a;
   color: var(--fg);
   color-scheme: dark;
   font:
@@ -144,7 +144,7 @@
   justify-content: space-between;
   padding: max(3.2vh, env(safe-area-inset-top)) 9px max(3vh, env(safe-area-inset-bottom));
   gap: 3vh;
-  background: #12131ddd;
+  background: #171413;
   border-right: 1px solid var(--edge);
   position: sticky;
   top: 0;
@@ -437,29 +437,20 @@
   margin-top: 1em;
 }
 .suite .routines button {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
   min-height: clamp(76px, 11vh, 136px);
-  padding: 1em;
-  border-radius: 19px;
-  background: linear-gradient(115deg, var(--tone), var(--end));
+  padding: 0.85em;
+  border-radius: 12px;
+  background: #2a2522;
+  border: 1px solid #ead3ba33;
+  box-shadow: inset 0 2px #fffaef0c, 0 3px 0 #110e0d;
   justify-content: flex-start;
-  border: 1px solid #ffffff13;
   text-align: left;
   font-weight: 500;
 }
-.suite .routines button::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: repeating-radial-gradient(
-    ellipse 61% 126% at 101% 134%,
-    transparent 0 9%,
-    #ffffff0d 9.5% 10%,
-    transparent 10.5% 13%
-  );
+.suite .routines button:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 5px #0006;
+  background: #413933;
 }
 .suite .routines small {
   display: block;
@@ -469,8 +460,12 @@
 }
 .suite .routines svg:first-child {
   color: var(--tint);
-  width: 1.65em;
-  height: 1.65em;
+  width: 2.3em;
+  height: 2.3em;
+  padding: .4em;
+  border-radius: 50%;
+  background: #1d1917;
+  box-shadow: inset 0 1px 4px #0007, 0 1px #ffffff20;
 }
 .suite .routines svg:last-child {
   margin-left: auto;
@@ -478,23 +473,15 @@
   opacity: 0.8;
 }
 .suite .morning {
-  --tone: #603a35;
-  --end: #3f2c2c;
   --tint: #ffbb90;
 }
 .suite .focus {
-  --tone: #244641;
-  --end: #203237;
   --tint: #9de5cc;
 }
 .suite .movie {
-  --tone: #473858;
-  --end: #312a47;
   --tint: #d3b9ff;
 }
 .suite .night {
-  --tone: #2c3d5f;
-  --end: #262b40;
   --tint: #adcaff;
 }
 .suite .room-sheet {
@@ -508,7 +495,7 @@
   padding: 0;
   border: 0;
   border-left: 1px solid var(--edge);
-  background: #21212d;
+  background: #29231f;
   overscroll-behavior: contain;
 }
 .suite .room-sheet::backdrop {
@@ -635,7 +622,7 @@
   align-items: start;
 }
 .suite .remote {
-  background: linear-gradient(125deg, #463654, #272839);
+  background: #3e3430;
   border-radius: 22px;
   border: 1px solid var(--edge);
   padding: 1.2em;

@@ -1,3 +1,4 @@
+import { artIds, type Wireless } from "./wireless.js";
 import { createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -138,6 +139,15 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       return { id, hotelId, actor, payload, expires };
     });
     if (!job) return reply.code(204).send();
+    // Artwork is stored once at the hub, never duplicated in a task or audit log.
+    const payload = job.payload as { changes?: { wifi?: Wireless }; restore?: string };
+    if (!payload.restore && payload.changes?.wifi) {
+      const ids = artIds(payload.changes.wifi);
+      if (ids.length) {
+        const assets = await db.portalAsset.findMany({ where: {id: {in: ids}} });
+        return { ...job, payload: { ...payload, art: assets.map(a => ({mime: a.mime, dataBase64: a.data.toString("base64")})) } };
+      }
+    }
     return job;
   });
 

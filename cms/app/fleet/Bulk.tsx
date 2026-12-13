@@ -1,3 +1,4 @@
+import { WirelessEditor, WirelessReview, type Wireless, type Transition } from "./Wireless";
 import { useState, useEffect, type ReactNode } from "react";
 import { MonitorPlay, Tablet, Radio, History, ArrowLeft, Layers, RotateCcw, Send, Check } from "lucide-react";
 import type { Client, Detail, List } from "./Dashboard";
@@ -14,7 +15,7 @@ type Page = {
   art: string;
 };
 type Policy = { tv: boolean; radio: boolean; cast: boolean };
-type Patch = { lineup?: number[] | null; landing?: Page | null; tablet?: Policy | null };
+type Patch = { wifi?: Wireless; lineup?: number[] | null; landing?: Page | null; tablet?: Policy | null };
 type Target = { id: string; name: string; rooms: string[] | null };
 type Summary = { id: string; title: string; actor: string; submitted: string | null; rollbackOf: string | null };
 type Mark = {
@@ -29,6 +30,7 @@ type Site = {
   name: string;
   rooms: Mark[];
   previous?: Mark[];
+  wifi?: Transition;
   channels: { number: number; kind: string; name: string }[];
 };
 type Batch = Summary & {
@@ -39,7 +41,7 @@ type Log = { rows: Summary[]; more: boolean };
 export type BatchResponse = Batch | Log;
 
 const labels = { lineup: "IPTV lineup", landing: "TV landing page", tablet: "iPad settings" };
-type Field = keyof Patch;
+type Field = keyof typeof labels;
 const modes = ["Keep current", "Publish", "Use hotel defaults"];
 const at = (d: string | null) => (d ? new Date(d).toLocaleString() : "");
 const count = (batch: Batch) => batch.plan.hotels.reduce((n, h) => n + h.rooms.length, 0);
@@ -161,12 +163,14 @@ function RoomPicker({
   );
 }
 function Picker({
+  wireless,
   call,
   targets,
   update,
   pick,
   open,
 }: {
+  wireless: boolean;
   pick?: Target;
   open: (v?: Target) => void;
   call: Client;
@@ -198,7 +202,7 @@ function Picker({
     };
   }, [query, page, call]);
   const available =
-    data?.rows.filter((r) => ["healthy", "attention"].includes(r.status) && r.rooms > r.inactive) ?? [];
+    data?.rows.filter((r) => ["healthy", "attention"].includes(r.status) && (wireless || r.rooms > r.inactive)) ?? [];
   const change = (id: string, rooms: string[] | null) => {
     update(targets.map((t) => (t.id === id ? { ...t, rooms } : t)));
     open(undefined);
@@ -214,7 +218,7 @@ function Picker({
     );
   return (
     <section className="fl-panel bp-card">
-      <h2>01 &nbsp; Hotels & rooms</h2>
+      <h2>01 &nbsp; {wireless ? "Hotels" : "Hotels & rooms"}</h2>
       <input
         type="search"
         aria-label="Search hotels"
@@ -283,16 +287,16 @@ function Picker({
         </button>
       </div>
       <h3>Selected hotels · {targets.length}</h3>
-      {!targets.length && <p>Select a hotel to include all its active rooms or choose individual rooms.</p>}
+      {!targets.length && <p>{wireless ? "Wi-Fi changes apply to the whole property." : "Select a hotel to include all its active rooms or choose individual rooms."}</p>}
       <div className="bp-list">
         {targets.map((t) => (
           <div className="bp-selected" key={t.id}>
             <strong>{t.name}</strong>
-            <small>{t.rooms ? t.rooms.join(", ") : "All active rooms"}</small>
+            <small>{wireless ? "Whole hotel" : t.rooms ? t.rooms.join(", ") : "All active rooms"}</small>
             <div className="fl-actions">
-              <button className="fl-link" onClick={() => open(t)}>
+              {!wireless && <button className="fl-link" onClick={() => open(t)}>
                 Choose rooms
-              </button>
+              </button>}
               {t.rooms && (
                 <button className="fl-link" onClick={() => change(t.id, null)}>
                   All rooms
@@ -408,7 +412,9 @@ function Contents({ patch }: { patch: Patch }) {
     </div>
   );
 }
-export function Bulk({ call }: { call: Client }) {
+export function Bulk({ call, wireless = false }: { call: Client; wireless?: boolean }) {
+  const [wifi, editWifi] = useState<Wireless>({design:{},plans:[]});
+  const [uploading, upload] = useState(false);
   const [pick, open] = useState<Target>();
   const [targets, update] = useState<Target[]>([]),
     [name, title] = useState(""),
@@ -456,7 +462,7 @@ export function Bulk({ call }: { call: Client }) {
     (await call("/bulk/" + path, body, AbortSignal.timeout(35000))) as Batch;
   const logs = (p = 1) =>
     run(async () => {
-      const data = await call("/bulk/history?page=" + p);
+      const data = await call("/bulk/history?page=" + p + (wireless ? "&scope=wifi" : "&scope=rooms"));
       history(data as Log);
       go(p);
       start("history");
@@ -496,6 +502,7 @@ export function Bulk({ call }: { call: Client }) {
                 .map(Number);
       if (mode.landing) changes.landing = mode.landing === 2 ? null : page;
       if (mode.tablet) changes.tablet = mode.tablet === 2 ? null : settings;
+      if (wireless) changes.wifi = wifi;
       select(
         await request("preview", {
           title: name,
@@ -514,6 +521,7 @@ export function Bulk({ call }: { call: Client }) {
       open(undefined);
       update([]);
       title("");
+      editWifi({design:{},plans:[]});
       setMode({ lineup: 0, tablet: 0, landing: 0 });
       // Confirmation freezes this exact preview. Only fetch the small set of outcomes.
       select(batch);
@@ -551,7 +559,7 @@ export function Bulk({ call }: { call: Client }) {
     !pick &&
     targets.length > 0 &&
     name.trim() &&
-    Object.values(mode).some(Boolean) &&
+    (wireless ? (!uploading && (Object.keys(wifi.design).length || wifi.plans.length)) : Object.values(mode).some(Boolean)) &&
     (mode.lineup !== 1 || numbers.trim()) &&
     (mode.landing !== 1 || page.title.trim());
   return (
@@ -559,14 +567,14 @@ export function Bulk({ call }: { call: Client }) {
       <div className="fl-title fl-flex">
         <div>
           <div className="fl-region">Distribution</div>
-          <h1>Bulk publishing</h1>
+          <h1>{wireless ? "Guest Wi-Fi" : "Bulk publishing"}</h1>
         </div>
         <div className="fl-actions">
           <button disabled={busy} className="fl-btn" onClick={() => start("edit")}>
             <Layers size={17} />
             Compose
           </button>
-          <button disabled={busy} className="fl-btn" onClick={() => logs()}>
+          <button disabled={busy || uploading} className="fl-btn" onClick={() => logs()}>
             <History size={17} />
             Publication history
           </button>
@@ -579,9 +587,9 @@ export function Bulk({ call }: { call: Client }) {
       )}
       {view === "edit" && (
         <div className="bp-grid">
-          <Picker pick={pick} open={open} call={call} targets={targets} update={update} />
+          <Picker wireless={wireless} pick={pick} open={open} call={call} targets={targets} update={update} />
           <section className="fl-panel bp-card">
-            <h2>02 &nbsp; Guest experience</h2>
+            <h2>02 &nbsp; {wireless ? "Hotel-wide publication" : "Guest experience"}</h2>
             <label>
               Publication name
               <input
@@ -591,6 +599,7 @@ export function Bulk({ call }: { call: Client }) {
                 onChange={(e) => title(e.target.value)}
               />
             </label>
+            {wireless ? <WirelessEditor call={call} value={wifi} update={editWifi} hotel={targets[0]?.id} uploading={upload} busy={uploading || busy}/> : <>
             {option(
               "lineup",
               <Radio />,
@@ -680,6 +689,7 @@ export function Bulk({ call }: { call: Client }) {
               Room overrides stay in place until you restore them or choose hotel defaults. Only the rooms shown in
               the preview will change.
             </p>
+            </>}
             <button className="fl-btn fl-primary" disabled={busy || !ready} onClick={preview}>
               Preview changes
             </button>
@@ -688,7 +698,7 @@ export function Bulk({ call }: { call: Client }) {
       )}
       {view === "history" && (
         <section className="fl-panel bp-card">
-          <h2>Publication history</h2>
+          <h2>{wireless ? "Guest Wi-Fi" : "Room"} publication history</h2>
           {log?.rows.map((b) => (
             <button key={b.id} className="bp-record" onClick={() => detail(b.id)}>
               <span>
@@ -717,10 +727,11 @@ export function Bulk({ call }: { call: Client }) {
           <div className="fl-region">{view === "preview" ? "Review before sending" : "Delivery results"}</div>
           <h2>{batch.title}</h2>
           <p>
-            {batch.plan.hotels.length} {batch.plan.hotels.length === 1 ? "hotel" : "hotels"} · {count(batch)}{" "}
-            {count(batch) === 1 ? "room" : "rooms"} · {batch.actor} {at(batch.submitted)}
+            {batch.plan.hotels.length} {batch.plan.hotels.length === 1 ? "hotel" : "hotels"} · {batch.plan.changes.wifi ? "Hotel-wide Wi-Fi" : count(batch) + (count(batch) === 1 ? " room" : " rooms")} · {batch.actor} {at(batch.submitted)}
           </p>
-          {batch.rollbackOf ? (
+          {batch.plan.changes.wifi ? (
+            <p>{batch.rollbackOf ? "Restore the prior portal and plan assignments. Newer changes and plans in use are protected." : "Review changes at each hotel. Local guest sessions and access codes are not sent to the fleet."}</p>
+          ) : batch.rollbackOf ? (
             <p>
               Restore the previous room assignments for{" "}
               {Object.keys(batch.plan.changes)
@@ -775,7 +786,7 @@ export function Bulk({ call }: { call: Client }) {
               <div key={h.id} className="bp-result">
                 <div className="fl-flex">
                   <strong>
-                    {h.name} · {h.id} · {h.rooms.length} {h.rooms.length === 1 ? "room" : "rooms"}
+                    {h.name} · {h.id} · {h.wifi ? "Guest Wi-Fi" : h.rooms.length + (h.rooms.length === 1 ? " room" : " rooms")}
                   </strong>
                   {t && (
                     <span className="fl-actions">
@@ -787,7 +798,7 @@ export function Bulk({ call }: { call: Client }) {
                 {h.channels.length > 0 && (
                   <p>{h.channels.map((c) => c.number + " " + c.name + " (" + c.kind + ")").join(" · ")}</p>
                 )}
-                <details open={batch.plan.hotels.length <= 4 && h.rooms.length <= 20}>
+                {h.wifi ? <WirelessReview wifi={h.wifi}/> : <details open={batch.plan.hotels.length <= 4 && h.rooms.length <= 20}>
                   <summary>Room assignments</summary>
                   <p>{h.rooms.map((r) => r.number).join(", ")}</p>
                   <p>
@@ -806,7 +817,7 @@ export function Bulk({ call }: { call: Client }) {
                         </p>
                       );
                     })}
-                </details>
+                </details>}
                 {t?.state === "completed" && !batch.rollbackOf && (
                   <CheckBox
                     checked={restore.includes(h.id)}

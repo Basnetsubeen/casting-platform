@@ -1,3 +1,4 @@
+import { images, transition, wireless } from "./wireless.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { PrismaClient, Prisma, RoomPublication } from "@prisma/client";
@@ -21,6 +22,7 @@ const landing = z
   .strict();
 export const changes = z
   .object({
+    wifi: wireless.optional(),
     lineup: z
       .array(number)
       .min(1)
@@ -32,6 +34,7 @@ export const changes = z
     tablet: tablet.nullable().optional(),
   })
   .strict()
+  .refine(v => !v.wifi || Object.keys(v).length === 1, "Publish Wi-Fi separately from room settings.")
   .refine((v) => Object.keys(v).length > 0, "Choose at least one setting.");
 export const roomMark = z
   .object({
@@ -62,12 +65,16 @@ export const action = z
     kind: z.enum(["publish", "rollback"]),
     batchId: uuid,
     rooms: marks,
+    wifi: transition.optional(),
+    art: images.optional(),
     changes,
     channels: z.array(channel).max(9999),
     restore: uuid.nullable(),
   })
   .strict()
-  .refine((v) => v.rooms.length > 0 && (v.kind === "rollback") === !!v.restore);
+  .refine(v => (v.kind === "rollback") === !!v.restore && (v.changes.wifi
+    ? !!v.wifi && !v.rooms.length && !v.channels.length
+    : !v.wifi && !v.art && v.rooms.length > 0));
 export type Release = z.infer<typeof action>;
 type Assignment = Pick<RoomPublication, "revision" | "lineupId" | "landingId" | "tabletId">;
 export function mark(row: { roomNumber: string; id: string; publication: Assignment | null }): Mark {

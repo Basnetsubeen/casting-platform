@@ -14,7 +14,7 @@ type Channel = {
   guideId: string | null;
   isActive: boolean;
 };
-export type Configuration = { publishing?: { number: string }[]; policy: Settings; channels: Channel[] };
+export type Configuration = { wifi?: import("./Wireless").Snapshot; publishing?: { number: string }[]; policy: Settings; channels: Channel[] };
 export type Task = {
   id: string;
   actor: string;

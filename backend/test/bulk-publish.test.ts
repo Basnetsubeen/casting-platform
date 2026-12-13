@@ -47,6 +47,8 @@ describe("bulk publishing", () => {
       const headers = bearer((await tokenFor("VIEWER")).token);
       for (const path of [
         "preview",
+        "art",
+        "art/wf-test",
         "submit/abc",
         "rollback/abc",
         "history",
@@ -54,7 +56,7 @@ describe("bulk publishing", () => {
         "history/abc/results",
       ]) {
         const url = "/api/fleet/hotels/bulk/" + path;
-        const options = path.startsWith("history") ? { url } : { url, method: "POST" as const, payload: {} };
+        const options = path.startsWith("history") || path.startsWith("art/") ? { url } : { url, method: "POST" as const, payload: {} };
         expect((await app.inject(options)).statusCode).toBe(401);
         expect((await app.inject({ ...options, headers })).statusCode).toBe(403);
       }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { appVersion, propertyName } from "../lib/cms-config";
@@ -75,7 +76,7 @@ export default function ConsoleShell({
     <div className="console">
       <header className="console-top">
         <div className="console-brand">
-          <svg className="op-crest" viewBox="0 0 44 44" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.3"><path d="M2 39H42M5 39V21a17 17 0 1 1 34 0V39M11 39V21a11 11 0 1 1 22 0V39M17 39V21a5 5 0 1 1 10 0V39"/></svg>
+          <Building2 className="op-crest" size={36} aria-hidden="true" />
           <span className="console-property">{propertyName}</span>
           <span className="console-product">TV &amp; casting server</span>
         </div>

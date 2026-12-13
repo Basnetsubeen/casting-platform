@@ -5,17 +5,17 @@
   --ink: #232333;
   --muted: #666678;
   --line: #e3e3ec;
-  --accent: #924428;
-  --accent-strong: #70301d;
-  --accent-soft: #fff0e7;
-  --radius: 14px;
+  --accent: #2451bd;
+  --accent-strong: #173b94;
+  --accent-soft: #e6eeff;
+  --radius: 8px;
   --shadow: 0 4px 18px #30274407;
   background: var(--canvas);
   color: var(--ink);
   min-height: 100vh;
 }
 .console .console-top {
-  background: #191924;
+  background: #142340;
   color: #fff;
   height: 72px;
   gap: 25px;
@@ -34,18 +34,18 @@
   left: 0;
   top: 0;
   width: 36px;
-  color: #ffc59f;
+  color: #adcaff;
 }
 .console .ws-tab {
   border: 0;
-  border-radius: 11px;
+  border-radius: 5px;
   align-self: center;
   padding: 11px 13px;
   white-space: nowrap;
 }
 .console .ws-tab[aria-current="page"] {
-  color: #ffcbab;
-  background: #423237;
+  color: #fff;
+  background: #3055ad;
 }
 .console .sidenav {
   background: #fff;
@@ -58,14 +58,14 @@
   overflow: auto;
 }
 .console .sidenav-item {
-  border-radius: 11px;
+  border-radius: 5px;
   padding: 11px 12px;
   gap: 11px;
 }
 .console .sidenav-item[aria-current="page"] {
   font-weight: 650;
   background: var(--accent-soft);
-  color: #84381e;
+  color: #173b94;
 }
 .console .sidenav-label,
 .op-kicker {
@@ -80,54 +80,28 @@
 }
 .console .page-head,
 .op-hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding: clamp(22px, 2.6vw, 38px);
-  background:
-    radial-gradient(ellipse 51% 172% at 94% 6%, #895952 1%, transparent 86%),
-    linear-gradient(110deg, #1d1e30, #383042);
-  border-radius: 21px;
-  color: #fff6ed;
-  margin-bottom: 20px;
-}
-.op-hero:after,
-.console .page-head:after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  right: 4%;
-  top: 15%;
-  width: 22%;
-  height: 180%;
-  border-radius: 100vw 100vw 0 0;
-  border: 1px solid #ffd2ac55;
-  box-shadow:
-    0 0 0 12px #322b411a,
-    0 0 0 13px #ffceab44,
-    0 0 0 26px #322b411a,
-    0 0 0 27px #ffceab33,
-    0 0 0 40px #322b411a,
-    0 0 0 41px #ffceab22;
+  color: var(--ink);
+  padding-bottom: 20px;
+  border-bottom: 1px solid #d2dae7;
+  margin-bottom: 22px;
 }
 .op-kicker {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #ffc69e;
+  color: var(--accent);
   margin-bottom: 9px;
 }
 .console .page-head .page-title,
 .op-hero h1 {
-  font: normal clamp(30px, 3.1vw, 47px)/1.14 var(--font-serif);
+  font: 650 clamp(26px, 2.5vw, 36px)/1.14 var(--font-sans);
   letter-spacing: -0.6px;
   color: inherit;
   margin: 0;
 }
 .console .page-head .page-sub,
 .op-hero p {
-  color: #e6dce5;
+  color: var(--muted);
   margin: 9px 0 0;
   max-width: 64ch;
   line-height: 1.6;
@@ -135,21 +109,17 @@
 }
 .op-hero .btn,
 .console .page-head .btn {
-  border: 1px solid #ffffff40;
-  color: #fff;
-  background: #232335ad;
+  border: 1px solid #c5cede;
+  background: white;
+  color: var(--ink);
   text-decoration: none;
 }
-.op-hero .btn {
-  margin-top: 15px;
-}
+.op-hero .btn { margin-top: 15px; }
+.console .page-head .btn-primary,
 .op-hero .btn:hover,
 .console .page-head .btn:hover {
-  background: #473747;
-}
-.console .page-head .btn-primary {
-  background: #ffcca8;
-  color: #302032;
+  background: var(--accent);
+  color: white;
 }
 .op-cards,
 .op-links {
@@ -162,7 +132,7 @@
   background: white;
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  border-radius: 16px;
+  border-radius: 8px;
   cursor: pointer;
   padding: 19px;
   text-align: left;
@@ -229,14 +199,14 @@
 .console :is(a, button).kpi:hover,
 .op-card:hover,
 .op-links > *:hover {
-  border-color: #d89d79;
+  border-color: #7098e9;
   transform: translateY(-2px);
-  box-shadow: 0 9px 24px #57355010;
+  box-shadow: 0 3px 10px #14365d14;
 }
 .console .panel,
 .console .kpi {
   box-shadow: var(--shadow);
-  border-radius: 16px;
+  border-radius: 8px;
   background: white;
   border: 1px solid var(--line);
 }
@@ -246,7 +216,7 @@
   padding: 18px 20px;
 }
 .console .btn {
-  border-radius: 10px;
+  border-radius: 5px;
   min-height: 38px;
 }
 .console .dtable th {
@@ -257,18 +227,18 @@
   padding-block: 14px;
 }
 .console .dtable tr:hover td {
-  background: #fff9f5;
+  background: #f3f7ff;
 }
 .console .input,
 .console .select {
-  border-radius: 10px;
+  border-radius: 5px;
   min-height: 40px;
 }
 .op-iptv fieldset {
   min-width: 0;
   padding: 21px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 8px;
   background: white;
   margin: 24px 0;
   box-shadow: var(--shadow);
@@ -278,7 +248,7 @@
   background: #28283a;
   color: white;
   padding: 8px 16px;
-  border-radius: 11px;
+  border-radius: 5px;
 }
 .op-iptv fieldset > * {
   min-width: 0;
@@ -333,7 +303,7 @@
   .op-choose select {
     flex: 1;
     padding: 10px 14px;
-    border-radius: 11px;
+    border-radius: 5px;
     border: 1px solid var(--line);
     background: #f8f8fb;
     color: var(--ink);
@@ -406,7 +376,7 @@
   margin-block: 16px;
   overflow: auto;
   max-height: 55vh;
-  border-radius: 16px;
+  border-radius: 8px;
   border: 1px solid var(--line);
 }
 .op-iptv table {
@@ -458,7 +428,7 @@
 }
 .op-studio legend {
   padding-inline: 8px;
-  color: #84381e;
+  color: #173b94;
 }
 .op-studio .panel-head {
   background: #fbf9fb;
@@ -467,19 +437,23 @@
   min-height: calc(100vh - 72px);
 }
 
-/* Hotel and fleet sign-in use the same arch as the property navigation. */
 .auth-screen {
-  --accent: #924428;
-  --accent-strong: #6e301f;
-  background:
-    repeating-radial-gradient(ellipse at 85% 95%, transparent 0 27px, #ffd3b015 28px 29px),
-    radial-gradient(ellipse at 90% 80%, #a96352, transparent 55%), linear-gradient(135deg, #161826, #3e3249);
+  --accent: #2451bd;
+  --accent-strong: #173b94;
+  background: #e9edf5;
+}
+.auth-screen.auth-fleet {
+  --accent: #006a64;
+  --accent-strong: #074846;
+  background-color: #0a3638;
+  background-image: radial-gradient(#a3f5df30 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 .auth-screen .auth-card {
   max-width: 426px;
-  border-radius: 24px;
+  border-radius: 8px;
   padding: clamp(24px, 5vw, 44px);
-  box-shadow: 0 26px 80px #13122055;
+  box-shadow: 0 12px 38px #0b1f401a;
   background: #fff;
 }
 .auth-crest {
@@ -499,7 +473,7 @@
 .auth-screen .input,
 .auth-screen .btn {
   min-height: 46px;
-  border-radius: 11px;
+  border-radius: 5px;
 }
 .property-settings,
 .property-readings {
@@ -511,25 +485,21 @@
 }
 .property-settings .property-readings {
   gap: clamp(18px, 3vw, 40px);
-  border: 1px solid #ffdbc82b;
-  border-radius: 16px;
-  padding: 16px 22px;
-  background: #19192470;
-  color: #efdcd2;
+  color: var(--muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .property-readings strong {
   display: block;
   font-size: 21px;
-  color: #fff;
+  color: var(--ink);
   margin-bottom: 4px;
   font-weight: 560;
 }
 .property-settings-panel {
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  border-radius: 18px;
+  border-radius: 8px;
   background: var(--surface);
   padding: clamp(16px, 2.5vw, 32px);
   overflow-wrap: anywhere;
@@ -568,7 +538,7 @@
   min-height: 40px;
 }
 .property-fields button {
-  border-radius: 10px;
+  border-radius: 5px;
 }
 .property-port-error {
   color: var(--danger);
