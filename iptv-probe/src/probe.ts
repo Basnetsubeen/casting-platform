@@ -1,9 +1,9 @@
 import dgram from "node:dgram";
 import os from "node:os";
-import { hasTsPacket } from "./ts.js";
+import { FormatReader, hasTsPacket, type Audio, type Video } from "./ts.js";
 
 export type JoinFn = (group: string, port: number, ifaceAddress: string, ms: number, onPacket: (b: Buffer) => void) => Promise<void>;
-export type Result = { status: "healthy" | "unhealthy"; checkedAt: string };
+export type Result = { status: "healthy" | "unhealthy"; checkedAt: string; video: Video | null; audio: Audio | null };
 
 const SOURCE = /^(udp|rtp):\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 
@@ -132,17 +132,19 @@ export class Prober {
   private async check(source: string, addr: string): Promise<void> {
     const p = parseSource(source);
     let ok = false;
+    const reader = new FormatReader();
     if (p) {
       try {
         // The join should end itself after windowMs; give up 2 s later so one stuck socket can't stall the sweep.
         let limit: NodeJS.Timeout | undefined;
         const stuck = new Promise<void>((resolve) => { limit = setTimeout(resolve, this.windowMs + 2000); });
-        await Promise.race([this.join(p.group, p.port, addr, this.windowMs, (b) => { if (!ok && hasTsPacket(b, p.rtp)) ok = true; }), stuck])
+        await Promise.race([this.join(p.group, p.port, addr, this.windowMs, (b) => { if (hasTsPacket(b, p.rtp)) { ok = true; reader.push(b, p.rtp); } }), stuck])
           .finally(() => clearTimeout(limit));
       } catch { /* join failed: unhealthy */ }
     }
+    const fmt = reader.get();
     if (this.sources.includes(source)) {
-      this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt: new Date(this.now()).toISOString() });
+      this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt: new Date(this.now()).toISOString(), video: fmt?.video ?? null, audio: fmt?.audio ?? null });
     }
   }
 }

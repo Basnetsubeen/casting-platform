@@ -1,6 +1,7 @@
 import dgram from "node:dgram";
 import os from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { es, pat, pmt } from "./psi.js";
 import { dgramJoin, Prober, parseSource, type JoinFn } from "../src/probe.js";
 
 const ts = Buffer.alloc(188);
@@ -62,6 +63,20 @@ describe("Prober", () => {
     await p.idle();
     expect(p.results()["udp://239.1.1.1:1"].status).toBe("unhealthy");
     expect(p.results()["udp://239.1.1.2:1"].status).toBe("healthy");
+  });
+});
+
+describe("Prober formats", () => {
+  it("reports the stream's formats, or null when no PMT was seen", async () => {
+    const join: JoinFn = async (group, _p, _a, _ms, onPacket) => {
+      onPacket(ts);
+      if (group === "239.1.1.1") { onPacket(pat()); onPacket(pmt(es(0x1b, 0x101), es(0x0f, 0x102))); }
+    };
+    const p = new Prober({ join });
+    p.setTargets({ interfaceName: iface, sources: ["udp://239.1.1.1:1", "udp://239.1.1.2:1"] });
+    await p.idle();
+    expect(p.results()["udp://239.1.1.1:1"]).toMatchObject({ status: "healthy", video: "h264", audio: "aac" });
+    expect(p.results()["udp://239.1.1.2:1"]).toMatchObject({ status: "healthy", video: null, audio: null });
   });
 });
 
