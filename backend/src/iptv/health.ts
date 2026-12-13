@@ -81,16 +81,12 @@ export class ProbeHealth implements ChannelHealth {
       const raw = (await withTimeout((this.opts.fetchResults ?? (() => this.call("/results") as Promise<ProbeResults>))())) as ProbeResults | null;
       if (!raw || typeof raw.results !== "object" || raw.results === null) throw new Error("bad probe answer");
       const next = new Map<string, Health>();
-      const nextFormats = new Map<string, Formats>();
       for (const [source, r] of Object.entries(raw.results)) {
         if (r && (r.status === "healthy" || r.status === "unhealthy") && typeof r.checkedAt === "string" && !Number.isNaN(Date.parse(r.checkedAt))) next.set(source, { status: r.status, checkedAt: r.checkedAt });
-        const f: Formats = { video: r?.video ?? null, audio: r?.audio ?? null };
-        // A window without a PMT reads null/null: keep what we knew.
-        const known = f.video || f.audio ? f : this.formats.get(source);
-        if (known) nextFormats.set(source, known);
+        // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
+        if (r?.video || r?.audio) this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null });
       }
       this.readings = next;
-      this.formats = nextFormats;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
       this.lastSuccess = this.now();
       // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
@@ -114,6 +110,8 @@ export class ProbeHealth implements ChannelHealth {
       if (!targets) return;
       await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
       this.targetCount = targets.sources.length;
+      const keep = new Set(targets.sources); // formats are pruned only here, for sources the backend no longer watches
+      for (const s of this.formats.keys()) if (!keep.has(s)) this.formats.delete(s);
       this.pushed = true;
     } catch { /* the next refresh or poll will retry */ }
   }

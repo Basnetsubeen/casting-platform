@@ -129,3 +129,26 @@ it("formats outlive the 15 minute health rule", async () => {
   expect(h.view({ source: P, backupSource: null }).primary.status).toBe("unchecked");
   expect(h.outsideLg({ kind: "TV", source: P, backupSource: null }).order).toEqual([P]);
 });
+
+it("a poll with empty results (probe restarted) keeps the known formats", async () => {
+  let results: Record<string, unknown> = { [P]: { ...reading("healthy"), video: "h264", audio: "aac" } };
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, fetchResults: async () => ({ results }) as never });
+  await h.poll();
+  results = {};
+  await h.poll();
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null })).toMatchObject({ playsOn: "all", order: [P] });
+});
+
+it("a source no longer among the pushed targets loses its format", async () => {
+  let sources = [P, B];
+  const h = new ProbeHealth({
+    socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources }), pushTargets: async () => {},
+    fetchResults: async () => ({ results: { [P]: { ...reading("healthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } }, targetCount: 2 }) as never,
+  });
+  await h.refreshTargets();
+  await h.poll();
+  sources = [P];
+  await h.refreshTargets();
+  expect(h.outsideLg({ kind: "TV", source: B, backupSource: null }).playsOn).toBe("unchecked");
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null }).playsOn).toBe("all");
+});
