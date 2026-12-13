@@ -55,3 +55,7 @@ apparmor
 
 # iptv-hls repackages IPTV into HLS
 ffmpeg
+intel-media-va-driver-non-free
+i965-va-driver
+mesa-va-drivers
+vainfo

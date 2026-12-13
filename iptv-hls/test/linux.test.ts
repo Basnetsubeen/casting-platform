@@ -9,9 +9,10 @@ import { Runner } from "../src/runner.js";
 const hasFfmpeg = process.platform === "linux" && spawnSync("ffmpeg", ["-version"]).status === 0;
 
 // ffmpeg writes MPEG-TS to stdout; node sends it as multicast on lo so the group never leaves the host.
-async function sender(group: string) {
-  const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25",
-    "-f", "lavfi", "-i", "sine=frequency=440", "-c:v", "libx264", "-preset", "veryfast", "-g", "25", "-c:a", "aac", "-f", "mpegts", "pipe:1"],
+const H264 = { size: "320x240", codec: ["-c:v", "libx264", "-preset", "veryfast", "-g", "25"] };
+async function sender(group: string, { size, codec } = H264) {
+  const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", `testsrc2=size=${size}:rate=25`,
+    "-f", "lavfi", "-i", "sine=frequency=440", ...codec, "-c:a", "aac", "-f", "mpegts", "pipe:1"],
   { stdio: ["ignore", "pipe", "inherit"] });
   const sock = dgram.createSocket("udp4");
   await new Promise<void>((r) => sock.bind(0, "127.0.0.1", r));
@@ -42,7 +43,7 @@ describe.skipIf(!hasFfmpeg)("linux: real ffmpeg over loopback multicast", () => 
     const segNumbers = () => playlist().split("\n").filter((l) => /^seg\d+\.ts$/.test(l)).map((l) => Number(l.slice(3, -3)));
     try {
       expect(runner.start("live", { kind: "TV", interfaceName: "lo", sources: [
-        { url: "udp://239.255.42.1:5004", audioIsAac: true }, { url: "udp://239.255.42.2:5004", audioIsAac: true }] })).toBe("started");
+        { url: "udp://239.255.42.1:5004", audioIsAac: true, video: "copy" }, { url: "udp://239.255.42.2:5004", audioIsAac: true, video: "copy" }] })).toBe("started");
       expect(await waitFor(() => runner.state("live") === "ready", 15_000)).toBe(true);
       const seg = playlist().split("\n").find((l) => /^seg\d+\.ts$/.test(l));
       expect(seg).toBeDefined();
@@ -65,4 +66,46 @@ describe.skipIf(!hasFfmpeg)("linux: real ffmpeg over loopback multicast", () => 
       b.stop();
     }
   }, 90_000);
+
+  // Starts a software conversion of `input` on its own group and returns the first segment's probe plus the runner for more checks.
+  async function convert(group: string, input: typeof H264, run: (ctx: { runner: Runner; segment: () => string }) => Promise<void>) {
+    const tx = await sender(group, input);
+    const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-hls-conv-")), maxChannels: 1, ifaceAddress: () => "127.0.0.1" });
+    const segment = () => {
+      const p = runner.file("conv", "index.m3u8");
+      const seg = (p ? readFileSync(p, "utf8") : "").split("\n").find((l) => /^seg\d+\.ts$/.test(l));
+      return seg ? runner.file("conv", seg)! : "";
+    };
+    try {
+      expect(runner.start("conv", { kind: "TV", interfaceName: "lo", sources: [{ url: `udp://${group}:5004`, audioIsAac: true, video: "convert" }] })).toBe("started");
+      expect(await waitFor(() => runner.state("conv") === "ready" && segment() !== "", 15_000)).toBe(true);
+      await run({ runner, segment });
+    } finally {
+      await runner.stopAll();
+      tx.stop();
+    }
+  }
+  const probe = (file: string) => spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,height", "-of", "default=nw=1", file]).stdout.toString();
+
+  it("converts an interlaced MPEG-2 multicast to H.264 HLS", async () => {
+    await convert("239.255.42.3", { size: "720x576", codec: ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-top", "1", "-g", "25"] },
+      async ({ segment }) => { const out = probe(segment()); expect(out).toContain("codec_name=h264"); expect(out).toContain("height=576"); });
+  }, 40_000);
+
+  it("converts H.265 to H.264", async () => {
+    await convert("239.255.42.4", { size: "1280x720", codec: ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=25:log-level=error"] },
+      async ({ segment }) => { const out = probe(segment()); expect(out).toContain("codec_name=h264"); expect(out).toContain("height=720"); });
+  }, 40_000);
+
+  // Numbers for sizing MemoryMax: one software conversion of 1280x720 H.265, the heaviest input above, after 30 s.
+  it("measures the CPU and memory of one software conversion", async () => {
+    await convert("239.255.42.5", { size: "1280x720", codec: ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=25:log-level=error"] }, async () => {
+      await new Promise((r) => setTimeout(r, 30_000));
+      const pid = spawnSync("pgrep", ["-n", "-f", "239.255.42.5"]).stdout.toString().trim();
+      const rss = readFileSync(`/proc/${pid}/status`, "utf8").match(/VmRSS:\s+(\d+) kB/)?.[1];
+      const cpu = spawnSync("ps", ["-o", "%cpu=", "-p", pid]).stdout.toString().trim();
+      console.log(`MEASURED one software conversion (H.265 720p): VmRSS=${Math.round(Number(rss) / 1024)} MB, %cpu=${cpu}`);
+      expect(Number(rss)).toBeGreaterThan(0);
+    });
+  }, 70_000);
 });

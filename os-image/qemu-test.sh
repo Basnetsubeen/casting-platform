@@ -301,6 +301,15 @@ done
 [ -n "$HLS_OK" ] && echo "PASS: iptv-hls is active, /status answers over its socket and ffmpeg runs" \
   || { echo "FAIL: iptv-hls is not active, its socket did not answer, or ffmpeg is missing. Last attempt:" >&2; echo "$HLS_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-hls --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
+HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
+if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \
+  && ssh "${SSH_OPTS[@]}" root@localhost "vainfo --version" >/dev/null 2>&1; then
+  echo "PASS: iptv-hls reports the software encoder with a reason, and vainfo runs"
+else
+  echo "FAIL: expected encoder software with an encoderReason and a working vainfo, got:" >&2; echo "$HLS_ENC" >&2; exit 1
+fi
+
 echo "==> Checking the NIC was renamed to its stable port name"
 LINKS=$(ssh "${SSH_OPTS[@]}" root@localhost "ip -br link" 2>/dev/null || true)
 if echo "$LINKS" | grep -q "^port1 " && ! echo "$LINKS" | grep -q "^eth"; then
