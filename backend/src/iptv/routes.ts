@@ -67,7 +67,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const settings = await getIptvSettings(db).catch(() => null);
     const interfaceName = settings?.interfaceName ?? null;
     const st = await hls?.status().catch(() => null);
-    const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.() } : null;
+    const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.(), converting: st.converting, maxConversions: st.maxConversions, encoder: st.encoder, encoderReason: st.encoderReason } : null;
     return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }; return (health.outsideLg?.(c) ?? noHealth.outsideLg!(c)).playsOn; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 

@@ -185,6 +185,20 @@ it("admin lineup reports the streaming status, or null when the service doesn't 
   expect((await build(async () => null)).json().streaming).toBeNull();
 });
 
+it("the admin list carries conversion status, and copes with an old-shape status", async () => {
+  channels.findMany.mockResolvedValue([]);
+  const build = async (st: unknown) => {
+    const { app, tokenFor } = await buildTestApp((a) =>
+      registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient, noHealth, { status: async () => st, viewers: () => 3 } as never));
+    return (await app.inject({ method: "GET", url, headers: bearer((await tokenFor("CONTENT_EDITOR")).token) })).json().streaming;
+  };
+  expect(await build({ running: 3, max: 16, converting: 1, maxConversions: 8, encoder: "hardware" })).toEqual({ running: 3, max: 16, viewers: 3, converting: 1, maxConversions: 8, encoder: "hardware" });
+  expect(await build({ running: 3, max: 16, converting: 2, maxConversions: 2, encoder: "software", encoderReason: "why" })).toMatchObject({ encoderReason: "why" });
+  const old = await build({ running: 2, max: 16 });
+  expect(old).toEqual({ running: 2, max: 16, viewers: 3 });
+  expect(old.converting).toBeUndefined();
+});
+
 it("a new channel defaults convert to true; update can turn it off", async () => {
   const { app, h } = await setup();
   channels.create.mockImplementation(async ({ data }) => ({ id: "c1", version: 1, ...data }));

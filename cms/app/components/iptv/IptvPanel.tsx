@@ -5,7 +5,7 @@ import { api } from "../../lib/api";
 import { useNetworkPorts } from "../../hooks/useNetworkPorts";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 
-type PlaysOn = "all" | "lg-only-mpeg2" | "lg-only-h265" | "lg-only-unknown" | "unchecked";
+type PlaysOn = "all" | "lg-only-mpeg2" | "lg-only-h265" | "lg-only-unknown" | "all-converted" | "lg-only-mpeg2-off" | "lg-only-h265-off" | "unchecked";
 type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
 type Channel = {
   id: string;
@@ -16,20 +16,21 @@ type Channel = {
   backupSource: string | null;
   guideId: string | null;
   isActive: boolean;
+  convert: boolean;
   version: number;
   health: { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
   playsOn: PlaysOn;
 };
-type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean };
-type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
-type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; isActive: boolean };
+type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number };
+type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
+type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; isActive: boolean; convert: boolean };
 type ImportRow = { number: number; name: string };
 type Preview = { create: ImportRow[]; update: ImportRow[]; rejected: { line: number; text: string; reason: string }[] };
 type PlaybackRow = { id: string; number: number; name: string; starts: number; backupStarts: number; fallbackSwitches: number; unavailable: number; lastSourceError: { source: string; reason: string; at: string } | null };
 
-const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSource: "", guideId: "", isActive: false };
+const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSource: "", guideId: "", isActive: false, convert: true };
 const LABEL = { healthy: "Healthy", unhealthy: "Unhealthy", unchecked: "Not checked" } as const;
-const PLAYS_ON: Record<PlaysOn, string> = { all: "All screens", "lg-only-mpeg2": "LG only (MPEG-2 video)", "lg-only-h265": "LG only (H.265 video)", "lg-only-unknown": "LG only (unknown video)", unchecked: "Not checked yet" };
+const PLAYS_ON: Record<PlaysOn, string> = { all: "All screens", "lg-only-mpeg2": "LG only (MPEG-2 video)", "lg-only-h265": "LG only (H.265 video)", "lg-only-unknown": "LG only (unknown video)", "all-converted": "All screens (converted)", "lg-only-mpeg2-off": "LG only (MPEG-2 video, conversion off)", "lg-only-h265-off": "LG only (H.265 video, conversion off)", unchecked: "Not checked yet" };
 const REASON = { tune_failed: "Tune failed", no_signal: "No signal" } as Record<string, string>;
 const time = (iso: string | null) => (iso ? ` · ${new Date(iso).toLocaleTimeString()}` : "");
 
@@ -58,6 +59,7 @@ export default function IptvPanel() {
   const manage = can("config.manage");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [maxText, setMaxText] = useState("");
+  const [convText, setConvText] = useState("auto");
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -65,7 +67,7 @@ export default function IptvPanel() {
       const [l, p] = await Promise.all([api<Lineup>(token, "/api/admin/iptv/channels"), api<PlaybackRow[]>(token, "/api/admin/iptv/playback")]);
       setLineup(l);
       setPlayback(p);
-      if (manage) { const s = await api<Settings>(token, "/api/admin/iptv/settings"); setSettings(s); setMaxText(String(s.maxChannels)); }
+      if (manage) { const s = await api<Settings>(token, "/api/admin/iptv/settings"); setSettings(s); setMaxText(String(s.maxChannels)); setConvText(String(s.maxConversions)); }
       return l;
     } catch (e) { setError((e as Error).message); return null; }
   }, [token, manage]);
@@ -104,8 +106,8 @@ export default function IptvPanel() {
 
   function save(event: FormEvent) {
     event.preventDefault();
-    const { number, name, kind, source, backupSource, guideId, isActive } = fields;
-    const body = { number, name, kind, source, backupSource: backupSource.trim() || null, guideId: guideId.trim() || null, isActive };
+    const { number, name, kind, source, backupSource, guideId, isActive, convert } = fields;
+    const body = { number, name, kind, source, backupSource: backupSource.trim() || null, guideId: guideId.trim() || null, isActive, ...(kind === "TV" ? { convert } : {}) };
     void run(async () => {
       if (editing) await api(token!, `/api/admin/iptv/channels/${editing.id}`, { method: "PUT", body: { ...body, version: editing.version } });
       else await api(token!, "/api/admin/iptv/channels", { method: "POST", body });
@@ -162,7 +164,16 @@ export default function IptvPanel() {
         {notice && <p className="notice notice-ok" role="status">{notice}</p>}
         {lineup?.probeStale && <p className="notice notice-error" role="status">Channel health checks aren&apos;t running.</p>}
       </div>
-      {lineup && <p role="status">{lineup.streaming ? `Streaming ${lineup.streaming.running} of ${lineup.streaming.max} channels${lineup.streaming.viewers === undefined ? "" : ` to ${lineup.streaming.viewers} ${lineup.streaming.viewers === 1 ? "viewer" : "viewers"}`}.` : "The streaming service isn't answering."}</p>}
+      {lineup && (() => {
+        const st = lineup.streaming;
+        if (!st) return <p role="status">The streaming service isn&apos;t answering.</p>;
+        return (
+          <>
+            <p role="status">{`Streaming ${st.running} of ${st.max} channels${st.viewers === undefined ? "" : ` to ${st.viewers} ${st.viewers === 1 ? "viewer" : "viewers"}`}.`}{st.converting !== undefined && ` Converting ${st.converting} of ${st.maxConversions ?? 0}${st.encoder ? ` (${st.encoder})` : ""}.`}</p>
+            {st.encoder === "software" && st.encoderReason && <p className="muted">{st.encoderReason}</p>}
+          </>
+        );
+      })()}
       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void load()}>Reload lineup</button>
       {!lineup && !error && <p role="status">Loading…</p>}
       {channels?.length === 0 && <p className="empty">No channels yet.</p>}
@@ -177,7 +188,7 @@ export default function IptvPanel() {
                   <td>{c.name}<div className="muted">{c.source}{c.backupSource && ` · backup ${c.backupSource}`}</div>{c.guideId && <div className="muted">Guide ID · {c.guideId}</div>}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
-                  <td>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
+                  <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
                   <td>
                     <SourceHealth label="Primary" health={c.health.primary} />
                     {c.health.backup && <SourceHealth label="Backup" health={c.health.backup} />}
@@ -210,6 +221,7 @@ export default function IptvPanel() {
           <label className="field"><span>Guide ID</span><input className="input" maxLength={128} value={fields.guideId} onChange={(e) => setFields({ ...fields, guideId: e.target.value })} /></label>
           <label className="field"><span>Multicast address</span><input className="input" required maxLength={2048} placeholder="udp://239.1.1.5:1234" value={fields.source} onChange={(e) => setFields({ ...fields, source: e.target.value })} /></label>
           <label className="field"><span>Backup address</span><input className="input" maxLength={2048} placeholder="udp://239.1.1.5:1234" value={fields.backupSource} onChange={(e) => setFields({ ...fields, backupSource: e.target.value })} /></label>
+          {fields.kind === "TV" && <label className="toggle"><input type="checkbox" checked={fields.convert} onChange={(e) => setFields({ ...fields, convert: e.target.checked })} /><span>Convert for Samsung, Android TV and phones</span></label>}
           <label className="toggle"><input type="checkbox" checked={fields.isActive} onChange={(e) => setFields({ ...fields, isActive: e.target.checked })} /><span>Show in the guest lineup</span></label>
           <div>
             <button className="btn btn-primary" type="submit">{editing ? "Save channel" : "Add channel"}</button>{" "}
@@ -260,10 +272,11 @@ export default function IptvPanel() {
       )}
 
       {manage && settings && (
-        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv } })); }, "Saved."); }}>
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv, maxConversions: convText === "auto" ? "auto" : Number(convText) } })); }, "Saved."); }}>
           <fieldset disabled={busy} className="form-grid">
             <legend>Streaming to TVs and phones</legend>
             <label className="field"><span>Channels streaming at once</span><input className="input" type="number" min={1} max={64} required value={maxText} onChange={(e) => setMaxText(e.target.value)} /></label>
+            <label className="field"><span>Converted channels at once</span><select className="input" value={convText} onChange={(e) => setConvText(e.target.value)}><option value="auto">{lineup?.streaming?.maxConversions === undefined ? "Automatic" : `Automatic (${lineup.streaming.maxConversions})`}</option>{Array.from({ length: 33 }, (_, n) => <option key={n} value={String(n)}>{n}</option>)}</select></label>
             <label className="toggle"><input type="checkbox" checked={settings.phoneLiveTv} onChange={(e) => setSettings({ ...settings, phoneLiveTv: e.target.checked })} /><span>Live TV on guests&apos; phones</span></label>
             <div><button className="btn btn-primary" type="submit">Save streaming settings</button></div>
           </fieldset>
