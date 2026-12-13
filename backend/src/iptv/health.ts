@@ -31,6 +31,7 @@ const withTimeout = <T>(p: Promise<T>) => {
 export class ProbeHealth implements ChannelHealth {
   private readings = new Map<string, Health>();
   private formats = new Map<string, Formats>(); // not subject to STALE_MS: the last known format stands
+  private watched: Set<string> | null = null; // sources of the last pushed targets; null until the first push
   private lastSuccess: number;
   private found: boolean | null = null;
   private pushed = false; // the probe holds our latest targets
@@ -84,7 +85,8 @@ export class ProbeHealth implements ChannelHealth {
       for (const [source, r] of Object.entries(raw.results)) {
         if (r && (r.status === "healthy" || r.status === "unhealthy") && typeof r.checkedAt === "string" && !Number.isNaN(Date.parse(r.checkedAt))) next.set(source, { status: r.status, checkedAt: r.checkedAt });
         // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
-        if (r?.video || r?.audio) this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null });
+        // An answer older than the last push may still list a source that was pruned since: skip it.
+        if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null });
       }
       this.readings = next;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
@@ -110,7 +112,7 @@ export class ProbeHealth implements ChannelHealth {
       if (!targets) return;
       await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
       this.targetCount = targets.sources.length;
-      const keep = new Set(targets.sources); // formats are pruned only here, for sources the backend no longer watches
+      const keep = (this.watched = new Set(targets.sources)); // formats are pruned only here, for sources the backend no longer watches
       for (const s of this.formats.keys()) if (!keep.has(s)) this.formats.delete(s);
       this.pushed = true;
     } catch { /* the next refresh or poll will retry */ }

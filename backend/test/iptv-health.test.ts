@@ -152,3 +152,20 @@ it("a source no longer among the pushed targets loses its format", async () => {
   expect(h.outsideLg({ kind: "TV", source: B, backupSource: null }).playsOn).toBe("unchecked");
   expect(h.outsideLg({ kind: "TV", source: P, backupSource: null }).playsOn).toBe("all");
 });
+
+it("a poll answer that was already on its way does not bring a pruned source's format back", async () => {
+  let sources = [P, B];
+  const full = { results: { [P]: { ...reading("healthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } }, targetCount: 2 };
+  let answer: () => unknown = () => ({ results: {}, targetCount: 2 });
+  const h = new ProbeHealth({
+    socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources }), pushTargets: async () => {},
+    fetchResults: async () => answer() as never,
+  });
+  await h.refreshTargets();
+  sources = [P];
+  await h.refreshTargets(); // B is pruned from the lineup
+  answer = () => full; // the older answer (still listing B) lands afterwards
+  await h.poll();
+  expect(h.outsideLg({ kind: "TV", source: B, backupSource: null }).playsOn).toBe("unchecked");
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null }).playsOn).toBe("all");
+});
