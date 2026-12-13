@@ -106,3 +106,42 @@
   font-variant-numeric: tabular-nums;
 }
 .setup-tv__digit.is-focused { border-color: var(--ec-brass-light, #c8a86b); }
+
+/* Guest services tile screen. */
+.gs { display: grid; gap: 48px; font-size: 34px; color: var(--ec-on-night, #f4efe6); }
+.gs-section { display: grid; gap: 24px; }
+.gs-heading { margin: 0; font-family: var(--ec-headline, Georgia, serif); font-weight: 500; font-size: 56px; }
+.gs-subheading { margin: 16px 0 0; font-size: 36px; font-weight: 500; }
+.gs-copy { margin: 0; font-size: 40px; line-height: 1.4; }
+.gs-note { margin: 0; font-size: 30px; color: var(--ec-on-night-muted, #b5aea2); }
+.gs-error { margin: 0; }
+.gs-row { display: flex; align-items: center; gap: 24px; }
+.gs-row--wrap { flex-wrap: wrap; }
+.gs-card, .gs-button, .gs-dial {
+  border: 3px solid var(--ec-night-line, rgba(244, 239, 230, 0.12));
+  background: var(--ec-night-raised, #26292e);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.gs-card { min-width: 320px; padding: 36px 40px; border-radius: 24px; text-align: left; }
+.gs-button { min-width: 200px; padding: 20px 44px; border-radius: 999px; }
+.gs-button--small { min-width: 0; padding: 12px 32px; font-size: 30px; }
+.gs-dial { padding: 16px 32px; border-radius: 20px; font-size: 64px; font-variant-numeric: tabular-nums; }
+.gs-colon { font-size: 64px; }
+.gs-card:focus, .gs-button:focus, .gs-dial:focus {
+  border-color: var(--ec-brass-light, #c8a86b);
+  transform: scale(1.04);
+}
+.gs-button:focus { background: var(--ec-brass-light, #c8a86b); color: var(--ec-night, #1c1e22); }
+.gs-question { display: flex; align-items: center; justify-content: space-between; gap: 32px; }
+.gs-question p { margin: 0; }
+.gs-stars { letter-spacing: 8px; color: var(--ec-brass-light, #c8a86b); }
+.gs-stars__off { color: var(--ec-on-night-muted, #b5aea2); }
+.gs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.gs-list__item { display: flex; align-items: center; gap: 32px; }
+.gs-status { font-size: 28px; padding: 6px 20px; border-radius: 999px; background: var(--ec-night-raised, #26292e); }
+.gs-status--done { color: var(--ec-on-night-muted, #b5aea2); }
+.gs-confirm { display: grid; gap: 48px; justify-items: start; }
+.gs-confirm__title { margin: 0; font-family: var(--ec-headline, Georgia, serif); font-size: 64px; line-height: 1.2; }

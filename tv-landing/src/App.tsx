@@ -19,6 +19,7 @@ import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
 import { RoomOverlay } from "./guest/RoomOverlay";
+import { GuestServicesView } from "./guest/GuestServicesView";
 // Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-500.css";
@@ -69,7 +70,7 @@ export function App() {
     [roomFromUrl, wantsPair, preview],
   );
 
-  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv"].includes(view ?? "");
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"].includes(view ?? "");
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
@@ -119,7 +120,7 @@ export function App() {
     return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
   }
 
-  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv") {
+  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv" || view === "guest-services") {
     if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading…" />);
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
@@ -129,6 +130,7 @@ export function App() {
     // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
     if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
     if (view === "weather") return withRoom(<WeatherView {...p} info={local.data} />);
+    if (view === "guest-services") return withRoom(<GuestServicesView {...p} />);
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
     return withRoom(<V {...p} />);
   }

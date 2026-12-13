@@ -46,6 +46,7 @@ describe("liveTv", () => {
   it("rejects an unknown value and accepts an iptv tile", () => {
     expect(classJson.safeParse({ ...cls([]), liveTv: "x" }).success).toBe(false);
     expect(classJson.safeParse(cls([tile({ type: "iptv" })])).success).toBe(true);
+    expect(classJson.safeParse(cls([tile({ type: "guest-services" })])).success).toBe(true);
   });
 });
 

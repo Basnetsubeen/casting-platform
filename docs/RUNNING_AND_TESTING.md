@@ -492,3 +492,23 @@ Checklist for an install:
 The gateway also runs `iptv-hls` (a host service with `ffmpeg`), which repackages a channel's multicast stream into HLS for Samsung, Android TV and phone viewers; LG sets keep playing multicast. In the console, "Plays on" lists which device families a channel is offered to, and a phone switch turns phone viewing on or off. Only H.264 channels stream to Samsung, Android TV and phones: the repackager copies the video and never transcodes, so a channel in another codec is not offered to them. The console's streaming status shows running streams against the limit.
 
 Dev (Mac): Docker Desktop can't bind-mount a host socket, so run the probe with `IPTV_PROBE_TCP_PORT=4330 npm start` in `iptv-probe/` and start the backend with `IPTV_PROBE_URL=http://host.docker.internal:4330`. As with PMS, there is no headend on a Mac, so health shows "Not checked" with the warning.
+
+## Guest services
+
+Guests use the room TV remote to send requests to the front desk, set a wake-up call and answer the stay survey. Staff add a "Guest services" tile to a TV class (Guest content → TV home).
+
+Pairing a TV to its room:
+
+1. Console → Operations → Room devices → "Pair a TV" on the room's row. The console shows a 6-digit code for 10 minutes.
+2. On the TV, open the Guest services tile → "Set up this TV", type the code with the number keys and press OK.
+
+An unpaired TV says it isn't set up yet; a paired TV in a vacant room says guest services open at check-in.
+
+Where staff find things (Operations):
+
+- Requests: the "Guest requests" column of Room devices (Complete marks them done; the guest sees "Done"). The request choices are set up under Guest requests.
+- Messages: Guests and rooms → message one room or all occupied rooms. They pop up on the TV until the guest presses OK.
+- Wake-up calls: the Wake-up calls page lists upcoming and missed calls. A missed call (the guest didn't answer) also shows as a banner on every console page.
+- Survey: Guest survey (one active survey; each stay can answer it once).
+
+The TV itself rings the wake-up call (on the TV home or any tile screen), so it must be left on overnight; the guest screen says so next to the wake-up call. If nobody answers, the call counts as missed and the console banner appears.

@@ -315,6 +315,7 @@ const descriptions = {
   page: "Discover more about your stay",
   gallery: "Explore the photo gallery",
   iptv: "Browse TV and radio channels",
+  "guest-services": "Requests, wake-up call and feedback",
 };
 
 function Sunrise() {
