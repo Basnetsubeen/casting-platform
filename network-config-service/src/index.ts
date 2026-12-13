@@ -1,3 +1,4 @@
+import path from "node:path";
 import { promises as fs } from "node:fs";
 import { buildApp } from "./app.js";
 import { applyStartupPortsConfig } from "./startup.js";
@@ -17,14 +18,19 @@ const zones = DEFAULT_ZONE_CONFIG;
 const runner = new SystemCommandRunner();
 
 async function main(): Promise<void> {
-  const applied = await applyStartupPortsConfig(paths, zones, runner);
-  if (!applied) {
-    console.warn(
-      `network-config-service: skipping startup ruleset apply on non-Linux platform (${process.platform}) — dev mode, no firewall is being applied`,
-    );
-  }
-
-  const app = buildApp({ paths, zones, runner });
+  const simulation = process.env.NETWORK_SIMULATION === "1";
+  if (simulation && !Object.values(paths).every((p) => path.resolve(p).startsWith("/sandbox/")))
+    throw Error("Simulation requires isolated /sandbox paths");
+  if (!simulation && process.platform !== "linux")
+    throw Error("Use the local gateway simulator outside Linux");
+  const app = buildApp({
+    paths,
+    zones,
+    runner: simulation ? { run: async () => ({ stdout: "", stderr: "" }) } : runner,
+    gateway: { simulation, guestPath: path.join(path.dirname(socketPath), "guest-network.json") },
+  });
+  await app.ready();
+  if (!simulation) await applyStartupPortsConfig(paths, zones, runner);
   await prepareSocketPath(socketPath);
   await app.listen({ path: socketPath });
   await fs.chmod(socketPath, 0o600);

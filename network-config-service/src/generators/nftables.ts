@@ -6,13 +6,14 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const trunkPort = config.ports.find((p) => p.role === "VLAN_TRUNK");
   const corporatePort = config.ports.find((p) => p.role === "CORPORATE");
 
-  if (!wanPort || !hotspotPort || !trunkPort || !corporatePort) {
-    throw new Error(
-      "nftables ruleset requires WAN, HOTSPOT, VLAN_TRUNK, and CORPORATE roles to be assigned",
-    );
+  if (!wanPort || !hotspotPort || (!trunkPort && config.version !== 2) || !corporatePort) {
+    throw new Error("nftables ruleset requires WAN, HOTSPOT, VLAN_TRUNK, and CORPORATE roles to be assigned");
   }
 
-  const tvInterfaces = trunkPort.vlanIds.map((id) => `vlan${id}`);
+  const tvInterfaces = config.ports.flatMap((p) =>
+    p.role === "IPTV" ? [p.interfaceName] : p.role === "VLAN_TRUNK" ? p.vlanIds.map((id) => "vlan" + id) : [],
+  );
+  const managed = config.version === 2;
 
   const lines: string[] = [];
   // Delete-then-redeclare idiom: resets only this service's own tables
@@ -39,23 +40,38 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // dnsmasq (run by portal-service) and the portal's port-80 redirect target.
   lines.push(`    iifname "${hotspotPort.interfaceName}" udp dport 53 accept comment "DNS (dnsmasq)"`);
   lines.push(`    iifname "${hotspotPort.interfaceName}" tcp dport 53 accept comment "DNS (dnsmasq)"`);
-  lines.push(`    iifname "${hotspotPort.interfaceName}" tcp dport 8080 accept comment "Captive portal responder"`);
+  lines.push(
+    `    iifname "${hotspotPort.interfaceName}" tcp dport 8080 accept comment "Captive portal responder"`,
+  );
   for (const tvIf of tvInterfaces) {
     lines.push(`    iifname "${tvIf}" udp dport 5353 accept comment "mDNS to Avahi reflector"`);
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
   }
   // The iptv-probe joins channel groups on the headend-facing port (WAN or a TV VLAN). Never on the guest interface.
   for (const iif of [wanPort.interfaceName, ...tvInterfaces]) {
-    lines.push(`    iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`);
+    lines.push(
+      `    iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`,
+    );
     lines.push(`    iifname "${iif}" ip protocol igmp accept comment "IGMP for IPTV health probe"`);
   }
-  lines.push(
-    `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,
-  );
+  if (managed) {
+    if (!wanPort.staticWan)
+      lines.push(`    iifname "${wanPort.interfaceName}" udp sport 67 udp dport 68 accept`);
+    for (const p of config.ports)
+      if (p.pool && p.role === "LAN") lines.push(`    iifname "${p.interfaceName}" udp dport 67 accept`);
+  }
+  if (!managed)
+    lines.push(
+      `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,
+    );
   lines.push("  }");
   lines.push("");
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
+  if(managed){
+    lines.push(`    iifname "${hotspotPort.interfaceName}" meta nfproto ipv6 drop;`);
+    lines.push(`    iifname "${hotspotPort.interfaceName}" ip saddr != ${hotspotPort.subnet} drop;`);
+  }
   lines.push("    ct state established,related accept;");
   // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
   // has DNATed it to a container IP; `ip daddr`/`tcp dport` would never match. Match the
@@ -71,12 +87,28 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     published(tvIf, [5173, 4000], "TV -> landing page + backend API");
   }
   published(corporatePort.interfaceName, [3000, 4000, 5173], "Corporate -> CMS, backend, TV preview");
-  lines.push(
-    `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
-  );
-  lines.push(
-    `    iifname "${hotspotPort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Guest -> internet"`,
-  );
+  if (managed) {
+    for (const rule of config.rules ?? []) {
+      const source = config.ports.find((p) => p.portId === rule.from)!;
+      const dest = config.ports.find((p) => p.portId === rule.to)!;
+      const target = dest.subnet ? " ip daddr " + dest.subnet : "";
+      lines.push(
+        `    iifname "${rule.from}" oifname "${rule.to}" ip saddr ${source.subnet}${target} ${rule.protocol} dport ${rule.port} ${rule.action};`,
+      );
+    }
+    for (const p of config.ports)
+      if (p.internet)
+        lines.push(
+          `    iifname "${p.interfaceName}" oifname "${wanPort.interfaceName}" ip saddr ${p.subnet} accept;`,
+        );
+  } else {
+    lines.push(
+      `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
+    );
+    lines.push(
+      `    iifname "${hotspotPort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Guest -> internet"`,
+    );
+  }
   // Docker bridge traffic must not hit the default-drop forward policy.
   lines.push('    iifname "docker0" accept comment "Docker default bridge"');
   lines.push('    iifname "br-*" accept comment "Docker compose bridges"');

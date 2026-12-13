@@ -7,8 +7,7 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useSiteConfig } from "../hooks/useSiteConfig";
 import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCastSessions } from "../hooks/useCastSessions";
-import { useNetworkPorts } from "../hooks/useNetworkPorts";
-import NetworkPortRow from "./NetworkPortRow";
+import GatewayPanel from "./GatewayPanel";
 import UsersPanel from "./UsersPanel";
 import AuditPanel from "./AuditPanel";
 import PlansPanel from "./wifi/PlansPanel";
@@ -33,7 +32,7 @@ const NAV: NavGroup[] = [
   {
     label: "Infrastructure",
     items: [
-      { id: "network", label: "Network ports", icon: "network", perm: "network.manage" },
+      { id: "network", label: "Gateway & ports", icon: "network", perm: "network.manage" },
       { id: "tv", label: "TV platform", icon: "devices", perm: "config.manage" },
       { id: "status", label: "Status and logs", icon: "operations", perm: "config.manage" },
     ],
@@ -77,11 +76,11 @@ function fmtUptime(sec: number) {
 }
 
 export default function ConfigApp() {
-  const { token } = useCmsAuth();
+  const { token, can } = useCmsAuth();
   const site = useSiteConfig(token);
   const sys = useSystemInfo(token);
   const cast = useCastSessions(token);
-  const netPorts = useNetworkPorts(token);
+
   const [section, setSection] = useState<Section>("network");
 
   useEffect(() => {
@@ -165,55 +164,17 @@ export default function ConfigApp() {
             <p style={{ color: "var(--muted)" }}>Loading configuration…</p>
           )}
 
-          {section === "network" && (
-            <div className="property-fields">
-              <h2 style={{ marginTop: 0 }}>Physical port roles</h2>
-              <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
-                Saving a port applies its role and VLANs immediately on the gateway.
-              </p>
-              {netPorts.loadError && (
-                <p role="alert" className="property-port-error">{netPorts.loadError} Port changes are unavailable until the service reconnects.</p>
-              )}
-              {netPorts.loaded && !netPorts.loadError && (
-                <div className="property-ports">
-                <table
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    background: "white",
-                    marginBottom: "28px",
-                  }}
-                >
-                  <thead>
-                    <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
-                      <th style={{ padding: "10px" }}>Port</th>
-                      <th style={{ padding: "10px" }}>Interface</th>
-                      <th style={{ padding: "10px" }}>Role</th>
-                      <th style={{ padding: "10px" }}>VLAN ID(s)</th>
-                      <th style={{ padding: "10px", width: "100px" }} />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {netPorts.ports.map((portRow) => (
-                      <NetworkPortRow
-                        key={`${portRow.portId}:${portRow.role}:${portRow.vlanIds.join(",")}`}
-                        port={portRow}
-                        onSave={netPorts.savePort}
-                        saving={netPorts.savingPortId === portRow.portId}
-                        error={netPorts.rowErrors[portRow.portId]}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-                </div>
-              )}
-
+          {section === "network" && token && can("network.manage") && (
+            <div>
+              <GatewayPanel token={token} />
+              <details style={{marginTop:32}} className="property-fields">
+                <summary style={{cursor:"pointer"}}>Legacy site records · reference only</summary>
               {site.loaded && (
                 <>
                   <h2 style={{ marginTop: 0 }}>Management network</h2>
                   <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
                     Stored on the API as the record of intent for this property's management network.
-                    Apply the actual network change on the host OS separately.
+                    These reference fields do not control interfaces. Use the gateway editor above.
                   </p>
                   <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
                     {(
@@ -243,7 +204,7 @@ export default function ConfigApp() {
                     ))}
                   </div>
 
-                  <h2>IPTV / guest subnet</h2>
+                  <h2>Legacy IPTV subnet</h2>
                   <div style={{ display: "grid", gap: "14px", marginBottom: "16px" }}>
                     {(
                       [
@@ -317,7 +278,7 @@ export default function ConfigApp() {
                       fontWeight: 600,
                     }}
                   >
-                    {site.saving ? "Saving…" : "Apply"}
+                    {site.saving ? "Saving…" : "Save reference fields"}
                   </button>
                   {site.saveMessage && (
                     <span style={{ marginLeft: "12px", fontSize: "14px", color: "var(--muted)" }}>
@@ -326,6 +287,7 @@ export default function ConfigApp() {
                   )}
                 </>
               )}
+              </details>
             </div>
           )}
 

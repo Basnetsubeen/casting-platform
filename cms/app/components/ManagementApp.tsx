@@ -188,17 +188,16 @@ export default function ManagementApp() {
             <div style={{ maxWidth: "720px" }}>
               <h2 style={{ marginTop: 0 }}>Network &amp; IPTV</h2>
               <p style={{ color: "var(--muted)", lineHeight: 1.7 }}>
-                Addressing and DHCP ranges for the management and guest networks are stored and edited
-                under <strong>Configuration → Network ports</strong>.
+                Assign physical ports and configure WAN, PMS, guest and IPTV networks, static routes and firewall rules under <strong>Configuration → Gateway &amp; ports</strong>.
               </p>
               {can("content.manage") && <button className="btn" onClick={()=>setSecondary("iptv")}><Radio size={18}/>Manage TV & radio channels</button>}{" "}
-              <Link
+              {can("network.manage") && <Link
                 href="/config"
                 className="btn btn-primary"
                 style={{ marginTop: "16px", textDecoration: "none" }}
                 >
-                Open network ports
-              </Link>
+                Open gateway &amp; ports
+              </Link>}
             </div>
           )}
           {secondary === "pms-integration" && <PmsPanel />}

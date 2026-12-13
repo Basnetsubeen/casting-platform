@@ -150,3 +150,8 @@ describe("tc commands", () => {
     ]);
   });
 });
+
+it("derives the captive portal and DHCP pool from the active guest port",()=>{
+ const net=guestNetFrom([{role:"WAN",interfaceName:"port6"},{role:"HOTSPOT",interfaceName:"port4",subnet:"10.22.0.0/22"}]);
+ expect(net).toMatchObject({gatewayIp:"10.22.0.1",poolStart:"10.22.0.10",poolEnd:"10.22.3.250",portalUrl:"http://10.22.0.1:5173/?view=portal"});
+});

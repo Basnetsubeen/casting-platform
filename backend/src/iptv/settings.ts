@@ -1,3 +1,4 @@
+import { allowedHeadend } from "../guest-network.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -19,7 +20,7 @@ export async function getIptvSettings(db: PrismaClient): Promise<IptvSettings> {
   const p = (row?.payload ?? {}) as { interfaceName?: unknown; maxChannels?: unknown; phoneLiveTv?: unknown };
   const max = p.maxChannels;
   return {
-    interfaceName: typeof p.interfaceName === "string" && p.interfaceName ? p.interfaceName : null,
+    interfaceName: typeof p.interfaceName === "string" && p.interfaceName && allowedHeadend(p.interfaceName) ? p.interfaceName : null,
     maxChannels: typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= 64 ? max : 16,
     phoneLiveTv: p.phoneLiveTv === true,
   };
@@ -35,6 +36,7 @@ export function registerIptvSettings(app: FastifyInstance, db: PrismaClient, hea
   app.put("/api/admin/iptv/settings", opts, async (req, reply) => {
     const parsed = body.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if(parsed.data.interfaceName && !allowedHeadend(parsed.data.interfaceName)) return reply.badRequest("Choose an active IPTV, VLAN, management or WAN interface.");
     const payload = { ...await getIptvSettings(db), ...parsed.data };
     await db.siteConfig.upsert({ where: { id: "iptv" }, create: { id: "iptv", payload }, update: { payload } });
     void health.refreshTargets?.().catch(() => {});

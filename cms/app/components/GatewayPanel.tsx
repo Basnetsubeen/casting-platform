@@ -1,0 +1,741 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { Cable, RefreshCw, Route, ShieldCheck, History, Plus, ArrowRight, Network } from "lucide-react";
+import { api } from "../lib/api";
+import s from "./gateway.module.css";
+
+const roles = {
+  WAN: "WAN uplink",
+  HOTSPOT: "Guest Wi-Fi",
+  CORPORATE: "Management",
+  IPTV: "IPTV / Cast",
+  VLAN_TRUNK: "IPTV trunk",
+  PMS: "PMS",
+  LAN: "Private LAN",
+  SPARE: "Unused",
+};
+type Role = keyof typeof roles;
+type Port = {
+  portId: string;
+  interfaceName: string;
+  role: Role;
+  mode: "ACCESS" | "TRUNK";
+  vlanIds: number[];
+  tags?: { id: number; subnet: string }[];
+  subnet?: string;
+  internet?: boolean;
+  staticWan?: { address: string; gateway: string; dns: string[] };
+  pool?: { start: string; end: string; lease: number };
+};
+type Plan = {
+  version: 2;
+  ports: Port[];
+  routes: { destination: string; gateway: string; metric: number; portId: string }[];
+  rules: { action: "accept" | "drop"; from: string; to: string; port: number; protocol: "tcp" | "udp" }[];
+};
+type State = {
+  simulation: boolean;
+  legacy: boolean;
+  config: Plan;
+  base: string;
+  pending: null | { id: string; actor: string; deadline: number };
+  ports: { portId: string; mac: string; state: string; speed: string; present: boolean }[];
+  history: { time: number; actor: string; changes: string[]; event: string }[];
+};
+type Preview = { changes: string[]; files: { filename: string; content: string }[]; firewall: string };
+const tabs = [
+  ["Interfaces", Cable],
+  ["Routing", Route],
+  ["Firewall", ShieldCheck],
+  ["History", History],
+] as const;
+const endpoint = "/api/network/gateway";
+const label = (p: Port) => p.portId.replace("port", "Port ") + " · " + roles[p.role];
+const describe = (p: Port) =>
+  p.subnet ||
+  p.staticWan?.address ||
+  (p.role === "WAN" ? "DHCP" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
+function address(subnet: string, offset: number) {
+  const [ip, bits] = subnet.split("/");
+  const n =
+    ip.split(".").reduce((total, v) => total * 256 + Number(v), 0) +
+    (offset < 0 ? 2 ** (32 - Number(bits)) + offset : offset);
+  return [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
+}
+function assign(d: Plan, p: Port, role: Role) {
+  if (role === p.role) return;
+  const holder = ["WAN", "HOTSPOT", "CORPORATE", "PMS"].includes(role)
+    ? d.ports.find((v) => v.role === role)
+    : undefined;
+  const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: id });
+  if (holder) {
+    const swap = (id: string) => (id === holder.portId ? p.portId : id === p.portId ? holder.portId : id);
+    d.ports = d.ports.map((v) =>
+      v === p ? move(holder, p.portId) : v === holder ? move(p, holder.portId) : v,
+    );
+    d.routes.forEach((r) => (r.portId = swap(r.portId)));
+    d.rules.forEach((r) => {
+      r.from = swap(r.from);
+      r.to = swap(r.to);
+    });
+    return;
+  }
+  const port: Port = { portId: p.portId, interfaceName: p.portId, role, mode: "ACCESS", vlanIds: [] };
+  let octet = ({ PMS: 50, HOTSPOT: 20, IPTV: 30, LAN: 60, CORPORATE: 40 } as Partial<Record<Role, number>>)[
+    role
+  ];
+  const occupied = d.ports
+    .filter((v) => v !== p)
+    .flatMap((v) => [v.subnet, ...(v.tags ?? []).map((t) => t.subnet)]);
+  while (octet && octet < 254 && occupied.includes("10.10." + octet + ".0/24")) octet++;
+  if (octet) port.subnet = "10.10." + octet + ".0/24";
+  if (role === "VLAN_TRUNK") {
+    port.mode = "TRUNK";
+    let id = 30;
+    while (
+      id < 254 &&
+      (occupied.includes("10.10." + id + ".0/24") || d.ports.some((v) => v.vlanIds.includes(id)))
+    )
+      id++;
+    port.tags = [{ id, subnet: "10.10." + id + ".0/24" }];
+    port.vlanIds = [id];
+  }
+  if (["CORPORATE", "HOTSPOT", "IPTV", "LAN"].includes(role))
+    port.internet = ["CORPORATE", "HOTSPOT"].includes(role);
+  d.ports[d.ports.indexOf(p)] = port;
+}
+function Field({
+  title,
+  value,
+  change,
+  hint,
+}: {
+  title: string;
+  value: string | number;
+  change: (v: string) => void;
+  hint?: string;
+}) {
+  return (
+    <label>
+      {title}
+      <input
+        value={value}
+        type={typeof value === "number" ? "number" : "text"}
+        spellCheck={false}
+        placeholder={hint}
+        onChange={(e) => change(e.target.value)}
+      />
+    </label>
+  );
+}
+export default function GatewayPanel({ token }: { token: string }) {
+  const [state, set] = useState<State>(),
+    [plan, edit] = useState<Plan>(),
+    [tab, select] = useState(0),
+    [chosen, choose] = useState(0),
+    [busy, work] = useState(false),
+    [msg, tell] = useState(""),
+    [preview, review] = useState<Preview>(),
+    [now, tick] = useState(Date.now);
+  const load = useCallback(async () => {
+    work(true);
+    tell("");
+    try {
+      const result = await api<State>(token, endpoint);
+      set(result);
+      edit(result.config);
+      review(undefined);
+      tick(Date.now());
+    } catch (e) {
+      tell((e as Error).message);
+    } finally {
+      work(false);
+    }
+  }, [token]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const pending = state?.pending;
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => {
+      tick(Date.now());
+      if (Date.now() > pending.deadline + 2500 && !busy) void load();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [pending, busy, load]);
+  if (!state || !plan)
+    return (
+      <div className={s.root}>
+        {busy ? (
+          "Reading gateway…"
+        ) : (
+          <>
+            <p role="alert">{msg || "Waiting for gateway"}</p>
+            <button onClick={load}>Retry connection</button>
+          </>
+        )}
+      </div>
+    );
+  const dirty = JSON.stringify(plan) !== JSON.stringify(state.config);
+  const idx = Math.min(chosen, plan.ports.length - 1),
+    p = plan.ports[idx];
+  const info = state.ports.find((v) => v.portId === p?.portId);
+  const update = (change: (d: Plan, v: Port) => void) => {
+    const d = structuredClone(plan);
+    change(d, d.ports[idx]);
+    edit(d);
+    review(undefined);
+    tell("");
+  };
+  const send = async (action: "preview" | "apply" | "confirm" | "revert") => {
+    tell("");
+    work(true);
+    try {
+      const body = { action, base: state.base, plan: pending ? undefined : plan, changeId: pending?.id };
+      if (action === "preview") review(await api<Preview>(token, endpoint, { method: "POST", body }));
+      else {
+        const result = await api<State>(token, endpoint, { method: "POST", body });
+        set(result);
+        edit(result.config);
+        review(undefined);
+        tick(Date.now());
+        select(action === "apply" ? 0 : 3);
+      }
+    } catch (e) {
+      tell((e as Error).message);
+    } finally {
+      work(false);
+    }
+  };
+  const available = plan.ports.filter((v) => v.role !== "HOTSPOT" && (v.staticWan || v.subnet));
+  const management = plan.ports.find((v) => v.role === "CORPORATE");
+  const targets = plan.ports.filter((v) => ["IPTV", "PMS", "LAN"].includes(v.role));
+  const wan = plan.ports.find((v) => v.role === "WAN");
+  const outgoing = plan.ports.filter((v) => v.internet);
+  const canBlock = !!wan && outgoing.length > 0;
+  const canAllow = !!management && targets.length > 0;
+  const seconds = pending ? Math.max(0, Math.ceil((pending.deadline - now) / 1000)) : 0;
+  return (
+    <div className={s.root}>
+      <div className={s.bar}>
+        <strong>
+          {state.simulation ? "Local simulator · No hardware changes" : "Appliance · Physical interfaces"}
+        </strong>
+        <button
+          disabled={busy}
+          onClick={() => {
+            if (!dirty || confirm("Discard unsaved edits and read the gateway again?")) void load();
+          }}
+        >
+          <RefreshCw size={15} />
+          Reload
+        </button>
+      </div>
+      {pending && (
+        <div className={s.warn} role="status">
+          <b>{seconds ? "Confirm connectivity within " + seconds + "s" : "Checking automatic rollback…"}</b>
+          <p>
+            Started by {pending.actor}. Verify management access and guest sign-in before keeping the change.
+          </p>
+          <div className={s.row}>
+            <button disabled={busy || !seconds} className={s.primary} onClick={() => send("confirm")}>
+              Keep changes
+            </button>
+            <button disabled={busy} onClick={() => send("revert")}>
+              Revert now
+            </button>
+          </div>
+        </div>
+      )}
+      <div className={s.rack}>
+        <div className={s.row}>
+          <Network size={18} />
+          <b>Ethernet</b>
+          <span>
+            {plan.ports.length} ports · {plan.ports.filter((v) => v.role !== "SPARE").length} assigned
+          </span>
+        </div>
+        <div className={s.ports}>
+          {plan.ports.map((v, i) => (
+            <button
+              key={v.portId}
+              aria-pressed={tab === 0 && i === idx}
+              onClick={() => {
+                select(0);
+                choose(i);
+              }}
+            >
+              <small>{v.portId.replace("port", "PORT 0")}</small>
+              <svg viewBox="0 0 88 44" width="74" aria-hidden>
+                <path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d="M10 5h68v27H60v7H28v-7H10Z" />
+                {Array.from({ length: 8 }, (_, n) => (
+                  <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />
+                ))}
+                <circle
+                  cx="17"
+                  cy="26"
+                  r="2.5"
+                  fill={
+                    state.simulation
+                      ? "#e8b466"
+                      : state.ports.find((port) => port.portId === v.portId)?.state === "up"
+                        ? "#4bd4a6"
+                        : "#8f9aaa"
+                  }
+                />
+              </svg>
+              <strong>{roles[v.role]}</strong>
+              <span>{describe(v)}</span>
+            </button>
+          ))}
+        </div>
+        {state.ports.some((v) => !v.present) && (
+          <p>
+            Not detected ·{" "}
+            {state.ports
+              .filter((v) => !v.present)
+              .map((v) => v.portId)
+              .join(", ")}
+          </p>
+        )}
+      </div>
+      <nav className={s.tabs}>
+        {tabs.map(([name, Icon], i) => (
+          <button key={name} aria-pressed={tab === i} onClick={() => select(i)}>
+            <Icon size={16} />
+            {name}
+          </button>
+        ))}
+      </nav>
+      <fieldset disabled={busy || !!pending}>
+        {tab === 0 && p && (
+          <>
+            <div className={s.bar}>
+              <h2>{label(p)}</h2>
+              <span>
+                {info?.state} {info?.speed && info.speed + " Mbps"} {info?.mac}
+              </span>
+            </div>
+            <div className={s.grid}>
+              <label>
+                Port service
+                <select
+                  value={p.role}
+                  onChange={(e) => update((d, v) => assign(d, v, e.target.value as Role))}
+                >
+                  {Object.entries(roles).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {p.role === "WAN" && (
+                <>
+                  <label>
+                    Address mode
+                    <select
+                      value={p.staticWan ? "static" : "dhcp"}
+                      onChange={(e) =>
+                        update((d, v) => {
+                          if (e.target.value === "static")
+                            v.staticWan = { address: "", gateway: "", dns: [""] };
+                          else delete v.staticWan;
+                        })
+                      }
+                    >
+                      <option value="dhcp">Automatic · DHCP</option>
+                      <option value="static">Static IPv4</option>
+                    </select>
+                  </label>
+                  {p.staticWan && (
+                    <>
+                      <Field
+                        title="WAN address / prefix"
+                        value={p.staticWan.address}
+                        hint="192.0.2.10/24"
+                        change={(x) => update((d, v) => (v.staticWan!.address = x))}
+                      />
+                      <Field
+                        title="Upstream gateway"
+                        value={p.staticWan.gateway}
+                        change={(x) => update((d, v) => (v.staticWan!.gateway = x))}
+                      />
+                      <Field
+                        title="DNS servers · comma separated"
+                        value={p.staticWan.dns.join(",")}
+                        change={(x) =>
+                          update((d, v) => (v.staticWan!.dns = x.split(",").map((t) => t.trim())))
+                        }
+                      />
+                    </>
+                  )}
+                </>
+              )}
+              {p.subnet !== undefined && (
+                <Field
+                  title="IPv4 subnet"
+                  value={p.subnet}
+                  hint="10.10.50.0/24"
+                  change={(x) => update((d, v) => (v.subnet = x))}
+                />
+              )}
+            </div>
+            {p.subnet && (
+              <p>
+                Gateway <b>{address(p.subnet, 1)}</b>
+                {p.role === "HOTSPOT" &&
+                  " · Portal DHCP " + address(p.subnet, 10) + " – " + address(p.subnet, -6)}
+              </p>
+            )}
+            {p.role === "PMS" && (
+              <p>
+                Isolated property management link. Set the PMS server address in Operations → PMS and
+                integrations.
+              </p>
+            )}
+            {p.tags && (
+              <>
+                {p.tags.map((tag, i) => (
+                  <div key={i} className={s.row}>
+                    <Field
+                      title="VLAN ID"
+                      value={tag.id}
+                      change={(x) =>
+                        update((d, v) => {
+                          v.vlanIds[i] = Number(x);
+                          v.tags![i].id = Number(x);
+                        })
+                      }
+                    />
+                    <Field
+                      title="IPTV subnet"
+                      value={tag.subnet}
+                      change={(x) => update((d, v) => (v.tags![i].subnet = x))}
+                    />
+                    <button
+                      disabled={p.tags!.length === 1}
+                      onClick={() =>
+                        update((d, v) => {
+                          v.tags!.splice(i, 1);
+                          v.vlanIds.splice(i, 1);
+                        })
+                      }
+                    >
+                      Remove VLAN
+                    </button>
+                  </div>
+                ))}
+                <button
+                  onClick={() =>
+                    update((d, v) => {
+                      const id = v.vlanIds.at(-1)! + 1;
+                      v.vlanIds.push(id);
+                      v.tags!.push({ id, subnet: "" });
+                    })
+                  }
+                >
+                  <Plus size={14} />
+                  Add VLAN
+                </button>
+              </>
+            )}
+            {["LAN", "IPTV", "CORPORATE"].includes(p.role) && (
+              <>
+                <label className={s.check}>
+                  <input
+                    type="checkbox"
+                    checked={!!p.pool}
+                    onChange={(e) =>
+                      update((d, v) => {
+                        if (e.target.checked)
+                          v.pool = {
+                            start: address(p.subnet!, 10),
+                            end: address(p.subnet!, -6),
+                            lease: 86400,
+                          };
+                        else delete v.pool;
+                      })
+                    }
+                  />
+                  Serve DHCP on this network
+                </label>
+                {p.pool && (
+                  <div className={s.grid}>
+                    {(["start", "end", "lease"] as const).map((k) => (
+                      <Field
+                        key={k}
+                        title={k === "lease" ? "Lease seconds" : "Pool " + k}
+                        value={p.pool![k]}
+                        change={(x) =>
+                          update((d, v) => {
+                            if (k === "lease") v.pool!.lease = Number(x);
+                            else v.pool![k] = x;
+                          })
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            <p>
+              Choosing an existing WAN, guest, management or PMS assignment swaps the two ports. Routes and
+              rules follow the service.
+            </p>
+          </>
+        )}
+        {tab === 1 && (
+          <>
+            <h2>Static routes</h2>
+            <p>WAN supplies the default route. Choose a directly connected next hop for remote networks.</p>
+            {plan.routes.map((r, i) => (
+              <div key={i} className={s.row}>
+                <Field
+                  title="Destination CIDR"
+                  value={r.destination}
+                  change={(x) => update((d) => (d.routes[i].destination = x))}
+                />
+                <label>
+                  Interface
+                  <select
+                    value={r.portId}
+                    onChange={(e) => update((d) => (d.routes[i].portId = e.target.value))}
+                  >
+                    {!available.some((v) => v.portId === r.portId) && (
+                      <option value={r.portId}>Reselect port</option>
+                    )}
+                    {available.map((v) => (
+                      <option value={v.portId} key={v.portId}>
+                        {label(v)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Field
+                  title="Next hop"
+                  value={r.gateway}
+                  change={(x) => update((d) => (d.routes[i].gateway = x))}
+                />
+                <Field
+                  title="Metric"
+                  value={r.metric}
+                  change={(x) => update((d) => (d.routes[i].metric = Number(x)))}
+                />
+                <button onClick={() => update((d) => d.routes.splice(i, 1))}>Remove route</button>
+              </div>
+            ))}
+            <button
+              disabled={!available.length}
+              onClick={() =>
+                update((d) =>
+                  d.routes.push({ portId: available[0].portId, destination: "", gateway: "", metric: 100 }),
+                )
+              }
+            >
+              <Plus size={15} />
+              Add route
+            </button>
+          </>
+        )}
+        {tab === 2 && (
+          <>
+            <h2>Firewall &amp; internet access</h2>
+            <p>
+              New connections between networks are blocked by default. Guest traffic requires portal sign-in.
+              WAN administration is closed in the new configuration.
+            </p>
+            <div className={s.grid}>
+              {plan.ports
+                .filter((v) => v.internet !== undefined)
+                .map((v) => (
+                  <label key={v.portId} className={s.check}>
+                    <input
+                      type="checkbox"
+                      checked={v.internet}
+                      onChange={(e) =>
+                        update(
+                          (d) => (d.ports.find((x) => x.portId === v.portId)!.internet = e.target.checked),
+                        )
+                      }
+                    />
+                    {label(v)} <ArrowRight size={15} /> WAN
+                  </label>
+                ))}
+            </div>
+            <h3>Service exceptions</h3>
+            <p>
+              Open a destination service from management, or block a service on an internet link. Established
+              sessions continue.
+            </p>
+            {plan.rules.map((r, i) => {
+              const allow = r.action === "accept";
+              const options = (list: Port[], id: string) => (
+                <>
+                  {!list.some((v) => v.portId === id) && <option value={id}>Reselect port</option>}
+                  {list.map((v) => (
+                    <option key={v.portId} value={v.portId}>
+                      {label(v)}
+                    </option>
+                  ))}
+                </>
+              );
+              return (
+                <div key={i} className={s.row}>
+                  <strong>{allow ? "Allow" : "Block"}</strong>
+                  <label>
+                    Source
+                    <select
+                      value={r.from}
+                      onChange={(e) => update((d) => (d.rules[i].from = e.target.value))}
+                    >
+                      {options(allow ? (management ? [management] : []) : outgoing, r.from)}
+                    </select>
+                  </label>
+                  <label>
+                    Destination
+                    <select value={r.to} onChange={(e) => update((d) => (d.rules[i].to = e.target.value))}>
+                      {options(allow ? targets : wan ? [wan] : [], r.to)}
+                    </select>
+                  </label>
+                  <label>
+                    Protocol
+                    <select
+                      value={r.protocol}
+                      onChange={(e) => update((d) => (d.rules[i].protocol = e.target.value as "tcp" | "udp"))}
+                    >
+                      <option value="tcp">TCP</option>
+                      <option value="udp">UDP</option>
+                    </select>
+                  </label>
+                  <Field
+                    title="Service port"
+                    value={r.port}
+                    change={(x) => update((d) => (d.rules[i].port = Number(x)))}
+                  />
+                  <button onClick={() => update((d) => d.rules.splice(i, 1))}>Remove rule</button>
+                </div>
+              );
+            })}
+            <div className={s.row}>
+              <button
+                disabled={!canAllow}
+                onClick={() =>
+                  update((d) =>
+                    d.rules.push({
+                      from: management!.portId,
+                      to: targets[0].portId,
+                      protocol: "tcp",
+                      port: 443,
+                      action: "accept",
+                    }),
+                  )
+                }
+              >
+                Allow service
+              </button>
+              <button
+                disabled={!canBlock}
+                onClick={() =>
+                  update((d) =>
+                    d.rules.push({
+                      from: outgoing[0].portId,
+                      to: wan!.portId,
+                      protocol: "tcp",
+                      port: 25,
+                      action: "drop",
+                    }),
+                  )
+                }
+              >
+                Block service
+              </button>
+            </div>
+          </>
+        )}
+        {tab === 3 && (
+          <>
+            <h2>Recent gateway changes</h2>
+            {!state.history.length && <p>No changes recorded yet.</p>}
+            {state.history.map((h, i) => (
+              <details key={i}>
+                <summary>
+                  {new Date(h.time).toLocaleString()} · {h.actor} · {h.event}
+                </summary>
+                {h.changes.map((line, j) => (
+                  <p key={j}>{line}</p>
+                ))}
+              </details>
+            ))}
+          </>
+        )}
+      </fieldset>
+      {msg && (
+        <p className={s.warn} role="alert">
+          {msg}
+        </p>
+      )}
+      {!pending && (
+        <>
+          <div className={s.bar}>
+            <span>
+              {dirty
+                ? "Unsaved changes"
+                : state.legacy
+                  ? "Legacy configuration · Review before migrating"
+                  : "Configuration saved"}
+            </span>
+            <div className={s.row}>
+              <button
+                disabled={!dirty || busy}
+                onClick={() => {
+                  edit(state.config);
+                  review(undefined);
+                  tell("");
+                }}
+              >
+                Discard edits
+              </button>
+              <button
+                className={s.primary}
+                disabled={busy || (!dirty && !state.legacy)}
+                onClick={() => send("preview")}
+              >
+                Review changes
+              </button>
+            </div>
+          </div>
+          {preview && (
+            <div className={s.review}>
+              <h3>Review gateway configuration</h3>
+              {preview.changes.map((v, i) => (
+                <p key={i}>{v}</p>
+              ))}
+              <details>
+                <summary>Generated interface and routing files</summary>
+                {preview.files.map((f) => (
+                  <pre key={f.filename}>{f.filename + "\n" + f.content}</pre>
+                ))}
+              </details>
+              <details>
+                <summary>Generated firewall rules</summary>
+                <pre>{preview.firewall}</pre>
+              </details>
+              <p>
+                {state.simulation
+                  ? "This applies only to the isolated simulator."
+                  : "This can disconnect the property. Verify local console access and the new management address first."}{" "}
+                Changes revert automatically unless confirmed within two minutes.
+              </p>
+              <button className={s.primary} disabled={busy} onClick={() => send("apply")}>
+                {state.simulation ? "Apply to simulator" : "Apply to appliance"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

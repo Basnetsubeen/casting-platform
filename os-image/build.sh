@@ -210,6 +210,7 @@ echo "==> Generating appliance docker-compose.yml"
 {
   echo 'version: "3.8"'
   sed \
+    -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"#' \
     -e 's#build: \./backend#image: casting-platform/backend:appliance#' \
     -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \

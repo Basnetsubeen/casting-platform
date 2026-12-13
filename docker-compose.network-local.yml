@@ -1,0 +1,18 @@
+# Optional local appliance simulator. No network adapter, host paths or elevated capabilities.
+services:
+  gateway-simulator:
+    build:
+      context: ./network-config-service
+      dockerfile: Dockerfile.simulator
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - gateway-socket:/run/network-config-service
+      - gateway-state:/sandbox
+  backend:
+    volumes:
+      - gateway-socket:/run/network-config-service:ro
+volumes:
+  gateway-socket:
+  gateway-state:

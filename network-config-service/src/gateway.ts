@@ -1,0 +1,300 @@
+import { promises as fs } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname } from "node:path";
+import { get } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
+import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
+import { generateNetworkdFiles } from "./generators/networkd.js";
+import { generateNftablesRuleset } from "./generators/nftables.js";
+import { loadPortsConfig, savePortsConfig } from "./store.js";
+import { checkPlan, upgrade } from "./plan.js";
+import { PHYSICAL_PORTS, type PortsConfig, type ZoneConfig } from "./types.js";
+
+const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
+type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string };
+type Entry = { actor: string; event: string; time: number; changes: string[] };
+export interface GatewayOptions {
+  simulation: boolean;
+  guestPath: string;
+  timeoutMs?: number;
+}
+export async function inventory(simulation: boolean) {
+  return Promise.all(
+    PHYSICAL_PORTS.map(async ({ portId }) => {
+      if (simulation) return { portId, present: true, state: "simulated", mac: "", speed: "" };
+      const read = (key: string) =>
+        fs
+          .readFile("/sys/class/net/" + portId + "/" + key, "utf8")
+          .then((t) => t.trim())
+          .catch(() => "");
+      const [state, mac, speed] = await Promise.all(["operstate", "address", "speed"].map(read));
+      return {
+        portId,
+        present: !!mac,
+        state: state || "missing",
+        mac,
+        speed: Number(speed) > 0 ? speed : "",
+      };
+    }),
+  );
+}
+const command = z
+  .object({
+    action: z.enum(["preview", "apply", "confirm", "revert"]),
+    actor: z.string().min(1).max(200),
+    base: z.string(),
+    plan: z.unknown().optional(),
+    changeId: z.string().optional(),
+  })
+  .strict();
+async function read<T>(path: string, fallback: T): Promise<T> {
+  try {
+    return JSON.parse(await fs.readFile(path, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+    throw e;
+  }
+}
+async function write(path: string, data: unknown) {
+  await fs.mkdir(dirname(path), { recursive: true });
+  await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600 });
+  await fs.rename(path + ".tmp", path);
+}
+async function portalReady(expected: string) {
+  for (let i = 0; i < 32; i++) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const req = get(
+        { socketPath: "/run/portal-service/portal.sock", path: "/ready", agent: false },
+        (res) => {
+          let data = "";
+          res.on("data", (c) => (data += c));
+          res.on("error", () => resolve(false));
+          res.on("end", () => {
+            try {
+              const value = JSON.parse(data);
+              resolve(value.ready === true && value.subnet === expected);
+            } catch {
+              resolve(false);
+            }
+          });
+        },
+      );
+      req.setTimeout(500, () => req.destroy());
+      req.on("error", () => resolve(false));
+    });
+    if (ok) return;
+    await delay(400);
+  }
+  throw Error("Portal did not confirm the guest policy");
+}
+export class Gateway {
+  constructor(
+    private paths: ApplyPaths,
+    private zones: ZoneConfig,
+    private runner: CommandRunner,
+    private options: GatewayOptions,
+  ) {}
+  private get marker() {
+    return this.paths.portsConfigPath + ".pending";
+  }
+  private get audit() {
+    return this.paths.portsConfigPath + ".history";
+  }
+  private async record(actor: string, event: string, changes: string[] = []) {
+    const history = await read<Entry[]>(this.audit, []);
+    await write(this.audit, [{ actor, event, time: Date.now(), changes }, ...history.slice(0, 199)]);
+  }
+  async state() {
+    const live = await loadPortsConfig(this.paths.portsConfigPath);
+    const ports = await inventory(this.options.simulation);
+    const config = upgrade(live, this.zones);
+    // New boards can have fewer jacks than the six-slot factory image.
+    config.ports = ports
+      .filter((p) => p.present)
+      .map(
+        (p) =>
+          config.ports.find((x) => x.portId === p.portId) ?? {
+            portId: p.portId,
+            interfaceName: p.portId,
+            mode: "ACCESS",
+            role: "SPARE",
+            vlanIds: [],
+          },
+      );
+    const pending = await read<Pending | null>(this.marker, null);
+    return {
+      ports,
+      config,
+      base: revision(live),
+      simulation: this.options.simulation,
+      pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
+      legacy: live.version !== 2,
+      history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
+    };
+  }
+  private guest(c: PortsConfig) {
+    return c.ports.find((p) => p.role === "HOTSPOT")?.subnet ?? this.zones.guestSubnet;
+  }
+  private async protect(c: PortsConfig, previous?: PortsConfig) {
+    if (!this.options.simulation)
+      await write(this.options.guestPath, {
+        active: this.guest(c),
+        headends: c.ports.flatMap((p) =>
+          p.role === "IPTV" || p.role === "WAN" || p.role === "CORPORATE"
+            ? [p.interfaceName]
+            : p.role === "VLAN_TRUNK"
+              ? p.vlanIds.map((id) => "vlan" + id)
+              : [],
+        ),
+        protected: [...new Set([this.guest(c), ...(previous ? [this.guest(previous)] : [])])],
+      });
+  }
+  private async install(next: PortsConfig, old: PortsConfig) {
+    await this.protect(next, old);
+    // During reassignment never carry an old portal ACL over to a new set of interfaces.
+    if (!this.options.simulation) {
+      const guard = this.paths.nftablesConfPath + ".switch";
+      await fs.writeFile(
+        guard,
+        'table inet hotelgw_switch {}\ndelete table inet hotelgw_switch\ntable inet hotelgw_switch {\n chain forward { type filter hook forward priority -60; policy accept; iifname "port*" drop; }\n}\n',
+      );
+      await this.runner.run("nft", ["-f", guard]);
+    }
+    await applyPortsConfig(next, this.zones, this.runner, this.paths);
+    if (!this.options.simulation) {
+      const tags = (c: PortsConfig) =>
+        c.ports.flatMap((p) =>
+          p.role === "VLAN_TRUNK" ? p.vlanIds.map((id) => [id, p.portId] as const) : [],
+        );
+      const attached = new Map(tags(next));
+      for (const [id, parent] of tags(old))
+        if (attached.get(id) !== parent) {
+          try {
+            await fs.access("/sys/class/net/vlan" + id);
+          } catch {
+            continue;
+          }
+          await this.runner.run("networkctl", ["delete", "vlan" + id]);
+        }
+      const links = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
+      if (links.length) await this.runner.run("networkctl", ["reconfigure", ...links]);
+      const oldGuest = old.ports.find((p) => p.role === "HOTSPOT")?.interfaceName;
+      if (
+        oldGuest &&
+        /^port[1-6]$/.test(oldGuest) &&
+        !next.ports.some((p) => p.role === "HOTSPOT" && p.interfaceName === oldGuest)
+      ) {
+        // Release the portal's old traffic shaper when its port moves.
+        for (const q of ["ingress", "root"])
+          await this.runner.run("tc", ["qdisc", "del", "dev", oldGuest, q]).catch(() => {});
+      }
+      await this.runner.run("systemctl", ["restart", "portal-service.service"]);
+      await portalReady(this.guest(next));
+      await this.runner.run("nft", ["delete", "table", "inet", "hotelgw_switch"]);
+    }
+  }
+  async recover(atStartup = false) {
+    const pending = await read<Pending | null>(this.marker, null);
+    if (!pending || (!atStartup && pending.deadline > Date.now())) return;
+    if (atStartup) {
+      await savePortsConfig(pending.previous, this.paths.portsConfigPath);
+      if (!this.options.simulation) {
+        // Start networkd with the known-good config. After listen, finish the portal
+        // restart and remove the temporary traffic hold before clearing this marker.
+        await write(this.marker, { ...pending, deadline: 0 });
+        return;
+      }
+      await this.record("system", "Restored after restart", [pending.id]);
+      await fs.unlink(this.marker);
+    } else await this.revert(pending, "system", "Confirmation timed out");
+  }
+  async startup() {
+    await this.recover(true);
+    await this.protect(await loadPortsConfig(this.paths.portsConfigPath));
+  }
+  private async revert(p: Pending, actor: string, reason: string) {
+    const current = await loadPortsConfig(this.paths.portsConfigPath);
+    await this.install(p.previous, current);
+    await this.protect(p.previous);
+    await this.record(actor, reason, [p.id]);
+    await fs.unlink(this.marker);
+  }
+  async run(raw: unknown) {
+    const parsed = command.safeParse(raw);
+    if (!parsed.success) return { status: 400, body: { message: "Invalid change request" } };
+    const { actor, action, plan, base, changeId } = parsed.data;
+    const error = (message: string, status = 409) => ({ status, body: { message } });
+    await this.recover();
+    const current = await this.state();
+    if (current.base !== base) return error("The configuration changed. Reload before editing.");
+    const pending = await read<Pending | null>(this.marker, null);
+    if (action === "confirm" || action === "revert") {
+      if (
+        action === "confirm" &&
+        current.config.ports.length !== (await loadPortsConfig(this.paths.portsConfigPath)).ports.length
+      )
+        return error("Port inventory changed. Revert and check connections.");
+      if (!pending || changeId !== pending.id) return error("This change is no longer pending.");
+      if (action === "revert") await this.revert(pending, actor, "Reverted");
+      else {
+        if (pending.deadline <= Date.now()) return error("Confirmation window expired.");
+        await this.protect(current.config);
+        await this.record(actor, "Confirmed", [pending.id]);
+        await fs.unlink(this.marker);
+      }
+      return { status: 200, body: await this.state() };
+    }
+    if (pending) return error("Confirm or revert the pending change first.");
+    const next = plan as PortsConfig;
+    const issues = checkPlan(next);
+    if (issues.length) return error(issues.join(" · "), 400);
+    if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
+      return error("Physical port inventory changed. Reload the port list.");
+    const changes = next.ports.flatMap((p, i) =>
+      JSON.stringify(p) !== JSON.stringify(current.config.ports[i])
+        ? [
+            p.portId +
+              " · " +
+              current.config.ports[i].role +
+              " → " +
+              p.role +
+              " " +
+              (p.subnet || p.staticWan?.address || ""),
+          ]
+        : [],
+    );
+    for (const key of ["routes", "rules"] as const)
+      if (JSON.stringify(next[key]) !== JSON.stringify(current.config[key]))
+        changes.push(key + " · " + next[key]!.length);
+    if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
+    if (!changes.length) return error("There are no changes to apply.", 400);
+    if (action === "preview") {
+      const files = generateNetworkdFiles(next, this.zones);
+      return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };
+    }
+    const previous = await loadPortsConfig(this.paths.portsConfigPath);
+    const marker = {
+      id: randomUUID(),
+      actor,
+      previous,
+      deadline: Date.now() + (this.options.timeoutMs ?? 120000),
+    };
+    await this.record(actor, "Apply requested", [marker.id, ...changes]);
+    await write(this.marker, marker);
+    try {
+      await this.install(next, previous);
+      marker.deadline = Date.now() + (this.options.timeoutMs ?? 120000);
+      await write(this.marker, marker);
+      return { status: 200, body: await this.state() };
+    } catch {
+      try {
+        await this.revert(marker, actor, "Apply failed · restored");
+      } catch {
+        await write(this.marker, { ...marker, deadline: 0 });
+        return error("Restore incomplete. Automatic retry active. Check the appliance console.", 503);
+      }
+      return error("Apply failed. Previous configuration restored.", 500);
+    }
+  }
+}

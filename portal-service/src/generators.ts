@@ -24,7 +24,7 @@ export function inSubnet(ip: string, subnet: string): boolean {
   return ((ipToInt(ip) & mask) >>> 0) === base;
 }
 
-export function guestNetFrom(ports: PortRoleEntry[], subnet = GUEST_SUBNET): GuestNet {
+export function guestNetFrom(ports: PortRoleEntry[], subnet = ports.find(p=>p.role==="HOTSPOT")?.subnet ?? GUEST_SUBNET): GuestNet {
   const guest = ports.find((p) => p.role === "HOTSPOT");
   const wan = ports.find((p) => p.role === "WAN");
   if (!guest) throw new Error("No port has the HOTSPOT role");

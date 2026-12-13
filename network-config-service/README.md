@@ -1,61 +1,30 @@
-# network-config-service
+# Hotel gateway
 
-Applies the hotel gateway's 6-port role/VLAN configuration (WAN / Hotspot / VLAN Trunk /
-Corporate / Spare) to `systemd-networkd` and `nftables`, via a local-only HTTP API.
+Open **Configuration → Gateway & ports** at [/config](http://localhost:3000/config) with the `network.manage` permission. The application uses the appliance's stable PCI to jack mapping. It checks Linux link state, MAC and speed for port1 through port6 and offers detected ports for assignment. Reload to refresh the inventory. The editor needs at least three mapped ports, with one WAN, one management and one guest interface.
 
-## Run locally (dev)
+## Test locally
 
-```bash
-npm install
-npm run dev
+From the project root, with the normal local stack configured, run
+
+```sh
+docker compose -p castingplatform -f docker-compose.yml -f docker-compose.network-local.yml up -d --build
 ```
 
-Listens on a Unix domain socket at `/tmp/network-config-service/network-config.sock` by default
-(override with `NETWORK_CONFIG_SOCKET_PATH`). `GET /ports` and `PUT /ports/:portId` will fail on a
-non-Linux dev machine once they try to call `nft`/`networkctl` — that's expected; the test
-suite (`npm test`) covers the logic without touching the real system.
+The optional overlay connects the backend to a separate Unix socket in a Docker volume. The gateway simulator has no network adapter or Linux capabilities. It uses six simulated jacks, stores generated files in a sandbox volume and skips all host commands. The console identifies this mode explicitly. The simulator never updates real guest or IPTV network policy. Use the same two Compose files when recreating the local backend. The appliance image uses the base Compose file only.
 
-On non-Linux platforms the startup ruleset apply is skipped (with a warning), so the service still starts
-with no configuration; on Linux a failed startup apply exits with status 1.
+## Configure a site
 
-```bash
-curl --unix-socket /tmp/network-config-service/network-config.sock http://localhost/health
-```
+- Select a jack, then its service. Assigning an existing WAN, guest, management or PMS service swaps the two jacks together with their routes and rules.
+- Configure WAN using DHCP or static IPv4 with prefix, gateway and DNS. Provide an aligned network CIDR on each LAN. The first usable address belongs to the gateway. The guest portal supplies guest DHCP and DNS. Its IPv4 subnet can be /16 through /27. Management, private LAN and untagged IPTV can optionally serve their own lease pools. Avoid a second DHCP server on an existing network.
+- Choose IPTV / Cast for untagged access or IPTV trunk for independently addressed tagged VLANs 1 through 4094. Match the upstream switch tagging. Choose the multicast interface separately in Operations → IPTV and radio. Configure the PMS host and integration separately in Operations → PMS and integrations. Mapping the PMS port does not establish a vendor session.
+- Configure static IPv4 routes via directly reachable next hops on static interfaces. The WAN provides the default route. The firewall denies new cross-network forwarding by default. Set outbound internet per eligible access network, block individual TCP/UDP services to WAN or allow named ports from management to a directly connected PMS, IPTV or private LAN. Existing connections may persist. Guest access to the WAN still requires portal authentication. No arbitrary firewall text is accepted.
+- Review generated network units and firewall rules before applying. The first migration replaces legacy access VLAN labels with untagged links and **closes WAN SSH**. Keep local console access, record the new management address and schedule a maintenance window. Applying can interrupt management, DHCP, streaming and guest access.
+- Reconnect on the management network. Verify guest sign-in, PMS and IPTV before selecting **Keep changes**. An unconfirmed change reverts after two minutes or on daemon restart. **Revert now** restores the last configuration immediately. If the restore fails, the service retries and forwarding may stay blocked. Use the local appliance console to check service logs. History displays the last 30 of 200 local events. The history is operational, not a tamper-proof external audit archive.
 
-## API
+## Deployment and verification
 
-- `GET /health` → `{ ok: true }`
-- `GET /ports` → current `PortsConfig`
-- `PUT /ports/:portId` → body `{ role, mode, vlanIds }`, applies and returns the updated
-  `PortsConfig`, or `400` with a validation message if the resulting config is invalid (e.g. a
-  VLAN ID reused across two ports).
+Deploy the network service, portal service, backend, CMS and appliance configuration from the same build. The Linux service applies networkd and nftables settings on startup. It requires the appliance port mapping, networkctl, nft, tc and portal-service. The gateway publishes a guest policy beside its socket in /run/network-config-service. On the appliance, REQUIRE_GUEST_POLICY=1 prevents exposing room data when that policy cannot be read. Do not use the simulator overlay on an appliance.
 
-## Deploy
+The backend authenticates GET and POST /api/network/gateway and supplies the signed-in actor. The network daemon accepts preview, apply, confirm and revert over its local socket. A configuration fingerprint rejects stale edits and a pending ID binds confirmation to the active change. The legacy per-port API allows only an unchanged factory reapply on a managed service.
 
-The supported way to deploy this is the appliance OS image (`os-image/`), which does all of the
-following for you and is verified by `os-image/qemu-test.sh`. Manually, on a **disposable Linux
-machine** (starting the daemon applies a real `input policy drop` firewall and rewrites
-`/etc/systemd/network`, at every start):
-
-- `systemd-networkd` must be enabled and running (`systemctl enable --now systemd-networkd`),
-  otherwise the startup `networkctl reload` fails and the daemon crash-loops.
-- NICs must be named `eth0`..`eth5` (`net.ifnames=0` on the kernel command line); the port model
-  and every generated rule are keyed on those names.
-- The systemd unit puts the socket in `/run/network-config-service`. If the Dockerized backend is
-  used, set `NETWORK_CONFIG_SOCKET_DIR=/run/network-config-service` for `docker compose` so its
-  bind mount points there (the repo default is the `/tmp` dev path, which would silently 502).
-- Enable `nftables.service` so the last-good ruleset (`/etc/nftables.conf`) is loaded at boot even
-  if this daemon fails to start.
-
-Build and install:
-
-```bash
-npm run build
-sudo mkdir -p /opt/network-config-service
-sudo cp -r dist node_modules package.json /opt/network-config-service/
-sudo cp deploy/network-config-service.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now network-config-service
-```
-
-Packaging this into the OS image (rather than a manual copy) is covered by a later plan.
+Run npm test and npm run build in network-config-service and portal-service. Backend network, guest privacy, Wi-Fi reconciliation and IPTV tests use local fixtures. Simulator tests exercise the workflow and generated files. Acceptance on disposable Linux hardware must still verify actual link identity, networkd, nftables, switch VLANs, multicast reception, DHCP leases, console access, rule enforcement and recovery after losing management connectivity.

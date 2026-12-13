@@ -1,3 +1,4 @@
+import { headendRevision } from "../guest-network.js";
 import type { PrismaClient } from "@prisma/client";
 import { Agent, fetch } from "undici";
 import type { ChannelHealth, Health } from "./routes.js";
@@ -36,6 +37,7 @@ export class ProbeHealth implements ChannelHealth {
   private found: boolean | null = null;
   private pushed = false; // the probe holds our latest targets
   private targetCount = 0;
+  private network = headendRevision();
   private timer: NodeJS.Timeout | null = null;
   private agent: Agent | null = null;
   private readonly now: () => number;
@@ -94,7 +96,7 @@ export class ProbeHealth implements ChannelHealth {
       // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
       // Empty results alone could just be a first sweep still running; an older probe without targetCount falls back to that.
       const lost = typeof raw.targetCount === "number" ? raw.targetCount === 0 : next.size === 0;
-      if (!this.pushed || (this.targetCount > 0 && lost)) await this.refreshTargets();
+      if (!this.pushed || this.network !== headendRevision() || (this.targetCount > 0 && lost)) await this.refreshTargets();
     } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
   }
 
@@ -108,9 +110,11 @@ export class ProbeHealth implements ChannelHealth {
   private async pushOnce() {
     this.pushed = false;
     try {
+      const network = headendRevision();
       const targets = await this.opts.loadTargets?.();
       if (!targets) return;
       await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
+      this.network = network;
       this.targetCount = targets.sources.length;
       const keep = (this.watched = new Set(targets.sources)); // formats are pruned only here, for sources the backend no longer watches
       for (const s of this.formats.keys()) if (!keep.has(s)) this.formats.delete(s);

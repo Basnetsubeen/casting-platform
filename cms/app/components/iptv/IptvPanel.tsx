@@ -145,12 +145,12 @@ export default function IptvPanel() {
 
   const channels = lineup?.channels;
   const current = lineup?.interfaceName ?? "";
-  // The probe can only join on an interface with an IPv4 address: WAN, CORPORATE and the TV VLANs. Never guest ones.
+  // The probe can only join on an interface with an IPv4 address: WAN, CORPORATE, IPTV and the TV VLANs. Never guest ones.
   const options = [
-    ...ports.filter((p) => p.role === "WAN" || p.role === "CORPORATE").map((p) => p.interfaceName),
+    ...ports.filter((p) => p.role === "WAN" || p.role === "CORPORATE" || p.role === "IPTV").map((p) => p.interfaceName),
     ...ports.filter((p) => p.role === "VLAN_TRUNK").flatMap((p) => [...p.vlanIds].sort((a, b) => a - b).map((id) => `vlan${id}`)),
   ];
-  if (current && !options.includes(current)) options.push(current);
+  const missing = current && !options.includes(current);
   const found = lineup?.interfaceFound;
 
   return (
@@ -251,6 +251,7 @@ export default function IptvPanel() {
             <span>Network interface</span>
             <select className="select" value={current} onChange={(e) => void run(async () => { await api(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: e.target.value || null } }); }, "Saved.")}>
               <option value="">Not set</option>
+              {missing && <option disabled value={current}>{current} · Check assignment</option>}
               {options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           </label>

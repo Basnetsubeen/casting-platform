@@ -2,8 +2,7 @@ import type { PortalClient } from "./portal-client.js";
 import type { WifiStore } from "./wifi-store.js";
 import { localDay, type WifiSession } from "./wifi.js";
 
-// Mirrors portal-service GUEST_SUBNET (10.10.20.0/24), which refuses the whole list otherwise.
-const inGuestSubnet = (ip: string) => /^10\.10\.20\.\d{1,3}$/.test(ip);
+import { inGuestSubnet } from "./guest-network.js";
 
 type Log = { error: (obj: unknown, msg?: string) => void; info: (obj: unknown, msg?: string) => void };
 
