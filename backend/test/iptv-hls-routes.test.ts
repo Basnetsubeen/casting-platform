@@ -39,6 +39,7 @@ const db = {
 };
 const hls = {
   start: vi.fn(async () => "started"),
+  stop: vi.fn(async () => {}),
   fetchFile: vi.fn(async () => ({ status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\n"]) })),
 };
 class FakePortal implements PortalClient {
@@ -178,4 +179,65 @@ it("31 watch requests in a minute is 429", async () => {
   expect((await watch("10.20.0.6")).statusCode).toBe(200);
   t += 60_000;
   expect((await watch(TV_IP)).statusCode).toBe(200);
+});
+
+it("a client zapping through 5 channels leaves at most 2 started; a channel another IP still holds is not stopped", async () => {
+  const zap = async (ip: string, ids: string[]) => {
+    for (const id of ids) {
+      db.iptvChannel.findUnique.mockImplementationOnce(async () => ({ ...rows[0], id }));
+      expect((await watch(ip, id)).statusCode).toBe(200);
+    }
+  };
+  await zap("10.20.0.9", ["z1"]);
+  await zap(TV_IP, ["z1", "z2", "z3", "z4", "z5"]);
+  const stopped = hls.stop.mock.calls.map(([id]) => id);
+  expect(stopped.sort()).toEqual(["z2", "z3"]);
+  const started = new Set(hls.start.mock.calls.map(([c]) => (c as { id: string }).id));
+  expect([...started].filter((id) => !stopped.includes(id)).sort()).toEqual(["z1", "z4", "z5"]); // z1 is the other IP's
+});
+
+it("rezapping to the channel just evicted does not stop it", async () => {
+  for (const id of ["c1", "z2", "c1"]) {
+    if (id !== "c1") db.iptvChannel.findUnique.mockImplementationOnce(async () => ({ ...rows[0], id }));
+    expect((await watch(TV_IP, id)).statusCode).toBe(200);
+  }
+  expect(hls.stop).not.toHaveBeenCalled();
+});
+
+it("the playlist re-checks the channel: deactivated or no longer playable is 404 and the ticket is dropped", async () => {
+  for (const gone of [{ ...rows[0], isActive: false }, { ...rows[0], source: "udp://239.9.9.9:1234" }, null]) {
+    hls.stop.mockClear();
+    const { url } = (await watch(TV_IP)).json();
+    expect((await live(url.replace("index.m3u8", "seg1.ts"), TV_IP)).statusCode).toBe(200);
+    db.iptvChannel.findUnique.mockResolvedValueOnce(gone as never);
+    expect((await live(url, TV_IP)).statusCode).toBe(404);
+    expect(hls.stop).toHaveBeenCalledWith("c1");
+    expect((await live(url, TV_IP)).statusCode).toBe(403);
+  }
+});
+
+it("a phone re-check that throws refuses and drops the ticket", async () => {
+  await session("CODE");
+  const { url } = (await watch(GUEST_IP)).json();
+  const real = store.activeByMac.bind(store);
+  store.activeByMac = async () => { throw new Error("db down"); };
+  t += 30_000;
+  const res = await live(url, GUEST_IP);
+  expect(res.statusCode).toBe(403);
+  expect(res.json().message).toBe(SIGN_IN);
+  store.activeByMac = real;
+  expect((await live(url, GUEST_IP)).statusCode).toBe(403);
+  expect(hls.stop).toHaveBeenCalledWith("c1");
+});
+
+it("a passed phone re-check is what restarts the 30 s window", async () => {
+  await session("CODE");
+  const { url } = (await watch(GUEST_IP)).json();
+  t += 30_000;
+  expect((await live(url, GUEST_IP)).statusCode).toBe(200); // checked, passed
+  await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
+  t += 29_999;
+  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
+  t += 1;
+  expect((await live(url, GUEST_IP)).statusCode).toBe(403);
 });

@@ -10,6 +10,7 @@ import { getIptvSettings } from "./settings.js";
 import { Tickets } from "./tickets.js";
 
 const UNAVAILABLE = "This channel isn't available right now.";
+const SIGN_IN = "Sign in to the hotel Wi-Fi to watch TV.";
 const BUSY = "This channel is busy right now. Try another channel.";
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/) }).strict();
@@ -18,7 +19,8 @@ const listFields = { id: true, number: true, name: true, kind: true, source: tru
 /** The HLS lineup for Samsung/Android TVs and guests' phones, and the ticketed /live/ proxy to iptv-hls. */
 export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls: HlsClient, opts: { now?: () => number } = {}) {
   const now = opts.now ?? Date.now;
-  const tickets = new Tickets(now);
+  // A channel nobody holds a ticket for is stopped at once, so zapping can't hoard iptv-hls slots.
+  const tickets = new Tickets(now, (id) => { if (!tickets.hasChannel(id)) void hls.stop(id); });
   const outsideLg = (c: Parameters<NonNullable<ChannelHealth["outsideLg"]>>[0]) => health.outsideLg?.(c) ?? noHealth.outsideLg!(c);
   const refuse = async (req: FastifyRequest, reply: FastifyReply) => {
     const access = await guestAccess(app, db, req.ip);
@@ -73,9 +75,21 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (!FILE.test(file)) return reply.notFound();
     const held = tickets.check(ticket, req.ip);
     if (!held) return reply.forbidden();
-    if (held.phone && tickets.due(ticket, 30_000) && !(await guestAccess(app, db, req.ip)).ok) {
-      tickets.drop(ticket);
-      return reply.forbidden();
+    if (held.phone && tickets.due(ticket, 30_000)) {
+      const access = await guestAccess(app, db, req.ip).catch(() => ({ ok: false as const, message: SIGN_IN }));
+      if (!access.ok) {
+        tickets.drop(ticket);
+        return reply.code(403).send({ message: access.message });
+      }
+      tickets.verified(ticket);
+    }
+    if (file === "index.m3u8") {
+      // Only the playlist (every few seconds), not each segment: a channel switched off or no longer playable ends here.
+      const channel = await db.iptvChannel.findUnique({ where: { id: held.channelId } });
+      if (!channel?.isActive || outsideLg(channel).playsOn !== "all") {
+        tickets.drop(ticket);
+        return reply.notFound();
+      }
     }
     let upstream;
     try {

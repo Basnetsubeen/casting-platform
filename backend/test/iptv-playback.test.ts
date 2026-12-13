@@ -70,7 +70,7 @@ it("429 after 60 reports per IP per minute; admin route needs a role", async () 
   expect((await app.inject({ method: "GET", url: "/api/admin/iptv/playback" })).statusCode).toBe(401);
 });
 
-it("403 for guest Wi-Fi without a code session, before validation, rate limit or DB", async () => {
+it("403 for guest Wi-Fi without a code session, before validation, rate limit or channel lookup", async () => {
   const { app } = await setup();
   const body = { channelId: "c1", event: "started", source: "primary" };
   for (const remoteAddress of ["10.10.20.7", "::ffff:10.10.20.7"]) {

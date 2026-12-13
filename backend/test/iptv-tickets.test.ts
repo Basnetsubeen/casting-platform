@@ -48,3 +48,19 @@ it("a third ticket for one IP evicts the first", () => {
   expect(tickets.check(c, "10.0.0.5")?.channelId).toBe("c3");
   expect(tickets.check(other, "10.0.0.6")).not.toBeNull();
 });
+
+it("reports tickets that leave by eviction or drop, and knows which channels are still held", () => {
+  const left: string[] = [];
+  const tickets = new Tickets(Date.now, (id) => left.push(id));
+  const a = tickets.issue("c1", "10.0.0.5", false);
+  tickets.issue("c2", "10.0.0.5", false);
+  tickets.issue("c3", "10.0.0.5", false);
+  expect(left).toEqual(["c1"]);
+  expect(tickets.hasChannel("c1")).toBe(false);
+  expect(tickets.hasChannel("c2")).toBe(true);
+  tickets.drop(a); // already gone: no second report
+  expect(left).toEqual(["c1"]);
+  const b = tickets.issue("c9", "10.0.0.6", true);
+  tickets.drop(b);
+  expect(left).toEqual(["c1", "c9"]);
+});

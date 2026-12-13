@@ -7,18 +7,27 @@ type Entry = { channelId: string; ip: string; phone: boolean; expiresAt: number;
 export class Tickets {
   private readonly entries = new Map<string, Entry>(); // insertion order = issue order
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /** `onLeave` hears the channel of every ticket that expires, is evicted or is dropped. */
+  constructor(private readonly now: () => number = Date.now, private readonly onLeave: (channelId: string) => void = () => {}) {}
+
+  private remove(ticket: string) {
+    const e = this.entries.get(ticket);
+    if (!e) return;
+    this.entries.delete(ticket);
+    this.onLeave(e.channelId);
+  }
 
   issue(channelId: string, ip: string, phone: boolean): string {
     const now = this.now();
-    let mine: string[] = [];
-    for (const [ticket, e] of this.entries) {
-      if (e.expiresAt <= now) this.entries.delete(ticket);
-      else if (e.ip === ip) mine.push(ticket);
-    }
-    for (; mine.length >= 2; mine = mine.slice(1)) this.entries.delete(mine[0]);
     const ticket = randomBytes(18).toString("base64url");
+    // Added before evicting, so re-watching the evicted channel doesn't report it as unused.
     this.entries.set(ticket, { channelId, ip, phone, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now });
+    const mine: string[] = [];
+    for (const [t, e] of this.entries) {
+      if (e.expiresAt <= now) this.remove(t);
+      else if (e.ip === ip) mine.push(t);
+    }
+    for (const t of mine.slice(0, -2)) this.remove(t);
     return ticket;
   }
 
@@ -28,15 +37,26 @@ export class Tickets {
     return { channelId: e.channelId, phone: e.phone };
   }
 
-  /** True (and restarts the timer) when the guest's access was last confirmed `ms` or more ago. */
+  /** True when the guest's access was last confirmed `ms` or more ago. */
   due(ticket: string, ms: number): boolean {
     const e = this.entries.get(ticket);
-    if (!e || this.now() - e.verifiedAt < ms) return false;
-    e.verifiedAt = this.now();
-    return true;
+    return !!e && this.now() - e.verifiedAt >= ms;
+  }
+
+  /** Call only after a passed re-check: restarts the `due` timer. */
+  verified(ticket: string): void {
+    const e = this.entries.get(ticket);
+    if (e) e.verifiedAt = this.now();
+  }
+
+  /** Whether any unexpired ticket still points at the channel. */
+  hasChannel(channelId: string): boolean {
+    const now = this.now();
+    for (const e of this.entries.values()) if (e.channelId === channelId && e.expiresAt > now) return true;
+    return false;
   }
 
   drop(ticket: string): void {
-    this.entries.delete(ticket);
+    this.remove(ticket);
   }
 }
