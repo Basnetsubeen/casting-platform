@@ -222,4 +222,93 @@ describe("hls tuner", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(f.mock.calls.length).toBe(n);
   });
+
+  describe("after playing", () => {
+    const urls = (...list: string[]) => vi.fn(async () => (list.length > 1 ? list.shift()! : list[0]));
+    /** Starts c1 and lets it play; `moving` makes currentTime advance with the clock. */
+    const playing = async (fetchTicket: (id: string) => Promise<string>, moving = false) => {
+      const s = setup(fetchTicket);
+      s.t.tune("c1");
+      await vi.advanceTimersByTimeAsync(0);
+      const v = document.querySelector<HTMLVideoElement>("video")!;
+      Object.defineProperty(v, "paused", { get: () => false });
+      let frozen = 5;
+      Object.defineProperty(v, "currentTime", { get: () => (moving ? Date.now() / 1000 : frozen) });
+      v.dispatchEvent(new Event("playing"));
+      return { ...s, v, freeze: () => { moving = false; frozen = 7; } };
+    };
+
+    it("an error (403 after a backend restart) gets one new ticket and resumes, with no failed event", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8", "http://b/live/y/index.m3u8");
+      const { v, seen } = await playing(fetchTicket);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      expect(v.src).toBe("http://b/live/y/index.m3u8");
+      v.dispatchEvent(new Event("playing"));
+      expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    });
+
+    it("a second failure before the stream has played for a while emits failed", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { v, seen } = await playing(fetchTicket);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      v.dispatchEvent(new Event("playing"));
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      expect(seen).toEqual([{ type: "playing", source: "c1" }, { type: "failed", reason: "no_signal", source: "c1" }]);
+    });
+
+    it("a recovery whose playlist never comes back emits failed", async () => {
+      const { v, seen } = await playing(urls("http://b/live/x/index.m3u8"));
+      answers(404);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen).toEqual([{ type: "playing", source: "c1" }, { type: "failed", reason: "no_signal", source: "c1" }]);
+    });
+
+    it("the budget comes back after a minute of playing, so a TV survives many ticket expiries", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { v, seen } = await playing(fetchTicket, true);
+      for (let i = 0; i < 3; i++) {
+        v.dispatchEvent(new Event("error"));
+        await vi.advanceTimersByTimeAsync(0);
+        v.dispatchEvent(new Event("playing"));
+        await vi.advanceTimersByTimeAsync(61_000);
+      }
+      expect(fetchTicket).toHaveBeenCalledTimes(4);
+      expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    });
+
+    it("no progress for 10 s while playing triggers a recovery", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { freeze } = await playing(fetchTicket, true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetchTicket).toHaveBeenCalledTimes(1);
+      freeze();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+    });
+
+    it("stop() during a recovery sets no src", async () => {
+      const { t, v } = await playing(urls("http://b/live/x/index.m3u8", "http://b/live/y/index.m3u8"));
+      answers(503);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      t.stop();
+      answers(200);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(v.src).toBe("http://b/live/x/index.m3u8");
+    });
+  });
+
+  it("a watch 403 keeps the guest message (phones)", async () => {
+    const { t, seen } = setup(async () => { throw Object.assign(new Error("Sign in to the hotel Wi-Fi to watch TV."), { status: 403 }); });
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual([{ type: "failed", reason: "tune_failed", source: "c1" }]);
+    expect(t.lastMessage).toBe("Sign in to the hotel Wi-Fi to watch TV.");
+  });
 });

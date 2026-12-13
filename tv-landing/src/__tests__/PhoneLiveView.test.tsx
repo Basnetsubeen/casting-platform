@@ -46,6 +46,16 @@ describe("PhoneLiveView", () => {
     expect(screen.getByRole("button", { name: /Sport/ })).toBeTruthy();
   });
 
+  it("a stream that fails after playing shows the tuner's message under the player", async () => {
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    act(() => subs.forEach((cb) => cb({ type: "playing", source: "c1" })));
+    expect(screen.queryByRole("alert")).toBeNull();
+    tuner.lastMessage = "Sign in to the hotel Wi-Fi to watch TV.";
+    act(() => subs.forEach((cb) => cb({ type: "failed", reason: "no_signal", source: "c1" })));
+    expect((await screen.findByRole("alert")).textContent).toBe("Sign in to the hotel Wi-Fi to watch TV.");
+  });
+
   it("shows the hotel's message on a 403 and no list", async () => {
     channelsRes = new Response(JSON.stringify({ message: "Live TV is for hotel guests. Ask the front desk for a Wi-Fi code." }), { status: 403 });
     render(<PhoneLiveView />);

@@ -3,6 +3,8 @@ import { API_BASE } from "../utils/apiBase";
 import type { Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
+const STALL_TICKS = 10; // seconds of no playback progress before a playing stream counts as dead
+const BUDGET_BACK_MS = 60_000; // playing this long after a recovery earns another one
 
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
 async function watchTicket(channelId: string): Promise<string> {
@@ -19,32 +21,57 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   const listeners = new Set<(e: TunerEvent) => void>();
   const emit = (e: TunerEvent) => listeners.forEach((cb) => cb(e));
   let generation = 0; // a late answer for an abandoned tune must not reach the screen
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined; // tune or recovery deadline
+  let budget: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setInterval> | undefined;
   let video: HTMLVideoElement | null = null;
   let hls: { destroy(): void } | null = null;
-  const teardown = () => { hls?.destroy(); hls = null; video?.remove(); video = null; };
+  const clearTimers = () => { clearTimeout(timer); clearTimeout(budget); clearInterval(watchdog); };
+  const teardown = () => { clearTimers(); hls?.destroy(); hls = null; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
     lastMessage: null,
     tune(channelId) {
       const mine = ++generation;
-      clearTimeout(timer);
       teardown();
       self.lastMessage = null;
-      let settled = false; // one answer per tune
-      const settle = (e: TunerEvent) => { if (settled || mine !== generation) return; settled = true; clearTimeout(timer); emit(e); };
-      timer = setTimeout(() => settle({ type: "failed", reason: "no_signal", source: channelId }), TUNE_TIMEOUT_MS);
+      // tuning -> playing <-> recovering; "done" once failed. One `playing` and at most one `failed` per tune.
+      let state: "tuning" | "playing" | "recovering" | "done" = "tuning";
+      let failReason: "tune_failed" | "no_signal" = "no_signal";
+      const alive = () => mine === generation && state !== "done";
+      const failNow = () => {
+        if (!alive()) return;
+        const reason = state === "tuning" && failReason === "tune_failed" ? "tune_failed" : "no_signal";
+        state = "done";
+        clearTimers();
+        emit({ type: "failed", reason, source: channelId });
+      };
+      timer = setTimeout(failNow, TUNE_TIMEOUT_MS);
 
       const v = (video = document.createElement("video"));
       v.className = "iptv-video";
       v.autoplay = true;
       v.controls = !!opts.controls;
-      v.addEventListener("playing", () => settle({ type: "playing", source: channelId }));
+      v.addEventListener("playing", () => {
+        if (!alive()) return;
+        clearTimeout(timer);
+        if (state === "tuning") emit({ type: "playing", source: channelId });
+        state = "playing";
+        clearTimeout(budget);
+        budget = setTimeout(() => { refreshed = false; }, BUDGET_BACK_MS);
+        // A frozen picture fires no error: watch currentTime (a guest's pause on the phone is not a stall).
+        clearInterval(watchdog);
+        let last = v.currentTime, still = 0;
+        watchdog = setInterval(() => {
+          if (v.paused || v.currentTime !== last) { last = v.currentTime; still = 0; }
+          else if (++still >= STALL_TICKS) void fail();
+        }, 1000);
+      });
       (opts.mount ?? document.body).appendChild(v);
 
-      let refreshed = false;
+      let refreshed = false; // the one-shot ticket refresh; given back after BUDGET_BACK_MS of playing
       const playlistReady = async (url: string): Promise<"ok" | "forbidden" | "gone"> => {
-        while (mine === generation && !settled) {
+        while (alive()) {
           let wait = 1000;
           try {
             const res = await fetch(url);
@@ -53,7 +80,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
             if (res.status !== 503) return "gone";
             const secs = Number(res.headers.get("Retry-After"));
             if (secs > 0) wait = secs * 1000;
-          } catch { /* network blip: retry until the tune timer ends it */ }
+          } catch { /* network blip: retry until the tune or recovery timer ends it */ }
           await new Promise((r) => setTimeout(r, wait));
         }
         return "gone";
@@ -62,23 +89,26 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         let url: string;
         try { url = await fetchTicket(channelId); }
         catch (err) {
-          if (mine !== generation) return;
-          self.lastMessage = (err as { status?: number }).status === 503 ? (err as Error).message : null;
-          return settle({ type: "failed", reason: "tune_failed", source: channelId });
+          if (!alive()) return;
+          const status = (err as { status?: number }).status;
+          // 503 busy/unavailable, or 403 on a phone without the right Wi-Fi sign-in: the backend's words for the guest.
+          self.lastMessage = status === 503 || status === 403 ? (err as Error).message : null;
+          failReason = "tune_failed";
+          return failNow();
         }
-        if (mine !== generation) return;
+        if (!alive()) return;
         // The channel may still be starting: players give up on the first 503, so wait for the playlist here.
         const ready = await playlistReady(url);
-        if (mine !== generation || settled) return;
+        if (!alive()) return;
         if (ready === "forbidden" && !refreshed) { refreshed = true; return load(); }
-        if (ready !== "ok") return settle({ type: "failed", reason: "no_signal", source: channelId });
+        if (ready !== "ok") return failNow();
         hls?.destroy(); hls = null;
         if (v.canPlayType("application/vnd.apple.mpegurl")) {
           v.src = url;
           void v.play?.()?.catch(() => {});
         } else {
           const { default: Hls } = await import("hls.js");
-          if (mine !== generation) return;
+          if (!alive()) return;
           // A 503 playlist while the channel starts is retried for ~10 s; the no-progress timer ends it.
           const h = new Hls({ manifestLoadingMaxRetry: 10, manifestLoadingRetryDelay: 1000, manifestLoadingMaxRetryTimeout: 1000, levelLoadingMaxRetry: 10, levelLoadingRetryDelay: 1000, levelLoadingMaxRetryTimeout: 1000 });
           hls = h;
@@ -88,18 +118,24 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           void v.play?.()?.catch(() => {});
         }
       };
-      // An expired ticket looks like a playback error: fetch a new one once, then give up.
+      // An expired or forgotten ticket (backend restart) looks like a playback error or a stall: fetch a new one once,
+      // then give up. While playing, the picture holds its last frame until the new ticket's playlist is ready.
       const fail = async () => {
-        if (settled || mine !== generation) return;
-        if (!refreshed) { refreshed = true; return load(); }
-        settle({ type: "failed", reason: "no_signal", source: channelId });
+        if (state === "recovering") return; // late errors from the dead stream: the recovery deadline decides
+        if (!alive() || refreshed) return failNow();
+        refreshed = true;
+        if (state === "playing") {
+          state = "recovering";
+          clearTimers();
+          timer = setTimeout(failNow, TUNE_TIMEOUT_MS);
+        }
+        return load();
       };
       v.addEventListener("error", () => void fail());
       void load();
     },
     stop() {
       generation++;
-      clearTimeout(timer);
       teardown();
     },
     subscribe(cb) {
