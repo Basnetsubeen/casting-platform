@@ -97,14 +97,14 @@ describe.skipIf(!hasFfmpeg)("linux: real ffmpeg over loopback multicast", () => 
       async ({ segment }) => { const out = probe(segment()); expect(out).toContain("codec_name=h264"); expect(out).toContain("height=720"); });
   }, 40_000);
 
-  // Numbers for sizing MemoryMax: one software conversion of 1280x720 H.265, the heaviest input above, after 30 s.
+  // Numbers for sizing MemoryMax: one software conversion of 1920x1080 interlaced MPEG-2 at ~8 Mbps (the heaviest common broadcast case), after 30 s.
   it("measures the CPU and memory of one software conversion", async () => {
-    await convert("239.255.42.5", { size: "1280x720", codec: ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=25:log-level=error"] }, async () => {
+    await convert("239.255.42.5", { size: "1920x1080", codec: ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-top", "1", "-g", "25", "-b:v", "8M", "-maxrate", "8M", "-bufsize", "4M"] }, async () => {
       await new Promise((r) => setTimeout(r, 30_000));
       const pid = spawnSync("pgrep", ["-n", "-f", "239.255.42.5"]).stdout.toString().trim();
       const rss = readFileSync(`/proc/${pid}/status`, "utf8").match(/VmRSS:\s+(\d+) kB/)?.[1];
       const cpu = spawnSync("ps", ["-o", "%cpu=", "-p", pid]).stdout.toString().trim();
-      console.log(`MEASURED one software conversion (H.265 720p): VmRSS=${Math.round(Number(rss) / 1024)} MB, %cpu=${cpu}`);
+      console.log(`MEASURED one software conversion (MPEG-2 1080i): VmRSS=${Math.round(Number(rss) / 1024)} MB, %cpu=${cpu}`);
       expect(Number(rss)).toBeGreaterThan(0);
     });
   }, 70_000);
