@@ -21,7 +21,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
   const { theme } = home;
   const [badVideo, setBadVideo] = useState<string | null>(null);
   const [badImage, setBadImage] = useState<string | null>(null);
-  const video = theme.backgroundVideoId !== badVideo ? theme.backgroundVideoId : null;
+  const video = home.landing?.art !== "skyline" && theme.backgroundVideoId !== badVideo ? theme.backgroundVideoId : null;
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -53,7 +53,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
     theme.backgroundImageUrl?.trim() ||
     data.tvBackgroundImageUrl?.trim() ||
     data.backgroundImageUrl?.trim();
-  const image = imageUrl !== badImage ? imageUrl : null;
+  const image = home.landing?.art !== "skyline" && imageUrl !== badImage ? imageUrl : null;
 
   const dateStr = now.toLocaleDateString("en-US", {
     month: "long",
@@ -78,7 +78,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
       : "";
 
   const guestName = data.guestName?.trim();
-  const headline =
+  const headline = home.landing?.title ||
     guestExperience?.personalizedWelcome ||
     (guestName ? `Welcome, ${guestName}` : data.hotelName);
   const menusTile = home.tiles.find((t) => t.type === "menus");
@@ -129,6 +129,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
         {showCopy && (
           <div className="tv-welcome-block">
             {home.showWelcome && <h1 className="tv-headline">{headline}</h1>}
+            {home.landing?.subtitle && <p className="tv-hint">{home.landing.subtitle}</p>}
             {menusTile && (
               <div className="tv-cta-row">
                 <a href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
@@ -136,7 +137,7 @@ export function TvHomeView({ home, landing: data, roomNumber, guestExperience, t
                 </a>
               </div>
             )}
-            {data.remoteHint?.trim() && <p className="tv-hint">{data.remoteHint}</p>}
+            {!home.landing && data.remoteHint?.trim() && <p className="tv-hint">{data.remoteHint}</p>}
           </div>
         )}
         {/* Slides can have their own titles and captions. Never layer hotel UI over them. */}

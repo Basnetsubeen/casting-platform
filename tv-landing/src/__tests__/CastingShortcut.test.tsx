@@ -21,16 +21,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 it("only exposes the published Cast shortcut and preserves room and TV via the remote", async () => {
-  vi.stubGlobal(
-    "fetch",
+  const request = vi.fn(
     async (path: string) =>
       new Response(
-        JSON.stringify(path.endsWith("guide") ? {} : [{ number: 5, id: "abc", name: "News", kind: "TV" }]),
+        JSON.stringify(path.includes("/guide") ? {} : [{ number: 5, id: "abc", name: "News", kind: "TV" }]),
       ),
   );
+  vi.stubGlobal("fetch", request);
   const props = { tile, theme, roomNumber: "2 B", tv: "tv/1", tuner };
   const view = render(<IptvView {...props} />);
   const channel = await screen.findByRole("button", { name: /News/ });
+  for (const endpoint of ["channels", "guide"]) {
+    expect(request.mock.calls.some(([url]) => url.endsWith("/api/iptv/" + endpoint + "?room=2%20B"))).toBe(true);
+  }
   expect(screen.queryByText("Cast to this TV")).toBeNull();
   view.rerender(<IptvView {...props} castTile={{ ...tile, type: "cast" }} />);
   const link = screen.getByRole("link", { name: "Cast to this TV" });

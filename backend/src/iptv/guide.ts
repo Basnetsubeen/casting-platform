@@ -1,3 +1,4 @@
+import {channelScope} from "../fleet/editions.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "../auth.js";
@@ -20,7 +21,7 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
       if (fromGuestWifi(req.ip)) return reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." });
       reply.header("Cache-Control", "no-store");
       const now = clock();
-      const channels = await db.iptvChannel.findMany({ where: { isActive: true, guideId: { not: null } }, select: { id: true, guideId: true } });
+      const channels = await db.iptvChannel.findMany({ where: { isActive: true, ...await channelScope(db, req.query), guideId: { not: null } }, select: { id: true, guideId: true } });
       const ids = [...new Set(channels.flatMap((c) => (c.guideId ? [c.guideId] : [])))];
       if (!ids.length) return {};
       const rows = await db.iptvGuideProgramme.findMany({

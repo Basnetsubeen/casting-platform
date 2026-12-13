@@ -1,3 +1,4 @@
+import {mediaPolicy,roomMedia} from "./fleet/editions.js";
 import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -54,7 +55,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
       db.announcement.findMany({ where: { isActive: true, AND: [
         { OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gt: now } }] },
       ] }, select: { title: true, message: true }, take: 12 }),
-      db.iptvChannel.findMany({ where: { isActive: true }, select: { number: true, name: true, kind: true }, orderBy: { number: "asc" } }),
+      db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number: true, name: true, kind: true }, orderBy: { number: "asc" } }),
     ] as const);
   });
 
@@ -119,17 +120,20 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [features, info, menus, services, announcements, channels], requests] = await Promise.all([
+    const [hardware, [policy, info, menus, services, announcements, channels], requests] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
-    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: true } });
+    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
+    const pub = current.room.publication;
+    const features = mediaPolicy(pub,policy);
+    const allowed = pub?.lineup ? new Set(pub.lineup.channelIds) : null;
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
     return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: current.wakeAt,
       requests, hardware, menus, services, features,
-      channels: channels.filter(c => c.kind === "TV" ? features.tv : features.radio),
+      channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
       announcements, routines: routines.parse(current.routines),
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
       attribution: info.attribution, flights: info.flights?.departures.slice(0, 8),
@@ -152,7 +156,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
           ON r.id=t."roomId" WHERE t."tokenHash"=${tokenHash} AND t.stay=${stay} FOR UPDATE OF r,t`;
         if (!rows.length) return reply.forbidden("This stay has ended.");
         const { roomId } = rows[0];
-        const room = await tx.room.findUniqueOrThrow({ where: { id: roomId } });
+        const room = await tx.room.findUniqueOrThrow({ where: { id: roomId },include:{publication:{select:roomMedia}} });
         if (!occupied(room)) return reply.forbidden("Check-in required.");
         switch (command.type) {
           case "routine": {
@@ -184,9 +188,9 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
           }
           default:
             if (command.type === "channel") {
-              const features = await readPolicy(tx);
+              const features = mediaPolicy(room.publication,await readPolicy(tx));
               const c = await tx.iptvChannel.findUnique({ where: { number: command.number } });
-              if (!c?.isActive || !(c.kind === "TV" ? features.tv : features.radio)) {
+              if (!c?.isActive || (room.publication?.lineup && !room.publication.lineup.channelIds.includes(c.id)) || !(c.kind === "TV" ? features.tv : features.radio)) {
                 return reply.badRequest("Channel unavailable.");
               }
             }

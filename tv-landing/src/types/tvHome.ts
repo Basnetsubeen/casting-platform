@@ -20,7 +20,7 @@ export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"
 export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; backgroundColor: string | null; textColor: string | null };
 
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
-export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "off"; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
+export type TvHome = { landing?: {title:string;subtitle:string;art:'skyline'|'property'}; className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "off"; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
 
 export type IptvChannel = { id: string; number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string | null; preferred: "primary" | "backup" };
 export type IptvProgramme = { startsAt: string; endsAt: string; title: string; description: string | null };

@@ -1,3 +1,4 @@
+import { action, marks } from "./editions.js";
 import { z } from "zod";
 import { parseSource } from "../iptv/source.js";
 
@@ -34,6 +35,7 @@ export const configuration = z
   .object({
     channels: z.array(entry.extend({ id: channelId, version })).max(9999),
     policy,
+    publishing: marks.optional(),
   })
   .strict();
 export type Configuration = z.infer<typeof configuration>;
@@ -58,7 +60,7 @@ export const delivery = z
     hotelId: z.string(),
     actor: z.string().min(1).max(80),
     expires: z.string().datetime(),
-    payload: operation,
+    payload: z.union([operation, action]),
   })
   .strict();
 export const result = z

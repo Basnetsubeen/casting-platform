@@ -1,3 +1,4 @@
+import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -60,6 +61,7 @@ export function startReporter(
   }
   if (!config) return;
   const { endpoint, key } = config;
+  const propertyId = process.env.FLEET_HOTEL_ID!;
   const agent = dm.url ? undefined : new Agent({ connect: { socketPath: dm.socketPath } });
   let stopped = false,
     timer: NodeJS.Timeout,
@@ -103,7 +105,7 @@ export function startReporter(
     try {
       const task = await request("/next", {});
       if (task && !stopped) {
-        const result = await execute(db, process.env.FLEET_HOTEL_ID!, task, async (path, post, actor) => {
+        const result = await execute(db, propertyId, task, async (path, post, actor) => {
           const res = await fetch(new URL(path, dm.url || "http://localhost"), {
             dispatcher: agent,
             redirect: "error",
@@ -145,6 +147,8 @@ export function startReporter(
       const [rooms, managed] = await Promise.all([
         db.room.findMany({
           select: {
+            id: true,
+            publication: true,
             roomNumber: true,
             isActive: true,
             tablet: { select: { lastSeen: true } },
@@ -162,6 +166,7 @@ export function startReporter(
           ? {
               configuration: {
                 policy: await readPolicy(db),
+                publishing: rooms.filter((r) => r.isActive).map(mark),
                 channels: await db.iptvChannel.findMany({
                   orderBy: { number: "asc" },
                   select: {

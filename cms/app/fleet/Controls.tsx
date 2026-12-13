@@ -14,7 +14,7 @@ type Channel = {
   guideId: string | null;
   isActive: boolean;
 };
-export type Configuration = { policy: Settings; channels: Channel[] };
+export type Configuration = { publishing?: { number: string }[]; policy: Settings; channels: Channel[] };
 export type Task = {
   id: string;
   actor: string;
@@ -37,6 +37,8 @@ type Props = {
   children: (actions: (d: Device) => ReactNode) => ReactNode;
 };
 const verbs: Record<string, string> = {
+  publish: "Publication",
+  rollback: "Rollback",
   diagnose: "Diagnostics",
   restart: "Restart",
   policy: "iPad settings",

@@ -43,8 +43,9 @@ function keyName(e: KeyboardEvent): string {
 
 export function IptvView({ tuner = getTuner(), castTile, ...frame }: TileViewProps & { tuner?: Tuner; castTile?: TileViewProps["tile"] }) {
   const cast = useRef<HTMLAnchorElement>(null);
-  const lineup = useLiveData(() => getJson<IptvChannel[]>("/api/iptv/channels"), 30_000, []);
-  const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide"), 30_000, []);
+  const scope = "?room=" + encodeURIComponent(frame.roomNumber);
+  const lineup = useLiveData(() => getJson<IptvChannel[]>("/api/iptv/channels"+scope), 30_000, [scope]);
+  const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide"+scope), 30_000, [scope]);
   const channels = [...(lineup.data ?? [])].sort((a, b) => a.number - b.number);
 
   const [phase, setPhase] = useState<Phase>("list");

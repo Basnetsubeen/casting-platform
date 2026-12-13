@@ -1,3 +1,4 @@
+import {channelScope} from "../fleet/editions.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -52,7 +53,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
   app.get("/api/iptv/channels", async (req, reply) => {
     if (guard(req, reply)) return reply;
     reply.header("Cache-Control", "no-store");
-    const rows = await channels.findMany({ where: { isActive: true }, orderBy, select: publicFields });
+    const rows = await channels.findMany({ where: { isActive: true, ...await channelScope(db, req.query) }, orderBy, select: publicFields });
     return rows.map((row) => ({ ...row, preferred: health.view(row).preferred }));
   });
 

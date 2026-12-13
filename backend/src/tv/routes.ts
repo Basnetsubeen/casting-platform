@@ -1,3 +1,5 @@
+import type { PrismaClient } from "@prisma/client";
+import { withLanding } from "../fleet/editions.js";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from "fastify";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -101,7 +103,7 @@ async function copyName(taken: string[], base: string): Promise<string> {
   return n;
 }
 
-export function registerTvRoutes(app: FastifyInstance) {
+export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
   const bad = (reply: FastifyReply, message: string, code = 400) => reply.code(code).send({ message });
   const parse = <S extends z.ZodTypeAny>(schema: S, body: unknown, reply: FastifyReply): z.infer<S> | null => {
     const r = schema.safeParse(body);
@@ -254,7 +256,10 @@ export function registerTvRoutes(app: FastifyInstance) {
     const c = resolveClass({ classes, themes, rooms, overrides, room: q.room, tv: q.tv });
     const theme = c?.published ? (await app.tv.theme(c.published.themeId))?.published : null;
     if (!c?.published || !theme) return bad(reply, "TV home not set up", 503);
-    return buildHome(c.name, c.published, theme, await app.tv.content());
+    const page = q.room && db ? await db.room.findUnique({ where:{roomNumber:q.room},
+      select:{isActive:true,publication:{select:{landing:{select:{landing:true}}}}} }) : null;
+    return withLanding(buildHome(c.name, c.published, theme, await app.tv.content()),
+      page?.isActive && page.publication?.landing?.landing);
   });
 
   app.get("/api/tv/preview", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

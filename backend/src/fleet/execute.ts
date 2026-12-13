@@ -1,3 +1,4 @@
+import { applyRelease } from "./editions.js";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { defaults, delivery, policy, policyId, type Outcome, type Operation } from "./commands.js";
@@ -97,6 +98,7 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
         hotelId,
         actor,
         actorId: "central",
+        batchId: "batchId" in c ? c.batchId : null,
         target: "device" in c ? c.device : hotelId,
         payload: c,
         kind: c.kind,
@@ -110,12 +112,15 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
   if (!receipt.count) throw Error("Duplicate delivery");
   let result: Outcome;
   try {
+    if ("batchId" in c) return { id, ...(await applyRelease(db, hotelId, id, c)) };
     result = "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
   } catch {
     result = failed(
       "device" in c
         ? "Device manager unavailable. Check the hotel connection."
-        : "Update rejected. Check channel number and local configuration.",
+        : "batchId" in c
+          ? "Publication rejected. Check room assignments, lineup and newer changes."
+          : "Update rejected. Check channel number and local configuration.",
     );
   }
   await db.fleetTask.update({ where: { id }, data: { ...result, finished: new Date() } });

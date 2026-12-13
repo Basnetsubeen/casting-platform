@@ -10,6 +10,7 @@ datasource db {
 }
 
 model Room {
+  publication      RoomPublication?
   id               String        @id @default(cuid())
   roomNumber       String        @unique
   chromecastIp     String
@@ -496,6 +497,9 @@ model FleetHotel {
 }
 
 model FleetTask {
+  batchId   String?
+  prior     Json?
+  @@index([batchId])
   id        String    @id
   hotelId   String
   actorId   String
@@ -512,4 +516,40 @@ model FleetTask {
   outcome   String?
 
   @@index([hotelId, created])
+}
+
+// The hub retains the exact reviewed plan. Each hotel stores one immutable
+// edition per publication, shared by all assigned rooms.
+model FleetBatch {
+  id String @id
+  title String
+  actor String
+  actorId String
+  rollbackOf String?
+  created DateTime @default(now())
+  submitted DateTime?
+  plan Json
+  @@index([submitted])
+}
+
+model RoomEdition {
+  id String @id
+  channelIds String[]
+  landing Json?
+  tablet Json?
+  lineups RoomPublication[] @relation("lineups")
+  pages RoomPublication[] @relation("pages")
+  tablets RoomPublication[] @relation("tablets")
+}
+
+model RoomPublication {
+  roomId String @id
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  revision Int
+  lineupId String?
+  landingId String?
+  tabletId String?
+  lineup RoomEdition? @relation("lineups", fields: [lineupId], references: [id], onDelete: Restrict)
+  landing RoomEdition? @relation("pages", fields: [landingId], references: [id], onDelete: Restrict)
+  tablet RoomEdition? @relation("tablets", fields: [tabletId], references: [id], onDelete: Restrict)
 }

@@ -1,3 +1,4 @@
+import { Bulk, type BatchResponse } from "./Bulk";
 import { Controls, type Configuration, type Task } from "./Controls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -48,10 +49,10 @@ type Hotel = Counts & {
   managerDown: boolean;
   inactive: number;
 };
-type Detail = Hotel & {
+export type Detail = Hotel & {
   inventory: { rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
 };
-type List = {
+export type List = {
   total: number;
   size: number;
   rows: Hotel[];
@@ -65,7 +66,11 @@ type List = {
   };
 };
 type Key = { id: string; key: string | null };
-export type Client = (path: string, body?: object, signal?: AbortSignal) => Promise<List | Detail | Key | Task[]>;
+export type Client = (
+  path: string,
+  body?: object,
+  signal?: AbortSignal,
+) => Promise<List | Detail | Key | Task[] | BatchResponse>;
 type Props = {
   call: Client;
   admin?: boolean;
@@ -545,7 +550,12 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             <Globe2 size={26} /> Hotel fleet
           </button>
           <nav>
-            {(admin ? ["Hotels", "Users", "Audit log"] : ["Hotels"]).map((t) => (
+            {(admin
+              ? ["Hotels", "Bulk publish", "Users", "Audit log"]
+              : demo
+                ? ["Hotels", "Bulk publish"]
+                : ["Hotels"]
+            ).map((t) => (
               <button key={t} aria-pressed={t === area} onClick={() => (t === "Hotels" ? home() : setArea(t))}>
                 {t}
               </button>
@@ -555,7 +565,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
         </div>
       </header>
       <main className="fl-wrap">
-        {area !== "Hotels" ? (
+        {area === "Bulk publish" ? (
+          <Bulk call={call} />
+        ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">
             <h1>{area}</h1>
             {area === "Users" ? (

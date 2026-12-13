@@ -445,7 +445,7 @@ registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 registerPortalRoutes(app);
 registerWifiRoutes(app);
-registerTvRoutes(app);
+registerTvRoutes(app, prisma);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
 const roomDevices = registerTablets(app, prisma);

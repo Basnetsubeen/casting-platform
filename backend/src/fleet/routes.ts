@@ -1,3 +1,4 @@
+import {registerBatches} from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -115,6 +116,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!found) return reply.unauthorized();
   }
   registerTasks(app, db, guard(true), sender);
+  registerBatches(app,db,guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");
