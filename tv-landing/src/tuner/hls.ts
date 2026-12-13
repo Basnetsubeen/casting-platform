@@ -43,6 +43,21 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       (opts.mount ?? document.body).appendChild(v);
 
       let refreshed = false;
+      const playlistReady = async (url: string): Promise<"ok" | "forbidden" | "gone"> => {
+        while (mine === generation && !settled) {
+          let wait = 1000;
+          try {
+            const res = await fetch(url);
+            if (res.status === 200) return "ok";
+            if (res.status === 403) return "forbidden";
+            if (res.status !== 503) return "gone";
+            const secs = Number(res.headers.get("Retry-After"));
+            if (secs > 0) wait = secs * 1000;
+          } catch { /* network blip: retry until the tune timer ends it */ }
+          await new Promise((r) => setTimeout(r, wait));
+        }
+        return "gone";
+      };
       const load = async () => {
         let url: string;
         try { url = await fetchTicket(channelId); }
@@ -52,6 +67,11 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           return settle({ type: "failed", reason: "tune_failed", source: channelId });
         }
         if (mine !== generation) return;
+        // The channel may still be starting: players give up on the first 503, so wait for the playlist here.
+        const ready = await playlistReady(url);
+        if (mine !== generation || settled) return;
+        if (ready === "forbidden" && !refreshed) { refreshed = true; return load(); }
+        if (ready !== "ok") return settle({ type: "failed", reason: "no_signal", source: channelId });
         hls?.destroy(); hls = null;
         if (v.canPlayType("application/vnd.apple.mpegurl")) {
           v.src = url;

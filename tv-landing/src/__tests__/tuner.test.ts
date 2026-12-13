@@ -119,6 +119,7 @@ describe("hls tuner", () => {
   const post503 = (message: string) => async () => { throw Object.assign(new Error(message), { status: 503 }); };
   const setup = (fetchTicket: (id: string) => Promise<string>) => {
     vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("#EXTM3U", { status: 200 })));
     vi.spyOn(HTMLVideoElement.prototype, "canPlayType").mockReturnValue("maybe");
     vi.spyOn(HTMLVideoElement.prototype, "play").mockResolvedValue();
     const t = createHlsTuner({ fetchTicket });
@@ -126,7 +127,7 @@ describe("hls tuner", () => {
     t.subscribe((e) => seen.push(e));
     return { t, seen };
   };
-  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); document.body.innerHTML = ""; });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = ""; });
 
   it("plays the ticket URL and emits playing with the channel id", async () => {
     const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
@@ -169,5 +170,56 @@ describe("hls tuner", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchTicket).toHaveBeenCalledTimes(2);
     expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
+  });
+
+  const answers = (...codes: number[]) => {
+    const f = vi.fn(async () => { const c = codes.length > 1 ? codes.shift()! : codes[0]; return new Response("", { status: c, headers: c === 503 ? { "Retry-After": "1" } : {} }); });
+    vi.stubGlobal("fetch", f);
+    return f;
+  };
+
+  it("waits out a cold channel (503, 503, 200) before setting src", async () => {
+    const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
+    const f = answers(503, 503, 200);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector("video")!.getAttribute("src")).toBeNull();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(document.querySelector("video")!.src).toBe("http://b/live/x/index.m3u8");
+    expect(seen).toEqual([]);
+  });
+
+  it("a 403 playlist uses exactly one ticket refresh", async () => {
+    const fetchTicket = vi.fn(async () => "http://b/live/x/index.m3u8");
+    const { t, seen } = setup(fetchTicket);
+    answers(403, 200);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("video")!.src).toBe("http://b/live/x/index.m3u8");
+    expect(seen).toEqual([]);
+  });
+
+  it("stop() during polling never sets src", async () => {
+    const { t } = setup(async () => "http://b/live/x/index.m3u8");
+    answers(503);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(0);
+    const v = document.querySelector("video")!;
+    t.stop();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(v.getAttribute("src")).toBeNull();
+  });
+
+  it("503 for 10 s is no_signal", async () => {
+    const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
+    const f = answers(503);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
+    const n = f.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.mock.calls.length).toBe(n);
   });
 });
