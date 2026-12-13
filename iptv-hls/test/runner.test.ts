@@ -1,0 +1,162 @@
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Runner } from "../src/runner.js";
+
+class FakeProc extends EventEmitter {
+  signals: string[] = [];
+  exited = false;
+  constructor(public args: string[], public stubborn = false) { super(); }
+  get outDir() { return path.dirname(this.args[this.args.length - 1]); }
+  produce() {
+    writeFileSync(path.join(this.outDir, "seg0.ts"), Buffer.from([0x47]));
+    writeFileSync(path.join(this.outDir, "index.m3u8"), "#EXTM3U\nseg0.ts\n");
+  }
+  exit(code: number | null = 0) { if (!this.exited) { this.exited = true; this.emit("exit", code, null); } }
+  kill(sig: NodeJS.Signals = "SIGTERM") {
+    this.signals.push(sig);
+    if (!this.stubborn || sig === "SIGKILL") queueMicrotask(() => this.exit(null));
+    return true;
+  }
+}
+
+const tv = (...urls: string[]) => ({ kind: "TV" as const, interfaceName: "eth1", sources: urls.map((url) => ({ url, audioIsAac: true })) });
+const A = "udp://239.1.1.1:1234";
+const B = "udp://239.1.1.2:1234";
+
+describe("Runner", () => {
+  let procs: FakeProc[];
+  let root: string;
+  let stubborn: boolean;
+  const make = (o: { maxChannels?: number } = {}) => new Runner({
+    root, maxChannels: o.maxChannels ?? 4, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+    spawn: (args) => { const p = new FakeProc(args, stubborn); procs.push(p); return p; },
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] });
+    procs = [];
+    stubborn = false;
+    root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("the first segment makes the state ready", async () => {
+    const r = make();
+    expect(r.start("c1", tv(A))).toBe("started");
+    expect(r.state("c1")).toBe("starting");
+    expect(procs[0].args).toContain("udp://@239.1.1.1:1234?localaddr=10.0.0.2&fifo_size=1000000&overrun_nonfatal=1");
+    expect(procs[0].outDir).toBe(path.join(root, "c1"));
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(r.state("c1")).toBe("ready");
+    expect(r.start("c1", tv(A))).toBe("running");
+    expect(procs).toHaveLength(1);
+  });
+
+  it("with no segment within 10 s the next source is spawned, then failed after the last", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
+    expect(r.state("c1")).toBe("starting");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(r.state("c1")).toBe("failed");
+    expect(procs).toHaveLength(2);
+    expect(r.status().running).toBe(0);
+    // A later start begins again from the first source.
+    expect(r.start("c1", tv(A, B))).toBe("started");
+    expect(procs[2].args.join(" ")).toContain("239.1.1.1:1234");
+  });
+
+  it("a running channel whose ffmpeg exits is restarted on the next source", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(r.state("c1")).toBe("ready");
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
+    expect(r.state("c1")).toBe("starting");
+    expect(existsSync(path.join(root, "c1", "index.m3u8"))).toBe(false);
+    procs[1].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.state("c1")).toBe("failed");
+  });
+
+  it("60 s with no touch kills the process and removes the folder", async () => {
+    const r = make();
+    r.start("c1", tv(A));
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(50_000);
+    r.touch("c1");
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(r.state("c1")).toBe("ready");
+    expect(procs[0].signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+    expect(r.state("c1")).toBe("stopped");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(existsSync(path.join(root, "c1"))).toBe(false);
+  });
+
+  it("a process that ignores SIGTERM gets SIGKILL after 2 s", async () => {
+    stubborn = true;
+    const r = make();
+    r.start("c1", tv(A));
+    const done = r.stop("c1");
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(procs[0].signals).toEqual(["SIGTERM", "SIGKILL"]);
+    await done;
+    expect(existsSync(path.join(root, "c1"))).toBe(false);
+  });
+
+  it("cap reached answers busy without touching running channels", async () => {
+    const r = make({ maxChannels: 1 });
+    r.start("c1", tv(A));
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(r.start("c2", tv(B))).toBe("busy");
+    expect(r.state("c1")).toBe("ready");
+    expect(r.state("c2")).toBe("stopped");
+    expect(procs).toHaveLength(1);
+    r.setMax(0);
+    expect(r.state("c1")).toBe("ready");
+    expect(r.status()).toEqual({ running: 1, max: 0, channels: [{ id: "c1", state: "ready", source: A }] });
+  });
+
+  it("no-interface when the interface is missing or has no IPv4 address", () => {
+    const r = make();
+    expect(r.start("c1", { ...tv(A), interfaceName: null })).toBe("no-interface");
+    expect(r.start("c1", { ...tv(A), interfaceName: "nope0" })).toBe("no-interface");
+    expect(procs).toHaveLength(0);
+  });
+
+  it("file() returns only playlist and segment paths that exist", async () => {
+    const r = make();
+    r.start("c1", tv(A));
+    procs[0].produce();
+    expect(r.file("c1", "index.m3u8")).toBe(path.join(root, "c1", "index.m3u8"));
+    expect(r.file("c1", "seg0.ts")).toBe(path.join(root, "c1", "seg0.ts"));
+    for (const name of ["seg1.ts", "../c1/index.m3u8", "seg0.ts.bak", "index.m3u8\0", "x.m3u8"]) expect(r.file("c1", name)).toBeNull();
+    expect(r.file("c2", "index.m3u8")).toBeNull();
+  });
+
+  it("stopAll() kills everything", async () => {
+    const r = make();
+    r.start("c1", tv(A));
+    r.start("c2", tv(B));
+    await r.stopAll();
+    expect(procs.map((p) => p.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
+    expect(r.status()).toEqual({ running: 0, max: 4, channels: [] });
+    expect(existsSync(path.join(root, "c1"))).toBe(false);
+  });
+});
