@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useSiteConfig } from "../hooks/useSiteConfig";
@@ -19,7 +19,6 @@ const teal = "var(--accent)";
 
 type Section =
   | "network"
-  | "general"
   | "local-info"
   | "vod"
   | "tv"
@@ -42,7 +41,6 @@ const NAV: NavGroup[] = [
   {
     label: "Property",
     items: [
-      { id: "general", label: "General and hotspot", icon: "globe", perm: "config.manage" },
       { id: "local-info", label: "Location, weather and flights", icon: "globe", perm: "config.manage" },
       { id: "vod", label: "VoD and media", icon: "play", perm: "config.manage" },
       { id: "administration", label: "Modules", icon: "layers", perm: "config.manage" },
@@ -85,6 +83,21 @@ export default function ConfigApp() {
   const cast = useCastSessions(token);
   const netPorts = useNetworkPorts(token);
   const [section, setSection] = useState<Section>("network");
+
+  useEffect(() => {
+    const open = () => {
+      if (location.hash === "#wifi-portal" || location.hash === "#general") setSection("wifi-portal");
+      else if (location.hash === "#wifi-plans") setSection("wifi-plans");
+    };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, []);
+  const selectSection = (id: string) => {
+    setSection(id as Section);
+    const hash = id.startsWith("wifi-") ? "#" + id : "";
+    window.history.replaceState(window.history.state, "", location.pathname + location.search + hash);
+  };
 
   const group = NAV.find(g => g.items.some(item => item.id === section));
   const title = group?.items.find(item => item.id === section)?.label;
@@ -130,7 +143,7 @@ export default function ConfigApp() {
   };
 
   return (
-    <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={(id) => setSection(id as Section)}>
+    <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={selectSection}>
 
       <header className="op-hero property-settings">
         <div>
@@ -145,7 +158,7 @@ export default function ConfigApp() {
           </div>
         )}
       </header>
-      <div className="property-settings-panel">
+      <div className={section === "wifi-portal" ? "portal-studio" : "property-settings-panel"}>
           {section === "local-info" && <LocalInfoPanel />}
 
           {!site.loaded && (
@@ -312,58 +325,6 @@ export default function ConfigApp() {
                     </span>
                   )}
                 </>
-              )}
-            </div>
-          )}
-
-          {section === "general" && site.loaded && (
-            <div style={{ maxWidth: "720px" }}>
-              <h2 style={{ marginTop: 0 }}>Hotspot &amp; guest customization</h2>
-              <p style={{ color: "var(--muted)" }}>
-                Copy for captive portal / Wi‑Fi welcome — wire your HSIA stack to read these values
-                when you integrate.
-              </p>
-              <label style={labelStyle}>Portal title</label>
-              <input
-                style={{ ...fieldStyle, maxWidth: "100%" }}
-                value={p.hotspot?.portalTitle ?? ""}
-                placeholder="Welcome to Hotel Wi‑Fi"
-                onChange={(e) =>
-                  updatePayload({
-                    hotspot: { ...p.hotspot, portalTitle: e.target.value },
-                  })
-                }
-              />
-              <label style={{ ...labelStyle, marginTop: "16px" }}>Welcome text</label>
-              <textarea
-                style={{ ...fieldStyle, maxWidth: "100%", minHeight: "100px" }}
-                value={p.hotspot?.welcomeText ?? ""}
-                placeholder="Connect to stream and cast…"
-                onChange={(e) =>
-                  updatePayload({
-                    hotspot: { ...p.hotspot, welcomeText: e.target.value },
-                  })
-                }
-              />
-              <button
-                type="button"
-                onClick={() => site.save()}
-                disabled={site.saving}
-                style={{
-                  marginTop: "18px",
-                  padding: "12px 22px",
-                  background: teal,
-                  color: "white",
-                  border: "none",
-                  borderRadius: "6px",
-                  cursor: site.saving ? "wait" : "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                {site.saving ? "Saving…" : "Apply"}
-              </button>
-              {site.saveMessage && (
-                <span style={{ marginLeft: "12px", fontSize: "14px" }}>{site.saveMessage}</span>
               )}
             </div>
           )}

@@ -94,6 +94,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     const free = await app.wifi.freePlan();
     return {
       ...settings,
+      methodRoom: !!(settings.methodRoom && settings.roomPlanId && (await app.wifi.getPlan(settings.roomPlanId))?.active),
       freePlan: free?.active
         ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps }
         : null,
@@ -135,7 +136,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       const expiresAt = termsExpiry(plan, now);
       await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, ...resolveRate(plan), startedAt: now, expiresAt });
       app.reconciler.kick();
-      return { online: true, planName: plan.name, expiresAt };
+      return { online: true, planName: plan.name, expiresAt, downKbps: plan.downKbps };
     }
 
     const enabled = parsed.data.method === "room" ? settings.methodRoom && !!settings.roomPlanId : settings.methodCode;
@@ -195,6 +196,10 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       expiresAt: check.expiresAt,
     });
     app.reconciler.kick();
-    return { online: true, planName: plan.name, expiresAt: check.expiresAt };
+    return {
+      online: true, planName: plan.name, expiresAt: check.expiresAt,
+      downKbps: resolveRate(plan, code).downKbps,
+      liveTv: !!db && (await getIptvSettings(db)).phoneLiveTv,
+    };
   });
 }

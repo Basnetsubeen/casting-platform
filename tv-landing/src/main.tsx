@@ -12,6 +12,7 @@ const isPortal = params.get("view") === "portal";
 const isPair = params.get("pair") === "1" || params.get("pair") === "true" || Boolean(params.get("code"));
 
 // index.html fixes the viewport at 1920×1080 for the TV; phones need their own width.
+if (isPortal) document.title = "Guest Wi-Fi";
 if (isPortal || isPair) {
   document.querySelector('meta[name="viewport"]')?.setAttribute("content", "width=device-width, initial-scale=1");
 }

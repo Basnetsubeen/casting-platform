@@ -37,6 +37,31 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const usageQuery = z.object({ from: day, to: day });
 const portalBody = z
   .object({
+    termsIntro: z.string().trim().min(1).max(64),
+    termsTitle: z.string().trim().min(1).max(60),
+    termsAccept: z.string().trim().min(1).max(40),
+    planHeading: z.string().trim().max(65),
+    headlineFont: z.enum(PORTAL_FONTS),
+    headline: z.string().trim().max(64),
+    helpHeading: z.string().trim().min(1).max(40),
+    helpText: z.string().trim().min(1).max(600),
+    termsLabel: z.string().trim().min(1).max(24),
+    roomLabel: z.string().trim().min(1).max(24),
+    codeLabel: z.string().trim().min(1).max(24),
+    codePlaceholder: z.string().trim().min(1).max(40),
+    roomField: z.string().trim().min(1).max(40),
+    surnameField: z.string().trim().min(1).max(40),
+    onlineHeading: z.string().trim().min(1).max(80),
+    castHeading: z.string().trim().min(1).max(80),
+    castNote: z.string().trim().max(160),
+    menusHeading: z.string().trim().min(1).max(50),
+    pagesHeading: z.string().trim().min(1).max(50),
+    tvHeading: z.string().trim().min(1).max(60),
+    showNetwork: z.boolean(),
+    showHelp: z.boolean(),
+    welcomeTv: z.boolean(),
+    primaryMethod: z.enum(["terms", "room", "code"]),
+    buttonShape: z.enum(["pill", "soft", "square"]),
     hotelName: z.string().trim().min(1).max(80),
     networkName: z.string().trim().max(32),
     logoAssetId: z.string().nullable(),
@@ -253,8 +278,12 @@ export function registerWifiRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const next = { ...(await portalSettings(app)), ...parsed.data };
     if (!next.methodTerms && !next.methodCode && !next.methodRoom) return reply.badRequest("Keep at least one sign-in option on");
-    if (next.roomPlanId && !(await app.wifi.getPlan(next.roomPlanId))) return reply.badRequest("Choose a plan for room sign-in");
+    if (next.methodRoom && next.roomPlanId && !(await app.wifi.getPlan(next.roomPlanId))?.active) return reply.badRequest("Choose a plan for room sign-in");
     if (next.methodRoom && !next.roomPlanId) return reply.badRequest("Choose a plan for room sign-in");
+    if (next.methodTerms && !next.termsText.trim()) return reply.badRequest("Enter terms of use for free access");
+    if (next.methodTerms && !next.methodCode && !next.methodRoom && !(await app.wifi.freePlan())?.active) {
+      return reply.badRequest("Activate a free plan or keep another sign-in option available");
+    }
     await app.wifi.savePortalSettings(parsed.data);
     return portalSettings(app);
   });
