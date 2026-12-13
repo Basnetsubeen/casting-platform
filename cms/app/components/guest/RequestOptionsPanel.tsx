@@ -15,7 +15,7 @@ export default function RequestOptionsPanel({ token }: { token: string }) {
   useEffect(() => {
     let live = true;
     api<Option[]>(token, "/api/ops/request-options")
-      .then(d => { if (live) { setRows(d); setError(""); } })
+      .then(d => { if (live) setRows(d); })
       .catch(e => { if (live) setError((e as Error).message); });
     return () => { live = false; };
   }, [token, revision]);
@@ -25,10 +25,9 @@ export default function RequestOptionsPanel({ token }: { token: string }) {
     setError("");
     try {
       for (const [path, init] of calls) await api(token, path, init);
-      refresh(v => v + 1);
       return true;
     } catch (e) { setError((e as Error).message); return false; }
-    finally { setBusy(false); }
+    finally { setBusy(false); refresh(v => v + 1); } // reload even on failure so a half-done reorder shows
   }
   const one = (id: string) => "/api/ops/request-options/" + encodeURIComponent(id);
   const move = (i: number, by: number) => {
