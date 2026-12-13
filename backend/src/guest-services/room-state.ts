@@ -47,7 +47,8 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
     const answered = survey && await db.surveyResponse.findUnique({
       where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
     const state = wakeState(call, now);
-    const stale = state === "answered" && now.getTime() - call!.answeredAt!.getTime() > 3600_000;
+    const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
+    const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
     return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages,
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
@@ -63,7 +64,8 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
     commands.fail(found.tv.id);
     const { stay, command } = parsed.data;
     const roomId = found.room.id;
-    return db.$transaction(async tx => {
+    try {
+      return await db.$transaction(async tx => {
       // Serialize with checkout (which rotates stayId) and with other TVs in the room.
       const rows = await tx.$queryRaw<{ id: string; stayId: string }[]>`SELECT r.id, r."stayId" FROM "Room" r WHERE r.id = ${roomId} FOR UPDATE`;
       if (rows[0]?.stayId !== stay) return reply.forbidden("This stay has ended.");
@@ -115,6 +117,9 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
         }
       }
       return { ok: true };
-    });
+      });
+    } catch {
+      return reply.serviceUnavailable("Could not confirm the change. Check the room and try again.");
+    }
   });
 }

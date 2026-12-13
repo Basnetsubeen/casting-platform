@@ -161,3 +161,20 @@ it("records one anonymous survey answer per stay", async () => {
   expect(db.surveyResponse.create).toHaveBeenCalledTimes(1);
   await app.close();
 });
+
+it("drops a missed call an hour after it rang", async () => {
+  const { app, db } = await setup();
+  const rang = (ms: number) => ({ at: new Date(Date.now() - ms - 3600_000), snoozedUntil: new Date(Date.now() - ms), answeredAt: null });
+  db.wakeUpCall.findUnique.mockResolvedValue(rang(30 * 60_000));
+  expect((await app.inject({ url: "/api/tv/room", headers })).json().wakeUp).toMatchObject({ state: "missed" });
+  db.wakeUpCall.findUnique.mockResolvedValue(rang(61 * 60_000));
+  expect((await app.inject({ url: "/api/tv/room", headers })).json().wakeUp).toBeNull();
+  await app.close();
+});
+
+it("answers 503 when the transaction fails unexpectedly", async () => {
+  const { app, db, act } = await setup();
+  db.$queryRaw.mockRejectedValueOnce(new Error("connection lost"));
+  await expectError(await act({ type: "snooze" }), 503, "Could not confirm the change. Check the room and try again.");
+  await app.close();
+});

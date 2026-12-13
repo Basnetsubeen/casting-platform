@@ -31,6 +31,9 @@ const request = z.discriminatedUnion("type", [
   ...control.options,
 ]);
 const action = z.object({ stay: z.string().uuid(), command: request }).strict();
+// The iPad rings from wakeAt alone, so hand it the next ring time and nothing once answered.
+const ring = (call: { at: Date; snoozedUntil: Date | null; answeredAt: Date | null } | null) =>
+  call && !call.answeredAt ? (call.snoozedUntil ?? call.at) : null;
 const fields = { id: true, title: true, createdAt: true, doneAt: true };
 const tokenFor = (req: FastifyRequest) => {
   const value = req.headers.cookie?.match(/(?:^|; *)hotelTablet=([a-f0-9]{64})(?:;|$)/)?.[1];
@@ -129,14 +132,14 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
     ]);
-    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia},wakeUpCall:{select:{at:true}}}} } });
+    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia},wakeUpCall:{select:{at:true,snoozedUntil:true,answeredAt:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
     const pub = current.room.publication;
     const features = mediaPolicy(pub,policy);
     const allowed = pub?.lineup ? new Set(pub.lineup.channelIds) : null;
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
-    return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: current.room.wakeUpCall?.at ?? null,
+    return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: ring(current.room.wakeUpCall),
       requests, requestOptions: options.map(o => o.title), hardware, menus, services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
       announcements, routines: routines.parse(current.routines),
@@ -186,6 +189,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
             if (!await tx.requestOption.findFirst({ where: { title: command.title, isActive: true } })) {
               return reply.badRequest("Request unavailable.");
             }
+            if (await tx.roomRequest.count({ where: { roomId, doneAt: null } }) >= 10) return reply.conflict("Too many open requests.");
             await tx.roomRequest.createMany({ data: [{ roomId, title: command.title, source: "ipad" }], skipDuplicates: true });
             break;
           case "cancel": {

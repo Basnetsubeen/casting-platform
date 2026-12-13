@@ -19,8 +19,11 @@ async function setup() {
   const db = { room: { findUnique: vi.fn().mockResolvedValue(room) }, roomTablet,
     hotelLandingPage: { findFirst: vi.fn().mockResolvedValue({ hotelName: "The Haven" }) },
     $transaction: (fn: (client: typeof tx) => Promise<unknown>) => fn(tx) };
-  const server = await buildTestApp(app => registerTablets(app, db as unknown as PrismaClient));
-  return { ...server, tx, roomTablet };
+  const server = await buildTestApp(app => {
+    app.decorate("localInfo", { snapshot: async () => ({}) } as never);
+    registerTablets(app, db as unknown as PrismaClient);
+  });
+  return { ...server, db, tx, roomTablet };
 }
 
 it("limits routine settings to the authenticated stay and preserves other presets on edit and reset", async () => {
@@ -94,7 +97,7 @@ it("accepts only active request options, saved with source ipad, and sets the al
   const { app, tx } = await setup();
   const t = tx as typeof tx & Record<string, unknown>;
   const requestOption = { findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ id: "o1" }) };
-  const roomRequest = { createMany: vi.fn() };
+  const roomRequest = { createMany: vi.fn(), count: vi.fn().mockResolvedValue(0) };
   const wakeUpCall = { findUnique: vi.fn().mockResolvedValue({ roomId: "r1", at: new Date(Date.now() - 60_000),
     snoozedUntil: null, answeredAt: null }), update: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() };
   Object.assign(t, { requestOption, roomRequest, wakeUpCall });
@@ -114,5 +117,48 @@ it("accepts only active request options, saved with source ipad, and sets the al
   expect((await send({ type: "alarm", at })).statusCode).toBe(200);
   expect(wakeUpCall.upsert.mock.calls[0][0].create).toEqual({ roomId: "r1", at: new Date(at), setBy: "ipad" });
   expect((await send({ type: "alarm", at: new Date(Date.now() - 1000).toISOString() })).statusCode).toBe(400);
+  await app.close();
+});
+
+it("caps the iPad at 10 open requests across all sources", async () => {
+  const { app, tx } = await setup();
+  const roomRequest = { createMany: vi.fn(), count: vi.fn().mockResolvedValueOnce(10).mockResolvedValue(9) };
+  Object.assign(tx, { requestOption: { findFirst: vi.fn().mockResolvedValue({ id: "o1" }) }, roomRequest });
+  tx.$queryRaw.mockResolvedValue([{ roomId: "r1" }]);
+  tx.room.findUniqueOrThrow.mockResolvedValue({ isActive: true, guestDisplayName: "Guest" });
+  const send = () => app.inject({ method: "POST", url: "/api/tablet/actions",
+    headers: { cookie: "hotelTablet=" + "e".repeat(64) }, payload: { stay: randomUUID(), command: { type: "request", title: "Water" } } });
+  const full = await send();
+  expect([full.statusCode, full.json().message]).toEqual([409, "Too many open requests."]);
+  expect(roomRequest.count).toHaveBeenCalledWith({ where: { roomId: "r1", doneAt: null } });
+  expect(roomRequest.createMany).not.toHaveBeenCalled();
+  expect((await send()).statusCode).toBe(200);
+  expect(roomRequest.createMany).toHaveBeenCalledTimes(1);
+  await app.close();
+});
+
+it("reports wakeAt as the next ring: null once answered, the snooze time while snoozed, else the set time", async () => {
+  const { app, db, roomTablet } = await setup();
+  const stay = randomUUID();
+  const room = { id: "r1", roomNumber: "201", isActive: true, guestDisplayName: "Guest", reservationId: null, guestDeparture: null,
+    pairingCodeUntil: new Date(0) };
+  const at = new Date("2026-12-14T07:00:00Z");
+  const snoozedUntil = new Date("2026-12-14T07:10:00Z");
+  let call: object | null = null;
+  roomTablet.findUnique.mockImplementation(async (args: { include: { room: unknown } }) => args.include.room === true
+    ? { room, lastSeen: new Date(), stay }
+    : { room: { ...room, publication: null, wakeUpCall: call }, privacy: false, stay, routines: {} });
+  const none = vi.fn().mockResolvedValue([]);
+  Object.assign(db, { siteConfig: { findUnique: vi.fn().mockResolvedValue(null) }, hotelMenu: { findMany: none },
+    hotelService: { findMany: none }, announcement: { findMany: none }, iptvChannel: { findMany: none },
+    roomRequest: { findMany: none }, requestOption: { findMany: vi.fn().mockResolvedValue([{ title: "Water" }]) } });
+  const read = async () => (await app.inject({ url: "/api/tablet", headers: { cookie: "hotelTablet=" + "f".repeat(64) } })).json();
+  call = { at, snoozedUntil: null, answeredAt: null };
+  const plain = await read();
+  expect([plain.wakeAt, plain.requestOptions]).toEqual([at.toISOString(), ["Water"]]);
+  call = { at, snoozedUntil, answeredAt: null };
+  expect((await read()).wakeAt).toBe(snoozedUntil.toISOString());
+  call = { at, snoozedUntil, answeredAt: new Date("2026-12-14T07:11:00Z") };
+  expect((await read()).wakeAt).toBeNull();
   await app.close();
 });
