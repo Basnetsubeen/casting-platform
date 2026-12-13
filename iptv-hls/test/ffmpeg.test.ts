@@ -4,7 +4,7 @@ import { ffmpegArgs } from "../src/ffmpeg.js";
 const base = ["-hide_banner", "-loglevel", "warning"];
 const hls = ["-f", "hls", "-hls_time", "4", "-hls_list_size", "6", "-hls_flags", "delete_segments+omit_endlist",
   "-hls_segment_filename", "/out/c1/seg%d.ts", "/out/c1/index.m3u8"];
-const udpIn = ["-i", "udp://@239.1.1.5:1234?localaddr=10.0.0.2&fifo_size=1000000&overrun_nonfatal=1&timeout=10000000"];
+const udpIn = ["-i", "udp://@239.1.1.5:1234?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000"];
 const maps = ["-map", "0:v:0?", "-map", "0:a:0?"];
 const o = { source: "udp://239.1.1.5:1234", ifaceAddress: "10.0.0.2", outDir: "/out/c1" };
 
@@ -23,7 +23,7 @@ describe("ffmpegArgs", () => {
   });
   it("RTP sources use rtp://@", () => {
     expect(ffmpegArgs({ ...o, source: "rtp://239.2.0.1:5000", kind: "TV", audioIsAac: true }))
-      .toEqual([...base, "-i", "rtp://@239.2.0.1:5000?localaddr=10.0.0.2&fifo_size=1000000&overrun_nonfatal=1&timeout=10000000",
+      .toEqual([...base, "-i", "rtp://@239.2.0.1:5000?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000",
         ...maps, "-c:v", "copy", "-c:a", "copy", ...hls]);
   });
   it("test input uses lavfi and encodes H.264 + AAC", () => {

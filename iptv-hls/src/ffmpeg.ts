@@ -18,7 +18,8 @@ export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV"
   const input = o.testInput
     // Dev has no multicast. Two lavfi inputs, so audio is input 1 and both need -re.
     ? ["-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-re", "-f", "lavfi", "-i", "sine=frequency=440", "-map", "0:v:0?", "-map", "1:a:0?"]
-    : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=1000000&overrun_nonfatal=1&timeout=10000000`, "-map", "0:v:0?", "-map", "0:a:0?"];
+    // fifo_size counts 188-byte packets and the ring is touched end to end within minutes: 50000 = ~9 MB per channel.
+    : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=50000&overrun_nonfatal=1&timeout=10000000`, "-map", "0:v:0?", "-map", "0:a:0?"];
   const video = o.kind === "RADIO" ? ["-vn"] : o.testInput ? ["-c:v", "libx264", "-preset", "veryfast", "-g", "50"] : ["-c:v", "copy"];
   const audio = o.audioIsAac && !o.testInput ? ["-c:a", "copy"] : aac;
   return ["-hide_banner", "-loglevel", "warning", ...input, ...video, ...audio,

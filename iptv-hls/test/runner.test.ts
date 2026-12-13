@@ -48,7 +48,7 @@ describe("Runner", () => {
     const r = make();
     expect(r.start("c1", tv(A))).toBe("started");
     expect(r.state("c1")).toBe("starting");
-    expect(procs[0].args).toContain("udp://@239.1.1.1:1234?localaddr=10.0.0.2&fifo_size=1000000&overrun_nonfatal=1&timeout=10000000");
+    expect(procs[0].args).toContain("udp://@239.1.1.1:1234?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000");
     expect(procs[0].outDir).toBe(path.join(root, "c1"));
     procs[0].produce();
     await vi.advanceTimersByTimeAsync(300);
