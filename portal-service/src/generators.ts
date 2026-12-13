@@ -120,10 +120,16 @@ export function tcSetupCommands(net: GuestNet): string[][] {
     // Unshaped class for anything without a device class (portal pages, DHCP, the gateway itself).
     tc("class", "add", "dev", dev, "parent", "1:", "classid", "1:1", "htb", "rate", "10gbit"),
   ];
+  // Hotel TV (backend :4000 on the appliance) isn't plan-limited. prio 1 beats device filters (prio = host part >= 2).
+  const hotelTv = tc(
+    "filter", "add", "dev", net.guestIf, "parent", "1:", "protocol", "ip", "prio", "1",
+    "u32", "match", "ip", "src", `${net.gatewayIp}/32`, "match", "ip", "sport", "4000", "0xffff", "flowid", "1:1",
+  );
   return [
     ["ip", "link", "add", IFB, "type", "ifb"],
     ["ip", "link", "set", IFB, "up"],
     ...root(net.guestIf),
+    hotelTv,
     tc("qdisc", "del", "dev", net.guestIf, "ingress"),
     tc("qdisc", "add", "dev", net.guestIf, "handle", "ffff:", "ingress"),
     tc(
