@@ -1,0 +1,13 @@
+.phone-live { max-width: 520px; margin: 0 auto; padding: 16px; font: 1rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111418; min-height: 100vh; background: #f5f6f8; }
+.phone-live h1 { margin: 0 0 12px; font-size: 1.4rem; }
+.phone-live-player { position: sticky; top: 0; z-index: 1; margin: 0 -16px 12px; background: #000; aspect-ratio: 16 / 9; }
+.phone-live-player[hidden] { display: none; }
+/* Scoped here: the TV rule makes .iptv-video full-screen. */
+.phone-live-player .iptv-video { position: static; width: 100%; height: 100%; z-index: auto; }
+.phone-live-note { padding: 12px 14px; border-radius: 12px; background: #fff; color: #8a1c1c; }
+.phone-live-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.phone-live-list button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 14px; border: 1px solid #dfe2e7; border-radius: 12px; background: #fff; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.phone-live-list button.on { border-color: #1f6f5c; box-shadow: 0 0 0 2px #1f6f5c; }
+.phone-live-num { min-width: 2.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.phone-live-text { display: grid; min-width: 0; }
+.phone-live-text small { color: #5b6270; font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

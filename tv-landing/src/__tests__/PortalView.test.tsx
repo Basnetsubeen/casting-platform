@@ -143,3 +143,16 @@ describe("welcome page once online", () => {
     expect(screen.queryByText("In-room dining")).toBeNull();
   });
 });
+
+describe("hotel TV link", () => {
+  it("appears only when the hotel's live TV is available to this guest", async () => {
+    mockApi(config, { ...online, liveTv: true });
+    render(<PortalView />);
+    expect(await screen.findByRole("link", { name: "Watch hotel TV" })).toBeTruthy();
+    cleanup();
+    mockApi(config, { ...online, liveTv: false });
+    render(<PortalView />);
+    await screen.findByText("You're online");
+    expect(screen.queryByRole("link", { name: "Watch hotel TV" })).toBeNull();
+  });
+});

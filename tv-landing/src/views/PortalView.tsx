@@ -44,7 +44,7 @@ export type PortalConfig = {
   freePlan?: { name: string; durationMinutes: number; downKbps?: number; upKbps?: number } | null;
 };
 
-type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number };
+type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number; liveTv?: boolean };
 
 // Bundled stacks only: a guest who isn't online yet can't download web fonts.
 const FONT_STACK: Record<PortalConfig["font"], string> = {
@@ -269,6 +269,7 @@ export function PortalView() {
               <p className="portal-muted">{until(status.expiresAt)}</p>
               {showSpeed && status.downKbps ? <p className="portal-muted">{speed(status.downKbps)}</p> : null}
               {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
+              {status.liveTv && <a className="portal-button" href="?view=live">Watch hotel TV</a>}
               <PortalWelcome
                 apiBase={API_BASE}
                 cast={config.welcomeCast !== false}

@@ -1,0 +1,55 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Tuner, TunerEvent } from "../tuner";
+
+const subs = new Set<(e: TunerEvent) => void>();
+const tuner = { lastMessage: null as string | null, tune: vi.fn(), stop: vi.fn(), subscribe: (cb: (e: TunerEvent) => void) => { subs.add(cb); return () => void subs.delete(cb); } } satisfies Tuner & { lastMessage: string | null };
+vi.mock("../tuner/hls", () => ({ createHlsTuner: vi.fn(() => tuner) }));
+import { PhoneLiveView } from "../views/PhoneLiveView";
+
+const channels = [{ id: "c1", number: 1, name: "News", kind: "TV" }, { id: "c2", number: 2, name: "Sport", kind: "TV" }];
+let channelsRes: Response;
+beforeEach(() => {
+  tuner.tune.mockClear(); tuner.stop.mockClear(); tuner.lastMessage = null; subs.clear();
+  channelsRes = new Response(JSON.stringify(channels), { status: 200 });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/hls/guide")) {
+      const t = Date.now();
+      return new Response(JSON.stringify({ c1: [{ title: "Morning show", startsAt: new Date(t - 1000).toISOString(), endsAt: new Date(t + 1000_000).toISOString() }, { title: "Weather", startsAt: new Date(t + 1000_000).toISOString(), endsAt: new Date(t + 2000_000).toISOString() }] }), { status: 200 });
+    }
+    return channelsRes;
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("PhoneLiveView", () => {
+  it("lists channels with now and next and never shows a source address", async () => {
+    const { container } = render(<PhoneLiveView />);
+    expect(await screen.findByText("News")).toBeTruthy();
+    expect(screen.getByText("Hotel TV")).toBeTruthy();
+    expect(await screen.findByText(/Morning show/)).toBeTruthy();
+    expect(screen.getByText(/Weather/)).toBeTruthy();
+    expect(container.textContent).not.toContain("udp://");
+  });
+
+  it("tunes the tapped channel", async () => {
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /Sport/ }));
+    expect(tuner.tune).toHaveBeenCalledWith("c2");
+  });
+
+  it("shows why playback failed and keeps the list", async () => {
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    act(() => subs.forEach((cb) => cb({ type: "failed", reason: "no_signal", source: "c1" })));
+    expect((await screen.findByRole("alert")).textContent).toBe("This channel isn't available right now.");
+    expect(screen.getByRole("button", { name: /Sport/ })).toBeTruthy();
+  });
+
+  it("shows the hotel's message on a 403 and no list", async () => {
+    channelsRes = new Response(JSON.stringify({ message: "Live TV is for hotel guests. Ask the front desk for a Wi-Fi code." }), { status: 403 });
+    render(<PhoneLiveView />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Live TV is for hotel guests. Ask the front desk for a Wi-Fi code.");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
