@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { api } from "./lib/api";
+import MessageDialog from "./components/guest/MessageDialog";
+
+type Msg = { id: string; title: string; body: string; sentAt: string; readAt: string | null };
 
 type RoomRow = {
   id: string;
@@ -21,6 +25,24 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
   const [loading, setLoading] = useState(true);
   const [names, setNames] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
+  const [composing, setComposing] = useState<string | null>(null); // room number, or "" for all occupied rooms
+  const [last, setLast] = useState<Record<string, Msg | null>>({});
+  const loadLast = async (room: string) => {
+    try {
+      const list = await api<Msg[]>(token, `/api/ops/rooms/${encodeURIComponent(room)}/messages`);
+      setLast((m) => ({ ...m, [room]: list[0] ?? null }));
+    } catch (e) { setMessage("Could not load messages: " + (e as Error).message); }
+  };
+  const sendMessage = async (title: string, body: string) => {
+    if (composing === "") {
+      const r = await api<{ sent: number }>(token, "/api/ops/messages/occupied", { method: "POST", body: { title, body } });
+      setMessage(`Message sent to ${r.sent} occupied room${r.sent === 1 ? "" : "s"}.`);
+    } else if (composing) {
+      await api(token, `/api/ops/rooms/${encodeURIComponent(composing)}/messages`, { method: "POST", body: { title, body } });
+      setMessage(`Message sent to room ${composing}.`);
+      await loadLast(composing);
+    }
+  };
 
   const auth = useCallback(
     () => ({ Authorization: `Bearer ${token}` }),
@@ -105,6 +127,10 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
         guest for that room (same as ending a stay).
       </p>
 
+      <div><button type="button" className="btn" onClick={() => setComposing("")}>Message all occupied rooms</button></div>
+      {composing !== null && <MessageDialog heading={composing === "" ? "Message all occupied rooms" : `Message room ${composing}`}
+        onSend={sendMessage} onClose={() => setComposing(null)} />}
+
       {message ? (
         <div
           style={{
@@ -186,6 +212,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                       fontFamily: "Inter, Arial",
                     }}
                   />
+                  <button type="button" className="btn" onClick={() => setComposing(rm.roomNumber)}>Message room</button>
                   <button
                     type="button"
                     onClick={() => saveCheckIn(rm.roomNumber)}
@@ -218,6 +245,13 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                   </button>
                 </div>
               </div>
+              <p style={{ margin: "10px 0 0", fontSize: "13px" }}>
+                {rm.roomNumber in last
+                  ? last[rm.roomNumber]
+                    ? <>Last message: <strong>{last[rm.roomNumber]!.title}</strong> · {last[rm.roomNumber]!.readAt ? "Read" : "Not read yet"}</>
+                    : "No messages sent."
+                  : <button type="button" className="btn" onClick={() => loadLast(rm.roomNumber)}>Show last message</button>}
+              </p>
             </div>
           ))}
         </div>

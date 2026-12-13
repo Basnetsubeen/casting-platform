@@ -83,7 +83,7 @@ export default function Tablet() {
           >
             <Lamp size={36} />
             <h1>Set up this iPad</h1>
-            <p>Enter the code from Management → Hotel → Room iPads.</p>
+            <p>Enter the code from Management → Hotel → Room devices.</p>
             <input
               aria-label="Setup code"
               autoComplete="off"

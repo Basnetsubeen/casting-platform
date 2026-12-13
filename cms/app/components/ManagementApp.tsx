@@ -5,6 +5,7 @@ import {Activity,ArrowUpRight,Cast,Radio,Tablet,Server,MonitorPlay,PanelTop,Conc
 import { useEffect, useState } from "react";
 import LandingEditor from "../LandingEditor";
 import RoomTablets from "./RoomTablets";
+import WakeUpCallsPanel from "./guest/WakeUpCallsPanel";
 import RoomGuestEditor from "../RoomGuestEditor";
 import CodesPanel from "./wifi/CodesPanel";
 import OnlinePanel from "./wifi/OnlinePanel";
@@ -44,7 +45,8 @@ const NAV: NavGroup[] = [
   {
     label: "Hotel",
     items: [
-      { id: "room-tablets", label: "Room iPads", icon: "devices", perm: "guests.manage" },
+      { id: "room-tablets", label: "Room devices", icon: "devices", perm: "guests.manage" },
+      { id: "wake-up-calls", label: "Wake-up calls", icon: "bell", perm: "guests.manage" },
       { id: "guest-list", label: "Guests and rooms", icon: "users", perm: "guests.manage" },
       { id: "schedules", label: "Events and schedules", icon: "calendar", perm: "content.manage" },
       { id: "directory", label: "Services directory", icon: "list", perm: "content.manage" },
@@ -104,7 +106,7 @@ function ManagementOverview({ token, go }: { token: string; go: (s:string)=>void
         <button onClick={()=>go("landing")}><Cast/>Casting page</button>
       </>}
       {can("guests.manage") && <>
-        <button onClick={()=>go("room-tablets")}><Tablet/>Room iPads</button>
+        <button onClick={()=>go("room-tablets")}><Tablet/>Room devices</button>
         <button onClick={()=>go("guest-list")}><Users/>Guests & rooms</button>
       </>}
     </div>
@@ -444,6 +446,7 @@ export default function ManagementApp() {
             </div>
           )}
           {secondary === "room-tablets" && token && <RoomTablets token={token} />}
+          {secondary === "wake-up-calls" && token && <WakeUpCallsPanel token={token} />}
           {secondary === "guest-list" && token && (
             <div>
               <h2 style={{ marginTop: 0 }}>Guest list &amp; rooms</h2>
