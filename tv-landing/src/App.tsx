@@ -117,7 +117,7 @@ export function App() {
         </div>
       );
     }
-    return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
+    return withRoom(<CustomPageView apiBase={API_BASE} slug={customPageSlug} />);
   }
 
   if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv" || view === "guest-services") {
@@ -146,7 +146,7 @@ export function App() {
   const code = pairing.data?.pairingCode ?? null;
   const pairUrl = code ? buildPairingUrl(landingPageData, roomFromUrl, code) : "";
 
-  return (
+  return withRoom(
     <EnterpriseCastingView
       homeHref={`?view=tv&${homeQuery}`}
       data={landingPageData}

@@ -1,68 +1,94 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { getToken, onPairingChange, roomFetch, type RoomCommand, type RoomState } from "./roomTv";
 
 const POLL_MS = 20_000;
 
-/** The paired room's state, polled every 20 s. Unpaired: no requests at all. */
-export function useRoomState() {
-  const [token, setToken] = useState(getToken);
-  const [state, setState] = useState<RoomState | null>(null);
-  const [clockOffsetMs, setClockOffsetMs] = useState(0);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+// One store for the whole page: every screen sees the same state, one poll loop runs while any screen listens,
+// and an action reloads it for all of them at once.
+type Snapshot = { token: string | null; state: RoomState | null; clockOffsetMs: number };
+let snap: Snapshot = { token: getToken(), state: null, clockOffsetMs: 0 };
+const listeners = new Set<() => void>();
+let seq = 0;
+let timer: number | undefined;
+let offPairing: (() => void) | undefined;
 
-  useEffect(() => {
-    const sync = () => setToken(getToken());
+const set = (next: Partial<Snapshot>) => { snap = { ...snap, ...next }; listeners.forEach((l) => l()); };
+
+async function load() {
+  const mine = ++seq;
+  try {
+    const res = await roomFetch("/api/tv/room");
+    if (!res.ok) return;
+    const next = (await res.json()) as RoomState;
+    // A newer request started meanwhile (or the TV was forgotten): this answer is stale.
+    if (mine !== seq || !getToken()) return;
+    set({ state: next, clockOffsetMs: Date.parse(next.now) - Date.now() });
+  } catch {
+    // Keep the last state through network blips.
+  }
+}
+
+/** Follows pairing changes: a new or dropped token clears the old state and restarts the poll. Unpaired: no requests. */
+function sync() {
+  const token = getToken();
+  if (token === snap.token && (timer !== undefined) === (token !== null)) return;
+  window.clearInterval(timer);
+  timer = undefined;
+  seq++;
+  set({ token, state: null });
+  if (!token) return;
+  void load();
+  timer = window.setInterval(load, POLL_MS);
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  if (listeners.size === 1) {
     window.addEventListener("storage", sync);
-    const off = onPairingChange(sync);
-    return () => { window.removeEventListener("storage", sync); off(); };
-  }, []);
+    offPairing = onPairingChange(sync);
+    sync();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size) return;
+    window.removeEventListener("storage", sync);
+    offPairing?.();
+    window.clearInterval(timer);
+    timer = undefined;
+    seq++;
+    snap = { token: getToken(), state: null, clockOffsetMs: 0 };
+  };
+}
 
-  const seq = useRef(0);
+// Before anyone subscribes, follow the stored token so the first render already knows whether the TV is paired.
+const getSnapshot = () => {
+  if (!listeners.size && snap.token !== getToken()) snap = { token: getToken(), state: null, clockOffsetMs: 0 };
+  return snap;
+};
 
-  const load = useCallback(async () => {
-    const mine = ++seq.current;
-    try {
-      const res = await roomFetch("/api/tv/room");
-      if (!res.ok) return;
-      const next = (await res.json()) as RoomState;
-      // A newer request started meanwhile (or the TV was forgotten): this answer is stale.
-      if (mine !== seq.current || !getToken()) return;
-      setClockOffsetMs(Date.parse(next.now) - Date.now());
-      setState(next);
-    } catch {
-      // Keep the last state through network blips.
+async function act(command: RoomCommand): Promise<{ ok: true } | { error: string }> {
+  const stay = snap.state?.stay;
+  if (!stay) return { error: "Guest services open when you check in." };
+  try {
+    const res = await roomFetch("/api/tv/room/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stay, command }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      void load(); // e.g. "This stay has ended." — pick up the new stay at once
+      return { error: body?.message ?? "Something went wrong. Try again." };
     }
-  }, []);
+    await load();
+    return { ok: true };
+  } catch {
+    return { error: "Could not reach the hotel system. Try again." };
+  }
+}
 
-  useEffect(() => {
-    setState(null);
-    if (!token) return;
-    void load();
-    const id = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(id);
-  }, [token, load]);
-
-  const act = useCallback(async (command: RoomCommand): Promise<{ ok: true } | { error: string }> => {
-    const stay = stateRef.current?.stay;
-    if (!stay) return { error: "Guest services open when you check in." };
-    try {
-      const res = await roomFetch("/api/tv/room/actions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stay, command }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        void load(); // e.g. "This stay has ended." — pick up the new stay at once
-        return { error: body?.message ?? "Something went wrong. Try again." };
-      }
-      await load();
-      return { ok: true };
-    } catch {
-      return { error: "Could not reach the hotel system. Try again." };
-    }
-  }, [load]);
-
+/** The paired room's state, polled every 20 s and shared by every screen that uses it. */
+export function useRoomState() {
+  const { token, state, clockOffsetMs } = useSyncExternalStore(subscribe, getSnapshot);
   return { state, paired: token !== null, clockOffsetMs, act };
 }

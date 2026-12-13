@@ -23,7 +23,7 @@ beforeEach(() => {
       const custom = reply(body);
       if (custom) return custom;
       posts.push(body);
-      if (body.command.type === "request") room.requests = [{ id: "r1", title: "Extra towels", createdAt: new Date().toISOString(), doneAt: null, source: "tv" }];
+      if (body.command.type === "request") room.requests = [{ id: "r1", title: "Extra towels", createdAt: new Date(2026, 11, 13, 7, 42).toISOString(), doneAt: null, source: "tv" }];
       if (body.command.type === "survey") room.survey = null;
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
@@ -61,6 +61,7 @@ describe("GuestServicesView", () => {
     await waitFor(() => expect(posts).toEqual([{ stay: "stay1", command: { type: "request", optionId: "o1" } }]));
     expect(await screen.findByText("Sent")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.getByText("07:42")).toBeTruthy(); // local time the request was made
   });
 
   it("shows a 409 message as given", async () => {

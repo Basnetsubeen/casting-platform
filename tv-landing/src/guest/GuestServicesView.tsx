@@ -181,6 +181,7 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
                 {requests.map((r) => (
                   <li key={r.id} className="gs-list__item">
                     <span>{r.title}</span>
+                    <span className="gs-time">{hhmm(r.createdAt)}</span>
                     <span className={`gs-status${r.doneAt ? " gs-status--done" : ""}`}>{r.doneAt ? "Done" : "Sent"}</span>
                     {!r.doneAt && (
                       <button type="button" className="gs-button gs-button--small" data-row={`req-${r.id}`} aria-label="Cancel"

@@ -142,6 +142,7 @@
 .gs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
 .gs-list__item { display: flex; align-items: center; gap: 32px; }
 .gs-status { font-size: 28px; padding: 6px 20px; border-radius: 999px; background: var(--ec-night-raised, #26292e); }
+.gs-time { font-size: 28px; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .gs-status--done { color: var(--ec-on-night-muted, #b5aea2); }
 .gs-confirm { display: grid; gap: 48px; justify-items: start; }
 .gs-confirm__title { margin: 0; font-family: var(--ec-headline, Georgia, serif); font-size: 64px; line-height: 1.2; }
