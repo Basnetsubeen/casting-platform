@@ -61,9 +61,13 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
 
   app.get("/api/ops/tablets", { preHandler: requirePermission("guests.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
-    return db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" },
-      select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true } }, wakeUpCall: { select: { at: true } },
+    const rooms = await db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" },
+      select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true } },
+        wakeUpCall: { select: { at: true, setBy: true, snoozedUntil: true, answeredAt: true } },
+        tvs: { orderBy: { createdAt: "asc" }, select: { id: true, label: true, pairedAt: true, lastSeen: true, tokenHash: true } },
         requests: { where: { doneAt: null }, select: fields, orderBy: { createdAt: "asc" } } } });
+    return rooms.map(({ wakeUpCall, tvs, ...room }) => ({ ...room, wakeUp: wakeUpCall,
+      tvs: tvs.map(({ tokenHash, ...tv }) => ({ ...tv, pending: tokenHash === null })) }));
   });
   app.post("/api/ops/tablets/:room/code", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
     const roomNumber = (req.params as { room: string }).room;
