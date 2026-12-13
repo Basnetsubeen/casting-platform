@@ -1,0 +1,58 @@
+import type { Readable } from "node:stream";
+import { Agent, fetch } from "undici";
+import type { IptvSettings } from "./settings.js";
+
+const TIMEOUT_MS = 2000;
+export type StartResult = "started" | "running" | "busy" | "no-interface" | "down";
+
+/** Talks to the host iptv-hls service. Control calls time out after 2 s; file streams never do. */
+export class HlsClient {
+  private agent: Agent | null = null;
+  private readonly base: string;
+
+  constructor(private readonly opts: { socketPath: string; url?: string }) {
+    this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
+  }
+
+  private req(path: string, init: { method?: string; body?: unknown; timeout?: boolean } = {}) {
+    if (!this.opts.url) this.agent ??= new Agent({ connect: { socketPath: this.opts.socketPath } });
+    return fetch(`${this.base}${path}`, {
+      method: init.method ?? "GET",
+      headers: init.body === undefined ? undefined : { "content-type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      dispatcher: this.opts.url ? undefined : this.agent!,
+      signal: init.timeout === false ? undefined : AbortSignal.timeout(TIMEOUT_MS),
+    });
+  }
+
+  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings): Promise<StartResult> {
+    try {
+      const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {
+        method: "PUT",
+        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url) })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels },
+      });
+      if (res.status < 200 || res.status > 299) { await res.body?.cancel(); return "down"; }
+      const { result } = (await res.json()) as { result?: string };
+      return result === "started" || result === "running" || result === "busy" || result === "no-interface" ? result : "down";
+    } catch { return "down"; }
+  }
+
+  /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */
+  async fetchFile(id: string, file: string) {
+    const res = await this.req(`/channels/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { timeout: false });
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => { headers[k] = v; });
+    return { status: res.status, headers, body: res.body as unknown as Readable | null };
+  }
+
+  async stop(id: string) {
+    try { await (await this.req(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" })).body?.cancel(); } catch { /* best effort */ }
+  }
+
+  async status(): Promise<{ running: number; max: number } | null> {
+    try {
+      const res = await this.req("/status");
+      return res.ok ? ((await res.json()) as { running: number; max: number }) : null;
+    } catch { return null; }
+  }
+}

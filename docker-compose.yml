@@ -48,12 +48,16 @@ services:
       IPTV_PROBE_SOCKET_PATH: /run/iptv-probe/probe.sock
       # Development on macOS only, like PMS_SERVICE_URL: iptv-probe with IPTV_PROBE_TCP_PORT=4330.
       IPTV_PROBE_URL: ${IPTV_PROBE_URL:-}
+      IPTV_HLS_SOCKET_PATH: /run/iptv-hls/hls.sock
+      # Development on macOS only, like IPTV_PROBE_URL: iptv-hls with IPTV_HLS_TCP_PORT set.
+      IPTV_HLS_URL: ${IPTV_HLS_URL:-}
     volumes:
       - ${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}:/run/network-config-service
       - ${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}:/run/device-manager
       - ${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}:/run/portal-service
       - ${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}:/run/pms-service
       - ${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}:/run/iptv-probe
+      - ${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}:/run/iptv-hls
       - ${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}:/run/casting-backup-control:ro
       - ${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}:/run/casting-backup-status:ro
       - media:/data/media

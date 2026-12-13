@@ -42,6 +42,7 @@ import { PrismaMediaStore } from "./media/store.js";
 import { Uploads } from "./media/uploads.js";
 import { registerMediaRoutes } from "./media/routes.js";
 import { dbTargets, ProbeHealth } from "./iptv/health.js";
+import { HlsClient } from "./iptv/hls-client.js";
 import { registerIptvRoutes } from "./iptv/routes.js";
 import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
@@ -460,6 +461,11 @@ const iptvHealth = new ProbeHealth({
   url: process.env.IPTV_PROBE_URL || undefined,
   loadTargets: dbTargets(prisma),
 });
+const hlsClient = new HlsClient({
+  socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
+  url: process.env.IPTV_HLS_URL || undefined,
+});
+void hlsClient; // used by the watch-ticket and /live/ routes
 registerIptvRoutes(app, prisma, iptvHealth);
 startReporter(
   app, prisma,
