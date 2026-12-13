@@ -47,7 +47,7 @@ export function IptvView({ hls, tuner = hls ? getHlsTuner() : getTuner(), castTi
   const scope = "?room=" + encodeURIComponent(frame.roomNumber);
   const lineup = useLiveData(() => hls
     // The appliance lineup has no sources: the channel id is what gets tuned.
-    ? getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO" }[]>("/api/iptv/hls/channels").then((rows) => rows.map((r): IptvChannel => ({ ...r, source: r.id, backupSource: null, preferred: "primary" })))
+    ? getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO" }[]>("/api/iptv/hls/channels"+scope).then((rows) => rows.map((r): IptvChannel => ({ ...r, source: r.id, backupSource: null, preferred: "primary" })))
     : getJson<IptvChannel[]>("/api/iptv/channels"+scope), 30_000, [scope, hls]);
   const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide"+scope), 30_000, [scope]);
   const channels = [...(lineup.data ?? [])].sort((a, b) => a.number - b.number);
@@ -146,7 +146,8 @@ export function IptvView({ hls, tuner = hls ? getHlsTuner() : getTuner(), castTi
   useEffect(() => tuner.subscribe((e) => {
     if (e.type === "key") return void keyRef.current.onKey(e.key);
     const a = attempt.current;
-    if (!a || phaseRef.current !== "tuning") return; // a late answer for an abandoned tune
+    // A late answer for an abandoned tune is ignored; a stream that dies while playing (the HLS tuner gave up recovering) is not.
+    if (!a || !(phaseRef.current === "tuning" || (phaseRef.current === "playing" && e.type === "failed"))) return;
     const source = a.order[a.i];
     // A tuner that names the source it answered for must not have a stale answer applied to the channel now on air.
     if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source)) return;
@@ -159,6 +160,7 @@ export function IptvView({ hls, tuner = hls ? getHlsTuner() : getTuner(), castTi
     if (a.i + 1 < a.order.length) {
       a.i++;
       report({ event: "fallback", channelId: a.channel.id, source: a.order[a.i], reason: e.reason });
+      setPhaseBoth("tuning");
       tuneCurrent();
     } else {
       report({ event: "unavailable", channelId: a.channel.id, source, reason: e.reason });

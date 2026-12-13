@@ -175,7 +175,7 @@ describe("IptvView with hls", () => {
   it("lists /api/iptv/hls/channels and tunes the channel id", async () => {
     hlsFetch([{ id: "c1", number: 1, name: "One", kind: "TV" }]);
     const f = await openHls();
-    expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([u]) => String(u).includes("/api/iptv/hls/channels"))).toBe(true);
+    expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([u]) => String(u).includes("/api/iptv/hls/channels?room=101"))).toBe(true);
     key("Enter");
     expect(f.tuner.tune).toHaveBeenCalledWith("c1");
   });
@@ -195,6 +195,23 @@ describe("IptvView with hls", () => {
     key("Enter");
     await f.emit({ type: "failed", reason: "tune_failed", source: "c1" });
     expect(screen.getByRole("alert").textContent).toBe("This channel is busy right now. Try another channel.");
+  });
+
+  it("a stream that fails while playing shows the unavailable screen and reports it", async () => {
+    hlsFetch([{ id: "c1", number: 1, name: "One", kind: "TV" }]);
+    const f = await openHls();
+    const posted: string[] = [];
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (_u: string, init?: RequestInit) => {
+      if (init?.method === "POST") posted.push(JSON.parse(init.body as string).event);
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    key("Enter");
+    await f.emit({ type: "playing", source: "c1" });
+    f.tuner.stop.mockClear();
+    await f.emit({ type: "failed", reason: "no_signal", source: "c1" });
+    expect(screen.getByRole("alert").textContent).toBe("This channel isn't available right now.");
+    expect(f.tuner.stop).toHaveBeenCalled();
+    expect(posted).toEqual(["started", "source_error", "unavailable"]);
   });
 });
 
