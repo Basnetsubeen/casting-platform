@@ -101,4 +101,24 @@ describe("RoomOverlay", () => {
     expect(screen.queryByText("Good morning")).toBeNull();
     expect(closes.length).toBe(1);
   });
+
+  it("an idle TV rings a call that arrives 60 s before its start", async () => {
+    render(<RoomOverlay />);
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3600_000); });
+    room.wakeUp = { at: new Date(serverNow() + 60_000).toISOString(), snoozedUntil: null, answeredAt: null, state: "upcoming" };
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); }); // next poll delivers it
+    expect(screen.queryByText("Good morning")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(41_000); });
+    expect(screen.getByText("Good morning")).toBeTruthy();
+  });
+
+  it("an idle TV rings at once for a call whose start passed 30 s ago", async () => {
+    render(<RoomOverlay />);
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3600_000); });
+    room.wakeUp = { at: new Date(serverNow() + 20_000 - 30_000).toISOString(), snoozedUntil: null, answeredAt: null, state: "ringing" };
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByText("Good morning")).toBeTruthy();
+  });
 });

@@ -40,7 +40,7 @@ function useChime(on: boolean) {
 /** Hotel messages and the wake-up alarm, over any TV screen. While shown it owns the remote. */
 export function RoomOverlay() {
   const { state, paired, clockOffsetMs, act } = useRoomState();
-  const [now, setNow] = useState(Date.now);
+  const [, setTick] = useState(0); // re-renders only; server time is read fresh below
   const [focus, setFocusState] = useState(0);
   const focusRef = useRef(0); // keys can arrive faster than re-renders
   const setFocus = (f: number) => { focusRef.current = f; setFocusState(f); };
@@ -53,7 +53,8 @@ export function RoomOverlay() {
   const wake = state?.wakeUp;
   const callKey = wake ? `${wake.at}|${wake.snoozedUntil}` : null;
   const start = wake && !wake.answeredAt && callKey !== handled ? Date.parse(wake.snoozedUntil ?? wake.at) : null;
-  const serverNow = now + clockOffsetMs;
+  // Fresh on every render (polls included), so a call that arrives already near or past its start still rings.
+  const serverNow = Date.now() + clockOffsetMs;
   const ringing = paired && start !== null && serverNow >= start && serverNow < start + RING_MS;
   const near = start !== null && serverNow >= start - LEAD_MS && serverNow < start + RING_MS;
   // Messages arrive newest first; show the oldest unread.
@@ -63,12 +64,12 @@ export function RoomOverlay() {
   useEffect(() => {
     if (start === null) return;
     if (near) {
-      const id = window.setInterval(() => setNow(Date.now()), 1000);
+      const id = window.setInterval(() => setTick((t) => t + 1), 1000);
       return () => window.clearInterval(id);
     }
     const wait = start - LEAD_MS - (Date.now() + clockOffsetMs);
     if (wait <= 0) return; // the call's window has passed
-    const id = window.setTimeout(() => setNow(Date.now()), wait);
+    const id = window.setTimeout(() => setTick((t) => t + 1), wait);
     return () => window.clearTimeout(id);
   }, [start, near, clockOffsetMs]);
 
