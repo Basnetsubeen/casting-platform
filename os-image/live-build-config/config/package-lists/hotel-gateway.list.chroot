@@ -59,3 +59,9 @@ intel-media-va-driver-non-free
 i965-va-driver
 mesa-va-drivers
 vainfo
+
+# A/B slots use the Debian updater service, verity bundle reader and GRUB environment tool.
+rauc
+rauc-service
+grub-common
+squashfs-tools

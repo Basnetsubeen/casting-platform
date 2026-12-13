@@ -22,6 +22,13 @@ def gateway(**command):
     return socket("network-config-service/network-config.sock", "gateway", command)
 
 
+def installed_slot():
+    for slot in ("A", "B"):
+        if "rauc.slot=" + slot in Path("/proc/cmdline").read_text().split():
+            return slot
+    return None
+
+
 def health():
     units = ("systemd-networkd systemd-resolved nftables ssh avahi-daemon docker "
              "ssh-host-keys lock-down-live-console "
@@ -29,16 +36,26 @@ def health():
              "dnsmasq casting-platform-load-images casting-platform casting-backup-control.socket "
              "portal-block casting-backup-request.path casting-restore-verify.path "
              "casting-backup.timer casting-backup-health.timer").split()
+    if installed_slot():
+        units.remove("lock-down-live-console")
+        units.extend(["rauc", "casting-boot-health"])
+        assert Path("/run/casting-slot-confirmed").exists()
+        assert not Path("/run/live/medium").is_mount()
+        root = run("findmnt", "-no", "SOURCE", "/")
+        assert Path(root).samefile("/dev/disk/by-partlabel/casting-root-" + installed_slot().lower())
+        assert run("findmnt", "-no", "FSTYPE", "/") == "ext4"
+        assert "boot=live" not in Path("/proc/cmdline").read_text()
+    else:
+        assert "noeject" in Path("/proc/cmdline").read_text().split()
     for name in units:
         assert run("systemctl", "is-active", name) == "active", name
     failed = run("systemctl", "--failed", "--no-legend", "--plain")
     assert not failed, failed
     assert "passwordauthentication no" in run("sshd", "-T").splitlines()
     assert "--autologin" not in run("systemctl", "show", "-p", "ExecStart", "getty@tty1")
-    assert "noeject" in Path("/proc/cmdline").read_text().split()
     assert not Path("/etc/sudoers.d/live").exists()
     for name in ("/root/.ssh/authorized_keys", "/opt/casting-platform/.env"):
-        assert run("stat", "-c", "%a:%u", name) == "600:0"
+        assert run("stat", "-Lc", "%a:%u", name) == "600:0"
     print("PASS systemd services, timers, backup socket and SSH policy", flush=True)
     for path, route in [
         ("network-config-service/network-config.sock", "health"),
@@ -48,7 +65,7 @@ def health():
         ("iptv-probe/probe.sock", "results"),
         ("iptv-hls/hls.sock", "status"),
     ]:
-        assert run("stat", "-c", "%a:%u", "/run/" + path) == "600:0"
+        assert run("stat", "-Lc", "%a:%u", "/run/" + path) == "600:0"
         response = socket(path, route)
         if route == "ready":
             assert response["ready"] and response["subnet"] == "10.10.20.0/24"
@@ -104,7 +121,8 @@ def main(phase):
     assert "QEMU" in Path("/sys/class/dmi/id/sys_vendor").read_text()
     assert run("findmnt", "-n", "-o", "FSTYPE", "-T", "/var/lib/docker") == "ext4"
     assert run("docker", "info", "--format", "{{.Driver}}") == "overlay2"
-    assert int(run("blockdev", "--getsize64", "/dev/vda2")) > 15 * 1024**3
+    data = "/dev/disk/by-partlabel/casting-state" if installed_slot() else "/dev/vda2"
+    assert int(run("blockdev", "--getsize64", data)) > 15 * 1024**3
     state = gateway()
     assert not state["simulation"] and not state["pending"]
     assert [p["mac"].lower() for p in state["ports"] if p["present"]] == [

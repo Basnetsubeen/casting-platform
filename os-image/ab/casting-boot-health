@@ -1,0 +1,69 @@
+#!/bin/bash
+# GRUB consumes a trial before transferring control. Only a healthy boot earns another try.
+set -euo pipefail
+slot=$(sed -n 's/.*rauc.slot=\([AB]\).*/\1/p' /proc/cmdline)
+case "$slot" in A) fallback=B ;; B) fallback=A ;; *) exit 1 ;; esac
+mountpoint -q /boot/efi
+mountpoint -q /srv/casting
+envfile=/boot/efi/EFI/BOOT/grubenv
+audit=/srv/casting/rauc/boot.log
+record() {
+  echo "$(date -u +%FT%TZ) slot=$slot version=$(cat /etc/casting-release) $*" | tee -a "$audit"
+  sync -f "$audit"
+}
+request() {
+  curl -fsS --noproxy '*' --max-time 8 "$@" 2>/dev/null
+}
+check() {
+  local service
+  for service in casting-platform docker network-config-service portal-service device-manager \
+    iptv-probe iptv-hls pms-service dnsmasq nftables ssh systemd-networkd systemd-resolved \
+    avahi-daemon casting-backup.timer casting-backup-health.timer casting-backup-control.socket; do
+    systemctl is-active --quiet "$service" || return 1
+  done
+  request --unix-socket /run/network-config-service/network-config.sock http://localhost/health | grep -q '"ok":true' || return 1
+  request --unix-socket /run/portal-service/portal.sock http://localhost/ready | grep -q '"ready":true' || return 1
+  request --unix-socket /run/device-manager/device-manager.sock http://localhost/health | grep -q '"ok":true' || return 1
+  request --unix-socket /run/pms-service/pms.sock http://localhost/status >/dev/null || return 1
+  request --unix-socket /run/iptv-probe/probe.sock http://localhost/results >/dev/null || return 1
+  request --unix-socket /run/iptv-hls/hls.sock http://localhost/status >/dev/null || return 1
+  request http://127.0.0.1:4000/api/services >/dev/null || return 1
+  request http://127.0.0.1:4100/health | grep -q '"ok":true' || return 1
+  request http://127.0.0.1:3000/casting-api/health | grep -q '"ok":true' || return 1
+  request http://127.0.0.1:3000/management >/dev/null || return 1
+  request http://127.0.0.1:5173/ >/dev/null
+}
+record checking
+deadline=$((SECONDS + 1200))
+while (( SECONDS < deadline )); do
+  if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe network-config-service portal-service device-manager pms-service; then
+    # Allow the normal systemd restart interval before treating a failure as terminal.
+    sleep 10
+    if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe network-config-service portal-service device-manager pms-service; then
+      break
+    fi
+  fi
+  if check && timeout 45 rauc status mark-good; then
+    # mark-good alone does not move the failed update behind the recovered OS.
+    # Only repair ORDER after an exhausted trial, never supersede a queued update.
+    state=$(grub-editenv "$envfile" list)
+    if grep -qx "ORDER=$fallback $slot" <<<"$state" &&
+       grep -Eq "^(${fallback}_OK=0|${fallback}_TRY=1)$" <<<"$state"; then
+      timeout 45 rauc status mark-active booted
+    fi
+    record confirmed
+    touch /run/casting-slot-confirmed
+    exit 0
+  fi
+  sleep 5
+done
+state=$(grub-editenv "$envfile" list)
+if grep -qx "${fallback}_OK=1" <<<"$state" && grep -qx "${fallback}_TRY=0" <<<"$state"; then
+  record "failed rollback=$fallback"
+  timeout 45 rauc status mark-bad || true
+  sync
+  systemctl --no-block reboot
+else
+  record "failed no-confirmed-fallback"
+fi
+exit 1

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 5 ]]; then
+  echo 'Usage: prepare-root.sh STAGING_ROOT KERNEL INITRAMFS TRUST.pem VERSION' >&2
+  exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$1" && pwd -P)
+[[ $root != / && -f $root/opt/casting-platform/docker-compose.yml && -x $root/usr/bin/rauc ]]
+[[ -f $2 && -f $3 && -f $4 ]]
+if [[ ! -f $root/lib/systemd/system/rauc.service ||
+      ! -f $root/usr/share/dbus-1/system-services/de.pengutronix.rauc.service ]]; then
+  echo 'Install the Debian rauc-service package in the staging root before preparing the A/B image.' >&2
+  exit 1
+fi
+for file in "$root/opt/casting-platform/.env" "$root/root/.ssh/authorized_keys"; do
+  if [[ -e $file || -L $file ]]; then
+    echo "Remove the commissioning file from the staging root before packaging: $file" >&2
+    exit 1
+  fi
+done
+install -d "$root/etc/rauc" "$root/boot/efi" "$root/root/.ssh" "$root/usr/local/sbin" \
+  "$root/etc/systemd/system/multi-user.target.wants" "$root/etc/systemd/system/rauc.service.d" "$root/var/lib/rauc"
+install -m 0644 "$here/system.conf" "$root/etc/rauc/system.conf"
+install -m 0644 "$4" "$root/etc/rauc/keyring.pem"
+install -m 0644 "$2" "$root/boot/casting-vmlinuz"
+install -m 0644 "$3" "$root/boot/casting-initrd"
+install -m 0755 "$here/casting-boot-health" "$root/usr/local/sbin/casting-boot-health"
+install -m 0755 "$here/install-bundle.sh" "$root/usr/local/sbin/casting-install-update"
+install -m 0644 "$here/casting-boot-health.service" "$root/etc/systemd/system/casting-boot-health.service"
+install -m 0644 "$here/rauc-state-mounts.conf" "$root/etc/systemd/system/rauc.service.d/casting-state-mounts.conf"
+ln -sf ../casting-boot-health.service "$root/etc/systemd/system/multi-user.target.wants/casting-boot-health.service"
+ln -s /srv/casting/commission/platform.env "$root/opt/casting-platform/.env"
+ln -s /srv/casting/commission/authorized_keys "$root/root/.ssh/authorized_keys"
+cat > "$root/etc/fstab" <<'EOF'
+LABEL=HGW-ESP             /boot/efi vfat umask=0077 0 2
+PARTLABEL=casting-state   /srv/casting  ext4 defaults    0 2
+EOF
+[[ $5 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+echo "$5" > "$root/etc/casting-release"
+# All appliance-owned mutable state lives outside the replaceable system slots.
+mkdir -p "$root/srv/casting" "$root/etc/network-config-service"
+for name in docker device-manager pms-service portal-service casting-backup casting-backup-status; do
+  mkdir -p "$root/var/lib/$name"
+  echo "/srv/casting/$name /var/lib/$name none bind,x-systemd.requires-mounts-for=/srv/casting 0 0" >> "$root/etc/fstab"
+done
+echo '/srv/casting/network /etc/network-config-service none bind,x-systemd.requires-mounts-for=/srv/casting 0 0' >> "$root/etc/fstab"
+for type in rsa ecdsa ed25519; do
+  for suffix in "" .pub; do
+    key="ssh_host_${type}_key${suffix}"
+    ln -s "/srv/casting/identity/etc/ssh/$key" "$root/etc/ssh/$key"
+  done
+done
+sed -i 's|/usr/bin/ssh-keygen -A$|/usr/bin/ssh-keygen -A -f /srv/casting/identity|' "$root/etc/systemd/system/ssh-host-keys.service"
+ln -sfn /run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"
+echo casting-appliance > "$root/etc/hostname"
+for unit in live-tools live-config grow-persistence lock-down-live-console; do
+  rm -f "$root/etc/systemd/system/multi-user.target.wants/$unit.service"
+  ln -sfn /dev/null "$root/etc/systemd/system/$unit.service"
+done
+mkdir -p "$root/etc/systemd/system-generators"
+ln -s /dev/null "$root/etc/systemd/system-generators/live-config-getty-generator"
+printf 'loop\ndm_verity\n' > "$root/etc/modules-load.d/casting-ab.conf"
