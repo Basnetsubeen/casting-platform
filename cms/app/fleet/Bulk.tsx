@@ -1,3 +1,4 @@
+import { BrandFilter, brandParams, type Brand } from "./BrandFilter";
 import { WirelessEditor, WirelessReview, type Wireless, type Transition } from "./Wireless";
 import { useState, useEffect, type ReactNode } from "react";
 import { MonitorPlay, Tablet, Radio, History, ArrowLeft, Layers, RotateCcw, Send, Check } from "lucide-react";
@@ -180,6 +181,8 @@ function Picker({
   const [query, search] = useState(""),
     [page, go] = useState(1),
     [data, load] = useState<List>(),
+    [brand, setBrand] = useState(""),
+    [brands, setBrands] = useState<Brand[]>([]),
     [error, fail] = useState("");
   useEffect(() => {
     const ctl = new AbortController();
@@ -187,9 +190,9 @@ function Picker({
     fail("");
     const timer = setTimeout(
       () =>
-        call("?" + new URLSearchParams({ q: query, page: String(page), filter: "all" }), undefined, ctl.signal)
+        call("?" + new URLSearchParams({ q: query, page: String(page), filter: "all", ...brandParams(brand) }), undefined, ctl.signal)
           .then((d) => {
-            if (!ctl.signal.aborted) load(d as List);
+            if (!ctl.signal.aborted) { load(d as List); setBrands((d as List).brands); }
           })
           .catch((e) => {
             if (!ctl.signal.aborted) fail(friendly(e));
@@ -200,7 +203,7 @@ function Picker({
       clearTimeout(timer);
       ctl.abort();
     };
-  }, [query, page, call]);
+  }, [query, page, call, brand]);
   const available =
     data?.rows.filter((r) => ["healthy", "attention"].includes(r.status) && (wireless || r.rooms > r.inactive)) ?? [];
   const change = (id: string, rooms: string[] | null) => {
@@ -219,6 +222,8 @@ function Picker({
   return (
     <section className="fl-panel bp-card">
       <h2>01 &nbsp; {wireless ? "Hotels" : "Hotels & rooms"}</h2>
+      <BrandFilter brands={brands} value={brand} change={v => { load(undefined); setBrand(v); go(1); }} />
+      {brand && targets.length > 0 && <p>Filtering keeps previous selections. Review all selected hotels below.</p>}
       <input
         type="search"
         aria-label="Search hotels"

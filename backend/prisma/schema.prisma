@@ -548,6 +548,7 @@ model FleetHotel {
   id          String    @id
   name        String
   region      String
+  brand       String?
   keyHash     String?
   received    DateTime?
   captured    DateTime?
@@ -565,6 +566,7 @@ model FleetHotel {
 
   @@index([received])
   @@index([region, name, id])
+  @@index([brand, name, id])
 }
 
 model FleetTask {

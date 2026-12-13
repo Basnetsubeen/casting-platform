@@ -561,3 +561,15 @@ main.fl-wrap {
     width: 100%;
   }
 }
+
+.fl-tools .fl-brand-select {
+  max-width: min(100%, 230px);
+  text-overflow: ellipsis;
+}
+.bp-card .fl-brand-select {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.fl-title .fl-region {
+  overflow-wrap: anywhere;
+}

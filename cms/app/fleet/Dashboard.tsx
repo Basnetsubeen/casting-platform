@@ -1,3 +1,4 @@
+import { BrandFilter, brandParams, brandTitle, type Brand } from "./BrandFilter";
 import { Bulk, type BatchResponse } from "./Bulk";
 import { Controls, type Configuration, type Task } from "./Controls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -43,6 +44,7 @@ type Hotel = Counts & {
   id: string;
   name: string;
   region: string;
+  brand: string | null;
   captured: string | null;
   received: string | null;
   status: Status;
@@ -53,6 +55,7 @@ export type Detail = Hotel & {
   inventory: { rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
 };
 export type List = {
+  brands: Brand[];
   total: number;
   size: number;
   rows: Hotel[];
@@ -362,7 +365,7 @@ function Inventory({
   );
 }
 
-type Operation = { action: "register" | "rotate" | "revoke"; id?: string };
+type Operation = { action: "register" | "rotate" | "revoke" | "brand"; id?: string; brand?: string | null };
 function Enrollment({
   call,
   op,
@@ -382,7 +385,7 @@ function Enrollment({
     ref.current?.showModal();
   }, []);
   const add = op.action === "register";
-  const title = add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
+  const title = op.action === "brand" ? "Save brand" : add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
   return (
     <dialog
       className="fl-dialog"
@@ -452,11 +455,16 @@ function Enrollment({
                 <input name="region" maxLength={64} required />
               </label>
             </>
-          ) : (
+          ) : op.action === "brand" ? <p>Set the brand for <b>{op.id}</b>. Clear the field to unassign it.</p> : (
             <p>
               The current key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new
               key is installed.
             </p>
+          )}
+          {(add || op.action === "brand") && (
+            <label>Hotel brand
+              <input name="brand" maxLength={80} placeholder="Unassigned" defaultValue={op.brand ?? ""} />
+            </label>
           )}
           {error && <p role="alert">{error}</p>}
           <button className="fl-btn fl-primary" disabled={busy}>
@@ -481,6 +489,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   },[admin]);
   const [q, search] = useState(""),
     [filter, choose] = useState("all"),
+    [brand, setBrand] = useState(""),
     [page, go] = useState(1);
   const [id, select] = useState("");
   const [op, manage] = useState<Operation>();
@@ -488,7 +497,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   const [data, setData] = useState<{ path: string; value: List | Detail; at: Date }>();
   const [error, fail] = useState(""),
     [loading, load] = useState(false);
-  const path = id ? "/" + id : "?" + new URLSearchParams({ q, filter, page: String(page) });
+  const path = id ? "/" + id : "?" + new URLSearchParams({ q, filter, page: String(page), ...brandParams(brand) });
   const update = () => refresh((r) => r + 1);
   useEffect(() => {
     if (area !== "Hotels") return;
@@ -538,6 +547,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     setArea("Hotels");
     show("");
     search("");
+    setBrand("");
     setFilter("all");
   };
   const drillInto = (section: string, filter: string) => {
@@ -604,7 +614,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             )}
             <div className="fl-flex fl-title">
               <div>
-                <div className="fl-region">{id ? hotel?.region || id : "Central operations"}</div>
+                <div className="fl-region">{id ? (hotel ? (hotel.brand || "Unassigned") + " · " + hotel.region : id) : brand ? "Brand · " + brandTitle(brand) : "Central operations"}</div>
                 <h1>{id ? hotel?.name || id : "Fleet overview"}</h1>
                 {hotel && (
                   <div className="fl-sub">
@@ -632,6 +642,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 )}
                 {admin && hotel && (
                   <>
+                    <button className="fl-btn" onClick={() => manage({ action: "brand", id, brand: hotel.brand })}>
+                      Edit brand
+                    </button>
                     <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>
                       Rotate key
                     </button>
@@ -688,7 +701,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                   <BedDouble />
                   <span>Rooms</span>
                   <strong>{fmt(current.rooms)}</strong>
-                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : "Across all hotels"}</small>
+                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : brand ? "Across selected hotels" : "Across all hotels"}</small>
                 </button>
                 <button
                   type="button"
@@ -742,6 +755,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                         go(1);
                       }}
                     />
+                    <BrandFilter brands={list.brands} value={brand} change={v => { setBrand(v); go(1); }} />
                     <select aria-label="Hotel status" value={filter} onChange={(e) => setFilter(e.target.value)}>
                       {[
                         "all",
@@ -773,11 +787,11 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                         </tr>
                       </thead>
                       <tbody>
-                        {list.rows.map((h) => (
+                        {data?.path === path && list.rows.map((h) => (
                           <tr key={h.id} className="fl-row" onClick={() => show(h.id)}>
                             <td>
                               <button className="fl-name">{h.name}</button>
-                              <small>{h.id}</small>
+                              <small>{h.id} · {h.brand ?? "Unassigned"}</small>
                             </td>
                             <td>{h.region}</td>
                             <td>
@@ -806,10 +820,10 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                       </tbody>
                     </table>
                   </div>
-                  {!list.rows.length && (
+                  {data?.path === path && !list.rows.length && (
                     <p className="fl-empty">
-                      {summary.hotels ? "No matching hotels." : "No hotels registered."}
-                      {summary.hotels > 0 && (
+                      {summary.hotels || brand ? "No matching hotels." : "No hotels registered."}
+                      {(summary.hotels > 0 || brand) && (
                         <button className="fl-link" onClick={home}>
                           Reset search
                         </button>

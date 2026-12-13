@@ -17,6 +17,15 @@ FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 3. Use a trusted HTTPS origin. Forward `POST /api/fleet/report/<hotel-id>` and, for opted-in properties, POSTs to the same path with `/next` and `/result` appended to the API on loopback port 4080 with the original path and Authorization header. Allow up to 8 MiB per report. Forward the console, including `/casting-api/`, to loopback port 3080 on the management network. Restrict console access to central staff, including the alternate API paths proxied through the CMS. Enforce upload and request rate limits at ingress. Avoid logging credentials, request bodies or responses. Do not expose PostgreSQL. Both containers bind their published ports to loopback.
 4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read **every** hotel without changing settings. Only grant these roles to people authorised across the fleet. Property staff should keep their local accounts. No regional or franchise-specific restrictions are implemented.
 
+### Hotel brands
+
+Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties start unassigned. Administrators can set a brand during registration or use **Hotels → hotel → Edit brand**. Clear the field to remove a brand. Use consistent capitalisation. Brand names are exact after whitespace and Unicode normalisation.
+
+**All brands** filters the overview totals, hotel list and status counts. Search and status narrow the table within that brand. Bulk publish and Guest Wi-Fi have independent brand filters. Filtering keeps explicitly selected targets across pages and brands. Review the full target list before submitting. Brand filtering does not restrict account access.
+
+For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for unassigned hotels. The `brands` array contains fleet-wide names and counts. Admins can send `{"brand":"Haven"}` to `POST /api/fleet/hotels/:id/brand` without rotating credentials or changing reporting status.
+
+
 ## Connect a property
 
 1. Choose **Register hotel**. Enter a name, region and unique permanent ID of 2–63 lowercase letters, digits or hyphens, starting with a letter or digit. Save the one-time reporting key in the hotel's secret store. Only a digest is retained centrally.
