@@ -466,7 +466,7 @@ const hlsClient = new HlsClient({
   socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
   url: process.env.IPTV_HLS_URL || undefined,
 });
-registerIptvRoutes(app, prisma, iptvHealth);
+registerIptvRoutes(app, prisma, iptvHealth, hlsClient);
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },

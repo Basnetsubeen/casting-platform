@@ -5,6 +5,7 @@ import { api } from "../../lib/api";
 import { useNetworkPorts } from "../../hooks/useNetworkPorts";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 
+type PlaysOn = "all" | "lg-only-mpeg2" | "lg-only-h265" | "lg-only-unknown" | "unchecked";
 type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
 type Channel = {
   id: string;
@@ -17,8 +18,10 @@ type Channel = {
   isActive: boolean;
   version: number;
   health: { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
+  playsOn: PlaysOn;
 };
-type Lineup = { channels: Channel[]; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
+type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean };
+type Lineup = { channels: Channel[]; streaming: { running: number; max: number } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
 type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; isActive: boolean };
 type ImportRow = { number: number; name: string };
 type Preview = { create: ImportRow[]; update: ImportRow[]; rejected: { line: number; text: string; reason: string }[] };
@@ -26,6 +29,7 @@ type PlaybackRow = { id: string; number: number; name: string; starts: number; b
 
 const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSource: "", guideId: "", isActive: false };
 const LABEL = { healthy: "Healthy", unhealthy: "Unhealthy", unchecked: "Not checked" } as const;
+const PLAYS_ON: Record<PlaysOn, string> = { all: "All screens", "lg-only-mpeg2": "LG only (MPEG-2 video)", "lg-only-h265": "LG only (H.265 video)", "lg-only-unknown": "LG only (unknown video)", unchecked: "Not checked yet" };
 const REASON = { tune_failed: "Tune failed", no_signal: "No signal" } as Record<string, string>;
 const time = (iso: string | null) => (iso ? ` · ${new Date(iso).toLocaleTimeString()}` : "");
 
@@ -52,6 +56,8 @@ export default function IptvPanel() {
   const [guideFile, setGuideFile] = useState<File | null>(null);
   const [inputs, setInputs] = useState(0);
   const manage = can("config.manage");
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [maxText, setMaxText] = useState("");
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -59,9 +65,10 @@ export default function IptvPanel() {
       const [l, p] = await Promise.all([api<Lineup>(token, "/api/admin/iptv/channels"), api<PlaybackRow[]>(token, "/api/admin/iptv/playback")]);
       setLineup(l);
       setPlayback(p);
+      if (manage) { const s = await api<Settings>(token, "/api/admin/iptv/settings"); setSettings(s); setMaxText(String(s.maxChannels)); }
       return l;
     } catch (e) { setError((e as Error).message); return null; }
-  }, [token]);
+  }, [token, manage]);
   useEffect(() => { void load(); }, [load]);
 
   if (!token) return null;
@@ -155,13 +162,14 @@ export default function IptvPanel() {
         {notice && <p className="notice notice-ok" role="status">{notice}</p>}
         {lineup?.probeStale && <p className="notice notice-error" role="status">Channel health checks aren&apos;t running.</p>}
       </div>
+      {lineup && <p role="status">{lineup.streaming ? `Streaming ${lineup.streaming.running} of ${lineup.streaming.max} channels.` : "The streaming service isn't answering."}</p>}
       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void load()}>Reload lineup</button>
       {!lineup && !error && <p role="status">Loading…</p>}
       {channels?.length === 0 && <p className="empty">No channels yet.</p>}
       {!!channels?.length && (
         <div className="table-wrap">
           <table>
-            <thead><tr><th scope="col">Number</th><th scope="col">Channel</th><th scope="col">Type</th><th scope="col">Visibility</th><th scope="col">Source health</th><th scope="col">Actions</th></tr></thead>
+            <thead><tr><th scope="col">Number</th><th scope="col">Channel</th><th scope="col">Type</th><th scope="col">Visibility</th><th scope="col">Plays on</th><th scope="col">Source health</th><th scope="col">Actions</th></tr></thead>
             <tbody>
               {channels.map((c) => (
                 <tr key={c.id}>
@@ -169,6 +177,7 @@ export default function IptvPanel() {
                   <td>{c.name}<div className="muted">{c.source}{c.backupSource && ` · backup ${c.backupSource}`}</div>{c.guideId && <div className="muted">Guide ID · {c.guideId}</div>}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
+                  <td>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
                   <td>
                     <SourceHealth label="Primary" health={c.health.primary} />
                     {c.health.backup && <SourceHealth label="Backup" health={c.health.backup} />}
@@ -247,6 +256,17 @@ export default function IptvPanel() {
           </label>
           <p className="muted">{!current ? "Pick the network that carries the multicast streams." : found === null || found === undefined ? "Interface status unknown." : found ? "Interface found." : "Interface not found."}</p>
         </fieldset>
+      )}
+
+      {manage && settings && (
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv } })); }, "Saved."); }}>
+          <fieldset disabled={busy} className="form-grid">
+            <legend>Streaming to TVs and phones</legend>
+            <label className="field"><span>Channels streaming at once</span><input className="input" type="number" min={1} max={64} required value={maxText} onChange={(e) => setMaxText(e.target.value)} /></label>
+            <label className="toggle"><input type="checkbox" checked={settings.phoneLiveTv} onChange={(e) => setSettings({ ...settings, phoneLiveTv: e.target.checked })} /><span>Live TV on guests&apos; phones</span></label>
+            <div><button className="btn btn-primary" type="submit">Save streaming settings</button></div>
+          </fieldset>
+        </form>
       )}
 
       <h3>Playback (last hour)</h3>

@@ -45,7 +45,7 @@ const publicFields = { id: true, number: true, name: true, kind: true, source: t
 const duplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 const STALE = "This channel changed or was removed. Reload the lineup.";
 
-export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth) {
+export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ running: number; max: number } | null> }) {
   const channels = db.iptvChannel;
   const canManage = requirePermission("content.manage");
   const refresh = () => void health.refreshTargets?.().catch(() => {});
@@ -64,7 +64,9 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     reply.header("Cache-Control", "no-store");
     const rows = await channels.findMany({ orderBy });
     const interfaceName = await getIptvSettings(db).then((s) => s.interfaceName, () => null);
-    return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (health.outsideLg?.(row) ?? noHealth.outsideLg!(row)).playsOn })), probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
+    const st = await hls?.status().catch(() => null);
+    const streaming = st ? { running: st.running, max: st.max } : null;
+    return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (health.outsideLg?.(row) ?? noHealth.outsideLg!(row)).playsOn })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 
   app.post("/api/admin/iptv/channels", write, async (req, reply) => {
