@@ -75,7 +75,7 @@ describe("FormatReader", () => {
     expect(fmt(Buffer.alloc(188, 1))).toBeNull();
   });
   it("reads a PMT split over two TS packets", () => {
-    const filler = Array.from({ length: 30 }, (_, i) => es(0x0b, 0x200 + i)); // pushes the section past one packet
+    const filler = Array.from({ length: 50 }, (_, i) => es(0x0b, 0x200 + i)); // pushes the section past one packet
     const big = pmt(...filler, es(0x1b, 0x101), es(0x0f, 0x102));
     expect(big.length).toBe(376);
     expect(fmt(pat(), big)).toEqual({ video: "h264", audio: "aac" });
