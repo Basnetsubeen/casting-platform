@@ -67,7 +67,8 @@ async function server() {
   process.send(address);
 }
 async function run() {
-  const waves = Number(process.argv[2] ?? 1);
+  const wifi = process.argv[2] === "--wifi";
+  const waves = Number(process.argv[wifi ? 3 : 2] ?? 1);
   assert(Number.isInteger(waves) && waves >= 1 && waves <= 8, "Expected 1 to 8 waves");
   const socket = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}");
   assert(
@@ -117,12 +118,6 @@ async function run() {
       });
     }
     hub = new PrismaClient({ datasourceUrl: url("hub") });
-    // Only one local writer per database, as on independently deployed appliances.
-    for (let i = 0; i < 12; i++) {
-      const name = "edge" + i;
-      docker("exec", container, "createdb", "-U", "postgres", "-T", "edge", name);
-      shards.push(new PrismaClient({ datasourceUrl: url(name).replace("limit=16", "limit=2") }));
-    }
     child = fork(fileURLToPath(import.meta.url), ["hub"], { cwd: base, env });
     const message = async () => {
       const [reply] = await once(child, "message", { signal: AbortSignal.timeout(30000) });
@@ -130,15 +125,65 @@ async function run() {
     };
     const host = await message();
     assert.match(host, /^http:\/\/127\.0\.0\.1:\d+$/);
-    await exercise(waves, hub, shards, host, env.TEST_PASS, async () => {
+    const metrics = async () => {
       child.send("metrics");
       return message();
-    });
+    };
+    if (wifi) {
+      const { exerciseWifi } = await import("./fleet-wifi-load.mjs");
+      return await exerciseWifi({
+        waves,
+        hub,
+        password: env.TEST_PASS,
+        edgeUrl: url("edge"),
+        metrics,
+        http: client(host),
+        pool,
+        log,
+        stats,
+        elapsed,
+        tick,
+      });
+    }
+    // Only one local writer per database, as on independently deployed appliances.
+    for (let i = 0; i < 12; i++) {
+      const name = "edge" + i;
+      docker("exec", container, "createdb", "-U", "postgres", "-T", "edge", name);
+      shards.push(new PrismaClient({ datasourceUrl: url(name).replace("limit=16", "limit=2") }));
+    }
+    await exercise(waves, hub, shards, host, env.TEST_PASS, metrics);
   } finally {
     child?.kill();
     await Promise.allSettled([hub?.$disconnect(), ...shards.map((db) => db.$disconnect())]);
     docker("stop", "-t", "2", container);
   }
+}
+
+function client(host) {
+  let admin;
+  async function http(path, data, status = 200, key = admin) {
+    const t = tick();
+    const res = await fetch(host + path, {
+      method: data ? "POST" : "GET",
+      signal: AbortSignal.timeout(data && path.includes("/report/") ? 10000 : 35000),
+      redirect: "error",
+      headers: {
+        ...(key ? { authorization: "Bearer " + key } : {}),
+        ...(data ? { "content-type": "application/json" } : {}),
+      },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    const bytes = await res.arrayBuffer();
+    const str = Buffer.from(bytes).toString();
+    assert.equal(res.status, status, path + " " + res.status + " " + (res.ok ? "" : str.slice(0, 180)));
+    const body = str ? JSON.parse(str) : null;
+    return { body, ms: elapsed(t), bytes: Number(res.headers.get("content-length") || bytes.byteLength) };
+  }
+  http.login = async (password) => {
+    admin = (await http("/api/auth/login", { username: "admin", password })).body.token;
+    assert(admin);
+  };
+  return http;
 }
 
 async function exercise(waves, hub, shards, host, password, metrics) {
@@ -175,26 +220,8 @@ async function exercise(waves, hub, shards, host, password, metrics) {
     tablet: { tv: true, radio: true, cast: false },
   };
   const root = "/api/fleet/hotels";
-  let admin;
-  async function http(path, data, status = 200, key = admin) {
-    const t = tick();
-    const res = await fetch(host + path, {
-      method: data ? "POST" : "GET",
-      signal: AbortSignal.timeout(data && path.includes("/report/") ? 10000 : 35000),
-      redirect: "error",
-      headers: {
-        ...(key ? { authorization: "Bearer " + key } : {}),
-        ...(data ? { "content-type": "application/json" } : {}),
-      },
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    const bytes = await res.arrayBuffer();
-    const str = Buffer.from(bytes).toString();
-    assert.equal(res.status, status, path + " " + res.status + " " + (res.ok ? "" : str.slice(0, 180)));
-    const body = str ? JSON.parse(str) : null;
-    return { body, ms: elapsed(t), bytes: Number(res.headers.get("content-length") || bytes.byteLength) };
-  }
-  admin = (await http("/api/auth/login", { username: "admin", password })).body.token;
+  const http = client(host);
+  await http.login(password);
   const sitePath = (h) => "/api/fleet/report/" + h.id;
   const roomId = (h, i) => h.id + "-" + (i + 101);
   const marks = (h) =>
@@ -207,7 +234,11 @@ async function exercise(waves, hub, shards, host, password, metrics) {
       version: 1,
       captured,
       controls: [],
-      configuration: { channels: catalog, publishing, policy: { tv: true, radio: true, cast: true, version: 1 } },
+      configuration: {
+        channels: catalog,
+        publishing,
+        policy: { tv: true, radio: true, cast: true, version: 1 },
+      },
       rooms: publishing.map((r) => ({ number: r.number, active: true, tablet: captured, requests: 0 })),
       devices: publishing.map((r) => ({
         id: createHash("sha256")
@@ -329,7 +360,13 @@ async function exercise(waves, hub, shards, host, password, metrics) {
         const detail = await http(root + "/bulk/history/" + id);
         assert.equal(detail.body.tasks.length, size);
         assert.deepEqual(detail.body.plan, plan);
-        log("queue", { kind, preview: preview.ms, submit: submit.ms, history: detail.ms, bytes: detail.bytes });
+        log("queue", {
+          kind,
+          preview: preview.ms,
+          submit: submit.ms,
+          history: detail.ms,
+          bytes: detail.bytes,
+        });
         const dispatch = tick();
         await Promise.all(
           shards.map(async (edge, shard) => {

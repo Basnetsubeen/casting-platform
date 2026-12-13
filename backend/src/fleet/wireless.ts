@@ -7,7 +7,7 @@ import { planBody, portalBody } from "../wifi-schema.js";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-const assetId = z.string().regex(/^wf-[a-f0-9]{64}$/);
+export const assetId = z.string().regex(/^wf-[a-f0-9]{64}$/);
 const template = planBody
   .omit({ isFreePlan: true, active: true })
   .extend({
@@ -156,26 +156,56 @@ export async function applyWireless(db: PrismaClient, hotelId: string, id: strin
         next = { ...original.before, revision: current.revision + 1 };
       } else {
         next = projectWireless(hotelId, current, job.change);
-        const assets = job.art.map(decodeImage);
-        for (const key of artIds(job.change)) {
-          const asset = assets.find((a) => a.id === key);
-          if (!asset) throw Error("Missing artwork");
-          await tx.portalAsset.upsert({ where: { id: key }, create: asset, update: {} });
+        const ids = artIds(job.change);
+        const assets = job.art.map(decodeImage).filter((a) => ids.includes(a.id));
+        const reused = ids.filter((id) => !assets.some((a) => a.id === id));
+        if (reused.length) {
+          // A reporter may skip retransmission only for a verified local copy.
+          // Check the digest where the bytes live, without reading the image into Node.
+          const local = await tx.$queryRaw<{ id: string; digest: string }[]>`
+            SELECT id, 'wf-' || encode(sha256(data), 'hex') AS digest FROM "PortalAsset"
+            WHERE id = ANY(${reused}::text[])`;
+          if (local.length !== reused.length || local.some((a) => a.digest !== a.id))
+            throw Error("Missing or invalid artwork");
+        }
+        // A fresh delivery also repairs a corrupted cached copy. Bind the bytes once.
+        for (const asset of assets) {
+          await tx.$executeRaw`
+            INSERT INTO "PortalAsset" (id, mime, data)
+            VALUES (${asset.id}, ${asset.mime}, ${asset.data})
+            ON CONFLICT (id) DO UPDATE SET data = excluded.data, mime = excluded.mime
+            WHERE "PortalAsset".data IS DISTINCT FROM excluded.data OR "PortalAsset".mime <> excluded.mime`;
         }
       }
       if (!isDeepStrictEqual(next, job.wifi.after)) throw Error("Preview mismatch");
-      const remove = current.plans.filter((p) => !next.plans.some((n) => n.id === p.id)).map((p) => p.id);
+      const previous = new Map(current.plans.map((p) => [p.id, p]));
+      const retained = new Set(next.plans.map((p) => p.id));
+      const remove = current.plans.filter((p) => !retained.has(p.id)).map((p) => p.id);
       if (remove.length) {
-        const where = { planId: { in: remove } };
-        if ((await tx.wifiCode.count({ where })) || (await tx.wifiSession.count({ where })))
-          throw new PlanInUse();
-        await tx.wifiPlan.deleteMany({ where: { id: { in: remove } } });
+        // Match every deleted plan to both usage tables. Any blocked row aborts
+        // the transaction, including deletions of other plans in this statement.
+        const deleted = await tx.$executeRaw`
+          DELETE FROM "WifiPlan" p WHERE p.id = ANY(${remove}::text[])
+            AND NOT EXISTS (SELECT 1 FROM "WifiCode" c WHERE c."planId" = p.id)
+            AND NOT EXISTS (SELECT 1 FROM "WifiSession" s WHERE s."planId" = p.id)`;
+        if (deleted !== remove.length) throw new PlanInUse();
       }
-      for (const plan of next.plans) {
-        const previous = current.plans.find((p) => p.id === plan.id);
-        if (isDeepStrictEqual(previous, plan)) continue;
-        if (previous) await tx.wifiPlan.update({ where: { id: plan.id }, data: plan });
-        else await tx.wifiPlan.create({ data: plan });
+      // Preserve existing IDs and creation dates, writing only changed rows.
+      // One statement keeps the serializable transaction short even for a full release.
+      const changed = next.plans.filter((p) => !isDeepStrictEqual(previous.get(p.id), p));
+      if (changed.length) {
+        const written = await tx.$executeRaw`
+          INSERT INTO "WifiPlan" (id,name,"downKbps","upKbps","maxDevices","durationMinutes","isFreePlan",active,"updatedAt")
+          SELECT id,name,"downKbps","upKbps","maxDevices","durationMinutes","isFreePlan",active,now()
+          FROM jsonb_to_recordset(${JSON.stringify(changed)}::jsonb) AS p(
+            id text, name text, "downKbps" int, "upKbps" int, "maxDevices" int,
+            "durationMinutes" int, "isFreePlan" boolean, active boolean
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            name=excluded.name, "downKbps"=excluded."downKbps", "upKbps"=excluded."upKbps",
+            "maxDevices"=excluded."maxDevices", "durationMinutes"=excluded."durationMinutes",
+            "isFreePlan"=excluded."isFreePlan", active=excluded.active, "updatedAt"=excluded."updatedAt"`;
+        if (written !== changed.length) throw Error("Incomplete Wi-Fi plan update");
       }
       if (!isDeepStrictEqual(current.portal, next.portal)) {
         await tx.siteConfig.upsert({
@@ -196,6 +226,7 @@ export async function applyWireless(db: PrismaClient, hotelId: string, id: strin
       await tx.fleetTask.update({
         where: { id },
         data: { ...result, prior: job.wifi, finished: new Date() },
+        select: { id: true },
       });
       return result;
     },

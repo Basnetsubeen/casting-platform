@@ -347,6 +347,7 @@ model WifiCode {
   revokedAt   DateTime?
   createdAt   DateTime     @default(now())
 
+  @@index([planId])
   @@index([createdAt])
   @@index([roomNumber])
 }
@@ -382,6 +383,7 @@ model WifiSession {
   lastDownCounter BigInt         @default(0)
   lastUpCounter   BigInt         @default(0)
 
+  @@index([planId])
   @@index([mac])
   @@index([endedAt])
   @@index([codeId])
@@ -529,6 +531,8 @@ model FleetBatch {
   created DateTime @default(now())
   submitted DateTime?
   plan Json
+  wifi Boolean @default(false)
+  @@index([wifi, submitted, id])
   @@index([submitted])
 }
 

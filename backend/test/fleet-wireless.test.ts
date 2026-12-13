@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { artworkReader } from "../src/fleet/tasks.js";
 import { registerFleet } from "../src/fleet/routes.js";
 import { buildTestApp, bearer } from "./helpers.js";
 import { changes } from "../src/fleet/editions.js";
@@ -116,6 +117,68 @@ describe("hotel Wi-Fi releases", () => {
       decodeImage({ mime: "image/png", dataBase64: Buffer.from("not an image").toString("base64") }),
     ).toThrow();
   });
+  it("shares only immutable artwork reads, evicts old entries and retries failures", async () => {
+    const lookup = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("temporary"))
+      .mockResolvedValue({ mime: "image/png", data: Buffer.from("asset") });
+    const load = artworkReader({ portalAsset: { findUniqueOrThrow: lookup } } as unknown as PrismaClient);
+    await expect(load("asset")).rejects.toThrow("temporary");
+    const results = await Promise.all(Array.from({ length: 250 }, () => load("asset")));
+    expect(results[0].dataBase64).toBe(Buffer.from("asset").toString("base64"));
+    expect(lookup).toHaveBeenCalledTimes(2);
+    for (const key of ["a", "b", "c", "d", "asset"]) await load(key);
+    expect(lookup).toHaveBeenCalledTimes(7);
+  });
+  it("refuses a missing or corrupt cached image before applying any changes", async () => {
+    const key = "wf-" + "a".repeat(64);
+    const change = wireless.parse({ design: { backgroundAssetId: key }, plans: [] });
+    const update = vi.fn();
+    const tx = {
+      siteConfig: { findMany: async () => [], upsert: update },
+      wifiPlan: { findMany: async () => [] },
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: key, digest: "bad" }]),
+    };
+    const db = { $transaction: (fn: (tx: unknown) => unknown) => fn(tx) } as unknown as PrismaClient;
+    const before = { ...initial, portal: DEFAULT_PORTAL_SETTINGS };
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        applyWireless(db, "east", "test", {
+          restore: null,
+          change,
+          art: [],
+          wifi: { before, after: projectWireless("east", before, change) },
+        }),
+      ).rejects.toThrow(/artwork/);
+    }
+    expect(update).not.toHaveBeenCalled();
+  });
+  it("writes one full plan release in one statement and aborts on a partial write", async () => {
+    const before = { ...initial, portal: DEFAULT_PORTAL_SETTINGS };
+    const change = wireless.parse({
+      design: {},
+      plans: Array.from({ length: 24 }, (_, i) => ({ ...plan, name: "Plan " + i, use: "code" })),
+    });
+    const after = projectWireless("east", before, change);
+    const tx = {
+      siteConfig: { findMany: async () => [], upsert: vi.fn() },
+      wifiPlan: { findMany: async () => [] },
+      $executeRaw: vi.fn().mockResolvedValueOnce(23).mockResolvedValueOnce(24),
+      fleetTask: { update: vi.fn() },
+    };
+    const db = { $transaction: (fn: (tx: unknown) => unknown) => fn(tx) } as unknown as PrismaClient;
+    const run = () =>
+      applyWireless(db, "east", "test", { restore: null, change, art: [], wifi: { before, after } });
+    await expect(run()).rejects.toThrow(/Incomplete/);
+    expect(tx.fleetTask.update).not.toHaveBeenCalled();
+    expect(tx.siteConfig.upsert).not.toHaveBeenCalled();
+    await expect(run()).resolves.toMatchObject({ state: "completed" });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(tx.$executeRaw.mock.calls[1][1])).toEqual(after.plans);
+  });
   it.each(["code", "session", "local edit"])(
     "leaves an in-use or changed plan intact on rollback (%s)",
     async (reason) => {
@@ -130,11 +193,12 @@ describe("hotel Wi-Fi releases", () => {
         wifiPlan: {
           findMany: async () =>
             reason === "local edit" ? [{ ...after.plans[0], maxDevices: 5 }] : after.plans,
-          deleteMany: vi.fn(),
         },
         fleetTask: { findFirstOrThrow: async () => ({ prior: { before: initial, after } }) },
-        wifiCode: { count: async () => Number(reason === "code") },
-        wifiSession: { count: async () => Number(reason === "session") },
+        $executeRaw: vi.fn((sql: TemplateStringsArray) => {
+          expect(sql.join(" ")).toContain(reason === "session" ? '"WifiSession"' : '"WifiCode"');
+          return 0;
+        }),
       };
       const db = { $transaction: (fn: (tx: unknown) => unknown) => fn(tx) } as unknown as PrismaClient;
       const rollback = applyWireless(db, "east", "revert", {
@@ -144,7 +208,7 @@ describe("hotel Wi-Fi releases", () => {
         wifi: { before: after, after: { ...initial, revision: 2 } },
       });
       await expect(rollback).rejects.toThrow(reason === "local edit" ? /Wi-Fi changed/ : PlanInUse);
-      expect(tx.wifiPlan.deleteMany).not.toHaveBeenCalled();
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(reason === "local edit" ? 0 : 1);
     },
   );
 });

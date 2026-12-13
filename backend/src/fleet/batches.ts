@@ -112,8 +112,8 @@ async function preview(db: PrismaClient, actor: Account, title: string, plan: Pl
   const [batch] = await db.$queryRaw<
     { id: string; title: string; actor: string; created: Date; submitted: null; rollbackOf: string | null }[]
   >`
-    INSERT INTO "FleetBatch" (id,title,actor,"actorId",plan,"rollbackOf")
-    VALUES (${randomUUID()},${title},${actor.username},${actor.id},${JSON.stringify(plan)}::jsonb,${rollbackOf})
+    INSERT INTO "FleetBatch" (id,title,actor,"actorId",plan,"rollbackOf",wifi)
+    VALUES (${randomUUID()},${title},${actor.username},${actor.id},${JSON.stringify(plan)}::jsonb,${rollbackOf},${!!plan.changes.wifi})
     RETURNING id,title,actor,created,submitted,"rollbackOf"`;
   return { ...batch, plan };
 }
@@ -217,11 +217,7 @@ export function registerBatches(
     if (scope && scope !== "wifi" && scope !== "rooms") return reply.badRequest("Invalid publication type.");
     // Filter before pagination. Old clients without a scope still see all releases.
     const where: Prisma.FleetBatchWhereInput = { submitted: { not: null } };
-    if (scope) {
-      where.plan = scope === "wifi"
-        ? { path: ["changes", "wifi"], not: Prisma.AnyNull }
-        : { path: ["changes", "wifi"], equals: Prisma.DbNull };
-    }
+    if (scope) where.wifi = scope === "wifi";
     const rows = await db.fleetBatch.findMany({
       where,
       orderBy: [{ submitted: "desc" }, { id: "desc" }],

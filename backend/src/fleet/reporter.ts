@@ -1,4 +1,4 @@
-import { readWireless } from "./wireless.js";
+import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import type { PrismaClient } from "@prisma/client";
@@ -102,9 +102,12 @@ export function startReporter(
     }
     return res.status === 204 ? null : res.json();
   };
+  // Remember only artwork verified by this appliance on a successful publish.
+  // A restart drops this optimisation. A failed delivery requests fresh bytes next time.
+  let knownArt: string[] = [];
   async function poll() {
     try {
-      const task = await request("/next", {});
+      const task = await request("/next", knownArt.length ? { knownArt } : {});
       if (task && !stopped) {
         const result = await execute(db, propertyId, task, async (path, post, actor) => {
           const res = await fetch(new URL(path, dm.url || "http://localhost"), {
@@ -121,6 +124,10 @@ export function startReporter(
           }
           return res.json();
         });
+        const payload = (task as { payload: { kind: string; changes?: { wifi?: Wireless } } }).payload;
+        if (payload.kind === "publish" && payload.changes?.wifi) {
+          knownArt = result.state === "completed" ? artIds(payload.changes.wifi) : [];
+        }
         if (result.state === "completed") void refreshTargets?.().catch(() => {});
         // Publish the new configuration before waking the operator's dashboard.
         if (!stopped) {

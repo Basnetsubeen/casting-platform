@@ -1,4 +1,4 @@
-import { artIds, type Wireless } from "./wireless.js";
+import { artIds, assetId, type Wireless } from "./wireless.js";
 import { createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -37,7 +37,31 @@ async function closeTasks(tx: Prisma.TransactionClient, scope: Prisma.FleetTaskW
     });
 }
 
+const pollHints = z.object({ knownArt: z.array(assetId).max(2) });
+
+// A content hash identifies immutable bytes. Share in-flight reads across hotel
+// polls on this server. Four entries bound the cache even with 4 MiB uploads.
+export function artworkReader(db: PrismaClient) {
+  type Encoded = { mime: string; dataBase64: string };
+  const cache = new Map<string, Promise<Encoded>>();
+  return (id: string) => {
+    const hit = cache.get(id);
+    if (hit) return hit;
+    if (cache.size >= 4) cache.delete(cache.keys().next().value!);
+    const pending = db.portalAsset
+      .findUniqueOrThrow({ where: { id } })
+      .then((a) => ({ mime: a.mime, dataBase64: a.data.toString("base64") }))
+      .catch((error) => {
+        if (cache.get(id) === pending) cache.delete(id);
+        throw error;
+      });
+    cache.set(id, pending);
+    return pending;
+  };
+}
+
 export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Check, sender: Check) {
+  const artwork = artworkReader(db);
   const endpoint = "/api/fleet/hotels/:id/actions";
   app.get(endpoint, { preHandler: admin }, async (req) => {
     const hotelId = site(req);
@@ -73,12 +97,17 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
           return "Restart unavailable for this platform.";
         target = (d.room ? "Room " + d.room : "Unassigned") + " · " + d.id;
       } else if (payload.kind === "policy") {
-        if (payload.settings.version !== inv.configuration.policy.version) return "Reload the hotel settings.";
+        if (payload.settings.version !== inv.configuration.policy.version)
+          return "Reload the hotel settings.";
       } else {
         const lineup = inv.configuration.channels;
         const before = "id" in payload ? lineup.find((c) => c.id === payload.id) : undefined;
-        if ("id" in payload && before?.version !== payload.version) return "The channel has changed. Reload it.";
-        if ("channel" in payload && lineup.some((c) => c.number === payload.channel.number && c.id !== before?.id))
+        if ("id" in payload && before?.version !== payload.version)
+          return "The channel has changed. Reload it.";
+        if (
+          "channel" in payload &&
+          lineup.some((c) => c.number === payload.channel.number && c.id !== before?.id)
+        )
           return "Channel number already used.";
         const row = "channel" in payload ? payload.channel : before!;
         target = row.kind + " " + row.number + " · " + row.name;
@@ -142,10 +171,15 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     // Artwork is stored once at the hub, never duplicated in a task or audit log.
     const payload = job.payload as { changes?: { wifi?: Wireless }; restore?: string };
     if (!payload.restore && payload.changes?.wifi) {
-      const ids = artIds(payload.changes.wifi);
+      // Only the authenticated hotel's claimed job can select assets.
+      // Older reporters send {} and receive the complete set.
+      const hints = pollHints.safeParse(req.body);
+      const ids = artIds(payload.changes.wifi).filter(
+        (id) => !hints.success || !hints.data.knownArt.includes(id),
+      );
       if (ids.length) {
-        const assets = await db.portalAsset.findMany({ where: {id: {in: ids}} });
-        return { ...job, payload: { ...payload, art: assets.map(a => ({mime: a.mime, dataBase64: a.data.toString("base64")})) } };
+        const art = await Promise.all(ids.map(artwork));
+        return { ...job, payload: { ...payload, art } };
       }
     }
     return job;
