@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import type { GuestExperience } from "./types/guest";
 import type { LandingPageData } from "./types/landing";
 import { CustomPageView } from "./views/CustomPageView";
@@ -18,6 +18,7 @@ import { API_BASE } from "./utils/apiBase";
 import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
+import { RoomOverlay } from "./guest/RoomOverlay";
 // Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-500.css";
@@ -92,6 +93,9 @@ export function App() {
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
 
+  // Room messages and wake-up calls ride over the TV screens; never in the console preview.
+  const withRoom = (screen: ReactElement) => preview ? screen : <>{screen}<RoomOverlay /></>;
+
   if (wantsPair) {
     return <PairDeviceView />;
   }
@@ -116,22 +120,22 @@ export function App() {
   }
 
   if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv") {
-    if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading…" />;
+    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading…" />);
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
-    if (!tile) return <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
+    if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
     const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
-    if (view === "menus") return <MenusView landing={landingPageData} {...p} />;
+    if (view === "menus") return withRoom(<MenusView landing={landingPageData} {...p} />);
     // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
-    if (view === "iptv") return home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
-    if (view === "weather") return <WeatherView {...p} info={local.data} />;
+    if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    if (view === "weather") return withRoom(<WeatherView {...p} info={local.data} />);
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
-    return <V {...p} />;
+    return withRoom(<V {...p} />);
   }
 
   if (view === "tv") {
-    if (!landingPageData || !home) return <ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />;
-    return <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />;
+    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />);
+    return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;

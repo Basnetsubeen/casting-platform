@@ -1,0 +1,108 @@
+/* Room TV guest services: sized for a 1920×1080 screen read from the bed. */
+.room-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 13, 16, 0.72);
+  font-family: var(--tv-font, system-ui, sans-serif);
+}
+.room-overlay__card {
+  width: min(1100px, 80vw);
+  padding: 64px 72px;
+  border-radius: 28px;
+  background: var(--ec-night-raised, #26292e);
+  border: 1px solid var(--ec-night-line, rgba(244, 239, 230, 0.12));
+  color: var(--ec-on-night, #f4efe6);
+  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.5);
+}
+.room-overlay__card--alarm { text-align: center; }
+.room-overlay__eyebrow {
+  margin: 0 0 12px;
+  font-size: 28px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ec-brass-light, #c8a86b);
+}
+.room-overlay__title {
+  margin: 0 0 24px;
+  font-family: var(--ec-headline, Georgia, serif);
+  font-weight: 500;
+  font-size: 72px;
+  line-height: 1.1;
+}
+.room-overlay__card--alarm .room-overlay__title { font-size: 96px; }
+.room-overlay__body {
+  margin: 0;
+  font-size: 36px;
+  line-height: 1.4;
+  color: var(--ec-on-night-muted, #b5aea2);
+  white-space: pre-line;
+}
+.room-overlay__actions {
+  display: flex;
+  gap: 32px;
+  margin-top: 56px;
+}
+.room-overlay__card--alarm .room-overlay__actions { justify-content: center; }
+.room-overlay__button {
+  min-width: 260px;
+  padding: 22px 48px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--ec-night, #1c1e22);
+  color: var(--ec-on-night, #f4efe6);
+  font: inherit;
+  font-size: 36px;
+  cursor: pointer;
+}
+.room-overlay__button.is-focused {
+  border-color: var(--ec-brass-light, #c8a86b);
+  background: var(--ec-brass-light, #c8a86b);
+  color: var(--ec-night, #1c1e22);
+  transform: scale(1.06);
+}
+.room-overlay__button:disabled { opacity: 0.6; }
+.room-overlay__error {
+  margin: 32px 0 0;
+  font-size: 30px;
+  color: #ffb4a8;
+}
+
+.setup-tv {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  background: var(--ec-night, #1c1e22);
+  color: var(--ec-on-night, #f4efe6);
+  font-family: var(--tv-font, system-ui, sans-serif);
+  text-align: center;
+}
+.setup-tv__title {
+  margin: 0;
+  font-family: var(--ec-headline, Georgia, serif);
+  font-weight: 500;
+  font-size: 88px;
+}
+.setup-tv__hint {
+  margin: 0;
+  font-size: 34px;
+  color: var(--ec-on-night-muted, #b5aea2);
+}
+.setup-tv__digits { display: flex; gap: 24px; margin-top: 24px; }
+.setup-tv__digit {
+  display: grid;
+  place-items: center;
+  width: 120px;
+  height: 150px;
+  border-radius: 20px;
+  border: 3px solid var(--ec-night-line, rgba(244, 239, 230, 0.12));
+  background: var(--ec-night-raised, #26292e);
+  font-size: 80px;
+  font-variant-numeric: tabular-nums;
+}
+.setup-tv__digit.is-focused { border-color: var(--ec-brass-light, #c8a86b); }
