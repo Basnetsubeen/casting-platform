@@ -17,7 +17,8 @@ class FakeProc extends EventEmitter {
     writeFileSync(path.join(this.outDir, `seg${n}.ts`), Buffer.from([0x47]));
     writeFileSync(path.join(this.outDir, "index.m3u8"), `#EXTM3U\nseg${n}.ts\n`);
   }
-  exit(code: number | null = 0) { if (!this.exited) { this.exited = true; this.emit("exit", code, null); } }
+  // Like a real child: stderr ends once the process is gone.
+  exit(code: number | null = 0) { if (!this.exited) { this.exited = true; this.emit("exit", code, null); this.stderr?.end(); } }
   kill(sig: NodeJS.Signals = "SIGTERM") {
     this.signals.push(sig);
     if (!this.stubborn || sig === "SIGKILL") queueMicrotask(() => this.exit(null));
@@ -314,5 +315,24 @@ describe("Runner", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(procs[0].signals).toEqual(["SIGTERM"]);
     expect(procs).toHaveLength(2);
+  });
+
+  it("a hardware fault line that arrives after exit still restarts the same source in software", async () => {
+    withStderr = true;
+    const r = make({ encoder: { encoder: "hardware" } });
+    r.start("c1", tvc(A, B));
+    const p = procs[0];
+    p.exited = true;
+    p.emit("exit", 1, null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(1); // waits for stderr to end before deciding
+    p.stderr!.end("Failed to initialise VAAPI connection: -1 (unknown libva error).\n");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.1:1234");
+    expect(procs[1].args).toContain("libx264");
+    expect(r.status()).toMatchObject({ encoder: "software", encoderReason: "The hardware encoder failed on a channel; using software until the service restarts." });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2); // exit and close don't advance twice
   });
 });

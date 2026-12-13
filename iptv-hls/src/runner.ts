@@ -203,7 +203,14 @@ export class Runner {
       ch.index++;
       this.launch(ch);
     };
-    proc.on("exit", () => {
+    // A hardware fault line can trail "exit" (ffmpeg dies within a second of a VAAPI init failure), so a hardware
+    // conversion decides once stderr has ended too. Others decide on exit, as before. Decide at most once.
+    let hasExited = false;
+    let stderrEnded = !hardware || !proc.stderr;
+    let decided = false;
+    const settle = () => {
+      if (decided || !hasExited || !stderrEnded) return;
+      decided = true;
       if (!current()) return;
       if (!hwFault) return next();
       // The encoder, not the source, failed: the whole service drops to software and this source restarts at once.
@@ -212,12 +219,13 @@ export class Runner {
       this.clearTimers(ch);
       ch.proc = null;
       this.launch(ch);
-    });
+    };
+    proc.on("exit", () => { hasExited = true; settle(); });
     proc.on("error", (err) => { console.error(`[${ch.id}] ffmpeg: ${err.message}`); if (current()) next(); });
     if (proc.stderr) readline.createInterface({ input: proc.stderr }).on("line", (line) => {
       if (hardware && HW_FAULT.test(line)) hwFault = true;
       this.logLine(ch, line);
-    });
+    }).on("close", () => { stderrEnded = true; settle(); });
     ch.poll = setInterval(() => {
       // After a switch the old playlist is still there; wait until it lists the new source's first segment.
       if (current() && existsSync(playlist) && (startNumber === undefined || readFileSync(playlist, "utf8").includes(`seg${startNumber}.ts`))) {
