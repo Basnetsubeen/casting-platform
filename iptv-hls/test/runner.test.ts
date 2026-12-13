@@ -31,8 +31,8 @@ describe("Runner", () => {
   let procs: FakeProc[];
   let root: string;
   let stubborn: boolean;
-  const make = (o: { maxChannels?: number; idleMs?: number } = {}) => new Runner({
-    root, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { maxChannels?: number; idleMs?: number; freeBytes?: () => number } = {}) => new Runner({
+    root, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); procs.push(p); return p; },
   });
 
@@ -204,5 +204,15 @@ describe("Runner", () => {
     expect(procs.map((p) => p.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
     expect(r.status()).toEqual({ running: 0, max: 4, channels: [] });
     expect(existsSync(path.join(root, "c1"))).toBe(false);
+  });
+
+  it("answers busy without spawning when the segment disk is nearly full; started when there is room", () => {
+    let free = 10 * 1024 * 1024;
+    const r = make({ freeBytes: () => free });
+    expect(r.start("c1", tv(A))).toBe("busy");
+    expect(procs).toHaveLength(0);
+    free = 100 * 1024 * 1024;
+    expect(r.start("c1", tv(A))).toBe("started");
+    expect(procs).toHaveLength(1);
   });
 });

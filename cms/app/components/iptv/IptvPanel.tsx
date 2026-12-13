@@ -21,7 +21,7 @@ type Channel = {
   playsOn: PlaysOn;
 };
 type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean };
-type Lineup = { channels: Channel[]; streaming: { running: number; max: number } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
+type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
 type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; isActive: boolean };
 type ImportRow = { number: number; name: string };
 type Preview = { create: ImportRow[]; update: ImportRow[]; rejected: { line: number; text: string; reason: string }[] };
@@ -162,7 +162,7 @@ export default function IptvPanel() {
         {notice && <p className="notice notice-ok" role="status">{notice}</p>}
         {lineup?.probeStale && <p className="notice notice-error" role="status">Channel health checks aren&apos;t running.</p>}
       </div>
-      {lineup && <p role="status">{lineup.streaming ? `Streaming ${lineup.streaming.running} of ${lineup.streaming.max} channels.` : "The streaming service isn't answering."}</p>}
+      {lineup && <p role="status">{lineup.streaming ? `Streaming ${lineup.streaming.running} of ${lineup.streaming.max} channels${lineup.streaming.viewers === undefined ? "" : ` to ${lineup.streaming.viewers} ${lineup.streaming.viewers === 1 ? "viewer" : "viewers"}`}.` : "The streaming service isn't answering."}</p>}
       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void load()}>Reload lineup</button>
       {!lineup && !error && <p role="status">Loading…</p>}
       {channels?.length === 0 && <p className="empty">No channels yet.</p>}

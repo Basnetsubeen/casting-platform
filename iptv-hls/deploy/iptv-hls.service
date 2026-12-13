@@ -15,8 +15,10 @@ KillMode=control-group
 # Per channel (measured, ffmpeg 5.1, 6 x 3.5 Mbps for 3 min): ~27 MB ffmpeg private memory, flat (incl. the 9 MB udp fifo),
 # plus the 6 x 4 s segment window on the /run tmpfs, which this cgroup is charged for: ~11 MB at 3.5 Mbps, ~30 MB at 8 Mbps.
 # So ~40-60 MB per channel: the default 16 channels fit in ~1 GB; the console maximum of 64 needs up to ~3.8 GB.
+# The runner answers "busy" for a new channel when the segment tmpfs has under 64 MB free.
 MemoryMax=4G
-CPUQuota=200%
+# Lower than the default weight of 100: the backend and network services win under load, idle CPU stays usable.
+CPUWeight=50
 # node plus up to 64 ffmpegs, several threads each.
 TasksMax=1024
 User=root

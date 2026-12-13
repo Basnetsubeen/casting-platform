@@ -177,10 +177,10 @@ it("admin lineup reports the streaming status, or null when the service doesn't 
   channels.findMany.mockResolvedValue([]);
   const build = async (status: () => Promise<unknown>) => {
     const { app, tokenFor } = await buildTestApp((a) =>
-      registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient, noHealth, { status } as never));
+      registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => ({ payload: { maxChannels: 24 } }) } } as unknown as PrismaClient, noHealth, { status, viewers: () => 3 } as never));
     return app.inject({ method: "GET", url, headers: bearer((await tokenFor("CONTENT_EDITOR")).token) });
   };
-  expect((await build(async () => ({ running: 2, max: 16, channels: [{ id: "x" }] }))).json().streaming).toEqual({ running: 2, max: 16 });
+  expect((await build(async () => ({ running: 2, max: 16, channels: [{ id: "x" }] }))).json().streaming).toEqual({ running: 2, max: 24, viewers: 3 }); // max is the console setting, not the service's last PUT
   expect((await build(async () => { throw new Error("down"); })).json().streaming).toBeNull();
   expect((await build(async () => null)).json().streaming).toBeNull();
 });

@@ -71,8 +71,14 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const channel = await db.iptvChannel.findUnique({ where: { id: parsed.data.channelId } });
     const plan = channel?.isActive ? outsideLg(channel) : null;
     if (!channel || plan?.playsOn !== "all") return reply.notFound("Channel is unavailable");
-    const refused = await startOrRefuse(channel, plan, reply);
-    if (refused) return refused;
+    let result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, await getIptvSettings(db));
+    if (result === "busy") {
+      // The guest's own previous channel may be holding the last slot: free it and try once more.
+      tickets.dropOthers(req.ip, channel.id);
+      result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, await getIptvSettings(db));
+    }
+    if (result === "busy") return reply.code(503).send({ message: BUSY });
+    if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
     return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8` };
   });
@@ -122,4 +128,5 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     reply.raw.once("close", () => body.destroy()); // viewer left mid-segment: stop reading from iptv-hls
     return reply.send(body);
   });
+  return { viewers: () => tickets.viewers() };
 }

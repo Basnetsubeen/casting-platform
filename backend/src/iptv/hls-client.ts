@@ -10,18 +10,18 @@ export class HlsClient {
   private agent: Agent | null = null;
   private readonly base: string;
 
-  constructor(private readonly opts: { socketPath: string; url?: string }) {
+  constructor(private readonly opts: { socketPath: string; url?: string; headersTimeoutMs?: number }) {
     this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
   }
 
-  private req(path: string, init: { method?: string; body?: unknown; timeout?: boolean } = {}) {
+  private req(path: string, init: { method?: string; body?: unknown; timeout?: boolean; signal?: AbortSignal } = {}) {
     if (!this.opts.url) this.agent ??= new Agent({ connect: { socketPath: this.opts.socketPath } });
     return fetch(`${this.base}${path}`, {
       method: init.method ?? "GET",
       headers: init.body === undefined ? undefined : { "content-type": "application/json" },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       dispatcher: this.opts.url ? undefined : this.agent!,
-      signal: init.timeout === false ? undefined : AbortSignal.timeout(TIMEOUT_MS),
+      signal: init.signal ?? (init.timeout === false ? undefined : AbortSignal.timeout(TIMEOUT_MS)),
     });
   }
 
@@ -40,7 +40,11 @@ export class HlsClient {
   /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */
   async fetchFile(id: string, file: string) {
     if ([id, file].some((p) => p === "." || p === "..")) throw new Error("bad path segment"); // encodeURIComponent leaves dots alone
-    const res = await this.req(`/channels/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { timeout: false });
+    // Only the wait for headers is limited; the body streams for as long as the viewer stays.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), this.opts.headersTimeoutMs ?? 10_000);
+    let res;
+    try { res = await this.req(`/channels/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { timeout: false, signal: abort.signal }); } finally { clearTimeout(timer); }
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => { headers[k] = v; });
     return { status: res.status, headers, body: res.body ? Readable.fromWeb(res.body as never) : null };

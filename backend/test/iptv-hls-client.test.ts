@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { createServer } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,4 +64,13 @@ it("rejects dot segments", async () => {
   await expect(client.fetchFile("c1", "..")).rejects.toThrow();
   await expect(client.fetchFile(".", "x.ts")).rejects.toThrow();
   await app.close();
+});
+
+it("fetchFile rejects when the service never sends headers", async () => {
+  const socketPath = join(mkdtempSync(join(tmpdir(), "hls-")), "s.sock");
+  const server = createServer(() => {}); // never answers
+  await new Promise<void>((r) => server.listen(socketPath, r));
+  await expect(new HlsClient({ socketPath, headersTimeoutMs: 50 }).fetchFile("c1", "x.ts")).rejects.toThrow();
+  server.closeAllConnections();
+  server.close();
 });

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 const hour = 60 * 60_000;
-type Entry = { channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number };
+type Entry = { channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number; lastSeen: number };
 
 /** Per-device watch tickets, in memory: a restart makes players ask for a new one. */
 export class Tickets {
@@ -21,7 +21,7 @@ export class Tickets {
     const now = this.now();
     const ticket = randomBytes(18).toString("base64url");
     // Added before evicting, so re-watching the evicted channel doesn't report it as unused.
-    this.entries.set(ticket, { channelId, ip, phone, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now });
+    this.entries.set(ticket, { channelId, ip, phone, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now, lastSeen: 0 });
     const mine: string[] = [];
     for (const [t, e] of this.entries) {
       if (e.expiresAt <= now) this.remove(t);
@@ -34,6 +34,7 @@ export class Tickets {
   check(ticket: string, ip: string): { channelId: string; phone: boolean } | null {
     const e = this.entries.get(ticket);
     if (!e || e.ip !== ip || e.expiresAt <= this.now()) return null;
+    e.lastSeen = this.now();
     return { channelId: e.channelId, phone: e.phone };
   }
 
@@ -54,6 +55,17 @@ export class Tickets {
     const now = this.now();
     for (const e of this.entries.values()) if (e.channelId === channelId && e.expiresAt > now) return true;
     return false;
+  }
+
+  /** Devices that fetched anything in the last 30 s, counted once per IP. */
+  viewers(): number {
+    const since = this.now() - 30_000;
+    return new Set([...this.entries.values()].filter((e) => e.lastSeen > since).map((e) => e.ip)).size;
+  }
+
+  /** Drops this IP's tickets for every channel but `channelId`. */
+  dropOthers(ip: string, channelId: string): void {
+    for (const [t, e] of this.entries) if (e.ip === ip && e.channelId !== channelId) this.remove(t);
   }
 
   drop(ticket: string): void {

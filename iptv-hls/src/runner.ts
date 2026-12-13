@@ -1,6 +1,6 @@
 import { spawn as cpSpawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import type { Readable } from "node:stream";
@@ -40,10 +40,12 @@ export class Runner {
   private idleMs: number;
   private ifaceAddress: (name: string) => string | null;
   private testInput: boolean;
+  private minFreeBytes: number;
+  private freeBytes: () => number;
   private channels = new Map<string, Channel>();
 
   constructor(opts: { spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
-    ifaceAddress: (name: string) => string | null; testInput?: boolean }) {
+    ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number }) {
     this.spawn = opts.spawn ?? realSpawn;
     this.root = opts.root;
     this.now = opts.now ?? Date.now;
@@ -52,6 +54,8 @@ export class Runner {
     this.idleMs = opts.idleMs ?? 60_000;
     this.ifaceAddress = opts.ifaceAddress;
     this.testInput = opts.testInput ?? false;
+    this.minFreeBytes = opts.minFreeBytes ?? 64 * 1024 * 1024;
+    this.freeBytes = opts.freeBytes ?? (() => { mkdirSync(this.root, { recursive: true }); const f = statfsSync(this.root); return f.bavail * f.bsize; });
   }
 
   start(id: string, req: StartRequest): "started" | "running" | "busy" | "no-interface" {
@@ -62,7 +66,8 @@ export class Runner {
     }
     const addr = this.testInput ? "127.0.0.1" : req.interfaceName ? this.ifaceAddress(req.interfaceName) : null;
     if (!addr) return "no-interface";
-    if (this.running() >= this.max) return "busy";
+    // The segment root is a RAM-backed tmpfs: a new channel must not start where ffmpeg could not write.
+    if (this.running() >= this.max || this.freeBytes() < this.minFreeBytes) return "busy";
     if (existing) {
       this.clearTimers(existing);
       clearTimeout(existing.idle);

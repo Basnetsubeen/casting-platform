@@ -472,7 +472,8 @@ const hlsClient = new HlsClient({
   socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
   url: process.env.IPTV_HLS_URL || undefined,
 });
-registerIptvRoutes(app, prisma, iptvHealth, hlsClient);
+const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
+registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
@@ -482,7 +483,6 @@ startReporter(
 registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);
 registerIptvGuide(app, prisma);
-registerIptvHls(app, prisma, iptvHealth, hlsClient);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();

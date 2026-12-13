@@ -49,6 +49,7 @@ class FakePortal implements PortalClient {
   async health() { return { ok: true, applied: true }; }
 }
 
+let routes: ReturnType<typeof registerIptvHls>;
 let app: FastifyInstance;
 let store: MemoryWifiStore;
 let t: number;
@@ -60,7 +61,7 @@ beforeEach(async () => {
   ({ app } = await buildTestApp((a) => {
     a.decorate("wifi", store);
     a.decorate("portal", new FakePortal());
-    registerIptvHls(a, db as unknown as PrismaClient, health, hls as unknown as HlsClient, { now: () => t });
+    routes = registerIptvHls(a, db as unknown as PrismaClient, health, hls as unknown as HlsClient, { now: () => t });
   }));
 });
 const session = (method: "TERMS" | "CODE") => store.startSession({
@@ -131,7 +132,7 @@ it("passes the service's 503 and Retry-After through; unreachable service is 503
 });
 
 it("watch maps busy, down and no-interface to the exact 503 messages; 404 for unknown or not playable", async () => {
-  hls.start.mockResolvedValueOnce("busy");
+  hls.start.mockResolvedValueOnce("busy").mockResolvedValueOnce("busy"); // busy again after the retry
   let res = await watch(TV_IP);
   expect(res.statusCode).toBe(503);
   expect(res.json().message).toBe("This channel is busy right now. Try another channel.");
@@ -145,7 +146,7 @@ it("watch maps busy, down and no-interface to the exact 503 messages; 404 for un
   expect((await watch(TV_IP, "nope")).statusCode).toBe(404);
   db.iptvChannel.findUnique.mockResolvedValueOnce({ ...rows[0], isActive: false });
   expect((await watch(TV_IP)).statusCode).toBe(404);
-  expect(hls.start).toHaveBeenCalledTimes(3);
+  expect(hls.start).toHaveBeenCalledTimes(4);
 });
 
 it("bad file names never reach the service", async () => {
@@ -266,4 +267,32 @@ it("a playlist 404 (iptv-hls restarted or idle-stopped) restarts the channel and
   res = await live(url.replace("index.m3u8", "seg7.ts"), TV_IP);
   expect(res.statusCode).toBe(404);
   expect(hls.start).not.toHaveBeenCalled();
+});
+
+it("a full appliance frees this IP's previous channel and retries; another IP's channel is kept", async () => {
+  const watchAs = async (ip: string, id: string) => {
+    db.iptvChannel.findUnique.mockImplementationOnce(async () => ({ ...rows[0], id }));
+    return watch(ip, id);
+  };
+  expect((await watchAs("10.20.0.9", "o1")).statusCode).toBe(200);
+  expect((await watchAs(TV_IP, "m1")).statusCode).toBe(200);
+  hls.start.mockClear();
+  hls.stop.mockClear();
+  hls.start.mockResolvedValueOnce("busy").mockResolvedValueOnce("started");
+  expect((await watchAs(TV_IP, "m2")).statusCode).toBe(200);
+  expect(hls.start).toHaveBeenCalledTimes(2);
+  expect(hls.stop.mock.calls.map(([id]) => id)).toEqual(["m1"]);
+  // still busy after freeing: the guest gets the busy message
+  hls.start.mockResolvedValueOnce("busy").mockResolvedValueOnce("busy");
+  expect((await watchAs(TV_IP, "m3")).statusCode).toBe(503);
+  expect(hls.stop.mock.calls.map(([id]) => id)).not.toContain("o1");
+});
+
+it("viewers() on the registration counts recent /live fetches", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  expect(routes.viewers()).toBe(0);
+  await live(url, TV_IP);
+  expect(routes.viewers()).toBe(1);
+  t += 30_000;
+  expect(routes.viewers()).toBe(0);
 });
