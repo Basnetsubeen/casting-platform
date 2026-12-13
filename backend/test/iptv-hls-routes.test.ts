@@ -1,0 +1,181 @@
+import { Readable } from "node:stream";
+import type { PrismaClient } from "@prisma/client";
+import type { FastifyInstance } from "fastify";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { AllowEntry, PortalClient } from "../src/portal-client.js";
+import { MemoryWifiStore } from "../src/wifi-store.js";
+import type { HlsClient } from "../src/iptv/hls-client.js";
+import { registerIptvHls } from "../src/iptv/hls-routes.js";
+import { noHealth, type ChannelHealth } from "../src/iptv/routes.js";
+import { buildTestApp } from "./helpers.js";
+
+const GUEST_IP = "10.10.20.37";
+const TV_IP = "10.20.0.5";
+const MAC = "aa:bb:cc:dd:ee:01";
+const SIGN_IN = "Sign in to the hotel Wi-Fi to watch TV.";
+const GUESTS = "Live TV is for hotel guests. Ask the front desk for a Wi-Fi code.";
+const rows = [
+  { id: "c1", number: 1, name: "News", kind: "TV", source: "udp://239.1.1.1:1234", backupSource: null, guideId: "news", isActive: true },
+  { id: "c2", number: 2, name: "Old", kind: "TV", source: "udp://239.9.9.9:1234", backupSource: null, guideId: "old", isActive: true },
+];
+const playable = (c: { source: string }) => c.source.startsWith("udp://239.1.");
+const health: ChannelHealth = {
+  ...noHealth,
+  outsideLg: (c) => ({ playsOn: playable(c) ? "all" : "lg-only-mpeg2", order: [c.source], aac: () => true }),
+};
+let settings: { phoneLiveTv: boolean };
+const db = {
+  iptvChannel: {
+    findMany: vi.fn(async () => rows),
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => rows.find((r) => r.id === where.id) ?? null),
+  },
+  siteConfig: { findUnique: async () => ({ id: "iptv", payload: settings }) },
+  iptvGuideProgramme: {
+    findMany: vi.fn(async () => [
+      { guideId: "news", startsAt: new Date(), endsAt: new Date(Date.now() + 3600_000), title: "N", description: null },
+      { guideId: "old", startsAt: new Date(), endsAt: new Date(Date.now() + 3600_000), title: "O", description: null },
+    ]),
+  },
+};
+const hls = {
+  start: vi.fn(async () => "started"),
+  fetchFile: vi.fn(async () => ({ status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\n"]) })),
+};
+class FakePortal implements PortalClient {
+  async putAllowlist(_e: AllowEntry[]) {}
+  async counters() { return []; }
+  async lookup(ip: string) { return ip === GUEST_IP ? MAC : null; }
+  async health() { return { ok: true, applied: true }; }
+}
+
+let app: FastifyInstance;
+let store: MemoryWifiStore;
+let t: number;
+beforeEach(async () => {
+  vi.clearAllMocks();
+  settings = { phoneLiveTv: true };
+  t = Date.parse("2026-12-13T12:00:00Z");
+  store = new MemoryWifiStore();
+  ({ app } = await buildTestApp((a) => {
+    a.decorate("wifi", store);
+    a.decorate("portal", new FakePortal());
+    registerIptvHls(a, db as unknown as PrismaClient, health, hls as unknown as HlsClient, { now: () => t });
+  }));
+});
+const session = (method: "TERMS" | "CODE") => store.startSession({
+  mac: MAC, ip: GUEST_IP, method, planId: "p", codeId: null, downKbps: 1, upKbps: 1, startedAt: new Date(), expiresAt: new Date(Date.now() + 3600_000),
+});
+const watch = (remoteAddress: string, channelId = "c1") => app.inject({ method: "POST", url: "/api/iptv/watch", payload: { channelId }, remoteAddress });
+const live = (url: string, remoteAddress: string) => app.inject({ url, remoteAddress });
+
+it("lists hide source and non-playable channels; the guide is limited to them", async () => {
+  const res = await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: TV_IP });
+  expect(res.statusCode).toBe(200);
+  expect(res.headers["cache-control"]).toBe("no-store");
+  expect(res.json()).toEqual([{ id: "c1", number: 1, name: "News", kind: "TV" }]);
+  expect(res.body).not.toContain("239.");
+  const guide = await app.inject({ url: "/api/iptv/hls/guide", remoteAddress: TV_IP });
+  expect(guide.statusCode).toBe(200);
+  expect(Object.keys(guide.json())).toEqual(["c1"]);
+  expect(guide.json().c1[0].title).toBe("N");
+});
+
+it("guest Wi-Fi matrix: off, no session, TERMS, CODE", async () => {
+  settings = { phoneLiveTv: false };
+  await session("CODE");
+  for (const res of [await watch(GUEST_IP), await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: GUEST_IP })]) {
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe(SIGN_IN);
+  }
+  settings = { phoneLiveTv: true };
+  await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
+  let res = await watch(GUEST_IP);
+  expect(res.statusCode).toBe(403);
+  expect(res.json().message).toBe(SIGN_IN);
+  await session("TERMS");
+  res = await app.inject({ url: "/api/iptv/hls/guide", remoteAddress: GUEST_IP });
+  expect(res.statusCode).toBe(403);
+  expect(res.json().message).toBe(GUESTS);
+  await session("CODE");
+  res = await watch(GUEST_IP);
+  expect(res.statusCode).toBe(200);
+  expect(res.json().url).toMatch(/^\/live\/[\w-]+\/index\.m3u8$/);
+  expect((await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: GUEST_IP })).statusCode).toBe(200);
+});
+
+it("a TV-network IP gets 200 and the playlist streams through", async () => {
+  const res = await watch(TV_IP);
+  expect(res.statusCode).toBe(200);
+  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }));
+  const file = await live(res.json().url, TV_IP);
+  expect(file.statusCode).toBe(200);
+  expect(file.headers["content-type"]).toBe("application/vnd.apple.mpegurl");
+  expect(file.headers["cache-control"]).toBe("no-cache");
+  expect(file.body).toBe("#EXTM3U\n");
+  expect(hls.fetchFile).toHaveBeenCalledWith("c1", "index.m3u8");
+  expect((await live(res.json().url, "10.20.0.6")).statusCode).toBe(403);
+  expect((await live("/live/unknown/index.m3u8", TV_IP)).statusCode).toBe(403);
+});
+
+it("passes the service's 503 and Retry-After through; unreachable service is 503", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  hls.fetchFile.mockResolvedValueOnce({ status: 503, headers: { "retry-after": "1" }, body: Readable.from([]) });
+  let res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(503);
+  expect(res.headers["retry-after"]).toBe("1");
+  hls.fetchFile.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+  res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(503);
+  expect(res.json().message).toBe("This channel isn't available right now.");
+});
+
+it("watch maps busy, down and no-interface to the exact 503 messages; 404 for unknown or not playable", async () => {
+  hls.start.mockResolvedValueOnce("busy");
+  let res = await watch(TV_IP);
+  expect(res.statusCode).toBe(503);
+  expect(res.json().message).toBe("This channel is busy right now. Try another channel.");
+  for (const result of ["down", "no-interface"]) {
+    hls.start.mockResolvedValueOnce(result);
+    res = await watch(TV_IP);
+    expect(res.statusCode).toBe(503);
+    expect(res.json().message).toBe("This channel isn't available right now.");
+  }
+  expect((await watch(TV_IP, "c2")).statusCode).toBe(404);
+  expect((await watch(TV_IP, "nope")).statusCode).toBe(404);
+  db.iptvChannel.findUnique.mockResolvedValueOnce({ ...rows[0], isActive: false });
+  expect((await watch(TV_IP)).statusCode).toBe(404);
+  expect(hls.start).toHaveBeenCalledTimes(3);
+});
+
+it("bad file names never reach the service", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  const base = url.replace("index.m3u8", "");
+  for (const file of ["..%2f..%2fetc%2fpasswd", "seg1.mp4", "..", "seg1234567890.ts", "index.m3u8x"]) {
+    expect((await live(base + file, TV_IP)).statusCode).toBe(404);
+  }
+  expect((await live("/live/t/..%2f..%2fetc%2fpasswd", TV_IP)).statusCode).toBe(404);
+  expect(hls.fetchFile).not.toHaveBeenCalled();
+  expect((await live(base + "seg42.ts", TV_IP)).statusCode).toBe(200);
+  expect(hls.fetchFile).toHaveBeenCalledWith("c1", "seg42.ts");
+});
+
+it("an ended session stops a phone ticket within 30 s", async () => {
+  await session("CODE");
+  const { url } = (await watch(GUEST_IP)).json();
+  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
+  await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
+  t += 29_999;
+  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
+  t += 1;
+  expect((await live(url, GUEST_IP)).statusCode).toBe(403);
+  await session("CODE");
+  expect((await live(url, GUEST_IP)).statusCode).toBe(403); // dropped, not just refused
+});
+
+it("31 watch requests in a minute is 429", async () => {
+  for (let i = 0; i < 30; i++) expect((await watch(TV_IP)).statusCode).toBe(200);
+  expect((await watch(TV_IP)).statusCode).toBe(429);
+  expect((await watch("10.20.0.6")).statusCode).toBe(200);
+  t += 60_000;
+  expect((await watch(TV_IP)).statusCode).toBe(200);
+});

@@ -2,14 +2,30 @@ import type { PrismaClient } from "@prisma/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { IptvPlaybackDiagnostics, registerIptvPlayback } from "../src/iptv/playback.js";
 import { noHealth } from "../src/iptv/routes.js";
+import type { AllowEntry, PortalClient } from "../src/portal-client.js";
+import { MemoryWifiStore } from "../src/wifi-store.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const channels = { findUnique: vi.fn(), findMany: vi.fn() };
 const row = { id: "c1", number: 1, name: "A", kind: "TV", source: "udp://239.1.1.5:1234", backupSource: "udp://239.1.1.6:1234", isActive: true };
 const post = (app: Awaited<ReturnType<typeof setup>>["app"], payload: unknown) => app.inject({ method: "POST", url: "/api/iptv/playback", payload: payload as object });
 
+const GUEST_MAC = "aa:bb:cc:dd:ee:07";
+class FakePortal implements PortalClient {
+  async putAllowlist(_e: AllowEntry[]) {}
+  async counters() { return []; }
+  async lookup(ip: string) { return ip === "10.10.20.7" ? GUEST_MAC : null; }
+  async health() { return { ok: true, applied: true }; }
+}
+let wifi: MemoryWifiStore;
 async function setup() {
-  const { app, tokenFor } = await buildTestApp((a) => registerIptvPlayback(a, { iptvChannel: channels } as unknown as PrismaClient, noHealth));
+  wifi = new MemoryWifiStore();
+  const db = { iptvChannel: channels, siteConfig: { findUnique: async () => ({ id: "iptv", payload: { phoneLiveTv: true } }) } };
+  const { app, tokenFor } = await buildTestApp((a) => {
+    a.decorate("wifi", wifi);
+    a.decorate("portal", new FakePortal());
+    registerIptvPlayback(a, db as unknown as PrismaClient, noHealth);
+  });
   return { app, tokenFor };
 }
 beforeEach(() => {
@@ -54,20 +70,27 @@ it("429 after 60 reports per IP per minute; admin route needs a role", async () 
   expect((await app.inject({ method: "GET", url: "/api/admin/iptv/playback" })).statusCode).toBe(401);
 });
 
-it("403 for guest Wi-Fi before validation, rate limit or DB", async () => {
+it("403 for guest Wi-Fi without a code session, before validation, rate limit or DB", async () => {
   const { app } = await setup();
   const body = { channelId: "c1", event: "started", source: "primary" };
   for (const remoteAddress of ["10.10.20.7", "::ffff:10.10.20.7"]) {
     for (const payload of [body, { junk: 1 }]) {
       const res = await app.inject({ method: "POST", url: "/api/iptv/playback", payload, remoteAddress });
       expect(res.statusCode).toBe(403);
-      expect(res.json().message).toBe("Live TV isn't available on guest Wi-Fi.");
+      expect(res.json().message).toBe("Sign in to the hotel Wi-Fi to watch TV.");
     }
   }
   expect(channels.findUnique).not.toHaveBeenCalled();
   // 60 guest posts did not use the counters: the default-IP budget is still full.
   for (let i = 0; i < 60; i++) await app.inject({ method: "POST", url: "/api/iptv/playback", payload: body, remoteAddress: "10.10.20.7" });
   for (let i = 0; i < 60; i++) expect((await post(app, body)).statusCode).toBe(204);
+});
+
+it("a guest-Wi-Fi phone with a CODE session can report", async () => {
+  const { app } = await setup();
+  await wifi.startSession({ mac: GUEST_MAC, ip: "10.10.20.7", method: "CODE", planId: "p", codeId: null, downKbps: 1, upKbps: 1, startedAt: new Date(), expiresAt: new Date(Date.now() + 3600_000) });
+  const res = await app.inject({ method: "POST", url: "/api/iptv/playback", payload: { channelId: "c1", event: "started", source: "primary" }, remoteAddress: "10.10.20.7" });
+  expect(res.statusCode).toBe(204);
 });
 
 it("21 TVs at their limit still leave room for another TV", async () => {

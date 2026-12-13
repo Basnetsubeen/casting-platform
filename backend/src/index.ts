@@ -47,6 +47,7 @@ import { registerIptvRoutes } from "./iptv/routes.js";
 import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
 import { registerIptvPlayback } from "./iptv/playback.js";
+import { registerIptvHls } from "./iptv/hls-routes.js";
 
 const app = Fastify({ logger: true });
 const port = Number(process.env.BACKEND_PORT ?? 4000);
@@ -444,7 +445,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
-registerPortalRoutes(app);
+registerPortalRoutes(app, prisma);
 registerWifiRoutes(app);
 registerTvRoutes(app, prisma);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
@@ -465,7 +466,6 @@ const hlsClient = new HlsClient({
   socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
   url: process.env.IPTV_HLS_URL || undefined,
 });
-void hlsClient; // used by the watch-ticket and /live/ routes
 registerIptvRoutes(app, prisma, iptvHealth);
 startReporter(
   app, prisma,
@@ -476,6 +476,7 @@ startReporter(
 registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);
 registerIptvGuide(app, prisma);
+registerIptvHls(app, prisma, iptvHealth, hlsClient);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();

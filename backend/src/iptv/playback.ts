@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission } from "../auth.js";
-import { fromGuestWifi } from "../guest-network.js";
+import { guestAccess } from "./guest-access.js";
 import type { ChannelHealth } from "./routes.js";
 
 const target = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
@@ -70,7 +70,8 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
   const sources = new Map<string, number>(); // cleared every minute, so it cannot outgrow 1024 entries
   // Unauthenticated: guest TVs post here, so the body is strict, bounded and rate limited.
   app.post("/api/iptv/playback", { bodyLimit: 1024 }, async (req, reply) => {
-    if (fromGuestWifi(req.ip)) return reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." });
+    const access = await guestAccess(app, db, req.ip);
+    if (!access.ok) return reply.code(403).send({ message: access.message });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid playback report");
     const now = Math.floor(Date.now() / 60_000);

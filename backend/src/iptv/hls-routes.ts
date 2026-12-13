@@ -1,0 +1,98 @@
+import type { PrismaClient } from "@prisma/client";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { channelScope } from "../fleet/editions.js";
+import { guestAccess } from "./guest-access.js";
+import { guideFor } from "./guide.js";
+import type { HlsClient } from "./hls-client.js";
+import { noHealth, type ChannelHealth } from "./routes.js";
+import { getIptvSettings } from "./settings.js";
+import { Tickets } from "./tickets.js";
+
+const UNAVAILABLE = "This channel isn't available right now.";
+const BUSY = "This channel is busy right now. Try another channel.";
+const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
+const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/) }).strict();
+const listFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true, guideId: true } as const;
+
+/** The HLS lineup for Samsung/Android TVs and guests' phones, and the ticketed /live/ proxy to iptv-hls. */
+export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls: HlsClient, opts: { now?: () => number } = {}) {
+  const now = opts.now ?? Date.now;
+  const tickets = new Tickets(now);
+  const outsideLg = (c: Parameters<NonNullable<ChannelHealth["outsideLg"]>>[0]) => health.outsideLg?.(c) ?? noHealth.outsideLg!(c);
+  const refuse = async (req: FastifyRequest, reply: FastifyReply) => {
+    const access = await guestAccess(app, db, req.ip);
+    if (!access.ok) reply.code(403).send({ message: access.message });
+    return access;
+  };
+  // Multicast addresses are read for the playability check only; they never leave this file.
+  const playable = async (query: unknown) =>
+    (await db.iptvChannel.findMany({ where: { isActive: true, ...await channelScope(db, query) }, orderBy: { number: "asc" }, select: listFields }))
+      .filter((c) => outsideLg(c).playsOn === "all");
+
+  app.get("/api/iptv/hls/channels", async (req, reply) => {
+    if (!(await refuse(req, reply)).ok) return reply;
+    reply.header("Cache-Control", "no-store");
+    return (await playable(req.query)).map(({ id, number, name, kind }) => ({ id, number, name, kind }));
+  });
+
+  app.get("/api/iptv/hls/guide", async (req, reply) => {
+    if (!(await refuse(req, reply)).ok) return reply;
+    reply.header("Cache-Control", "no-store");
+    return guideFor(db, await playable(req.query), now());
+  });
+
+  let minute = -1;
+  const watchers = new Map<string, number>(); // cleared every minute, so it cannot outgrow 1024 entries
+  app.post("/api/iptv/watch", { bodyLimit: 1024 }, async (req, reply) => {
+    // Limited before the guest check so a flood can't turn into portal lookups.
+    const m = Math.floor(now() / 60_000);
+    if (m !== minute) {
+      minute = m;
+      watchers.clear();
+    }
+    const used = watchers.get(req.ip) ?? 0;
+    if (used >= 30 || (!used && watchers.size >= 1024)) return reply.tooManyRequests();
+    watchers.set(req.ip, used + 1);
+    const access = await refuse(req, reply);
+    if (!access.ok) return reply;
+    const parsed = watchBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Invalid channel");
+    const channel = await db.iptvChannel.findUnique({ where: { id: parsed.data.channelId } });
+    const plan = channel?.isActive ? outsideLg(channel) : null;
+    if (!channel || plan?.playsOn !== "all") return reply.notFound("Channel is unavailable");
+    const result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, await getIptvSettings(db));
+    if (result === "busy") return reply.code(503).send({ message: BUSY });
+    if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
+    reply.header("Cache-Control", "no-store");
+    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8` };
+  });
+
+  app.get("/live/:ticket/:file", async (req, reply) => {
+    const { ticket, file } = req.params as { ticket: string; file: string };
+    if (!FILE.test(file)) return reply.notFound();
+    const held = tickets.check(ticket, req.ip);
+    if (!held) return reply.forbidden();
+    if (held.phone && tickets.due(ticket, 30_000) && !(await guestAccess(app, db, req.ip)).ok) {
+      tickets.drop(ticket);
+      return reply.forbidden();
+    }
+    let upstream;
+    try {
+      upstream = await hls.fetchFile(held.channelId, file);
+    } catch {
+      return reply.code(503).send({ message: UNAVAILABLE });
+    }
+    const { status, headers, body } = upstream;
+    reply.code(status);
+    if (headers["content-type"]) reply.type(headers["content-type"]);
+    if (headers["retry-after"]) reply.header("Retry-After", headers["retry-after"]);
+    if (status !== 200 || !body) {
+      body?.destroy();
+      return reply.send();
+    }
+    if (file === "index.m3u8") reply.header("Cache-Control", "no-cache");
+    reply.raw.once("close", () => body.destroy()); // viewer left mid-segment: stop reading from iptv-hls
+    return reply.send(body);
+  });
+}

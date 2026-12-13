@@ -11,6 +11,28 @@ const bodyLimit = 8 * 1024 * 1024;
 const fields = { guideId: true, startsAt: true, endsAt: true, title: true, description: true } as const;
 type Programme = Prisma.IptvGuideProgrammeGetPayload<{ select: typeof fields }>;
 
+/** Up to 24 programmes per channel over the next 12 hours, keyed by channel id. */
+export async function guideFor(db: PrismaClient, channels: { id: string; guideId: string | null }[], now: number) {
+  const ids = [...new Set(channels.flatMap((c) => (c.guideId ? [c.guideId] : [])))];
+  if (!ids.length) return {};
+  const rows = await db.iptvGuideProgramme.findMany({
+    where: { guideId: { in: ids }, startsAt: { lt: new Date(now + 12 * hour) }, endsAt: { gt: new Date(now) } },
+    orderBy: { startsAt: "asc" },
+    select: fields,
+    take: maxProgrammes,
+  });
+  const byGuide = new Map<string, Omit<Programme, "guideId">[]>();
+  for (const { guideId, ...entry } of rows) {
+    const entries = byGuide.get(guideId) ?? [];
+    if (entries.length < 24) entries.push(entry);
+    byGuide.set(guideId, entries);
+  }
+  return Object.fromEntries(channels.flatMap(({ id, guideId }) => {
+    const entries = guideId ? byGuide.get(guideId) : undefined;
+    return entries?.length ? [[id, entries]] : [];
+  }));
+}
+
 export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock = Date.now) {
   // Own plugin scope so the XML parsers don't leak into other routes.
   void app.register(async (scope) => {
@@ -20,26 +42,8 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
     scope.get("/api/iptv/guide", async (req, reply) => {
       if (fromGuestWifi(req.ip)) return reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." });
       reply.header("Cache-Control", "no-store");
-      const now = clock();
       const channels = await db.iptvChannel.findMany({ where: { isActive: true, ...await channelScope(db, req.query), guideId: { not: null } }, select: { id: true, guideId: true } });
-      const ids = [...new Set(channels.flatMap((c) => (c.guideId ? [c.guideId] : [])))];
-      if (!ids.length) return {};
-      const rows = await db.iptvGuideProgramme.findMany({
-        where: { guideId: { in: ids }, startsAt: { lt: new Date(now + 12 * hour) }, endsAt: { gt: new Date(now) } },
-        orderBy: { startsAt: "asc" },
-        select: fields,
-        take: maxProgrammes,
-      });
-      const byGuide = new Map<string, Omit<Programme, "guideId">[]>();
-      for (const { guideId, ...entry } of rows) {
-        const entries = byGuide.get(guideId) ?? [];
-        if (entries.length < 24) entries.push(entry);
-        byGuide.set(guideId, entries);
-      }
-      return Object.fromEntries(channels.flatMap(({ id, guideId }) => {
-        const entries = guideId ? byGuide.get(guideId) : undefined;
-        return entries?.length ? [[id, entries]] : [];
-      }));
+      return guideFor(db, channels, clock());
     });
 
     // Checked in onRequest so an anonymous upload is refused before the body is read.
