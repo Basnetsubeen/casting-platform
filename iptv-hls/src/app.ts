@@ -12,7 +12,7 @@ const body = z.object({
   kind: z.enum(["TV", "RADIO"]),
   sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), audioIsAac: z.boolean() })).min(1).max(16),
   interfaceName: z.string().min(1).max(64).nullable(),
-  maxChannels: z.number().int().min(0).max(1000),
+  maxChannels: z.number().int().min(1).max(64),
 });
 
 export function buildApp(runner: Runner) {
@@ -33,11 +33,11 @@ export function buildApp(runner: Runner) {
     const { id, file } = req.params;
     const state = runner.state(id);
     if (!FILE.test(file) || state === "stopped") return reply.notFound();
+    runner.touch(id); // any fetch, including a 503 while starting, keeps the channel alive
     if (state === "failed") return reply.code(410).send();
     if (state === "starting") return reply.code(503).header("Retry-After", "1").send();
     const p = runner.file(id, file);
     if (!p) return reply.notFound();
-    runner.touch(id);
     return reply.type(file.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t").send(createReadStream(p));
   });
   app.delete<{ Params: { id: string } }>("/channels/:id", async (req, reply) => {

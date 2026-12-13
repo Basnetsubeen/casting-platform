@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { Runner } from "../src/runner.js";
 
-function setup(opts: { firstSegmentMs?: number } = {}) {
+function setup(opts: { firstSegmentMs?: number; idleMs?: number } = {}) {
   const procs: { args: string[]; produce: () => void }[] = [];
   const runner = new Runner({
     root: mkdtempSync(path.join(os.tmpdir(), "iptv-hls-app-")), maxChannels: 4, ifaceAddress: () => "10.0.0.2", ...opts,
@@ -46,6 +46,17 @@ describe("app", () => {
     await runner.stopAll();
   });
 
+  it("a fetch while starting also resets the idle timer", async () => {
+    const { app, runner } = setup({ idleMs: 300 });
+    await app.inject({ method: "PUT", url: "/channels/c1", payload: body });
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      expect((await app.inject({ method: "GET", url: "/channels/c1/index.m3u8" })).statusCode).toBe(503);
+    }
+    expect(runner.state("c1")).toBe("starting");
+    await runner.stopAll();
+  });
+
   it("only index.m3u8 and segN.ts are served", async () => {
     const { app, runner, procs } = setup();
     await app.inject({ method: "PUT", url: "/channels/c1", payload: body });
@@ -77,7 +88,7 @@ describe("app", () => {
     const { app } = setup();
     for (const [method, url] of [["PUT", "/channels/a.b"], ["GET", "/channels/a%20b/index.m3u8"], ["DELETE", `/channels/${"x".repeat(65)}`]] as const)
       expect((await app.inject({ method, url, payload: method === "PUT" ? body : undefined })).statusCode, url).toBe(400);
-    for (const payload of [{}, { ...body, kind: "X" }, { ...body, sources: [] }, { ...body, sources: [{ url: "udp://10.0.0.1:1", audioIsAac: true }] }, { ...body, maxChannels: -1 }])
+    for (const payload of [{}, { ...body, kind: "X" }, { ...body, sources: [] }, { ...body, sources: [{ url: "udp://10.0.0.1:1", audioIsAac: true }] }, { ...body, maxChannels: 0 }, { ...body, maxChannels: 65 }, { ...body, maxChannels: 1.5 }])
       expect((await app.inject({ method: "PUT", url: "/channels/c1", payload })).statusCode).toBe(400);
   });
 

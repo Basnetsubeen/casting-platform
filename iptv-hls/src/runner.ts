@@ -1,6 +1,6 @@
 import { spawn as cpSpawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import type { Readable } from "node:stream";
@@ -63,7 +63,10 @@ export class Runner {
     const addr = this.testInput ? "127.0.0.1" : req.interfaceName ? this.ifaceAddress(req.interfaceName) : null;
     if (!addr) return "no-interface";
     if (this.running() >= this.max) return "busy";
-    if (existing) this.clearTimers(existing);
+    if (existing) {
+      this.clearTimers(existing);
+      clearTimeout(existing.idle);
+    }
     const ch: Channel = { id, req, addr, index: 0, state: "starting", proc: null, log: { since: this.now(), lines: 0 } };
     this.channels.set(id, ch);
     this.touch(id);
@@ -131,15 +134,22 @@ export class Runner {
 
   private launch(ch: Channel): void {
     const dir = this.dir(ch.id);
-    rmSync(dir, { recursive: true, force: true });
     if (ch.index >= ch.req.sources.length) {
+      rmSync(dir, { recursive: true, force: true });
       ch.state = "failed";
       return;
     }
-    mkdirSync(dir, { recursive: true });
+    // Mid-stream (was ready): keep the old segments and playlist for players, continue numbering after them.
+    const startNumber = ch.state === "ready" ? nextSegment(dir) : undefined;
+    if (startNumber === undefined) {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      ch.state = "starting";
+    }
+    const playlist = path.join(dir, "index.m3u8");
     const src = ch.req.sources[ch.index];
-    ch.state = "starting";
-    const proc = this.spawn(ffmpegArgs({ source: src.url, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, outDir: dir, testInput: this.testInput }));
+    const proc = this.spawn(ffmpegArgs({ source: src.url, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, outDir: dir,
+      testInput: this.testInput, startNumber }));
     ch.proc = proc;
     proc.once("exit", () => exited.add(proc));
     // Only the current process of a live channel may move it on; killed or replaced ones are ignored.
@@ -154,7 +164,8 @@ export class Runner {
     proc.on("error", (err) => { console.error(`[${ch.id}] ffmpeg: ${err.message}`); if (current()) next(); });
     if (proc.stderr) readline.createInterface({ input: proc.stderr }).on("line", (line) => this.logLine(ch, line));
     ch.poll = setInterval(() => {
-      if (current() && existsSync(path.join(dir, "index.m3u8"))) {
+      // After a switch the old playlist is still there; wait until it lists the new source's first segment.
+      if (current() && existsSync(playlist) && (startNumber === undefined || readFileSync(playlist, "utf8").includes(`seg${startNumber}.ts`))) {
         ch.state = "ready";
         this.clearTimers(ch);
       }
@@ -175,6 +186,11 @@ export class Runner {
 }
 
 const exited = new WeakSet<Proc>();
+
+function nextSegment(dir: string): number {
+  const ns = readdirSync(dir).map((f) => /^seg(\d{1,9})\.ts$/.exec(f)?.[1]).filter((n) => n !== undefined).map(Number);
+  return ns.length ? Math.max(...ns) + 1 : 0;
+}
 
 // SIGTERM, then SIGKILL after 2 s; resolves once the process has exited.
 function kill(proc: Proc): Promise<void> {

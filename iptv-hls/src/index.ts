@@ -17,8 +17,8 @@ const testInput = process.env.IPTV_HLS_TEST_INPUT === "1";
 const ifaceAddress = (name: string) => os.networkInterfaces()[name]?.find((a) => a.family === "IPv4")?.address ?? null;
 
 async function main(): Promise<void> {
-  // maxChannels arrives with every PUT; nothing starts before the first one.
-  const runner = new Runner({ root, maxChannels: 0, ifaceAddress, testInput });
+  // Every PUT sets maxChannels; 16 is the spec default until then.
+  const runner = new Runner({ root, maxChannels: 16, ifaceAddress, testInput });
   const app = buildApp(runner);
   await fs.rm(root, { recursive: true, force: true }); // leftovers from a crashed run
   await fs.mkdir(root, { recursive: true });

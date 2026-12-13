@@ -10,9 +10,10 @@ class FakeProc extends EventEmitter {
   exited = false;
   constructor(public args: string[], public stubborn = false) { super(); }
   get outDir() { return path.dirname(this.args[this.args.length - 1]); }
-  produce() {
-    writeFileSync(path.join(this.outDir, "seg0.ts"), Buffer.from([0x47]));
-    writeFileSync(path.join(this.outDir, "index.m3u8"), "#EXTM3U\nseg0.ts\n");
+  get startNumber() { const i = this.args.indexOf("-start_number"); return i < 0 ? 0 : Number(this.args[i + 1]); }
+  produce(n = this.startNumber) {
+    writeFileSync(path.join(this.outDir, `seg${n}.ts`), Buffer.from([0x47]));
+    writeFileSync(path.join(this.outDir, "index.m3u8"), `#EXTM3U\nseg${n}.ts\n`);
   }
   exit(code: number | null = 0) { if (!this.exited) { this.exited = true; this.emit("exit", code, null); } }
   kill(sig: NodeJS.Signals = "SIGTERM") {
@@ -30,8 +31,8 @@ describe("Runner", () => {
   let procs: FakeProc[];
   let root: string;
   let stubborn: boolean;
-  const make = (o: { maxChannels?: number } = {}) => new Runner({
-    root, maxChannels: o.maxChannels ?? 4, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { maxChannels?: number; idleMs?: number } = {}) => new Runner({
+    root, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); procs.push(p); return p; },
   });
 
@@ -47,7 +48,7 @@ describe("Runner", () => {
     const r = make();
     expect(r.start("c1", tv(A))).toBe("started");
     expect(r.state("c1")).toBe("starting");
-    expect(procs[0].args).toContain("udp://@239.1.1.1:1234?localaddr=10.0.0.2&fifo_size=1000000&overrun_nonfatal=1");
+    expect(procs[0].args).toContain("udp://@239.1.1.1:1234?localaddr=10.0.0.2&fifo_size=1000000&overrun_nonfatal=1&timeout=10000000");
     expect(procs[0].outDir).toBe(path.join(root, "c1"));
     procs[0].produce();
     await vi.advanceTimersByTimeAsync(300);
@@ -83,11 +84,56 @@ describe("Runner", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(procs).toHaveLength(2);
     expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
-    expect(r.state("c1")).toBe("starting");
-    expect(existsSync(path.join(root, "c1", "index.m3u8"))).toBe(false);
     procs[1].exit(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(r.state("c1")).toBe("failed");
+    expect(existsSync(path.join(root, "c1"))).toBe(false);
+  });
+
+  it("a mid-stream switch keeps the folder, continues numbering and stays ready", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce(0);
+    procs[0].produce(1);
+    procs[0].produce(2);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(procs[0].args).not.toContain("-start_number");
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.state("c1")).toBe("ready");
+    expect(existsSync(path.join(root, "c1", "seg2.ts"))).toBe(true);
+    expect(procs[1].startNumber).toBe(3);
+    expect(procs[1].args.join(" ")).toContain("delete_segments+omit_endlist+discont_start");
+    // The old playlist must not count as the new source's first segment.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(procs[1].signals).toEqual(["SIGTERM"]);
+    expect(r.state("c1")).toBe("failed");
+  });
+
+  it("a mid-stream switch is ready again once the new source writes its first segment", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce(0);
+    await vi.advanceTimersByTimeAsync(300);
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    procs[1].produce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(procs[1].signals).toEqual([]);
+    expect(r.state("c1")).toBe("ready");
+  });
+
+  it("restart after failed survives past the old idle deadline", async () => {
+    const r = make({ idleMs: 1000 });
+    r.start("c1", { ...tv(A), interfaceName: "eth1" });
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.state("c1")).toBe("failed");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.start("c1", tv(A))).toBe("started");
+    procs[1].produce();
+    for (let i = 0; i < 15; i++) { await vi.advanceTimersByTimeAsync(100); r.touch("c1"); }
+    expect(r.state("c1")).toBe("ready");
   });
 
   it("60 s with no touch kills the process and removes the folder", async () => {
