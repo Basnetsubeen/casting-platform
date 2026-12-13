@@ -191,6 +191,9 @@ export class Runner {
     // Only a hardware conversion uses VAAPI, so only its stderr can name a hardware fault.
     const hardware = convert && this.encoder.encoder === "hardware";
     let hwFault = false;
+    // Once this process has written its first segment the hardware works; routine "[h264_vaapi @ ...]" warnings
+    // and a later exit are a source problem, not a hardware fault.
+    let produced = false;
     const proc = this.spawn(ffmpegArgs({ source: src.url, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, outDir: dir,
       testInput: this.testInput, startNumber, video: src.video, encoder: this.encoder.encoder }));
     ch.proc = proc;
@@ -212,7 +215,7 @@ export class Runner {
       if (decided || !hasExited || !stderrEnded) return;
       decided = true;
       if (!current()) return;
-      if (!hwFault) return next();
+      if (!hwFault || produced) return next();
       // The encoder, not the source, failed: the whole service drops to software and this source restarts at once.
       console.error(`[${ch.id}] hardware encoder fault; switching to software`);
       this.encoder = { encoder: "software", reason: HW_FAULT_REASON };
@@ -223,13 +226,14 @@ export class Runner {
     proc.on("exit", () => { hasExited = true; settle(); });
     proc.on("error", (err) => { console.error(`[${ch.id}] ffmpeg: ${err.message}`); if (current()) next(); });
     if (proc.stderr) readline.createInterface({ input: proc.stderr }).on("line", (line) => {
-      if (hardware && HW_FAULT.test(line)) hwFault = true;
+      if (hardware && !produced && HW_FAULT.test(line)) hwFault = true;
       this.logLine(ch, line);
     }).on("close", () => { stderrEnded = true; settle(); });
     ch.poll = setInterval(() => {
       // After a switch the old playlist is still there; wait until it lists the new source's first segment.
       if (current() && existsSync(playlist) && (startNumber === undefined || readFileSync(playlist, "utf8").includes(`seg${startNumber}.ts`))) {
         ch.state = "ready";
+        produced = true;
         this.clearTimers(ch);
       }
     }, POLL_MS);

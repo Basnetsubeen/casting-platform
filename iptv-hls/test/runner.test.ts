@@ -335,4 +335,35 @@ describe("Runner", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(procs).toHaveLength(2); // exit and close don't advance twice
   });
+
+  it("a vaapi line after the first segment is not a hardware fault: the next source, hardware kept", async () => {
+    withStderr = true;
+    const r = make({ encoder: { encoder: "hardware" } });
+    r.start("c1", tvc(A, B));
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(r.state("c1")).toBe("ready");
+    procs[0].stderr!.write("[h264_vaapi @ 0x1] Driver does not support some wanted packed headers.\n");
+    await vi.advanceTimersByTimeAsync(0);
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
+    expect(procs[1].args).toContain("h264_vaapi");
+    expect(r.status().encoder).toBe("hardware");
+  });
+
+  it("a vaapi warning before the first segment does not count once the process becomes ready", async () => {
+    withStderr = true;
+    const r = make({ encoder: { encoder: "hardware" } });
+    r.start("c1", tvc(A, B));
+    procs[0].stderr!.write("[h264_vaapi @ 0x1] Driver does not support some wanted packed headers.\n");
+    await vi.advanceTimersByTimeAsync(0);
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(300);
+    procs[0].exit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
+    expect(r.status().encoder).toBe("hardware");
+  });
 });
