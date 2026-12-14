@@ -1,13 +1,47 @@
-.phone-live { max-width: 520px; margin: 0 auto; padding: 16px; font: 1rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111418; min-height: 100vh; background: #f5f6f8; }
-.phone-live h1 { margin: 0 0 12px; font-size: 1.4rem; }
-.phone-live-player { position: sticky; top: 0; z-index: 1; margin: 0 -16px 12px; background: #000; aspect-ratio: 16 / 9; }
+body:has(.phone-live) { margin: 0; background: #0b1724; }
+.phone-live, .phone-live * { box-sizing: border-box; }
+.phone-live {
+  --gold: #ffc897;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 28px 20px 56px;
+  color: #faf6ed;
+  min-height: 100vh;
+  font: 1rem/1.45 "DM Sans", sans-serif;
+  background: radial-gradient(ellipse 110% 320px at 80% 0, #284760, transparent), #0b1724;
+}
+.phone-live h1 { margin: 24px 0 16px; font: 500 3.3rem/1 "Newsreader", serif; letter-spacing: -0.045em; }
+.phone-band, .phone-live nav, .phone-controls { display: flex; align-items: center; gap: 10px; }
+.phone-band { color: var(--gold); letter-spacing: .16em; font-size: .72rem; }
+.phone-band time { margin-left: auto; font-size: .87rem; letter-spacing: 0; color: white; }
+.phone-live button, .phone-live input { font: inherit; color: inherit; border: none; background: transparent; }
+.phone-live button { cursor: pointer; min-height: 44px; }
+.phone-live :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.phone-live input { width: 100%; border: 1px solid #ffffff42; border-radius: 12px; padding: 12px 16px; background: #ffffff0b; color-scheme: dark; }
+.phone-live input::placeholder { color: #b1c1cf; }
+.phone-live nav { margin: 14px 0 6px; gap: 4px; }
+.phone-live nav button { color: #bfd0e1; padding: 0 13px; border-bottom: 2px solid transparent; }
+.phone-live nav button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+.phone-live nav small { margin-left: auto; color: #acbdcc; }
+.phone-live-player { position: sticky; top: 0; z-index: 1; margin: 0 -20px; background: #000; aspect-ratio: 16 / 9; }
 .phone-live-player[hidden] { display: none; }
-/* Scoped here: the TV rule makes .iptv-video full-screen. */
 .phone-live-player .iptv-video { position: static; width: 100%; height: 100%; z-index: auto; }
-.phone-live-note { padding: 12px 14px; border-radius: 12px; background: #fff; color: #8a1c1c; }
-.phone-live-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.phone-live-list button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 14px; border: 1px solid #dfe2e7; border-radius: 12px; background: #fff; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.phone-live-list button.on { border-color: #1f6f5c; box-shadow: 0 0 0 2px #1f6f5c; }
-.phone-live-num { min-width: 2.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.phone-live-text { display: grid; min-width: 0; }
-.phone-live-text small { color: #5b6270; font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-controls { padding: 6px 0 12px; }
+.phone-controls strong { margin-right: auto; overflow-wrap: anywhere; }
+.phone-live-note { padding: 14px; border: 1px solid #ffffff27; border-radius: 12px; background: #14283b; }
+.phone-live-note button, .phone-controls button { color: var(--gold); }
+.phone-live-list { list-style: none; margin: 0; padding: 0; }
+.phone-live-list button {
+  display: flex; align-items: center; gap: 16px; width: 100%; min-height: 76px; text-align: left;
+  padding: 20px 0; border-bottom: 1px solid #ffffff24;
+}
+.phone-live-list button.on strong, .phone-live-list button:hover strong { color: var(--gold); }
+.phone-live-list svg { flex: none; color: var(--gold); }
+.phone-live-num { text-align: center; min-width: 48px; font-size: 1.65rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.phone-live-num small { display: block; text-transform: uppercase; color: var(--gold); font-size: .65rem; letter-spacing: .12em; }
+.phone-live-text { display: grid; min-width: 0; gap: 3px; flex: 1; }
+.phone-live-text strong { font-size: 1.12rem; overflow-wrap: anywhere; }
+.phone-live-text small { color: #c0d1df; font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-live-text progress { width: 100%; height: 4px; margin: 5px 0; border: none; border-radius: 8px; overflow: hidden; background: #31465a; accent-color: var(--gold); }
+.phone-live-text progress::-webkit-progress-bar { background: #31465a; }
+.phone-live-text progress::-webkit-progress-value { background: var(--gold); }

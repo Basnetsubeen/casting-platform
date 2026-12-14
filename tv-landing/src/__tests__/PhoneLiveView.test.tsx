@@ -86,3 +86,37 @@ describe("PhoneLiveView", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+it("updates the phone lineup and stops withdrawn playback without a reload", async () => {
+  vi.useFakeTimers();
+  try {
+    render(<PhoneLiveView />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByText("Sport"));
+    channelsRes = new Response(JSON.stringify([channels[0]]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(tuner.stop).toHaveBeenCalled();
+    expect(screen.queryByText("Sport")).toBeNull();
+    expect(screen.getByText(/lineup changed/)).toBeTruthy();
+    channelsRes = new Response(JSON.stringify({ message: "Sign in again" }), { status: 403 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(screen.getByText("Sign in again")).toBeTruthy();
+    expect(screen.queryByText("News")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it("finds upcoming programmes, filters radio and stops the tuner on request", async () => {
+  channelsRes = new Response(JSON.stringify([channels[0], { ...channels[1], kind: "RADIO" }]));
+  render(<PhoneLiveView />);
+  await screen.findByText(/Weather/);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "weather" } });
+  expect(screen.queryByText("Sport")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Radio" }));
+  expect(screen.getByText(/No matches/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Clear filters"));
+  fireEvent.click(screen.getByText("Sport"));
+  fireEvent.click(screen.getByText("Stop"));
+  expect(tuner.stop).toHaveBeenCalled();
+  expect(screen.queryByText("Stop")).toBeNull();
+});

@@ -102,3 +102,18 @@ it("reads an ISO-8859-1 guide upload", async () => {
   expect(res.statusCode).toBe(200);
   expect(store[0].title).toBe("Météo");
 });
+
+it("home highlight picks the first scheduled TV station, excluding radio and private guide metadata", async () => {
+  const { spotlight } = await import("../src/iptv/guide.js");
+  const guide = { iptvGuideProgramme: {
+    findMany: async () => [{ guideId: "one", title: "Hotel news", startsAt: new Date(now - 100), endsAt: new Date(now + 500) }],
+    findFirst: async () => ({ title: "Sport" }),
+  } } as unknown as PrismaClient;
+  const result = await spotlight(guide, [
+    { number: 1, name: "Radio", kind: "RADIO", guideId: "one" },
+    { number: 2, name: "News", kind: "TV", guideId: "one" },
+  ], now);
+  expect(result).toMatchObject({ number: 2, name: "News", title: "Hotel news", next: "Sport" });
+  expect(result).not.toHaveProperty("guideId");
+  expect(await spotlight(guide, [], now)).toBeNull();
+});

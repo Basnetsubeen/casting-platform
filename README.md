@@ -48,10 +48,19 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 1. TV landing page requests `/api/rooms/:roomNumber/pairing-code`.
 2. Backend rotates and stores a 4-digit code with short expiration.
 3. TV shows code + QR payload (`roomNumber`, `pairingCode`).
-4. Guest scans QR to open `/pair` page with prefilled room/code, then app calls `POST /api/pair` with `pairingCode` + `guestDeviceId`.
+4. Guest scans the QR to open `/?pair=1`. The app sends `roomNumber`, `pairingCode` and `guestDeviceId` to `POST /api/pair`. All three are required. The code alone cannot select a room.
 5. Backend binds guest session to room + Chromecast IP and returns a scoped `proxyToken`.
 6. Casting proxy validates `guestSessionId` + `guestDeviceId` + `proxyToken` against backend before discovery response.
 7. On checkout/end-session, backend revokes active sessions and rotates pairing code.
+
+Deploy the updated web client with the backend. Refresh existing pairing pages. The proxy must accept registration within five seconds. Failed registrations terminate their pending session. The phone checks that the discovery result matches its room and receiver, retrying transient discovery errors twice without repeating the pairing request. Explicitly skipping discovery displays an unverified state. A successful lookup confirms the mapping only. Physical playback, network segregation and receiver cleanup still require separate tests. Pairing code requests use the existing guest network policy, so the TV must be on the hotel TV network.
+
+## Automated guest screens
+
+- Highlight Live TV to preview the first scheduled TV station in the room’s published lineup. The preview uses programme times from the guide and opens no stream. Without current listings, the tile keeps its usual description.
+- The TV hides personalised greetings and pairing data on connection loss or when hidden, and refreshes them on return. A failed poster or film is retried after a minute or on reconnection.
+- The native guide follows published channel changes. It stops a removed channel and retunes changed stream addresses. The phone guide at `/?view=live` refreshes every 30 seconds, supports TV and radio search and shows elapsed programme time. It requires channels eligible for HLS playback.
+- To include the two-room casting and scoped viewer database tests, set `FLEET_SCOPE_TEST_URL` to a migrated disposable PostgreSQL database named `fleet_scope_test` on `127.0.0.1`. The proxy responses in the test are simulated.
 
 ## Admin/Auth Notes
 

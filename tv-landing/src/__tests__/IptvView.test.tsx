@@ -312,3 +312,20 @@ describe("Guide controls", () => {
     expect(posts).toEqual([]);
   });
 });
+
+it("reconciles live changes without interrupting a healthy channel on guide refresh", async () => {
+  const f = await open();
+  key("Enter");
+  await f.emit({ type: "playing" });
+  lineup = [ch(1, { name: "New name" })];
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+  lineup = [ch(1, { source: "udp://239.1.1.8:1234" })];
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(f.tuner.tune).toHaveBeenLastCalledWith("udp://239.1.1.8:1234");
+  await f.emit({ type: "playing" });
+  lineup = [ch(2)];
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(f.tuner.stop).toHaveBeenCalled();
+  expect(screen.getByText(/lineup changed/)).toBeTruthy();
+});

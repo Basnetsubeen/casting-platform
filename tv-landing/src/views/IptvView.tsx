@@ -302,6 +302,32 @@ export function IptvView({
     [tuner],
   );
 
+  // Reconcile an on-air channel with a newly published lineup. A network
+  // error retains the last good lineup. Only a successful refresh can withdraw it.
+  useEffect(() => {
+    const active = attempt.current;
+    if (!active || !lineup.data) return;
+    const next = lineup.data.find(c => c.id === active.channel.id);
+    if (!next) {
+      leavePlayback();
+      setFilter("All");
+      setFocus(0);
+      setNotice("The lineup changed. Choose another channel.");
+      return;
+    }
+    const old = active.channel;
+    const sourceChanged = old.source !== next.source || old.backupSource !== next.backupSource;
+    const unavailable = phaseRef.current === "unavailable";
+    if (sourceChanged || (unavailable && old.preferred !== next.preferred)) {
+      // A repaired or replaced feed should work without a guest re-entering the guide.
+      // Leave healthy streams alone on preference-only changes.
+      start(next);
+    } else {
+      active.channel = next;
+      setCurrent(next);
+    }
+  }, [lineup.data]);
+
   // The tuner paints below the page while a channel is on.
   useEffect(() => {
     document.body.classList.toggle("iptv-live", phase === "tuning" || phase === "playing");

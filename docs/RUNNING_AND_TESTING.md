@@ -102,7 +102,7 @@ takes effect on their next click.
 ### Exercising the pairing flow
 1. Create a room: CMS → Admin, or `POST /api/rooms` with an admin token.
 2. Open the TV app for that room, note the 4-digit pairing code.
-3. `POST /api/pair` with that code + a `guestDeviceId` — see `README.md`'s Pairing Flow section
+3. `POST /api/pair` with `roomNumber`, `pairingCode` and `guestDeviceId` — see `README.md`'s Pairing Flow section
    for the full sequence.
 
 ---
