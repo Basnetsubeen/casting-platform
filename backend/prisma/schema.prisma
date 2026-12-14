@@ -629,3 +629,25 @@ model RoomPublication {
   landing RoomEdition? @relation("pages", fields: [landingId], references: [id], onDelete: Restrict)
   tablet RoomEdition? @relation("tablets", fields: [tabletId], references: [id], onDelete: Restrict)
 }
+
+model Alert {
+  id String @id @default(cuid())
+  key String
+  kind String
+  severity String
+  title String
+  detail String
+  page String
+  openedAt DateTime
+  clearedAt DateTime?
+  reopenCount Int @default(0)
+  ackAt DateTime?
+  ackBy String?
+  ackNote String?
+  emailedAt DateTime?
+  remindedAt DateTime?
+  resolvedEmailedAt DateTime?
+
+  @@index([clearedAt])
+  @@index([key, clearedAt])
+}
