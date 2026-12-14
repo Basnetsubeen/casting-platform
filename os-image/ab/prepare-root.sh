@@ -29,6 +29,9 @@ install -m 0755 "$here/casting-boot-health" "$root/usr/local/sbin/casting-boot-h
 install -m 0755 "$here/install-bundle.sh" "$root/usr/local/sbin/casting-install-update"
 install -m 0644 "$here/casting-boot-health.service" "$root/etc/systemd/system/casting-boot-health.service"
 install -m 0644 "$here/rauc-state-mounts.conf" "$root/etc/systemd/system/rauc.service.d/casting-state-mounts.conf"
+for unit in containerd docker casting-backup-health; do
+  install -D -m 0644 "$here/$unit-startup.conf" "$root/etc/systemd/system/$unit.service.d/casting-startup.conf"
+done
 ln -sf ../casting-boot-health.service "$root/etc/systemd/system/multi-user.target.wants/casting-boot-health.service"
 ln -s /srv/casting/commission/platform.env "$root/opt/casting-platform/.env"
 ln -s /srv/casting/commission/authorized_keys "$root/root/.ssh/authorized_keys"

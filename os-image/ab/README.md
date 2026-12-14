@@ -86,3 +86,41 @@ for any failed unmount or media-removal prompt. Keep faulty releases out of
 all production distribution paths.
 
 Run `python3 ../tests/verify-ab.py SERIAL_LOG` against the serial output of the three boots.
+
+## Startup under CPU pressure
+
+The installed profile sets six-minute startup timeouts for containerd and Docker,
+and three minutes for the backup health check. Startup CPU weights favour the
+runtime and daemon during boot. The existing 20-minute overall gate still applies.
+It requires an initial successful backup status publication on this boot, running
+runtime and image loader units, all application checks and a healthy active slot.
+A successful status publication can report an overdue backup. The check tests
+the monitoring service, not the age of the last backup.
+
+If a dependency failure skipped the Compose job, the gate requests it once
+after Docker becomes ready. Explicit failures of the image loader or Compose
+remain failures. When diagnosing a slow boot, inspect
+`journalctl -b -o short-monotonic -u containerd -u docker -u casting-backup-health -u casting-boot-health`
+and `systemctl show containerd docker casting-backup-health -p NRestarts -p Result`.
+
+### Repeatable stress check
+
+Use the isolated test disk and keys described above. Start on B and alternate
+healthy and faulty releases. For the pressure fixtures only, start four CPU
+workers on the four-vCPU test VM at containerd startup. Limit them to about
+three minutes. Add separate test-only ExecStartPre delays of 100 seconds for
+containerd and 35 seconds for casting-backup-health to cross the former
+startup deadlines deterministically. Record load, CPU time and unit results
+including restart counts. On every confirmed boot, run the full appliance
+verification, compare the identity and provisioned settings with the baseline,
+and check the GRUB flags. Never distribute a test release. Finish by installing
+clean signed versions on both slots.
+
+Pass the expected sequence after the serial log. A trailing minus indicates a
+failed trial that must reboot into the previous confirmed version. Without a
+sequence the original three-boot A, failed B, recovered A check is used.
+
+```sh
+python3 ../tests/verify-ab.py SERIAL_LOG B:1.0.2 A:1.0.3 B:1.0.4- A:1.0.3 B:1.0.5 A:1.0.6- B:1.0.5 A:1.0.7
+python3 ../tests/test_slot_startup.py
+```
