@@ -35,6 +35,10 @@ const search = z
         "tablets",
         "devices",
         "requests",
+        "incident",
+        "unknownRecovery",
+        "untested",
+        "verified",
       ])
       .default("all"),
   })
@@ -58,6 +62,7 @@ const columns = {
   requests: true,
   managerDown: true,
   issues: true,
+  recoveryStatus: true,
 } as const;
 const lifetime = 180000;
 type Row = Prisma.FleetHotelGetPayload<{ select: typeof columns }> & { revoked: boolean };
@@ -153,7 +158,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       data: { ...inventory(parsed.data, previous), captured, received },
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
-    return reply.code(204).send();
+    return reply.header("x-fleet-recovery", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
@@ -176,6 +181,10 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       tablets: { ...active, overdue: { gt: 0 } },
       devices: { ...active, OR: [{ faults: { gt: 0 } }, { managerDown: true }] },
       requests: { ...active, requests: { gt: 0 } },
+      incident: { ...active, recoveryStatus: "incident" },
+      unknownRecovery: { ...active, OR: [{ recoveryStatus: "unknown" }, { recoveryStatus: null }] },
+      untested: { ...active, recoveryStatus: "untested" },
+      verified: { ...active, recoveryStatus: "verified" },
     };
     const contains = { contains: q.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
     const where = {
@@ -195,13 +204,17 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
           count(*) FILTER (WHERE registered AND received IS NOT NULL AND NOT online)::int AS offline,
           count(*) FILTER (WHERE registered AND received IS NULL)::int AS waiting,
           count(*) FILTER (WHERE NOT registered)::int AS revoked,
+          count(*) FILTER (WHERE online AND "recoveryStatus"='verified')::int AS verified,
+          count(*) FILTER (WHERE online AND "recoveryStatus"='incident')::int AS incident,
+          count(*) FILTER (WHERE online AND "recoveryStatus"='untested')::int AS untested,
+          count(*) FILTER (WHERE online AND coalesce("recoveryStatus",'unknown')='unknown')::int AS "unknownRecovery",
           coalesce(sum(rooms),0)::float8 AS rooms,coalesce(sum(tablets),0)::float8 AS tablets,
           coalesce(sum(devices),0)::float8 AS devices,
           coalesce(sum(overdue) FILTER (WHERE online),0)::float8 AS overdue,
           coalesce(sum(faults) FILTER (WHERE online),0)::float8 AS faults,
           coalesce(sum(unknown) FILTER (WHERE online),0)::float8 AS unknown,
           coalesce(sum(requests) FILTER (WHERE online),0)::float8 AS requests
-        FROM (SELECT rooms,tablets,devices,overdue,faults,unknown,requests,issues,received,
+        FROM (SELECT "recoveryStatus",rooms,tablets,devices,overdue,faults,unknown,requests,issues,received,
           "keyHash" IS NOT NULL AS registered, "keyHash" IS NOT NULL AND received>=${cutoff} AS online
           FROM "FleetHotel" ${scope}) h`,
         hotels.count({ where }),

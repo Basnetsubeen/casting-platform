@@ -564,7 +564,9 @@ model FleetHotel {
   managerDown Boolean   @default(false)
   issues      Boolean   @default(false)
   inventory   Json?
+  recoveryStatus String?
 
+  @@index([recoveryStatus, received])
   @@index([received])
   @@index([region, name, id])
   @@index([brand, name, id])

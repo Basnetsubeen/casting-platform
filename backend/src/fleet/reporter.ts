@@ -1,3 +1,4 @@
+import { readRecovery } from "./recovery.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
@@ -149,10 +150,12 @@ export function startReporter(
   function send() {
     return (inFlight = heartbeat());
   }
+  // Older hubs reject unknown fields. Negotiate on the first successful report.
+  let includeRecovery = false;
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed] = await Promise.all([
+      const [rooms, managed, recovery] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -164,11 +167,13 @@ export function startReporter(
           },
         }),
         devices(),
+        includeRecovery ? readRecovery() : undefined,
       ]);
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
+        ...(recovery ? { recovery } : {}),
         controls: observations(),
         ...(enabled
           ? {
@@ -213,7 +218,9 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
+      if (res.status === 400) includeRecovery = false;
       if (res.status !== 204) throw Error();
+      includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       if (failures) app.log.info("Fleet reporting restored");
       failures = 0;
     } catch {

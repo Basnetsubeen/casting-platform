@@ -1,3 +1,4 @@
+import { classifyRecovery, recovery } from "./recovery.js";
 import { configuration } from "./commands.js";
 import { z } from "zod";
 
@@ -39,6 +40,7 @@ export type Observation = z.infer<typeof control>;
 export const report = z
   .object({
     version: z.literal(1),
+    recovery: recovery.optional(),
     configuration: configuration.optional(),
     captured: z.string().datetime(),
     rooms: z
@@ -81,6 +83,7 @@ export type Report = z.infer<typeof report>;
 // all of these readings in the console. A missing source is never a healthy zero.
 export function inventory(input: Report, previous: Report["devices"] = []) {
   const at = Date.parse(input.captured);
+  const { recoveryStatus, recovery } = classifyRecovery(input.recovery, at);
   const stale = (t: string | null, ms: number) => !t || at - Date.parse(t) > ms;
   const managerDown = input.devices === null;
   const devices = (input.devices ?? previous ?? []).map((d) => ({
@@ -100,7 +103,9 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
   const faults = all.filter((d) => ["offline", "degraded", "unavailable"].includes(d.status)).length;
   const unknown = all.filter((d) => d.status === "unknown").length;
   return {
+    recoveryStatus,
     inventory: {
+      ...(recovery ? { recovery } : {}),
       rooms,
       devices,
       controls,
@@ -115,6 +120,6 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
     faults,
     unknown,
     managerDown,
-    issues: !!(overdue || faults || managerDown || devices.some((d) => d.status === "unknown")),
+    issues: !!(recoveryStatus === "incident" || recoveryStatus === "unknown" || overdue || faults || managerDown || devices.some((d) => d.status === "unknown")),
   };
 }

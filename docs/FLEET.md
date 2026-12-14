@@ -39,8 +39,27 @@ For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for
 - Search by hotel name, ID or region. Use the status filters to prioritise offline sites, overdue iPads, device faults or open requests. Select a hotel, then open Rooms, iPads or Devices. Select a room's device count to restrict the list to that exact room. Device search also accepts controller labels, platforms and device IDs.
 - Inventory totals include last known records. Fault and overdue totals only cover reporting properties. An iPad is identified by its room assignment. An iPad over 100 seconds since check-in at capture time is overdue. An unassigned room is distinct from a missing heartbeat. This is app-level monitoring, without battery, serial number or MDM telemetry.
 - Device-manager checks older than five minutes are unknown. If device-manager is unreachable, the hub retains its previous inventory as unknown. A successful empty list clears that inventory. Room controller endpoints reuse tablet observations, becoming unknown after two minutes without a reading. Idle rooms can have unknown endpoints. Only an explicit diagnostic action invokes additional device checks. A TV and its room control can count as two endpoints.
-- A monitoring-only report contains room labels, activity flags, pending request counts, app check-in times, operational device IDs, types, platforms, control labels and health timestamps. Keep personal details out of room labels. Guest identities, media titles, credentials, network addresses, pairing data and request text are excluded. Only the latest inventory is retained. The account audit trail and control records are stored separately.
+- A monitoring-only report contains room labels, activity flags, pending request counts, app check-in times, operational device IDs, types, platforms, control labels, health timestamps and optional backup and restore status. Keep personal details out of room labels. Guest identities, media titles, credentials, network addresses, pairing data and request text are excluded. Only the latest inventory is retained. The account audit trail and control records are stored separately.
 - Report limits per property are 5,000 rooms, 15,000 managed devices and 35,000 room controls, subject to the 8 MiB cap. Reports must be newer than the previous capture and within two minutes behind or 30 seconds ahead of hub time. Repeated errors appear in the property backend log. A dashboard refresh failure hides potentially stale results and offers a retry.
+
+### Backup and restore coverage
+
+Choose a brand, then select a **Backup & restore** count to see matching hotels. Selecting a count clears text search and resets pagination. Select it again to remove the filter. Open a property for the latest backup time, deadline, test result and suggested action. Counts use the latest heartbeat of reporting hotels only. Offline and revoked properties retain historical details and never count as verified.
+
+| Status | Meaning |
+| --- | --- |
+| Backup or restore alert | The last backup failed, a deadline passed, the latest archive is missing or its restore test failed. Review the property backup history. |
+| No visibility | Reporting is absent or stale, backups are disabled, or current archive evidence is incomplete. Check the appliance health timer and reporter. |
+| Awaiting verification | The first backup is pending or the latest archive has no valid completed restore test yet. A queued or running test stays here. |
+| Restore verified | The latest successful backup matches the available archive in local history, its restore test succeeded at or after backup completion and no alert is active. |
+
+The hub evaluates deadlines at capture time. Health samples older than 15 minutes or more than one minute in the future lose credit. A reported alert or an explicit lack of visibility flags the hotel for attention. An older reporter without this field appears under **No visibility** without creating a new attention flag.
+
+Deploy the hub first with migration `20261214163000_fleet_recovery`, then update the console and hotel backends. Preserve the `x-fleet-recovery: 1` response header on successful report requests. A restarted reporter sends its initial inventory in the previous format. Once the hub advertises support, the next report includes recovery health even when remote controls are disabled. A missing header keeps the older format.
+
+The hotel reads `/run/casting-backup-status/status.json` and adjacent `history.json` from its read-only status mount. The optional `CASTING_BACKUP_STATUS_PATH` overrides the status file path. Only recovery flags, state and timestamps travel with the inventory. Backup files, paths, local staff identities, verification messages and job IDs stay at the hotel. Running a backup or testing a restore still requires the authorised property workflow.
+
+For integration tests, use fresh migrated loopback databases named `fleet_recovery_test` and `fleet_brand_test`. Set `FLEET_RECOVERY_TEST_URL` and `FLEET_BRAND_TEST_URL` to their respective PostgreSQL URLs before running `npm test` in `backend`. Without these options the PostgreSQL cases are skipped.
 
 ## Enable remote operations at a hotel
 
