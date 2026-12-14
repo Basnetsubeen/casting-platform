@@ -1,0 +1,28 @@
+.monitor { color:#172f44; max-width:1450px; margin:auto; }
+.monitor header,.strip,.controls,.monitor nav,.log article,.notice,.monitor button,.grid span { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.monitor header { justify-content:space-between; padding:24px; color:white; background:linear-gradient(107deg,#112541,#135664); border-radius:16px 16px 0 0; }
+.monitor header small {color:#9adfd7;letter-spacing:.14em;font-weight:700}
+.monitor h1 {font-size:clamp(25px,3vw,40px);letter-spacing:-.04em;margin:6px 0;color:inherit}
+.monitor h2 {font-size:20px;margin-top:26px}
+.monitor p,.log small { margin:5px 0; font-size:14px; line-height:1.5; color:#496275 }
+.monitor header p {color:#dae8f4}
+.monitor button,.notice button,.notice a { cursor:pointer; background:white; color:#164555; border:1px solid #c9d9de; border-radius:9px; font:inherit; font-size:14px; font-weight:650; padding:11px 14px; text-decoration:none; }
+.monitor button:hover,.notice button:hover,.notice a:hover {background:#e3f4ef}
+.monitor button[aria-pressed=true] {color:white;background:#086960;border-color:#086960}
+.monitor button:disabled {opacity:.6;cursor:wait}
+.strip {background:#daeeed; padding:16px 24px;border-radius:0 0 16px 16px;color:#124c50;font-size:14px}
+.strip strong {margin-right:auto}
+.monitor nav {margin:20px 0 12px;gap:7px}
+.log {max-height:420px;overflow:auto;border:1px solid #d6e1e6;background:white;border-radius:12px}
+.log>p {padding:16px}
+.log article {justify-content:space-between;padding:16px;border-left:5px solid #608b8a;border-bottom:1px solid #e5ecf0}
+.log article[data-level=critical]{border-left-color:#ad3b23}
+.log article[data-level=warning]{border-left-color:#bd760c}
+.grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,100%),1fr));gap:12px;margin-bottom:18px}
+.grid article {background:white;border:1px solid #d3dfe3;padding:18px;border-radius:12px}
+.grid span {color:#56657b; font-size:13px;font-weight:700;gap:6px;margin-bottom:10px}
+.grid [data-level=up] span {color:#006759}
+.grid [data-level=down] span {color:#b2361c}
+.grid [data-level=warning] span {color:#905500}
+.notice {padding:14px 18px;color:#81290e;background:#fff0df;border:1px solid #f0cdb1;border-radius:12px;margin-bottom:16px}
+.notice strong {margin-right:auto}

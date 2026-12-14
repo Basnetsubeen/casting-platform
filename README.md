@@ -83,3 +83,32 @@ Deploy the updated web client with the backend. Refresh existing pairing pages. 
 - Use VM when VLAN segmentation/mDNS reflection is required.
 - Verify that each guest can only discover and control their assigned receiver. Avoid property-wide multicast reflection.
 - Full runbook: `deployment/proxmox-runbook.md`
+
+## Hotel service monitoring
+
+Open **Operations → Service monitor** at `/management?section=monitor`. The property API checks every 30 seconds even when the console is closed. On a development machine without the host watchdog the page says **Monitoring only**. Unconnected integrations are unverified. A published channel with no recent signal reading creates a coverage warning. It does not prove that the channel is off air.
+
+- Alerts appear across the property console for accounts with `system.view`. Opt in to **Browser alerts** per workstation for desktop notifications while signed in. Background tab suspension and browser permission settings can delay or block them. No guest data is included in notification text.
+- Staff with `devices.control` or `config.manage` can acknowledge an incident. The API records the signed-in username and time, with a separate audit event. Acknowledgement removes the prompt and leaves the fault open. A return within ten minutes reopens the same incident and requires a new acknowledgement. The console shows the last 40 resolutions. Cleared incidents expire after 90 days.
+- Opening and clearing normally require two readings. Re-reading the same primary probe timestamp cannot confirm signal loss or restoration. A probe outage holds unresolved signal incidents. Primary failure with a healthy backup is a warning. Confirmed loss of all feeds is critical. Alert checks never retune a TV. See the guide behaviour above.
+- The API checks discovery, gateway status and WAN links, overdue rollback, the device manager, guest Wi-Fi readiness, PMS adapter errors, streaming, encoder fallback, paired tablet check-ins and backup health. Health endpoints measure service availability. They cannot prove physical receiver playback, guest internet access or picture and audio quality.
+
+### Appliance recovery
+
+The image build enables `casting-monitor.timer`. The timer probes host services independently of the property API. Its state and last 100 events live in `/var/lib/casting-monitor/status.json`, mounted read-only in the backend. No Docker or systemd control socket is passed to the API. A missing or stale report on an appliance raises an alert. Inspect `journalctl -u casting-monitor.service` when the console is offline.
+
+The watchdog waits for three consecutive failed checks before attempting one eligible action per cycle. It limits attempts to two per service in a rolling hour with a five-minute cooldown, records each attempt before dispatch and requires two healthy readings to mark restoration. Recovery is suppressed for three or more simultaneous failed host checks and during an unconfirmed A/B boot. Create `/run/casting-monitor.pause` for temporary maintenance or `/etc/casting-monitor.pause` for a persistent hold. Removing the file allows recovery to resume. Monitoring, incident notification and existing systemd or container crash policies continue during a hold.
+
+The watchdog may restart unresponsive running web containers and active device manager, IPTV probe, IPTV streaming, PMS and portal processes. It may start failed managed units, including a crashed gateway controller. It never interrupts an active gateway controller or rewrites routes, DHCP, firewall or VLAN settings. It observes networkd, dnsmasq and nftables without restarting them. It leaves stopped containers, inactive units, database, devices and OS power alone. The appliance Compose file separately enables up to two Docker crash retries for the console, TV home and discovery proxy.
+
+### Optional duty desk webhook
+
+For host outages even when the console is closed, provision a root-only file at `/etc/casting-monitor-webhook.json` with a hotel-approved HTTPS receiver. Leave the file absent to disable outbound notification. Example configuration with an inert placeholder follows.
+
+```json
+{"property":"Example Hotel","url":"https://alerts.example.invalid/hotel-events"}
+```
+
+The host sends a JSON POST containing `property`, Unix time `at`, the list of open service IDs in `open` and newly restored IDs in `restored`. The receiver should treat these as a current snapshot. Unchanged reports are suppressed. Changes are grouped for at least a minute after delivery and failed delivery is retried against the current state after two minutes. This channel covers host liveness. Detailed incidents such as a single channel fault are in the console and browser alerts.
+
+For local tests run `python3 os-image/tests/test_monitor.py`, then `npm test` in `backend` with the disposable test database described above. These tests use simulated failures and loopback endpoints. Qualify systemd startup and recovery on a new image in a disposable VM before enabling it on site.

@@ -290,6 +290,7 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
               <ChevronRight size={17} />
             </button>
           ))}
+          <button className={styles.more} onClick={() => go("monitor")}>Service monitor and recovery log <ChevronRight size={15} /></button>
           {issues.length > 3 && (
             <button className={styles.more} onClick={() => expand(!expanded)}>
               {expanded ? "Show fewer" : "Show all " + issues.length}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check hotel services every 30 seconds
+
+[Timer]
+OnActiveSec=45s
+OnUnitActiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

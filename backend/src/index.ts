@@ -7,6 +7,8 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
+import { registerMonitor } from "./alerts/monitor.js";
+import { collect } from "./alerts/checks.js";
 import { registerCastPairing } from "./cast-pairing.js";
 import os from "node:os";
 import { prisma } from "./db.js";
@@ -356,6 +358,15 @@ const hlsClient = new HlsClient({
   socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
   url: process.env.IPTV_HLS_URL || undefined,
 });
+const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, [
+  { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
+  { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
+  { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
+  { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
+  { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
+  { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
+  { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
+], now));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 startReporter(
@@ -950,6 +961,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {
       iptvHealth.start();
+      monitor.start();
       void app.pmsSync.runOnce();
       app.pmsSync.start();
     }

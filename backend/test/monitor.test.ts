@@ -1,0 +1,98 @@
+import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { expect, it, vi } from "vitest";
+import { channelChecks, collect, type Snapshot } from "../src/alerts/checks.js";
+import { AlertEngine } from "../src/alerts/engine.js";
+import { registerMonitor } from "../src/alerts/monitor.js";
+import { registerAudit } from "../src/audit.js";
+import { noHealth } from "../src/iptv/routes.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+it("uses distinct signal samples for opening and clearing and holds incidents during probe outages", () => {
+  const channels = [{ id: "a", number: 7, source: "internal", backupSource: "private" }];
+  const engine = new AlertEngine();
+  const step = (sample: string, good = false, stale = false) => channelChecks(channels, {
+    ...noHealth, probeStale: () => stale,
+    view: () => ({ primary: { status: good ? "healthy" : "unhealthy", checkedAt: sample },
+      backup: { status: "healthy", checkedAt: sample }, preferred: "backup" }),
+  });
+  const at = new Date();
+  for (let i=0; i<3; i++) expect(engine.step(step("a"), [], at)).toEqual([]);
+  const opened = engine.step(step("b"), [], at);
+  expect(opened).toMatchObject([{ type:"open", condition: { severity:"warning", key:"signal:a:backup" } }]);
+  expect(JSON.stringify(opened)).not.toContain("internal");
+  const open = [{ id:"x", key:"signal:a:backup", clearedAt:null, openedAt:at }];
+  expect(engine.step(step("c", true, true), open, at)).toEqual([]);
+  expect(engine.step(step("c", true), open, at)).toEqual([]);
+  expect(engine.step(step("c", true), open, at)).toEqual([]);
+  expect(engine.step(step("d", true), open, at)).toMatchObject([{ type:"clear" }]);
+});
+
+it("collects real HTTP checks without exposing private addresses or classifying absent integrations as healthy", async () => {
+  const server = createServer((req, res) => {
+    const data = req.url === "/gateway" ? { simulation:false, pending:null, config: { ports:[{ role:"WAN",portId:"one" }] },
+      ports:[{portId:"one", state:"down"}], secret:"private-value" }
+      : req.url === "/ready" ? {ready:false} : req.url === "/status" ? {state:"error"} : {ok:true};
+    res.end(JSON.stringify(data));
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>3} } as unknown as PrismaClient;
+    const result = await collect(db, noHealth, [
+      {name:"casting-proxy",url,path:"/health"}, {name:"network-config-service",url,path:"/gateway"},
+      {name:"portal-service",url,path:"/ready"}, {name:"pms-service",url,path:"/status"},
+      {name:"iptv-hls",path:"/status"},
+    ], Date.now());
+    expect(result.services.slice(0,6).map(s=>s.state)).toEqual(["up","down","down","down","unknown","warning"]);
+    expect(JSON.stringify(result)).not.toContain("private-value");
+    expect(result.conditions.map(s=>s.key)).toContain("service:network-config-service");
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+const url = process.env.FLEET_SCOPE_TEST_URL;
+it.skipIf(!url)("persists, audits and reopens incidents across process restarts with role checks", async () => {
+  expect(new URL(url!).hostname).toBe("127.0.0.1");
+  expect(new URL(url!).pathname).toBe("/fleet_scope_test");
+  const db = new PrismaClient({ datasourceUrl:url });
+  const key = "service:" + randomUUID();
+  const snapshot: Snapshot = { services:[], events:[], recovery:"observe", conditions:[], skipped:[] };
+  const sample = vi.fn(async () => snapshot);
+  let monitor!: ReturnType<typeof registerMonitor>;
+  const build = () => buildTestApp(a => { registerAudit(a); monitor = registerMonitor(a,db,sample); });
+  const first = await build();
+  const path = "/api/ops/monitor";
+  try {
+    snapshot.conditions = [{ key, kind:"service", title:"Test outage", severity:"critical", detail:"Test", page:"monitor" }];
+    await Promise.all([monitor.tick(),monitor.tick()]);
+    expect(sample).toHaveBeenCalledTimes(1);
+    expect(await db.alert.count({ where:{key} })).toBe(0);
+    await monitor.tick();
+    const row = await db.alert.findFirstOrThrow({ where:{key} });
+    expect((await first.app.inject({url:path})).statusCode).toBe(401);
+    const viewer = bearer((await first.tokenFor("VIEWER")).token);
+    const staff = bearer((await first.tokenFor("FRONT_DESK")).token);
+    expect((await first.app.inject({url:path,headers:viewer})).json().open[0].id).toBe(row.id);
+    const ack = (headers: typeof viewer) => first.app.inject({method:"POST",url:path+"/"+row.id+"/acknowledge",headers});
+    expect((await ack(viewer)).statusCode).toBe(403);
+    expect((await ack(staff)).statusCode).toBe(204);
+    expect((await ack(staff)).statusCode).toBe(409);
+    expect((await first.store.listAudit(10)).some(r=>r.status===204 && r.target.includes(row.id))).toBe(true);
+    expect((await first.app.inject({url:path+"?brief=1",headers:viewer})).json().unacknowledged).toBe(0);
+    await first.app.close();
+    const next = await build();
+    const fault = snapshot.conditions;
+    snapshot.conditions = [];
+    await monitor.tick();
+    expect((await db.alert.findUniqueOrThrow({where:{id:row.id}})).clearedAt).toBeNull();
+    await monitor.tick();
+    expect((await db.alert.findUniqueOrThrow({where:{id:row.id}})).clearedAt).toBeTruthy();
+    snapshot.conditions = fault;
+    await monitor.tick(); await monitor.tick();
+    expect(await db.alert.findMany({where:{key}})).toMatchObject([{id:row.id,ackAt:null,ackBy:null,reopenCount:1,clearedAt:null}]);
+    await next.app.close();
+  } finally {
+    await db.alert.deleteMany({where:{key}}); await db.$disconnect();
+  }
+},15000);

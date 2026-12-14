@@ -1,0 +1,191 @@
+"""One appliance-only monitoring cycle. No commands or targets come from the web app."""
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+ROOT = Path("/var/lib/casting-monitor")
+SOCKETS = {
+    "network-config-service": ("network-config-service/network-config.sock", "/health", "ok"),
+    "device-manager": ("device-manager/device-manager.sock", "/health", "ok"),
+    "portal-service": ("portal-service/portal.sock", "/health", "ok"),
+    "iptv-probe": ("iptv-probe/probe.sock", "/results", "results"),
+    "iptv-hls": ("iptv-hls/hls.sock", "/status", "running"),
+    "pms-service": ("pms-service/pms.sock", "/status", "state"),
+}
+WEB = {"backend": (4000, "/health"), "casting-proxy": (4100, "/health"),
+       "tv-landing": (5173, "/"), "cms": (3000, "/management")}
+# Infrastructure and packet enforcement are observed only. Network control
+# may be started if crashed, never interrupted while applying or reverting.
+OBSERVE = ("dnsmasq", "nftables", "systemd-networkd")
+TARGETS = (*SOCKETS, *WEB, *OBSERVE)
+
+
+def run(*args, timeout=4):
+    return subprocess.run(args, check=True, capture_output=True, timeout=timeout, text=True).stdout.strip()
+
+
+def probe(name):
+    try:
+        if name in OBSERVE:
+            return run("systemctl", "is-active", name + ".service") == "active"
+        cmd = ["curl", "-fsS", "--max-time", "3", "--noproxy", "*", "--max-filesize", "2097152"]
+        if name in SOCKETS:
+            sock, path, field = SOCKETS[name]
+            raw = run(*cmd, "--unix-socket", "/run/" + sock, "http://localhost" + path)
+        else:
+            port, path = WEB[name]
+            raw = run(*cmd, "http://127.0.0.1:" + str(port) + path)
+            if name in ("tv-landing", "cms"):
+                return "<html" in raw.lower()
+            field = "ok"
+        value = json.loads(raw)[field]
+        if field == "running":
+            return type(value) is int and value >= 0
+        if field == "results":
+            return isinstance(value, dict)
+        if field == "state":
+            return isinstance(value, str)
+        return value is True
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def recovery_command(name):
+    # Missing, paused, stopped and starting services may be under maintenance.
+    if name in SOCKETS:
+        status = run("systemctl", "show", "-p", "ActiveState", "--value", name + ".service")
+        if status == "failed":
+            return ["systemctl", "start", "--no-block", name + ".service"]
+        if status == "active" and name != "network-config-service":
+            return ["systemctl", "try-restart", "--no-block", name + ".service"]
+    if name in WEB:
+        container = run("docker-compose", "ps", "-q", name)
+        if re.fullmatch("[0-9a-f]{12,64}", container):
+            status = run("docker", "inspect", "--format", "{{.State.Status}}", container)
+            if status == "running":
+                return ["docker", "restart", "--time", "10", container]
+    return None
+
+
+def save(data):
+    with tempfile.NamedTemporaryFile(dir=ROOT, delete=False, mode="w") as f:
+        json.dump(data, f, separators=(",", ":"))
+        f.flush()
+        os.fsync(f.fileno())
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, ROOT / "status.json")
+
+
+def cycle(data, checks, now, maintenance, persist, command, execute):
+    previous = data.get("at", 0)
+    contiguous = 0 < now - previous <= 90
+    data.update(at=now, maintenance=maintenance)
+    services = data.setdefault("services", {})
+    events = data.setdefault("events", [])
+
+    def record(name, action):
+        events.insert(0, dict(at=now, name=name, action=action))
+        del events[100:]
+        print(name, action, flush=True)
+
+    candidates = []
+    for name in TARGETS:
+        row = services.setdefault(name, {})
+        good = checks[name]
+        row["ok"] = good
+        row["attempts"] = [at for at in row.get("attempts", []) if now - at < 3600]
+        row["failures"] = 0 if good else 1 + (row.get("failures", 0) if contiguous else 0)
+        row["successes"] = 0 if not good else 1 + (row.get("successes", 0) if contiguous else 0)
+        if row["failures"] >= 2 and not row.get("incident"):
+            row["incident"] = now
+            record(name, "failed")
+        if row["successes"] >= 2 and row.pop("incident", None):
+            record(name, "restored")
+        attempts = row["attempts"]
+        if (maintenance or name in OBSERVE or row["failures"] < 3 or
+                len(attempts) >= 2 or (attempts and now - attempts[-1] < 300)):
+            continue
+        candidates.append(name)
+
+    # An outage across services suggests a shared dependency. Avoid restart cascades.
+    if sum(not ok for ok in checks.values()) >= 3:
+        candidates = []
+    for name in candidates:
+        try:
+            cmd = command(name)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if not cmd:
+            continue
+        services[name]["attempts"].append(now)
+        record(name, "requested")
+        persist(data)  # reserve the budget before invoking the service manager
+        try:
+            execute(*cmd, timeout=20)
+            record(name, "submitted")
+        except (OSError, subprocess.SubprocessError):
+            record(name, "rejected")
+        break
+    persist(data)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def post_alert(url, payload):
+    endpoint = urlsplit(url)
+    if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password:
+        raise ValueError("Invalid webhook")
+    request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=4) as response:
+        if not 200 <= response.status < 300:
+            raise ValueError("Delivery rejected")
+
+
+def notify(data, config, post):
+    # Group host outages so notification works even when the API or console is down.
+    active = sorted(k for k in TARGETS if data["services"][k].get("incident"))
+    previous = data.get("delivered", [])
+    if previous == active or data["at"] < data.get("retryAt", 0):
+        return
+    try:
+        post(config["url"], {"property": config["property"], "at": data["at"],
+                             "open": active, "restored": sorted(set(previous) - set(active))})
+        data["delivered"] = active
+        data["retryAt"] = data["at"] + 60
+    except (KeyError, ValueError, TypeError, OSError):
+        data["retryAt"] = data["at"] + 120
+        print("Service alert delivery failed", flush=True)
+
+
+def main():
+    with (ROOT / "monitor.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = ROOT / "status.json"
+        data = json.loads(path.read_text()) if path.exists() else {}
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            checks = dict(zip(TARGETS, pool.map(probe, TARGETS)))
+        trial = "rauc.slot=" in Path("/proc/cmdline").read_text() and not Path("/run/casting-slot-confirmed").exists()
+        hold = trial or Path("/etc/casting-monitor.pause").exists() or Path("/run/casting-monitor.pause").exists()
+        cycle(data, checks, int(time.time()), hold, save, recovery_command, run)
+        config = Path("/etc/casting-monitor-webhook.json")
+        if config.is_file():
+            try:
+                notify(data, json.loads(config.read_text()), post_alert)
+                save(data)
+            except (OSError, ValueError, TypeError):
+                print("Invalid monitor notification settings", flush=True)
+
+
+if __name__ == "__main__":
+    main()

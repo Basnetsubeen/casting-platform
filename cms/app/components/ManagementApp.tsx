@@ -15,6 +15,7 @@ import UsagePanel from "./wifi/UsagePanel";
 import PmsPanel from "./pms/PmsPanel";
 import BackupStatusPanel from "./BackupStatusPanel";
 import IptvPanel from "./iptv/IptvPanel";
+import ServiceMonitor from "./ServiceMonitor";
 import ManagementOverview from "./ManagementOverview";
 
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -28,6 +29,7 @@ const NAV: NavGroup[] = [
     label: "System",
     items: [
       { id: "system-status", label: "System status", icon: "server", perm: "system.view" },
+      { id: "monitor", label: "Service monitor", icon: "bell", perm: "system.view" },
       { id: "cast-controller", label: "Cast controller", icon: "cast", perm: "system.view" },
       { id: "backend-detail", label: "Backend server", icon: "server", perm: "system.view" },
       { id: "network-iptv", label: "Network and IPTV", icon: "network", perm: "system.view" },
@@ -175,6 +177,7 @@ export default function ManagementApp() {
           {secondary === "wifi-codes" && <CodesPanel />}
           {secondary === "wifi-online" && <OnlinePanel />}
           {secondary === "wifi-usage" && <UsagePanel />}
+          {secondary === "monitor" && token && <ServiceMonitor token={token} />}
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} go={setSecondary} />
           )}

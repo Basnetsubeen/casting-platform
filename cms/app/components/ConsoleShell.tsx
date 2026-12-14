@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { appVersion, propertyName } from "../lib/cms-config";
 import { canOpen, type Permission, type Workspace } from "../lib/permissions";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { MonitorNotice } from "./ServiceMonitor";
 import AccountMenu from "./AccountMenu";
 import { Icon, type IconName } from "./icons";
 import NoAccess from "./NoAccess";
@@ -141,6 +142,8 @@ export default function ConsoleShell({
           </aside></>
         )}
         <main className="console-main">
+          {allowed && token && can("system.view") && <MonitorNotice token={token} here={current === "monitor"}
+            visit={workspace === "operations" && onSelect ? () => onSelect("monitor") : undefined} />}
           {missed.length > 0 && <div className="notice notice-error" role="alert">
             <strong>Wake-up call not answered: {missed.map(r => "Room " + r).join(", ")} — call the room</strong>{" "}
             {onSelect && nav?.some(g => g.items.some(i => i.id === "wake-up-calls"))

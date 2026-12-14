@@ -1,6 +1,6 @@
 export type Severity = "critical" | "warning";
 export type Condition = { key: string; kind: string; severity: Severity; title: string; detail: string; page: string; reading?: string };
-export type CheckResult = { conditions: Condition[]; skipped: string[] };
+export type CheckResult = { conditions: Condition[]; skipped: string[]; readings?: Map<string, string> };
 export type OpenAlert = { id: string; key: string; openedAt: Date; clearedAt: Date | null };
 export type Action =
   | { type: "open"; condition: Condition; openedAt: Date }
@@ -11,7 +11,7 @@ export type Action =
 const NEEDED = 2;
 const REOPEN_MS = 10 * 60_000;
 
-type Count = { present: number; absent: number; reading?: string; firstSeen?: Date };
+type Count = { present: number; absent: number; goodReading?: string; reading?: string; firstSeen?: Date };
 
 // Debounces readings into open/clear/reopen actions. Pure: callers apply the actions.
 export class AlertEngine {
@@ -37,6 +37,7 @@ export class AlertEngine {
       const s = this.counts.get(c.key) ?? { present: 0, absent: 0 };
       this.counts.set(c.key, s);
       s.absent = 0;
+      s.goodReading = undefined;
       if (c.reading === undefined || c.reading !== s.reading) {
         s.present++;
         s.reading = c.reading;
@@ -53,6 +54,9 @@ export class AlertEngine {
     for (const key of new Set([...this.counts.keys(), ...open.keys()])) {
       if (present.has(key) || skipped(key)) continue;
       const s = this.counts.get(key) ?? { present: 0, absent: 0 };
+      const reading = result.readings?.get(key);
+      if (reading !== undefined && s.goodReading === reading) continue;
+      s.goodReading = reading;
       s.absent++;
       s.present = 0;
       s.firstSeen = undefined;

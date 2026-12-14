@@ -1,0 +1,16 @@
+[Unit]
+Description=Check and recover hotel services
+After=casting-platform.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/casting-monitor
+WorkingDirectory=/opt/casting-platform
+StateDirectory=casting-monitor
+StateDirectoryMode=0755
+UMask=0077
+TimeoutStartSec=55s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
