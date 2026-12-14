@@ -10,7 +10,7 @@ fi
 root=$(mktemp -d)
 out=$(mktemp "$3.tmp.XXXXXXXX")
 trap 'rm -rf "$root"; rm -f "$out"' EXIT
-mkdir -p "$root"/{identity/etc/ssh,commission,network,rauc,docker,device-manager,pms-service,portal-service,casting-backup,casting-backup-status}
+mkdir -p "$root"/{identity/etc/ssh,commission,network,rauc,docker,device-manager,pms-service,portal-service,casting-backup,casting-backup-status,casting-monitor}
 install -m 0600 "$1" "$root/commission/platform.env"
 install -m 0600 "$2" "$root/commission/authorized_keys"
 truncate -s 16G "$out"

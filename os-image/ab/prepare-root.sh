@@ -13,6 +13,13 @@ if [[ ! -f $root/lib/systemd/system/rauc.service ||
   echo 'Install the Debian rauc-service package in the staging root before preparing the A/B image.' >&2
   exit 1
 fi
+if [[ ! -s "$root/usr/local/sbin/casting-monitor" ||
+      ! -L "$root/etc/systemd/system/timers.target.wants/casting-monitor.timer" ]] ||
+   ! grep -qF 'CASTING_MONITOR_REQUIRED: "1"' "$root/opt/casting-platform/docker-compose.yml" ||
+   ! grep -qF -- '- /var/lib/casting-monitor:/run/casting-monitor:ro' "$root/opt/casting-platform/docker-compose.yml"; then
+  echo 'Rebuild the live image with appliance monitoring enabled before packaging a slot.' >&2
+  exit 1
+fi
 for file in "$root/opt/casting-platform/.env" "$root/root/.ssh/authorized_keys"; do
   if [[ -e $file || -L $file ]]; then
     echo "Remove the commissioning file from the staging root before packaging: $file" >&2
@@ -48,6 +55,22 @@ for name in docker device-manager pms-service portal-service casting-backup cast
   echo "/srv/casting/$name /var/lib/$name none bind,x-systemd.requires-mounts-for=/srv/casting 0 0" >> "$root/etc/fstab"
 done
 echo '/srv/casting/network /etc/network-config-service none bind,x-systemd.requires-mounts-for=/srv/casting 0 0' >> "$root/etc/fstab"
+# Create the directory even on upgrades from a state image predating monitoring.
+# Keep the webhook credential outside the directory mounted in the backend.
+install -d "$root/etc/tmpfiles.d" "$root/etc/systemd/system/casting-monitor.service.d"
+printf 'd /srv/casting/casting-monitor 0755 root root -\n' > "$root/etc/tmpfiles.d/casting-monitor.conf"
+ln -sT /srv/casting/casting-monitor "$root/var/lib/casting-monitor"
+ln -sT /srv/casting/commission/monitor-webhook.json "$root/etc/casting-monitor-webhook.json"
+ln -sT /srv/casting/commission/monitor.pause "$root/etc/casting-monitor.pause"
+cat > "$root/etc/systemd/system/casting-monitor.service.d/state.conf" <<'EOF'
+[Unit]
+RequiresMountsFor=/srv/casting
+After=systemd-tmpfiles-setup.service
+
+[Service]
+StateDirectory=
+ReadWritePaths=/srv/casting/casting-monitor
+EOF
 for type in rsa ecdsa ed25519; do
   for suffix in "" .pub; do
     key="ssh_host_${type}_key${suffix}"

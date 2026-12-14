@@ -18,7 +18,9 @@ grub-editenv() { cat state; }
 systemctl() {
   case "$1" in
     is-failed)
-      if [[ $3 = casting-backup-health.service ]]; then
+      if [[ $3 = casting-monitor.service ]]; then
+        [[ $scenario = monitor-failed ]]
+      elif [[ $3 = casting-backup-health.service ]]; then
         [[ $scenario = backup-failed ]]
       else
         [[ $scenario = fault && " $* " = *" iptv-hls "* ]]
@@ -53,6 +55,9 @@ class StartupTest(unittest.TestCase):
             (tmp / "actions").touch()
             if scenario != "pending":
                 (tmp / "casting-backup-health-ready").touch()
+            if scenario != "monitor-pending":
+                (tmp / "casting-monitor").mkdir()
+                (tmp / "casting-monitor/ready").touch()
             script = (AB / "casting-boot-health").read_text()
             for source, target in [("/proc/cmdline", "cmdline"), ("/etc/casting-release", "version"),
                                    ("/srv/casting/rauc/boot.log", "boot.log"), ("/run/", "./")]:
@@ -72,7 +77,7 @@ class StartupTest(unittest.TestCase):
         self.assertEqual(self.run_boot("healthy"), (True, ["status mark-good"]))
 
     def test_reject_incomplete_backup_check_and_persistent_iptv_failure(self):
-        for scenario in ("pending", "backup-failed", "fault"):
+        for scenario in ("pending", "monitor-pending", "monitor-failed", "backup-failed", "fault"):
             with self.subTest(scenario=scenario):
                 self.assertEqual(self.run_boot(scenario),
                                  (False, ["status mark-bad", "--no-block reboot"]))

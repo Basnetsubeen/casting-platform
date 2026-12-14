@@ -64,3 +64,28 @@ it. The last phase checks the PostgreSQL value, the rollback audit trail, VLAN, 
 DHCP configuration and live nftables rules. Use `health` for service checks alone.
 This exercises gateway rollback. It does not install firmware, verify A/B operating
 system updates, exercise physical cast receivers or deliver backups off the appliance.
+
+## Verify automatic recovery in a disposable VM
+
+Use an isolated four-port test copy with the current appliance payload, no real
+devices, no outbound network, no staff webhook and no maintenance hold. Wait for
+two healthy watchdog cycles and active recovery in the console. Run each fault
+once on a clean copy. These commands deliberately suspend the IPTV probe and the
+casting workers. Each phase can take several minutes. The test checks the staff
+incident, one restart, two good readings and the same incident moving to history.
+The casting test targets the Node workers because the launcher can stop while
+the workers still serve requests.
+
+```sh
+vm_ssh 'cd /opt/casting-platform && python3 -u - recover-iptv-probe' < os-image/tests/full-appliance.py
+vm_ssh 'cd /opt/casting-platform && python3 -u - recover-casting-proxy' < os-image/tests/full-appliance.py
+# After both pass, reboot this disposable copy. Restart QEMU if it exits.
+vm_ssh 'systemctl reboot --no-block'
+# Wait for the new boot to be confirmed and recovery to become active again.
+vm_ssh 'python3 -u - verify-recovery' < os-image/tests/full-appliance.py
+```
+
+Reboot within the hour to check both restart counters before they expire.
+The final phase checks pre-boot recovery events, any unexpired counters, current
+service health and resolved incidents through the authenticated API. Run the
+regular `verify` phase as well if the gateway fixture above was provisioned.

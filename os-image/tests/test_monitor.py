@@ -87,6 +87,15 @@ class TestMonitor(unittest.TestCase):
                 self.assertEqual(watch.recovery_command("cms"),
                                  ["docker","restart","--time","10",cid] if state == "running" else None)
 
+    def test_container_scope_and_ambiguity(self):
+        with patch.object(watch, "run", return_value="b"*64 + "\n" + "c"*64) as lookup:
+            self.assertIsNone(watch.recovery_command("casting-proxy"))
+            args = lookup.call_args.args
+            self.assertIn("label=com.docker.compose.project=casting-platform", args)
+            self.assertIn("label=com.docker.compose.service=casting-proxy", args)
+            self.assertIn("label=com.docker.compose.oneoff=False", args)
+            self.assertEqual(lookup.call_count, 1)
+
     def test_malformed_or_missing_service(self):
         with patch.object(watch, "run", return_value="{}"):
             self.assertFalse(watch.probe("casting-proxy"))

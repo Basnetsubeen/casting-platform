@@ -67,7 +67,12 @@ def recovery_command(name):
         if status == "active" and name != "network-config-service":
             return ["systemctl", "try-restart", "--no-block", name + ".service"]
     if name in WEB:
-        container = run("docker-compose", "ps", "-q", name)
+        # Match one running service in the appliance project only. Avoid loading
+        # the Compose interpreter and commissioning secrets on every failure.
+        container = run("docker", "ps", "--no-trunc", "-q",
+                        "--filter", "label=com.docker.compose.project=casting-platform",
+                        "--filter", "label=com.docker.compose.service=" + name,
+                        "--filter", "label=com.docker.compose.oneoff=False")
         if re.fullmatch("[0-9a-f]{12,64}", container):
             status = run("docker", "inspect", "--format", "{{.State.Status}}", container)
             if status == "running":
@@ -178,6 +183,10 @@ def main():
         trial = "rauc.slot=" in Path("/proc/cmdline").read_text() and not Path("/run/casting-slot-confirmed").exists()
         hold = trial or Path("/etc/casting-monitor.pause").exists() or Path("/run/casting-monitor.pause").exists()
         cycle(data, checks, int(time.time()), hold, save, recovery_command, run)
+        Path("/run/casting-monitor/ready").touch()
+        # Avoid paging staff for transient failures during an unconfirmed boot.
+        if trial:
+            return
         config = Path("/etc/casting-monitor-webhook.json")
         if config.is_file():
             try:

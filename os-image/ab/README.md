@@ -124,3 +124,23 @@ sequence the original three-boot A, failed B, recovered A check is used.
 python3 ../tests/verify-ab.py SERIAL_LOG B:1.0.2 A:1.0.3 B:1.0.4- A:1.0.3 B:1.0.5 A:1.0.6- B:1.0.5 A:1.0.7
 python3 ../tests/test_slot_startup.py
 ```
+
+## Watchdog state and boot confirmation
+
+The slot builder requires a live image with the watchdog enabled and the report
+mounted read-only in the backend. The boot check waits for the timer and a
+completed report from this boot. The watchdog defers recovery and outbound
+notifications until the slot is confirmed.
+
+The system creates `/srv/casting/casting-monitor` on boot, including on older
+state partitions. Both updated slots use this shared directory for incident
+history and restart limits. A release without the watchdog cannot monitor
+services while it is booted. Existing slot-local history from builds before
+this change is not imported.
+
+On A/B appliances, provision the optional root-only webhook at
+`/srv/casting/commission/monitor-webhook.json`. Create or remove
+`/srv/casting/commission/monitor.pause` to persist or release a maintenance
+hold across slot changes. Keep the links in `/etc` intact. For a hold that
+expires on reboot use `/run/casting-monitor.pause`. No credentials belong
+in the report directory.

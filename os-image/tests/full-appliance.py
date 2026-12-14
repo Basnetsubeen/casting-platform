@@ -3,6 +3,7 @@ import copy
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 
@@ -35,11 +36,12 @@ def health():
              "network-config-service device-manager portal-service pms-service iptv-probe iptv-hls "
              "dnsmasq casting-platform-load-images casting-platform casting-backup-control.socket "
              "portal-block casting-backup-request.path casting-restore-verify.path "
-             "casting-backup.timer casting-backup-health.timer").split()
+             "casting-monitor.timer casting-backup.timer casting-backup-health.timer").split()
     if installed_slot():
         units.remove("lock-down-live-console")
         units.extend(["rauc", "casting-boot-health"])
         assert Path("/run/casting-slot-confirmed").exists()
+        assert Path("/var/lib/casting-monitor").samefile("/srv/casting/casting-monitor")
         assert not Path("/run/live/medium").is_mount()
         root = run("findmnt", "-no", "SOURCE", "/")
         assert Path(root).samefile("/dev/disk/by-partlabel/casting-root-" + installed_slot().lower())
@@ -86,7 +88,7 @@ def health():
         print("PASS", url, flush=True)
 
 
-def property_setting(create):
+def authenticated_api():
     env = dict(line.split("=", 1) for line in Path("/opt/casting-platform/.env").read_text().splitlines()
                if "=" in line and not line.startswith("#"))
     headers = {"Content-Type": "application/json"}
@@ -100,7 +102,88 @@ def property_setting(create):
     login = api("POST", "auth/login", {"username": env.get("ADMIN_USERNAME", "admin"),
                                          "password": env["ADMIN_PASSWORD"]})
     headers["Authorization"] = "Bearer " + login["token"]
+    return api
+
+
+def recover(name):
+    # Run only with the disposable test profile checked in main().
+    assert name in ("iptv-probe", "casting-proxy")
+    assert not Path("/etc/casting-monitor-webhook.json").exists()
+    api = authenticated_api()
+
+    def report():
+        data = json.loads(Path("/var/lib/casting-monitor/status.json").read_text())
+        assert not data["maintenance"] and -1 <= time.time() - data["at"] < 100
+        return data
+
+    def identity():
+        if name == "iptv-probe":
+            return run("systemctl", "show", "-p", "MainPID", "--value", name)
+        return run("docker", "inspect", "--format", "{{.State.StartedAt}}", cid)
+
+    def signal_guest(sig):
+        if name == "iptv-probe":
+            run("systemctl", "kill", "--kill-who=main", "--signal=" + sig, name)
+        else:
+            # PID 1 may be npm. Freeze the actual Node workers in this container.
+            run("docker", "exec", cid, "sh", "-ec", """
+                found=0
+                for path in /proc/[0-9]*; do
+                    [ "$(cat "$path/comm" 2>/dev/null)" = node ] || continue
+                    kill "-$1" "${path##*/}"
+                    found=1
+                done
+                test "$found" = 1
+            """, "sh", sig)
+
+    data = report()
+    assert all(row["ok"] and not row.get("incident") for row in data["services"].values())
+    assert not data["services"][name]["attempts"], "Use a fresh copy with no attempts in the last hour"
+    snapshot = api("GET", "ops/monitor")
+    assert snapshot["recovery"] == "active" and not snapshot["stale"]
+    label = next(s["name"] for s in snapshot["services"] if s["id"] == name and s["state"] == "up")
+    title = label + " needs attention"
+    assert not any(a["title"] == title for a in snapshot["open"])
+    if name == "casting-proxy":
+        cid = run("docker-compose", "-f", "/opt/casting-platform/docker-compose.yml", "ps", "-q", name)
+        assert len(cid) == 64 and run("docker", "inspect", "--format", "{{.State.Status}}", cid) == "running"
+    before = identity()
+    assert before and before != "0"
+    start = data["at"]
+    alert = None
+    print("Suspending", name, flush=True)
+    try:
+        signal_guest("STOP")
+        deadline = time.monotonic() + 360
+        while time.monotonic() < deadline:
+            time.sleep(6)
+            data = report()
+            actions = [e["action"] for e in reversed(data["events"]) if e["name"] == name and e["at"] > start]
+            current = api("GET", "ops/monitor")
+            assert not current["stale"]
+            if not alert:
+                alert = next((a["id"] for a in current["open"] if a["title"] == title), None)
+                if alert:
+                    print("PASS staff incident opened for", label, flush=True)
+            if "restored" in actions and alert and any(a["id"] == alert for a in current["history"]):
+                assert actions == ["failed", "requested", "submitted", "restored"], actions
+                assert len(data["services"][name]["attempts"]) == 1 and identity() != before
+                assert any(s["id"] == name and s["state"] == "up" for s in current["services"])
+                print("PASS", name, "restarted once, two healthy readings, staff incident cleared", flush=True)
+                return
+        raise AssertionError((name, actions, bool(alert)))
+    finally:
+        if identity() == before:
+            signal_guest("CONT")
+
+
+def property_setting(create):
+    api = authenticated_api()
     assert api("GET", "network/gateway")["base"] == gateway()["base"]
+    monitor = api("GET", "ops/monitor")
+    assert not monitor["stale"] and monitor["recovery"] == "active", monitor["recovery"]
+    expected = {"backend", "casting-proxy", "cms", "tv-landing", "iptv-probe", "iptv-hls"}
+    assert expected <= {item["id"] for item in monitor["services"] if item["state"] == "up"}
     assert api("GET", "dm/health")["ok"]
     assert api("GET", "ops/backup-status")["available"]
     for route in ("ops/backups", "ops/system-info", "pms/status", "admin/iptv/channels",
@@ -117,7 +200,9 @@ def property_setting(create):
 
 
 def main(phase):
-    assert __debug__ and phase in ["health", "save", "interrupt", "verify"]
+    if not __debug__ or phase not in ("health", "save", "interrupt", "verify", "recover-iptv-probe",
+                                      "recover-casting-proxy", "verify-recovery"):
+        raise SystemExit("Use a documented VM phase with Python assertions enabled")
     assert "QEMU" in Path("/sys/class/dmi/id/sys_vendor").read_text()
     assert run("findmnt", "-n", "-o", "FSTYPE", "-T", "/var/lib/docker") == "ext4"
     assert run("docker", "info", "--format", "{{.Driver}}") == "overlay2"
@@ -131,6 +216,27 @@ def main(phase):
         "WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"]
     if phase != "interrupt":
         health()
+    if phase.startswith("recover-"):
+        return recover(phase[len("recover-"):])
+    if phase == "verify-recovery":
+        api = authenticated_api()
+        report = json.loads(Path("/var/lib/casting-monitor/status.json").read_text())
+        snapshot = api("GET", "ops/monitor")
+        assert snapshot["recovery"] == "active" and not snapshot["stale"]
+        boot = int(next(line.split()[1] for line in Path("/proc/stat").read_text().splitlines()
+                        if line.startswith("btime ")))
+        for name in ("iptv-probe", "casting-proxy"):
+            events = [e for e in report["events"] if e["name"] == name and e["at"] < boot]
+            assert [e["action"] for e in events[:4]] == ["restored", "submitted", "requested", "failed"]
+            row = report["services"][name]
+            assert row["ok"] and not row.get("incident")
+            attempt = events[2]["at"]
+            if report["at"] - attempt < 3600:
+                assert attempt in row["attempts"]
+            label = next(s["name"] for s in snapshot["services"] if s["id"] == name and s["state"] == "up")
+            assert any(e["title"] == label + " needs attention" for e in snapshot["history"])
+            print("PASS recovery history and restart limit across reboot", name, flush=True)
+        return
     if phase == "health":
         return
     if phase != "interrupt":
