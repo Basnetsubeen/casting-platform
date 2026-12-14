@@ -68,33 +68,77 @@ export function PairDeviceView() {
   useEffect(() => {
     if (!connected) return;
     if (skipDiscoveryEffective) { setCheck("skipped"); return; }
-    let stopped = false;
-    let timer: number | undefined;
-    let attempt = 0;
     const session = connected;
+    let timer: number | undefined;
+    let pending: AbortController | undefined;
+    let attempt = 0;
+    let ended = false;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      pending?.abort();
+      pending = undefined;
+    };
+    function expire() {
+      ended = true;
+      cancel();
+      setCheck("expired");
+    }
     async function discover() {
-      setCheck("checking");
+      if (ended || pending || document.hidden) return;
+      const request = pending = new AbortController();
+      const timeout = window.setTimeout(() => request.abort(), 5000);
       try {
-        const res = await fetchWithTimeout(
+        const res = await fetch(
           CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId),
-          { cache: "no-store", redirect: "error", headers: {
+          { cache: "no-store", redirect: "error", signal: request.signal, headers: {
             Authorization: "Bearer " + session.proxyToken, "x-guest-device-id": session.device,
-          } }, 5000);
-        if (stopped) return;
-        if (res.status === 401 || res.status === 403) { setCheck("expired"); return; }
+          } });
+        if (pending !== request) return;
+        if ([401, 403, 410].includes(res.status)) return expire();
         if (!res.ok) throw Error();
         const mapping = await res.json();
-        if (stopped) return;
-        setCheck(mapping?.roomNumber === session.roomNumber && mapping?.chromecastIp === session.chromecastIp
-          ? "ready" : "expired");
+        if (pending !== request) return;
+        if (mapping?.roomNumber !== session.roomNumber || mapping?.chromecastIp !== session.chromecastIp)
+          return expire();
+        setCheck("ready");
+        attempt = 0;
+        // Stagger checks after a property-wide reconnect. Never repeat a pairing POST.
+        timer = window.setTimeout(discover, 55_000 + Math.random() * 10_000);
       } catch {
-        if (stopped) return;
-        if (attempt < 2) timer = window.setTimeout(discover, 1500 * 2 ** attempt++);
-        else setCheck("failed");
+        if (pending !== request) return;
+        if (attempt < 2) {
+          setCheck("checking");
+          timer = window.setTimeout(discover, 1500 * 2 ** attempt++);
+        } else setCheck("failed");
+      } finally {
+        window.clearTimeout(timeout);
+        if (pending === request) pending = undefined;
       }
     }
-    void discover();
-    return () => { stopped = true; window.clearTimeout(timer); };
+    function resume() {
+      if (ended) return;
+      cancel();
+      attempt = 0;
+      if (!navigator.onLine) { setCheck("failed"); return; }
+      setCheck("checking");
+      if (!document.hidden) void discover();
+    }
+    const offline = () => {
+      if (ended) return;
+      cancel();
+      setCheck("failed");
+    };
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", offline);
+    document.addEventListener("visibilitychange", resume);
+    resume();
+    return () => {
+      ended = true;
+      cancel();
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", offline);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [connected, retry]);
 
   const pairAgain = () => {

@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
-import { registerCastPairing, type GuestProxyJwtPayload } from "./cast-pairing.js";
+import { registerCastPairing } from "./cast-pairing.js";
 import os from "node:os";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
@@ -83,20 +83,23 @@ const roomCreateSchema = z.object({
   brandTheme: z.string().optional(),
 });
 
-const proxyAuthorizeSchema = z.object({
-  guestDeviceId: z.string().min(4),
-});
-
 function generatePairingCode(): string {
   return String(randomInt(1000, 10000));
 }
 
-async function rotateCodeByRoomNumber(roomNumber: string) {
-  const code = generatePairingCode();
+async function rotateCodeByRoomNumber(roomNumber: string, reset = false) {
+  const current = await prisma.room.findUniqueOrThrow({ where: { roomNumber }, select: { pairingCode: true } });
+  let code = generatePairingCode();
+  while (code === current.pairingCode) code = generatePairingCode();
   const pairingCodeUntil = new Date(Date.now() + pairingCodeTtlSeconds * 1000);
   return prisma.room.update({
     where: { roomNumber },
-    data: { pairingCode: code, pairingCodeUntil },
+    data: {
+      pairingCode: code, pairingCodeUntil,
+      ...(reset && { castSessions: { updateMany: {
+        where: { status: "ACTIVE" }, data: { status: "TERMINATED", endedAt: new Date() },
+      } } }),
+    },
   });
 }
 
@@ -213,11 +216,8 @@ app.post(
     const room = await prisma.room.findUnique({ where: { roomNumber } });
     if (!room) return reply.notFound("Room not found");
 
-    await prisma.castSession.updateMany({
-      where: { roomId: room.id, status: "ACTIVE" },
-      data: { status: "TERMINATED", endedAt: new Date() },
-    });
-    const rotated = await rotateCodeByRoomNumber(roomNumber);
+    // The code and active sessions must change in one transaction.
+    const rotated = await rotateCodeByRoomNumber(roomNumber, true);
     return {
       message: "Room session reset",
       roomNumber,
@@ -370,76 +370,6 @@ registerIptvGuide(app, prisma);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();
-
-app.get("/api/sessions/:guestSessionId", async (req, reply) => {
-  const guestSessionId = (req.params as { guestSessionId: string })
-    .guestSessionId;
-  const session = await prisma.castSession.findUnique({
-    where: { guestSessionId },
-    include: { room: true },
-  });
-  if (!session) return reply.notFound("Session not found");
-
-  if (session.status !== "ACTIVE" || session.expiresAt.getTime() < Date.now()) {
-    return reply.unauthorized("Session expired or terminated");
-  }
-
-  return {
-    guestSessionId,
-    guestDeviceId: session.guestDeviceId,
-    chromecastIp: session.room.chromecastIp,
-    roomNumber: session.room.roomNumber,
-  };
-});
-
-app.get("/api/sessions/:guestSessionId/authorize-proxy", async (req, reply) => {
-  const guestSessionId = (req.params as { guestSessionId: string })
-    .guestSessionId;
-  const parsed = proxyAuthorizeSchema.safeParse(req.query);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer "))
-    return reply.unauthorized("Missing proxy token");
-  const token = authHeader.slice("Bearer ".length);
-
-  let payload: GuestProxyJwtPayload;
-  try {
-    payload = app.jwt.verify<GuestProxyJwtPayload>(token);
-  } catch {
-    return reply.unauthorized("Invalid proxy token");
-  }
-
-  if (
-    payload.scope !== "cast:proxy" ||
-    payload.sid !== guestSessionId ||
-    payload.gdid !== parsed.data.guestDeviceId
-  ) {
-    return reply.forbidden("Proxy token/session mismatch");
-  }
-
-  const session = await prisma.castSession.findUnique({
-    where: { guestSessionId },
-    include: { room: true },
-  });
-  if (!session) return reply.notFound("Session not found");
-  if (
-    !session.room.isActive ||
-    payload.roomNumber !== session.room.roomNumber ||
-    (payload.stay !== undefined && payload.stay !== session.room.stayId) ||
-    session.status !== "ACTIVE" ||
-    session.expiresAt.getTime() < Date.now() ||
-    session.guestDeviceId !== parsed.data.guestDeviceId
-  ) {
-    return reply.unauthorized("Session expired or invalid");
-  }
-
-  return {
-    authorized: true,
-    roomNumber: session.room.roomNumber,
-    chromecastIp: session.room.chromecastIp,
-  };
-});
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({

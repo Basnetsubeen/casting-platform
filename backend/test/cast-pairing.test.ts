@@ -35,6 +35,12 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect(paired.statusCode).toBe(201);
     expect(paired.json()).toMatchObject({ roomNumber: b, chromecastIp: "192.0.2.2" });
     expect(app.jwt.verify(paired.json().proxyToken)).toMatchObject({ roomNumber: b, scope: "cast:proxy", stay: expect.any(String) });
+    const session = "/api/sessions/" + paired.json().guestSessionId;
+    const resolve = (device = prefix) => app.inject({ url: session + "/authorize-proxy?guestDeviceId=" + device,
+      headers: { authorization: "Bearer " + paired.json().proxyToken } });
+    expect((await app.inject({ url: session })).statusCode).toBe(401);
+    expect((await resolve("not-this-phone")).statusCode).toBe(403);
+    expect((await resolve()).json()).toMatchObject({ authorized: true, roomNumber: b, chromecastIp: "192.0.2.2" });
     proxy.mockResolvedValueOnce(new Response(null, { status: 503 }));
     expect((await post(a)).statusCode).toBe(503);
     proxy.mockRejectedValueOnce(new Error("offline"));
@@ -46,6 +52,17 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect((await post(a)).statusCode).toBe(503);
     expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(1);
     expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "TERMINATED" } })).toBe(3);
+    // Other room changes have no impact. A checkout invalidates both discovery and the old code.
+    expect((await resolve()).statusCode).toBe(200);
+    await db.room.update({ where: { roomNumber: b }, data: { guestDisplayName: "New stay" } });
+    expect((await resolve()).statusCode).toBe(401);
+    expect((await post(b)).statusCode).toBe(401);
+    expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(0);
+    await db.room.update({ where: { roomNumber: b }, data: { pairingCode: "5678", pairingCodeUntil: new Date(Date.now()+60000) } });
+    expect((await post(b, "5678")).statusCode).toBe(201);
+    await db.room.update({ where: { roomNumber: b }, data: { chromecastIp: "192.0.2.3" } });
+    expect((await post(b, "5678")).statusCode).toBe(401);
+    expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(0);
   } finally {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();

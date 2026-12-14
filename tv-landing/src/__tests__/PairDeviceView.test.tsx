@@ -47,3 +47,37 @@ it("stops after three discovery attempts and permits a manual recheck", async ()
   expect(screen.getByText("Ready to cast")).toBeTruthy();
   expect(api.mock.calls[4][0]).toContain("/api/proxy/discovery/");
 });
+
+it("revalidates a ready mapping, stops on checkout and never repeats pairing", async () => {
+  const api = vi.fn().mockResolvedValueOnce(json(packet)).mockResolvedValueOnce(json(packet))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  expect(screen.getByText("Ready to cast")).toBeTruthy();
+  await advance(65000);
+  expect(screen.getByText("Check your room code")).toBeTruthy();
+  fireEvent(window, new Event("online"));
+  await advance(130000);
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(api.mock.calls[2][1].method).toBeUndefined();
+});
+
+it("rechecks after reconnect, ignores a late answer and cancels checks on exit", async () => {
+  let late!: (r: Response) => void;
+  const api = vi.fn().mockResolvedValueOnce(json(packet))
+    .mockReturnValueOnce(new Promise<Response>(resolve => { late = resolve; }))
+    .mockResolvedValueOnce(json(packet));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  fireEvent(window, new Event("offline"));
+  expect(api.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(screen.getByText("TV unavailable")).toBeTruthy();
+  fireEvent(window, new Event("online"));
+  await advance();
+  late(new Response(null, { status: 401 }));
+  await advance();
+  expect(screen.getByText("Ready to cast")).toBeTruthy();
+  fireEvent.click(screen.getByText("Enter another code"));
+  await advance(130000);
+  expect(api).toHaveBeenCalledTimes(3);
+});

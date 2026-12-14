@@ -310,6 +310,39 @@ describe("hls tuner", () => {
       expect(seen).toEqual([{ type: "playing", source: "c1" }]);
     });
 
+    it("detects a stuck picture despite a moving audio clock and bounds recovery", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { v, seen } = await playing(fetchTicket, true);
+      Object.defineProperty(v, "videoWidth", { value: 1280 });
+      Object.defineProperty(v, "getVideoPlaybackQuality", { value: () => ({ totalVideoFrames: 63, droppedVideoFrames: 2 }) });
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      v.dispatchEvent(new Event("playing"));
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      expect(seen).toEqual([{ type: "playing", source: "c1" }, { type: "failed", reason: "no_signal", source: "c1" }]);
+    });
+
+    it("ignores paused, hidden and seeking media and does not earn retries during a pause", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { v, seen } = await playing(fetchTicket, false, true);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(12000);
+      hidden.mockReturnValue(false);
+      Object.defineProperty(v, "seeking", { configurable: true, value: true });
+      await vi.advanceTimersByTimeAsync(12000);
+      Object.defineProperty(v, "seeking", { value: false });
+      expect(fetchTicket).toHaveBeenCalledTimes(1);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      v.dispatchEvent(new Event("playing"));
+      Object.defineProperty(v, "paused", { get: () => true });
+      await vi.advanceTimersByTimeAsync(70000);
+      v.dispatchEvent(new Event("error"));
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      expect(seen).toHaveLength(2);
+    });
+
     it("no progress for 10 s while playing triggers a recovery", async () => {
       const fetchTicket = urls("http://b/live/x/index.m3u8");
       const { freeze } = await playing(fetchTicket, true);

@@ -329,3 +329,30 @@ it("reconciles live changes without interrupting a healthy channel on guide refr
   expect(f.tuner.stop).toHaveBeenCalled();
   expect(screen.getByText(/lineup changed/)).toBeTruthy();
 });
+
+it("changes a playing feed on confirmed loss, never on preference alone, and avoids flapping", async () => {
+  const f = await open();
+  const refresh = async (next: Partial<IptvChannel>) => {
+    lineup = [ch(1, next)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  };
+  key("Enter");
+  await f.emit({ type: "playing" });
+  await refresh({ preferred: "backup" });
+  expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+  await refresh({ preferred: "backup", switchTo: "backup" });
+  expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).backupSource);
+  expect(screen.getByText(/Backup feed/)).toBeTruthy();
+  await f.emit({ type: "playing", source: ch(1).backupSource! });
+  expect(posts.map(p => p.event)).toEqual(["started","source_error","fallback","started"]);
+  expect(posts[2].source).toBe("backup");
+  await refresh({});
+  expect(f.tuner.tune).toHaveBeenCalledTimes(2);
+  await refresh({ switchTo: "primary" });
+  expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).source);
+  await f.emit({ type: "failed", reason: "no_signal" });
+  await f.emit({ type: "playing" });
+  await refresh({ switchTo: "primary" });
+  expect(f.tuner.tune).toHaveBeenCalledTimes(4);
+  expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).backupSource);
+});

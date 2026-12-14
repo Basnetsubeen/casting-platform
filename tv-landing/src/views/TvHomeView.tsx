@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { mediaProgress } from "../utils/mediaProgress";
+import { useEffect, useRef, useState } from "react";
 import type { GuestExperience } from "../types/guest";
 import type { LandingPageData } from "../types/landing";
 import type { TvHome } from "../types/tvHome";
@@ -128,6 +129,17 @@ export function TvHomeView({
   const media = video ? "film:" + video : image ? "photo:" + image : null;
   const source = theme.idleClock || !media ? (home.showClock ? "clock" : null) : media;
   const show = useTvShowcase(media, source, theme.idleSeconds ?? 0, theme.motion !== false, alerted);
+  const film = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const node = film.current;
+    if (!node || !video || !show.active || show.clock) return;
+    const check = mediaProgress(node, false);
+    const timer = window.setInterval(() => {
+      if (check() === "stalled") setBadVideo(video);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [video, show.active, show.clock]);
+
   const showCopy =
     home.showWelcome || menusTile || data.remoteHint?.trim() || video || home.landing?.subtitle;
   const showPoster = image && !video;
@@ -287,6 +299,7 @@ export function TvHomeView({
             </span>
           ) : video ? (
             <video
+              ref={film}
               key={video}
               src={mediaUrl(video)}
               muted

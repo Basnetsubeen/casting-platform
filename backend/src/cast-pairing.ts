@@ -12,13 +12,44 @@ const pair = z.object({
 });
 
 export type GuestProxyJwtPayload = {
-  sid: string; gdid: string; roomNumber: string; scope: "cast:proxy"; stay?: string;
+  sid: string; gdid: string; roomNumber: string; scope: "cast:proxy"; stay: string; receiver: string;
 };
 
 export function registerCastPairing(app: FastifyInstance, db: PrismaClient, options: {
   sessionTtlMinutes: number; castingProxyUrl: string; proxySharedSecret: string;
   rotateCodeByRoomNumber: (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
 }) {
+  // Both entry points require the same proof. A session id alone grants no access.
+  for (const path of ["/api/sessions/:guestSessionId", "/api/sessions/:guestSessionId/authorize-proxy"]) {
+    app.get<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string } }>(path, async (req, reply) => {
+      reply.header("cache-control", "no-store");
+      const { guestSessionId } = req.params;
+      const device = req.query.guestDeviceId ?? req.headers["x-guest-device-id"];
+      const auth = req.headers.authorization;
+      if (!auth?.startsWith("Bearer ") || typeof device !== "string") return reply.unauthorized("Missing discovery credentials");
+      let claim: GuestProxyJwtPayload;
+      try {
+        claim = app.jwt.verify<GuestProxyJwtPayload>(auth.slice(7));
+      } catch {
+        return reply.unauthorized("Invalid proxy token");
+      }
+      if (claim.scope !== "cast:proxy" || claim.sid !== guestSessionId || claim.gdid !== device)
+        return reply.forbidden("Proxy token/session mismatch");
+      const session = await db.castSession.findUnique({
+        where: { guestSessionId },
+        select: { expiresAt: true, guestDeviceId: true, status: true,
+          room: { select: { isActive: true, roomNumber: true, stayId: true, chromecastIp: true } } },
+      });
+      if (!session || session.status !== "ACTIVE" || session.expiresAt.getTime() <= Date.now() ||
+          session.guestDeviceId !== device || !session.room.isActive || session.room.stayId !== claim.stay ||
+          session.room.roomNumber !== claim.roomNumber || session.room.chromecastIp !== claim.receiver)
+        return reply.unauthorized("Session expired or invalid");
+      const mapping = { roomNumber: session.room.roomNumber, chromecastIp: session.room.chromecastIp };
+      return path.endsWith("/authorize-proxy") ? { authorized: true, ...mapping, expiresAt: session.expiresAt }
+        : { guestSessionId, guestDeviceId: device, ...mapping };
+    });
+  }
+
   const failures = new AttemptLimiter(10, 10 * 60_000);
   app.get("/api/rooms/:roomNumber/pairing-code", async (req, reply) => {
     reply.header("cache-control", "no-store");
@@ -72,7 +103,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       return reply.serviceUnavailable("Could not confirm your room TV. Scan the latest TV code and try again.");
     }
     const proxyToken = app.jwt.sign({
-      sid: guestSessionId, gdid: guestDeviceId, roomNumber, scope: "cast:proxy", stay: room.stayId,
+      sid: guestSessionId, gdid: guestDeviceId, roomNumber, scope: "cast:proxy", stay: room.stayId, receiver: room.chromecastIp,
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
       proxyToken, roomNumber, chromecastIp: room.chromecastIp, expiresAt });

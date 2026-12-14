@@ -295,3 +295,16 @@ it("highlights the room's current programme without starting playback and hides 
   expect(screen.getByText("Browse TV and radio channels")).toBeTruthy();
   expect(api.mock.calls.every(([path]) => path.includes("/guide?"))).toBe(true);
 });
+
+it("returns to working navigation if the hotel film silently stalls, then offers it on reconnect", () => {
+  vi.useFakeTimers();
+  const { container } = view({ ...home, theme: { ...home.theme, backgroundVideoId: "film" } });
+  fireEvent.click(screen.getByText("Watch hotel film"));
+  expect(container.querySelector("video")).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(11000); });
+  expect(container.querySelector("video")).toBeNull();
+  expect(screen.queryByText("Watch hotel film")).toBeNull();
+  expect(screen.getByText("Menus")).toBeTruthy();
+  fireEvent(window, new Event("online"));
+  expect(screen.getByText("Watch hotel film")).toBeTruthy();
+});

@@ -1,12 +1,11 @@
 // Samsung / Android TV: the appliance repackages multicast into HLS; this plays it in a full-screen <video>.
+import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import type { Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
 const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its first segment
-const STALL_TICKS = 10; // seconds of no playback progress before a playing stream counts as dead
-const BUDGET_BACK_MS = 60_000; // playing this long after a recovery earns another one
-
+const HEALTHY_TICKS = 60; // one minute of actual playback earns another recovery
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
 type Ticket = string | { url: string; converted?: boolean };
 async function watchTicket(channelId: string): Promise<Ticket> {
@@ -25,11 +24,10 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   const emit = (e: TunerEvent) => listeners.forEach((cb) => cb(e));
   let generation = 0; // a late answer for an abandoned tune must not reach the screen
   let timer: ReturnType<typeof setTimeout> | undefined; // tune or recovery deadline
-  let budget: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setInterval> | undefined;
   let video: HTMLVideoElement | null = null;
   let hls: { destroy(): void } | null = null;
-  const clearTimers = () => { clearTimeout(timer); clearTimeout(budget); clearInterval(watchdog); };
+  const clearTimers = () => { clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
   const teardown = () => { clearTimers(); hls?.destroy(); hls = null; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
@@ -62,21 +60,24 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       v.addEventListener("playing", () => {
         if (!alive() || stale) return;
         clearTimeout(timer);
-        if (state === "tuning") emit({ type: "playing", source: channelId });
+        if (state === "playing" && watchdog !== undefined) return;
+        const initial = state === "tuning";
         state = "playing";
-        clearTimeout(budget);
-        budget = setTimeout(() => { refreshed = false; }, BUDGET_BACK_MS);
-        // A frozen picture fires no error: watch currentTime (a guest's pause on the phone is not a stall).
         clearInterval(watchdog);
-        let last = v.currentTime, still = 0;
+        const sample = mediaProgress(v, !!opts.controls);
+        let healthy = 0;
         watchdog = setInterval(() => {
-          if (v.paused || v.currentTime !== last) { last = v.currentTime; still = 0; }
-          else if (++still >= STALL_TICKS) void fail();
+          const progress = sample();
+          if (progress === "stalled") return void fail();
+          if (progress === "moving") {
+            if (++healthy >= HEALTHY_TICKS) refreshed = false;
+          } else healthy = 0;
         }, 1000);
+        if (initial) emit({ type: "playing", source: channelId });
       });
       (opts.mount ?? document.body).appendChild(v);
 
-      let refreshed = false; // the one-shot ticket refresh; given back after BUDGET_BACK_MS of playing
+      let refreshed = false; // the one-shot ticket refresh; given back after HEALTHY_TICKS of playing
       const playlistReady = async (url: string): Promise<"ok" | "forbidden" | "gone"> => {
         while (alive()) {
           let wait = 1000;
@@ -147,12 +148,13 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         if (state === "playing") {
           state = "recovering";
           stale = true;
-          wasPaused = !!opts.controls && v.paused; // only a phone guest can pause; a TV must always resume
+          wasPaused = !!opts.controls && v.paused && !v.ended; // only a phone guest can pause; a TV must always resume
           clearTimers();
           timer = setTimeout(failNow, deadline());
         }
         return load();
       };
+      v.addEventListener("ended", () => void fail());
       v.addEventListener("error", () => void fail());
       void load();
     },

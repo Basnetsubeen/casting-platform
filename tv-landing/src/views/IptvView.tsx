@@ -123,7 +123,7 @@ export function IptvView({
     digits.current.text = "";
     setTyped("");
   };
-  const start = (channel: IptvChannel) => {
+  const start = (channel: IptvChannel, first = channel.preferred) => {
     clearDigits();
     setNotice("");
     const inFilter = channels.findIndex((c) => c.id === channel.id);
@@ -137,7 +137,7 @@ export function IptvView({
     );
     const order: Source[] = !channel.backupSource
       ? ["primary"]
-      : channel.preferred === "backup"
+      : first === "backup"
         ? ["backup", "primary"]
         : ["primary", "backup"];
     attempt.current = { channel, order, i: 0 };
@@ -318,7 +318,15 @@ export function IptvView({
     const old = active.channel;
     const sourceChanged = old.source !== next.source || old.backupSource !== next.backupSource;
     const unavailable = phaseRef.current === "unavailable";
-    if (sourceChanged || (unavailable && old.preferred !== next.preferred)) {
+    const source = active.order[active.i];
+    const redirect = next.switchTo && next.switchTo !== old.switchTo && next.backupSource && !tuner.preview && !hls;
+    if (redirect && phaseRef.current === "playing" && next.switchTo !== source && !sourceChanged) {
+      // Consume the transition once. If the alternative fails, try the original
+      // source once, then wait for fresh evidence instead of flapping on every poll.
+      reportEvent({ event: "source_error", channelId: next.id, source, reason: "no_signal" });
+      reportEvent({ event: "fallback", channelId: next.id, source: next.switchTo!, reason: "no_signal" });
+      start(next, next.switchTo);
+    } else if (sourceChanged || (unavailable && (redirect || old.preferred !== next.preferred))) {
       // A repaired or replaced feed should work without a guest re-entering the guide.
       // Leave healthy streams alone on preference-only changes.
       start(next);
@@ -378,6 +386,7 @@ export function IptvView({
           <p className="iptv-live-banner" role="status">
             {current?.number} {current?.name}
             {phase === "tuning" ? " · Tuning…" : ""}
+            {attempt.current?.order[attempt.current.i] === "backup" ? " · Backup feed" : ""}
             {sleep ? " · Sleep in " + sleepLabel : ""}
           </p>
         )}
