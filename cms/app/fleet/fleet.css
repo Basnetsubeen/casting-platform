@@ -619,3 +619,14 @@ main.fl-wrap {
   .fl-recovery { padding: 12px; }
   .fr-options button { padding: 8px; }
 }
+
+.fa-scope { padding: 16px; border-radius: 12px; border: 1px solid var(--line); display: grid; gap: 12px; background: #f7faf9; }
+.fa-scope small { display: block; color: var(--muted); font-size: 13px; }
+.fa-pickers { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(170px,100%), 1fr)); }
+.fa-scope select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.fa-tags { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; }
+.fa-tags button { margin-top: 6px; display: flex; align-items: center; text-align: left; gap: 6px; border: 1px solid #b9d9d3; color: #095651; background: #e5f5f0; border-radius: 8px; min-height: 34px; padding: 5px 9px; overflow-wrap: anywhere; }
+.fa-tags button:hover { border-color: var(--accent); }
+.fa-tags svg { flex-shrink: 0; }
+.fa-preview { border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; color: var(--accent); padding-top: 12px; }
+.fa-label { max-width: 320px; overflow-wrap: anywhere; white-space: normal; }

@@ -31,6 +31,8 @@ export const ROLE_DESCRIPTION: Record<Role, string> = {
 };
 
 export type PublicUser = {
+  fleetBrands?: string[];
+  fleetRegions?: string[];
   id: string;
   username: string;
   displayName: string;

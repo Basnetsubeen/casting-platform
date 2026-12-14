@@ -17,7 +17,7 @@ app.register(sensible);
 app.register(jwt, { secret });
 app.decorate("users", new PrismaUserStore(prisma));
 registerAudit(app);
-registerUserRoutes(app);
+registerUserRoutes(app, { fleet: true });
 registerFleet(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {

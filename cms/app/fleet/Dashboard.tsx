@@ -57,6 +57,7 @@ export type Detail = Hotel & {
   inventory: { recovery?: Recovery; rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
 };
 export type List = {
+  restricted?: boolean;
   brands: Brand[];
   total: number;
   size: number;
@@ -517,7 +518,11 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
           fail("");
         }
       } catch {
-        if (!disposed) fail("Could not refresh. Check the fleet service and your connection.");
+        if (!disposed) {
+          setData(undefined);
+          fail(id ? "Hotel unavailable. Check your access or return to the hotel list." :
+            "Could not refresh. Check the fleet service and your connection.");
+        }
       } finally {
         clearTimeout(timeout);
         if (!disposed) {
@@ -532,7 +537,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [path, call, revision, area]);
+  }, [id, path, call, revision, area]);
   const list = !id && data?.path.startsWith("?") ? (data.value as List) : undefined;
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
@@ -599,8 +604,8 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             {area === "Users" ? (
               <>
                 <p>
-                  Administrators manage every hotel. Viewers can inspect all hotels without changing keys or
-                  accounts.
+                  Administrators manage every hotel. Give viewers read-only access to selected brands and
+                  regions or to the entire fleet.
                 </p>
                 {users}
               </>
@@ -617,7 +622,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             )}
             <div className="fl-flex fl-title">
               <div>
-                <div className="fl-region">{id ? (hotel ? (hotel.brand || "Unassigned") + " · " + hotel.region : id) : brand ? "Brand · " + brandTitle(brand) : "Central operations"}</div>
+                <div className="fl-region">{id ? (hotel ? (hotel.brand || "Unassigned") + " · " + hotel.region : id) : brand ? "Brand · " + brandTitle(brand) : list?.restricted ? "Assigned hotels · Read only" : "Central operations"}</div>
                 <h1>{id ? hotel?.name || id : "Fleet overview"}</h1>
                 {hotel && (
                   <div className="fl-sub">

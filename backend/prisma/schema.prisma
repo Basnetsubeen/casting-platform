@@ -285,6 +285,8 @@ enum Role {
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
+  fleetBrands  String[] @default([])
+  fleetRegions String[] @default([])
   id           String    @id @default(cuid())
   username     String    @unique
   displayName  String
@@ -569,6 +571,7 @@ model FleetHotel {
   @@index([recoveryStatus, received])
   @@index([received])
   @@index([region, name, id])
+  @@index([region, brand])
   @@index([brand, name, id])
 }
 

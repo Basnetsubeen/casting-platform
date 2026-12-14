@@ -3,7 +3,8 @@ import type { PrismaClient } from "@prisma/client";
 import { hashPassword } from "./passwords.js";
 import { permissionsFor, ROLE_LABEL, type Permission, type Role } from "./permissions.js";
 
-export type UserRecord = {
+export type FleetScope = { fleetBrands: string[]; fleetRegions: string[] };
+export type UserRecord = FleetScope & {
   id: string;
   username: string;
   displayName: string;
@@ -26,9 +27,9 @@ export type AuditRecord = {
   status: number;
 };
 
-export type UserCreate = { username: string; displayName: string; passwordHash: string; role: Role };
+export type UserCreate = Partial<FleetScope> & { username: string; displayName: string; passwordHash: string; role: Role };
 export type UserPatch = Partial<
-  Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt">
+  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt">
 >;
 
 export interface UserStore {
@@ -49,7 +50,7 @@ export function normalizeUsername(u: string): string {
   return u.trim().toLowerCase();
 }
 
-export type PublicUser = {
+export type PublicUser = Partial<FleetScope> & {
   id: string;
   username: string;
   displayName: string;
@@ -63,6 +64,7 @@ export type PublicUser = {
 
 export function toPublicUser(u: UserRecord): PublicUser {
   return {
+    ...(u.role === "VIEWER" ? { fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
     id: u.id,
     username: u.username,
     displayName: u.displayName,
@@ -106,6 +108,7 @@ export class MemoryUserStore implements UserStore {
     const username = normalizeUsername(data.username);
     if (this.users.some((u) => u.username === username)) throw new DuplicateUsernameError(username);
     const user: UserRecord = {
+      fleetBrands: [], fleetRegions: [],
       ...data,
       username,
       id: randomUUID(),

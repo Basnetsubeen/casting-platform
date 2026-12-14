@@ -15,7 +15,17 @@ FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 
 2. From the repository root, run `docker compose --env-file /secure/fleet.env -f docker-compose.fleet.yml up -d --build`. This is an independent project. Keep its volume and project name distinct from any property stack. The API runs migrations on startup and the initial account is created only in an empty user database. Change the password through the account menu. Changing the bootstrap variable does not reset an existing account.
 3. Use a trusted HTTPS origin. Forward `POST /api/fleet/report/<hotel-id>` and, for opted-in properties, POSTs to the same path with `/next` and `/result` appended to the API on loopback port 4080 with the original path and Authorization header. Allow up to 8 MiB per report. Forward the console, including `/casting-api/`, to loopback port 3080 on the management network. Restrict console access to central staff, including the alternate API paths proxied through the CMS. Enforce upload and request rate limits at ingress. Avoid logging credentials, request bodies or responses. Do not expose PostgreSQL. Both containers bind their published ports to loopback.
-4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read **every** hotel without changing settings. Only grant these roles to people authorised across the fleet. Property staff should keep their local accounts. No regional or franchise-specific restrictions are implemented.
+4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read assigned hotels without changing settings. Review existing Viewer accounts after upgrade because they retain all-hotel access. Property staff should keep their local accounts.
+
+### Assign read-only hotel access
+
+Run migration `20261214181000_fleet_viewer_scope` before starting the new backends, including the standalone property backend that shares the user schema. Upgrade all hub replicas and the console together. Old hub versions do not enforce these grants. Disable restricted accounts before rolling back to an older hub.
+
+In **Users**, add or edit a Viewer. Choose **All hotels** or **Limit by brand or region**. Select up to 100 brands and 100 regions. Each populated list must match, so selecting two brands and one region includes only those brands within that region. A region-only grant includes unbranded hotels in that region. Review the matching count before saving. The rule follows new hotels and brand changes. Names are exact and case-sensitive. Keep regional labels consistent.
+
+The accounts API requires an explicit `fleetAccess` whenever a fleet Viewer role is assigned, including an edit that resends the role. Use `{"mode":"all"}` or `{"mode":"limited","brands":["Haven"],"regions":["East"]}`. At least one list must have a selection for limited access. Password, name-only and active-state changes preserve the current limits. Administrators always have full fleet access. Only administrators may retrieve the grouped counts at `GET /api/fleet/access-options`.
+
+Changes apply on the next request. The viewer's list, counts, recovery coverage, brand choices and hotel details all follow the same limits. A hotel outside the assignment returns 404. The dashboard clears unavailable detail on a failed refresh. This restricts observation only. It does not delegate device control or publishing.
 
 ### Hotel brands
 
@@ -23,7 +33,7 @@ Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties 
 
 **All brands** filters the overview totals, hotel list and status counts. Search and status narrow the table within that brand. Bulk publish and Guest Wi-Fi have independent brand filters. Filtering keeps explicitly selected targets across pages and brands. Review the full target list before submitting. Brand filtering does not restrict account access.
 
-For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for unassigned hotels. The `brands` array contains fleet-wide names and counts. Admins can send `{"brand":"Haven"}` to `POST /api/fleet/hotels/:id/brand` without rotating credentials or changing reporting status.
+For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for unassigned hotels. The `brands` array contains names and counts within the signed-in account’s scope. Admins can send `{"brand":"Haven"}` to `POST /api/fleet/hotels/:id/brand` without rotating credentials or changing reporting status.
 
 
 ## Connect a property
