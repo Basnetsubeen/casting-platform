@@ -22,7 +22,7 @@ type Channel = {
   playsOn: PlaysOn;
 };
 type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number };
-type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
+type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; autoMaxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
 type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; isActive: boolean; convert: boolean };
 type ImportRow = { number: number; name: string };
 type Preview = { create: ImportRow[]; update: ImportRow[]; rejected: { line: number; text: string; reason: string }[] };
@@ -276,7 +276,7 @@ export default function IptvPanel() {
           <fieldset disabled={busy} className="form-grid">
             <legend>Streaming to TVs and phones</legend>
             <label className="field"><span>Channels streaming at once</span><input className="input" type="number" min={1} max={64} required value={maxText} onChange={(e) => setMaxText(e.target.value)} /></label>
-            <label className="field"><span>Converted channels at once</span><select className="input" value={convText} onChange={(e) => setConvText(e.target.value)}><option value="auto">{lineup?.streaming?.maxConversions === undefined ? "Automatic" : `Automatic (${lineup.streaming.maxConversions})`}</option>{Array.from({ length: 33 }, (_, n) => <option key={n} value={String(n)}>{n}</option>)}</select></label>
+            <label className="field"><span>Converted channels at once</span><select className="input" value={convText} onChange={(e) => setConvText(e.target.value)}><option value="auto">{lineup?.streaming?.autoMaxConversions === undefined ? "Automatic" : `Automatic (${lineup.streaming.autoMaxConversions})`}</option>{Array.from({ length: 33 }, (_, n) => <option key={n} value={String(n)}>{n}</option>)}</select></label>
             <label className="toggle"><input type="checkbox" checked={settings.phoneLiveTv} onChange={(e) => setSettings({ ...settings, phoneLiveTv: e.target.checked })} /><span>Live TV on guests&apos; phones</span></label>
             <div><button className="btn btn-primary" type="submit">Save streaming settings</button></div>
           </fieldset>

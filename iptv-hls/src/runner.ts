@@ -133,7 +133,7 @@ export class Runner {
     this.maxConversions = n;
   }
 
-  status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number;
+  status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number; autoMaxConversions: number;
     channels: { id: string; state: string; source: string; converted: boolean }[] } {
     return {
       running: this.running(),
@@ -142,6 +142,7 @@ export class Runner {
       ...(this.encoder.reason ? { encoderReason: this.encoder.reason } : {}),
       converting: this.converting(),
       maxConversions: this.resolvedMaxConversions(),
+      autoMaxConversions: this.autoMaxConversions(),
       channels: [...this.channels.values()].map((c) => {
         const i = Math.min(c.index, c.req.sources.length - 1);
         return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i) };
@@ -158,7 +159,10 @@ export class Runner {
   }
 
   private resolvedMaxConversions(): number {
-    if (this.maxConversions !== "auto") return this.maxConversions;
+    return this.maxConversions !== "auto" ? this.maxConversions : this.autoMaxConversions();
+  }
+
+  private autoMaxConversions(): number {
     return this.encoder.encoder === "hardware" ? 8 : Math.max(1, Math.floor(this.cores / 2));
   }
 

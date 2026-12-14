@@ -54,7 +54,7 @@ export class HlsClient {
     try { await (await this.req(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" })).body?.cancel(); } catch { /* best effort */ }
   }
 
-  async status(): Promise<{ running: number; max: number; channels?: unknown[]; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number } | null> {
+  async status(): Promise<{ running: number; max: number; channels?: unknown[]; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number; autoMaxConversions?: number } | null> {
     try {
       const res = await this.req("/status");
       if (!res.ok) { await res.body?.cancel(); return null; }

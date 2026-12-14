@@ -46,7 +46,7 @@ const publicFields = { id: true, number: true, name: true, kind: true, source: t
 const duplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 const STALE = "This channel changed or was removed. Reload the lineup.";
 
-export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ running: number; max: number; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number } | null>; viewers?(): number }) {
+export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ running: number; max: number; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number; autoMaxConversions?: number } | null>; viewers?(): number }) {
   const channels = db.iptvChannel;
   const canManage = requirePermission("content.manage");
   const refresh = () => void health.refreshTargets?.().catch(() => {});
@@ -67,7 +67,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const settings = await getIptvSettings(db).catch(() => null);
     const interfaceName = settings?.interfaceName ?? null;
     const st = await hls?.status().catch(() => null);
-    const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.(), converting: st.converting, maxConversions: st.maxConversions, encoder: st.encoder, encoderReason: st.encoderReason } : null;
+    const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.(), converting: st.converting, maxConversions: st.maxConversions, autoMaxConversions: st.autoMaxConversions, encoder: st.encoder, encoderReason: st.encoderReason } : null;
     return { channels: rows.map((row) => ({ ...row, health: health.view(row), playsOn: (() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }; return (health.outsideLg?.(c) ?? noHealth.outsideLg!(c)).playsOn; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 

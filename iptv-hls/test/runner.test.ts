@@ -252,6 +252,14 @@ describe("Runner", () => {
     expect(r.status().converting).toBe(0);
   });
 
+  it("status reports what Automatic would resolve to, even with an explicit cap", () => {
+    const hw = make({ encoder: { encoder: "hardware" }, cores: 4 });
+    hw.setMaxConversions(2);
+    expect(hw.status()).toMatchObject({ maxConversions: 2, autoMaxConversions: 8 });
+    const sw = make({ cores: 6 });
+    sw.setMaxConversions(1);
+    expect(sw.status()).toMatchObject({ maxConversions: 1, autoMaxConversions: 3 });
+  });
   it("auto resolves to 8 on hardware and floor(cores/2) (min 1) on software", () => {
     expect(make({ encoder: { encoder: "hardware" } }).status().maxConversions).toBe(8);
     expect(make({ cores: 4 }).status().maxConversions).toBe(2);

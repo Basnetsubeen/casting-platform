@@ -192,7 +192,7 @@ it("the admin list carries conversion status, and copes with an old-shape status
       registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient, noHealth, { status: async () => st, viewers: () => 3 } as never));
     return (await app.inject({ method: "GET", url, headers: bearer((await tokenFor("CONTENT_EDITOR")).token) })).json().streaming;
   };
-  expect(await build({ running: 3, max: 16, converting: 1, maxConversions: 8, encoder: "hardware" })).toEqual({ running: 3, max: 16, viewers: 3, converting: 1, maxConversions: 8, encoder: "hardware" });
+  expect(await build({ running: 3, max: 16, converting: 1, maxConversions: 8, encoder: "hardware", autoMaxConversions: 8 })).toEqual({ running: 3, max: 16, viewers: 3, converting: 1, maxConversions: 8, encoder: "hardware", autoMaxConversions: 8 });
   expect(await build({ running: 3, max: 16, converting: 2, maxConversions: 2, encoder: "software", encoderReason: "why" })).toMatchObject({ encoderReason: "why" });
   const old = await build({ running: 2, max: 16 });
   expect(old).toEqual({ running: 2, max: 16, viewers: 3 });

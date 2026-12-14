@@ -96,7 +96,7 @@ describe("app", () => {
     const { app, runner } = setup();
     await app.inject({ method: "PUT", url: "/channels/c1", payload: body });
     expect((await app.inject({ method: "GET", url: "/status" })).json())
-      .toEqual({ running: 1, max: 4, encoder: "software", converting: 0, maxConversions: Math.max(1, Math.floor(os.availableParallelism() / 2)),
+      .toEqual({ running: 1, max: 4, encoder: "software", converting: 0, maxConversions: Math.max(1, Math.floor(os.availableParallelism() / 2)), autoMaxConversions: Math.max(1, Math.floor(os.availableParallelism() / 2)),
         channels: [{ id: "c1", state: "starting", source: "udp://239.1.1.5:1234", converted: false }] });
     await runner.stopAll();
   });

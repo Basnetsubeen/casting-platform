@@ -493,7 +493,7 @@ The gateway also runs `iptv-hls` (a host service with `ffmpeg`), which repackage
 
 Converted channels:
 
-- What converts: a channel the headend sends as MPEG-2 or H.265, and any channel switched to "Convert for Samsung, Android TV and phones", is converted by `iptv-hls` to H.264. Interlaced pictures are de-interlaced and output is capped at 1080 lines.
+- What converts: only MPEG-2 and H.265 video is converted by `iptv-hls` to H.264 (interlaced pictures are de-interlaced, output is capped at 1080 lines). H.264 video is repackaged without conversion, and video of any other or unknown type stays LG-only. Conversion can be turned off for one channel with "Convert for Samsung, Android TV and phones", or hotel-wide by setting "Converted channels at once" to 0.
 - Hardware or software: conversion uses the Intel/AMD VAAPI render node (`/dev/dri/renderD128`) when one works at service start, and otherwise the CPU. The service reports which in its status (`encoder`, `encoderReason`).
 - Cap: the number of channels converted at once is automatic (8 with hardware; half the CPU cores, at least 1, with software). Set "Converted channels at once" in the console to override it (0 to 32).
 - Turning it off: set "Converted channels at once" to 0. Those channels then play on LG sets only.
