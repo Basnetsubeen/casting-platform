@@ -52,13 +52,17 @@ const gateway = z.object({
   ports: z.array(z.object({ portId: z.string(), state: z.string() })),
   config: z.object({ ports: z.array(z.object({ portId: z.string(), role: z.string() })) }),
 });
+const streaming = z.object({
+  running: z.number(), encoderReason: z.string().optional(),
+  channels: z.array(z.object({ state: z.string(), failover: z.boolean().optional() })).optional(),
+});
 const checks: Record<string, z.ZodTypeAny> = {
   "network-config-service": gateway,
   "casting-proxy": z.object({ ok: z.literal(true) }),
   "device-manager": z.object({ ok: z.literal(true) }),
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.string() }),
-  "iptv-hls": z.object({ running: z.number(), encoderReason: z.string().optional() }),
+  "iptv-hls": streaming,
   "iptv-probe": z.object({ results: z.record(z.unknown()) }),
 };
 
@@ -89,8 +93,18 @@ async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
       if (fields.state === "off") return row("unknown", "Adapter disabled");
       if (fields.state === "error") return row("down", "Property link failed. Check the PMS integration.");
     }
-    if (e.name === "iptv-hls" && String(fields.encoderReason).startsWith("The hardware encoder failed"))
-      return row("warning", "Hardware encoder failed. Using software.");
+    if (e.name === "iptv-hls") {
+      // The channel list is internal. Report counts only, never multicast URLs.
+      const { channels = [], encoderReason } = streaming.parse(data);
+      const failed = channels.filter(c => c.state === "failed").length;
+      const switched = channels.filter(c => c.state !== "failed" && c.failover).length;
+      const details = [];
+      if (failed) details.push(`${failed} ${failed === 1 ? "stream has" : "streams have"} no playable source.`);
+      if (switched) details.push(`${switched} ${switched === 1 ? "stream is" : "streams are"} using an alternate feed.`);
+      if (failed || switched) details.push("Check IPTV channel diagnostics.");
+      if (encoderReason?.startsWith("The hardware encoder failed")) details.push("Hardware encoder failed. Using software.");
+      if (details.length) return row("warning", details.join(" "));
+    }
     return row("up", "Responding");
   } catch { return row("down", "No valid response within three seconds"); }
   finally { if (agent) await agent.destroy(); }

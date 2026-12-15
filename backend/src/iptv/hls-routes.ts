@@ -44,7 +44,6 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   app.get("/api/iptv/hls/guide", async (req, reply) => {
     if (!(await refuse(req, reply)).ok) return reply;
     reply.header("Cache-Control", "no-store");
-    reply.header("Cache-Control", "no-store");
     const stations = await playable(req.query);
     return (req.query as { spotlight?: string }).spotlight === "1"
       ? spotlight(db, stations, now()) : guideFor(db, stations, now());
@@ -88,7 +87,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
-    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]) };
+    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]),
+      ...(plan.order.length > 1 ? { hasFallback: true } : {}) };
   });
 
   app.get("/live/:ticket/:file", async (req, reply) => {

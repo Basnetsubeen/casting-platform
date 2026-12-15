@@ -146,9 +146,11 @@ describe("Runner", () => {
     const r = make();
     r.start("c1", tv(A));
     procs[0].produce();
-    await vi.advanceTimersByTimeAsync(50_000);
-    r.touch("c1");
-    await vi.advanceTimersByTimeAsync(50_000);
+    for (let n = 1; n <= 10; n++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      procs[0].produce(n);
+      if (n === 5) r.touch("c1");
+    }
     expect(r.state("c1")).toBe("ready");
     expect(procs[0].signals).toEqual([]);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -156,6 +158,46 @@ describe("Runner", () => {
     expect(r.state("c1")).toBe("stopped");
     await vi.advanceTimersByTimeAsync(0);
     expect(existsSync(path.join(root, "c1"))).toBe(false);
+  });
+
+  it("switches a frozen playlist once and continues the segment numbers", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce(5);
+    await vi.advanceTimersByTimeAsync(10_000);
+    procs[0].produce(5); // rewriting the same segment is not progress
+    r.touch("c1");
+    await vi.advanceTimersByTimeAsync(6_500);
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].startNumber).toBe(6);
+    procs[1].produce(6);
+    await vi.advanceTimersByTimeAsync(8_000);
+    procs[1].produce(7);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(r.state("c1")).toBe("ready");
+    expect(r.status().channels[0]).toMatchObject({ source: B, failover: true });
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(r.state("c1")).toBe("failed");
+    expect(procs).toHaveLength(2);
+  });
+
+  it("stops during a stalled worker shutdown without launching a backup or deleting the next tune", async () => {
+    stubborn = true;
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce();
+    await vi.advanceTimersByTimeAsync(16_500);
+    const stopped = r.stop("c1");
+    expect(r.start("c1", tv(B))).toBe("busy");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await stopped;
+    expect(procs).toHaveLength(1);
+    expect(procs[0].signals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(r.start("c1", tv(B))).toBe("started");
+    procs[1].produce();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.state("c1")).toBe("ready");
   });
 
   it("a process that ignores SIGTERM gets SIGKILL after 2 s", async () => {

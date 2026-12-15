@@ -51,6 +51,24 @@ it("collects real HTTP checks without exposing private addresses or classifying 
   } finally { server.closeAllConnections(); server.close(); }
 });
 
+it("alerts on failed and switched HLS streams even when the process and signal checks are healthy", async () => {
+  const channels = [{ state: "ready", failover: true, source: "private-feed" }, { state: "failed", source: "private-feed" }];
+  const server = createServer((_req, res) => res.end(JSON.stringify({ running: 1, channels })));
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>0} } as unknown as PrismaClient;
+    const sample = () => collect(db, noHealth, [{ name:"iptv-hls", url, path:"/status" }], Date.now());
+    const degraded = await sample();
+    expect(degraded.conditions).toContainEqual(expect.objectContaining({ key:"service:iptv-hls", severity:"warning" }));
+    expect(degraded.services[0].detail).toContain("1 stream has no playable source");
+    expect(degraded.services[0].detail).toContain("1 stream is using an alternate feed");
+    expect(JSON.stringify(degraded)).not.toContain("private-feed");
+    channels.splice(0);
+    expect((await sample()).services[0].state).toBe("up");
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
 it("reports webhook failures without treating untested delivery as successful", () => {
   expect(webhookReading(undefined)).toBeUndefined();
   expect(webhookReading("waiting")?.state).toBe("unknown");

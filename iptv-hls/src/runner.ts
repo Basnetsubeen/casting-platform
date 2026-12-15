@@ -15,6 +15,9 @@ export type State = "starting" | "ready" | "failed" | "stopped";
 
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 const POLL_MS = 250;
+// A live input can keep FFmpeg running while no playable segments arrive.
+// Allow four normal segment durations, including some keyframe jitter.
+const STALL_MS = 16_000;
 const KILL_GRACE_MS = 2000;
 const LOG_LINES_PER_MIN = 20;
 const CONVERT_FIRST_SEGMENT_MS = 12_000;
@@ -31,6 +34,7 @@ type Channel = {
   proc: Proc | null;
   poll?: NodeJS.Timeout;
   first?: NodeJS.Timeout;
+  retiring?: Promise<void>;
   idle?: NodeJS.Timeout;
   log: { since: number; lines: number };
 };
@@ -50,6 +54,7 @@ export class Runner {
   private cores: number;
   private maxConversions: number | "auto" = "auto";
   private channels = new Map<string, Channel>();
+  private stopping = new Map<string, Promise<void>>();
 
   constructor(opts: { spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
     ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number;
@@ -69,6 +74,8 @@ export class Runner {
   }
 
   start(id: string, req: StartRequest): "started" | "running" | "busy" | "no-interface" {
+    // Do not share an output directory with a worker still shutting down.
+    if (this.stopping.has(id)) return "busy";
     const existing = this.channels.get(id);
     if (existing && existing.state !== "failed") {
       this.touch(id);
@@ -111,18 +118,21 @@ export class Runner {
 
   async stop(id: string): Promise<void> {
     const ch = this.channels.get(id);
-    if (!ch) return;
+    if (!ch) return this.stopping.get(id);
     this.channels.delete(id);
     this.clearTimers(ch);
     clearTimeout(ch.idle);
     const proc = ch.proc;
     ch.proc = null;
-    if (proc) await kill(proc);
-    rmSync(this.dir(id), { recursive: true, force: true });
+    const stopped = (proc ? kill(proc) : ch.retiring ?? Promise.resolve()).then(() => {
+      rmSync(this.dir(id), { recursive: true, force: true });
+    }).finally(() => this.stopping.delete(id));
+    this.stopping.set(id, stopped);
+    await stopped;
   }
 
   async stopAll(): Promise<void> {
-    await Promise.all([...this.channels.keys()].map((id) => this.stop(id)));
+    await Promise.all([...this.stopping.values(), ...[...this.channels.keys()].map((id) => this.stop(id))]);
   }
 
   setMax(n: number): void {
@@ -134,7 +144,7 @@ export class Runner {
   }
 
   status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number; autoMaxConversions: number;
-    channels: { id: string; state: string; source: string; converted: boolean }[] } {
+    channels: { id: string; state: string; source: string; converted: boolean; failover?: true }[] } {
     return {
       running: this.running(),
       max: this.max,
@@ -145,7 +155,8 @@ export class Runner {
       autoMaxConversions: this.autoMaxConversions(),
       channels: [...this.channels.values()].map((c) => {
         const i = Math.min(c.index, c.req.sources.length - 1);
-        return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i) };
+        return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i),
+          ...(c.state !== "failed" && i > 0 ? { failover: true as const } : {}) };
       }),
     };
   }
@@ -233,20 +244,42 @@ export class Runner {
       if (hardware && !produced && HW_FAULT.test(line)) hwFault = true;
       this.logLine(ch, line);
     }).on("close", () => { stderrEnded = true; settle(); });
-    ch.poll = setInterval(() => {
-      // After a switch the old playlist is still there; wait until it lists the new source's first segment.
-      if (current() && existsSync(playlist) && (startNumber === undefined || readFileSync(playlist, "utf8").includes(`seg${startNumber}.ts`))) {
-        ch.state = "ready";
-        produced = true;
-        this.clearTimers(ch);
-      }
-    }, POLL_MS);
-    ch.first = setTimeout(() => {
+    const advance = () => {
       if (!current()) return;
       this.clearTimers(ch);
       ch.proc = null;
-      void kill(proc).then(() => { if (this.channels.get(ch.id) === ch && ch.proc === null) { ch.index++; this.launch(ch); } });
-    }, convert ? CONVERT_FIRST_SEGMENT_MS : this.firstSegmentMs);
+      ch.retiring = kill(proc);
+      void ch.retiring.then(() => {
+        ch.retiring = undefined;
+        if (this.channels.get(ch.id) === ch) next();
+      });
+    };
+    let last = (startNumber ?? 0) - 1;
+    const inspect = () => {
+      if (!current()) return;
+      let text: string;
+      try {
+        text = readFileSync(playlist, "utf8");
+      } catch {
+        // The file may be between writes. The deadline still applies.
+        return;
+      }
+      const segments = text.matchAll(/^seg(\d{1,9})\.ts\r?$/gm);
+      let newest = last;
+      for (const [, number] of segments) newest = Math.max(newest, Number(number));
+      if (newest <= last || !existsSync(path.join(dir, `seg${newest}.ts`))) return;
+      last = newest;
+      if (!produced) {
+        ch.state = "ready";
+        produced = true;
+        clearInterval(ch.poll);
+        ch.poll = setInterval(inspect, 1000);
+      }
+      clearTimeout(ch.first);
+      ch.first = setTimeout(advance, STALL_MS);
+    };
+    ch.poll = setInterval(inspect, POLL_MS);
+    ch.first = setTimeout(advance, convert ? CONVERT_FIRST_SEGMENT_MS : this.firstSegmentMs);
   }
 
   private logLine(ch: Channel, line: string): void {
