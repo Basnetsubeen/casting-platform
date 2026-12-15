@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
-import { channelChecks, collect, type Snapshot } from "../src/alerts/checks.js";
+import { channelChecks, collect, webhookReading, type Snapshot } from "../src/alerts/checks.js";
 import { AlertEngine } from "../src/alerts/engine.js";
 import { registerMonitor } from "../src/alerts/monitor.js";
 import { registerAudit } from "../src/audit.js";
@@ -49,6 +49,14 @@ it("collects real HTTP checks without exposing private addresses or classifying 
     expect(JSON.stringify(result)).not.toContain("private-value");
     expect(result.conditions.map(s=>s.key)).toContain("service:network-config-service");
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("reports webhook failures without treating untested delivery as successful", () => {
+  expect(webhookReading(undefined)).toBeUndefined();
+  expect(webhookReading("waiting")?.state).toBe("unknown");
+  expect(webhookReading("invalid")?.state).toBe("warning");
+  expect(webhookReading("retrying")).toMatchObject({id:"staff-webhook", state:"warning"});
+  expect(webhookReading("delivered")?.state).toBe("up");
 });
 
 const url = process.env.FLEET_SCOPE_TEST_URL;

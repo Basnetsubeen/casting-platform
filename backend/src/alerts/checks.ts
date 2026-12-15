@@ -16,6 +16,7 @@ const labels: Record<string, string> = {
 };
 const reportSchema = z.object({
   at: z.number(), maintenance: z.boolean(),
+  webhook: z.enum(["invalid", "waiting", "retrying", "delivered"]).optional(),
   services: z.record(z.object({ ok: z.boolean(), attempts: z.array(z.number()).max(2) })),
   events: z.array(z.object({ at: z.number(), name: z.string(), action: z.enum(["failed","restored","requested","submitted","rejected"]) })).max(100),
 });
@@ -25,6 +26,17 @@ export type Snapshot = CheckResult & {
   services: Reading[]; recovery: "paused" | "active" | "unavailable" | "observe";
   events: { at: number; name: string; action: string }[];
 };
+
+export function webhookReading(status: Host["webhook"]): Reading | undefined {
+  if (!status) return;
+  const base = { id: "staff-webhook", name: "Staff alert delivery" };
+  switch (status) {
+    case "invalid": return { ...base, state: "warning", detail: "Check the appliance webhook settings and HTTPS address." };
+    case "retrying": return { ...base, state: "warning", detail: "Delivery failed. The appliance will retry automatically." };
+    case "waiting": return { ...base, state: "unknown", detail: "Configured. No delivery confirmed yet." };
+    case "delivered": return { ...base, state: "up", detail: "Last delivery accepted by the receiver." };
+  }
+}
 
 async function hostReport(now: number): Promise<Host | null> {
   try {
@@ -126,6 +138,9 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   const signal = channelChecks(channels, health);
   const { conditions, skipped } = signal;
   if (host) {
+    const delivery = webhookReading(host.webhook);
+    if (delivery) services.push(delivery);
+    signal.readings!.set("service:staff-webhook", String(host.at));
     for (const [id, name] of Object.entries(labels)) {
       const entry = host.services[id];
       const direct = services.find(r => r.id === id);
@@ -138,6 +153,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
       if (!entry.ok && entry.attempts.length >= 2) services.find(r => r.id === id)!.detail = "Recovery limit reached. Inspect service logs.";
     }
   } else if (required) {
+    skipped.push("service:staff-webhook");
     services.push({ id: "watchdog", name: "Service watchdog", state: "down", detail: "Missing or stale report. Check casting-monitor.timer." });
     for (const id of Object.keys(labels)) if (!services.some(r => r.id === id)) skipped.push("service:" + id);
   }

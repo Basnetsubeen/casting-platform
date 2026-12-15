@@ -1,6 +1,7 @@
 """One appliance-only monitoring cycle. No commands or targets come from the web app."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+from http.client import HTTPException
 import json
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -147,10 +148,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def post_alert(url, payload):
+def validate_endpoint(url):
     endpoint = urlsplit(url)
     if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password:
         raise ValueError("Invalid webhook")
+    if endpoint.port == 0 or any(char.isspace() for char in url):
+        raise ValueError("Invalid webhook")
+
+
+def post_alert(url, payload):
+    validate_endpoint(url)
     request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=4) as response:
         if not 200 <= response.status < 300:
@@ -161,14 +168,38 @@ def notify(data, config, post):
     # Group host outages so notification works even when the API or console is down.
     active = sorted(k for k in TARGETS if data["services"][k].get("incident"))
     previous = data.get("delivered", [])
-    if previous == active or data["at"] < data.get("retryAt", 0):
+    data.setdefault("webhook", "waiting")
+    # Remember the first unseen incident per service even during backoff.
+    # If it clears before delivery, send a recovery summary, never a stale page.
+    pending = data.setdefault("pendingAlerts", {})
+    for name in active:
+        if name not in previous:
+            pending.setdefault(name, data["services"][name]["incident"])
+    missed = sorted(set(pending) - set(active))
+    try:
+        if not isinstance(config, dict) or not all(
+                isinstance(config.get(key), str) and config[key].strip() for key in ("url", "property")):
+            raise ValueError("Invalid monitor notification settings")
+        validate_endpoint(config["url"])
+    except ValueError:
+        data["webhook"] = "invalid"
+        return
+    if data["webhook"] == "invalid":
+        data["webhook"] = "waiting"
+    if (previous == active and not missed) or data["at"] < data.get("retryAt", 0):
         return
     try:
-        post(config["url"], {"property": config["property"], "at": data["at"],
-                             "open": active, "restored": sorted(set(previous) - set(active))})
+        payload = {"property": config["property"], "at": data["at"], "open": active,
+                   "restored": sorted((set(previous) - set(active)) | set(missed))}
+        if missed:
+            payload["recoveredBeforeDelivery"] = {name: pending[name] for name in missed}
+        post(config["url"], payload)
         data["delivered"] = active
+        pending.clear()
+        data["webhook"] = "delivered"
         data["retryAt"] = data["at"] + 60
-    except (KeyError, ValueError, TypeError, OSError):
+    except (ValueError, TypeError, OSError, HTTPException):
+        data["webhook"] = "retrying"
         data["retryAt"] = data["at"] + 120
         print("Service alert delivery failed", flush=True)
 
@@ -190,10 +221,15 @@ def main():
         config = Path("/etc/casting-monitor-webhook.json")
         if config.is_file():
             try:
-                notify(data, json.loads(config.read_text()), post_alert)
-                save(data)
+                settings = json.loads(config.read_text())
             except (OSError, ValueError, TypeError):
-                print("Invalid monitor notification settings", flush=True)
+                settings = None
+            notify(data, settings, post_alert)
+            save(data)
+        elif "webhook" in data:
+            for key in ("webhook", "pendingAlerts", "retryAt", "delivered"):
+                data.pop(key, None)
+            save(data)
 
 
 if __name__ == "__main__":

@@ -109,6 +109,16 @@ For host outages even when the console is closed, provision a root-only file at 
 {"property":"Example Hotel","url":"https://alerts.example.invalid/hotel-events"}
 ```
 
-The host sends a JSON POST containing `property`, Unix time `at`, the list of open service IDs in `open` and newly restored IDs in `restored`. The receiver should treat these as a current snapshot. Unchanged reports are suppressed. Changes are grouped for at least a minute after delivery and failed delivery is retried against the current state after two minutes. This channel covers host liveness. Detailed incidents such as a single channel fault are in the console and browser alerts.
+The appliance sends an HTTPS POST with the property label, Unix time in seconds (`at`), current service outages (`open`) and newly restored service IDs (`restored`). The receiver must return a 2xx response. Redirects are refused. Treat the payload as a snapshot and handle repeated requests safely in case the acknowledgement is lost. Host checks cover service availability. Individual channel faults appear in the console and browser alerts.
+
+After a successful delivery the appliance groups changes for at least one minute. After a failure it retries on the first monitoring cycle at least two minutes later. If a service recovers before the receiver gets its outage, the next message lists that service in `restored` and includes the first unseen incident time in `recoveredBeforeDelivery`. This field is absent for ordinary deliveries. Multiple short incidents for the same service in one retry window are grouped. For example, an IPTV outage that ended while the receiver was unavailable can produce this message.
+
+```json
+{"property":"Example Hotel","at":1800000120,"open":[],"restored":["iptv-probe"],"recoveredBeforeDelivery":{"iptv-probe":1800000000}}
+```
+
+On a configured appliance, **Staff alert delivery** in the service monitor shows when settings are invalid, no delivery has been confirmed, a retry is pending or the last delivery was accepted. Acceptance does not confirm a person read the message. Removing the configuration disables delivery and clears pending notifications at the next confirmed monitoring cycle. Keep the receiver URL outside the report directory.
+
+Run `python3 os-image/tests/test_monitor_https.py` with OpenSSL installed for the loopback TLS tests. These use a disposable certificate and a local receiver that simulates a failed first delivery.
 
 For local tests run `python3 os-image/tests/test_monitor.py`, then `npm test` in `backend` with the disposable test database described above. These tests use simulated failures and loopback endpoints. Follow the [disposable VM recovery tests](os-image/tests/FULL-VM.md#verify-automatic-recovery-in-a-disposable-vm) before enabling recovery on site.
