@@ -105,6 +105,20 @@ def authenticated_api():
     return api
 
 
+def active_monitor(api):
+    # The watchdog and API can still show the unconfirmed boot for one cycle each.
+    deadline = time.monotonic() + 90
+    while True:
+        if any(Path(folder, "casting-monitor.pause").exists() for folder in ("/etc", "/run")):
+            raise AssertionError("Maintenance hold is active")
+        monitor = api("GET", "ops/monitor")
+        if not monitor["stale"] and monitor["recovery"] == "active":
+            return monitor
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Monitor did not become active, last state {monitor['recovery']}, stale={monitor['stale']}")
+        time.sleep(3)
+
+
 def recover(name):
     # Run only with the disposable test profile checked in main().
     assert name in ("iptv-probe", "iptv-hls", "casting-proxy")
@@ -139,11 +153,10 @@ def recover(name):
                 test "$found" = 1
             """, "sh", sig)
 
+    snapshot = active_monitor(api)
     data = report()
     assert all(row["ok"] and not row.get("incident") for row in data["services"].values())
     assert not data["services"][name]["attempts"], "Use a fresh copy with no attempts in the last hour"
-    snapshot = api("GET", "ops/monitor")
-    assert snapshot["recovery"] == "active" and not snapshot["stale"]
     label = next(s["name"] for s in snapshot["services"] if s["id"] == name and s["state"] == "up")
     title = label + " needs attention"
     assert not any(a["title"] == title for a in snapshot["open"])
@@ -183,8 +196,7 @@ def recover(name):
 def property_setting(create):
     api = authenticated_api()
     assert api("GET", "network/gateway")["base"] == gateway()["base"]
-    monitor = api("GET", "ops/monitor")
-    assert not monitor["stale"] and monitor["recovery"] == "active", monitor["recovery"]
+    monitor = active_monitor(api)
     expected = {"backend", "casting-proxy", "cms", "tv-landing", "iptv-probe", "iptv-hls"}
     assert expected <= {item["id"] for item in monitor["services"] if item["state"] == "up"}
     assert api("GET", "dm/health")["ok"]
@@ -227,8 +239,7 @@ def verify_playback():
     service = "iptv-hls/hls.sock"
     first = socket(service, "status")
     assert not first["channels"] and first["max"] >= 2
-    monitor = api("GET", "ops/monitor")
-    assert not monitor["stale"] and monitor["recovery"] == "active"
+    monitor = active_monitor(api)
     assert any(s["id"] == "iptv-hls" and s["state"] == "up" for s in monitor["services"])
     assert not any(a["title"] == "TV streaming needs attention" for a in monitor["open"])
     primary, backup = "239.255.74.1", "239.255.74.2"
@@ -389,9 +400,8 @@ def main(phase):
         return recover(phase[len("recover-"):])
     if phase == "verify-recovery":
         api = authenticated_api()
+        snapshot = active_monitor(api)
         report = json.loads(Path("/var/lib/casting-monitor/status.json").read_text())
-        snapshot = api("GET", "ops/monitor")
-        assert snapshot["recovery"] == "active" and not snapshot["stale"]
         boot = int(next(line.split()[1] for line in Path("/proc/stat").read_text().splitlines()
                         if line.startswith("btime ")))
         for name in ("iptv-probe", "casting-proxy"):
