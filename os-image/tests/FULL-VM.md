@@ -128,3 +128,31 @@ playback test to check that the replacement process can serve both TV and radio.
 vm_ssh 'python3 -u - recover-iptv-hls' < os-image/tests/full-appliance.py
 vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
 ```
+
+### Measure TV and radio failover under CPU pressure
+
+On a disposable, isolated QEMU appliance with four vCPUs and the four test
+NICs, wait for slot confirmation and run the following from the checkout.
+
+```sh
+vm_ssh 'python3 -u -' < os-image/tests/iptv-load.py
+```
+
+The test launches a separate worker on a private Unix socket in a temporary
+directory. It uses the installed runtime and distribution by default. To
+compare a build before packaging, copy its compiled `dist`, package.json and
+matching production dependencies into a temporary location inside the guest.
+For example, use `python3 -u - /run/qa-iptv-fast/dist` instead of `python3 -u -`.
+The test leaves the installed service running. It requires no hotel records,
+external streams or guests.
+
+The fixture encodes a 160 × 96, 12 fps test clip before applying pressure.
+Three bounded CPU loops run alongside a loopback multicast sender. TV and
+radio start on the primary. With both playing, the test cuts that group and
+tunes an additional radio channel with a silent primary. It verifies the
+backup media codecs, stream status, discontinuity and continued progress.
+A CPU busy fraction below 70% invalidates the run. Each RESULT contains
+the measured busy fraction and elapsed seconds to retrieve media. Times
+include polling, and silent tuning is measured from the cut. Compare multiple
+runs on the same guest. This measures segment delivery under CPU contention.
+It cannot establish viewer stall time or production channel capacity.

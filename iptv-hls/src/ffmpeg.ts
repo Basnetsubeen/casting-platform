@@ -25,7 +25,7 @@ export function encoderTestArgs(): string[] {
     "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"];
 }
 
-export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; outDir: string; testInput?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
+export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
   const p = parseSource(o.source);
   if (!p) throw new Error(`invalid source: ${o.source}`);
   const aac = ["-c:a", "aac", "-b:a", "128k", "-ac", "2"];
@@ -45,8 +45,8 @@ export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV"
     : o.testInput ? ["-c:v", "libx264", "-preset", "veryfast", "-g", "50"] : ["-c:v", "copy"];
   const hwInit = hw ? ["-init_hw_device", `vaapi=va:${VAAPI_DEVICE}`, "-filter_hw_device", "va"] : [];
   const audio = o.audioIsAac && !o.testInput ? ["-c:a", "copy"] : aac;
-  return ["-hide_banner", "-loglevel", "warning", ...hwInit, ...input, ...video, ...audio,
-    "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
+  return ["-hide_banner", "-loglevel", "warning", ...hwInit, ...(o.standby && !o.testInput ? ["-analyzeduration", "2000000"] : []), ...input, ...video, ...audio,
+    "-f", "hls", "-hls_time", o.standby ? "2" : "4", "-hls_list_size", "6",
     // A mid-stream source switch continues the numbering and marks the join for players.
     ...(o.startNumber === undefined ? ["-hls_flags", "delete_segments+omit_endlist"]
       : ["-start_number", String(o.startNumber), "-hls_flags", "delete_segments+omit_endlist+discont_start"]),

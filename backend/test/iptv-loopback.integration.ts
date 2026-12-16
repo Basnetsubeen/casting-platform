@@ -59,7 +59,7 @@ test("a guest watch ticket survives a silent primary and delivers playable backu
   }
   const elapsed = Date.now() - started;
   assert.equal(response.statusCode, 200);
-  assert.ok(elapsed >= 10_000 && elapsed < 32_000, `Backup took ${elapsed} ms`);
+  assert.ok(elapsed < 10_000, `Backup took ${elapsed} ms`);
   assert.equal(launches, 2);
   assert.equal(runner.status().channels[0].failover, true);
   assert.doesNotMatch(response.body, /udp:|239\./);

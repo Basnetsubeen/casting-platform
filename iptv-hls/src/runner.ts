@@ -6,6 +6,7 @@ import path from "node:path";
 import readline from "node:readline";
 import type { Readable } from "node:stream";
 import type { Encoder } from "./encoder.js";
+import { Standby } from "./standby.js";
 import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
 
 export type Proc = EventEmitter & { kill(signal?: NodeJS.Signals): boolean; stderr?: Readable | null };
@@ -15,6 +16,8 @@ export type State = "starting" | "ready" | "failed" | "stopped";
 
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 const POLL_MS = 250;
+const MIB = 1024 * 1024;
+const standbyBytes = (req: StartRequest) => (req.kind === "TV" ? 24 : 4) * MIB;
 // A live input can keep FFmpeg running while no playable segments arrive.
 // Allow four normal segment durations, including some keyframe jitter.
 const STALL_MS = 16_000;
@@ -38,6 +41,7 @@ type Channel = {
   poll?: NodeJS.Timeout;
   first?: NodeJS.Timeout;
   retiring?: Promise<void>;
+  pair?: Standby;
   idle?: NodeJS.Timeout;
   log: { since: number; lines: number };
 };
@@ -47,6 +51,7 @@ export class Runner {
   private root: string;
   private now: () => number;
   private max: number;
+  private maxStandbys: number;
   private firstSegmentMs: number;
   private idleMs: number;
   private ifaceAddress: (name: string) => string | null;
@@ -61,11 +66,12 @@ export class Runner {
 
   constructor(opts: { spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
     ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number;
-    encoder?: Encoder; cores?: number }) {
+    encoder?: Encoder; maxStandbys?: number; cores?: number }) {
     this.spawn = opts.spawn ?? realSpawn;
     this.root = opts.root;
     this.now = opts.now ?? Date.now;
     this.max = opts.maxChannels;
+    this.maxStandbys = opts.maxStandbys ?? 4;
     this.firstSegmentMs = opts.firstSegmentMs ?? 10_000;
     this.idleMs = opts.idleMs ?? 60_000;
     this.ifaceAddress = opts.ifaceAddress;
@@ -89,8 +95,12 @@ export class Runner {
     // The segment root is a RAM-backed tmpfs: a new channel must not start where ffmpeg could not write.
     // Channels still starting haven't filled their segment window yet: hold ~32 MB each for them.
     const starting = [...this.channels.values()].filter((c) => c.state === "starting").length;
+    const pairs = [...this.channels.values()].filter(c => c.pair);
+    // Account for the private standby window including while it is still filling.
+    const available = this.freeBytes() - starting * 32 * MIB -
+      pairs.reduce((total, c) => total + standbyBytes(c.req), 0);
     if (this.running() >= this.max || (converts(req, 0) && this.converting() >= this.resolvedMaxConversions())
-      || this.freeBytes() - starting * 32 * 1024 * 1024 < this.minFreeBytes) return "busy";
+      || available < this.minFreeBytes) return "busy";
     if (existing) {
       this.clearTimers(existing);
       clearTimeout(existing.idle);
@@ -98,7 +108,12 @@ export class Runner {
     const ch: Channel = { id, req, addr, index: 0, state: "starting", proc: null, log: { since: this.now(), lines: 0 } };
     this.channels.set(id, ch);
     this.touch(id);
-    this.launch(ch);
+    // Extra copy workers are bounded separately from channels and never consume conversion slots.
+    if (pairs.length < this.maxStandbys && available >= this.minFreeBytes + standbyBytes(req) &&
+        req.sources.length === 2 && req.sources[0].url !== req.sources[1].url &&
+        !converts(req, 0) && !converts(req, 1)) {
+      this.launchPair(ch);
+    } else this.launch(ch);
     return "started";
   }
 
@@ -127,7 +142,7 @@ export class Runner {
     clearTimeout(ch.idle);
     const proc = ch.proc;
     ch.proc = null;
-    const stopped = (proc ? kill(proc) : ch.retiring ?? Promise.resolve()).then(() => {
+    const stopped = (ch.pair?.stop() ?? (proc ? kill(proc) : ch.retiring ?? Promise.resolve())).then(() => {
       rmSync(this.dir(id), { recursive: true, force: true });
     }).finally(() => this.stopping.delete(id));
     this.stopping.set(id, stopped);
@@ -187,6 +202,39 @@ export class Runner {
   private clearTimers(ch: Channel): void {
     clearInterval(ch.poll);
     clearTimeout(ch.first);
+  }
+
+  private launchPair(ch: Channel): void {
+    const dir = this.dir(ch.id);
+    rmSync(dir, { recursive: true, force: true });
+    const pair = ch.pair = new Standby(dir, this.now(), this.spawn, (i, outDir) =>
+      ffmpegArgs({ source: ch.req.sources[i].url, ifaceAddress: ch.addr, kind: ch.req.kind,
+        audioIsAac: ch.req.sources[i].audioIsAac, testInput: this.testInput, standby: true, outDir }), kill);
+    ch.poll = setInterval(() => {
+      let result: ReturnType<Standby["sample"]>;
+      try {
+        result = pair.sample(this.now());
+      } catch (err) {
+        this.logLine(ch, `standby publication failed: ${String(err)}`);
+        result = "failed";
+      }
+      if (result === "starting") return;
+      if (result === "primary" || result === "backup") {
+        ch.index = result === "backup" ? 1 : 0;
+        ch.state = "ready";
+        return;
+      }
+      this.clearTimers(ch);
+      ch.retiring = pair.stop();
+      ch.pair = undefined;
+      void ch.retiring.then(() => {
+        ch.retiring = undefined;
+        if (this.channels.get(ch.id) !== ch) return;
+        // A dead or stale standby gets one fresh attempt via the conventional path.
+        ch.index = result === "cold" ? 1 : ch.req.sources.length;
+        this.launch(ch);
+      });
+    }, POLL_MS);
   }
 
   private launch(ch: Channel): void {

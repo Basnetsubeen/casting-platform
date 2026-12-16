@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,10 @@ class FakeProc extends EventEmitter {
   constructor(public args: string[], public stubborn = false) { super(); }
   get outDir() { return path.dirname(this.args[this.args.length - 1]); }
   get startNumber() { const i = this.args.indexOf("-start_number"); return i < 0 ? 0 : Number(this.args[i + 1]); }
+  segment(n: number, duration = 2) {
+    writeFileSync(path.join(this.outDir, `seg${n}.ts`), `${this.outDir}:${n}`);
+    writeFileSync(path.join(this.outDir, "index.m3u8"), `#EXTM3U\n#EXTINF:${duration},\nseg${n}.ts\n`);
+  }
   produce(n = this.startNumber) {
     writeFileSync(path.join(this.outDir, `seg${n}.ts`), Buffer.from([0x47]));
     writeFileSync(path.join(this.outDir, "index.m3u8"), `#EXTM3U\nseg${n}.ts\n`);
@@ -36,8 +40,8 @@ describe("Runner", () => {
   let root: string;
   let stubborn: boolean;
   let withStderr: boolean;
-  const make = (o: { maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
-    root, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
+    root, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); if (withStderr) p.stderr = new PassThrough(); procs.push(p); return p; },
   });
 
@@ -49,6 +53,123 @@ describe("Runner", () => {
     root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-"));
   });
   afterEach(() => vi.useRealTimers());
+
+  it("publishes the advancing backup with one join, bounded old segments and no private paths", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    const [primary, backup] = procs;
+    const playlist = () => readFileSync(r.file("tv", "index.m3u8")!, "utf8");
+    for (let n = 0; n < 3; n++) {
+      primary.segment(100 + n);
+      backup.segment(20 + n);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(r.status().channels[0]).toMatchObject({ source: A, state: "ready" });
+    backup.segment(23);
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(r.status().channels[0]).toMatchObject({ source: B, failover: true });
+    expect(playlist()).toContain("seg2.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2,\nseg3.ts");
+    expect(playlist()).not.toMatch(/udp:|239\.|\//);
+    expect(readFileSync(r.file("tv", "seg3.ts")!, "utf8")).toBe(backup.outDir + ":23");
+    expect(r.file("tv", "seg2.ts")).not.toBeNull();
+    for (let n = 24; n <= 31; n++) {
+      backup.segment(n);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(playlist()).toContain("#EXT-X-MEDIA-SEQUENCE:6\n#EXT-X-DISCONTINUITY-SEQUENCE:1");
+    expect(playlist()).not.toContain("#EXT-X-DISCONTINUITY\n");
+    expect(r.file("tv", "seg3.ts")).toBeNull();
+    expect(r.file("tv", "seg4.ts")).not.toBeNull();
+    await r.stopAll();
+  });
+
+  it("does not promote a stale backup or switch on a slow primary keyframe", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    procs[0].segment(0, 5);
+    procs[1].segment(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    procs[1].segment(1);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(r.status().channels[0].source).toBe(A);
+    procs[0].segment(1, 5);
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(r.status().channels[0].source).toBe(A);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(procs).toHaveLength(3);
+    expect(procs[2].startNumber).toBe(2);
+    await r.stopAll();
+  });
+
+  it("keeps warming radio after an immediate primary exit without spawning a third worker", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("r", { ...tv(A, B), kind: "RADIO" });
+    procs[0].exit();
+    for (const n of [0, 1]) {
+      procs[1].segment(n);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(procs).toHaveLength(2);
+    expect(r.status().channels[0]).toMatchObject({ source: B, failover: true, state: "ready" });
+    await r.stopAll();
+  });
+
+  it("respects standby, conversion and memory limits and reaps both workers on stop", async () => {
+    let free = 1000;
+    const r = make({ maxStandbys: 1, freeBytes: () => free * 1024 * 1024 });
+    r.start("one", tv(A, B));
+    r.start("two", tv(A, B));
+    expect(procs).toHaveLength(3);
+    const stopped = r.stop("one");
+    expect(r.start("one", tv(A, B))).toBe("busy");
+    await stopped;
+    expect(procs.slice(0, 2).every(p => p.exited)).toBe(true);
+    expect(existsSync(path.join(root, "one"))).toBe(false);
+    await r.stopAll();
+    r.start("convert", tvc(A, B));
+    expect(procs).toHaveLength(4);
+    await r.stopAll();
+    free = 80;
+    r.start("lite", tv(A, B));
+    expect(procs).toHaveLength(5);
+    await r.stopAll();
+  });
+
+  it("does not restart a silent standby in a loop and retries it once on real loss", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    procs[1].exit();
+    for (let n = 0; n < 10; n++) {
+      procs[0].segment(n);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(r.state("tv")).toBe("ready");
+    expect(procs).toHaveLength(2);
+    procs[0].exit();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(procs[2].startNumber).toBe(10);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(r.state("tv")).toBe("failed");
+    expect(procs).toHaveLength(3);
+    await r.stopAll();
+  });
+
+  it("keeps the primary on a brief gap and does not mistake duplicate frames for a ready backup", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    for (let n = 0; n < 3; n++) {
+      procs[0].segment(n);
+      procs[1].segment(0);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    procs[1].segment(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    procs[0].segment(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0]).toMatchObject({ source: A, state: "ready" });
+    expect(procs[0].signals).toEqual([]);
+    await r.stopAll();
+  });
 
   it("the first segment makes the state ready", async () => {
     const r = make();

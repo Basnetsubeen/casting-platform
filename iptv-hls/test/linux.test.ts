@@ -50,12 +50,13 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       expect(seg).toBeDefined();
       expect(readFileSync(runner.file("live", seg!)!)[0]).toBe(0x47);
 
-      // Input A goes silent: ffmpeg's udp timeout ends it, and the runner continues on B without restarting at seg0.
+      // Switch to B while the player can still fetch the end of A.
       const lastA = Math.max(...segNumbers());
       a.stop();
-      expect(await waitFor(() => playlist().includes("#EXT-X-DISCONTINUITY"), 30_000)).toBe(true);
+      expect(await waitFor(() => playlist().includes("#EXT-X-DISCONTINUITY\n"), 30_000)).toBe(true);
       expect(runner.status().channels[0].source).toBe("udp://239.255.42.2:5004");
-      expect(Math.min(...segNumbers())).toBeGreaterThan(lastA);
+      expect(Math.max(...segNumbers())).toBeGreaterThan(lastA);
+      expect(segNumbers()).toContain(lastA);
       expect(runner.state("live")).toBe("ready");
 
       // B goes silent too: no sources left.
@@ -87,7 +88,7 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       expect(workers[0].kill("SIGSTOP")).toBe(true);
       expect(await waitFor(() => {
         const file = runner.file("live", "index.m3u8");
-        return !!file && readFileSync(file, "utf8").includes("#EXT-X-DISCONTINUITY");
+        return !!file && readFileSync(file, "utf8").includes("#EXT-X-DISCONTINUITY\n");
       }, 32_000)).toBe(true);
       expect(workers).toHaveLength(2);
       expect(runner.status().channels[0].source).toBe(sources[1].url);

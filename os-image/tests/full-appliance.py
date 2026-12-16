@@ -309,7 +309,7 @@ def verify_playback():
             code, playlist = request(channel, "/index.m3u8")
             assert code in (200, 503), (channel, code)
             numbers = [int(i) for i in re.findall(rb"^seg(\d+)\.ts\r?$", playlist, re.M)]
-            if numbers and max(numbers) > after and (after < 0 or b"#EXT-X-DISCONTINUITY" in playlist):
+            if numbers and max(numbers) > after and (after < 0 or b"#EXT-X-DISCONTINUITY" in playlist.splitlines()):
                 elapsed = time.monotonic() - began
                 assert elapsed < limit, (channel, elapsed, limit)
                 break
