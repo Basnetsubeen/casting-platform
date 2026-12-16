@@ -63,7 +63,7 @@ describe("Runner", () => {
     expect(procs).toHaveLength(1);
   });
 
-  it("with no segment within 10 s the next source is spawned, then failed after the last", async () => {
+  it("a silent primary gets 10 s, then a silent backup is stopped after 15 s", async () => {
     const r = make();
     r.start("c1", tv(A, B));
     await vi.advanceTimersByTimeAsync(10_000);
@@ -71,13 +71,43 @@ describe("Runner", () => {
     expect(procs).toHaveLength(2);
     expect(procs[1].args.join(" ")).toContain("239.1.1.2:1234");
     expect(r.state("c1")).toBe("starting");
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(r.state("c1")).toBe("starting");
+    await vi.advanceTimersByTimeAsync(1);
     expect(r.state("c1")).toBe("failed");
     expect(procs).toHaveLength(2);
     expect(r.status().running).toBe(0);
     // A later start begins again from the first source.
     expect(r.start("c1", tv(A, B))).toBe("started");
     expect(procs[2].args.join(" ")).toContain("239.1.1.1:1234");
+  });
+
+  it("accepts a late backup segment after a mid-stream switch and still detects a later stall", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce(3);
+    await vi.advanceTimersByTimeAsync(300);
+    procs[0].exit();
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(procs[1].signals).toEqual([]);
+    procs[1].produce(4);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(r.status().channels[0]).toMatchObject({ source: B, state: "ready", failover: true });
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(r.state("c1")).toBe("failed");
+  });
+
+  it("checks the playlist at the stall deadline even between polls", async () => {
+    const r = make();
+    r.start("c1", tv(A, B));
+    procs[0].produce(0);
+    await vi.advanceTimersByTimeAsync(16_249);
+    procs[0].produce(1);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(procs).toHaveLength(1);
+    expect(procs[0].signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(procs).toHaveLength(2);
   });
 
   it("a running channel whose ffmpeg exits is restarted on the next source", async () => {
@@ -111,7 +141,7 @@ describe("Runner", () => {
     expect(procs[1].startNumber).toBe(3);
     expect(procs[1].args.join(" ")).toContain("delete_segments+omit_endlist+discont_start");
     // The old playlist must not count as the new source's first segment.
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(procs[1].signals).toEqual(["SIGTERM"]);
     expect(r.state("c1")).toBe("failed");
   });

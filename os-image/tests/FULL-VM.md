@@ -89,3 +89,42 @@ Reboot within the hour to check both restart counters before they expire.
 The final phase checks pre-boot recovery events, any unexpired counters, current
 service health and resolved incidents through the authenticated API. Run the
 regular `verify` phase as well if the gateway fixture above was provisioned.
+
+## Verify IPTV failover on an installed A/B guest
+
+Use the disposable four-port profile described above with an empty IPTV lineup,
+a healthy monitor, no active streams and no notification webhook. Keep QEMU
+isolated from the hotel and lab. The test temporarily sets two probe targets on
+loopback, sends generated H.264 and AAC with multicast TTL zero and opens test
+streams on the appliance HLS socket. It leaves a resolved warning in the test
+database. Allow several minutes for the staff monitor to take consecutive
+readings.
+
+```sh
+vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
+```
+
+The test verifies the installed worker, service unit and active Node runtime
+against the build manifest. It checks both signals, cuts only the primary,
+checks signal loss, verifies the next TV segment after a discontinuity and
+starts radio while the primary is silent. It measures from the original tune
+request (32 seconds) or the TV signal cut (40 seconds including stall detection).
+The printed times are upper bounds because the checks share one polling thread.
+It probes the segment codecs, requires a warning without source addresses and confirms the
+same incident clears after cleanup. No hotel channel records are created.
+Physical receiver compatibility, commercial source quality and staff message
+delivery require separate checks.
+
+### Check recovery of the streaming service
+
+After the playback warning has cleared, test an unresponsive streaming process
+on the same isolated, idle VM. Run this once on a copy with no streaming service
+restart attempts in the last hour. It suspends the HLS service, waits for a
+staff incident, checks that the watchdog restarted the process once and waits
+for two good readings and resolution of the same incident. Then repeat the
+playback test to check that the replacement process can serve both TV and radio.
+
+```sh
+vm_ssh 'python3 -u - recover-iptv-hls' < os-image/tests/full-appliance.py
+vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
+```

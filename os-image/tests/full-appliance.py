@@ -107,7 +107,10 @@ def authenticated_api():
 
 def recover(name):
     # Run only with the disposable test profile checked in main().
-    assert name in ("iptv-probe", "casting-proxy")
+    assert name in ("iptv-probe", "iptv-hls", "casting-proxy")
+    if name == "iptv-hls":
+        assert installed_slot() and not socket("iptv-hls/hls.sock", "status")["channels"], "Use an idle test guest"
+        assert socket("iptv-probe/probe.sock", "results")["targetCount"] == 0, "Use an empty test lineup"
     assert not Path("/etc/casting-monitor-webhook.json").exists()
     api = authenticated_api()
 
@@ -117,12 +120,12 @@ def recover(name):
         return data
 
     def identity():
-        if name == "iptv-probe":
+        if name in ("iptv-probe", "iptv-hls"):
             return run("systemctl", "show", "-p", "MainPID", "--value", name)
         return run("docker", "inspect", "--format", "{{.State.StartedAt}}", cid)
 
     def signal_guest(sig):
-        if name == "iptv-probe":
+        if name in ("iptv-probe", "iptv-hls"):
             run("systemctl", "kill", "--kill-who=main", "--signal=" + sig, name)
         else:
             # PID 1 may be npm. Freeze the actual Node workers in this container.
@@ -199,9 +202,173 @@ def property_setting(create):
     print("PASS authenticated PostgreSQL property setting", flush=True)
 
 
+def verify_playback():
+    """Use the installed worker over its Unix socket. No channel or hotel records are edited."""
+    import hashlib
+    import re
+    import socket as net
+    import threading
+
+    assert installed_slot() and not Path("/etc/casting-monitor-webhook.json").exists()
+    runtime = Path("/usr/local/bin/node")
+    pid = run("systemctl", "show", "iptv-hls", "-p", "MainPID", "--value")
+    assert pid.isdecimal() and pid != "0" and Path("/proc", pid, "exe").samefile(runtime)
+    worker = Path("/opt/iptv-hls")
+    manifest = json.loads((worker / "build-hashes.json").read_text())["payload"]
+    files = [runtime, Path("/etc/systemd/system/iptv-hls.service"), *(worker / "dist").rglob("*.js")]
+    assert (worker / "dist/index.js") in files
+    assert set(manifest) == {str(path.relative_to("/")) for path in files}
+    for path in files:
+        assert path.is_file() and not path.is_symlink(), path
+        with path.open("rb") as stream:
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == manifest[str(path.relative_to("/"))], path
+    print("PASS installed IPTV worker, unit and active runtime", run(str(runtime), "-v"), flush=True)
+    api = authenticated_api()
+    service = "iptv-hls/hls.sock"
+    first = socket(service, "status")
+    assert not first["channels"] and first["max"] >= 2
+    monitor = api("GET", "ops/monitor")
+    assert not monitor["stale"] and monitor["recovery"] == "active"
+    assert any(s["id"] == "iptv-hls" and s["state"] == "up" for s in monitor["services"])
+    assert not any(a["title"] == "TV streaming needs attention" for a in monitor["open"])
+    primary, backup = "239.255.74.1", "239.255.74.2"
+    active = []
+    cut = threading.Event()
+
+    probe = "iptv-probe/probe.sock"
+    previous = socket(probe, "results")
+    assert previous["targetCount"] == 0 and previous["results"] == {}, "Use an empty test lineup"
+
+    def targets(interface, sources):
+        result = run("curl", "-fsS", "--max-time", "12", "--unix-socket", "/run/" + probe,
+                     "-X", "PUT", "-H", "Content-Type: application/json",
+                     "-d", json.dumps({"interfaceName": interface, "sources": sources}),
+                     "-o", "/dev/null", "-w", "%{http_code}", "http://localhost/targets")
+        assert result == "204"
+
+    def signals(expected):
+        urls = ["udp://" + group + ":5004" for group in (primary, backup)]
+        before = socket(probe, "results")["results"]
+        targets("lo", urls)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            sample = socket(probe, "results")["results"]
+            if all(key in sample and sample[key]["checkedAt"] != before.get(key, {}).get("checkedAt") for key in urls):
+                assert [sample[key]["status"] for key in urls] == [expected, "healthy"], sample
+                assert (sample[urls[1]]["video"], sample[urls[1]]["audio"]) == ("h264", "aac")
+                print("PASS signal probe, primary", expected, "and backup healthy", flush=True)
+                return
+        raise AssertionError("Signal probe did not sample both test feeds")
+
+    def relay(pipe):
+        with net.socket(net.AF_INET, net.SOCK_DGRAM) as sender:
+            sender.bind(("127.0.0.1", 0))
+            sender.setsockopt(net.IPPROTO_IP, net.IP_MULTICAST_IF, net.inet_aton("127.0.0.1"))
+            sender.setsockopt(net.IPPROTO_IP, net.IP_MULTICAST_TTL, 0)
+            sender.setsockopt(net.IPPROTO_IP, net.IP_MULTICAST_LOOP, 1)
+            while chunk := pipe.read(1316):
+                if not cut.is_set():
+                    sender.sendto(chunk, (primary, 5004))
+                sender.sendto(chunk, (backup, 5004))
+
+    def request(channel, path="", method="GET", payload=None):
+        args = ["curl", "-sS", "--max-time", "12", "--unix-socket", "/run/" + service, "-X", method,
+                "-w", "%{http_code}", "http://localhost/channels/" + channel + path]
+        if payload:
+            args.extend(["-H", "Content-Type: application/json", "-d", json.dumps(payload)])
+        raw = subprocess.check_output(args)
+        return int(raw[-3:]), raw[:-3]
+
+    def start(kind):
+        channel = "qa-" + kind.lower()
+        sources = [{"url": "udp://" + group + ":5004", "audioIsAac": True} for group in (primary, backup)]
+        began = time.monotonic()
+        code, data = request(channel, method="PUT", payload={
+            "kind": kind, "interfaceName": "lo", "maxChannels": first["max"], "sources": sources,
+            "maxConversions": first["maxConversions"] if first["maxConversions"] != first["autoMaxConversions"] else "auto"})
+        assert code == 200 and json.loads(data)["result"] == "started", (channel, code, data)
+        active.append(channel)
+        return channel, began
+
+    def media(channel, switched, began, after=-1):
+        # Count from the original request or fault, including time spent checking the other stream.
+        limit = 32 if after < 0 else 40
+        while time.monotonic() - began < limit:
+            code, playlist = request(channel, "/index.m3u8")
+            assert code in (200, 503), (channel, code)
+            numbers = [int(i) for i in re.findall(rb"^seg(\d+)\.ts\r?$", playlist, re.M)]
+            if numbers and max(numbers) > after and (after < 0 or b"#EXT-X-DISCONTINUITY" in playlist):
+                elapsed = time.monotonic() - began
+                assert elapsed < limit, (channel, elapsed, limit)
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("No new HLS segment for " + channel)
+        current = next(c for c in socket(service, "status")["channels"] if c["id"] == channel)
+        assert current["state"] == "ready" and bool(current.get("failover")) == switched, current
+        code, segment = request(channel, "/seg%d.ts" % max(numbers))
+        assert code == 200
+        probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+                                         "-of", "json", "pipe:0"], input=segment, timeout=20)
+        codecs = {s["codec_name"] for s in json.loads(probe)["streams"]}
+        assert codecs == ({"aac"} if channel == "qa-radio" else {"h264", "aac"}), codecs
+        print("PASS", channel, "backup" if switched else "primary", sorted(codecs), "segment", max(numbers),
+              "observed within %.2fs" % elapsed, flush=True)
+        return max(numbers)
+
+    def incident(resolved=None):
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline:
+            for channel in active:
+                assert request(channel, "/index.m3u8")[0] == 200
+            sample = api("GET", "ops/monitor")
+            if not sample["stale"]:
+                for alert in sample["history" if resolved else "open"]:
+                    if resolved:
+                        if alert["id"] == resolved and alert["clearedAt"]:
+                            return resolved
+                    elif alert["title"] == "TV streaming needs attention" and "2 streams are using an alternate feed" in alert["detail"]:
+                        assert "udp:" not in alert["detail"] and "239." not in alert["detail"]
+                        return alert["id"]
+            time.sleep(5)
+        raise AssertionError("Timed out waiting for IPTV incident " + ("clear" if resolved else "open"))
+
+    tx = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi", "-i",
+                           "testsrc2=size=160x96:rate=12", "-f", "lavfi", "-i", "sine=frequency=440",
+                           "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-g", "12",
+                           "-c:a", "aac", "-f", "mpegts", "pipe:1"], stdout=subprocess.PIPE)
+    thread = threading.Thread(target=relay, args=(tx.stdout,), daemon=True)
+    thread.start()
+    try:
+        tv, tuned = start("TV")
+        last = media(tv, False, tuned)
+        signals("healthy")
+        lost = time.monotonic()
+        cut.set()
+        signals("unhealthy")
+        radio, tuned = start("RADIO")
+        media(tv, True, lost, last)
+        media(radio, True, tuned)
+        opened = incident()
+        print("PASS staff warning for alternate feeds", flush=True)
+    finally:
+        tx.kill()
+        tx.wait(timeout=10)
+        thread.join(timeout=5)
+        for channel in active:
+            request(channel, method="DELETE")
+        active.clear()
+        targets(previous["interfaceName"], [])
+    assert socket(probe, "results")["targetCount"] == 0
+    assert not socket(service, "status")["channels"]
+    incident(opened)
+    print("PASS stream cleanup and staff incident resolution", flush=True)
+
+
 def main(phase):
     if not __debug__ or phase not in ("health", "save", "interrupt", "verify", "recover-iptv-probe",
-                                      "recover-casting-proxy", "verify-recovery"):
+                                      "recover-casting-proxy", "recover-iptv-hls", "verify-recovery", "verify-playback"):
         raise SystemExit("Use a documented VM phase with Python assertions enabled")
     assert "QEMU" in Path("/sys/class/dmi/id/sys_vendor").read_text()
     assert run("findmnt", "-n", "-o", "FSTYPE", "-T", "/var/lib/docker") == "ext4"
@@ -216,6 +383,8 @@ def main(phase):
         "WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"]
     if phase != "interrupt":
         health()
+    if phase == "verify-playback":
+        return verify_playback()
     if phase.startswith("recover-"):
         return recover(phase[len("recover-"):])
     if phase == "verify-recovery":

@@ -125,6 +125,18 @@ python3 ../tests/verify-ab.py SERIAL_LOG B:1.0.2 A:1.0.3 B:1.0.4- A:1.0.3 B:1.0.
 python3 ../tests/test_slot_startup.py
 ```
 
+For a known interruption during first boot, keep both serial logs and join
+them in order. Use `-cut` only for the unfinished trial. The check requires
+the alternate root to have started without a recorded outcome or reboot,
+followed by confirmation of the previous slot and version. If power was lost
+before the health check printed a version, specify only the interrupted slot.
+Keep the installer log to identify the attempted release.
+
+```sh
+cat first-boot.log recovery.log > combined.log
+python3 ../tests/verify-ab.py combined.log B:1.0.13 A-cut B:1.0.13
+```
+
 ## Watchdog state and boot confirmation
 
 The slot builder requires a live image with the watchdog enabled and the report
@@ -144,3 +156,19 @@ On A/B appliances, provision the optional root-only webhook at
 hold across slot changes. Keep the links in `/etc` intact. For a hold that
 expires on reboot use `/run/casting-monitor.pause`. No credentials belong
 in the report directory.
+
+## IPTV release checks
+
+Use Python 3 on the builder. During live staging, `os-image/build.sh` records
+the IPTV sources, dependency metadata, compiled modules, systemd unit and
+bundled Node binary in `/opt/iptv-hls/build-hashes.json`. Keep the staging
+checkout and the slot builder at the same revision. Before creating the slot,
+`prepare-root.sh` checks the extracted files against the build hashes and the
+current sources and checks for FFmpeg and ffprobe. If an older live image lacks
+this file or the inputs differ, rebuild the live image from a clean checkout.
+The hashes detect packaging mistakes. RAUC authenticates the signed update.
+
+Run `python3 os-image/tests/test_iptv_payload.py` from the project root for
+the packaging checks. After installation use the
+[virtual playback test](../tests/FULL-VM.md#verify-iptv-failover-on-an-installed-ab-guest)
+to check the signal probe, stream switch and staff warning together.

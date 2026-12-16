@@ -5,7 +5,7 @@ import type { Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
 const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its first segment
-// Allow both server attempts (up to 12 s each), worker shutdown and player startup.
+// Allow primary and backup attempts (up to 12 s and 15 s), worker shutdown and player startup.
 const FALLBACK_TIMEOUT_MS = 32_000;
 const HEALTHY_TICKS = 60; // one minute of actual playback earns another recovery
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */

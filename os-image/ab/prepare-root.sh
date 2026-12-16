@@ -20,6 +20,13 @@ if [[ ! -s "$root/usr/local/sbin/casting-monitor" ||
   echo 'Rebuild the live image with appliance monitoring enabled before packaging a slot.' >&2
   exit 1
 fi
+python3 "$here/iptv_payload.py" check "$root"
+for tool in ffmpeg ffprobe; do
+  if [[ ! -x "$root/usr/bin/$tool" ]]; then
+    echo "Missing IPTV runtime dependency $tool" >&2
+    exit 1
+  fi
+done
 for file in "$root/opt/casting-platform/.env" "$root/root/.ssh/authorized_keys"; do
   if [[ -e $file || -L $file ]]; then
     echo "Remove the commissioning file from the staging root before packaging: $file" >&2

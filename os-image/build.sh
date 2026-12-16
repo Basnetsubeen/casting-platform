@@ -214,6 +214,8 @@ for svc in network-config-service device-manager portal-service pms-service iptv
   mv "$unit.new" "$unit"
 done
 
+python3 "$REPO_ROOT/os-image/ab/iptv_payload.py" record "$stage"
+
 echo "==> Generating appliance docker-compose.yml"
 # NOTE: the repo's docker-compose.yml has no top-level `version:` key (it's
 # written for the Compose v2 CLI, which infers the schema from `services:`

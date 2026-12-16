@@ -21,6 +21,9 @@ const STALL_MS = 16_000;
 const KILL_GRACE_MS = 2000;
 const LOG_LINES_PER_MIN = 20;
 const CONVERT_FIRST_SEGMENT_MS = 12_000;
+// A busy appliance may start several backups at once. Within the player's
+// 32 s window allow 12 s for primary, 2 s to stop, 15 s for backup and 3 s to play.
+const BACKUP_FIRST_SEGMENT_MS = 15_000;
 const HW_FAULT_REASON = "The hardware encoder failed on a channel; using software until the service restarts.";
 
 const realSpawn: SpawnFn = (args) => cpSpawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -276,10 +279,18 @@ export class Runner {
         ch.poll = setInterval(inspect, 1000);
       }
       clearTimeout(ch.first);
-      ch.first = setTimeout(advance, STALL_MS);
+      ch.first = setTimeout(onDeadline, STALL_MS);
+    };
+    const onDeadline = () => {
+      // A segment can land between the last poll and the timer, especially if
+      // several timers are due on the same event-loop turn.
+      const previous = last;
+      inspect();
+      if (last === previous) advance();
     };
     ch.poll = setInterval(inspect, POLL_MS);
-    ch.first = setTimeout(advance, convert ? CONVERT_FIRST_SEGMENT_MS : this.firstSegmentMs);
+    const primaryMs = convert ? CONVERT_FIRST_SEGMENT_MS : this.firstSegmentMs;
+    ch.first = setTimeout(onDeadline, ch.index > 0 ? BACKUP_FIRST_SEGMENT_MS : primaryMs);
   }
 
   private logLine(ch: Channel, line: string): void {
