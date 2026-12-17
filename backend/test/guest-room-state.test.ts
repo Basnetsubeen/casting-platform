@@ -179,6 +179,13 @@ it("answers 503 when the transaction fails unexpectedly", async () => {
   await app.close();
 });
 
+it("refuses an oversized action before parsing it", async () => {
+  const { act, db } = await setup();
+  const res = await act({ type: "survey", surveyId: "s1", answers: Array(5000).fill(0) });
+  expect(res.statusCode).toBe(413);
+  expect(db.roomTv.findUnique).not.toHaveBeenCalled();
+});
+
 it("keeps a deactivated room's TV paired: vacant state, 403 actions, never 401", async () => {
   const { app, act } = await setup({ isActive: false });
   const res = await app.inject({ url: "/api/tv/room", headers });

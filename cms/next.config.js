@@ -3,6 +3,8 @@ const backendTarget =
   process.env.BACKEND_URL?.replace(/\/$/, "") || "http://127.0.0.1:4000";
 
 const nextConfig = {
+  // Turns off /_next/image. The console doesn't use it, and next 14 has known remote code execution flaws there.
+  images: { unoptimized: true },
   ...(process.env.APPLIANCE_BUILD === "1" ? { output: "standalone" } : {}),
   experimental: {
     optimizePackageImports: ["lucide-react"],

@@ -54,7 +54,8 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });
 
-  app.post("/api/tv/room/actions", async (req, reply) => {
+  // The body is parsed before the TV is known, and zod reports every bad array item, so keep it small.
+  app.post("/api/tv/room/actions", { bodyLimit: 4096 }, async (req, reply) => {
     if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
     const parsed = action.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid room action.");
