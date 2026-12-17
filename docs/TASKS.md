@@ -4,11 +4,11 @@ Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #10 are merged.
+PRs #1 to #11 are merged.
 
 | PR | Work |
 |---|---|
-| Next | Hub authenticator codes (stage 1 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
+| Next | Microsoft and Google sign-in (stage 2 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
 
 ## Before deploying
 
@@ -24,11 +24,12 @@ PRs #1 to #10 are merged.
 - [ ] Real room TVs and iPads
 - [ ] Real appliance hardware
 - [ ] A real mail provider for alert emails
+- [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
+- [ ] Authenticator setup with a real phone app
 - [ ] End-to-end integration against a hotel PMS
 
 ## Not started
 
-- [ ] Hub site access stage 2: Microsoft and Google sign-in (needs test app registrations)
 - [ ] Hub site access stage 3: site staff accounts and per-hotel rights
 - [ ] Hub site access stage 4: actions relayed to hotels
 - [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery

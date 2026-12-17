@@ -44,6 +44,9 @@ export type PublicUser = {
   locked: boolean;
   /** Hub accounts only: an authenticator is set up. */
   mfaEnabled?: boolean;
+  email?: string | null;
+  passwordLogin?: boolean;
+  ssoLinked?: boolean;
 };
 
 export type Workspace = "overview" | "devices" | "operations" | "content" | "configuration";

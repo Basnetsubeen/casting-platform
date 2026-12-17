@@ -2,17 +2,34 @@
 
 import { Building2, Globe2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { useState } from "react";
-import { propertyName } from "../lib/cms-config";
+import { useEffect, useState } from "react";
+import { backendUrl, propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 
 export default function AuthGate({ children, fleet = false }: { children: React.ReactNode; fleet?: boolean }) {
-  const { authState, signIn, challenge, verifyCode, cancelChallenge, recoveryCodes, finishRecovery } = useCmsAuth();
+  const { authState, signIn, challenge, verifyCode, cancelChallenge, continueSso, recoveryCodes, finishRecovery } = useCmsAuth();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
+  const [providers, setProviders] = useState<{ id: string; label: string }[]>([]);
+
+  // The hub lists Microsoft and Google when configured. Their sign-in returns here with a fragment.
+  useEffect(() => {
+    if (!fleet || authState !== "signed-out") return;
+    const back = new URLSearchParams(window.location.hash.slice(1));
+    if (back.has("sso") || back.has("sso_error")) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      const ticket = back.get("sso");
+      if (ticket) void continueSso(ticket).then(setError);
+      else setError(SSO_ERRORS[back.get("sso_error") ?? ""] ?? SSO_ERRORS.failed);
+    }
+    fetch(`${backendUrl}/api/auth/sso`)
+      .then((r) => (r.ok ? r.json() : { providers: [] }))
+      .then((b: { providers?: { id: string; label: string }[] }) => setProviders(b.providers ?? []))
+      .catch(() => setProviders([]));
+  }, [fleet, authState, continueSso]);
 
   if (authState === "ready") return <>{children}</>;
   const Crest = fleet ? Globe2 : Building2;
@@ -131,7 +148,27 @@ export default function AuthGate({ children, fleet = false }: { children: React.
         <button className="btn btn-primary" type="submit" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
+        {providers.length > 0 && (
+          <>
+            <p className="auth-or">or</p>
+            {providers.map((p) => (
+              <a key={p.id} className="btn" href={`${backendUrl}/api/auth/sso/${p.id}/start`}>
+                Sign in with {p.label}
+              </a>
+            ))}
+          </>
+        )}
       </form>
     </main>
   );
 }
+
+const SSO_ERRORS: Record<string, string> = {
+  not_invited: "That account hasn't been added to the hub. Ask an administrator to add your work email.",
+  disabled: "This account is disabled.",
+  locked: "Too many failed sign-ins. Try again in 15 minutes.",
+  expired: "That sign-in took too long or started in another browser. Try again.",
+  cancelled: "Sign-in was cancelled.",
+  unavailable: "Microsoft or Google sign-in isn't reachable right now. Try again shortly.",
+  failed: "Sign-in didn't work. Try again.",
+};

@@ -47,6 +47,14 @@ Reports with a monitor sample older than 90 seconds or more than ten seconds ahe
 FLEET_DB_PASSWORD=<unique URL-safe database password>
 FLEET_JWT_SECRET=<at least 32 random characters>
 FLEET_MFA_KEY=<a different value of at least 32 random characters>
+# Optional: Microsoft and Google sign-in (see below)
+FLEET_PUBLIC_URL=https://fleet.example.com
+FLEET_OIDC_MICROSOFT_TENANT=
+FLEET_OIDC_MICROSOFT_CLIENT_ID=
+FLEET_OIDC_MICROSOFT_CLIENT_SECRET=
+FLEET_OIDC_GOOGLE_CLIENT_ID=
+FLEET_OIDC_GOOGLE_CLIENT_SECRET=
+FLEET_OIDC_GOOGLE_DOMAINS=
 FLEET_ADMIN_USERNAME=admin
 FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 ```
@@ -64,6 +72,23 @@ Every hub sign-in needs a 6-digit code from an authenticator app, after the pass
 - Five wrong codes lock the account for 15 minutes, the same as wrong passwords. A correct password does not clear the count.
 - Another administrator can open **Users → account → Reset authenticator**. This ends that account's sessions and asks for setup again at its next sign-in. Nobody can reset their own.
 - Hotel consoles do not ask for codes.
+
+### Microsoft and Google sign-in
+
+Staff can sign in with their work Microsoft or Google account. The authenticator code is still required afterwards.
+
+1. Set `FLEET_PUBLIC_URL` to the hub's HTTPS origin, for example `https://fleet.example.com`. Register `https://fleet.example.com/casting-api/api/auth/sso/callback` as the redirect URI with each provider.
+2. **Microsoft Entra ID:** register a web app in your tenant with the redirect URI above and create a client secret. Set `FLEET_OIDC_MICROSOFT_TENANT` (tenant ID or primary domain, never `common`), `FLEET_OIDC_MICROSOFT_CLIENT_ID` and `FLEET_OIDC_MICROSOFT_CLIENT_SECRET`. Only accounts in that tenant can sign in.
+3. **Google Workspace:** create an OAuth web client with the redirect URI above. Set `FLEET_OIDC_GOOGLE_CLIENT_ID`, `FLEET_OIDC_GOOGLE_CLIENT_SECRET` and `FLEET_OIDC_GOOGLE_DOMAINS` (comma-separated Workspace domains). Personal Gmail accounts and unverified emails are refused.
+4. Recreate the fleet API. Each configured provider shows a button on the sign-in page. A provider with any setting missing shows no button. A bad setting stops the hub at startup with a message.
+
+Accounts:
+
+- Nobody can sign in through Microsoft or Google without a hub account. In **Users**, give the account a **Work email**. The first Microsoft or Google sign-in with that email links the account to the provider's permanent ID. After that, the ID decides, not the email.
+- An email can't link an account that is already linked. Changing an account's email removes the link, and the next sign-in with the new email links again.
+- Clear **Allow password sign-in** to make an account Microsoft or Google only. This needs a work email and at least one configured provider. A correct password then gets "Sign in with Microsoft or Google."
+- Disabled and locked accounts are refused. Sign-in attempts appear in the audit log.
+- A sign-in must finish in the browser that started it, within 10 minutes.
 
 Design and later stages: [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md).
 
