@@ -1,3 +1,5 @@
+import { assess, clearHealth } from "./health.js";
+import { serviceId } from "../alerts/signals.js";
 import { visibility } from "./access.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
@@ -22,11 +24,12 @@ const registration = z
 const search = z
   .object({
     brand: brandName.optional(),
+    service: serviceId.optional(),
     q: z.string().trim().max(100).default(""),
     page: z.coerce.number().int().min(1).max(100000).default(1),
     filter: z
       .enum([
-        "all",
+        "all", "forecast", "lowScore", "unscored",
         "rooms",
         "offline",
         "attention",
@@ -64,6 +67,7 @@ const columns = {
   managerDown: true,
   issues: true,
   recoveryStatus: true,
+  healthScore: true, forecastKeys: true, healthSimulated: true,
 } as const;
 const lifetime = 180000;
 type Row = Prisma.FleetHotelGetPayload<{ select: typeof columns }> & { revoked: boolean };
@@ -121,7 +125,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const changed = await db.$transaction(async (tx) => {
         const updated = await tx.fleetHotel.updateMany({
           where: { id },
-          data: { keyHash: key && hash(key), received: null },
+          data: { keyHash: key && hash(key), received: null, ...clearHealth, healthReport: Prisma.DbNull },
         });
         await expire(tx, id, true);
         return updated;
@@ -152,25 +156,31 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (age < -30000 || age > 120000) return reply.badRequest("Check appliance clock.");
     const id = site(req),
       keyHash = hash(req.headers.authorization!.slice(7));
-    const last =
-      parsed.data.devices === null
-        ? await db.fleetHotel.findFirst({ where: { id, keyHash }, select: { inventory: true } })
-        : null;
-    const previous = (last?.inventory as ReturnType<typeof inventory>["inventory"] | null)?.devices;
-    // Compare the credential and timestamp again at write time to reject
-    // delayed reports racing with key rotation or a more recent snapshot.
-    const updated = await db.fleetHotel.updateMany({
-      where: { id, keyHash, OR: [{ captured: null }, { captured: { lt: captured } }] },
-      data: { ...inventory(parsed.data, previous), captured, received },
+    // Serialize only reports for this property, including key changes. Never
+    // read the full room inventory unless the device manager has gone quiet.
+    const updated = await db.$transaction(async tx => {
+      const [last] = await tx.$queryRaw<{ healthWindow: unknown; previous: typeof parsed.data.devices }[]>`
+        SELECT "healthWindow", CASE WHEN ${parsed.data.devices === null}
+          THEN inventory->'devices' END AS previous
+        FROM "FleetHotel" WHERE id=${id} AND "keyHash"=${keyHash}
+          AND (captured IS NULL OR captured < ${captured}) FOR UPDATE`;
+      if (!last) return { count: 0 };
+      const counts = inventory(parsed.data, last.previous);
+      const scores = assess(parsed.data.signals, counts, last.healthWindow, received.getTime());
+      return tx.fleetHotel.updateMany({
+        where: { id, keyHash },
+        data: { ...counts, ...scores, captured, received,
+          issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
+      });
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
-    return reply.header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").code(204).send();
+    return reply.header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
     const query = search.safeParse(req.query);
     if (!query.success) return reply.badRequest("Invalid search.");
-    const { q, page, filter, brand } = query.data;
+    const { q, page, filter, brand, service } = query.data;
     const access = visibility(req.account!);
     const scope = access.sql(brand);
     const now = Date.now(),
@@ -178,6 +188,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const active = { keyHash: { not: null }, received: { gte: cutoff } };
     const filters: Record<typeof filter, Prisma.FleetHotelWhereInput> = {
       all: {},
+      forecast: { ...active, forecastKeys: { isEmpty: false } },
+      lowScore: { ...active, healthScore: { lt: 80 } },
+      unscored: { ...active, healthScore: null },
       rooms: { rooms: { gt: 0 } },
       healthy: { ...active, issues: false },
       attention: { ...active, issues: true },
@@ -195,16 +208,21 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const contains = { contains: q.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
     const where = {
       ...(brand !== undefined ? { brand } : {}),
-      AND: [access.where, filters[filter], q ? { OR: [{ id: contains }, { name: contains }, { region: contains }] } : {}],
+      AND: [access.where, filters[filter], service ? { ...active, flagged: { has: service } } : {}, q ? { OR: [{ id: contains }, { name: contains }, { region: contains }] } : {}],
     };
     const size = 25;
     const hotels = db.fleetHotel;
     // Compute all global counters from one snapshot and one pass over the scalar
     // columns. Never load inventory JSON to count or paginate the fleet.
-    const [[summary], total, rows, brands] = await db.$transaction(
+    const [[summary], total, rows, brands, grouped] = await db.$transaction(
       [
         db.$queryRaw<Record<string, number>[]>`
         SELECT count(*)::int AS hotels,
+          count(*) FILTER (WHERE online AND "healthSimulated")::int AS simulated,
+          round(avg("healthScore") FILTER (WHERE online))::int AS "averageScore",
+          count("healthScore") FILTER (WHERE online)::int AS scored,
+          count(*) FILTER (WHERE online AND "healthScore" < 80)::int AS "lowScore",
+          count(*) FILTER (WHERE online AND cardinality("forecastKeys") > 0)::int AS forecast,
           count(*) FILTER (WHERE online)::int AS online,
           count(*) FILTER (WHERE online AND issues)::int AS attention,
           count(*) FILTER (WHERE registered AND received IS NOT NULL AND NOT online)::int AS offline,
@@ -220,41 +238,59 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
           coalesce(sum(faults) FILTER (WHERE online),0)::float8 AS faults,
           coalesce(sum(unknown) FILTER (WHERE online),0)::float8 AS unknown,
           coalesce(sum(requests) FILTER (WHERE online),0)::float8 AS requests
-        FROM (SELECT "recoveryStatus",rooms,tablets,devices,overdue,faults,unknown,requests,issues,received,
+        FROM (SELECT "healthSimulated","healthScore","forecastKeys","recoveryStatus",rooms,tablets,devices,overdue,faults,unknown,requests,issues,received,
           "keyHash" IS NOT NULL AS registered, "keyHash" IS NOT NULL AND received>=${cutoff} AS online
           FROM "FleetHotel" ${scope}) h`,
         hotels.count({ where }),
         hotels.findMany({
           where,
           select: { ...columns, keyHash: true },
-          orderBy: [{ name: "asc" }, { id: "asc" }],
+          orderBy: filter === "forecast" || filter === "lowScore" || service
+            ? [{ healthScore:"asc" }, { name:"asc" }, { id:"asc" }]
+            : [{ name: "asc" }, { id: "asc" }],
           skip: (page - 1) * size,
           take: size,
         }),
         db.$queryRaw<{ brand: string | null; count: number }[]>`
           SELECT brand, count(*)::int AS count FROM "FleetHotel" ${access.sql()} GROUP BY brand ORDER BY brand`,
+        // Aggregate compact service:state codes and flagged service IDs together.
+        // Split only the distinct values, never every observation across the fleet.
+        db.$queryRaw<{ item:string; n:number }[]>`
+          SELECT unnest("serviceChecks" || flagged) AS item, count(*)::int AS n
+          FROM (SELECT "serviceChecks",flagged,received,"keyHash" IS NOT NULL AS registered FROM "FleetHotel" ${scope}) h
+          WHERE registered AND received >= ${cutoff}
+          GROUP BY item`,
       ],
       { isolationLevel: "RepeatableRead" },
     );
+    const totals = new Map(grouped.map(r=>[r.item,r.n]));
+    const coverage = serviceId.options.map(service => ({
+      service, count: totals.get(service) ?? 0,
+      up: totals.get(service+":up") ?? 0, failed: totals.get(service+":down") ?? 0,
+      degraded: totals.get(service+":warning") ?? 0, unknown: totals.get(service+":unknown") ?? 0,
+    })).filter(r=>r.up+r.failed+r.degraded+r.unknown>0)
+      .sort((a,b)=>b.count-a.count || a.service.localeCompare(b.service));
     return {
       now,
       page,
       size,
       total,
-      summary,
+      summary: { ...summary, coverage, impacts: coverage.filter(s=>s.count>0).map(({service,count})=>({service,count})) },
       restricted: access.restricted,
       brands,
-      rows: rows.map(({ keyHash, ...row }) => ({
-        ...row,
-        status: health({ ...row, revoked: keyHash === null }, now),
-      })),
+      rows: rows.map(({ keyHash, ...row }) => {
+        const status = health({ ...row, revoked: keyHash === null }, now);
+        const current = status === "healthy" || status === "attention";
+        return { ...row, status, healthScore: current ? row.healthScore : null,
+          forecastKeys: current ? row.forecastKeys : [] };
+      }),
     };
   });
 
   app.get("/api/fleet/hotels/:id", read, async (req, reply) => {
     const hotel = await db.fleetHotel.findFirst({
       where: { id: site(req), ...visibility(req.account!).where },
-      select: { ...columns, keyHash: true, inventory: true },
+      select: { ...columns, keyHash: true, inventory: true, healthReport: true },
     });
     if (!hotel) return reply.notFound("Hotel not found.");
     const { keyHash, ...row } = hotel;
@@ -265,6 +301,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       !Array.isArray(row.inventory)
     )
       delete row.inventory.configuration;
-    return { ...row, status: health({ ...row, revoked: keyHash === null }, Date.now()) };
+    const status = health({ ...row, revoked: keyHash === null }, Date.now());
+    return status === "healthy" || status === "attention" ? { ...row, status } :
+      { ...row, status, healthReport: null, healthScore: null, forecastKeys: [] };
   });
 }

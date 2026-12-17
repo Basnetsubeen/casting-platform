@@ -22,6 +22,7 @@ Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 - [ ] Update the fleet hub before the hotels
 - [ ] Confirm room iPads run iPadOS 16.4 or later
 - [ ] Add any custom console hostname to `allowedDevOrigins` in `cms/next.config.js`
+- [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
 
 ## Not tested yet
 

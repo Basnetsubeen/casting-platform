@@ -1,16 +1,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { serviceIds, serviceId, type Signals } from "./signals.js";
 import type { Reading, Snapshot } from "./checks.js";
 
 type Sample = Pick<Snapshot, "events" | "recovery" | "services" | "feeds">;
 const minute = 60_000;
 const rank = { up: 0, unknown: 1, warning: 2, down: 3 };
 const states = ["up", "unknown", "warning", "down"] as const;
-const allowed = new Set(["backend", "casting-proxy", "cms", "tv-landing", "device-manager",
-  "network-config-service", "portal-service", "pms-service", "iptv-probe", "iptv-hls",
-  "dnsmasq", "nftables", "systemd-networkd", "tablets", "room-tvs", "backup",
-  "feeds", "watchdog", "staff-webhook"]);
+const allowed = new Set<string>(serviceIds);
 
 // A missed minute stays empty. Neither a missed poll nor a restart counts as uptime.
 export class Telemetry {
@@ -44,6 +42,15 @@ export class Telemetry {
     return { start: start * minute, series: Object.fromEntries(rows.map(({id}) => [
       id, Array.from({ length: 60 }, (_, i) => this.minutes.get(start + i)?.get(id) ?? null),
     ])) };
+  }
+
+  signals(now: number): Signals | undefined {
+    if (!this.last || this.stale(now)) return;
+    const services = this.last.services.flatMap(({id,state}) => {
+      const key = serviceId.safeParse(id);
+      return key.success ? [{id:key.data,state}] : [];
+    });
+    return services.length ? { checkedAt: this.at, services } : undefined;
   }
 
   metrics(now: number) {

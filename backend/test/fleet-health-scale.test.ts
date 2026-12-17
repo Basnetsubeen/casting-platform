@@ -1,0 +1,33 @@
+import { PrismaClient } from "@prisma/client";
+import { expect,it } from "vitest";
+import { registerFleet } from "../src/fleet/routes.js";
+import { serviceIds } from "../src/alerts/signals.js";
+import { bearer,buildTestApp } from "./helpers.js";
+it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 38000 checks across 2000 properties without paging through inventory",async()=>{
+ const u = process.env.FLEET_BRAND_TEST_URL!;
+ expect(new URL(u).hostname).toBe("127.0.0.1");
+ expect(new URL(u).pathname).toBe("/fleet_brand_test");
+ const db=new PrismaClient({datasourceUrl:u});
+ const {app,tokenFor}=await buildTestApp(a=>registerFleet(a,db));
+ const headers=bearer((await tokenFor("VIEWER")).token);
+ const start=Date.now();
+ const brand="health-scale-"+start;
+ const report={services:serviceIds.map(id=>({id,state:id==="feeds"?"warning":"up"})),
+ timeline:Array.from({length:60},(_,i)=>({at:start-i*60000,score:92}))};
+ const rows=Array.from({length:2000},(_,i)=>({id:brand+i,name:"Test "+i,rooms:200,region:"Test",brand,keyHash:"fixture",received:new Date(),flagged:["feeds"],forecastKeys:["feeds"],healthScore:92,serviceChecks:report.services.map(s=>s.id+":"+s.state),healthReport:report}));
+ try {
+  for(let i=0;i<2000;i+=100)await db.fleetHotel.createMany({data:rows.slice(i,i+100)});
+  const times=[];
+  for(let i=0;i<10;i++){
+   const at=performance.now();
+   const reply=await app.inject({url:"/api/fleet/hotels?brand="+brand+"&filter=forecast",headers});
+   times.push(Math.round(performance.now()-at));
+   const list=reply.json();
+   expect(list.summary).toMatchObject({averageScore:92,scored:2000,forecast:2000,impacts:[{service:"feeds",count:2000}]});
+   expect(list.summary.coverage).toHaveLength(19);
+   expect(list.rows).toHaveLength(25);
+   expect(reply.body.length).toBeLessThan(20000);
+  }
+  console.log("Local summary response times in ms",times.join(", "));
+ } finally {await db.fleetHotel.deleteMany({where:{brand}});await db.$disconnect();await app.close()}
+},60000);
