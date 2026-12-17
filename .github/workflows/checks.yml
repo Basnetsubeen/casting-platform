@@ -66,3 +66,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: sh verify.sh
         working-directory: deployment/monitoring
+
+  appliance-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run every test file, then fail if any failed
+        working-directory: os-image/tests
+        run: |
+          failed=0
+          for t in test_*.py; do
+            echo "== $t"
+            python3 "$t" || failed=1
+          done
+          python3 -m py_compile full-appliance.py
+          exit $failed

@@ -6,10 +6,10 @@ Last updated: 2026-12-17
 
 ## Current state
 
-- Active branch `staff-alerts` has local changes beyond the previously checked PR #7 revision.
+- PRs #1 to #9 are merged. Fleet health and service history are on branch `fleet-health-monitoring`.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
-- The appliance image passed all 40 emulator boot checks at `7e0e2e5`.
+- The appliance image passed all 40 emulator boot checks at `221ee1d`.
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -30,9 +30,10 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
 - macOS cannot bind-mount host service sockets. Use the `*_URL` settings.
+- The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).
 
 ## Change log
 
-- 2026-12-17 Added casting, IPTV, temporary database and monitoring rule checks to CI.
+- 2026-12-17 Added casting, IPTV, temporary database, monitoring rule and appliance script checks to CI.
 - 2026-12-17: Added PRD, ARCHITECTURE, RULES, DESIGN, TASKS and MEMORY.

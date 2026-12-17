@@ -41,7 +41,7 @@ Run in each folder you changed:
 | `casting-proxy` | `npm test` |
 | Other services | `npx tsc --noEmit -p . && npm test` |
 
-CI also runs the backend with disposable PostgreSQL databases, Linux IPTV playback with FFmpeg and the Prometheus rule tests. For `os-image` changes, follow [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+CI also runs the backend with disposable PostgreSQL databases, Linux IPTV playback with FFmpeg, the Prometheus rule tests and the appliance script tests. For `os-image` changes, follow [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 State what was not tested, especially on real TVs, iPads and appliance hardware.
 
