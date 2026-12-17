@@ -2,11 +2,11 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
 ## Current state
 
-- PRs #1 to #9 are merged. Fleet health and service history are on branch `fleet-health-monitoring`.
+- PRs #1 to #10 are merged. [Hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md) is planned in four stages. Stage 1, authenticator codes on every hub sign-in, is on branch `hub-site-access`.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 40 emulator boot checks at `221ee1d`.
@@ -18,6 +18,7 @@ Last updated: 2026-12-17
 |---|---|
 | HTTP discovery instead of multicast | The multicast responder exposed guest session IDs |
 | One quiet TV never raises an alert | Guests switch TVs off |
+| Hotel staff sign in centrally on the hub, with an authenticator code every time | One place to manage access; hotels stay outbound-only |
 | zod 4 in every service | zod 3 used too much memory on oversized lists |
 | Next.js 16 console | Security updates. Needs Safari 16.4+ and Node 20.9+ |
 | Monitoring runs outside the API | It must still work when the API is down |

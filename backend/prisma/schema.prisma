@@ -288,6 +288,9 @@ enum Role {
 model User {
   fleetBrands  String[] @default([])
   fleetRegions String[] @default([])
+  mfaSecret    String?
+  mfaLastStep  Int?
+  mfaRecovery  String[] @default([])
   id           String    @id @default(cuid())
   username     String    @unique
   displayName  String

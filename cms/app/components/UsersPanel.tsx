@@ -269,6 +269,20 @@ function EditUserDrawer({
       </form>
 
       <div style={{ display: "flex", gap: 8, marginTop: 32 }}>
+        {fleet && user.mfaEnabled && !isMe && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm(`Reset ${user.displayName}'s authenticator? They are signed out and set it up again at their next sign-in.`)) {
+                run("Authenticator reset.", () => api(token, `/api/users/${user.id}/mfa/reset`, { method: "POST" }));
+              }
+            }}
+          >
+            Reset authenticator
+          </button>
+        )}
         {user.locked && (
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run("Unlocked.", () => api(token, `/api/users/${user.id}/unlock`, { method: "POST" }))}>
             Unlock

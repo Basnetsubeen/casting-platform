@@ -26,6 +26,7 @@ services:
       FLEET_ADMIN_USERNAME: ${FLEET_ADMIN_USERNAME:-admin}
       FLEET_ADMIN_PASSWORD: ${FLEET_ADMIN_PASSWORD:?Set a separate bootstrap password}
       FLEET_JWT_SECRET: ${FLEET_JWT_SECRET:?Set a separate signing secret}
+      FLEET_MFA_KEY: ${FLEET_MFA_KEY:?Set a separate authenticator encryption key (32+ characters)}
       NODE_ENV: production
     command: sh -c "npx prisma migrate deploy && npm run build && node dist/fleet/server.js"
     ports:

@@ -15,6 +15,10 @@ export type UserRecord = FleetScope & {
   lockedUntil: Date | null;
   lastLoginAt: Date | null;
   createdAt: Date;
+  /** Sealed authenticator secret (see mfa.ts); null until set up. */
+  mfaSecret: string | null;
+  mfaLastStep: number | null;
+  mfaRecovery: string[];
 };
 
 export type AuditRecord = {
@@ -29,7 +33,7 @@ export type AuditRecord = {
 
 export type UserCreate = Partial<FleetScope> & { username: string; displayName: string; passwordHash: string; role: Role };
 export type UserPatch = Partial<
-  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt">
+  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt" | "mfaSecret" | "mfaLastStep" | "mfaRecovery">
 >;
 
 export interface UserStore {
@@ -60,6 +64,7 @@ export type PublicUser = Partial<FleetScope> & {
   permissions: Permission[];
   lastLoginAt: Date | null;
   locked: boolean;
+  mfaEnabled: boolean;
 };
 
 export function toPublicUser(u: UserRecord): PublicUser {
@@ -74,6 +79,7 @@ export function toPublicUser(u: UserRecord): PublicUser {
     permissions: permissionsFor(u.role),
     lastLoginAt: u.lastLoginAt,
     locked: Boolean(u.lockedUntil && u.lockedUntil.getTime() > Date.now()),
+    mfaEnabled: Boolean(u.mfaSecret),
   };
 }
 
@@ -117,6 +123,9 @@ export class MemoryUserStore implements UserStore {
       lockedUntil: null,
       lastLoginAt: null,
       createdAt: new Date(),
+      mfaSecret: null,
+      mfaLastStep: null,
+      mfaRecovery: [],
     };
     this.users.push(user);
     return user;

@@ -46,6 +46,7 @@ Reports with a monitor sample older than 90 seconds or more than ten seconds ahe
 ```dotenv
 FLEET_DB_PASSWORD=<unique URL-safe database password>
 FLEET_JWT_SECRET=<at least 32 random characters>
+FLEET_MFA_KEY=<a different value of at least 32 random characters>
 FLEET_ADMIN_USERNAME=admin
 FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 ```
@@ -53,6 +54,18 @@ FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 2. From the repository root, run `docker compose --env-file /secure/fleet.env -f docker-compose.fleet.yml up -d --build`. This is an independent project. Keep its volume and project name distinct from any property stack. The API runs migrations on startup and the initial account is created only in an empty user database. Change the password through the account menu. Changing the bootstrap variable does not reset an existing account.
 3. Use a trusted HTTPS origin. Forward `POST /api/fleet/report/<hotel-id>` and, for opted-in properties, POSTs to the same path with `/next` and `/result` appended to the API on loopback port 4080 with the original path and Authorization header. Allow up to 8 MiB per report. Forward the console, including `/casting-api/`, to loopback port 3080 on the management network. Restrict console access to central staff, including the alternate API paths proxied through the CMS. Enforce upload and request rate limits at ingress. Avoid logging credentials, request bodies or responses. Do not expose PostgreSQL. Both containers bind their published ports to loopback.
 4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read assigned hotels without changing settings. Review existing Viewer accounts after upgrade because they retain all-hotel access. Property staff should keep their local accounts.
+
+### Authenticator codes
+
+Every hub sign-in needs a 6-digit code from an authenticator app, after the password. The hub refuses to start without `FLEET_MFA_KEY`. It encrypts each account's authenticator secret. Keep it in the secret store and back it up with the database. Changing or losing it means every account has to be reset.
+
+- After the upgrade, existing sessions end. Each person sets up an authenticator at their next sign-in: scan the QR code, or enter the key shown, then enter a code. Until then, their account is protected by its password only, so tell staff before upgrading.
+- Setup shows 10 one-time recovery codes once. Enter one instead of a code when the phone is lost.
+- Five wrong codes lock the account for 15 minutes, the same as wrong passwords. A correct password does not clear the count.
+- Another administrator can open **Users → account → Reset authenticator**. This ends that account's sessions and asks for setup again at its next sign-in. Nobody can reset their own.
+- Hotel consoles do not ask for codes.
+
+Design and later stages: [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md).
 
 ### Assign read-only hotel access
 

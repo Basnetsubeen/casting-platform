@@ -127,6 +127,32 @@ textarea {
   font-size: 14px;
 }
 
+.auth-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.auth-qr {
+  justify-self: center;
+  padding: 8px;
+  background: #fff;
+  border-radius: 8px;
+}
+.auth-key,
+.auth-codes {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.auth-codes {
+  margin: 0;
+  padding-left: 24px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 20px;
+  font-size: 15px;
+}
+
 /* ——— console shell ——— */
 
 .console {
