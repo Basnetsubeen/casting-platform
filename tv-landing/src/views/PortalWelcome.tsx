@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { PortalConfig } from "./PortalView";
 import { RichDescription } from "../components/RichDescription";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 
@@ -21,7 +22,7 @@ async function getList<T>(apiBase: string, path: string): Promise<T[]> {
 }
 
 /** What the "You're online" page offers next: casting to the room TV, menus, and the hotel's info pages. */
-export function PortalWelcome({ apiBase, cast, showMenus, showPages }: { apiBase: string; cast: boolean; showMenus: boolean; showPages: boolean }) {
+export function PortalWelcome({ apiBase, cast, showMenus, showPages, labels, preview }: { labels: PortalConfig; preview: boolean; apiBase: string; cast: boolean; showMenus: boolean; showPages: boolean }) {
   const [menus, setMenus] = useState<Menu[]>([]);
   const [pages, setPages] = useState<Page[]>([]);
 
@@ -47,7 +48,7 @@ export function PortalWelcome({ apiBase, cast, showMenus, showPages }: { apiBase
   return (
     <div className="portal-welcome-extras">
       {cast && (
-        <a className="portal-cast" href="/?pair=1">
+        <a className="portal-cast" href={preview ? undefined : "/?pair=1"} aria-disabled={preview}>
           <span className="portal-cast-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" />
@@ -56,8 +57,8 @@ export function PortalWelcome({ apiBase, cast, showMenus, showPages }: { apiBase
             </svg>
           </span>
           <span>
-            <span className="portal-cast-title">Cast to your room TV</span>
-            <span className="portal-cast-note">Watch your own shows on the big screen</span>
+            <span className="portal-cast-title">{labels.castHeading ?? "Cast to your room TV"}</span>
+            <span className="portal-cast-note">{labels.castNote ?? "Watch your own shows on the big screen"}</span>
           </span>
           <span className="portal-cast-arrow" aria-hidden="true">›</span>
         </a>
@@ -65,7 +66,7 @@ export function PortalWelcome({ apiBase, cast, showMenus, showPages }: { apiBase
 
       {liveMenus.length > 0 && (
         <section className="portal-extras-group" aria-label="Menus">
-          <h2 className="portal-extras-heading">Menus</h2>
+          <h2 className="portal-extras-heading">{labels.menusHeading ?? "Menus"}</h2>
           {liveMenus.map((m) => (
             <details key={m.id} className="portal-fold">
               <summary>
@@ -88,7 +89,7 @@ export function PortalWelcome({ apiBase, cast, showMenus, showPages }: { apiBase
 
       {livePages.length > 0 && (
         <section className="portal-extras-group" aria-label="Hotel information">
-          <h2 className="portal-extras-heading">Hotel information</h2>
+          <h2 className="portal-extras-heading">{labels.pagesHeading ?? "Hotel information"}</h2>
           {livePages.map((p) => (
             <details key={p.id} className="portal-fold">
               <summary>

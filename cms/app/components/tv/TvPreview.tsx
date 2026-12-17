@@ -5,7 +5,7 @@ import { tvAppOrigin } from "../../lib/cms-config";
 import type { PreviewHome } from "./types";
 
 /** The real TV app in preview mode, scaled from 1920×1080 to the panel width; the draft home is posted in. */
-export default function TvPreview({ home, error }: { home: PreviewHome | null; error?: string | null }) {
+export default function TvPreview({ home, error, hour }: { hour?: number; home: PreviewHome | null; error?: string | null }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(0);
@@ -19,9 +19,9 @@ export default function TvPreview({ home, error }: { home: PreviewHome | null; e
   }, []);
 
   const post = () => {
-    if (home) frame.current?.contentWindow?.postMessage({ type: "tv-preview", home }, new URL(tvAppOrigin, location.href).origin);
+    if (home) frame.current?.contentWindow?.postMessage({ type: "tv-preview", hour, home }, new URL(tvAppOrigin, location.href).origin);
   };
-  useEffect(post, [home]);
+  useEffect(post, [home, hour]);
 
   return (
     <div style={{ display: "grid", gap: 8 }}>

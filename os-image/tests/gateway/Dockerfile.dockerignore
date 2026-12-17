@@ -1,0 +1,14 @@
+**
+!network-config-service
+!portal-service
+!network-config-service/src/**
+!portal-service/src/**
+!network-config-service/deploy/**
+!portal-service/deploy/**
+!*/package*.json
+!*/tsconfig.json
+!os-image/tests/gateway/**
+**/node_modules
+**/dist
+**/* 2.*
+**/.env*

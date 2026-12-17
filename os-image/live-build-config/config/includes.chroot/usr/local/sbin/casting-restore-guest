@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+umask 077
+# This unit is selected only by the isolated verifier's kernel command line.
+modprobe qemu_fw_cfg
+key=/sys/firmware/qemu_fw_cfg/by_name/opt/casting/identity/raw
+bytes=
+for arg in $(cat /proc/cmdline); do
+  case "$arg" in casting.archive_bytes=*) bytes=${arg#*=} ;; esac
+done
+case "$bytes" in ''|*[!0-9]*) exit 1 ;; esac
+test -b /dev/vdb
+test -r "$key"
+mkdir -p /var/lib/casting-backup
+work=$(mktemp -d /var/lib/casting-backup/verify-XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+head -c "$bytes" /dev/vdb > "$work/archive.age"
+test "$(stat -c %s "$work/archive.age")" = "$bytes"
+cat "$key" > "$work/identity"
+if /usr/local/sbin/casting-backup restore "$work/archive.age" --identity "$work/identity"; then
+  printf 'verified\n' >/dev/ttyS1
+else
+  printf 'restore-failed\n' >/dev/ttyS1
+  exit 1
+fi

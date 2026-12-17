@@ -1,0 +1,6 @@
+{
+  "directory": "/mnt/appliance-backups",
+  "recipient": "REPLACE_WITH_AGE_PUBLIC_RECIPIENT",
+  "keep": 7,
+  "require_mount": true
+}

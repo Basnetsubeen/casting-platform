@@ -57,7 +57,7 @@ export function seedDefaults(l: LandingSeed, networkName?: string): {
         tileStyle: "rounded",
       },
     },
-    cls: { name: "Guest room", json: { showWelcome: true, showClock: l.showDateTime, showWeather: l.showTemperature, showAnnouncements: false, tiles } },
+    cls: { name: "Guest room", json: { showWelcome: true, showClock: l.showDateTime, showWeather: l.showTemperature, showAnnouncements: false, liveTv: "off", tiles } },
     dropped,
   };
 }

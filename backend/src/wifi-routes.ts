@@ -3,19 +3,10 @@ import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { portalSettings } from "./portal-routes.js";
 import { DuplicateCodeError } from "./wifi-store.js";
-import { PORTAL_FONTS, PORTAL_LAYOUTS, PORTAL_THEMES, LOGO_ALIGNS, codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
+import { codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
 import { zodMessage } from "./zod-message.js";
 
-const kbps = z.number().int().min(100).max(10_000_000);
-const planBody = z.object({
-  name: z.string().trim().min(1).max(60),
-  downKbps: kbps,
-  upKbps: kbps,
-  maxDevices: z.number().int().min(1).max(20),
-  durationMinutes: z.number().int().min(30).max(43_200),
-  isFreePlan: z.boolean().optional(),
-  active: z.boolean().optional(),
-});
+import { kbps, planBody, portalBody } from "./wifi-schema.js";
 const codeBody = z
   .object({
     kind: z.enum(["GUEST", "SHARED"]),
@@ -35,43 +26,6 @@ const extendBody = z.object({ minutes: z.number().int().min(1).max(43_200) });
 const rateBody = z.object({ downKbps: kbps, upKbps: kbps });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const usageQuery = z.object({ from: day, to: day });
-const portalBody = z
-  .object({
-    hotelName: z.string().trim().min(1).max(80),
-    networkName: z.string().trim().max(32),
-    logoAssetId: z.string().nullable(),
-    backgroundAssetId: z.string().nullable(),
-    brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #1f6f5c"),
-    font: z.enum(PORTAL_FONTS),
-    welcomeText: z.string().max(300),
-    termsText: z.string().max(5000),
-    termsButton: z.string().trim().min(1).max(40),
-    codeButton: z.string().trim().min(1).max(40),
-    methodTerms: z.boolean(),
-    methodCode: z.boolean(),
-    layout: z.enum(PORTAL_LAYOUTS),
-    theme: z.enum(PORTAL_THEMES),
-    showSpeed: z.boolean(),
-    freeNote: z.string().max(200),
-    codeHeading: z.string().max(80),
-    codeHint: z.string().max(200),
-    onlineText: z.string().max(200),
-    logoSize: z.number().int().min(24).max(160),
-    logoAlign: z.enum(LOGO_ALIGNS),
-    logoPlate: z.boolean(),
-    showHotelName: z.boolean(),
-    backgroundFocusX: z.number().min(0).max(100),
-    backgroundFocusY: z.number().min(0).max(100),
-    backgroundDim: z.number().int().min(0).max(80),
-    welcomeCast: z.boolean(),
-    welcomeMenus: z.boolean(),
-    welcomePages: z.boolean(),
-    methodRoom: z.boolean(),
-    roomPlanId: z.string().max(64).nullable(),
-    roomHeading: z.string().trim().min(1).max(80),
-    roomButton: z.string().trim().min(1).max(40),
-  })
-  .partial();
 const ASSET_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
 const MAX_ASSET_BYTES = 4 * 1024 * 1024;
 const assetBody = z.object({ mime: z.enum(ASSET_MIMES), dataBase64: z.string().min(1) });
@@ -253,8 +207,12 @@ export function registerWifiRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const next = { ...(await portalSettings(app)), ...parsed.data };
     if (!next.methodTerms && !next.methodCode && !next.methodRoom) return reply.badRequest("Keep at least one sign-in option on");
-    if (next.roomPlanId && !(await app.wifi.getPlan(next.roomPlanId))) return reply.badRequest("Choose a plan for room sign-in");
+    if (next.methodRoom && next.roomPlanId && !(await app.wifi.getPlan(next.roomPlanId))?.active) return reply.badRequest("Choose a plan for room sign-in");
     if (next.methodRoom && !next.roomPlanId) return reply.badRequest("Choose a plan for room sign-in");
+    if (next.methodTerms && !next.termsText.trim()) return reply.badRequest("Enter terms of use for free access");
+    if (next.methodTerms && !next.methodCode && !next.methodRoom && !(await app.wifi.freePlan())?.active) {
+      return reply.badRequest("Activate a free plan or keep another sign-in option available");
+    }
     await app.wifi.savePortalSettings(parsed.data);
     return portalSettings(app);
   });

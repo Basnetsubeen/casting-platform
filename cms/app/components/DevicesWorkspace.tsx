@@ -65,13 +65,20 @@ export default function DevicesWorkspace() {
   const { token, can } = useCmsAuth();
   const { devices, summary, error, loaded, reload } = useDevices(token);
   const [section, setSection] = useState<Section>("all");
+  const [quick,setQuick]=useState<""|DeviceStatus>("");
+  function choose(id:Section, status:""|DeviceStatus=""){setQuick(status);setSection(id);}
+  useEffect(()=>{
+    const tab=new URLSearchParams(location.search).get("section");
+    if(tab==="attention"||tab==="casting")choose(tab);
+    if(tab==="online"||tab==="offline")choose("all",tab);
+  },[]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Partial<FormState> | null>(null);
 
   const selected = devices.find((d) => d.id === selectedId) ?? null;
 
   return (
-    <ConsoleShell workspace="devices" nav={NAV} current={section} onSelect={(id) => setSection(id as Section)}>
+    <ConsoleShell workspace="devices" nav={NAV} current={section} onSelect={(id) => choose(id as Section)}>
       <div className="page-head">
         <div>
           <h1 className="page-title">Devices</h1>
@@ -95,15 +102,15 @@ export default function DevicesWorkspace() {
 
       {summary && (section === "all" || section === "attention" || section === "casting") && (
         <div className="kpis">
-          <Kpi label="Online" value={summary.byStatus.online} of={summary.total} />
-          <Kpi label="Needs attention" value={summary.byStatus.degraded} note="Reachable, a control path fails" />
-          <Kpi label="Offline" value={summary.byStatus.offline} note="No answer on the network" />
-          <Kpi label="Casting now" value={summary.casting} note="Cast receivers with an app open" />
+          <Kpi onClick={()=>choose("all","online")} label="Online" value={summary.byStatus.online} of={summary.total} />
+          <Kpi onClick={()=>choose("all","degraded")} label="Needs attention" value={summary.byStatus.degraded} note="Reachable, a control path fails" />
+          <Kpi onClick={()=>choose("all","offline")} label="Offline" value={summary.byStatus.offline} note="No answer on the network" />
+          <Kpi onClick={()=>choose("casting")} label="Casting now" value={summary.casting} note="Cast receivers with an app open" />
         </div>
       )}
 
       {(section === "all" || section === "attention" || section === "casting") && (
-        <Inventory
+        <Inventory key={section} quick={quick} onQuick={setQuick}
           token={token}
           loaded={loaded}
           devices={devices.filter((d) =>
@@ -149,22 +156,23 @@ export default function DevicesWorkspace() {
   );
 }
 
-function Kpi({ label, value, of, note }: { label: string; value: number; of?: number; note?: string }) {
+function Kpi({ onClick, label, value, of, note }: { onClick:()=>void; label: string; value: number; of?: number; note?: string }) {
   return (
-    <div className="kpi">
+    <button type="button" className="kpi" onClick={onClick}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">
         {value}
         {of !== undefined && <span className="muted" style={{ fontSize: 16 }}> / {of}</span>}
       </div>
       {note && <div className="kpi-note">{note}</div>}
-    </div>
+    </button>
   );
 }
 
 /* ——— inventory table ——— */
 
 function Inventory({
+  quick:status,onQuick:setStatus,
   token,
   loaded,
   devices,
@@ -173,6 +181,7 @@ function Inventory({
   onChanged,
 }: {
   token: string | null;
+  quick:""|DeviceStatus;onQuick:(v:""|DeviceStatus)=>void;
   loaded: boolean;
   devices: Device[];
   selectedId: string | null;
@@ -181,7 +190,7 @@ function Inventory({
 }) {
   const [q, setQ] = useState("");
   const [platform, setPlatform] = useState<"" | Platform>("");
-  const [status, setStatus] = useState<"" | DeviceStatus>("");
+
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [bulkResult, setBulkResult] = useState<string | null>(null);

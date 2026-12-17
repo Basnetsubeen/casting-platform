@@ -1,0 +1,19 @@
+[Unit]
+Description=Verify the active hotel appliance slot before accepting an update
+ConditionKernelCommandLine=rauc.slot
+Wants=rauc.service casting-backup-health.service
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=multi-user.target local-fs.target rauc.service
+RequiresMountsFor=/boot/efi /srv/casting
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/casting-boot-health
+TimeoutStartSec=24min
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

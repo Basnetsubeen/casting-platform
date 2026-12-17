@@ -1,0 +1,11 @@
+[Unit]
+Description=Grow the persistence partition to fill the disk
+After=local-fs.target
+Before=docker.service casting-platform.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/grow-persistence
+
+[Install]
+WantedBy=multi-user.target

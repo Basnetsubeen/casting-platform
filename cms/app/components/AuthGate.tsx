@@ -1,10 +1,11 @@
 "use client";
 
+import { Building2, Globe2 } from "lucide-react";
 import { useState } from "react";
 import { propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 
-export default function AuthGate({ children }: { children: React.ReactNode }) {
+export default function AuthGate({ children, fleet = false }: { children: React.ReactNode; fleet?: boolean }) {
   const { authState, signIn } = useCmsAuth();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
@@ -12,6 +13,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
 
   if (authState === "ready") return <>{children}</>;
+  const Crest = fleet ? Globe2 : Building2;
   if (authState === "loading") return <div className="auth-screen" aria-busy="true" />;
 
   async function onSubmit(e: React.FormEvent) {
@@ -22,10 +24,11 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <main className="auth-screen">
+    <main className={fleet ? "auth-screen auth-fleet" : "auth-screen"}>
       <form className="auth-card" onSubmit={onSubmit}>
-        <p className="auth-property">{propertyName}</p>
-        <h1 className="auth-title">Sign in to the TV server</h1>
+        <Crest className="auth-crest" size={40} aria-hidden="true" />
+        <p className="auth-property">{fleet ? "Central operations" : propertyName}</p>
+        <h1 className="auth-title">{fleet ? "Sign in to the hotel fleet" : "Sign in to the TV server"}</h1>
         <label className="field">
           <span>Username</span>
           <input

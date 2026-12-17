@@ -13,7 +13,7 @@ const NEW_THEME: ThemeJson = {
   font: "modern",
   tileStyle: "rounded",
 };
-const newClass = (themeId: string): ClassJson => ({ themeId, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: true, tiles: [] });
+const newClass = (themeId: string): ClassJson => ({ themeId, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: true, liveTv: "off", tiles: [] });
 const freeName = (base: string, taken: string[]) => {
   let n = base;
   for (let i = 2; taken.includes(n); i++) n = `${base} ${i}`;
@@ -118,12 +118,12 @@ export default function TvHomePanel({ token, onDirty }: { token: string; onDirty
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div>
-        <h2 style={{ marginTop: 0, marginBottom: 4 }}>TV home</h2>
-        <p className="muted" style={{ margin: 0 }}>Classes set which tiles a room&apos;s TV shows; themes set how they look. Changes reach TVs when you publish.</p>
+      <div className="op-hero">
+        <span className="op-kicker">Guest experience</span><h1>TV home</h1>
+        <p>{classes.length} {classes.length === 1 ? "class" : "classes"} · {themes.length} {themes.length === 1 ? "theme" : "themes"} · Publish a class to update the TVs assigned to it.</p>
       </div>
       {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 300px) 1fr", gap: 16, alignItems: "start" }}>
+      <div className="op-studio" style={{ display: "grid", gridTemplateColumns: "minmax(240px, 300px) minmax(0,1fr)", gap: 16, alignItems: "start" }}>
         <div style={{ display: "grid", gap: 16 }}>
           {list("class", "Classes", classes, (c) => (
             <>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { accessBody, accessLabel, initialChoice, ViewerAccess } from "../fleet/ViewerAccess";
 import { api } from "../lib/api";
 import { ROLE_DESCRIPTION, ROLE_LABEL, type PublicUser, type Role } from "../lib/permissions";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -16,7 +17,7 @@ function statusOf(u: PublicUser) {
   return { label: "Active", cls: "status-online" };
 }
 
-export default function UsersPanel() {
+export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
   const { token, user: me } = useCmsAuth();
   const [users, setUsers] = useState<PublicUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +46,7 @@ export default function UsersPanel() {
       <div className="panel-head">
         <div>
           <h2 className="panel-title">Users and roles</h2>
-          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Console accounts on this gateway</div>
+          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{fleet ? "Central operations accounts" : "Console accounts on this gateway"}</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setAdding(true)}>
           <Icon name="plus" /> Add user
@@ -59,6 +60,7 @@ export default function UsersPanel() {
               <th>Name</th>
               <th>Username</th>
               <th>Role</th>
+              {fleet && <th>Hotel access</th>}
               <th>Status</th>
               <th>Last sign-in</th>
             </tr>
@@ -74,6 +76,7 @@ export default function UsersPanel() {
                   </td>
                   <td className="mono">{u.username}</td>
                   <td>{u.roleLabel}</td>
+                  {fleet && <td className="fa-label">{accessLabel(u)}</td>}
                   <td><span className={`status ${st.cls}`}>{st.label}</span></td>
                   <td className="muted">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : "never"}</td>
                 </tr>
@@ -86,6 +89,7 @@ export default function UsersPanel() {
 
       {adding && token && (
         <AddUserDrawer
+          fleet={fleet}
           token={token}
           onClose={() => setAdding(false)}
           onSaved={() => {
@@ -96,6 +100,7 @@ export default function UsersPanel() {
       )}
       {selected && token && (
         <EditUserDrawer
+          fleet={fleet}
           key={selected.id}
           token={token}
           user={selected}
@@ -108,34 +113,36 @@ export default function UsersPanel() {
   );
 }
 
-function RoleSelect({ value, onChange }: { value: Role; onChange: (r: Role) => void }) {
+function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; onChange: (r: Role) => void }) {
   return (
     <label className="field">
       <span>Role</span>
       <select className="input" value={value} onChange={(e) => onChange(e.target.value as Role)}>
-        {ROLES.map((r) => (
+        {ROLES.filter(r => !fleet || r === "ADMINISTRATOR" || r === "VIEWER").map((r) => (
           <option key={r} value={r}>{ROLE_LABEL[r]}</option>
         ))}
       </select>
-      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{ROLE_DESCRIPTION[value]}</span>
+      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "VIEWER" ? "Monitor assigned hotels with read-only access" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
     </label>
   );
 }
 
-function AddUserDrawer({ token, onClose, onSaved }: { token: string; onClose: () => void; onSaved: () => void }) {
+function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; token: string; onClose: () => void; onSaved: () => void }) {
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
-  const [role, setRole] = useState<Role>("FRONT_DESK");
+  const [role, setRole] = useState<Role>(fleet ? "VIEWER" : "FRONT_DESK");
+  const [access, setAccess] = useState(() => initialChoice());
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api(token, "/api/users", { method: "POST", body: { displayName, username, role, password } });
+      await api(token, "/api/users", { method: "POST", body: { displayName, username, role, password, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) } });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -156,7 +163,8 @@ function AddUserDrawer({ token, onClose, onSaved }: { token: string; onClose: ()
           <span>Username</span>
           <input className="input mono" required autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="frontdesk1" />
         </label>
-        <RoleSelect value={role} onChange={setRole} />
+        <RoleSelect fleet={fleet} value={role} onChange={setRole} />
+        {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
         <label className="field">
           <span>Initial password</span>
           <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -164,7 +172,7 @@ function AddUserDrawer({ token, onClose, onSaved }: { token: string; onClose: ()
         </label>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? "Adding…" : "Add user"}</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>{busy ? "Adding…" : "Add user"}</button>
         </div>
       </form>
     </Drawer>
@@ -172,12 +180,14 @@ function AddUserDrawer({ token, onClose, onSaved }: { token: string; onClose: ()
 }
 
 function EditUserDrawer({
+  fleet,
   token,
   user,
   isMe,
   onClose,
   onChanged,
 }: {
+  fleet: boolean;
   token: string;
   user: PublicUser;
   isMe: boolean;
@@ -186,9 +196,11 @@ function EditUserDrawer({
 }) {
   const [displayName, setDisplayName] = useState(user.displayName);
   const [role, setRole] = useState<Role>(user.role);
+  const [access, setAccess] = useState(() => initialChoice(user));
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
 
   async function run(label: string, fn: () => Promise<PublicUser | void>) {
     setBusy(true);
@@ -224,16 +236,17 @@ function EditUserDrawer({
         style={{ display: "grid", gap: 16 }}
         onSubmit={(e) => {
           e.preventDefault();
-          run("Saved.", () => patch({ displayName, role }));
+          run("Saved.", () => patch({ displayName, role, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) }));
         }}
       >
         <label className="field">
           <span>Name</span>
           <input className="input" required value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
-        <RoleSelect value={role} onChange={setRole} />
+        <RoleSelect fleet={fleet} value={role} onChange={setRole} />
+        {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
         <div>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Save changes</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>Save changes</button>
         </div>
       </form>
 

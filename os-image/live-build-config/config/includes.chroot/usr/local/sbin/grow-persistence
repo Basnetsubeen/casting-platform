@@ -1,0 +1,27 @@
+#!/bin/sh
+# Grow the "persistence" partition and its ext4 to fill the disk. Runs every boot; a no-op when already full.
+set -eu
+
+DEV=$(blkid -L persistence || true)
+if [ -z "$DEV" ]; then
+  echo "grow-persistence: no partition labelled persistence, nothing to do"
+  exit 0
+fi
+
+BASE=$(basename "$DEV")
+DISK=/dev/$(lsblk -no pkname "$DEV")
+PART=$(cat "/sys/class/block/$BASE/partition")
+echo "grow-persistence: $DEV size before: $(blockdev --getsize64 "$DEV") bytes"
+
+# growpart exits 1 with NOCHANGE when the partition already fills the disk; that is success.
+rc=0
+out=$(growpart "$DISK" "$PART" 2>&1) || rc=$?
+echo "$out"
+if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && echo "$out" | grep -q NOCHANGE; }; then
+  echo "grow-persistence: growpart failed (exit $rc)" >&2
+  exit "$rc"
+fi
+
+# Online grow of the mounted ext4; also a no-op when it already fills the partition.
+resize2fs "$DEV"
+echo "grow-persistence: $DEV size after: $(blockdev --getsize64 "$DEV") bytes"

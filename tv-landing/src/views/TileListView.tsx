@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { HomeTile, PublicEvent, PublicMedia, PublicService, ThemeJson } from "../types/tvHome";
+import { mediaUrl } from "../utils/mediaUrl";
 import { themeVars } from "../utils/theme";
 
 export type TileViewProps = { tile: HomeTile; theme: ThemeJson; roomNumber: string; tv: string | null };
@@ -69,7 +70,7 @@ export function GalleryView(p: TileViewProps) {
   return (
     <TileFrame {...p}>
       {items.length === 0 ? <Empty text="No photos yet." /> : <div className="tv-sub-grid">
-        {items.map((m) => <img key={m.id} src={m.url} alt={m.title} />)}
+        {items.map((m) => <img key={m.id} src={mediaUrl(m.url)} alt={m.title} />)}
       </div>}
     </TileFrame>
   );

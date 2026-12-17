@@ -1,0 +1,46 @@
+# Separate project. Never use as an override for the hotel appliance.
+name: casting-fleet
+services:
+  fleet-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fleet
+      POSTGRES_DB: fleet
+      POSTGRES_PASSWORD: ${FLEET_DB_PASSWORD:?Set a unique URL-safe database password}
+    volumes:
+      - fleet-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fleet"]
+      interval: 5s
+      retries: 20
+  fleet-api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      fleet-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://fleet:${FLEET_DB_PASSWORD}@fleet-db:5432/fleet
+      FLEET_BIND: 0.0.0.0
+      FLEET_ADMIN_USERNAME: ${FLEET_ADMIN_USERNAME:-admin}
+      FLEET_ADMIN_PASSWORD: ${FLEET_ADMIN_PASSWORD:?Set a separate bootstrap password}
+      FLEET_JWT_SECRET: ${FLEET_JWT_SECRET:?Set a separate signing secret}
+      NODE_ENV: production
+    command: sh -c "npx prisma migrate deploy && npm run build && node dist/fleet/server.js"
+    ports:
+      - "127.0.0.1:4080:4000"
+  fleet-console:
+    build: ./cms
+    depends_on: [fleet-api]
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://fleet-api:4000
+      FLEET_CONSOLE: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_ENV: production
+    command: sh -c "npm run build && npm start"
+    ports:
+      - "127.0.0.1:3080:3000"
+volumes:
+  fleet-data:

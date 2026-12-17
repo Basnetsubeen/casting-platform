@@ -1,0 +1,37 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useRoomState } from "../guest/useRoomState";
+
+let gets = 0;
+let open = true;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  gets = 0;
+  open = true;
+  localStorage.setItem("roomTvToken", "tok");
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { open = false; return new Response(JSON.stringify({ ok: true })); }
+    gets++;
+    return new Response(JSON.stringify({ room: "204", now: new Date().toISOString(), occupied: true, stay: "s1", options: [], messages: [],
+      wakeUp: null, survey: null, requests: open ? [{ id: "r1", title: "Towels", createdAt: new Date().toISOString(), doneAt: null, source: "tv" }] : [] }));
+  }));
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+function Reader({ name }: { name: string }) {
+  const { state, act: send } = useRoomState();
+  return <button type="button" onClick={() => void send({ type: "cancel", id: "r1" })}>{name}: {state ? state.requests.length : "-"}</button>;
+}
+
+it("two screens share one poll, and an action on one updates the other at once", async () => {
+  render(<><Reader name="a" /><Reader name="b" /></>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(gets).toBe(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(gets).toBe(2);
+  expect(screen.getByText("b: 1")).toBeTruthy();
+  await act(async () => { screen.getByText("a: 1").click(); await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText("a: 0")).toBeTruthy();
+  expect(screen.getByText("b: 0")).toBeTruthy();
+});

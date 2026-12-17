@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify one selected backup in an offline disposable appliance
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/casting-backup-health verify
+ExecStopPost=/usr/local/sbin/casting-backup-health verify-interrupted
+TimeoutStartSec=115min
+CacheDirectory=casting-restore-verify
+CacheDirectoryMode=0700
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/casting-backup /var/lib/casting-backup-status
+NoNewPrivileges=yes

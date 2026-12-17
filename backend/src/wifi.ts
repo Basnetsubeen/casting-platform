@@ -166,6 +166,31 @@ export type PortalTheme = (typeof PORTAL_THEMES)[number];
 
 /** The guest portal's look and sign-in options (Configuration → Guest Wi-Fi → Portal design). */
 export type PortalSettings = {
+  termsIntro: string;
+  termsTitle: string;
+  termsAccept: string;
+  planHeading: string;
+  headlineFont: PortalFont;
+  headline: string;
+  helpHeading: string;
+  helpText: string;
+  termsLabel: string;
+  roomLabel: string;
+  codeLabel: string;
+  codePlaceholder: string;
+  roomField: string;
+  surnameField: string;
+  onlineHeading: string;
+  castHeading: string;
+  castNote: string;
+  menusHeading: string;
+  pagesHeading: string;
+  tvHeading: string;
+  showNetwork: boolean;
+  showHelp: boolean;
+  welcomeTv: boolean;
+  primaryMethod: "terms" | "room" | "code";
+  buttonShape: "pill" | "soft" | "square";
   hotelName: string;
   /** Wi-Fi name printed on code cards. */
   networkName: string;
@@ -212,6 +237,31 @@ export type PortalSettings = {
 };
 
 export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
+  termsIntro: "I agree to the",
+  termsTitle: "terms of use",
+  termsAccept: "I agree",
+  planHeading: "",
+  headlineFont: "serif",
+  headline: "Welcome.",
+  helpHeading: "Need help?",
+  helpText: "Check that you’re connected to the hotel Wi-Fi. If you need an access code or help getting online, please contact reception.",
+  termsLabel: "Free Wi-Fi",
+  roomLabel: "Room",
+  codeLabel: "Access code",
+  codePlaceholder: "Enter code",
+  roomField: "Room",
+  surnameField: "Surname",
+  onlineHeading: "You're online",
+  castHeading: "Cast to your room TV",
+  castNote: "Watch your own shows on the big screen",
+  menusHeading: "Menus",
+  pagesHeading: "Hotel information",
+  tvHeading: "Watch hotel TV",
+  showNetwork: true,
+  showHelp: true,
+  welcomeTv: true,
+  primaryMethod: "terms",
+  buttonShape: "pill",
   hotelName: "Guest Wi-Fi",
   networkName: "",
   logoAssetId: null,

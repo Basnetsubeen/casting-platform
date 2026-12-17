@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for an administrator restore verification request
+
+[Path]
+PathExists=/var/lib/casting-backup/verify-request.json
+
+[Install]
+WantedBy=paths.target

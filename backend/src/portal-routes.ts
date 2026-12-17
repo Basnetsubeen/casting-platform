@@ -1,4 +1,7 @@
+import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { activeGuestSession } from "./iptv/guest-access.js";
+import { getIptvSettings } from "./iptv/settings.js";
 import { z } from "zod";
 import { zodMessage } from "./zod-message.js";
 import {
@@ -66,7 +69,7 @@ export async function portalSettings(app: FastifyInstance): Promise<PortalSettin
  * Public routes the guest portal page calls before the guest is online. The guest is identified
  * by the MAC portal-service knows for the request's source IP; nothing personal is stored.
  */
-export function registerPortalRoutes(app: FastifyInstance) {
+export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
   // shortcut: in-memory, resets on restart; fine for one gateway.
   const failures = new Map<string, number[]>();
   const recentFailures = (ip: string, now: number) => {
@@ -91,6 +94,7 @@ export function registerPortalRoutes(app: FastifyInstance) {
     const free = await app.wifi.freePlan();
     return {
       ...settings,
+      methodRoom: !!(settings.methodRoom && settings.roomPlanId && (await app.wifi.getPlan(settings.roomPlanId))?.active),
       freePlan: free?.active
         ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps }
         : null,
@@ -104,15 +108,8 @@ export function registerPortalRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/portal/status", async (req) => {
-    let mac: string | null = null;
-    try {
-      mac = await app.portal.lookup(req.ip);
-    } catch {
-      /* treat as offline */
-    }
-    const session = mac ? await app.wifi.activeByMac(mac) : null;
-    // A device back on a new IP isn't in the allow set under that IP: show sign-in again.
-    if (!session || session.expiresAt <= new Date() || session.ip !== req.ip) return { online: false };
+    const session = await activeGuestSession(app, req.ip);
+    if (!session) return { online: false };
     const plan = await app.wifi.getPlan(session.planId);
     return {
       online: true,
@@ -120,6 +117,7 @@ export function registerPortalRoutes(app: FastifyInstance) {
       expiresAt: session.expiresAt,
       downKbps: session.downKbps,
       upKbps: session.upKbps,
+      liveTv: !!db && session.method === "CODE" && (await getIptvSettings(db)).phoneLiveTv,
     };
   });
 
@@ -138,7 +136,7 @@ export function registerPortalRoutes(app: FastifyInstance) {
       const expiresAt = termsExpiry(plan, now);
       await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, ...resolveRate(plan), startedAt: now, expiresAt });
       app.reconciler.kick();
-      return { online: true, planName: plan.name, expiresAt };
+      return { online: true, planName: plan.name, expiresAt, downKbps: plan.downKbps };
     }
 
     const enabled = parsed.data.method === "room" ? settings.methodRoom && !!settings.roomPlanId : settings.methodCode;
@@ -198,6 +196,10 @@ export function registerPortalRoutes(app: FastifyInstance) {
       expiresAt: check.expiresAt,
     });
     app.reconciler.kick();
-    return { online: true, planName: plan.name, expiresAt: check.expiresAt };
+    return {
+      online: true, planName: plan.name, expiresAt: check.expiresAt,
+      downKbps: resolveRate(plan, code).downKbps,
+      liveTv: !!db && (await getIptvSettings(db)).phoneLiveTv,
+    };
   });
 }

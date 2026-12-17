@@ -1,0 +1,21 @@
+[Unit]
+Description=Hotel gateway IPTV multicast health probe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=iptv-probe
+RuntimeDirectoryPreserve=yes
+Environment=IPTV_PROBE_SOCKET_PATH=/run/iptv-probe/probe.sock
+ExecStart=/usr/bin/node /opt/iptv-probe/dist/index.js
+Restart=on-failure
+RestartSec=2
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
