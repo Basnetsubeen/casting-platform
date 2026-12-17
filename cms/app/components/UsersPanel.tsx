@@ -127,12 +127,36 @@ function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; o
   );
 }
 
+/** Hub only: the email that Microsoft or Google sign-in matches, and whether a password also works. */
+function SignInFields({ email, setEmail, passwordLogin, setPasswordLogin }: {
+  email: string;
+  setEmail: (v: string) => void;
+  passwordLogin: boolean;
+  setPasswordLogin: (v: boolean) => void;
+}) {
+  return (
+    <>
+      <label className="field">
+        <span>Work email</span>
+        <input className="input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" required={!passwordLogin} />
+        <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>Their first Microsoft or Google sign-in with this email links the account.</span>
+      </label>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14 }}>
+        <input type="checkbox" checked={passwordLogin} onChange={(e) => setPasswordLogin(e.target.checked)} />
+        Allow password sign-in
+      </label>
+    </>
+  );
+}
+
 function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; token: string; onClose: () => void; onSaved: () => void }) {
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<Role>(fleet ? "VIEWER" : "FRONT_DESK");
   const [access, setAccess] = useState(() => initialChoice());
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [passwordLogin, setPasswordLogin] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
@@ -142,7 +166,11 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
     setBusy(true);
     setError(null);
     try {
-      await api(token, "/api/users", { method: "POST", body: { displayName, username, role, password, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) } });
+      const signIn = fleet ? { passwordLogin, ...(email.trim() ? { email: email.trim() } : {}) } : {};
+      await api(token, "/api/users", {
+        method: "POST",
+        body: { displayName, username, role, ...signIn, ...(passwordLogin ? { password } : {}), ...(fleet && role === "VIEWER" ? accessBody(access) : {}) },
+      });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -165,11 +193,14 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
         {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
-        <label className="field">
-          <span>Initial password</span>
-          <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>At least 10 characters. They can change it from the account menu.</span>
-        </label>
+        {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
+        {passwordLogin && (
+          <label className="field">
+            <span>Initial password</span>
+            <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>At least 10 characters. They can change it from the account menu.</span>
+          </label>
+        )}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>{busy ? "Adding…" : "Add user"}</button>
@@ -198,6 +229,8 @@ function EditUserDrawer({
   const [role, setRole] = useState<Role>(user.role);
   const [access, setAccess] = useState(() => initialChoice(user));
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(user.email ?? "");
+  const [passwordLogin, setPasswordLogin] = useState(user.passwordLogin ?? true);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
@@ -230,13 +263,20 @@ function EditUserDrawer({
         <dd>{statusOf(user).label}</dd>
         <dt>Last sign-in</dt>
         <dd>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : "never"}</dd>
+        {fleet && (
+          <>
+            <dt>Microsoft or Google</dt>
+            <dd>{user.ssoLinked ? "Linked" : user.email ? "Invited, not signed in yet" : "Not set up"}</dd>
+          </>
+        )}
       </dl>
 
       <form
         style={{ display: "grid", gap: 16 }}
         onSubmit={(e) => {
           e.preventDefault();
-          run("Saved.", () => patch({ displayName, role, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) }));
+          const signIn = fleet ? { email: email.trim() || null, passwordLogin } : {};
+          run("Saved.", () => patch({ displayName, role, ...signIn, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) }));
         }}
       >
         <label className="field">
@@ -245,6 +285,7 @@ function EditUserDrawer({
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
         {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
         <div>
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>Save changes</button>
         </div>

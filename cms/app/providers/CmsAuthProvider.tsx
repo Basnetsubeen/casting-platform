@@ -28,6 +28,8 @@ type AuthContextValue = {
   /** Resolves to an error message, or null on success. */
   verifyCode: (code: string) => Promise<string | null>;
   cancelChallenge: () => void;
+  /** Continues a Microsoft or Google sign-in from its returned ticket. Resolves to an error message, or null. */
+  continueSso: (ticket: string) => Promise<string | null>;
   /** Shown once after first-time setup, before the session starts. */
   recoveryCodes: string[] | null;
   finishRecovery: () => void;
@@ -166,6 +168,23 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
   }, [challenge, accept]);
 
   const cancelChallenge = useCallback(() => setChallenge(null), []);
+
+  const continueSso = useCallback(async (ticket: string) => {
+    try {
+      const res = await fetch(`${backendUrl}/api/auth/mfa/challenge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok) return "That sign-in has expired. Try again.";
+      const body = (await res.json()) as MfaChallenge;
+      setChallenge({ ticket: body.ticket, setup: body.setup });
+      return null;
+    } catch {
+      return `Can't reach the server at ${backendUrl}.`;
+    }
+  }, []);
   const finishRecovery = useCallback(() => {
     if (pending) accept(pending.token, pending.user);
   }, [pending, accept]);
@@ -184,9 +203,9 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       token, user, authState: phase, backendUrl, can, signIn, signOut,
-      challenge, verifyCode, cancelChallenge, recoveryCodes: pending?.codes ?? null, finishRecovery,
+      challenge, verifyCode, cancelChallenge, continueSso, recoveryCodes: pending?.codes ?? null, finishRecovery,
     }),
-    [token, user, phase, can, signIn, signOut, challenge, verifyCode, cancelChallenge, pending, finishRecovery],
+    [token, user, phase, can, signIn, signOut, challenge, verifyCode, cancelChallenge, continueSso, pending, finishRecovery],
   );
 
   return <CmsAuthContext.Provider value={value}>{children}</CmsAuthContext.Provider>;

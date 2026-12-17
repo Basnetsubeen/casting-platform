@@ -1,0 +1,109 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
+import type { MfaTicket } from "./auth.js";
+import { seal, unseal } from "./mfa.js";
+import { b64url, OidcClient, pkce, type Claims, type FetchFn, type Provider, type ProviderId } from "./oidc.js";
+
+const COOKIE = "fleet_sso";
+const STATE_AAD = "sso-state";
+const STATE_TTL_MS = 10 * 60_000;
+/** Encrypted into `state`, so the hub keeps nothing between the two requests. */
+type State = { p: ProviderId; n: string; v: string; b: string; exp: number };
+
+const callbackQuery = z.object({
+  code: z.string().min(1).max(4096).optional(),
+  state: z.string().min(1).max(4096).optional(),
+  error: z.string().max(200).optional(),
+});
+
+/**
+ * Microsoft and Google sign-in for the hub. Success ends at `/fleet#sso=<ticket>`, which still needs
+ * an authenticator code; failure ends at `/fleet#sso_error=<reason>`. Fragments never reach a server.
+ */
+export function registerSsoRoutes(
+  app: FastifyInstance,
+  o: { providers: Provider[]; mfaKey: Buffer; publicUrl: string; fetchFn?: FetchFn },
+) {
+  const clients = new Map(o.providers.map((p) => [p.id, new OidcClient(p, o.fetchFn)]));
+  const redirectUri = `${o.publicUrl}/casting-api/api/auth/sso/callback`;
+  const secure = o.publicUrl.startsWith("https:");
+  const cookie = (value: string, maxAge: number) =>
+    `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  const back = (reply: FastifyReply, fragment: string) =>
+    reply.header("set-cookie", cookie("", 0)).redirect(`${o.publicUrl}/fleet#${fragment}`);
+  // The state is bound to the browser that started, so a captured sign-in link can't be finished elsewhere.
+  const binding = (value: string) => createHash("sha256").update(value).digest("base64url");
+  const browserOf = (req: FastifyRequest) =>
+    req.headers.cookie?.split(";").map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  const audit = (username: string, status: number) =>
+    app.users
+      .addAudit({ username, method: "GET", route: "/api/auth/sso/callback", target: null, status })
+      .catch((error) => app.log.error({ error }, "could not write audit event"));
+
+  app.get("/api/auth/sso", async () => ({ providers: o.providers.map((p) => ({ id: p.id, label: p.label })) }));
+
+  app.get("/api/auth/sso/:provider/start", async (req, reply) => {
+    const client = clients.get((req.params as { provider: string }).provider as ProviderId);
+    if (!client) return reply.notFound("Unknown sign-in provider");
+    const browser = b64url(randomBytes(32));
+    const { verifier, challenge } = pkce();
+    const nonce = b64url(randomBytes(16));
+    const state: State = { p: client.provider.id, n: nonce, v: verifier, b: binding(browser), exp: Date.now() + STATE_TTL_MS };
+    let url: string;
+    try {
+      url = await client.authorizeUrl({ redirectUri, nonce, challenge, state: seal(o.mfaKey, STATE_AAD, Buffer.from(JSON.stringify(state))) });
+    } catch (error) {
+      req.log.error({ provider: client.provider.id, reason: (error as Error).message }, "sign-in provider unavailable");
+      return back(reply, "sso_error=unavailable");
+    }
+    return reply.header("set-cookie", cookie(browser, STATE_TTL_MS / 1000)).redirect(url);
+  });
+
+  app.get("/api/auth/sso/callback", async (req, reply) => {
+    const q = callbackQuery.safeParse(req.query);
+    if (!q.success || !q.data.state) return back(reply, "sso_error=failed");
+    let state: State;
+    try {
+      state = JSON.parse(unseal(o.mfaKey, STATE_AAD, q.data.state).toString()) as State;
+    } catch {
+      return back(reply, "sso_error=failed");
+    }
+    const browser = browserOf(req);
+    if (!browser || binding(browser) !== state.b || state.exp < Date.now()) return back(reply, "sso_error=expired");
+    if (q.data.error || !q.data.code) return back(reply, "sso_error=cancelled");
+    const client = clients.get(state.p);
+    if (!client) return back(reply, "sso_error=failed");
+
+    let claims: Claims;
+    try {
+      claims = await client.exchange({ code: q.data.code, verifier: state.v, redirectUri, nonce: state.n });
+    } catch (error) {
+      req.log.warn({ provider: state.p, reason: (error as Error).message }, "sign-in rejected");
+      return back(reply, "sso_error=failed");
+    }
+
+    // The provider's permanent ID wins. An email only links an invited account that isn't linked yet.
+    let user = await app.users.findBySso(state.p, claims.sub);
+    if (!user && claims.email) {
+      const invited = await app.users.findByEmail(claims.email);
+      if (invited && !invited.ssoSubject) user = await app.users.update(invited.id, { ssoProvider: state.p, ssoSubject: claims.sub });
+    }
+    const who = user?.username ?? claims.email ?? `${state.p} account`;
+    if (!user) {
+      await audit(who, 401);
+      return back(reply, "sso_error=not_invited");
+    }
+    if (!user.active) {
+      await audit(who, 403);
+      return back(reply, "sso_error=disabled");
+    }
+    if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+      await audit(who, 423);
+      return back(reply, "sso_error=locked");
+    }
+    await audit(who, 202);
+    const ticket = app.jwt.sign({ sub: user.id, purpose: "mfa" } satisfies MfaTicket, { expiresIn: "5m" });
+    return back(reply, `sso=${ticket}`);
+  });
+}

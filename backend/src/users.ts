@@ -19,6 +19,11 @@ export type UserRecord = FleetScope & {
   mfaSecret: string | null;
   mfaLastStep: number | null;
   mfaRecovery: string[];
+  /** Hub only: invites Microsoft or Google sign-in by email until the first sign-in links the provider's ID. */
+  email: string | null;
+  passwordLogin: boolean;
+  ssoProvider: string | null;
+  ssoSubject: string | null;
 };
 
 export type AuditRecord = {
@@ -31,15 +36,18 @@ export type AuditRecord = {
   status: number;
 };
 
-export type UserCreate = Partial<FleetScope> & { username: string; displayName: string; passwordHash: string; role: Role };
+export type UserCreate = Partial<FleetScope> &
+  Partial<Pick<UserRecord, "email" | "passwordLogin">> & { username: string; displayName: string; passwordHash: string; role: Role };
 export type UserPatch = Partial<
-  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt" | "mfaSecret" | "mfaLastStep" | "mfaRecovery">
+  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt" | "mfaSecret" | "mfaLastStep" | "mfaRecovery" | "email" | "passwordLogin" | "ssoProvider" | "ssoSubject">
 >;
 
 export interface UserStore {
   list(): Promise<UserRecord[]>;
   findById(id: string): Promise<UserRecord | null>;
   findByUsername(username: string): Promise<UserRecord | null>;
+  findByEmail(email: string): Promise<UserRecord | null>;
+  findBySso(provider: string, subject: string): Promise<UserRecord | null>;
   create(data: UserCreate): Promise<UserRecord>;
   update(id: string, patch: UserPatch): Promise<UserRecord>;
   count(): Promise<number>;
@@ -48,6 +56,7 @@ export interface UserStore {
   listAudit(limit: number): Promise<AuditRecord[]>;
 }
 
+/** A username or email that another account already has. */
 export class DuplicateUsernameError extends Error {}
 
 export function normalizeUsername(u: string): string {
@@ -65,6 +74,9 @@ export type PublicUser = Partial<FleetScope> & {
   lastLoginAt: Date | null;
   locked: boolean;
   mfaEnabled: boolean;
+  email: string | null;
+  passwordLogin: boolean;
+  ssoLinked: boolean;
 };
 
 export function toPublicUser(u: UserRecord): PublicUser {
@@ -80,6 +92,9 @@ export function toPublicUser(u: UserRecord): PublicUser {
     lastLoginAt: u.lastLoginAt,
     locked: Boolean(u.lockedUntil && u.lockedUntil.getTime() > Date.now()),
     mfaEnabled: Boolean(u.mfaSecret),
+    email: u.email,
+    passwordLogin: u.passwordLogin,
+    ssoLinked: Boolean(u.ssoSubject),
   };
 }
 
@@ -110,11 +125,18 @@ export class MemoryUserStore implements UserStore {
     const n = normalizeUsername(username);
     return this.users.find((u) => u.username === n) ?? null;
   }
+  async findByEmail(email: string) {
+    return this.users.find((u) => u.email === email) ?? null;
+  }
+  async findBySso(provider: string, subject: string) {
+    return this.users.find((u) => u.ssoProvider === provider && u.ssoSubject === subject) ?? null;
+  }
   async create(data: UserCreate) {
     const username = normalizeUsername(data.username);
-    if (this.users.some((u) => u.username === username)) throw new DuplicateUsernameError(username);
+    if (this.users.some((u) => u.username === username || (data.email && u.email === data.email))) throw new DuplicateUsernameError(username);
     const user: UserRecord = {
       fleetBrands: [], fleetRegions: [],
+      email: null, passwordLogin: true, ssoProvider: null, ssoSubject: null,
       ...data,
       username,
       id: randomUUID(),
@@ -133,6 +155,7 @@ export class MemoryUserStore implements UserStore {
   async update(id: string, patch: UserPatch) {
     const user = this.users.find((u) => u.id === id);
     if (!user) throw new Error(`No user ${id}`);
+    if (patch.email && this.users.some((u) => u.id !== id && u.email === patch.email)) throw new DuplicateUsernameError(patch.email);
     Object.assign(user, patch);
     return { ...user };
   }
@@ -159,6 +182,12 @@ export class PrismaUserStore implements UserStore {
   async findByUsername(username: string) {
     return (await this.db.user.findUnique({ where: { username: normalizeUsername(username) } })) as UserRecord | null;
   }
+  async findByEmail(email: string) {
+    return (await this.db.user.findUnique({ where: { email } })) as UserRecord | null;
+  }
+  async findBySso(provider: string, subject: string) {
+    return (await this.db.user.findUnique({ where: { ssoProvider_ssoSubject: { ssoProvider: provider, ssoSubject: subject } } })) as UserRecord | null;
+  }
   async create(data: UserCreate) {
     try {
       return (await this.db.user.create({ data: { ...data, username: normalizeUsername(data.username) } })) as UserRecord;
@@ -168,7 +197,12 @@ export class PrismaUserStore implements UserStore {
     }
   }
   async update(id: string, patch: UserPatch) {
-    return (await this.db.user.update({ where: { id }, data: patch })) as UserRecord;
+    try {
+      return (await this.db.user.update({ where: { id }, data: patch })) as UserRecord;
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") throw new DuplicateUsernameError(patch.email ?? id);
+      throw error;
+    }
   }
   async count() {
     return this.db.user.count();

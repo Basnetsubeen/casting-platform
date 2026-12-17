@@ -5,6 +5,8 @@ import { prisma } from "../db.js";
 import { PrismaUserStore, ensureBootstrapAdmin } from "../users.js";
 import { registerUserRoutes } from "../user-routes.js";
 import { mfaKey } from "../mfa.js";
+import { providersFromEnv, publicOrigin } from "../oidc.js";
+import { registerSsoRoutes } from "../sso-routes.js";
 import { registerAudit } from "../audit.js";
 import { registerFleet } from "./routes.js";
 
@@ -18,7 +20,10 @@ app.register(sensible);
 app.register(jwt, { secret });
 app.decorate("users", new PrismaUserStore(prisma));
 registerAudit(app);
-registerUserRoutes(app, { fleet: true, mfaKey: mfaKey(process.env.FLEET_MFA_KEY) });
+const key = mfaKey(process.env.FLEET_MFA_KEY);
+const providers = providersFromEnv(process.env);
+registerUserRoutes(app, { fleet: true, mfaKey: key, sso: providers.length > 0 });
+registerSsoRoutes(app, { providers, mfaKey: key, publicUrl: providers.length ? publicOrigin(process.env.FLEET_PUBLIC_URL) : "" });
 registerFleet(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {
