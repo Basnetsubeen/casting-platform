@@ -573,3 +573,63 @@ main.fl-wrap {
 .fl-title .fl-region {
   overflow-wrap: anywhere;
 }
+
+/* Backup coverage is calculated across reporting hotels in the selected brand. */
+.fl-recovery {
+  display: grid;
+  grid-template-columns: minmax(185px, 1fr) 4fr;
+  align-items: center;
+  gap: 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 15px 18px;
+  margin-bottom: 20px;
+}
+.fr-incident { --fr-tone: #b74524; }
+.fr-unknownRecovery { --fr-tone: #667884; }
+.fr-untested { --fr-tone: #996413; }
+.fr-verified { --fr-tone: #00756b; }
+.fr-legend { display: grid; gap: 5px; padding: 0 6px; }
+.fr-legend strong, .fr-options strong, .fr-badge { display: inline-flex; align-items: center; gap: 8px; }
+.fr-legend small, .fr-detail dt { color: var(--muted); font-size: 12px; }
+.fr-scale { height: 5px; display: flex; border-radius: 5px; overflow: hidden; background: var(--line); margin-top: 4px; }
+.fr-scale span { background: var(--fr-tone); }
+.fr-options, .fr-detail dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.fr-options button {
+  font-size: 13px; text-align: left; padding: 10px 13px; background: #f6f8f8; color: var(--ink);
+  border-radius: 9px; border: 1px solid transparent; line-height: 1.4;
+}
+.fr-options button:hover, .fr-options button[aria-pressed="true"] { border-color: var(--fr-tone); background: #fff; }
+.fr-options button[aria-pressed="true"] { box-shadow: inset 0 -3px var(--fr-tone); }
+.fr-options strong { display: flex; justify-content: space-between; color: var(--fr-tone); font-size: 21px; }
+.fr-badge { color: var(--fr-tone); font-size: 13px; font-weight: 600; }
+.fr-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.fr-detail { margin-top: 20px; }
+.fr-detail p { margin: 0; font-weight: 550; }
+.fr-detail dl { margin: 12px 0 0; }
+.fr-detail dd { margin: 1px 0; font-size: 13px; }
+.fr-detail dd::first-letter { text-transform: uppercase; }
+.fr-alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow: auto; }
+.fr-alerts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 14px; }
+.fr-alerts small { color: var(--muted); font-size: 12px; }
+@media (max-width: 990px) {
+  .fl-recovery { grid-template-columns: 1fr; gap: 12px; }
+  .fr-legend { padding: 0; }
+  .fr-options, .fr-detail dl { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 440px) {
+  .fl-recovery { padding: 12px; }
+  .fr-options button { padding: 8px; }
+}
+
+.fa-scope { padding: 16px; border-radius: 12px; border: 1px solid var(--line); display: grid; gap: 12px; background: #f7faf9; }
+.fa-scope small { display: block; color: var(--muted); font-size: 13px; }
+.fa-pickers { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(170px,100%), 1fr)); }
+.fa-scope select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.fa-tags { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; }
+.fa-tags button { margin-top: 6px; display: flex; align-items: center; text-align: left; gap: 6px; border: 1px solid #b9d9d3; color: #095651; background: #e5f5f0; border-radius: 8px; min-height: 34px; padding: 5px 9px; overflow-wrap: anywhere; }
+.fa-tags button:hover { border-color: var(--accent); }
+.fa-tags svg { flex-shrink: 0; }
+.fa-preview { border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; color: var(--accent); padding-top: 12px; }
+.fa-label { max-width: 320px; overflow-wrap: anywhere; white-space: normal; }

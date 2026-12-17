@@ -3,8 +3,9 @@
 Build on a dedicated amd64 Debian 12 Linux builder. Use a clean checkout and the
 usual os-image/build.sh workflow with unique commissioning credentials. Its live
 image is an intermediate input. Install the **factory disk** for UEFI A/B operation.
-The disk contains two 6 GiB ext4 OS partitions, an EFI partition and 16 GiB of
-application state. Never write a factory disk over a deployed hotel. There is no
+The disk contains two 6 GiB ext4 OS partitions, an EFI partition, 16 GiB of
+application state and a separate 6 GiB [recovery system](recovery/README.md).
+Allow at least 35 GiB of usable disk space. Never write a factory disk over a deployed hotel. There is no
 in-place partition conversion in these commands.
 
 The builder needs root, RAUC, squashfs-tools, mtools, dosfstools, e2fsprogs,
@@ -16,7 +17,8 @@ environment file and authorized SSH public keys.
 ```sh
 umask 077
 ./build-root.sh "$LIVE" "$TRUST" 1.0.0 root.ext4
-./state-image.sh "$ENV_FILE" "$KEYS" state.ext4
+./recovery/casting-recovery --make-password > recovery.scrypt
+./state-image.sh "$ENV_FILE" "$KEYS" state.ext4 recovery.scrypt
 ./factory-image.sh root.ext4 state.ext4 factory.img
 ```
 
@@ -58,10 +60,11 @@ casting, host sockets and service units. It marks the slot good only after
 the checks pass. A persistent service failure or an expired 20-minute health
 window triggers a reboot to the usable fallback. A kernel panic requests a
 reset. A hard hang before userspace still requires a platform watchdog or a
-manual reset. GRUB skips an exhausted trial at the next boot. With no usable
-fallback, the service records failure and does not force a reboot loop.
+manual reset. GRUB skips an exhausted trial at the next boot. On recovery-enabled factory disks, three consecutive
+unconfirmed starts trigger offline checks, including when no fallback is available.
+Older four-partition disks keep their original no-fallback behavior.
 
-Inspect `rauc status`, `journalctl -b -u casting-boot-health` and
+Inspect `rauc status`, `journalctl -b -u boot-healthy` and
 `/srv/casting/rauc/boot.log`. A failed trial may remain first in GRUB's
 ORDER even when disabled. The recovered slot repairs that ordering after
 passing checks. The installer requires a healthy current slot and refuses
@@ -86,3 +89,89 @@ for any failed unmount or media-removal prompt. Keep faulty releases out of
 all production distribution paths.
 
 Run `python3 ../tests/verify-ab.py SERIAL_LOG` against the serial output of the three boots.
+
+## Startup under CPU pressure
+
+The installed profile sets six-minute startup timeouts for containerd and Docker,
+and three minutes for the backup health check. Startup CPU weights favour the
+runtime and daemon during boot. The existing 20-minute overall gate still applies.
+It requires an initial successful backup status publication on this boot, running
+runtime and image loader units, all application checks and a healthy active slot.
+A successful status publication can report an overdue backup. The check tests
+the monitoring service, not the age of the last backup.
+
+If a dependency failure skipped the Compose job, the gate requests it once
+after Docker becomes ready. Explicit failures of the image loader or Compose
+remain failures. When diagnosing a slow boot, inspect
+`journalctl -b -o short-monotonic -u containerd -u docker -u casting-backup-health -u casting-boot-health`
+and `systemctl show containerd docker casting-backup-health -p NRestarts -p Result`.
+
+### Repeatable stress check
+
+Use the isolated test disk and keys described above. Start on B and alternate
+healthy and faulty releases. For the pressure fixtures only, start four CPU
+workers on the four-vCPU test VM at containerd startup. Limit them to about
+three minutes. Add separate test-only ExecStartPre delays of 100 seconds for
+containerd and 35 seconds for casting-backup-health to cross the former
+startup deadlines deterministically. Record load, CPU time and unit results
+including restart counts. On every confirmed boot, run the full appliance
+verification, compare the identity and provisioned settings with the baseline,
+and check the GRUB flags. Never distribute a test release. Finish by installing
+clean signed versions on both slots.
+
+Pass the expected sequence after the serial log. A trailing minus indicates a
+failed trial that must reboot into the previous confirmed version. Without a
+sequence the original three-boot A, failed B, recovered A check is used.
+
+```sh
+python3 ../tests/verify-ab.py SERIAL_LOG B:1.0.2 A:1.0.3 B:1.0.4- A:1.0.3 B:1.0.5 A:1.0.6- B:1.0.5 A:1.0.7
+python3 ../tests/test_slot_startup.py
+```
+
+For a known interruption during first boot, keep both serial logs and join
+them in order. Use `-cut` only for the unfinished trial. The check requires
+the alternate root to have started without a recorded outcome or reboot,
+followed by confirmation of the previous slot and version. If power was lost
+before the health check printed a version, specify only the interrupted slot.
+Keep the installer log to identify the attempted release.
+
+```sh
+cat first-boot.log recovery.log > combined.log
+python3 ../tests/verify-ab.py combined.log B:1.0.13 A-cut B:1.0.13
+```
+
+## Watchdog state and boot confirmation
+
+The slot builder requires a live image with the watchdog enabled and the report
+mounted read-only in the backend. The boot check waits for the timer and a
+completed report from this boot. The watchdog defers recovery and outbound
+notifications until the slot is confirmed.
+
+The system creates `/srv/casting/casting-monitor` on boot, including on older
+state partitions. Both updated slots use this shared directory for incident
+history and restart limits. A release without the watchdog cannot monitor
+services while it is booted. Existing slot-local history from builds before
+this change is not imported.
+
+On A/B appliances, provision the optional root-only webhook at
+`/srv/casting/commission/monitor-webhook.json`. Create or remove
+`/srv/casting/commission/monitor.pause` to persist or release a maintenance
+hold across slot changes. Keep the links in `/etc` intact. For a hold that
+expires on reboot use `/run/casting-monitor.pause`. No credentials belong
+in the report directory.
+
+## IPTV release checks
+
+Use Python 3 on the builder. During live staging, `os-image/build.sh` records
+the IPTV sources, dependency metadata, compiled modules, systemd unit and
+bundled Node binary in `/opt/iptv-hls/build-hashes.json`. Keep the staging
+checkout and the slot builder at the same revision. Before creating the slot,
+`prepare-root.sh` checks the extracted files against the build hashes and the
+current sources and checks for FFmpeg and ffprobe. If an older live image lacks
+this file or the inputs differ, rebuild the live image from a clean checkout.
+The hashes detect packaging mistakes. RAUC authenticates the signed update.
+
+Run `python3 os-image/tests/test_iptv_payload.py` from the project root for
+the packaging checks. After installation use the
+[virtual playback test](../tests/FULL-VM.md#verify-iptv-failover-on-an-installed-ab-guest)
+to check the signal probe, stream switch and staff warning together.

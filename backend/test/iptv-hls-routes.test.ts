@@ -316,6 +316,13 @@ it("viewers() on the registration counts recent /live fetches", async () => {
 
 const converted = (playsOn: "all-converted" | "lg-only-mpeg2-off") => (c: { source: string }) => ({ playsOn, order: [c.source], aac: () => true, convert: () => true });
 
+it("signals a playable alternative without exposing either headend address", async () => {
+  plansOverride = c => ({ playsOn: "all", order: [c.source, "udp://239.2.2.2:1234"], aac: () => true, convert: () => false });
+  const res = await watch(TV_IP);
+  expect(res.json()).toEqual({ url: expect.stringMatching(/^\/live\//), converted: false, hasFallback: true });
+  expect(res.body).not.toContain("udp:");
+});
+
 it("watch answer keeps url and adds converted", async () => {
   plansOverride = converted("all-converted");
   const body = (await watch(TV_IP)).json();

@@ -88,6 +88,7 @@ model CastSession {
   endedAt        DateTime?
 
   @@index([guestDeviceId, status])
+  @@index([roomId, status])
 }
 
 model MenuItem {
@@ -285,6 +286,8 @@ enum Role {
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
+  fleetBrands  String[] @default([])
+  fleetRegions String[] @default([])
   id           String    @id @default(cuid())
   username     String    @unique
   displayName  String
@@ -564,9 +567,12 @@ model FleetHotel {
   managerDown Boolean   @default(false)
   issues      Boolean   @default(false)
   inventory   Json?
+  recoveryStatus String?
 
+  @@index([recoveryStatus, received])
   @@index([received])
   @@index([region, name, id])
+  @@index([region, brand])
   @@index([brand, name, id])
 }
 
@@ -628,4 +634,26 @@ model RoomPublication {
   lineup RoomEdition? @relation("lineups", fields: [lineupId], references: [id], onDelete: Restrict)
   landing RoomEdition? @relation("pages", fields: [landingId], references: [id], onDelete: Restrict)
   tablet RoomEdition? @relation("tablets", fields: [tabletId], references: [id], onDelete: Restrict)
+}
+
+model Alert {
+  id String @id @default(cuid())
+  key String
+  kind String
+  severity String
+  title String
+  detail String
+  page String
+  openedAt DateTime
+  clearedAt DateTime?
+  reopenCount Int @default(0)
+  ackAt DateTime?
+  ackBy String?
+  ackNote String?
+  emailedAt DateTime?
+  remindedAt DateTime?
+  resolvedEmailedAt DateTime?
+
+  @@index([clearedAt])
+  @@index([key, clearedAt])
 }

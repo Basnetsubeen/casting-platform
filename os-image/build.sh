@@ -214,6 +214,8 @@ for svc in network-config-service device-manager portal-service pms-service iptv
   mv "$unit.new" "$unit"
 done
 
+python3 "$REPO_ROOT/os-image/ab/iptv_payload.py" record "$stage"
+
 echo "==> Generating appliance docker-compose.yml"
 # NOTE: the repo's docker-compose.yml has no top-level `version:` key (it's
 # written for the Compose v2 CLI, which infers the schema from `services:`
@@ -232,11 +234,12 @@ echo "==> Generating appliance docker-compose.yml"
 {
   echo 'version: "3.8"'
   sed \
-    -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"#' \
+    -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"\n      CASTING_MONITOR_REQUIRED: "1"#' \
+    -e 's#- media:/data/media#- media:/data/media\n      - /var/lib/casting-monitor:/run/casting-monitor:ro#' \
     -e 's#build: \./backend#image: casting-platform/backend:appliance\n    restart: on-failure#' \
-    -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
-    -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
-    -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
+    -e 's#build: \./cms#image: casting-platform/cms:appliance\n    restart: "on-failure:2"#' \
+    -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance\n    restart: "on-failure:2"#' \
+    -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance\n    restart: "on-failure:2"#' \
     -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
     -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
     -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \

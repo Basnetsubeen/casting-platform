@@ -21,7 +21,11 @@ async function main(): Promise<void> {
   // Every PUT sets maxChannels; 16 is the spec default until then.
   const encoder = detectEncoder();
   console.error(`video encoder: ${encoder.encoder}${encoder.reason ? ` (${encoder.reason})` : ""}`);
-  const runner = new Runner({ root, maxChannels: 16, ifaceAddress, testInput, encoder });
+  const maxStandbys = Number(process.env.IPTV_HLS_MAX_STANDBYS ?? 4);
+  if (!Number.isInteger(maxStandbys) || maxStandbys < 0 || maxStandbys > 16) {
+    throw new Error("IPTV_HLS_MAX_STANDBYS must be an integer from 0 to 16");
+  }
+  const runner = new Runner({ root, maxChannels: 16, maxStandbys, ifaceAddress, testInput, encoder });
   const app = buildApp(runner);
   await fs.rm(root, { recursive: true, force: true }); // leftovers from a crashed run
   await fs.mkdir(root, { recursive: true });

@@ -33,6 +33,29 @@ export async function guideFor(db: PrismaClient, channels: { id: string; guideId
   }));
 }
 
+/** A small home-screen response, selected only from this room's playable TV stations. */
+export async function spotlight(db: PrismaClient, channels: {
+  number: number; name: string; kind: string; guideId: string | null;
+}[], now: number) {
+  const stations = channels.filter(c => c.kind === "TV" && c.guideId);
+  if (!stations.length) return null;
+  const at = new Date(now);
+  const playing = await db.iptvGuideProgramme.findMany({
+    where: { guideId: { in: stations.map(c => c.guideId!) }, startsAt: { lte: at }, endsAt: { gt: at } },
+    select: { guideId: true, startsAt: true, endsAt: true, title: true },
+    orderBy: { startsAt: "asc" },
+  });
+  const byId = new Map(playing.map(row => [row.guideId, row]));
+  const channel = stations.find(c => byId.has(c.guideId!));
+  if (!channel) return null;
+  const { guideId, startsAt, endsAt, title } = byId.get(channel.guideId!)!;
+  const next = await db.iptvGuideProgramme.findFirst({
+    where: { guideId, startsAt: { gte: endsAt, lt: new Date(now + 12 * hour) } },
+    select: { title: true }, orderBy: { startsAt: "asc" },
+  });
+  return { number: channel.number, name: channel.name, startsAt, endsAt, title, next: next?.title ?? null };
+}
+
 export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock = Date.now) {
   // Own plugin scope so the XML parsers don't leak into other routes.
   void app.register(async (scope) => {
@@ -42,7 +65,13 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
     scope.get("/api/iptv/guide", async (req, reply) => {
       if (fromGuestWifi(req.ip)) return reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." });
       reply.header("Cache-Control", "no-store");
-      const channels = await db.iptvChannel.findMany({ where: { isActive: true, ...await channelScope(db, req.query), guideId: { not: null } }, select: { id: true, guideId: true } });
+      const where = { isActive: true, ...await channelScope(db, req.query), guideId: { not: null } };
+      if ((req.query as { spotlight?: string }).spotlight === "1") {
+        const stations = await db.iptvChannel.findMany({ where, orderBy: { number: "asc" },
+          select: { number: true, name: true, kind: true, guideId: true } });
+        return spotlight(db, stations, clock());
+      }
+      const channels = await db.iptvChannel.findMany({ where, select: { id: true, guideId: true } });
       return guideFor(db, channels, clock());
     });
 

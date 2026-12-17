@@ -117,7 +117,7 @@ describe("tuner", () => {
 
 describe("hls tuner", () => {
   const post503 = (message: string) => async () => { throw Object.assign(new Error(message), { status: 503 }); };
-  const setup = (fetchTicket: (id: string) => Promise<string>, controls = false) => {
+  const setup = (fetchTicket: (id: string) => Promise<string | { url: string; converted?: boolean; hasFallback?: boolean }>, controls = false) => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn(async () => new Response("#EXTM3U", { status: 200 })));
     vi.spyOn(HTMLVideoElement.prototype, "canPlayType").mockReturnValue("maybe");
@@ -147,6 +147,81 @@ describe("hls tuner", () => {
     t.tune("c1");
     await vi.advanceTimersByTimeAsync(10_001);
     expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
+  });
+
+  it.each([true, false])("handles tentative native HLS support when MediaSource playback works=%s", async supported => {
+    const { t } = setup(async () => "http://b/live/x/index.m3u8");
+    const load = vi.fn();
+    const attach = vi.fn();
+    const destroy = vi.fn();
+    const stopLoad = vi.fn();
+    vi.stubGlobal("MediaSource", class {});
+    vi.doMock("hls.js", () => ({ default: class {
+      static isSupported = () => supported;
+      static Events = { ERROR: "error", FRAG_BUFFERED: "buffered" };
+      loadSource = load;
+      attachMedia = attach;
+      destroy = destroy;
+      stopLoad = stopLoad;
+      on(event: string, fn: (...args: unknown[]) => void) {
+        if (event === "buffered") fn(event, { frag: { type: "main", relurl: "seg4.ts" } });
+      }
+    } }));
+    try {
+      t.tune("c1");
+      await vi.advanceTimersByTimeAsync(0);
+      const v = document.querySelector<HTMLVideoElement>("video")!;
+      // The player acts a few steps after its hls.js import settles, so wait for the result, not the import.
+      if (supported) {
+        await vi.waitFor(() => expect(load).toHaveBeenCalledWith("http://b/live/x/index.m3u8"));
+        expect(attach).toHaveBeenCalledWith(v);
+        expect(v.getAttribute("src")).toBeNull();
+        v.dispatchEvent(new Event("playing"));
+        let segment = 4;
+        vi.stubGlobal("fetch", vi.fn(async () => new Response(`#EXTM3U\nseg${segment}.ts\r\n`)));
+        v.dispatchEvent(new Event("error"));
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(stopLoad).toHaveBeenCalledOnce();
+        expect(load).toHaveBeenCalledOnce(); // no replay of the stale segment
+        segment++;
+        await vi.advanceTimersByTimeAsync(1000);
+        await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+      } else {
+        await vi.waitFor(() => expect(v.src).toBe("http://b/live/x/index.m3u8"));
+        expect(load).not.toHaveBeenCalled();
+      }
+      t.stop();
+      expect(destroy).toHaveBeenCalledTimes(supported ? 2 : 0);
+    } finally {
+      vi.doUnmock("hls.js");
+    }
+  });
+
+  it("waits for a backup feed to start after a silent primary", async () => {
+    const { t, seen } = setup(async () => ({ url: "/live/x/index.m3u8", hasFallback: true }));
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => ++reads <= 18
+      ? new Response(null, { status: 503, headers: { "Retry-After": "1" } })
+      : new Response("#EXTM3U")));
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(18_500);
+    const v = document.querySelector<HTMLVideoElement>("video")!;
+    expect(v.src).toContain("/live/x/index.m3u8");
+    v.dispatchEvent(new Event("playing"));
+    expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    t.stop();
+  });
+
+  it("bounds dual-source waits and stops polling after the deadline", async () => {
+    const { t, seen } = setup(async () => ({ url: "/live/x/index.m3u8", hasFallback: true }));
+    const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetch);
+    t.tune("c1");
+    await vi.advanceTimersByTimeAsync(32_001);
+    expect(seen).toEqual([{ type: "failed", reason: "no_signal", source: "c1" }]);
+    const reads = fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetch).toHaveBeenCalledTimes(reads);
   });
 
   it("a converted channel gets 20 s to start", async () => {
@@ -308,6 +383,39 @@ describe("hls tuner", () => {
       }
       expect(fetchTicket).toHaveBeenCalledTimes(4);
       expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    });
+
+    it("detects a stuck picture despite a moving audio clock and bounds recovery", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { v, seen } = await playing(fetchTicket, true);
+      Object.defineProperty(v, "videoWidth", { value: 1280 });
+      Object.defineProperty(v, "getVideoPlaybackQuality", { value: () => ({ totalVideoFrames: 63, droppedVideoFrames: 2 }) });
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      v.dispatchEvent(new Event("playing"));
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      expect(seen).toEqual([{ type: "playing", source: "c1" }, { type: "failed", reason: "no_signal", source: "c1" }]);
+    });
+
+    it("ignores paused, hidden and seeking media and does not earn retries during a pause", async () => {
+      const fetchTicket = urls("http://b/live/x/index.m3u8");
+      const { v, seen } = await playing(fetchTicket, false, true);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(12000);
+      hidden.mockReturnValue(false);
+      Object.defineProperty(v, "seeking", { configurable: true, value: true });
+      await vi.advanceTimersByTimeAsync(12000);
+      Object.defineProperty(v, "seeking", { value: false });
+      expect(fetchTicket).toHaveBeenCalledTimes(1);
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(0);
+      v.dispatchEvent(new Event("playing"));
+      Object.defineProperty(v, "paused", { get: () => true });
+      await vi.advanceTimersByTimeAsync(70000);
+      v.dispatchEvent(new Event("error"));
+      expect(fetchTicket).toHaveBeenCalledTimes(2);
+      expect(seen).toHaveLength(2);
     });
 
     it("no progress for 10 s while playing triggers a recovery", async () => {

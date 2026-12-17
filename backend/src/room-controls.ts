@@ -22,16 +22,17 @@ export const control = z.discriminatedUnion("type", [
 type Command = z.infer<typeof control>;
 const entity = (domain: string) => z.string().regex(new RegExp("^" + domain + "[.][a-z0-9_]+$"));
 const mapping = z.object({
-  scenes: z.record(scene, entity("scene")).default({}),
-  lights: z.record(light, entity("light")).default({}),
-  shades: z.record(shade, entity("cover")).default({}),
+  // Partial: a room maps only the scenes, lights and shades it has.
+  scenes: z.partialRecord(scene, entity("scene")).default({}),
+  lights: z.partialRecord(light, entity("light")).default({}),
+  shades: z.partialRecord(shade, entity("cover")).default({}),
   climate: entity("climate").optional(),
   tv: entity("media_player").optional(),
   tuneByNumber: z.boolean().default(false),
   channels: z.record(z.string().regex(/^[0-9]+$/), z.string().min(1)).default({}),
 }).strict();
 type Mapping = z.infer<typeof mapping>;
-const telemetry = z.object({ state: z.string(), attributes: z.record(z.unknown()) });
+const telemetry = z.object({ state: z.string(), attributes: z.record(z.string(), z.unknown()) });
 
 function service(m: Mapping, command: Command) {
   switch (command.type) {
@@ -61,7 +62,7 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       throw new Error("Room control requires HTTPS and a controller token.");
     }
     const ids = new Set<string>();
-    const rooms = z.record(mapping).parse(JSON.parse(env.ROOM_CONTROL_MAP || "{}"));
+    const rooms = z.record(z.string(), mapping).parse(JSON.parse(env.ROOM_CONTROL_MAP || "{}"));
     for (const [number, m] of Object.entries(rooms)) {
       for (const id of [...Object.values(m.lights), ...Object.values(m.scenes), ...Object.values(m.shades), m.tv, m.climate]) {
         if (!id) continue;

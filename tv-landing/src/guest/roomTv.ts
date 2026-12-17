@@ -58,10 +58,12 @@ export async function pair(code: string): Promise<{ room: string; label: string 
 
 /** Fetch as this room TV; a 401 means staff removed the TV, so the token is dropped. */
 export async function roomFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = getToken();
   const res = await fetchWithTimeout(`${API_BASE}${path}`, {
+    cache: "no-store",
     ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), "X-Room-Tv": getToken() ?? "" },
+    headers: { ...(init.headers as Record<string, string> | undefined), "X-Room-Tv": token ?? "" },
   }, 10_000);
-  if (res.status === 401) forget();
+  if (res.status === 401 && token === getToken()) forget();
   return res;
 }

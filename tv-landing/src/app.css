@@ -848,3 +848,11 @@ body.iptv-live { background: transparent; }
 .iptv-lineup { grid-template-columns: 1fr; }
 .iptv-number { display: inline-block; min-width: 3.5rem; font-weight: 600; }
 .iptv-now { display: block; font-size: 1rem; opacity: 0.75; }
+
+.pair-restart { color: inherit; background: transparent; border: none; text-decoration: underline; padding: 16px; cursor: pointer; }
+.pair-progress { height: 4px; border-radius: 4px; margin: 16px 0; background: #d5e2df; overflow: hidden; }
+.pair-progress::after { content: ""; display: block; height: 100%; width: 40%; background: #057067; }
+@media (prefers-reduced-motion: no-preference) {
+  .pair-progress::after { animation: search-room 1.4s ease-in-out infinite alternate; }
+}
+@keyframes search-room { to { transform: translateX(150%); } }

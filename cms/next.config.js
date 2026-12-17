@@ -3,8 +3,22 @@ const backendTarget =
   process.env.BACKEND_URL?.replace(/\/$/, "") || "http://127.0.0.1:4000";
 
 const nextConfig = {
+  // Turns off /_next/image. The console doesn't use it, and older versions had remote code execution flaws there.
+  images: { unoptimized: true },
+  // docker-compose runs `next dev`, which refuses to load fully on other devices unless their address is listed.
+  allowedDevOrigins: [
+    "10.*.*.*",
+    "192.168.*.*",
+    ...Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*.*`),
+    "*.local",
+  ],
+  // Stops `next dev` writing an AGENTS.md into this folder.
+  agentRules: false,
+  // The `next dev` badge covers the Bedside button on the room tablet.
+  devIndicators: false,
   ...(process.env.APPLIANCE_BUILD === "1" ? { output: "standalone" } : {}),
   experimental: {
+    agentUpgrade: false,
     optimizePackageImports: ["lucide-react"],
   },
   async redirects() {

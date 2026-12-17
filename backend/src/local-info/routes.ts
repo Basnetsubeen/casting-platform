@@ -23,7 +23,7 @@ const settingsBody = z
     flightsKey: key,
   })
   .refine((b) => (b.latitude === null) === (b.longitude === null), "Enter both latitude and longitude");
-const coord = (max: number) => z.string().trim().min(1, "Enter the hotel location").pipe(z.coerce.number().min(-max).max(max));
+const coord = (max: number) => z.string().trim().min(1, "Enter the hotel location").pipe(z.coerce.number<string>().min(-max).max(max));
 const nearQuery = z.object({ lat: coord(90), lon: coord(180) });
 // Each Check now is a paid flights call.
 const CHECK_EVERY = 60_000;

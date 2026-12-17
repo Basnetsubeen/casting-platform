@@ -15,7 +15,17 @@ FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 
 2. From the repository root, run `docker compose --env-file /secure/fleet.env -f docker-compose.fleet.yml up -d --build`. This is an independent project. Keep its volume and project name distinct from any property stack. The API runs migrations on startup and the initial account is created only in an empty user database. Change the password through the account menu. Changing the bootstrap variable does not reset an existing account.
 3. Use a trusted HTTPS origin. Forward `POST /api/fleet/report/<hotel-id>` and, for opted-in properties, POSTs to the same path with `/next` and `/result` appended to the API on loopback port 4080 with the original path and Authorization header. Allow up to 8 MiB per report. Forward the console, including `/casting-api/`, to loopback port 3080 on the management network. Restrict console access to central staff, including the alternate API paths proxied through the CMS. Enforce upload and request rate limits at ingress. Avoid logging credentials, request bodies or responses. Do not expose PostgreSQL. Both containers bind their published ports to loopback.
-4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read **every** hotel without changing settings. Only grant these roles to people authorised across the fleet. Property staff should keep their local accounts. No regional or franchise-specific restrictions are implemented.
+4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read assigned hotels without changing settings. Review existing Viewer accounts after upgrade because they retain all-hotel access. Property staff should keep their local accounts.
+
+### Assign read-only hotel access
+
+Run migration `20261214181000_fleet_viewer_scope` before starting the new backends, including the standalone property backend that shares the user schema. Upgrade all hub replicas and the console together. Old hub versions do not enforce these grants. Disable restricted accounts before rolling back to an older hub.
+
+In **Users**, add or edit a Viewer. Choose **All hotels** or **Limit by brand or region**. Select up to 100 brands and 100 regions. Each populated list must match, so selecting two brands and one region includes only those brands within that region. A region-only grant includes unbranded hotels in that region. Review the matching count before saving. The rule follows new hotels and brand changes. Names are exact and case-sensitive. Keep regional labels consistent.
+
+The accounts API requires an explicit `fleetAccess` whenever a fleet Viewer role is assigned, including an edit that resends the role. Use `{"mode":"all"}` or `{"mode":"limited","brands":["Haven"],"regions":["East"]}`. At least one list must have a selection for limited access. Password, name-only and active-state changes preserve the current limits. Administrators always have full fleet access. Only administrators may retrieve the grouped counts at `GET /api/fleet/access-options`.
+
+Changes apply on the next request. The viewer's list, counts, recovery coverage, brand choices and hotel details all follow the same limits. A hotel outside the assignment returns 404. The dashboard clears unavailable detail on a failed refresh. This restricts observation only. It does not delegate device control or publishing.
 
 ### Hotel brands
 
@@ -23,7 +33,7 @@ Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties 
 
 **All brands** filters the overview totals, hotel list and status counts. Search and status narrow the table within that brand. Bulk publish and Guest Wi-Fi have independent brand filters. Filtering keeps explicitly selected targets across pages and brands. Review the full target list before submitting. Brand filtering does not restrict account access.
 
-For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for unassigned hotels. The `brands` array contains fleet-wide names and counts. Admins can send `{"brand":"Haven"}` to `POST /api/fleet/hotels/:id/brand` without rotating credentials or changing reporting status.
+For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for unassigned hotels. The `brands` array contains names and counts within the signed-in account’s scope. Admins can send `{"brand":"Haven"}` to `POST /api/fleet/hotels/:id/brand` without rotating credentials or changing reporting status.
 
 
 ## Connect a property
@@ -39,8 +49,31 @@ For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for
 - Search by hotel name, ID or region. Use the status filters to prioritise offline sites, overdue iPads, device faults or open requests. Select a hotel, then open Rooms, iPads or Devices. Select a room's device count to restrict the list to that exact room. Device search also accepts controller labels, platforms and device IDs.
 - Inventory totals include last known records. Fault and overdue totals only cover reporting properties. An iPad is identified by its room assignment. An iPad over 100 seconds since check-in at capture time is overdue. An unassigned room is distinct from a missing heartbeat. This is app-level monitoring, without battery, serial number or MDM telemetry.
 - Device-manager checks older than five minutes are unknown. If device-manager is unreachable, the hub retains its previous inventory as unknown. A successful empty list clears that inventory. Room controller endpoints reuse tablet observations, becoming unknown after two minutes without a reading. Idle rooms can have unknown endpoints. Only an explicit diagnostic action invokes additional device checks. A TV and its room control can count as two endpoints.
-- A monitoring-only report contains room labels, activity flags, pending request counts, app check-in times, operational device IDs, types, platforms, control labels and health timestamps. Keep personal details out of room labels. Guest identities, media titles, credentials, network addresses, pairing data and request text are excluded. Only the latest inventory is retained. The account audit trail and control records are stored separately.
+- A monitoring-only report contains room labels, activity flags, pending request counts, app check-in times, operational device IDs, types, platforms, control labels, health timestamps and optional backup and restore status. Keep personal details out of room labels. Guest identities, media titles, credentials, network addresses, pairing data and request text are excluded. Only the latest inventory is retained. The account audit trail and control records are stored separately.
 - Report limits per property are 5,000 rooms, 15,000 managed devices and 35,000 room controls, subject to the 8 MiB cap. Reports must be newer than the previous capture and within two minutes behind or 30 seconds ahead of hub time. Repeated errors appear in the property backend log. A dashboard refresh failure hides potentially stale results and offers a retry.
+
+### Backup and restore coverage
+
+Choose a brand, then select a **Backup & restore** count to see matching hotels. Selecting a count clears text search and resets pagination. Select it again to remove the filter. Open a property for the latest backup time, deadline, test result and suggested action. Counts use the latest heartbeat of reporting hotels only. Offline and revoked properties retain historical details and never count as verified.
+
+| Status | Meaning |
+| --- | --- |
+| Backup or restore alert | The last backup failed, a deadline passed, the latest archive is missing or its restore test failed. Review the property backup history. |
+| No visibility | Reporting is absent or stale, backups are disabled, or current archive evidence is incomplete. Check the appliance health timer and reporter. |
+| Awaiting verification | The first backup is pending or the latest archive has no valid completed restore test yet. A queued or running test stays here. |
+| Restore verified | The latest successful backup matches the available archive in local history, its restore test succeeded at or after backup completion and no alert is active. |
+
+The hub evaluates deadlines at capture time. Health samples older than 15 minutes or more than one minute in the future lose credit. A reported alert or an explicit lack of visibility flags the hotel for attention. An older reporter without this field appears under **No visibility** without creating a new attention flag.
+
+Deploy the hub first with migration `20261214163000_fleet_recovery`, then update the console and hotel backends. Preserve the `x-fleet-recovery: 1` response header on successful report requests. A restarted reporter sends its initial inventory in the previous format. Once the hub advertises support, the next report includes recovery health even when remote controls are disabled. A missing header keeps the older format.
+
+The hotel reads `/run/casting-backup-status/status.json` and adjacent `history.json` from its read-only status mount. The optional `CASTING_BACKUP_STATUS_PATH` overrides the status file path. Only recovery flags, state and timestamps travel with the inventory. Backup files, paths, local staff identities, verification messages and job IDs stay at the hotel. Running a backup or testing a restore still requires the authorised property workflow.
+
+### Open alerts
+
+Open a hotel to see the alerts its Service monitor has open: severity, title, start time and whether someone acknowledged them. An open critical alert marks the hotel **Needs attention**. Details, staff names and notes stay at the hotel. No migration is needed. Deploy the hub first. It answers reports with `x-fleet-alerts: 1`, and hotels include up to 200 alerts from their next report.
+
+For integration tests, use fresh migrated loopback databases named `fleet_recovery_test` and `fleet_brand_test`. Set `FLEET_RECOVERY_TEST_URL` and `FLEET_BRAND_TEST_URL` to their respective PostgreSQL URLs before running `npm test` in `backend`. Without these options the PostgreSQL cases are skipped.
 
 ## Enable remote operations at a hotel
 

@@ -8,7 +8,7 @@ import type { inventory } from "./report.js";
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 const site = (req: FastifyRequest) => (req.params as { id: string }).id;
-const request = z.object({ id: z.string().uuid(), payload: operation }).strict();
+const request = z.object({ id: z.guid(), payload: operation }).strict();
 const senderHash = (req: FastifyRequest) =>
   createHash("sha256").update(req.headers.authorization!.slice(7)).digest("hex");
 const now = () => new Date();

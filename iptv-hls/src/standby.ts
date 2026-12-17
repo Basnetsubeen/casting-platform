@@ -1,0 +1,139 @@
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { Proc, SpawnFn } from "./runner.js";
+
+type Segment = { number: number; duration: number; at: number };
+type Published = { number: number; duration: number; join: boolean };
+const WINDOW = 6;
+const START_MS = 15_000;
+const STALL_MS = 16_000;
+
+// FFmpeg owns private rolling windows. Only complete segments can enter the public timeline.
+class Feed {
+  readonly proc: Proc;
+  ended = false;
+  segments: Segment[] = [];
+  private retiring?: Promise<void>;
+
+  constructor(readonly dir: string, spawn: SpawnFn, args: string[]) {
+    mkdirSync(dir, { recursive: true });
+    this.proc = spawn(args);
+    this.proc.stderr?.resume();
+    this.proc.once("exit", () => { this.ended = true; });
+    this.proc.once("error", () => { this.ended = true; });
+  }
+
+  sample(now: number) {
+    if (this.ended || this.retiring) return;
+    let text: string;
+    try {
+      text = readFileSync(path.join(this.dir, "index.m3u8"), "utf8");
+    } catch { return; }
+    for (const match of text.matchAll(/^#EXTINF:([\d.]+),[^\n]*\nseg(\d{1,9})\.ts\r?$/gm)) {
+      const number = Number(match[2]);
+      const duration = Number(match[1]);
+      if (duration > 0 && number > (this.latest?.number ?? -1) && existsSync(this.file(number))) {
+        this.segments.push({ number, duration, at: now });
+        if (this.segments.length > WINDOW) this.segments.shift();
+      }
+    }
+  }
+
+  file(number: number) { return path.join(this.dir, `seg${number}.ts`); }
+  get latest() { return this.segments.at(-1); }
+
+  stop(kill: (proc: Proc) => Promise<void>) {
+    return this.retiring ??= (this.ended ? Promise.resolve() : kill(this.proc))
+      .then(() => rmSync(this.dir, { recursive: true, force: true }));
+  }
+}
+
+// Copy-mode pairs have a single public sequence even when the two headends
+// have unrelated timestamps and segment counters. The worker never advertises private paths.
+export class Standby {
+  private feeds: Feed[] = [];
+  private window: Published[] = [];
+  private sequence = 0;
+  private discontinuities = 0;
+  private target = 2;
+  private cursor = -1;
+  private lastProgress: number;
+  private onBackup = false;
+  private ready = false;
+
+  constructor(private dir: string, now: number, spawn: SpawnFn,
+              args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>) {
+    this.lastProgress = now;
+    try {
+      for (let i = 0; i < 2; i++) {
+        const folder = path.join(dir, String(i));
+        this.feeds.push(new Feed(folder, spawn, args(i, folder)));
+      }
+    } catch (err) {
+      void this.stop();
+      throw err;
+    }
+  }
+
+  async stop() { await Promise.all(this.feeds.map(feed => feed.stop(this.kill))); }
+
+  sample(now: number): "starting" | "primary" | "backup" | "cold" | "failed" {
+    const [primary, backup] = this.feeds;
+    for (const feed of this.feeds) feed.sample(now);
+    let join = false;
+    if (!this.onBackup) {
+      const a = primary.latest;
+      const b = backup.latest;
+      // Require advancing standby media. Give slower GOPs more time to finish.
+      const margin = Math.max(3200, (a?.duration ?? 2) * 1600);
+      const behind = a ? now - a.at >= margin : b && now - backup.segments[0].at >= 1500;
+      if (b && backup.segments.length >= 2 && !backup.ended && now - b.at < Math.max(2600, b.duration * 1300) &&
+          (!a || b.at > a.at + 400) && (primary.ended || behind)) {
+        this.onBackup = true;
+        join = this.sequence > 0;
+        // Start at the first standby segment completed after the last primary.
+        this.cursor = join && a ? (backup.segments.filter(s => s.at <= a.at + 400).at(-1)?.number ?? -1) : -1;
+        void primary.stop(this.kill);
+      } else if ((primary.ended && backup.ended) || now - this.lastProgress >= (a ? STALL_MS : START_MS)) {
+        return "cold";
+      }
+    }
+    const current = this.onBackup ? backup : primary;
+    if (current.ended) return this.onBackup ? "failed" : this.ready ? "primary" : "starting";
+    const fresh = current.segments.filter(s => s.number > this.cursor);
+    if (fresh.length) {
+      for (const segment of fresh) {
+        const gap = this.cursor !== -1 && segment.number !== this.cursor + 1;
+        const number = this.sequence++;
+        linkSync(current.file(segment.number), path.join(this.dir, `seg${number}.ts`));
+        this.target = Math.max(this.target, Math.round(segment.duration));
+        this.window.push({ number, duration: segment.duration, join: join || gap });
+        join = false;
+        if (this.window.length > WINDOW && this.window.shift()!.join) this.discontinuities++;
+        this.cursor = segment.number;
+        this.lastProgress = now;
+      }
+      this.publish();
+    } else if (this.onBackup && now - this.lastProgress >= STALL_MS) return "failed";
+    // Two short segments give a new player a cushion while keeping the usual four-second startup.
+    if (this.window.length >= 2 || (this.window[0]?.duration ?? 0) >= 3.5) this.ready = true;
+    return !this.ready ? "starting" : this.onBackup ? "backup" : "primary";
+  }
+
+  private publish() {
+    const first = this.window[0].number;
+    const lines = ["#EXTM3U", "#EXT-X-VERSION:3", `#EXT-X-TARGETDURATION:${this.target}`,
+      `#EXT-X-MEDIA-SEQUENCE:${first}`, `#EXT-X-DISCONTINUITY-SEQUENCE:${this.discontinuities}`];
+    for (const item of this.window) {
+      if (item.join) lines.push("#EXT-X-DISCONTINUITY");
+      lines.push(`#EXTINF:${item.duration},`, `seg${item.number}.ts`);
+    }
+    const playlist = path.join(this.dir, "index.m3u8");
+    writeFileSync(playlist + ".tmp", lines.join("\n") + "\n");
+    renameSync(playlist + ".tmp", playlist);
+    // Keep two extra segments for requests in flight when a playlist rolls.
+    for (let n = first - 3; n >= 0 && existsSync(path.join(this.dir, `seg${n}.ts`)); n--) {
+      rmSync(path.join(this.dir, `seg${n}.ts`), { force: true });
+    }
+  }
+}

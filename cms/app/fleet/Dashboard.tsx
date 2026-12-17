@@ -1,3 +1,5 @@
+import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
+import { AlertsDetail, type HotelAlert } from "./Alerts";
 import { BrandFilter, brandParams, brandTitle, type Brand } from "./BrandFilter";
 import { Bulk, type BatchResponse } from "./Bulk";
 import { Controls, type Configuration, type Task } from "./Controls";
@@ -49,17 +51,19 @@ type Hotel = Counts & {
   received: string | null;
   status: Status;
   managerDown: boolean;
+  recoveryStatus?: RecoveryStatus | null;
   inactive: number;
 };
 export type Detail = Hotel & {
-  inventory: { rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
+  inventory: { recovery?: Recovery; alerts?: HotelAlert[]; rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
 };
 export type List = {
+  restricted?: boolean;
   brands: Brand[];
   total: number;
   size: number;
   rows: Hotel[];
-  summary: Counts & {
+  summary: Counts & RecoveryCounts & {
     hotels: number;
     online: number;
     offline: number;
@@ -85,6 +89,7 @@ type Props = {
 const fmt = (n: number) => n.toLocaleString("en-US");
 const date = (t?: string | null) => (t ? new Date(t).toLocaleString() : "No report");
 const labels: Record<string, string> = {
+  ...recoveryLabels,
   healthy: "Reporting",
   attention: "Needs attention",
   offline: "Offline",
@@ -514,7 +519,11 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
           fail("");
         }
       } catch {
-        if (!disposed) fail("Could not refresh. Check the fleet service and your connection.");
+        if (!disposed) {
+          setData(undefined);
+          fail(id ? "Hotel unavailable. Check your access or return to the hotel list." :
+            "Could not refresh. Check the fleet service and your connection.");
+        }
       } finally {
         clearTimeout(timeout);
         if (!disposed) {
@@ -529,7 +538,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [path, call, revision, area]);
+  }, [id, path, call, revision, area]);
   const list = !id && data?.path.startsWith("?") ? (data.value as List) : undefined;
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
@@ -596,8 +605,8 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             {area === "Users" ? (
               <>
                 <p>
-                  Administrators manage every hotel. Viewers can inspect all hotels without changing keys or
-                  accounts.
+                  Administrators manage every hotel. Give viewers read-only access to selected brands and
+                  regions or to the entire fleet.
                 </p>
                 {users}
               </>
@@ -614,7 +623,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             )}
             <div className="fl-flex fl-title">
               <div>
-                <div className="fl-region">{id ? (hotel ? (hotel.brand || "Unassigned") + " · " + hotel.region : id) : brand ? "Brand · " + brandTitle(brand) : "Central operations"}</div>
+                <div className="fl-region">{id ? (hotel ? (hotel.brand || "Unassigned") + " · " + hotel.region : id) : brand ? "Brand · " + brandTitle(brand) : list?.restricted ? "Assigned hotels · Read only" : "Central operations"}</div>
                 <h1>{id ? hotel?.name || id : "Fleet overview"}</h1>
                 {hotel && (
                   <div className="fl-sub">
@@ -744,6 +753,10 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                     </button>
                   ))}
                 </div>
+                <RecoveryFilters counts={summary} current={filter} select={(key) => {
+                  search("");
+                  setFilter(key);
+                }} />
                 <section className="fl-panel">
                   <div className="fl-tools">
                     <h2>Hotels</h2>
@@ -768,6 +781,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                         "tablets",
                         "devices",
                         "requests",
+                        ...(summary.verified === undefined ? [] : Object.keys(recoveryLabels)),
                       ].map((k) => (
                         <option value={k} key={k}>
                           {k === "healthy" ? "Reporting normally" : labels[k]}
@@ -779,7 +793,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                     <table>
                       <thead>
                         <tr>
-                          {["Hotel", "Region", "Status", "Rooms", "iPads", "Devices", "Last report", ""].map(
+                          {["Hotel", "Region", "Status", "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
                             (t) => (
                               <th key={t}>{t}</th>
                             ),
@@ -811,6 +825,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                                 </small>
                               )}
                             </td>
+                            {summary.verified !== undefined && <td>
+                              {live(h) ? <RecoveryBadge status={h.recoveryStatus} /> : "—"}
+                            </td>}
                             <td title={date(h.captured)}>{age(h.captured)}</td>
                             <td>
                               <ChevronRight size={17} />
@@ -845,6 +862,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 </p>
               </>
             )}
+            {!error && hotel?.inventory?.alerts && <AlertsDetail alerts={hotel.inventory.alerts} live={live(hotel)} />}
+            {!error && hotel && "recoveryStatus" in hotel &&
+              <RecoveryDetail status={hotel.recoveryStatus} report={hotel.inventory?.recovery} live={live(hotel)} />}
             {!error &&
               hotel &&
               (admin || demo ? (

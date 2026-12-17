@@ -1,3 +1,4 @@
+import { readRecovery } from "./recovery.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
@@ -46,6 +47,23 @@ export function projectDevices(
   }));
 }
 
+/** Open alerts for the hub: what and since when. No detail, staff names or notes. */
+export async function openAlerts(db: PrismaClient): Promise<NonNullable<Report["alerts"]>> {
+  const rows = await db.alert.findMany({
+    where: { clearedAt: null },
+    orderBy: [{ severity: "asc" }, { openedAt: "desc" }],
+    take: 200,
+    select: { kind: true, severity: true, title: true, openedAt: true, ackAt: true },
+  });
+  return rows.map((a) => ({
+    kind: a.kind,
+    severity: a.severity === "critical" ? "critical" : "warning",
+    title: a.title,
+    since: a.openedAt.toISOString(),
+    acknowledged: !!a.ackAt,
+  }));
+}
+
 export function startReporter(
   app: FastifyInstance,
   db: PrismaClient,
@@ -79,7 +97,7 @@ export function startReporter(
         return null;
       }
       const rows = (await res.json()) as Parameters<typeof projectDevices>[0];
-      const parsed = report.innerType().shape.devices.safeParse(projectDevices(rows));
+      const parsed = report.shape.devices.safeParse(projectDevices(rows));
       return parsed.success ? parsed.data : null;
     } catch {
       return null;
@@ -149,10 +167,13 @@ export function startReporter(
   function send() {
     return (inFlight = heartbeat());
   }
+  // Older hubs reject unknown fields. Negotiate on the first successful report.
+  let includeRecovery = false,
+    includeAlerts = false;
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed] = await Promise.all([
+      const [rooms, managed, recovery, alerts] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -164,11 +185,15 @@ export function startReporter(
           },
         }),
         devices(),
+        includeRecovery ? readRecovery() : undefined,
+        includeAlerts ? openAlerts(db) : undefined,
       ]);
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
+        ...(recovery ? { recovery } : {}),
+        ...(alerts ? { alerts } : {}),
         controls: observations(),
         ...(enabled
           ? {
@@ -213,7 +238,10 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
+      if (res.status === 400) includeRecovery = includeAlerts = false;
       if (res.status !== 204) throw Error();
+      includeRecovery = res.headers.get("x-fleet-recovery") === "1";
+      includeAlerts = res.headers.get("x-fleet-alerts") === "1";
       if (failures) app.log.info("Fleet reporting restored");
       failures = 0;
     } catch {

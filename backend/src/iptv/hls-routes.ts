@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { channelScope } from "../fleet/editions.js";
 import { guestAccess } from "./guest-access.js";
-import { guideFor } from "./guide.js";
+import { guideFor, spotlight } from "./guide.js";
 import type { HlsClient } from "./hls-client.js";
 import { playsOutsideLg } from "./plays.js";
 import { noHealth, type ChannelHealth } from "./routes.js";
@@ -44,7 +44,9 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   app.get("/api/iptv/hls/guide", async (req, reply) => {
     if (!(await refuse(req, reply)).ok) return reply;
     reply.header("Cache-Control", "no-store");
-    return guideFor(db, await playable(req.query), now());
+    const stations = await playable(req.query);
+    return (req.query as { spotlight?: string }).spotlight === "1"
+      ? spotlight(db, stations, now()) : guideFor(db, stations, now());
   });
 
   /** Asks iptv-hls to run the channel; on busy/down answers the 503 for the guest and returns the reply. */
@@ -85,7 +87,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
-    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]) };
+    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]),
+      ...(plan.order.length > 1 ? { hasFallback: true } : {}) };
   });
 
   app.get("/live/:ticket/:file", async (req, reply) => {

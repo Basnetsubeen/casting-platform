@@ -230,3 +230,23 @@ it("a PUT without convert leaves the stored value alone", async () => {
   await app.inject({ method: "PUT", url: `${url}/c1`, headers: h, payload: { ...body, version: 1 } });
   expect(channels.updateMany.mock.calls[0][0].data.convert).toBeUndefined();
 });
+
+it("only directs a live switch with recent, opposite probe readings on a working interface", async () => {
+  const checkedAt = new Date().toISOString();
+  const primary = { status: "unhealthy" as const, checkedAt };
+  const backup = { status: "healthy" as const, checkedAt };
+  let found = true;
+  const { app } = await buildTestApp(a => registerIptvRoutes(a, { iptvChannel: channels } as unknown as PrismaClient,
+    { ...noHealth, interfaceFound: () => found, view: () => ({ primary, backup, preferred: "backup" }) }));
+  channels.findMany.mockResolvedValue([{ ...body, id: "c1", backupSource: "udp://239.1.1.6:1234" }]);
+  const read = async () => (await app.inject({ url: "/api/iptv/channels" })).json()[0];
+  expect((await read()).switchTo).toBe("backup");
+  found = false;
+  expect((await read()).switchTo).toBeUndefined();
+  found = true;
+  backup.checkedAt = new Date(Date.now() - 10 * 60000).toISOString();
+  expect((await read()).switchTo).toBeUndefined();
+  backup.checkedAt = checkedAt;
+  primary.checkedAt = new Date(Date.now() + 60000).toISOString();
+  expect((await read()).switchTo).toBeUndefined();
+});

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { requirePermission, requireSignedIn, type SessionJwtPayload } from "./auth.js";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords.js";
+import { assignment, fleetAccess } from "./fleet/access.js";
 import { ROLES } from "./permissions.js";
 import { DuplicateUsernameError, normalizeUsername, toPublicUser, type UserRecord } from "./users.js";
 import { zodMessage } from "./zod-message.js";
@@ -12,6 +13,7 @@ const LOCK_MINUTES = 15;
 const loginBody = z.object({ username: z.string().min(1), password: z.string().min(1) });
 const passwordChangeBody = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const createBody = z.object({
+  fleetAccess: fleetAccess.optional(),
   username: z
     .string()
     .trim()
@@ -27,6 +29,7 @@ const patchBody = z
     displayName: z.string().trim().min(1).max(80),
     role: z.enum(ROLES),
     active: z.boolean(),
+    fleetAccess: fleetAccess.optional(),
   })
   .partial();
 const resetBody = z.object({ password: z.string() });
@@ -34,7 +37,7 @@ const resetBody = z.object({ password: z.string() });
 // Verified against when the username doesn't exist, so both failures take the same time.
 let dummyHash: Promise<string> | undefined;
 
-export function registerUserRoutes(app: FastifyInstance) {
+export function registerUserRoutes(app: FastifyInstance, { fleet = false } = {}) {
   const users = () => app.users;
 
   const audit = (username: string, status: number) =>
@@ -108,8 +111,11 @@ export function registerUserRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const problem = passwordProblem(parsed.data.password);
     if (problem) return reply.badRequest(problem);
+    const scope = assignment(fleet, parsed.data.role, parsed.data.fleetAccess);
+    if (!scope) return reply.badRequest("Choose a valid role and hotel access.");
     try {
       const user = await users().create({
+        ...scope,
         username: parsed.data.username,
         displayName: parsed.data.displayName,
         role: parsed.data.role,
@@ -134,6 +140,9 @@ export function registerUserRoutes(app: FastifyInstance) {
     const target = await findTarget((req.params as { id: string }).id, reply);
     if (!target) return;
 
+    const { fleetAccess: access, ...changes } = parsed.data;
+    const scope = assignment(fleet, changes.role, access);
+    if (!scope) return reply.badRequest("Choose a valid role and hotel access.");
     const losesAdmin =
       target.role === "ADMINISTRATOR" &&
       target.active &&
@@ -142,7 +151,7 @@ export function registerUserRoutes(app: FastifyInstance) {
       const otherAdmins = (await users().list()).filter((u) => u.id !== target.id && u.role === "ADMINISTRATOR" && u.active);
       if (otherAdmins.length === 0) return reply.conflict("At least one active Administrator is required.");
     }
-    return toPublicUser(await users().update(target.id, parsed.data));
+    return toPublicUser(await users().update(target.id, { ...changes, ...scope }));
   });
 
   app.post("/api/users/:id/password", manage, async (req, reply) => {

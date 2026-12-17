@@ -16,9 +16,12 @@ request() {
 }
 check() {
   local service
-  for service in casting-platform docker network-config-service portal-service device-manager \
+  [[ -f /run/casting-backup-health-ready && -f /run/casting-monitor/ready ]] || return 1
+  if systemctl is-failed --quiet casting-monitor.service; then return 1; fi
+  if systemctl is-failed --quiet casting-backup-health.service; then return 1; fi
+  for service in containerd casting-platform-load-images casting-platform docker network-config-service portal-service device-manager \
     iptv-probe iptv-hls pms-service dnsmasq nftables ssh systemd-networkd systemd-resolved \
-    avahi-daemon casting-backup.timer casting-backup-health.timer casting-backup-control.socket; do
+    avahi-daemon casting-monitor.timer casting-backup.timer casting-backup-health.timer casting-backup-control.socket; do
     systemctl is-active --quiet "$service" || return 1
   done
   request --unix-socket /run/network-config-service/network-config.sock http://localhost/health | grep -q '"ok":true' || return 1
@@ -35,7 +38,18 @@ check() {
 }
 record checking
 deadline=$((SECONDS + 1200))
+# A daemon restart does not requeue oneshot jobs skipped on dependency failure.
+# Only retry the skipped job, never mask an actual image or compose failure.
+requeued=0
 while (( SECONDS < deadline )); do
+  if (( ! requeued )) && systemctl is-active --quiet docker.service &&
+     [[ $(systemctl is-active casting-platform.service || :) == inactive ]] &&
+     ! systemctl is-failed --quiet casting-platform-load-images.service &&
+     ! systemctl list-jobs --no-legend | grep -F ' casting-platform.service ' >/dev/null; then
+    record requeue-platform
+    systemctl --no-block start casting-platform.service || true
+    requeued=1
+  fi
   if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe network-config-service portal-service device-manager pms-service; then
     # Allow the normal systemd restart interval before treating a failure as terminal.
     sleep 10
@@ -51,12 +65,24 @@ while (( SECONDS < deadline )); do
        grep -Eq "^(${fallback}_OK=0|${fallback}_TRY=1)$" <<<"$state"; then
       timeout 45 rauc status mark-active booted
     fi
+    if grep -qw casting.resilient=1 /proc/cmdline; then
+      grub-editenv "$envfile" set boot_fail_count=0 boot_pending=0 repair_attempted=0 \
+        "confirmed_$slot=$(cat /etc/casting-release)" "last_good=$slot"
+      sync -f "$envfile"
+    fi
     record confirmed
     touch /run/casting-slot-confirmed
     exit 0
   fi
   sleep 5
 done
+if grep -qw casting.resilient=1 /proc/cmdline; then
+  {
+    date -u +%FT%TZ
+    systemctl --failed --plain --no-legend --no-pager || :
+    journalctl -k -b --no-pager -p warning -n 200 | grep -Ei 'dkms|module|nvidia|drm|gpu|firmware' || :
+  } > "${audit%/*}/failed-$slot.log" || :
+fi
 state=$(grub-editenv "$envfile" list)
 if grep -qx "${fallback}_OK=1" <<<"$state" && grep -qx "${fallback}_TRY=0" <<<"$state"; then
   record "failed rollback=$fallback"
@@ -65,5 +91,6 @@ if grep -qx "${fallback}_OK=1" <<<"$state" && grep -qx "${fallback}_TRY=0" <<<"$
   systemctl --no-block reboot
 else
   record "failed no-confirmed-fallback"
+  if grep -qw casting.resilient=1 /proc/cmdline; then systemctl --no-block reboot; fi
 fi
 exit 1

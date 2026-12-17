@@ -41,10 +41,16 @@ function sync() {
   timer = window.setInterval(load, POLL_MS);
 }
 
+function refreshRoom() {
+  if (snap.token && !document.hidden) void load();
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (listeners.size === 1) {
     window.addEventListener("storage", sync);
+    window.addEventListener("online", refreshRoom);
+    document.addEventListener("visibilitychange", refreshRoom);
     offPairing = onPairingChange(sync);
     sync();
   }
@@ -52,6 +58,8 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
     if (listeners.size) return;
     window.removeEventListener("storage", sync);
+    window.removeEventListener("online", refreshRoom);
+    document.removeEventListener("visibilitychange", refreshRoom);
     offPairing?.();
     window.clearInterval(timer);
     timer = undefined;

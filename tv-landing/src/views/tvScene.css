@@ -421,3 +421,12 @@
     font-size: 2vw;
   }
 }
+
+.vista-guide > span:first-child { min-width: 0; }
+.vista-live { display: flex; align-items: center; gap: 0.8em; white-space: nowrap; }
+.vista-live strong, .vista-live small, .vista-live em { overflow: hidden; text-overflow: ellipsis; font-style: normal; }
+.vista-live strong { color: #ffe0a2; max-width: 21vw; font-size: 0.9em; }
+.vista-live small { color: #eee; }
+.vista-live > i { flex: 0 0 5vw; height: 0.17em; border-radius: 1em; background: #fff5; overflow: hidden; }
+.vista-live > i i { display: block; height: 100%; background: #ffe0a2; }
+@media (max-aspect-ratio: 4/3) { .vista-live small, .vista-live > i { display: none; } }

@@ -13,6 +13,20 @@ if [[ ! -f $root/lib/systemd/system/rauc.service ||
   echo 'Install the Debian rauc-service package in the staging root before preparing the A/B image.' >&2
   exit 1
 fi
+if [[ ! -s "$root/usr/local/sbin/casting-monitor" ||
+      ! -L "$root/etc/systemd/system/timers.target.wants/casting-monitor.timer" ]] ||
+   ! grep -qF 'CASTING_MONITOR_REQUIRED: "1"' "$root/opt/casting-platform/docker-compose.yml" ||
+   ! grep -qF -- '- /var/lib/casting-monitor:/run/casting-monitor:ro' "$root/opt/casting-platform/docker-compose.yml"; then
+  echo 'Rebuild the live image with appliance monitoring enabled before packaging a slot.' >&2
+  exit 1
+fi
+python3 "$here/iptv_payload.py" check "$root"
+for tool in ffmpeg ffprobe; do
+  if [[ ! -x "$root/usr/bin/$tool" ]]; then
+    echo "Missing IPTV runtime dependency $tool" >&2
+    exit 1
+  fi
+done
 for file in "$root/opt/casting-platform/.env" "$root/root/.ssh/authorized_keys"; do
   if [[ -e $file || -L $file ]]; then
     echo "Remove the commissioning file from the staging root before packaging: $file" >&2
@@ -27,9 +41,10 @@ install -m 0644 "$2" "$root/boot/casting-vmlinuz"
 install -m 0644 "$3" "$root/boot/casting-initrd"
 install -m 0755 "$here/casting-boot-health" "$root/usr/local/sbin/casting-boot-health"
 install -m 0755 "$here/install-bundle.sh" "$root/usr/local/sbin/casting-install-update"
-install -m 0644 "$here/casting-boot-health.service" "$root/etc/systemd/system/casting-boot-health.service"
 install -m 0644 "$here/rauc-state-mounts.conf" "$root/etc/systemd/system/rauc.service.d/casting-state-mounts.conf"
-ln -sf ../casting-boot-health.service "$root/etc/systemd/system/multi-user.target.wants/casting-boot-health.service"
+for unit in containerd docker casting-backup-health; do
+  install -D -m 0644 "$here/$unit-startup.conf" "$root/etc/systemd/system/$unit.service.d/casting-startup.conf"
+done
 ln -s /srv/casting/commission/platform.env "$root/opt/casting-platform/.env"
 ln -s /srv/casting/commission/authorized_keys "$root/root/.ssh/authorized_keys"
 cat > "$root/etc/fstab" <<'EOF'
@@ -38,6 +53,7 @@ PARTLABEL=casting-state   /srv/casting  ext4 defaults    0 2
 EOF
 [[ $5 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 echo "$5" > "$root/etc/casting-release"
+"$here/recovery/install.sh" "$root"
 # All appliance-owned mutable state lives outside the replaceable system slots.
 mkdir -p "$root/srv/casting" "$root/etc/network-config-service"
 for name in docker device-manager pms-service portal-service casting-backup casting-backup-status; do
@@ -45,6 +61,22 @@ for name in docker device-manager pms-service portal-service casting-backup cast
   echo "/srv/casting/$name /var/lib/$name none bind,x-systemd.requires-mounts-for=/srv/casting 0 0" >> "$root/etc/fstab"
 done
 echo '/srv/casting/network /etc/network-config-service none bind,x-systemd.requires-mounts-for=/srv/casting 0 0' >> "$root/etc/fstab"
+# Create the directory even on upgrades from a state image predating monitoring.
+# Keep the webhook credential outside the directory mounted in the backend.
+install -d "$root/etc/tmpfiles.d" "$root/etc/systemd/system/casting-monitor.service.d"
+printf 'd /srv/casting/casting-monitor 0755 root root -\n' > "$root/etc/tmpfiles.d/casting-monitor.conf"
+ln -sT /srv/casting/casting-monitor "$root/var/lib/casting-monitor"
+ln -sT /srv/casting/commission/monitor-webhook.json "$root/etc/casting-monitor-webhook.json"
+ln -sT /srv/casting/commission/monitor.pause "$root/etc/casting-monitor.pause"
+cat > "$root/etc/systemd/system/casting-monitor.service.d/state.conf" <<'EOF'
+[Unit]
+RequiresMountsFor=/srv/casting
+After=systemd-tmpfiles-setup.service
+
+[Service]
+StateDirectory=
+ReadWritePaths=/srv/casting/casting-monitor
+EOF
 for type in rsa ecdsa ed25519; do
   for suffix in "" .pub; do
     key="ssh_host_${type}_key${suffix}"

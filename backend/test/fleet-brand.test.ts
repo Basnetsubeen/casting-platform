@@ -34,6 +34,7 @@ it.skipIf(!url)("scopes counts, status, search and pages in PostgreSQL", async (
   expect(new URL(url!).pathname).toBe("/fleet_brand_test");
   const db = new PrismaClient({ datasourceUrl: url });
   const { app, tokenFor } = await buildTestApp(a => registerFleet(a, db));
+  const created: string[] = [];
   try {
     expect(await db.fleetHotel.count()).toBe(0);
     const headers = bearer((await tokenFor("ADMINISTRATOR")).token);
@@ -44,6 +45,7 @@ it.skipIf(!url)("scopes counts, status, search and pages in PostgreSQL", async (
         payload: { id: "au-" + n, name: "Hotel " + n, region: n % 2 ? "East" : "West",
           brand: n < 27 ? brand : n === 53 ? undefined : "Hôtel 5000 & Co" } });
       expect(result.statusCode).toBe(201);
+      created.push(result.json().id);
     }
     await db.fleetHotel.updateMany({ where: { brand }, data: { rooms: 100 } });
     const get = async (query = "") => {
@@ -66,7 +68,11 @@ it.skipIf(!url)("scopes counts, status, search and pages in PostgreSQL", async (
     expect((await get("brand=")).total).toBe(2);
     expect((await get(scope)).summary.rooms).toBe(2600);
   } finally {
-    await app.close();
-    await db.$disconnect();
+    try {
+      if (created.length) await db.fleetHotel.deleteMany({ where: { id: { in: created } } });
+    } finally {
+      await app.close();
+      await db.$disconnect();
+    }
   }
 }, 20000);

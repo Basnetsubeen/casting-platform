@@ -24,21 +24,21 @@ const snapshot = z.object({
 const MAX_REPORT_BYTES = 8192;
 const STALE_AFTER_MS = 15 * 60_000;
 
-async function readStatus(path: string, now: number) {
+export async function readStatus(path: string, now: number) {
   try {
     const file = await open(path, "r");
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > MAX_REPORT_BYTES) return { available: false };
+      if (!info.isFile() || info.size > MAX_REPORT_BYTES) return { available: false } as const;
       const report = snapshot.parse(JSON.parse(await file.readFile("utf8")));
       const age = now - Date.parse(report.observedAt);
-      if (age > STALE_AFTER_MS || age < -60_000) return { available: false };
-      return { available: true, ...report };
+      if (age > STALE_AFTER_MS || age < -60_000) return { available: false } as const;
+      return { available: true, ...report } as const;
     } finally {
       await file.close();
     }
   } catch {
-    return { available: false };
+    return { available: false } as const;
   }
 }
 
@@ -59,6 +59,17 @@ const history = z.array(z.object({
   archiveAvailable: z.boolean().optional(),
   verification: verification.optional(),
 })).max(50);
+
+export async function readHistory(path: string) {
+  const file = await open(join(dirname(path), "history.json"), "r");
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > 512 * 1024) throw new Error("Invalid backup history");
+    return history.parse(JSON.parse(await file.readFile("utf8")));
+  } finally {
+    await file.close();
+  }
+}
 
 type Actor = z.infer<typeof actor>;
 function enqueue(socketPath: string, request: Actor | { backupId: string; actor: Actor }): Promise<string> {
@@ -94,14 +105,7 @@ export function registerBackupStatus(
   app.get("/api/ops/backups", { preHandler: requirePermission("backups.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const file = await open(join(dirname(path), "history.json"), "r");
-      try {
-        const stat = await file.stat();
-        if (!stat.isFile() || stat.size > 512 * 1024) throw new Error("Invalid backup history");
-        return history.parse(JSON.parse(await file.readFile("utf8")));
-      } finally {
-        await file.close();
-      }
+      return await readHistory(path);
     } catch {
       return reply.serviceUnavailable("Backup history is unavailable.");
     }

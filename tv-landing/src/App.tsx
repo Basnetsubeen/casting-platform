@@ -30,7 +30,7 @@ import "./polish.css";
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store" }, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -55,7 +55,7 @@ export function App() {
     params.get("pair") === "true" ||
     (codeFromQuery !== null && codeFromQuery !== "");
 
-  const landing = useLiveData(() => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
+  const landing = useLiveData(wantsPair ? null : () => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
   const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"].includes(view ?? "");
   const needsCode = !wantsPair && !wantsHome && view !== "page" && !preview &&
     !!landing.data?.instructions?.some(step => step.iconType === "qr");
@@ -64,13 +64,13 @@ export function App() {
     !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
     60_000,
     [roomFromUrl, needsCode],
-    (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000,
+    (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true,
   );
   const guest = useLiveData(
     // The console preview must never show a real guest's name.
     wantsPair || preview ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
     15_000,
-    [roomFromUrl, wantsPair, preview],
+    [roomFromUrl, wantsPair, preview], undefined, true,
   );
 
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
@@ -104,7 +104,7 @@ export function App() {
   const home = preview ? previewHome : live.data;
 
   const landingPageData = castPreview ? castDraft ?? landing.data : landing.data;
-  const guestExperience = guest.data;
+  const guestExperience = guest.failing ? null : guest.data;
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
 

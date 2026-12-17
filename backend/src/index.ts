@@ -7,7 +7,10 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
-import { nanoid } from "nanoid";
+import { registerMonitor } from "./alerts/monitor.js";
+import { collect } from "./alerts/checks.js";
+import { registerAlertEmail } from "./alerts/email.js";
+import { registerCastPairing } from "./cast-pairing.js";
 import os from "node:os";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
@@ -29,7 +32,6 @@ import { registerLocalInfoRoutes } from "./local-info/routes.js";
 import { LocalInfo, PrismaLocalInfoStore } from "./local-info/service.js";
 import { loadAirports } from "./local-info/airports.js";
 import { zodMessage } from "./zod-message.js";
-import { AttemptLimiter } from "./attempt-limiter.js";
 import { registerErrorHandler } from "./error-handler.js";
 import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
@@ -80,29 +82,27 @@ const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
-  chromecastIp: z.string().ip(),
+  chromecastIp: z.union([z.ipv4(), z.ipv6()], "Invalid ip"),
   brandTheme: z.string().optional(),
-});
-
-const pairSchema = z.object({
-  pairingCode: z.string().length(4),
-  guestDeviceId: z.string().min(4),
-});
-
-const proxyAuthorizeSchema = z.object({
-  guestDeviceId: z.string().min(4),
 });
 
 function generatePairingCode(): string {
   return String(randomInt(1000, 10000));
 }
 
-async function rotateCodeByRoomNumber(roomNumber: string) {
-  const code = generatePairingCode();
+async function rotateCodeByRoomNumber(roomNumber: string, reset = false) {
+  const current = await prisma.room.findUniqueOrThrow({ where: { roomNumber }, select: { pairingCode: true } });
+  let code = generatePairingCode();
+  while (code === current.pairingCode) code = generatePairingCode();
   const pairingCodeUntil = new Date(Date.now() + pairingCodeTtlSeconds * 1000);
   return prisma.room.update({
     where: { roomNumber },
-    data: { pairingCode: code, pairingCodeUntil },
+    data: {
+      pairingCode: code, pairingCodeUntil,
+      ...(reset && { castSessions: { updateMany: {
+        where: { status: "ACTIVE" }, data: { status: "TERMINATED", endedAt: new Date() },
+      } } }),
+    },
   });
 }
 
@@ -122,13 +122,6 @@ wirePms(app, {
 });
 registerAudit(app);
 registerUserRoutes(app);
-
-type GuestProxyJwtPayload = {
-  sid: string;
-  gdid: string;
-  roomNumber: string;
-  scope: "cast:proxy";
-};
 
 app.get("/", async () => ({
   name: "casting-platform-api",
@@ -155,27 +148,6 @@ app.post("/api/rooms", { preHandler: requirePermission("guests.manage") }, async
 app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async () =>
   prisma.room.findMany({ orderBy: { roomNumber: "asc" } }),
 );
-
-app.get("/api/rooms/:roomNumber/pairing-code", async (req, reply) => {
-  const roomNumber = (req.params as { roomNumber: string }).roomNumber;
-  const room = await prisma.room.findUnique({ where: { roomNumber } });
-  if (!room) return reply.notFound("Room not found");
-
-  if (!room.isActive) return reply.forbidden("Room is inactive");
-  if (room.pairingCodeUntil.getTime() < Date.now()) {
-    const rotated = await rotateCodeByRoomNumber(roomNumber);
-    return {
-      roomNumber,
-      pairingCode: rotated.pairingCode,
-      expiresAt: rotated.pairingCodeUntil,
-    };
-  }
-  return {
-    roomNumber,
-    pairingCode: room.pairingCode,
-    expiresAt: room.pairingCodeUntil,
-  };
-});
 
 const roomGuestUpdateSchema = z.object({
   guestDisplayName: z.string().nullable(),
@@ -237,73 +209,7 @@ app.put(
   },
 );
 
-// Codes are 4 digits, so wrong guesses are capped per device address.
-const pairFailures = new AttemptLimiter(10, 10 * 60_000);
-
-app.post("/api/pair", async (req, reply) => {
-  const parsed = pairSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-  if (pairFailures.blocked(req.ip)) return reply.tooManyRequests("Too many tries. Wait a few minutes and scan the code on the TV again.");
-
-  const room = await prisma.room.findFirst({
-    where: {
-      pairingCode: parsed.data.pairingCode,
-      isActive: true,
-      pairingCodeUntil: { gte: new Date() },
-    },
-  });
-
-  if (!room) {
-    pairFailures.fail(req.ip);
-    return reply.unauthorized("Invalid or expired pairing code");
-  }
-
-  const session = await prisma.castSession.create({
-    data: {
-      guestDeviceId: parsed.data.guestDeviceId,
-      guestSessionId: nanoid(16),
-      roomId: room.id,
-      expiresAt: new Date(Date.now() + sessionTtlMinutes * 60 * 1000),
-    },
-  });
-
-  const proxyToken = app.jwt.sign(
-    {
-      sid: session.guestSessionId,
-      gdid: parsed.data.guestDeviceId,
-      roomNumber: room.roomNumber,
-      scope: "cast:proxy",
-    } satisfies GuestProxyJwtPayload,
-    { expiresIn: `${sessionTtlMinutes}m` },
-  );
-
-  try {
-    await fetch(`${castingProxyUrl}/api/proxy/register`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-proxy-secret": proxySharedSecret,
-      },
-      body: JSON.stringify({
-        guestSessionId: session.guestSessionId,
-        roomNumber: room.roomNumber,
-        chromecastIp: room.chromecastIp,
-      }),
-    });
-  } catch (error) {
-    req.log.warn({ error }, "Failed to register session with casting proxy");
-  }
-
-  return reply.code(201).send({
-    message: "Pairing successful",
-    guestSessionId: session.guestSessionId,
-    guestDeviceId: session.guestDeviceId,
-    proxyToken,
-    roomNumber: room.roomNumber,
-    chromecastIp: room.chromecastIp,
-    expiresAt: session.expiresAt,
-  });
-});
+registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber });
 
 app.post(
   "/api/rooms/:roomNumber/end-session",
@@ -313,11 +219,8 @@ app.post(
     const room = await prisma.room.findUnique({ where: { roomNumber } });
     if (!room) return reply.notFound("Room not found");
 
-    await prisma.castSession.updateMany({
-      where: { roomId: room.id, status: "ACTIVE" },
-      data: { status: "TERMINATED", endedAt: new Date() },
-    });
-    const rotated = await rotateCodeByRoomNumber(roomNumber);
+    // The code and active sessions must change in one transaction.
+    const rotated = await rotateCodeByRoomNumber(roomNumber, true);
     return {
       message: "Room session reset",
       roomNumber,
@@ -456,6 +359,16 @@ const hlsClient = new HlsClient({
   socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
   url: process.env.IPTV_HLS_URL || undefined,
 });
+const alertEmail = registerAlertEmail(app, prisma);
+const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, [
+  { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
+  { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
+  { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
+  { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
+  { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
+  { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
+  { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
+], now), alertEmail.run);
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 startReporter(
@@ -470,73 +383,6 @@ registerIptvGuide(app, prisma);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();
-
-app.get("/api/sessions/:guestSessionId", async (req, reply) => {
-  const guestSessionId = (req.params as { guestSessionId: string })
-    .guestSessionId;
-  const session = await prisma.castSession.findUnique({
-    where: { guestSessionId },
-    include: { room: true },
-  });
-  if (!session) return reply.notFound("Session not found");
-
-  if (session.status !== "ACTIVE" || session.expiresAt.getTime() < Date.now()) {
-    return reply.unauthorized("Session expired or terminated");
-  }
-
-  return {
-    guestSessionId,
-    guestDeviceId: session.guestDeviceId,
-    chromecastIp: session.room.chromecastIp,
-    roomNumber: session.room.roomNumber,
-  };
-});
-
-app.get("/api/sessions/:guestSessionId/authorize-proxy", async (req, reply) => {
-  const guestSessionId = (req.params as { guestSessionId: string })
-    .guestSessionId;
-  const parsed = proxyAuthorizeSchema.safeParse(req.query);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer "))
-    return reply.unauthorized("Missing proxy token");
-  const token = authHeader.slice("Bearer ".length);
-
-  let payload: GuestProxyJwtPayload;
-  try {
-    payload = app.jwt.verify<GuestProxyJwtPayload>(token);
-  } catch {
-    return reply.unauthorized("Invalid proxy token");
-  }
-
-  if (
-    payload.scope !== "cast:proxy" ||
-    payload.sid !== guestSessionId ||
-    payload.gdid !== parsed.data.guestDeviceId
-  ) {
-    return reply.forbidden("Proxy token/session mismatch");
-  }
-
-  const session = await prisma.castSession.findUnique({
-    where: { guestSessionId },
-    include: { room: true },
-  });
-  if (!session) return reply.notFound("Session not found");
-  if (
-    session.status !== "ACTIVE" ||
-    session.expiresAt.getTime() < Date.now() ||
-    session.guestDeviceId !== parsed.data.guestDeviceId
-  ) {
-    return reply.unauthorized("Session expired or invalid");
-  }
-
-  return {
-    authorized: true,
-    roomNumber: session.room.roomNumber,
-    chromecastIp: session.room.chromecastIp,
-  };
-});
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({
@@ -1117,6 +963,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {
       iptvHealth.start();
+      monitor.start();
       void app.pmsSync.runOnce();
       app.pmsSync.start();
     }

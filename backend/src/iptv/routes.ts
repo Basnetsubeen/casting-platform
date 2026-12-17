@@ -58,7 +58,23 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     if (guard(req, reply)) return reply;
     reply.header("Cache-Control", "no-store");
     const rows = await channels.findMany({ where: { isActive: true, ...await channelScope(db, req.query) }, orderBy, select: publicFields });
-    return rows.map((row) => ({ ...row, preferred: health.view(row).preferred }));
+    // Initial tune may try an unchecked source. Interrupt a live programme only
+    // when both readings are conclusive and within a sweep plus polling time.
+    const now = Date.now();
+    const canSwitch = !health.probeStale() && health.interfaceFound?.() !== false;
+    const recent = (r: Health) => {
+      const age = now - Date.parse(r.checkedAt ?? "");
+      return age >= 0 && age <= 7 * 60_000;
+    };
+    return rows.map(row => {
+      const { primary, backup, preferred } = health.view(row);
+      let switchTo: "primary" | "backup" | undefined;
+      if (canSwitch && row.backupSource && backup && recent(primary) && recent(backup)) {
+        if (primary.status === "unhealthy" && backup.status === "healthy") switchTo = "backup";
+        if (backup.status === "unhealthy" && primary.status === "healthy") switchTo = "primary";
+      }
+      return { ...row, preferred, switchTo };
+    });
   });
 
   app.get("/api/admin/iptv/channels", { preHandler: canManage }, async (_req, reply) => {

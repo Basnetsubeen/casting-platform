@@ -64,3 +64,95 @@ it. The last phase checks the PostgreSQL value, the rollback audit trail, VLAN, 
 DHCP configuration and live nftables rules. Use `health` for service checks alone.
 This exercises gateway rollback. It does not install firmware, verify A/B operating
 system updates, exercise physical cast receivers or deliver backups off the appliance.
+
+## Verify automatic recovery in a disposable VM
+
+Use an isolated four-port test copy with the current appliance payload, no real
+devices, no outbound network, no staff webhook and no maintenance hold. Wait for
+two healthy watchdog cycles and active recovery in the console. Run each fault
+once on a clean copy. These commands deliberately suspend the IPTV probe and the
+casting workers. Each phase can take several minutes. The test checks the staff
+incident, one restart, two good readings and the same incident moving to history.
+The casting test targets the Node workers because the launcher can stop while
+the workers still serve requests.
+
+```sh
+vm_ssh 'cd /opt/casting-platform && python3 -u - recover-iptv-probe' < os-image/tests/full-appliance.py
+vm_ssh 'cd /opt/casting-platform && python3 -u - recover-casting-proxy' < os-image/tests/full-appliance.py
+# After both pass, reboot this disposable copy. Restart QEMU if it exits.
+vm_ssh 'systemctl reboot --no-block'
+# Wait for the new boot to be confirmed and recovery to become active again.
+vm_ssh 'python3 -u - verify-recovery' < os-image/tests/full-appliance.py
+```
+
+Reboot within the hour to check both restart counters before they expire.
+The final phase checks pre-boot recovery events, any unexpired counters, current
+service health and resolved incidents through the authenticated API. Run the
+regular `verify` phase as well if the gateway fixture above was provisioned.
+
+## Verify IPTV failover on an installed A/B guest
+
+Use the disposable four-port profile described above with an empty IPTV lineup,
+a healthy monitor, no active streams and no notification webhook. Keep QEMU
+isolated from the hotel and lab. The test temporarily sets two probe targets on
+loopback, sends generated H.264 and AAC with multicast TTL zero and opens test
+streams on the appliance HLS socket. It leaves a resolved warning in the test
+database. Allow several minutes for the staff monitor to take consecutive
+readings.
+
+```sh
+vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
+```
+
+The test verifies the installed worker, service unit and active Node runtime
+against the build manifest. It checks both signals, cuts only the primary,
+checks signal loss, verifies the next TV segment after a discontinuity and
+starts radio while the primary is silent. It measures from the original tune
+request (32 seconds) or the TV signal cut (40 seconds including stall detection).
+The printed times are upper bounds because the checks share one polling thread.
+It probes the segment codecs, requires a warning without source addresses and confirms the
+same incident clears after cleanup. No hotel channel records are created.
+Physical receiver compatibility, commercial source quality and staff message
+delivery require separate checks.
+
+### Check recovery of the streaming service
+
+After the playback warning has cleared, test an unresponsive streaming process
+on the same isolated, idle VM. Run this once on a copy with no streaming service
+restart attempts in the last hour. It suspends the HLS service, waits for a
+staff incident, checks that the watchdog restarted the process once and waits
+for two good readings and resolution of the same incident. Then repeat the
+playback test to check that the replacement process can serve both TV and radio.
+
+```sh
+vm_ssh 'python3 -u - recover-iptv-hls' < os-image/tests/full-appliance.py
+vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
+```
+
+### Measure TV and radio failover under CPU pressure
+
+On a disposable, isolated QEMU appliance with four vCPUs and the four test
+NICs, wait for slot confirmation and run the following from the checkout.
+
+```sh
+vm_ssh 'python3 -u -' < os-image/tests/iptv-load.py
+```
+
+The test launches a separate worker on a private Unix socket in a temporary
+directory. It uses the installed runtime and distribution by default. To
+compare a build before packaging, copy its compiled `dist`, package.json and
+matching production dependencies into a temporary location inside the guest.
+For example, use `python3 -u - /run/qa-iptv-fast/dist` instead of `python3 -u -`.
+The test leaves the installed service running. It requires no hotel records,
+external streams or guests.
+
+The fixture encodes a 160 × 96, 12 fps test clip before applying pressure.
+Three bounded CPU loops run alongside a loopback multicast sender. TV and
+radio start on the primary. With both playing, the test cuts that group and
+tunes an additional radio channel with a silent primary. It verifies the
+backup media codecs, stream status, discontinuity and continued progress.
+A CPU busy fraction below 70% invalidates the run. Each RESULT contains
+the measured busy fraction and elapsed seconds to retrieve media. Times
+include polling, and silent tuning is measured from the cut. Compare multiple
+runs on the same guest. This measures segment delivery under CPU contention.
+It cannot establish viewer stall time or production channel capacity.

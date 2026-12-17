@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { mediaProgress } from "../utils/mediaProgress";
+import { useEffect, useRef, useState } from "react";
 import type { GuestExperience } from "../types/guest";
 import type { LandingPageData } from "../types/landing";
 import type { TvHome } from "../types/tvHome";
 import { fresh, unitMark, type LocalInfo } from "../types/localInfo";
 import { themeVars, tileHref } from "../utils/theme";
 import { NavIcon } from "../components/NavIcons";
+import { OnAir } from "./OnAir";
 import { Horizon } from "./Horizon";
 import { useTvShowcase } from "./useTvShowcase";
 import "./tvScene.css";
@@ -35,6 +37,19 @@ export function TvHomeView({
   const [badImage, setBadImage] = useState<string | null>(null);
   const video =
     home.landing?.art !== "skyline" && theme.backgroundVideoId !== badVideo ? theme.backgroundVideoId : null;
+
+  // Keep the local scene while a poster or film is down. Retry on a
+  // restored connection or at most once per minute for unattended displays.
+  useEffect(() => {
+    if (!badImage && !badVideo) return;
+    const retry = () => { setBadImage(null); setBadVideo(null); };
+    const timer = window.setTimeout(retry, 60_000);
+    window.addEventListener("online", retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", retry);
+    };
+  }, [badImage, badVideo]);
 
   const [selected, select] = useState("");
   const current =
@@ -102,7 +117,7 @@ export function TvHomeView({
       ? [label, data.weatherDisplay.trim()].join(" ")
       : "";
 
-  const guestName = data.guestName?.trim();
+  const guestName = guestExperience ? data.guestName?.trim() : null;
   const headline =
     home.landing?.title ||
     guestExperience?.personalizedWelcome ||
@@ -114,6 +129,17 @@ export function TvHomeView({
   const media = video ? "film:" + video : image ? "photo:" + image : null;
   const source = theme.idleClock || !media ? (home.showClock ? "clock" : null) : media;
   const show = useTvShowcase(media, source, theme.idleSeconds ?? 0, theme.motion !== false, alerted);
+  const film = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const node = film.current;
+    if (!node || !video || !show.active || show.clock) return;
+    const check = mediaProgress(node, false);
+    const timer = window.setInterval(() => {
+      if (check() === "stalled") setBadVideo(video);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [video, show.active, show.clock]);
+
   const showCopy =
     home.showWelcome || menusTile || data.remoteHint?.trim() || video || home.landing?.subtitle;
   const showPoster = image && !video;
@@ -219,7 +245,12 @@ export function TvHomeView({
       {current && (
         <nav className="tv-nav" aria-label="Main">
           <div className="vista-guide">
-            <span key={current.type}>{descriptions[current.type]}</span>
+            <span key={current.type}>
+              {current.type === "iptv" && home.liveTv !== "off" && !show.active &&
+                new URLSearchParams(window.location.search).get("preview") !== "1"
+                ? <OnAir room={roomNumber} hls={home.liveTv === "appliance-hls"} now={now.getTime()} fallback={descriptions.iptv} />
+                : descriptions[current.type]}
+            </span>
             <span aria-hidden="true">
               <b>‹</b> <b>›</b> Browse <b>OK</b> Select
             </span>
@@ -268,6 +299,7 @@ export function TvHomeView({
             </span>
           ) : video ? (
             <video
+              ref={film}
               key={video}
               src={mediaUrl(video)}
               muted

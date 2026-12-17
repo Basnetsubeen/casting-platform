@@ -22,7 +22,7 @@ export async function runDevice(
   // Paths are fixed by local code. Re-check the UUID and room at execution.
   const base = "/devices/" + c.device;
   const d = z
-    .object({ id: z.string().uuid(), roomNumber: z.string().optional(), platform: z.string() })
+    .object({ id: z.guid(), roomNumber: z.string().optional(), platform: z.string() })
     .parse(await call(base, false, actor));
   if (d.id !== c.device || (d.roomNumber || null) !== c.room) return failed("Device assignment changed.");
   if (c.kind === "diagnose") {
