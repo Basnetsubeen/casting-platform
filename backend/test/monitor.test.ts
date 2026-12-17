@@ -101,7 +101,7 @@ it("waits for TVs to check in after a restart before judging a drop", async () =
   const early = await collect(db, noHealth, [], now, 60);
   expect(early.skipped).toContain(key);
   expect(early.conditions.map(c => c.key)).not.toContain(key);
-  expect((await collect(db, noHealth, [], now, 600)).conditions).toContainEqual(expect.objectContaining({ key, severity:"critical" }));
+  expect((await collect(db, noHealth, [], now, 600)).conditions).toContainEqual(expect.objectContaining({ key, severity:"critical", title:"Room TVs need attention" }));
 });
 
 const url = process.env.FLEET_SCOPE_TEST_URL;

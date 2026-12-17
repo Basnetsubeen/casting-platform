@@ -205,7 +205,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     }
     if (s.state === "up") continue;
     conditions.push({ key, kind: "service", severity: s.state === "warning" ? "warning" : "critical",
-      title: s.name + " needs attention", detail: s.detail, page: "system-status", reading: signal.readings?.get(key) });
+      title: s.name + (/s$/i.test(s.name) ? " need" : " needs") + " attention", detail: s.detail, page: "system-status", reading: signal.readings?.get(key) });
   }
   const feedProblems = conditions.filter(c => c.kind === "iptv");
   services.push({ id: "feeds", name: "TV and radio feeds",
