@@ -363,15 +363,14 @@ kill "$(cat /tmp/qemu.pid)"
 
 ## What's not done yet
 
-- **A/B partition updates, health-checked switchover, rollback** — separate spec, not started.
-- **Observability** (Prometheus/Grafana/Alertmanager) — separate spec, not started.
+- **A/B updates** need hardware qualification. See [virtual appliance checks](../os-image/tests/FULL-VM.md).
+- **External monitoring** needs a collector and notification routing. See [the setup guide](MONITORING.md).
 - **Serial/HDMI console** — needs real hardware to test, not started.
 - **Fleet SSH key / secrets provisioning** — today's `--authorized-keys`/`--env-file` flags are
   a single-box mechanism; a fleet of these needs its own per-box identity design.
 - **Hardware qualification** — no physical SKU has been picked or certified against the spec in
   `docs/superpowers/specs/2026-08-09-hotel-gateway-network-os-design.md` yet.
-- **IPTV channel management, on-screen ordering menus, deeper 500-room features** — separate
-  sub-project, not started.
+- **IPTV** needs a real headend and room TV trial, including alternate feed loss and recovery.
 
 ### Known gaps found by verifying on a real Linux boot
 

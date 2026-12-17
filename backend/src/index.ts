@@ -376,6 +376,7 @@ startReporter(
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
   roomDevices.observations,
   () => iptvHealth.refreshTargets(),
+  monitor.signals,
 );
 registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);

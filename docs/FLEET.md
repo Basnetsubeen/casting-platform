@@ -2,6 +2,43 @@
 
 Run the central service once on its own infrastructure. Each hotel keeps its existing appliance, database and accounts. Reporting is off unless configured. A disconnected hub does not stop local room controls. Each hotel must opt in separately to remote actions. The appliance initiates all connections to the hub.
 
+## Health scores and early warnings
+
+Open **Hotels → Fleet health**. The score averages reporting hotels with usable evidence, giving each property equal weight. A brand selection or viewer grant limits the summary, service counts, filters and detail. Text search and status filters narrow the table only. Select **Below 80**, **Early warnings**, or **No score** to inspect a group. Select the same filter again to clear it.
+
+**All services** breaks down the latest reported checks for casting, gateway, Wi-Fi, PMS, IPTV, room devices, backups and supporting services. An unverified service was reported with unknown state. No report means a reporting hotel supplied no usable reading for that service. A service absent from every current scored report has no row. To inspect counts include both current faults and predictive warnings, so an intermittently failing service can be online during review.
+
+Choose a hotel to see its current score, recent readings, individual deductions and suggested checks. The score starts at 100 and stops at zero. The following defaults are operational heuristics.
+
+| Evidence | Points deducted |
+|---|---|
+| Failed services | 25 each, up to 60 |
+| Degraded services | 8 each, up to 30 |
+| Unverified share of reported services | Up to 15, rounded up |
+| Faulty or unknown share of device endpoints | Up to 15, rounded up. Unreachable manager costs 15 |
+| Overdue share of enrolled iPads | Up to 10, rounded up |
+| Recovery incident or unknown backup readiness | 15 or 5 respectively |
+| Any open critical incident, including acknowledged incidents | 15 |
+
+Overlapping evidence can contribute to several deductions. A high score cannot rule out an isolated fault. A missing check does not establish availability. Reporting hotels with old software or no verified service states have no score. An offline, revoked or waiting hotel has no current score or prediction and is excluded from service totals. Inspect the offline count separately.
+
+### What triggers a warning
+
+The hub stores up to 60 independent observations from the past hour per hotel. It inspects the last 15 minutes. Closely spaced observations within 30 seconds replace the latest point. Warnings need at least three observations spanning at least 90 seconds.
+
+- Three consecutive degraded readings spanning at least 90 seconds flag sustained degradation.
+- Two transitions from online to degraded or failed flag intermittent trouble. An unknown reading breaks a transition. Current failures are already shown in the service breakdown.
+- Three strictly increasing counts of faulty endpoints or overdue iPads flag growth when the population is stable, at least three devices are monitored, the service is verified and the increase is at least five percentage points.
+- A score of 80 or more can trigger a projection below 80 when three comparable readings fall by at least five points overall, with new degradation or a rising fault count. The estimate uses the slower of the last two rates of decline and projects only ten minutes ahead. It is conditional on continued decline.
+
+These are dashboard advisories. They do not page staff, issue device commands or change watchdog settings. Validate thresholds against actual property incidents before relying on them for dispatch.
+
+### Compatibility and privacy
+
+Apply both fleet health migrations, upgrade the hub and console, then upgrade appliances. Existing property reporting credentials continue to work. The hub advertises support via `x-fleet-health: 1`. The first heartbeat negotiates capabilities. The next heartbeat can include the most recent committed local monitor timestamp and up to 19 allowlisted service states. No guest information, alert text, stream addresses or credentials are added to the health payload. Simulated checks are identified in the UI and included in the displayed average when present.
+
+Reports with a monitor sample older than 90 seconds or more than ten seconds ahead of the hub clock do not receive a score. No usable report, key rotation, revocation, backward timestamps, a switch between simulated and real data or a gap longer than three minutes breaks the prediction history. On a reporter restart, allow one handshake and three independent checks for fresh warnings. The normal report interval is about a minute. The console refreshes every 30 seconds.
+
 ## Launch a hub
 
 1. Use a separate database, origin, signing key and admin account for the hub. The standalone Compose project provides a dedicated PostgreSQL volume. Back it up independently of the hotel appliances. Supply these values through your deployment secret store or a restricted environment file outside version control.

@@ -1,8 +1,10 @@
+import { z } from "zod";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requireAnyPermission, requirePermission } from "../auth.js";
 import { AlertEngine, type Condition } from "./engine.js";
 import type { Snapshot } from "./checks.js";
+import { registerMetrics, Telemetry } from "./telemetry.js";
 import { REMIND_MS } from "./email.js";
 
 const fields = ({ key, severity, title, detail, page, kind }: Condition) =>
@@ -10,12 +12,16 @@ const fields = ({ key, severity, title, detail, page, kind }: Condition) =>
 const select = { id:true, title:true, detail:true, severity:true, openedAt:true, clearedAt:true,
   ackAt:true, ackBy:true, reopenCount:true };
 const every = 30_000;
+const episode = z.strictObject({
+  reopenCount: z.number().int().min(0).max(2147483647),
+  severity: z.enum(["warning", "critical"]),
+});
 
 export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: (now: number) => Promise<Snapshot>,
   afterTick?: () => Promise<void>) {
   let engine = new AlertEngine();
-  let last: Pick<Snapshot, "events" | "recovery" | "services"> | undefined;
-  let at = 0;
+  const telemetry = new Telemetry();
+  registerMetrics(app, telemetry, process.env.MONITOR_SCRAPE_SHA256);
   let running = false;
   let timer: NodeJS.Timeout | undefined;
   let pruneAt = 0;
@@ -26,7 +32,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
     try {
       const now = new Date();
       const snapshot = await sample(now.valueOf());
-      if (now.valueOf() - at > 3 * every) engine = new AlertEngine();
+      if (telemetry.stale(now.valueOf())) engine = new AlertEngine();
       await db.$transaction(async tx => {
         // Serialize any overlapping appliance processes during a rolling restart.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(98461023)`;
@@ -59,8 +65,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
         if (now.valueOf() >= pruneAt) await tx.alert.deleteMany({ where: { clearedAt: { lt: new Date(now.valueOf() - 90 * 86400000) } } });
       });
       if (now.valueOf() >= pruneAt) pruneAt = now.valueOf() + 86400000;
-      last = { services: snapshot.services, events: snapshot.events, recovery: snapshot.recovery };
-      at = now.valueOf();
+      telemetry.record(now.valueOf(), snapshot);
       // Not awaited: a slow mail server must not delay the checks.
       void afterTick?.();
     } catch (error) {
@@ -72,32 +77,38 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
   const read = requirePermission("system.view");
   app.get("/api/ops/monitor", { preHandler: read }, async (req, reply) => {
     reply.header("Cache-Control", "no-store");
-    const stale = !at || Date.now() - at > 90000;
+    const now = Date.now();
+    const { at, last } = telemetry;
+    const stale = telemetry.stale(now);
     const summary = { checkedAt: at || null, stale };
     if ((req.query as { brief?: string }).brief === "1") {
       const where = { clearedAt: null, ackAt: null };
-      const rows = await db.alert.findMany({ where, orderBy: { openedAt: "desc" }, select: { id: true, reopenCount: true } });
-      return { ...summary, unacknowledged: rows.length, episodes: rows.map(row => row.id + "-" + row.reopenCount) };
+      const rows = await db.alert.findMany({ where, orderBy: { openedAt: "desc" }, select: { id: true, reopenCount: true, severity: true } });
+      return { ...summary, unacknowledged: rows.length, episodes: rows.map(row => row.id + "-" + row.reopenCount + "-" + row.severity) };
     }
     const [open, history] = await Promise.all([
       db.alert.findMany({ where: { clearedAt: null }, select, orderBy: [{ severity: "asc" }, { openedAt: "desc" }] }),
       db.alert.findMany({ where: { clearedAt: { not: null } }, select, orderBy: { clearedAt: "desc" }, take: 40 }),
     ]);
-    return { ...summary, services: last?.services ?? [], recovery: stale ? "unavailable" : last?.recovery,
+    return { ...summary, trends: telemetry.trends(now), feeds: stale ? undefined : last?.feeds, services: last?.services ?? [], recovery: stale ? "unavailable" : last?.recovery,
       events: last?.events ?? [], open, history };
   });
 
   const handle = requireAnyPermission("devices.control", "config.manage");
   app.post<{ Params: { id: string } }>("/api/ops/monitor/:id/acknowledge", { onRequest: handle }, async (req, reply) => {
-    const { count } = await db.alert.updateMany({ where: { id: req.params.id, clearedAt: null, ackAt: null },
+    // Compare in the write itself. An old tab must not silence a new page.
+    const seen = episode.safeParse(req.body);
+    if (!seen.success) return reply.badRequest("Refresh the monitor and review the current incident.");
+    const { count } = await db.alert.updateMany({ where: { id: req.params.id, clearedAt: null, ackAt: null, ...seen.data },
       data: { ackAt: new Date(), ackBy: req.account!.username } });
-    if (!count) return reply.conflict("This alert was already acknowledged or resolved.");
+    if (!count) return reply.conflict("This incident changed. Review the latest status before acknowledging.");
     return reply.code(204).send();
   });
 
   app.addHook("onClose", async () => { clearInterval(timer); });
   return {
     tick,
+    signals: () => telemetry.signals(Date.now()),
     start() {
       if (timer) return;
       timer = setInterval(() => void tick(), every);

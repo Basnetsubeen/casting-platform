@@ -70,6 +70,7 @@ export function startReporter(
   dm: DeviceManagerTarget,
   observations: () => Observation[],
   refreshTargets?: () => Promise<void>,
+  signals?: () => Report["signals"],
 ) {
   let config;
   try {
@@ -169,6 +170,7 @@ export function startReporter(
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
+    includeSignals = false,
     includeAlerts = false;
   async function heartbeat() {
     sending = true;
@@ -192,6 +194,7 @@ export function startReporter(
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
+        signals: includeSignals ? signals?.() : undefined,
         ...(recovery ? { recovery } : {}),
         ...(alerts ? { alerts } : {}),
         controls: observations(),
@@ -238,8 +241,9 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeRecovery = includeAlerts = false;
+      if (res.status === 400) includeRecovery = includeAlerts = includeSignals = false;
       if (res.status !== 204) throw Error();
+      includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";
       if (failures) app.log.info("Fleet reporting restored");

@@ -127,8 +127,13 @@ it.skipIf(!url)("persists, audits and reopens incidents across process restarts 
     const viewer = bearer((await first.tokenFor("VIEWER")).token);
     const staff = bearer((await first.tokenFor("FRONT_DESK")).token);
     expect((await first.app.inject({url:path,headers:viewer})).json().open[0].id).toBe(row.id);
-    const ack = (headers: typeof viewer) => first.app.inject({method:"POST",url:path+"/"+row.id+"/acknowledge",headers});
+    const endpoint = path+"/"+row.id+"/acknowledge";
+    const ack = (headers: typeof viewer, severity = "critical") => first.app.inject({
+      method:"POST",url:endpoint,headers,payload:{reopenCount:0,severity},
+    });
     expect((await ack(viewer)).statusCode).toBe(403);
+    expect((await first.app.inject({method:"POST",url:endpoint,headers:staff})).statusCode).toBe(400);
+    expect((await ack(staff,"warning")).statusCode).toBe(409);
     expect((await ack(staff)).statusCode).toBe(204);
     expect((await ack(staff)).statusCode).toBe(409);
     expect((await first.store.listAudit(10)).some(r=>r.status===204 && r.target.includes(row.id))).toBe(true);
@@ -144,8 +149,56 @@ it.skipIf(!url)("persists, audits and reopens incidents across process restarts 
     snapshot.conditions = fault;
     await monitor.tick(); await monitor.tick();
     expect(await db.alert.findMany({where:{key}})).toMatchObject([{id:row.id,ackAt:null,ackBy:null,reopenCount:1,clearedAt:null}]);
+    const operator = bearer((await next.tokenFor("FRONT_DESK")).token);
+    const acknowledge = (reopenCount:number) => next.app.inject({ method:"POST", url:endpoint, headers:operator,
+      payload:{reopenCount,severity:"critical"} });
+    expect((await acknowledge(0)).statusCode).toBe(409);
+    expect((await acknowledge(1)).statusCode).toBe(204);
     await next.app.close();
   } finally {
     await db.alert.deleteMany({where:{key}}); await db.$disconnect();
   }
 },15000);
+
+it("requires distinct backup observations, holds alerts on probe gaps and flags partial coverage", () => {
+  const channels = [{ id: "7", number: 7, source: "privateSource", backupSource: "privateAlternate" }];
+  const scan = (primaryAt: string, backupAt: string, state: "healthy" | "unchecked" | "unhealthy" = "unhealthy") =>
+    channelChecks(channels, { ...noHealth, view: () => ({
+      primary:{status:"healthy",checkedAt:primaryAt}, backup:{status:state,checkedAt:backupAt}, preferred:"primary",
+    }) });
+  const engine = new AlertEngine();
+  const now = new Date();
+  expect(engine.step(scan("1","a"), [], now)).toEqual([]);
+  expect(engine.step(scan("2","a"), [], now)).toEqual([]);
+  const fault = scan("3","b");
+  expect(fault.feeds.standbyLost).toBe(1);
+  expect(JSON.stringify(fault)).not.toContain("private");
+  expect(engine.step(fault, [], now)).toMatchObject([{type:"open",condition:{severity:"warning",key:"signal:7:standby"}}]);
+  const open = [{id:"x",key:"signal:7:standby",clearedAt:null,openedAt:now}];
+  const gap = scan("4","c","unchecked");
+  expect(gap.conditions[0].key).toBe("coverage:iptv");
+  expect(gap.feeds.unchecked).toBe(1);
+  expect(engine.step(gap, open, now)).toEqual([]);
+  expect(engine.step(scan("5","d","healthy"),open,now)).toEqual([]);
+  expect(engine.step(scan("6","d","healthy"),open,now)).toEqual([]);
+  expect(engine.step(scan("7","e","healthy"),open,now)).toMatchObject([{type:"clear"}]);
+});
+
+it("does not report connecting or invalid PMS states and unseen devices as healthy", async () => {
+  let state = "connecting";
+  const server = createServer((_req,res) => res.end(JSON.stringify({state})));
+  await new Promise<void>(done => server.listen(0,"127.0.0.1",done));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+    const db = { iptvChannel:{findMany:async()=>[]}, roomTablet:{count:async({where}:any)=>where.lastSeen ? 0 : 1},
+      alert:{findFirst:async()=>null}, roomTv:{findMany:async()=>[{lastSeen:null}]}} as unknown as PrismaClient;
+    const inspect = () => collect(db,noHealth,[{name:"pms-service",url,path:"/status"}],Date.now(),600);
+    const first = await inspect();
+    expect(first.services[0].state).toBe("warning");
+    expect(first.services.filter(s=>["room-tvs","tablets"].includes(s.id)).map(s=>s.state)).toEqual(["unknown","unknown"]);
+    state = "broken";
+    expect((await inspect()).services[0].state).toBe("down");
+    state = "connected";
+    expect((await inspect()).services[0].state).toBe("up");
+  } finally { server.closeAllConnections(); server.close(); }
+});

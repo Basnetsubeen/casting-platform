@@ -34,6 +34,15 @@ describe("AlertEngine", () => {
     for (let i = 0; i < 3; i++) expect(e.step(res([], ["channel-"]), [open("channel-down:a")], at(i * 30))).toEqual([]);
   });
 
+  it("holds a large missing lineup without masking similar channel IDs", () => {
+    const engine = new AlertEngine();
+    const skipped = Array.from({length:10000}, (_,i) => "signal:" + i + ":");
+    const active = skipped.map(prefix => open(prefix + "down"));
+    active.push({...open("signal:10000:down"),id:"other"});
+    expect(engine.step(res([],skipped),active,t0)).toEqual([]);
+    expect(engine.step(res([],skipped),active,at(30))).toEqual([{type:"clear",id:"other",at:at(30)}]);
+  });
+
   it("a key returning within 10 minutes reopens the cleared alert", () => {
     const e = new AlertEngine();
     const cleared = (min: number): OpenAlert => ({ id: "old", key: "k", openedAt: t0, clearedAt: new Date(t0.getTime() - min * 60_000) });

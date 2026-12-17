@@ -4,35 +4,31 @@ Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-`main` is at 2026-12-03 and all work since is in open pull requests. #7 is stacked on #6; check each base branch before merging.
+PRs #1 to #9 are merged.
 
 | PR | Work |
 |---|---|
-| #1 | Device manager, console roles, guest Wi-Fi portal |
-| #2 | PMS integration |
-| #3 | TV home: classes, themes, room assignment |
-| #4 | Weather, nearest airport, live flights |
-| #5 | Media library |
-| #6 | Live TV for LG, Samsung, Android TV and phones; guest services |
-| #7 | Staff alerts, failover and recovery, security updates |
+| #10 | Fleet health scores, service history, wider CI |
 
-## Before deploying #7
+## Before deploying
 
 - [ ] Rebuild the containers and apply the new migrations
 - [ ] Update the fleet hub before the hotels
 - [ ] Confirm room iPads run iPadOS 16.4 or later
 - [ ] Add any custom console hostname to `allowedDevOrigins` in `cms/next.config.js`
+- [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
 
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
 - [ ] Real appliance hardware
 - [ ] A real mail provider for alert emails
-- [ ] `pms-service` in the appliance boot checks
+- [ ] End-to-end integration against a hotel PMS
 
 ## Not started
 
-- [ ] Prometheus, Grafana and Alertmanager
+- [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
+- [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console
 - [ ] Per-box SSH keys and secrets for a fleet
 - [ ] Choose and certify appliance hardware
@@ -40,5 +36,4 @@ Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 ## Housekeeping
 
 - [ ] Remove the stray ` 2` copies (65 in `git status` on 2026-12-17). Compare each with its original first
-- [ ] Add `casting-proxy`, `iptv-hls` and `iptv-probe` to CI
-- [ ] Update "What's not done yet" in RUNNING_AND_TESTING.md, which still lists A/B updates and IPTV as not started
+- [ ] Confirm the expanded CI jobs on the next pull request run

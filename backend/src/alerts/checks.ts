@@ -22,7 +22,9 @@ const reportSchema = z.object({
 });
 type Host = z.infer<typeof reportSchema>;
 export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string };
+export type FeedCounts = { primary: number; standbyLost: number; backup: number; down: number; unchecked: number };
 export type Snapshot = CheckResult & {
+  feeds?: FeedCounts;
   services: Reading[]; recovery: "paused" | "active" | "unavailable" | "observe";
   events: { at: number; name: string; action: string }[];
 };
@@ -61,7 +63,7 @@ const checks: Record<string, z.ZodTypeAny> = {
   "casting-proxy": z.object({ ok: z.literal(true) }),
   "device-manager": z.object({ ok: z.literal(true) }),
   "portal-service": z.object({ ready: z.boolean() }),
-  "pms-service": z.object({ state: z.string() }),
+  "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
   "iptv-hls": streaming,
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
 };
@@ -91,6 +93,7 @@ async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
     if (e.name === "portal-service" && !fields.ready) return row("down", "Guest portal is not ready. Check gateway policies.");
     if (e.name === "pms-service") {
       if (fields.state === "off") return row("unknown", "Adapter disabled");
+      if (fields.state === "connecting") return row("warning", "Connecting to the property system. Check the adapter if this persists.");
       if (fields.state === "error") return row("down", "Property link failed. Check the PMS integration.");
     }
     if (e.name === "iptv-hls") {
@@ -111,33 +114,55 @@ async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
 }
 
 type Channel = { id: string; number: number; source: string; backupSource: string | null };
-export function channelChecks(channels: Channel[], health: ChannelHealth): CheckResult {
+export function channelChecks(channels: Channel[], health: ChannelHealth): CheckResult & { feeds: FeedCounts } {
   const conditions: Condition[] = [], skipped: string[] = [];
   const readings = new Map<string,string>();
   const stale = health.probeStale() || health.interfaceFound?.() === false;
-  let missing = 0;
+  const feeds = { primary: 0, standbyLost: 0, backup: 0, down: 0, unchecked: 0 };
   for (const c of channels) {
     const { primary, backup } = health.view(c);
     const key = "signal:" + c.id + ":";
-    if (stale || primary.status === "unchecked" || (primary.status === "unhealthy" && backup?.status === "unchecked")) {
+    const unverifiedBackup = !!c.backupSource && (!backup || backup.status === "unchecked");
+    if (stale || primary.status === "unchecked" || (primary.status === "unhealthy" && unverifiedBackup)) {
       skipped.push(key);
-      missing++;
+      feeds.unchecked++;
       continue;
     }
     const reading = String(primary.checkedAt);
     for (const suffix of ["down","backup"]) readings.set(key + suffix, reading);
-    if (primary.status === "healthy") continue;
+    // Track standby readiness independently. A repeated check of the primary
+    // must never confirm a standby fault or count towards its recovery.
+    if (unverifiedBackup) {
+      skipped.push(key + "standby");
+      feeds.unchecked++;
+    } else if (c.backupSource && backup) {
+      const standbyReading = String(backup.checkedAt);
+      readings.set(key + "standby", standbyReading);
+      if (primary.status === "healthy" && backup.status === "unhealthy") {
+        feeds.standbyLost++;
+        conditions.push({ key: key + "standby", kind: "iptv", severity: "warning",
+          title: "Channel " + c.number + " has lost its backup",
+          detail: "The primary feed is healthy. Restore the alternate feed before a switchover.",
+          page: "iptv", reading: standbyReading });
+      }
+    }
+    if (primary.status === "healthy") {
+      if (!unverifiedBackup && (!c.backupSource || backup?.status === "healthy")) feeds.primary++;
+      continue;
+    }
     const alternate = backup?.status === "healthy";
+    feeds[alternate ? "backup" : "down"]++;
     conditions.push({ key: key + (alternate ? "backup" : "down"), kind: "iptv", severity: alternate ? "warning" : "critical",
       title: "Channel " + c.number + (alternate ? " needs its backup" : " has no healthy feed"),
       detail: alternate ? "Check the primary feed. The backup is available." : "Check the headend and IPTV network.",
       page: "iptv", reading });
   }
+  const missing = feeds.unchecked;
   if (channels.length && (stale || missing > 0)) conditions.push({
     key: "coverage:iptv", kind: "iptv", severity: "warning", title: "IPTV signal checks incomplete",
-    detail: missing + " of " + channels.length + " channels lack a current reading. Check the probe and headend interface.", page: "iptv",
+    detail: missing + " of " + channels.length + " channels have incomplete signal checks. Check the probe and headend interface.", page: "iptv",
   });
-  return { conditions, skipped, readings };
+  return { conditions, skipped, readings, feeds };
 }
 
 const MIN = 60_000;
@@ -154,11 +179,12 @@ export function tvDrop(seen: Date[], now: number, since = now): number {
 
 export async function collect(db: PrismaClient, health: ChannelHealth, endpoints: Endpoint[], now: number, uptime = process.uptime()): Promise<Snapshot> {
   const required = process.env.CASTING_MONITOR_REQUIRED === "1";
-  const [host, services, channels, quiet, paired, tvs, tvAlert, backups] = await Promise.all([
+  const [host, services, channels, quiet, paired, unseen, tvs, tvAlert, backups] = await Promise.all([
     required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, required))),
     db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true } } }),
+    db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: null } }),
     db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true } }),
     db.alert.findFirst({ where: { key: "service:room-tvs", clearedAt: null }, select: { openedAt: true } }),
     readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
@@ -185,15 +211,18 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     services.push({ id: "watchdog", name: "Service watchdog", state: "down", detail: "Missing or stale report. Check casting-monitor.timer." });
     for (const id of Object.keys(labels)) if (!services.some(r => r.id === id)) skipped.push("service:" + id);
   }
-  services.push({ id: "tablets", name: "Room iPads", state: !paired ? "unknown" : quiet ? "warning" : "up",
-    detail: !paired ? "No paired iPads" : quiet ? quiet + " of " + paired + " silent for over five minutes" : paired + " paired, none overdue" });
+  services.push({ id: "tablets", name: "Room iPads", state: !paired ? "unknown" : quiet ? "warning" : unseen ? "unknown" : "up",
+    detail: !paired ? "No paired iPads" : quiet ? quiet + " of " + paired + " silent for over five minutes" : unseen ? unseen + " paired without a check-in" : paired + " paired, none overdue" });
   // After a restart every TV looks silent until it has had time to check in again.
   const settling = uptime < 180;
+  const noTvReadings = tvs.length > 0 && !tvs.some(tv => tv.lastSeen && tv.lastSeen.getTime() >= now - 30 * MIN);
   if (settling) skipped.push("service:room-tvs");
+  if (unseen && !quiet) skipped.push("service:tablets");
   const dropped = settling ? 0 : tvDrop(tvs.flatMap(t => t.lastSeen ?? []), now, tvAlert?.openedAt.valueOf());
-  services.push({ id: "room-tvs", name: "Room TVs", state: !tvs.length || settling ? "unknown" : dropped ? "down" : "up",
+  if (!settling && noTvReadings && !dropped) skipped.push("service:room-tvs");
+  services.push({ id: "room-tvs", name: "Room TVs", state: !tvs.length || settling ? "unknown" : dropped ? "down" : noTvReadings ? "unknown" : "up",
     detail: !tvs.length ? "No paired TVs" : settling ? "Waiting for TVs to check in"
-      : dropped ? dropped + " TVs stopped at the same time. Check the TV network and switches." : tvs.length + " paired, no sudden drop" });
+      : dropped ? dropped + " TVs stopped at the same time. Check the TV network and switches." : noTvReadings ? "No TV check-ins in the last 30 minutes" : tvs.length + " paired, no sudden drop" });
   services.push({ id: "backup", name: "Appliance backup",
     state: !backups.available ? required ? "warning" : "unknown" : !backups.configured ? "unknown" : backups.alerts.length ? "down" : "up",
     detail: !backups.available ? "Status unavailable" : !backups.configured ? "Not configured" : backups.alerts.length ? "Backup failed or overdue" : "On schedule" });
@@ -207,7 +236,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     conditions.push({ key, kind: "service", severity: s.state === "warning" ? "warning" : "critical",
       title: s.name + (/s$/i.test(s.name) ? " need" : " needs") + " attention", detail: s.detail, page: "system-status", reading: signal.readings?.get(key) });
   }
-  const feedProblems = conditions.filter(c => c.kind === "iptv");
+  const feedProblems = conditions.filter(c => c.kind === "iptv").sort((a,b) => Number(b.severity === "critical") - Number(a.severity === "critical"));
   services.push({ id: "feeds", name: "TV and radio feeds",
     state: !channels.length ? "unknown" : feedProblems.some(c => c.severity === "critical") ? "down" : feedProblems.length ? "warning" : "up",
     detail: !channels.length ? "No published channels" : feedProblems.length ? feedProblems[0].detail : channels.length + " channels checked" });

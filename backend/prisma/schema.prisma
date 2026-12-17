@@ -568,6 +568,13 @@ model FleetHotel {
   issues      Boolean   @default(false)
   inventory   Json?
   recoveryStatus String?
+  serviceChecks String[] @default([])
+  healthSimulated Boolean @default(false)
+  healthScore Int?
+  forecastKeys String[] @default([])
+  flagged String[] @default([])
+  healthReport Json?
+  healthWindow Json?
 
   @@index([recoveryStatus, received])
   @@index([received])

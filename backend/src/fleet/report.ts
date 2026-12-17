@@ -1,3 +1,4 @@
+import { signals } from "../alerts/signals.js";
 import { classifyRecovery, recovery } from "./recovery.js";
 import { configuration } from "./commands.js";
 import { z } from "zod";
@@ -49,6 +50,7 @@ const alert = z
 export const report = z
   .object({
     version: z.literal(1),
+    signals: signals.optional(),
     recovery: recovery.optional(),
     configuration: configuration.optional(),
     alerts: z.array(alert).max(200).optional(),

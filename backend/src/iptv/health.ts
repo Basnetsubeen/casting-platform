@@ -124,7 +124,9 @@ export class ProbeHealth implements ChannelHealth {
 
   private reading(source: string): Health {
     const h = this.readings.get(source);
-    return h?.checkedAt && this.now() - Date.parse(h.checkedAt) <= STALE_MS ? h : unchecked;
+    if (!h?.checkedAt) return unchecked;
+    const age = this.now() - Date.parse(h.checkedAt);
+    return age >= -10_000 && age <= STALE_MS ? h : unchecked;
   }
 
   view(c: { source: string; backupSource: string | null }) {

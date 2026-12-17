@@ -21,7 +21,13 @@ jobs:
       matrix:
         include:
           - service: backend
-            run: npx prisma generate && npx tsc --noEmit -p . && npm test
+            run: npx prisma generate && npx tsc --noEmit -p . && sh ../.github/backend-test.sh
+          - service: casting-proxy
+            run: npm test
+          - service: iptv-probe
+            run: npx tsc --noEmit -p . && npm test
+          - service: iptv-hls
+            run: npx tsc --noEmit -p . && npm test
           - service: cms
             run: npx tsc --noEmit -p .
           - service: tv-landing
@@ -44,5 +50,34 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - name: Install playback test tools
+        if: matrix.service == 'iptv-hls'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg procps
+          ffmpeg -version
+          ffprobe -version
       - run: npm ci
       - run: ${{ matrix.run }}
+
+  monitor-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh verify.sh
+        working-directory: deployment/monitoring
+
+  appliance-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run every test file, then fail if any failed
+        working-directory: os-image/tests
+        run: |
+          failed=0
+          for t in test_*.py; do
+            echo "== $t"
+            python3 "$t" || failed=1
+          done
+          python3 -m py_compile full-appliance.py
+          exit $failed

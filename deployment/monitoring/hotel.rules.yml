@@ -1,0 +1,34 @@
+groups:
+  - name: hotel-appliances
+    interval: 30s
+    rules:
+      - alert: HotelScrapeFailed
+        expr: up{job="hotel-appliance"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Cannot read {{ $labels.instance }}. Check connectivity, TLS and the scrape credential."
+      - alert: HotelChecksDelayed
+        expr: up{job="hotel-appliance"} == 1 unless on(job, instance) casting_monitor_fresh{job="hotel-appliance"} == 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "No fresh service checks from {{ $labels.instance }}. Inspect the backend and database."
+      - alert: HotelServiceFailed
+        expr: casting_service_state{job="hotel-appliance",state="down",service!="feeds"} == 1
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Review {{ $labels.service }} on {{ $labels.instance }} in Service monitor."
+      - alert: HotelStandbyLost
+        expr: casting_iptv_channels{job="hotel-appliance",status="standbyLost"} > 0
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "Check alternate TV and radio feeds on {{ $labels.instance }}."
+      - alert: HotelChannelsOffline
+        expr: casting_iptv_channels{job="hotel-appliance",status="down"} > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "No usable signal on one or more channels at {{ $labels.instance }}."
