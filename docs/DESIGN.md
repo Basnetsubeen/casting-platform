@@ -1,0 +1,51 @@
+# Design
+
+The CSS files are the source of truth. Update this page when the tokens change.
+
+## Principles
+
+- Calm, warm and hotel-like: paper tones, one brass accent, serif headlines.
+- Brass marks the primary action only.
+- Plain words. Say what happened and what to do next.
+- TV screens must read from across the room and work with a remote.
+
+## Colours
+
+Defined in `cms/app/globals.css` and mirrored as `--ec-*` in `tv-landing/src/app.css`.
+
+| Token | Value | Use |
+|---|---|---|
+| `--canvas` | `#f6f3ed` | Page background |
+| `--surface` | `#fffdf9` | Cards |
+| `--ink` | `#23262b` | Text |
+| `--ink-soft` | `#3d4148` | Labels |
+| `--muted` | `#6e6a62` | Secondary text |
+| `--line` | `#e4ddd0` | Borders |
+| `--accent` | `#8a6a2f` | Primary actions, focus ring |
+| `--accent-strong` | `#6f5524` | Primary hover |
+| `--accent-soft` | `#f3ead8` | Accent tint |
+| `--danger` / `--danger-soft` | `#a3332b` / `#f7e3e0` | Errors |
+| `--success` / `--success-soft` | `#3f6b4a` / `#e3ede4` | Healthy |
+
+TV dark theme: `--ec-night` `#1c1e22`, `--ec-night-raised` `#26292e`, `--ec-on-night` `#f4efe6`, `--ec-brass-light` `#c8a86b`. Hotels can override TV colours with themes.
+
+## Type
+
+| Surface | Body | Headlines |
+|---|---|---|
+| Console | Inter | Iowan Old Style / Palatino |
+| TV and guest pages | DM Sans | Newsreader |
+
+TV text uses `rem`. The base size rises to 20px at 1600px wide, 28px at 2560px and 40px at 3200px.
+
+## Components
+
+- Console: reuse `.btn`, `.btn-primary`, `.field` and `.input`. Icons come from `lucide-react`.
+- Radius is 10px for cards and 8px for controls. Shadow is `--shadow`.
+- Styling is plain CSS and CSS modules. There is no Tailwind.
+
+## Accessibility
+
+- Keep the visible `:focus-visible` outline.
+- Never signal status by colour alone.
+- Keep text contrast at 4.5:1 or better.

@@ -1,0 +1,51 @@
+# Architecture
+
+How to run and test each part: [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md). Fleet hub: [FLEET.md](FLEET.md). Appliance A/B layout: [os-image/ab](../os-image/ab/README.md).
+
+## Overview
+
+```
+Guest phone / TV / iPad          Staff browser
+        |                              |
+ tv-landing :5173                  cms :3000  (also serves /tablet and /fleet)
+ casting-proxy :4100                   |
+        |                              |
+        +--------> backend :4000 <-----+
+                    |        |
+               Postgres   Unix sockets under /run
+                             |
+   network-config-service, device-manager, portal-service,
+   pms-service, iptv-probe, iptv-hls
+```
+
+## Parts
+
+| Folder | Runs in | Stack | Job |
+|---|---|---|---|
+| `backend` | Compose | Fastify 5, Prisma 5, Postgres 16, zod 4 | API, auth, rooms, sessions, alerts, fleet |
+| `cms` | Compose | Next.js 16, React 18 | Staff console, fleet console, tablet UI |
+| `tv-landing` | Compose | Vite, React 18, hls.js | TV home, pairing, guides, guest portal pages |
+| `casting-proxy` | Compose | Fastify 5 | Discovery for authenticated room sessions |
+| `device-manager` | Host | Fastify 5 | Monitors and controls TVs and Cast dongles; `hotelctl` CLI |
+| `network-config-service` | Host, root | Fastify 5, nftables, networkd | Port roles, VLANs, firewall |
+| `portal-service` | Host | Fastify 5 | Captive portal, DHCP, speed limits, usage |
+| `pms-service` | Host | Fastify 5 | PMS adapters |
+| `iptv-probe` | Host | Fastify 5 | Channel signal checks |
+| `iptv-hls` | Host | Fastify 5, FFmpeg | Multicast to HLS, conversion, failover |
+| `os-image` | Build | Debian live-build, RAUC | Appliance image, watchdog, recovery |
+| `ipad` | iPad | Swift | Locked-down shell around `/tablet` |
+
+All services are TypeScript on Node. The folders are independent npm projects with their own lockfiles.
+
+## Key decisions
+
+- Host services need root or host networking, so they stay out of containers. The backend reaches them over bind-mounted Unix sockets. On macOS, the `*_URL` settings use TCP instead.
+- Postgres is never published on the host. Run Prisma inside the backend container.
+- The browser calls the API on the console's own origin, through the Next.js `/casting-api` rewrite.
+- Pairing is bound to room, stay and receiver. A database trigger ends sessions when any of those change.
+- The watchdog runs outside the API and makes a limited number of recovery attempts. It never touches routes, DHCP, firewall or the database.
+- Appliance OS slots roll back, but application state is shared between them. Migrations must work with the previous slot.
+
+## Data
+
+Schema: `backend/prisma/schema.prisma`. Changes go through a new migration in `backend/prisma/migrations`. The backend applies migrations when it starts.
