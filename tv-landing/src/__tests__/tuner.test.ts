@@ -170,10 +170,10 @@ describe("hls tuner", () => {
     try {
       t.tune("c1");
       await vi.advanceTimersByTimeAsync(0);
-      await vi.dynamicImportSettled();
       const v = document.querySelector<HTMLVideoElement>("video")!;
+      // The player acts a few steps after its hls.js import settles, so wait for the result, not the import.
       if (supported) {
-        expect(load).toHaveBeenCalledWith("http://b/live/x/index.m3u8");
+        await vi.waitFor(() => expect(load).toHaveBeenCalledWith("http://b/live/x/index.m3u8"));
         expect(attach).toHaveBeenCalledWith(v);
         expect(v.getAttribute("src")).toBeNull();
         v.dispatchEvent(new Event("playing"));
@@ -185,10 +185,9 @@ describe("hls tuner", () => {
         expect(load).toHaveBeenCalledOnce(); // no replay of the stale segment
         segment++;
         await vi.advanceTimersByTimeAsync(1000);
-        await vi.dynamicImportSettled();
-        expect(load).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
       } else {
-        expect(v.src).toBe("http://b/live/x/index.m3u8");
+        await vi.waitFor(() => expect(v.src).toBe("http://b/live/x/index.m3u8"));
         expect(load).not.toHaveBeenCalled();
       }
       t.stop();
