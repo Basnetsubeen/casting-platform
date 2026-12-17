@@ -94,10 +94,15 @@ def authenticated_api():
     headers = {"Content-Type": "application/json"}
 
     def api(method, path, data=None):
-        req = Request("http://127.0.0.1:4000/api/" + path, method=method, headers=headers,
-                      data=json.dumps(data).encode() if data else None)
+        binary = isinstance(data, bytes)
+        request_headers = dict(headers)
+        if binary:
+            request_headers["Content-Type"] = "application/octet-stream"
+        payload = data if binary or data is None else json.dumps(data).encode()
+        req = Request("http://127.0.0.1:4000/api/" + path, method=method, headers=request_headers,
+                      data=payload)
         with build_opener(ProxyHandler({})).open(req, timeout=120) as response:
-            return json.load(response)
+            return None if response.status == 204 else json.load(response)
 
     login = api("POST", "auth/login", {"username": env.get("ADMIN_USERNAME", "admin"),
                                          "password": env["ADMIN_PASSWORD"]})
@@ -105,17 +110,18 @@ def authenticated_api():
     return api
 
 
-def active_monitor(api):
+def active_monitor(api, required=()):
     # The watchdog and API can still show the unconfirmed boot for one cycle each.
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + (240 if required else 90)
     while True:
         if any(Path(folder, "casting-monitor.pause").exists() for folder in ("/etc", "/run")):
             raise AssertionError("Maintenance hold is active")
         monitor = api("GET", "ops/monitor")
-        if not monitor["stale"] and monitor["recovery"] == "active":
+        missing = set(required) - {item["id"] for item in monitor.get("services", []) if item["state"] == "up"}
+        if not monitor["stale"] and monitor["recovery"] == "active" and not missing:
             return monitor
         if time.monotonic() >= deadline:
-            raise AssertionError(f"Monitor did not become active, last state {monitor['recovery']}, stale={monitor['stale']}")
+            raise AssertionError(f"Monitor did not become active, last state {monitor['recovery']}, stale={monitor['stale']}, waiting for {sorted(missing)}")
         time.sleep(3)
 
 
@@ -196,9 +202,8 @@ def recover(name):
 def property_setting(create):
     api = authenticated_api()
     assert api("GET", "network/gateway")["base"] == gateway()["base"]
-    monitor = active_monitor(api)
     expected = {"backend", "casting-proxy", "cms", "tv-landing", "iptv-probe", "iptv-hls"}
-    assert expected <= {item["id"] for item in monitor["services"] if item["state"] == "up"}
+    active_monitor(api, expected)
     assert api("GET", "dm/health")["ok"]
     assert api("GET", "ops/backup-status")["available"]
     for route in ("ops/backups", "ops/system-info", "pms/status", "admin/iptv/channels",

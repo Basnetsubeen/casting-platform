@@ -24,6 +24,23 @@ class MonitorReadinessTest(unittest.TestCase):
             active_monitor(Mock(return_value=dict(stale=False, recovery="paused")))
         sleep.assert_called_once()
 
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.sleep")
+    def test_wait_until_all_required_services_are_healthy(self, sleep, exists):
+        def sample(state):
+            return dict(stale=False, recovery="active", services=[dict(id="backend", state=state)])
+
+        api = Mock(side_effect=[sample("down"), sample("up")])
+        self.assertEqual(active_monitor(api, {"backend"}), sample("up"))
+        sleep.assert_called_once()
+
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.monotonic", side_effect=[0, 240])
+    def test_missing_service_times_out(self, clock, exists):
+        api = Mock(return_value=dict(stale=False, recovery="active", services=[]))
+        with self.assertRaisesRegex(AssertionError, "backend"):
+            active_monitor(api, {"backend"})
+
     def test_explicit_maintenance_stops_checks(self):
         for folder in ("/etc", "/run"):
             with self.subTest(folder=folder), patch.object(Path, "exists", lambda p: str(p.parent) == folder):
