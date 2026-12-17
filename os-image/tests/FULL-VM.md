@@ -156,3 +156,78 @@ the measured busy fraction and elapsed seconds to retrieve media. Times
 include polling, and silent tuning is measured from the cut. Compare multiple
 runs on the same guest. This measures segment delivery under CPU contention.
 It cannot establish viewer stall time or production channel capacity.
+
+## Recover across two signed OS releases
+
+Use a fresh clone of the serial A/B factory image on the four isolated QEMU
+ports above. Keep the same writable disk, EFI variables, SSH key and serial log
+throughout. Use a disposable signing CA and synthetic guest records. Include the
+recovery credential in the shared state when commissioning the test image.
+Check both RAUC signatures and compare each signed root checksum to the bytes
+of partition A of its respective factory image before starting. Use different
+application builds and IPTV worker code so returning to stale containers or a
+mismatched worker will fail the test.
+
+After each normal boot, wait for `/run/casting-slot-confirmed` and upload the
+scripts again because `/run` is temporary. Run these commands from the repository
+root using the isolated `vm_ssh` function above.
+
+```sh
+send_checks() {
+  COPYFILE_DISABLE=1 tar -C os-image/tests -cf - full-appliance.py signed-rollback.py |
+    vm_ssh 'mkdir -p /run/qa && cd /run/qa && tar xf -'
+}
+send_checks
+vm_ssh 'cd /run/qa && python3 -u full-appliance.py save && python3 -u signed-rollback.py baseline' > baseline.log
+```
+
+Stop on any failure. Check the baseline PASS lines. Follow the signed install
+procedure in [the A/B guide](../ab/README.md) using read-only update media.
+After reboot into the newer slot, run the candidate phase once.
+
+```sh
+send_checks
+vm_ssh 'cd /run/qa && python3 -u signed-rollback.py candidate' > candidate.log
+```
+
+After it passes, reboot to appliance recovery, authenticate locally and select
+System Restore. Check the slot and version in the confirmation prompt before
+approving. Once the previous OS is confirmed, run the last phase. Substitute
+the actual versions in the serial check.
+
+```sh
+send_checks
+vm_ssh 'cd /run/qa && python3 -u signed-rollback.py restored' > restored.log
+python3 os-image/tests/verify-ab.py serial.log A:1.0.15 B:1.0.18 restore A:1.0.15
+python3 os-image/tests/signed-rollback.py compare baseline.log candidate.log restored.log
+```
+
+The final command compares evidence digests with their first appearance in the host logs.
+The test verifies both stays through the API, including the message, scheduled
+wake-up and actual bytes of each uploaded file. It also checks the boot identity,
+service health, image IDs, IPTV worker, saved portal title and gateway settings.
+Complete the run within 12 hours so the scheduled calls are still pending.
+This checks compatibility with the shared database across this pair of releases.
+Repeat for each update, especially when migrations change the schema.
+
+If a trial ends before the candidate phase starts, allow GRUB to select the
+prior slot. After it passes boot health, send the checks again and run
+`python3 -u signed-rollback.py fallback` inside /run/qa. Compare its baseline
+evidence digest with the original host log. For an early interruption use
+`A:1.0.15 B-cut A:1.0.15` as the serial sequence. Append the next trial and
+restore to the same sequence if reusing the disk. Never treat an interrupted
+boot as proof that the candidate ran successfully.
+
+The application image loader uses the shared Docker image store. A changed
+tag causes the previous Compose project to stop before import. An exact
+image ID in the cache can be retagged. On normal shutdown Compose removes
+containers and the project network while keeping the named PostgreSQL and
+media volumes. Keep persistent data in those volumes or shared state. Files
+written only to a container's writable layer will disappear on shutdown.
+
+For a failed fallback check followed by an automatic retry of the same
+release, include the failed attempt in the evidence. For example, use
+`A:1.0.15 B-cut A:1.0.15-retry A:1.0.15`. The retry requires a logged health
+failure with no other eligible slot, a restart and a final confirmation on the
+same version. An early interruption alone cannot establish the candidate
+version. Retain the installation transcript and signed root digest too.

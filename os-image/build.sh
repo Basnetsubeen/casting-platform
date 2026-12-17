@@ -314,57 +314,11 @@ echo "==> Staging appliance .env"
 cp "$ENV_FILE" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
 chmod 600 "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
 
-cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EOF'
-#!/bin/sh
-set -e
-for tarball in /opt/casting-platform/images/*.tar; do
-  read -r tag expected < "$tarball.id"
-  if [ "$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || true)" = "$expected" ]; then
-    echo "already loaded: $tag"
-  else
-    echo "loading: $tarball"
-    docker load -i "$tarball"
-    test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$expected"
-  fi
-done
-EOF
-chmod +x "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh"
-
-mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
-cat > "$LB_DIR/config/includes.chroot/etc/systemd/system/casting-platform-load-images.service" <<'EOF'
-[Unit]
-Description=Load casting-platform Docker images from the appliance image
-After=docker.service
-Before=casting-platform.service
-Requires=docker.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-TimeoutStartSec=45min
-ExecStart=/opt/casting-platform/load-images.sh
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-cat > "$LB_DIR/config/includes.chroot/etc/systemd/system/casting-platform.service" <<'EOF'
-[Unit]
-Description=casting-platform Docker Compose stack
-After=casting-platform-load-images.service
-Requires=casting-platform-load-images.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-WorkingDirectory=/opt/casting-platform
-TimeoutStartSec=10min
-ExecStart=/usr/bin/docker-compose up -d
-ExecStop=/usr/bin/docker-compose stop
-
-[Install]
-WantedBy=multi-user.target
-EOF
+# These files are tracked in includes.chroot. Keep one copy of the slot
+# transition logic so staging cannot overwrite it with an older startup policy.
+test -x "$stage/opt/casting-platform/load-images.sh"
+test -s "$stage/etc/systemd/system/casting-platform-load-images.service"
+test -s "$stage/etc/systemd/system/casting-platform.service"
 
 if [[ "${OS_STAGE_ONLY:-0}" == 1 ]]; then
   echo "==> Staged host services, Compose configuration and offline images"
