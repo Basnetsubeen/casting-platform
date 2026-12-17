@@ -1,3 +1,4 @@
+import { registerAutomation } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { visibility } from "./access.js";
@@ -145,6 +146,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!found) return reply.unauthorized();
   }
+  registerAutomation(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
@@ -174,7 +176,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       });
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
-    return reply.header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").code(204).send();
+    return reply.header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

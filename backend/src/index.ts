@@ -377,6 +377,13 @@ startReporter(
   roomDevices.observations,
   () => iptvHealth.refreshTargets(),
   monitor.signals,
+  { allowed: monitor.repairsAllowed, run: async service => {
+    switch (service) {
+      case "feeds": case "iptv-probe": return iptvHealth.restoreTargets();
+      case "iptv-hls": return hlsRoutes.recover();
+      case "portal-service": return app.reconciler.runChecked();
+    }
+  } },
 );
 registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);

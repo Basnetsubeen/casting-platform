@@ -16,7 +16,7 @@ const USAGE_DAYS = 90;
 export class WifiReconciler {
   private timer: NodeJS.Timeout | null = null;
   private kickTimer: NodeJS.Timeout | null = null;
-  private running: Promise<void> | null = null;
+  private running: Promise<boolean> | null = null;
   private again = false;
   private purgedDay = "";
 
@@ -29,6 +29,11 @@ export class WifiReconciler {
 
   /** Runs one pass; overlapping calls queue one follow-up pass instead of running in parallel. */
   async runOnce(): Promise<void> {
+    await this.runChecked();
+  }
+
+  /** Surface portal and store failures to the recovery worker. */
+  async runChecked(): Promise<boolean> {
     if (this.running) {
       this.again = true;
       return this.running;
@@ -36,11 +41,12 @@ export class WifiReconciler {
     this.running = this.pass().finally(() => {
       this.running = null;
     });
-    await this.running;
+    const ok = await this.running;
     if (this.again) {
       this.again = false;
-      await this.runOnce();
+      return this.runChecked();
     }
+    return ok;
   }
 
   /** Debounced runOnce, for right after a sign-in or staff change. */
@@ -62,14 +68,15 @@ export class WifiReconciler {
     this.timer = this.kickTimer = null;
   }
 
-  private async pass(): Promise<void> {
+  private async pass(): Promise<boolean> {
+    let ok = true;
     const now = this.now();
     let active: WifiSession[] = [];
     try {
       active = await this.endFinished(now);
     } catch (error) {
       this.log.error({ error }, "Wi-Fi reconcile: could not read sessions");
-      return;
+      return false;
     }
 
     try {
@@ -82,12 +89,14 @@ export class WifiReconciler {
       }
       await this.client.putAllowlist([...byIp.values()].map(({ mac, ip, downKbps, upKbps }) => ({ mac, ip, downKbps, upKbps })));
     } catch (error) {
+      ok = false;
       this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
     }
 
     try {
       await this.collectUsage(active, now);
     } catch (error) {
+      ok = false;
       this.log.error({ error }, "Wi-Fi reconcile: could not read usage counters");
     }
 
@@ -100,6 +109,7 @@ export class WifiReconciler {
         this.log.error({ error }, "Wi-Fi reconcile: could not purge old usage");
       }
     }
+    return ok;
   }
 
   /** Ends expired sessions and those on revoked or ended codes; returns the ones still active. */

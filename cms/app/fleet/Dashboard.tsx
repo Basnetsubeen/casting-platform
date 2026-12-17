@@ -1,3 +1,4 @@
+import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
 import { AlertsDetail, type HotelAlert } from "./Alerts";
@@ -492,7 +493,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   const [area, setArea] = useState("Hotels");
   useEffect(() => {
     const route = () => {
-      if (admin && location.hash === "#wifi") setArea("Guest Wi-Fi");
+      if (admin) setArea(location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
     };
     route();
     window.addEventListener("hashchange",route);
@@ -558,7 +559,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     go(1);
   };
   const home = () => {
-    if (location.hash === "#wifi") window.history.replaceState(window.history.state,"",location.pathname);
+    if (location.hash) window.history.replaceState(window.history.state,"",location.pathname);
     setArea("Hotels");
     show("");
     search("");
@@ -585,14 +586,14 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
           </button>
           <nav>
             {(admin
-              ? ["Hotels", "Guest Wi-Fi", "Bulk publish", "Users", "Audit log"]
+              ? ["Hotels", "Automation", "Guest Wi-Fi", "Bulk publish", "Users", "Audit log"]
               : demo
                 ? ["Hotels", "Bulk publish"]
                 : ["Hotels"]
             ).map((t) => (
               <button key={t} aria-pressed={t === area} onClick={() => {
-                  if (t === "Guest Wi-Fi" || location.hash === "#wifi")
-                    window.history.replaceState(window.history.state, "", location.pathname + (t === "Guest Wi-Fi" ? "#wifi" : ""));
+                  const hash = t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
+                  window.history.replaceState(window.history.state, "", location.pathname + hash);
                   if (t === "Hotels") home(); else setArea(t);
                 }}>
                 {t}
@@ -603,7 +604,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
         </div>
       </header>
       <main className="fl-wrap">
-        {area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+        {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
+          showHotel={id=>{home();show(id);}} />}
+        {area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">

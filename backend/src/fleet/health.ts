@@ -39,7 +39,8 @@ function predict(window: Point[]) {
         (minutes===1 ? " minute" : " minutes") + " if the decline continues"});
   }
   for (const id of end.verified) {
-    if (end.failed.includes(id)) continue;
+    // Keep the second interruption visible while the service is still down.
+    // Binary services such as the portal never send a warning state.
     const continuing = c.at-a.at >= 90000 && recent.slice(-3).every(p => p.degraded.includes(id));
     if (continuing) {
       findings.push({ id, reason: "Sustained degradation", evidence: "At least 3 consecutive degraded checks" });
@@ -97,7 +98,7 @@ export function assess(input: Signals | undefined, counts: Counts, stored: unkno
   return {
     serviceChecks: input.services.map(s=>s.id+":"+s.state), healthSimulated: simulated,
     healthScore: score, healthWindow: samples, forecastKeys, flagged,
-    healthReport: { at, simulated, losses, services: input.services, predictions,
+    healthReport: { at, simulated, repair: !!input.repair, losses, services: input.services, predictions,
       timeline: samples.map(p=>({at:p.at,score:p.score})) },
   };
 }

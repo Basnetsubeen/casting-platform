@@ -37,6 +37,7 @@ type Props = {
   children: (actions: (d: Device) => ReactNode) => ReactNode;
 };
 const verbs: Record<string, string> = {
+  repair: "Automatic recovery",
   publish: "Publication",
   rollback: "Rollback",
   diagnose: "Diagnostics",

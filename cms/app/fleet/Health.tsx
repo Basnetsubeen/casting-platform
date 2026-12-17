@@ -28,7 +28,7 @@ const actions: Record<string,[string,string]> = {
   nftables:["Firewall","Check the last confirmed gateway policy."],
   watchdog:["Watchdog","Review the appliance monitoring timer."],
 };
-const names = (key:string) => actions[key]?.[0] ?? key;
+export const names = (key:string) => actions[key]?.[0] ?? key;
 const penalties = {failed:"Failed checks",degraded:"Degraded checks",coverage:"Unverified checks",
   devices:"Devices",tablets:"Overdue iPads",recovery:"Backup readiness",incidents:"Critical incidents"};
 const state = {down:"Failed",warning:"Degraded",unknown:"Unverified",up:"Online"};

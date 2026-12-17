@@ -1,3 +1,4 @@
+import { record, validRepair } from "./automation.js";
 import { artIds, assetId, type Wireless } from "./wireless.js";
 import { createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
@@ -149,6 +150,12 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         where: { id: candidate.actorId },
         select: { role: true, active: true },
       });
+      if (candidate.kind==="repair" && !(await validRepair(tx,candidate))) {
+        const cancelled=await tx.fleetTask.updateMany({where:{id:candidate.id,state:"queued"},
+          data:{slot:null,state:"cancelled",finished:now(),outcome:"Policy, authority or local evidence changed."}});
+        if (cancelled.count) await record(tx,"Pickup blocked",hotelId+" · "+candidate.id,409);
+        return null;
+      }
       if (!user?.active || user.role !== "ADMINISTRATOR") {
         await tx.fleetTask.updateMany({
           where: { id: candidate.id, state: "queued" },
@@ -164,6 +171,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         await expire(tx, hotelId);
         return null;
       }
+      if (candidate.kind==="repair") await record(tx,"Repair claimed",hotelId+" · "+candidate.id);
       const { id, actor, payload, expires } = candidate;
       return { id, hotelId, actor, payload, expires };
     });
@@ -190,9 +198,14 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     if (!parsed.success) return reply.badRequest("Invalid result.");
     const hotelId = site(req),
       { id, state, outcome } = parsed.data;
-    const done = await db.fleetTask.updateMany({
-      where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
-      data: { state, outcome, finished: now(), slot: null },
+    const done = await db.$transaction(async tx=>{
+      const updated=await tx.fleetTask.updateMany({
+        where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
+        data: { state, outcome, finished: now(), slot: null },
+      });
+      if (updated.count && (await tx.fleetTask.findUnique({where:{id},select:{kind:true}}))?.kind==="repair")
+        await record(tx,"Repair result",hotelId+" · "+id+" · "+state,state==="completed"?202:409);
+      return updated;
     });
     if (!done.count) return reply.conflict("Action already closed.");
     return reply.code(204).send();

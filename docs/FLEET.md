@@ -27,15 +27,38 @@ Overlapping evidence can contribute to several deductions. A high score cannot r
 The hub stores up to 60 independent observations from the past hour per hotel. It inspects the last 15 minutes. Closely spaced observations within 30 seconds replace the latest point. Warnings need at least three observations spanning at least 90 seconds.
 
 - Three consecutive degraded readings spanning at least 90 seconds flag sustained degradation.
-- Two transitions from online to degraded or failed flag intermittent trouble. An unknown reading breaks a transition. Current failures are already shown in the service breakdown.
+- Two transitions from online to degraded or failed flag intermittent trouble. An unknown reading breaks a transition. The warning includes the second interruption while a service is down. Repairs require a live fault or degradation, even when a warning persists after the service comes back online.
 - Three strictly increasing counts of faulty endpoints or overdue iPads flag growth when the population is stable, at least three devices are monitored, the service is verified and the increase is at least five percentage points.
 - A score of 80 or more can trigger a projection below 80 when three comparable readings fall by at least five points overall, with new degradation or a rising fault count. The estimate uses the slower of the last two rates of decline and projects only ten minutes ahead. It is conditional on continued decline.
 
-These are dashboard advisories. They do not page staff, issue device commands or change watchdog settings. Validate thresholds against actual property incidents before relying on them for dispatch.
+### Automated incident response
+
+In the fleet console, sign in as an administrator and open **Automation → Configure rules**. Changes affect every enrolled hotel, including open incidents. A stale editor cannot overwrite a newer version. The settings start in dashboard alert mode with all repair actions unchecked. Start there and compare the forecasts with known incidents before enabling repairs. A score alone cannot trigger a repair.
+
+- The hub checks forecasts and open incidents every 15 seconds without an open browser. A fresh prediction at or below the opening score (default 100) opens one incident per hotel and service. The inbox links to the hotel's checks, displays the last score and identifies simulated readings.
+- An unacknowledged incident escalates if the score falls to the urgent threshold (default 65), a check fails, a repair fails or the deadline passes (default 10 minutes). The urgent threshold cannot exceed the opening threshold. Set a deadline between 1 minute and 24 hours. Existing incidents still need review after a threshold change.
+- **Acknowledge** records ownership and prevents new escalation and repair work on that incident. Disable automation to pause new alerts and responses across the fleet. A job already claimed may finish. A successful command alone never clears an incident. Two fresh healthy samples at least 30 seconds apart without a prediction confirm recovery. A changed source or enrollment closes the old record separately. Look under **History** for closed incidents.
+- Each repair requires an active administrator behind the current rule, a fresh degraded service, a matching forecast, a current enrollment and an eligible hotel. Enable remote actions on the hotel with `FLEET_REMOTE_ENABLED=1`. Its local monitor must allow active recovery. A hotel running an older reporter, with stale telemetry or without the local permission will not receive repairs. A simulated job cannot operate on a real signal.
+- Set 1–3 attempts per incident (default 1) and 5–1440 minutes between attempts for that hotel and service (default 30). The cooldown spans consecutive incidents. A queued job consumes an attempt, including when cancelled. Each hotel has a single command slot shared with manual actions and publications. The hotel writes a receipt before execution. A duplicate command ID cannot execute twice.
+- **Audit log** records rule versions and operators, incidents, holds, escalations, repair jobs, claims, outcomes, acknowledgments and closure. **Action history** at the hotel shows the repair receipt and outcome. Investigate a failed or unconfirmed repair before approving additional attempts.
+
+| Selectable service | Local action |
+|---|---|
+| TV and radio feeds or signal probe | Reload the saved targets and send them to the probe |
+| TV streaming | Retry one failed worker for an active channel with a viewer in the past 30 seconds |
+| Guest Wi-Fi | Run one session reconciliation and report portal sync errors |
+
+All other services, including casting, PMS, firewall and gateway, use alerts and escalation only. These rules cannot reboot a device, change network configuration, retune working streams or run arbitrary commands.
+
+### Optional fleet email
+
+Set `FLEET_SMTP_HOST`, `FLEET_SMTP_PORT`, `FLEET_SMTP_FROM`, `FLEET_ALERT_TO` and `FLEET_URGENT_TO` on the hub. Use separate comma-separated lists of up to ten addresses per group. Supply `FLEET_SMTP_USER` and `FLEET_SMTP_PASSWORD` from a protected environment when required. Port 465 uses implicit TLS. Other ports require STARTTLS. Recreate the fleet API and select urgent only or opening and escalation in **Configure rules**. Enabling delivery applies to future events.
+
+The mail worker checks every 30 seconds and batches up to 100 pending events per group. Digests include counts and directions to the console. Simulations never send email. The worker skips closed and acknowledged incidents and superseded opening notices. A rejected or interrupted send can retry after three minutes, up to four attempts. A partially accepted email may reach some recipients more than once. Check audit results and test with controlled recipients before deployment.
 
 ### Compatibility and privacy
 
-Apply both fleet health migrations, upgrade the hub and console, then upgrade appliances. Existing property reporting credentials continue to work. The hub advertises support via `x-fleet-health: 1`. The first heartbeat negotiates capabilities. The next heartbeat can include the most recent committed local monitor timestamp and up to 19 allowlisted service states. No guest information, alert text, stream addresses or credentials are added to the health payload. Simulated checks are identified in the UI and included in the displayed average when present.
+Apply both fleet health migrations and `20261217200000_fleet_automation`, upgrade the hub and console, then upgrade appliances. Existing property reporting credentials continue to work. The hub advertises support via `x-fleet-health: 1`. The first heartbeat negotiates capabilities. The next heartbeat can include the most recent committed local monitor timestamp and up to 19 allowlisted service states. No guest information, alert text, stream addresses or credentials are added to the health payload. Simulated checks are identified in the UI and included in the displayed average when present.
 
 Reports with a monitor sample older than 90 seconds or more than ten seconds ahead of the hub clock do not receive a score. No usable report, key rotation, revocation, backward timestamps, a switch between simulated and real data or a gap longer than three minutes breaks the prediction history. On a reporter restart, allow one handshake and three independent checks for fresh warnings. The normal report interval is about a minute. The console refreshes every 30 seconds.
 

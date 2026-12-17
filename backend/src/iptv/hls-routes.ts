@@ -140,5 +140,22 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     reply.raw.once("close", () => body.destroy()); // viewer left mid-segment: stop reading from iptv-hls
     return reply.send(body);
   });
-  return { viewers: () => tickets.viewers() };
+  // Retry one failed worker for an existing viewer. Never stop or retune
+  // a healthy stream, even if it has switched to an alternate source.
+  async function recover() {
+    const snapshot = await hls.status();
+    const failed = z.object({id:z.string(),state:z.literal("failed")});
+    for (const raw of snapshot?.channels ?? []) {
+      const parsed = failed.safeParse(raw);
+      if (!parsed.success || !tickets.hasRecentViewer(parsed.data.id)) continue;
+      const channel = await db.iptvChannel.findUnique({where:{id:parsed.data.id}});
+      if (!channel?.isActive) continue;
+      const settings = await getIptvSettings(db);
+      const plan = outsideLg(channel,settings);
+      if (!plan.order.length || !playsOutsideLg(plan.playsOn) || !tickets.hasRecentViewer(channel.id)) continue;
+      return (await hls.start(channel,plan.order,plan.aac,settings,plan.convert)) === "started";
+    }
+    return false;
+  }
+  return { viewers: () => tickets.viewers(), recover };
 }

@@ -107,6 +107,11 @@ export class ProbeHealth implements ChannelHealth {
     return (this.chain = this.chain.then(() => this.pushOnce()));
   }
 
+  async restoreTargets() {
+    await this.refreshTargets();
+    return this.pushed && this.targetCount > 0;
+  }
+
   private async pushOnce() {
     this.pushed = false;
     try {

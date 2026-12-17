@@ -2,7 +2,7 @@ import { applyWireless, PlanInUse } from "./wireless.js";
 import { applyRelease } from "./editions.js";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
-import { defaults, delivery, policy, policyId, type Outcome, type Operation } from "./commands.js";
+import { defaults, delivery, policy, policyId, type Outcome, type Operation, type Repair } from "./commands.js";
 
 export async function readPolicy(db: Prisma.TransactionClient) {
   const row = await db.siteConfig.findUnique({ where: { id: policyId } });
@@ -85,7 +85,7 @@ async function apply(db: PrismaClient, c: Exclude<Operation, { device: string }>
   return done("Hotel lineup updated.");
 }
 
-export async function execute(db: PrismaClient, hotelId: string, raw: unknown, call: DeviceCall) {
+export async function execute(db: PrismaClient, hotelId: string, raw: unknown, call: DeviceCall, heal?: (job: Repair) => Promise<boolean>) {
   const task = delivery.parse(raw);
   if (task.hotelId !== hotelId || Date.parse(task.expires) <= Date.now())
     throw Error("Wrong hotel or expired action");
@@ -119,10 +119,14 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
       })) };
     }
     if ("batchId" in c) return { id, ...(await applyRelease(db, hotelId, id, c)) };
-    result = "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
+    result = c.kind === "repair" ? (heal && await heal(c)
+      ? done("Repair submitted. Awaiting fresh service checks.")
+      : failed("Local safety check refused repair or no eligible work."))
+      : "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
   } catch (err) {
     result = failed(
-      err instanceof PlanInUse ? "Cannot remove a plan linked to codes or sessions. Publish a replacement instead."
+      c.kind === "repair" ? "Local repair failed."
+      : err instanceof PlanInUse ? "Cannot remove a plan linked to codes or sessions. Publish a replacement instead."
       : "wifi" in c ? "Wi-Fi update rejected. Check local plans and newer changes before previewing again."
       : "device" in c
         ? "Device manager unavailable. Check the hotel connection."

@@ -39,6 +39,7 @@ const db = {
   },
 };
 const hls = {
+  status: vi.fn(async () => ({channels:[{id:"c1",state:"failed"}]})),
   start: vi.fn(async () => "started"),
   stop: vi.fn(async () => {}),
   fetchFile: vi.fn(async () => ({ status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\n"]) })),
@@ -303,6 +304,19 @@ it("the retry waits until the freed channel has stopped", async () => {
   expect(order[0]).toBe("stopped");
   expect(order).toContain("retry");
   hls.stop.mockReset();
+});
+
+it("retries only failed streams with a recent active viewer", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  expect(await routes.recover()).toBe(false);
+  await live(url, TV_IP);
+  hls.status.mockResolvedValueOnce({channels:[{id:"c1",state:"ready"}]});
+  expect(await routes.recover()).toBe(false);
+  expect(await routes.recover()).toBe(true);
+  t += 30_000;
+  expect(await routes.recover()).toBe(false);
+  expect(hls.start).toHaveBeenCalledTimes(2);
+  expect(hls.stop).not.toHaveBeenCalled();
 });
 
 it("viewers() on the registration counts recent /live fetches", async () => {

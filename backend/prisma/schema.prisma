@@ -664,3 +664,43 @@ model Alert {
   @@index([clearedAt])
   @@index([key, clearedAt])
 }
+
+model FleetIncident {
+  id String @id @default(cuid())
+  hotelId String
+  service String
+  slot String? @unique
+  opened DateTime @default(now())
+  reason String
+  score Int
+  simulated Boolean
+  escalated DateTime?
+  ackBy String?
+  ackAt DateTime?
+  closed DateTime?
+  goodAt DateTime?
+  attempts Int @default(0)
+  attempted DateTime?
+  taskId String?
+  status String
+  @@index([closed, escalated, opened])
+  @@index([hotelId, service, attempted])
+}
+
+model FleetPolicy {
+  id String @id
+  version Int
+  settings Json
+  actor String
+  actorId String
+}
+
+model FleetNotice {
+  id String @id
+  incidentId String
+  urgent Boolean
+  state String
+  attempts Int @default(0)
+  due DateTime @default(now())
+  @@index([state, due])
+}

@@ -126,6 +126,9 @@ describe("WifiReconciler.runOnce", () => {
     client.failPut = true;
     await expect(reconciler.runOnce()).resolves.toBeUndefined();
     expect(logs.join(" ")).toMatch(/allowlist/i);
+    expect(await reconciler.runChecked()).toBe(false);
+    client.failPut = false;
+    expect(await reconciler.runChecked()).toBe(true);
   });
 
   it("purges usage older than 90 days once per day", async () => {

@@ -1,0 +1,269 @@
+import { enqueue,dispatch,mailReady } from "./notifications.js";
+import { randomUUID } from "node:crypto";
+import { Prisma, type PrismaClient, type FleetIncident, type FleetTask } from "@prisma/client";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { repair, repairService } from "./commands.js";
+import { serviceId } from "../alerts/signals.js";
+
+type Tx = Prisma.TransactionClient;
+const id = "predictions";
+const percent = z.number().int().min(0).max(100);
+export const policy = z.strictObject({
+  email:z.enum(["off","urgent","all"]).default("off"), enabled:z.boolean(), threshold:percent, urgent:percent, delay:z.number().int().min(1).max(1440),
+  cooldown:z.number().int().min(5).max(1440), limit:z.number().int().min(1).max(3),
+  services:z.array(repairService).max(4).refine(a=>new Set(a).size===a.length),
+}).refine(p=>p.urgent<=p.threshold);
+const defaults = {email:"off",enabled:true,threshold:100,urgent:65,delay:10,cooldown:30,limit:1,services:[]};
+const minute = 60000;
+async function rules(tx:Tx) {
+  const row = await tx.fleetPolicy.findUnique({where:{id}});
+  return row ? {...row,settings:policy.parse(row.settings)} :
+    {id,actor:"Default",actorId:"",version:0,settings:defaults as z.infer<typeof policy>};
+}
+type Rule = Awaited<ReturnType<typeof rules>>;
+export async function record(tx:Tx, action:string, target:string, status=200, username="Fleet automation") {
+  await tx.auditEvent.create({data:{username,method:"AUTO",route:"/fleet/automation/"+action,
+    target:action+" · "+target,status}});
+}
+const label = (i:FleetIncident) => [i.hotelId,i.service,i.id].join(" · ");
+const snapshot = z.object({at:z.number(), repair:z.boolean().optional(),
+  predictions:z.array(z.object({id:serviceId,reason:z.string()}))});
+const select = {id:true,keyHash:true,received:true,healthScore:true,healthReport:true,healthSimulated:true,
+  serviceChecks:true,forecastKeys:true} as const;
+type Hotel = Prisma.FleetHotelGetPayload<{select:typeof select}>;
+function fresh(h:Hotel,now:number) {
+  const r = snapshot.safeParse(h.healthReport);
+  if (!r.success || !h.received || h.healthScore===null || !h.keyHash || now-h.received.getTime()>180000 ||
+      r.data.at>now+10000 || now-r.data.at>150000) return;
+  return r.data;
+}
+
+async function permitted(tx:Tx, rule:Rule, h:Hotel, i:FleetIncident, now:number) {
+  const s = repairService.safeParse(i.service);
+  if (!s.success || !rule.settings.services.includes(s.data)) return "Alert only";
+  if (!rule.settings.enabled || i.closed || i.ackAt || h.healthScore===null || h.healthScore>rule.settings.threshold ||
+      !h.forecastKeys.includes(i.service) || i.simulated!==h.healthSimulated ||
+      !h.serviceChecks.some(v=>v===i.service+":warning" || v===i.service+":down")) return "No active repair condition";
+  if (!fresh(h,now)?.repair) return "Awaiting local permission";
+  const actor = await tx.user.findUnique({where:{id:rule.actorId},select:{role:true,active:true}});
+  return actor?.active && actor.role==="ADMINISTRATOR" ? null : "Administrator access revoked";
+}
+
+// Called under the same property row lock used to claim a manual action.
+export async function validRepair(tx:Tx, job:FleetTask) {
+  const p=repair.safeParse(job.payload);
+  if (!p.success) return false;
+  const rule=await rules(tx);
+  const incident=await tx.fleetIncident.findUnique({where:{id:p.data.incident}});
+  const h=await tx.fleetHotel.findUnique({where:{id:job.hotelId},select});
+  return !!(h && incident && incident.hotelId===h.id && incident.taskId===job.id &&
+    incident.service===p.data.service && p.data.simulated===h.healthSimulated && rule.version===p.data.version &&
+    job.actorId===rule.actorId && !(await permitted(tx,rule,h,incident,Date.now())));
+}
+
+async function update(tx:Tx,h:Hotel,i:FleetIncident,rule:Rule,at:Date) {
+  const now=at.getTime(), cfg=rule.settings, report=fresh(h,now);
+  const predicted=!!report && h.forecastKeys.includes(i.service);
+  const state=h.serviceChecks.find(s=>s.startsWith(i.service+":"))?.split(":")[1];
+  const good=report && state==="up" && !predicted;
+  const elapsed=good && i.goodAt ? report.at-i.goodAt.getTime() : null;
+  const closed=!h.keyHash || (report && i.simulated!==h.healthSimulated) ? "Enrollment or source changed" :
+    elapsed!==null && elapsed>=30000 && elapsed<=180000 ? "Verified healthy" : null;
+  const job=i.taskId ? await tx.fleetTask.findUnique({where:{id:i.taskId}}) : null;
+  const patch:Prisma.FleetIncidentUpdateInput={};
+  if (report && h.healthScore!==i.score) patch.score=h.healthScore!;
+  let status = i.status;
+  let failed=false;
+  let recorded="";
+  if (job && job.slot && job.expires<=at) {
+    const final=job.state==="claimed"?"unconfirmed":"expired";
+    const done=await tx.fleetTask.updateMany({where:{id:job.id,state:job.state,slot:h.id},
+      data:{state:final,finished:at,slot:null,outcome:"Repair deadline elapsed."}});
+    if (!done.count) return;
+    job.state=final;job.slot=null;
+  }
+  if (job && !job.slot) {
+    failed=job.state!=="completed";
+    status=failed ? "Repair "+job.state : "Awaiting verification";
+    await record(tx,status,label(i)+" · "+job.id,failed?409:202);
+    recorded=status;
+    patch.taskId=null;
+  }
+  if (closed) {
+    patch.slot=null;patch.closed=at;status=closed;
+  } else {
+    if (good && (elapsed===null || elapsed<0 || elapsed>180000)) patch.goodAt=new Date(report.at);
+    if (!good && i.goodAt) patch.goodAt=null;
+    if (cfg.enabled && !good && !i.escalated && !i.ackAt && (failed || (report && (h.healthScore!<=cfg.urgent || state==="down")) ||
+        now-i.opened.getTime()>=cfg.delay*minute)) {
+      patch.escalated=at;
+      if (cfg.email!=="off") await enqueue(tx,i.id,true,i.simulated);
+      await record(tx,"Escalated",label(i)+" · "+(failed?"Recovery failed":!report?"No fresh checks":"Score or deadline"));
+    }
+    if (!job?.slot && !i.ackAt && !failed) {
+      if (!cfg.enabled) status="Paused";
+      else if (!report || !state || state==="unknown") status="Awaiting fresh checks";
+      else if (good) status="Confirming recovery";
+      else if (state==="up") status="Monitoring for recurrence";
+      else if (!predicted) status="Fault still present";
+      else if (i.attempts>=cfg.limit) {
+        if (!job && status!=="Awaiting verification" && !status.startsWith("Repair ")) status="Attempt limit reached";
+      } else if (!job) {
+        const hold = await permitted(tx,rule,h,i,now);
+        if (hold) status=hold;
+        else {
+          const cooldown = await tx.fleetIncident.findFirst({where:{hotelId:h.id,service:i.service,
+            attempted:{gt:new Date(now-cfg.cooldown*minute)}},select:{id:true}});
+          if (cooldown) status="Cooldown";
+          else {
+            const taskId=randomUUID();
+            const inserted=await tx.fleetTask.createMany({skipDuplicates:true,data:[{
+              id:taskId,hotelId:h.id,slot:h.id,actor:rule.actor,actorId:rule.actorId,kind:"repair",
+              target:"Automatic recovery · "+i.service,state:"queued",expires:new Date(now+90000),
+              payload:{kind:"repair",incident:i.id,service:i.service,simulated:i.simulated,version:rule.version},
+            }]});
+            if (inserted.count) {
+              patch.taskId=taskId;patch.attempts={increment:1};patch.attempted=at;
+              status="Repair queued";
+              await record(tx,"Queued",label(i)+" · "+taskId+" · rule "+rule.version+" by "+rule.actor,202);
+            } else status="Hotel busy";
+          }
+        }
+      }
+    }
+  }
+  if (status!==i.status) {
+    patch.status=status;
+    if (status!==recorded) await record(tx,status,label(i));
+  }
+  if (Object.keys(patch).length) await tx.fleetIncident.update({where:{id:i.id},data:patch});
+}
+
+export async function review(tx:Tx, hotelId:string, at:Date) {
+  const locked=await tx.$queryRaw<{id:string}[]>`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE SKIP LOCKED`;
+  if (!locked.length) return;
+  const h=await tx.fleetHotel.findUniqueOrThrow({where:{id:hotelId},select});
+  const rule=await rules(tx);
+  const incidents=await tx.fleetIncident.findMany({where:{hotelId,closed:null},orderBy:{opened:"asc"}});
+  const report=fresh(h,at.getTime());
+  if (rule.settings.enabled && report && h.healthScore!<=rule.settings.threshold) {
+    for (const service of h.forecastKeys) {
+      if (incidents.some(i=>i.service===service)) continue;
+      const reason=report.predictions.find(p=>p.id===service)?.reason;
+      if (!reason) continue;
+      const i=await tx.fleetIncident.create({data:{hotelId,service,opened:at,slot:hotelId+":"+service,
+        score:h.healthScore!,reason,simulated:h.healthSimulated,status:"New"}});
+      await record(tx,"Alert opened",label(i)+" · "+reason+" · score "+i.score);
+      if (rule.settings.email==="all") await enqueue(tx,i.id,false,i.simulated);
+      incidents.push(i);
+    }
+  }
+  for (const i of incidents) await update(tx,h,i,rule,at);
+}
+
+export async function sweep(db:PrismaClient, at=new Date()) {
+  const rows=await db.$queryRaw<{id:string}[]>`
+    SELECT id FROM "FleetHotel" WHERE cardinality("forecastKeys")>0 AND received>=${new Date(+at-180000)}
+    UNION SELECT "hotelId" FROM "FleetIncident" WHERE closed IS NULL`;
+  let errors=0;
+  async function worker() {
+    for(let row=rows.pop();row;row=rows.pop()) {
+      const key=row.id;
+      try {await db.$transaction(tx=>review(tx,key,at));} catch {errors++;}
+    }
+  }
+  await Promise.all(Array.from({length:4},worker));
+  if (errors) throw Error(errors+" hotel evaluations failed");
+}
+
+export function startAutomation(app:FastifyInstance, db:PrismaClient) {
+  let running=false;
+  const run=async()=>{
+    if (running) return;
+    running=true;
+    try {await sweep(db);} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
+    finally {running=false;}
+  };
+  let mailing=false;
+  const notify=async()=>{
+    if(mailing || !mailReady()) return;
+    mailing=true;
+    try {
+      const config=await rules(db);
+      if(config.settings.enabled && config.settings.email!=="off") await dispatch(db);
+    } catch {app.log.error("Fleet mail cycle failed.");}
+    finally {mailing=false;}
+  };
+  const mailTimer=setInterval(notify,30000);
+  mailTimer.unref();
+  const timer=setInterval(run,15000);
+  timer.unref();
+  app.addHook("onClose",async()=>{clearInterval(timer);clearInterval(mailTimer);});
+  void run();
+}
+
+type Guard=(req:FastifyRequest,reply:FastifyReply)=>Promise<unknown>;
+export function registerAutomation(app:FastifyInstance,db:PrismaClient,admin:Guard) {
+  const path="/api/fleet/automation";
+  app.get(path,{preHandler:admin},async(req,reply)=>{
+    const params=z.strictObject({page:z.coerce.number().int().min(1).max(100000).default(1),
+      view:z.enum(["open","urgent","closed"]).default("open")}).safeParse(req.query);
+    if (!params.success) return reply.badRequest("Invalid incident search.");
+    const {view,page}=params.data;
+    const where={closed:view==="closed"?{not:null}:null,...(view==="urgent"?{escalated:{not:null},ackAt:null}:{})};
+    const [rule,open,urgent,total,rows]=await Promise.all([rules(db),
+      db.fleetIncident.count({where:{closed:null}}),
+      db.fleetIncident.count({where:{closed:null,escalated:{not:null},ackAt:null}}),
+      db.fleetIncident.count({where}),
+      db.fleetIncident.findMany({where,take:25,skip:(page-1)*25,orderBy:view==="closed"?[{closed:"desc"},{id:"asc"}]:
+        [{escalated:{sort:"desc",nulls:"last"}},{opened:"desc"},{id:"asc"}]})]);
+    const names=new Map((await db.fleetHotel.findMany({where:{id:{in:rows.map(i=>i.hotelId)}},
+      select:{id:true,name:true}})).map(h=>[h.id,h.name]));
+    return {mailReady:mailReady(),version:rule.version,settings:rule.settings,actor:rule.actor,open,urgent,total,
+      rows:rows.map(i=>({...i,name:names.get(i.hotelId)??i.hotelId}))};
+  });
+  app.post(path,{preHandler:admin},async(req,reply)=>{
+    const parsed=z.strictObject({version:z.number().int().min(0).max(2147483646),settings:policy}).safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Check rule values, limits and service selections.");
+    const {version,settings}=parsed.data;
+    if (settings.email!=="off" && !mailReady()) return reply.badRequest("Configure fleet email delivery first.");
+    const actor=req.account!.username;
+    const saved=await db.$transaction(async tx=>{
+      const data={version:version+1,settings,actor,actorId:req.account!.id};
+      const write=version===0?await tx.fleetPolicy.createMany({data:[{id,...data}],skipDuplicates:true}):
+        await tx.fleetPolicy.updateMany({where:{id,version},data});
+      if (!write.count) return false;
+      const cancelled=settings.enabled && settings.email==="all" ? 0 : await tx.fleetNotice.updateMany({where:{state:"pending",
+        ...(settings.enabled && settings.email!=="off" ? {urgent:false} : {})},
+        data:{state:"closed"}}).then(v=>v.count);
+      if (cancelled) await record(tx,"Pending email notices cancelled",String(cancelled),200,actor);
+      await record(tx,"Rules saved","v"+data.version+" · "+JSON.stringify(settings),200,actor);
+      return true;
+    });
+    if (!saved) return reply.conflict("Another admin changed these rules. Reload before saving.");
+    return {version:version+1};
+  });
+  app.post(path+"/:id/ack",{preHandler:admin},async(req,reply)=>{
+    const key=(req.params as {id:string}).id;
+    const expected=z.strictObject({urgent:z.boolean()}).safeParse(req.body);
+    if (!expected.success) return reply.badRequest("Refresh the incident.");
+    const result=await db.$transaction(async tx=>{
+      const incident=await tx.fleetIncident.findUnique({where:{id:key}});
+      if (!incident) return false;
+      await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${incident.hotelId} FOR UPDATE`;
+      const saved=await tx.fleetIncident.updateMany({where:{id:key,ackAt:null,closed:null,
+        escalated:expected.data.urgent?{not:null}:null},data:{ackBy:req.account!.username,ackAt:new Date()}});
+      if (!saved.count) return false;
+      if (incident.taskId) {
+        const cancelled=await tx.fleetTask.updateMany({where:{id:incident.taskId,state:"queued"},
+          data:{state:"cancelled",slot:null,finished:new Date(),outcome:"Incident acknowledged."}});
+        if (cancelled.count) await record(tx,"Repair cancelled after acknowledgement",incident.taskId,200,req.account!.username);
+      }
+      await record(tx,"Acknowledged",label(incident),200,req.account!.username);
+      return true;
+    });
+    if (!result) return reply.conflict("Incident changed. Review it again.");
+    return reply.code(204).send();
+  });
+}

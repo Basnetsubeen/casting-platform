@@ -1,0 +1,45 @@
+.fa-banner,.fa-banner span,.fa-mode,.fa-tabs,.fa-mail,.fa form label {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fa-banner {width:100%;background:#fff5df;color:#734213;border:1px solid #edd59e;padding:13px 20px;font-weight:650;border-radius:12px;margin-bottom:20px;cursor:pointer}
+.fa-banner span {margin-left:auto}
+.fa {display:grid;gap:18px;overflow-wrap:anywhere}
+.fa h1,.fa h2,.fa h3,.fa p {margin:0}
+.fa h1 {font-size:30px;letter-spacing:-1px}
+.fa p,.fa small,.fa-mail span {color:var(--muted)}
+.fa small {display:block;font-size:13px;margin-top:4px}
+.fa-mode {background:#0a3638;color:white;padding:16px 22px;border-radius:12px;font-weight:600}
+.fa-mode svg {color:#6fe5be}
+.fa-mode span {color:#c3dfd8;font-weight:400;margin-left:12px}
+.fa-mode span:last-child {margin-left:auto}
+.fa .fl-panel {padding:22px}
+.fa article {display:grid;align-items:center;grid-template-columns:1fr 1.7fr 1.2fr 1.4fr 130px;gap:16px;padding:22px 0;border-top:1px solid var(--line)}
+.fa article:last-child {padding-bottom:0}
+.fa .fl-name {color:var(--accent);font-size:16px;text-align:left}
+.fa-tag {display:inline-block;font-size:12px;letter-spacing:.04em;border-radius:5px;background:#eaf2f3;padding:3px 9px}
+.fa-tag[data-urgent=true] {color:#a12b19;background:#ffedea}
+.fa-tabs {margin-bottom:18px}
+.fa-tabs button {border:0;background:transparent;cursor:pointer;color:var(--muted);border-radius:8px;font-weight:600;padding:10px 14px}
+.fa-tabs button[aria-pressed=true] {background:#daf5ea;color:#075c50}
+.fa form {display:grid;gap:14px}
+.fa-fields,.fa-options {display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.fa-options {grid-template-columns:1fr 1fr}
+.fa form label {font-weight:550}
+.fa input[type=number],.fa select {font:inherit;color:inherit;border:1px solid #bccfd0;padding:10px;border-radius:7px;background:white}
+.fa input[type=number] {width:100%}
+.fa input[type=checkbox] {accent-color:var(--accent);width:18px;height:18px;margin:0}
+.fa [role=status]:empty {display:none}
+.fa [role=alert] {color:#a12b19}
+@media(max-width:1080px){
+  .fa article,.fa-fields {grid-template-columns:1fr 1fr}
+  .fa article .fl-btn {justify-self:start}
+  .fl-top nav button {height:46px}
+  .fl-top nav {gap:0 16px;align-self:center}
+}
+@media(max-width:700px){
+  .fa .fl-panel {padding:14px}
+  .fa article,.fa-fields,.fa-options {grid-template-columns:minmax(0,1fr)}
+  .fa form label {flex-wrap:nowrap}
+  .fa-fields label,.fa-mail label {flex-direction:column;align-items:start}
+  .fa-tabs {gap:2px}
+  .fa-tabs button {padding:10px}
+  .fa-mode span,.fa-mode span:last-child {margin:0}
+}

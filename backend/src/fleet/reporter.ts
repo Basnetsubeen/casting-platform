@@ -1,3 +1,4 @@
+import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
@@ -71,6 +72,7 @@ export function startReporter(
   observations: () => Observation[],
   refreshTargets?: () => Promise<void>,
   signals?: () => Report["signals"],
+  healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
 ) {
   let config;
   try {
@@ -142,12 +144,18 @@ export function startReporter(
             throw Error();
           }
           return res.json();
+        }, async job => {
+          const sample = signals?.();
+          if (!sample || !healing?.allowed() || !!sample.simulated !== job.simulated ||
+              Date.now()-sample.checkedAt > 90000 || sample.checkedAt>Date.now()+10000 ||
+              !sample.services.some(s=>s.id===job.service && (s.state==="warning" || s.state==="down"))) return false;
+          return healing.run(job.service);
         });
         const payload = (task as { payload: { kind: string; changes?: { wifi?: Wireless } } }).payload;
         if (payload.kind === "publish" && payload.changes?.wifi) {
           knownArt = result.state === "completed" ? artIds(payload.changes.wifi) : [];
         }
-        if (result.state === "completed") void refreshTargets?.().catch(() => {});
+        if (result.state === "completed" && payload.kind !== "repair") void refreshTargets?.().catch(() => {});
         // Publish the new configuration before waking the operator's dashboard.
         if (!stopped) {
           if (sending) await inFlight;
@@ -170,7 +178,7 @@ export function startReporter(
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
-    includeSignals = false,
+    includeSignals = false, allowRepair = false,
     includeAlerts = false;
   async function heartbeat() {
     sending = true;
@@ -190,11 +198,12 @@ export function startReporter(
         includeRecovery ? readRecovery() : undefined,
         includeAlerts ? openAlerts(db) : undefined,
       ]);
+      const sample = includeSignals ? signals?.() : undefined;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
-        signals: includeSignals ? signals?.() : undefined,
+        signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
         ...(alerts ? { alerts } : {}),
         controls: observations(),
@@ -243,6 +252,7 @@ export function startReporter(
       await res.body?.cancel();
       if (res.status === 400) includeRecovery = includeAlerts = includeSignals = false;
       if (res.status !== 204) throw Error();
+      allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";

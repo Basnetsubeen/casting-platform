@@ -27,6 +27,8 @@ it("detects degradation, intermittent services and rising device faults from ind
   const bad = chain(["warning","warning","warning"]);
   expect(bad.healthScore).toBe(92);
   expect(bad.forecastKeys).toEqual(["casting-proxy"]);
+  expect(chain(["up","down","up","down"]).forecastKeys).toEqual(["casting-proxy"]);
+  expect(chain(["up","down","down","down"]).forecastKeys).toEqual([]);
   expect(chain(["up","down","up","down","up"]).forecastKeys).toEqual(["casting-proxy"]);
   expect(chain(["up","up","up"],first,60000,[0,1,2]).forecastKeys).toEqual(["device-manager"]);
   expect(chain(["up","up","up"],first,60000,[0,2,1]).forecastKeys).toEqual([]);
