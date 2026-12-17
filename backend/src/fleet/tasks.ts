@@ -1,0 +1,200 @@
+import { artIds, assetId, type Wireless } from "./wireless.js";
+import { createHash } from "node:crypto";
+import type { PrismaClient, Prisma } from "@prisma/client";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { z } from "zod";
+import { historyFields, operation, result } from "./commands.js";
+import type { inventory } from "./report.js";
+
+type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+const site = (req: FastifyRequest) => (req.params as { id: string }).id;
+const request = z.object({ id: z.guid(), payload: operation }).strict();
+const senderHash = (req: FastifyRequest) =>
+  createHash("sha256").update(req.headers.authorization!.slice(7)).digest("hex");
+const now = () => new Date();
+export async function expire(tx: Prisma.TransactionClient, hotelId: string, revoked = false) {
+  return closeTasks(tx, { hotelId, slot: hotelId }, revoked);
+}
+export async function expireMany(tx: Prisma.TransactionClient, ids: string[]) {
+  if (ids.length) await closeTasks(tx, { slot: { in: ids } }, false);
+}
+async function closeTasks(tx: Prisma.TransactionClient, scope: Prisma.FleetTaskWhereInput, revoked: boolean) {
+  const where = { ...scope, ...(!revoked && { expires: { lte: now() } }) };
+  for (const state of ["queued", "claimed"])
+    await tx.fleetTask.updateMany({
+      where: { ...where, state },
+      data: {
+        state: state === "claimed" ? "unconfirmed" : revoked ? "cancelled" : "expired",
+        slot: null,
+        finished: now(),
+        outcome:
+          state === "claimed"
+            ? "Result not received. Check the hotel before retrying."
+            : revoked
+              ? "Reporting key changed."
+              : "Not collected before expiry.",
+      },
+    });
+}
+
+const pollHints = z.object({ knownArt: z.array(assetId).max(2) });
+
+// A content hash identifies immutable bytes. Share in-flight reads across hotel
+// polls on this server. Four entries bound the cache even with 4 MiB uploads.
+export function artworkReader(db: PrismaClient) {
+  type Encoded = { mime: string; dataBase64: string };
+  const cache = new Map<string, Promise<Encoded>>();
+  return (id: string) => {
+    const hit = cache.get(id);
+    if (hit) return hit;
+    if (cache.size >= 4) cache.delete(cache.keys().next().value!);
+    const pending = db.portalAsset
+      .findUniqueOrThrow({ where: { id } })
+      .then((a) => ({ mime: a.mime, dataBase64: a.data.toString("base64") }))
+      .catch((error) => {
+        if (cache.get(id) === pending) cache.delete(id);
+        throw error;
+      });
+    cache.set(id, pending);
+    return pending;
+  };
+}
+
+export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Check, sender: Check) {
+  const artwork = artworkReader(db);
+  const endpoint = "/api/fleet/hotels/:id/actions";
+  app.get(endpoint, { preHandler: admin }, async (req) => {
+    const hotelId = site(req);
+    const open = await db.fleetTask.findUnique({ where: { slot: hotelId }, select: { expires: true } });
+    if (open && open.expires <= now()) await expire(db, hotelId);
+    return db.fleetTask.findMany({
+      where: { hotelId },
+      select: historyFields,
+      orderBy: { created: "desc" },
+      take: 50,
+    });
+  });
+
+  app.post(endpoint, { preHandler: admin }, async (req, reply) => {
+    const parsed = request.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
+    const { id, payload } = parsed.data;
+    const hotelId = site(req),
+      actor = req.account!;
+    const response = await db.$transaction(async (tx) => {
+      // Serialize enrollment changes, validation and queue admission for this hotel.
+      await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE`;
+      const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
+      if (!hotel?.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000)
+        return "Hotel is not reporting.";
+      const inv = hotel.inventory as ReturnType<typeof inventory>["inventory"];
+      if (!inv?.configuration) return "Remote management is disabled at this hotel.";
+      let target = "Room iPads";
+      if ("device" in payload) {
+        const d = inv.devices.find((d) => d.id === payload.device && d.room === payload.room);
+        if (!d || hotel.managerDown) return "Device is no longer assigned or the device manager is offline.";
+        if (payload.kind === "restart" && !["android-tv", "chromecast"].includes(d.platform))
+          return "Restart unavailable for this platform.";
+        target = (d.room ? "Room " + d.room : "Unassigned") + " · " + d.id;
+      } else if (payload.kind === "policy") {
+        if (payload.settings.version !== inv.configuration.policy.version)
+          return "Reload the hotel settings.";
+      } else {
+        const lineup = inv.configuration.channels;
+        const before = "id" in payload ? lineup.find((c) => c.id === payload.id) : undefined;
+        if ("id" in payload && before?.version !== payload.version)
+          return "The channel has changed. Reload it.";
+        if (
+          "channel" in payload &&
+          lineup.some((c) => c.number === payload.channel.number && c.id !== before?.id)
+        )
+          return "Channel number already used.";
+        const row = "channel" in payload ? payload.channel : before!;
+        target = row.kind + " " + row.number + " · " + row.name;
+      }
+      await expire(tx, hotelId);
+      const queued = await tx.fleetTask.createMany({
+        data: [
+          {
+            id,
+            hotelId,
+            actorId: actor.id,
+            actor: actor.username,
+            kind: payload.kind,
+            target,
+            payload,
+            slot: hotelId,
+            state: "queued",
+            expires: new Date(Date.now() + 90000),
+          },
+        ],
+        skipDuplicates: true,
+      });
+      return queued.count ? null : "Action already submitted or another operation is in progress.";
+    });
+    if (response) return reply.conflict(response);
+    return reply.code(202).send({ id });
+  });
+
+  app.post("/api/fleet/report/:id/next", { onRequest: sender }, async (req, reply) => {
+    const hotelId = site(req);
+    const candidate = await db.fleetTask.findUnique({ where: { slot: hotelId } });
+    if (!candidate || candidate.state !== "queued") return reply.code(204).send();
+    const job = await db.$transaction(async (tx) => {
+      const valid = await tx.$queryRaw<
+        { id: string }[]
+      >`SELECT id FROM "FleetHotel" WHERE id=${hotelId} AND "keyHash"=${senderHash(req)} FOR UPDATE`;
+      if (!valid.length) return null;
+      const user = await tx.user.findUnique({
+        where: { id: candidate.actorId },
+        select: { role: true, active: true },
+      });
+      if (!user?.active || user.role !== "ADMINISTRATOR") {
+        await tx.fleetTask.updateMany({
+          where: { id: candidate.id, state: "queued" },
+          data: { slot: null, state: "cancelled", finished: now(), outcome: "Administrator access revoked." },
+        });
+        return null;
+      }
+      const claimed = await tx.fleetTask.updateMany({
+        where: { id: candidate.id, state: "queued", slot: hotelId, expires: { gt: now() } },
+        data: { state: "claimed", claimed: now(), expires: new Date(Date.now() + 120000) },
+      });
+      if (!claimed.count) {
+        await expire(tx, hotelId);
+        return null;
+      }
+      const { id, actor, payload, expires } = candidate;
+      return { id, hotelId, actor, payload, expires };
+    });
+    if (!job) return reply.code(204).send();
+    // Artwork is stored once at the hub, never duplicated in a task or audit log.
+    const payload = job.payload as { changes?: { wifi?: Wireless }; restore?: string };
+    if (!payload.restore && payload.changes?.wifi) {
+      // Only the authenticated hotel's claimed job can select assets.
+      // Older reporters send {} and receive the complete set.
+      const hints = pollHints.safeParse(req.body);
+      const ids = artIds(payload.changes.wifi).filter(
+        (id) => !hints.success || !hints.data.knownArt.includes(id),
+      );
+      if (ids.length) {
+        const art = await Promise.all(ids.map(artwork));
+        return { ...job, payload: { ...payload, art } };
+      }
+    }
+    return job;
+  });
+
+  app.post("/api/fleet/report/:id/result", { onRequest: sender }, async (req, reply) => {
+    const parsed = result.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Invalid result.");
+    const hotelId = site(req),
+      { id, state, outcome } = parsed.data;
+    const done = await db.fleetTask.updateMany({
+      where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
+      data: { state, outcome, finished: now(), slot: null },
+    });
+    if (!done.count) return reply.conflict("Action already closed.");
+    return reply.code(204).send();
+  });
+}

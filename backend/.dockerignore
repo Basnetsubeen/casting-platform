@@ -1,0 +1,10 @@
+node_modules
+.next
+dist
+coverage
+.env
+.env.*
+*.tsbuildinfo
+**/* 2.ts
+**/* 2.tsx
+.DS_Store

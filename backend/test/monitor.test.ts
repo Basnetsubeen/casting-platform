@@ -1,0 +1,151 @@
+import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { expect, it, vi } from "vitest";
+import { channelChecks, collect, tvDrop, webhookReading, type Snapshot } from "../src/alerts/checks.js";
+import { AlertEngine } from "../src/alerts/engine.js";
+import { registerMonitor } from "../src/alerts/monitor.js";
+import { registerAudit } from "../src/audit.js";
+import { noHealth } from "../src/iptv/routes.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+it("uses distinct signal samples for opening and clearing and holds incidents during probe outages", () => {
+  const channels = [{ id: "a", number: 7, source: "internal", backupSource: "private" }];
+  const engine = new AlertEngine();
+  const step = (sample: string, good = false, stale = false) => channelChecks(channels, {
+    ...noHealth, probeStale: () => stale,
+    view: () => ({ primary: { status: good ? "healthy" : "unhealthy", checkedAt: sample },
+      backup: { status: "healthy", checkedAt: sample }, preferred: "backup" }),
+  });
+  const at = new Date();
+  for (let i=0; i<3; i++) expect(engine.step(step("a"), [], at)).toEqual([]);
+  const opened = engine.step(step("b"), [], at);
+  expect(opened).toMatchObject([{ type:"open", condition: { severity:"warning", key:"signal:a:backup" } }]);
+  expect(JSON.stringify(opened)).not.toContain("internal");
+  const open = [{ id:"x", key:"signal:a:backup", clearedAt:null, openedAt:at }];
+  expect(engine.step(step("c", true, true), open, at)).toEqual([]);
+  expect(engine.step(step("c", true), open, at)).toEqual([]);
+  expect(engine.step(step("c", true), open, at)).toEqual([]);
+  expect(engine.step(step("d", true), open, at)).toMatchObject([{ type:"clear" }]);
+});
+
+it("collects real HTTP checks without exposing private addresses or classifying absent integrations as healthy", async () => {
+  const server = createServer((req, res) => {
+    const data = req.url === "/gateway" ? { simulation:false, pending:null, config: { ports:[{ role:"WAN",portId:"one" }] },
+      ports:[{portId:"one", state:"down"}], secret:"private-value" }
+      : req.url === "/ready" ? {ready:false} : req.url === "/status" ? {state:"error"} : {ok:true};
+    res.end(JSON.stringify(data));
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>3}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
+    const result = await collect(db, noHealth, [
+      {name:"casting-proxy",url,path:"/health"}, {name:"network-config-service",url,path:"/gateway"},
+      {name:"portal-service",url,path:"/ready"}, {name:"pms-service",url,path:"/status"},
+      {name:"iptv-hls",path:"/status"},
+    ], Date.now());
+    expect(result.services.slice(0,6).map(s=>s.state)).toEqual(["up","down","down","down","unknown","warning"]);
+    expect(JSON.stringify(result)).not.toContain("private-value");
+    expect(result.conditions.map(s=>s.key)).toContain("service:network-config-service");
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("alerts on failed and switched HLS streams even when the process and signal checks are healthy", async () => {
+  const channels = [{ state: "ready", failover: true, source: "private-feed" }, { state: "failed", source: "private-feed" }];
+  const server = createServer((_req, res) => res.end(JSON.stringify({ running: 1, channels })));
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>0}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
+    const sample = () => collect(db, noHealth, [{ name:"iptv-hls", url, path:"/status" }], Date.now());
+    const degraded = await sample();
+    expect(degraded.conditions).toContainEqual(expect.objectContaining({ key:"service:iptv-hls", severity:"warning" }));
+    expect(degraded.services[0].detail).toContain("1 stream has no playable source");
+    expect(degraded.services[0].detail).toContain("1 stream is using an alternate feed");
+    expect(JSON.stringify(degraded)).not.toContain("private-feed");
+    channels.splice(0);
+    expect((await sample()).services[0].state).toBe("up");
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("reports webhook failures without treating untested delivery as successful", () => {
+  expect(webhookReading(undefined)).toBeUndefined();
+  expect(webhookReading("waiting")?.state).toBe("unknown");
+  expect(webhookReading("invalid")?.state).toBe("warning");
+  expect(webhookReading("retrying")).toMatchObject({id:"staff-webhook", state:"warning"});
+  expect(webhookReading("delivered")?.state).toBe("up");
+});
+
+it("alerts when room TVs stop together, not when guests switch them off, and holds until most return", () => {
+  const now = Date.now();
+  const ago = (...minutes: number[]) => minutes.map(m => new Date(now - m * 60000));
+  const on = (n: number) => ago(...Array(n).fill(0.5));
+  expect(tvDrop([...on(4), ...ago(5, 5, 5, 5, 5, 5)], now)).toBe(6);
+  expect(tvDrop([...on(6), ...ago(5, 5, 5, 5)], now)).toBe(0);
+  expect(tvDrop(ago(5, 5, 5, 5), now)).toBe(0);
+  expect(tvDrop([...on(6), ...ago(4, 9, 12, 15, 18, 22, 25, 28)], now)).toBe(0);
+  expect(tvDrop([], now)).toBe(0);
+  // Two hours into an open alert: still down, then most back.
+  const since = now - 120 * 60000;
+  expect(tvDrop([...on(4), ...ago(125, 125, 125, 125, 125, 125)], now, since)).toBe(6);
+  expect(tvDrop([...on(9), ...ago(125)], now, since)).toBe(0);
+});
+
+it("waits for TVs to check in after a restart before judging a drop", async () => {
+  const now = Date.now();
+  const lastSeen = new Date(now - 300000);
+  const db = { iptvChannel:{findMany:async()=>[]}, roomTablet:{count:async()=>0}, alert:{findFirst:async()=>null},
+    roomTv:{findMany:async()=>Array(8).fill({ lastSeen })} } as unknown as PrismaClient;
+  const key = "service:room-tvs";
+  const early = await collect(db, noHealth, [], now, 60);
+  expect(early.skipped).toContain(key);
+  expect(early.conditions.map(c => c.key)).not.toContain(key);
+  expect((await collect(db, noHealth, [], now, 600)).conditions).toContainEqual(expect.objectContaining({ key, severity:"critical" }));
+});
+
+const url = process.env.FLEET_SCOPE_TEST_URL;
+it.skipIf(!url)("persists, audits and reopens incidents across process restarts with role checks", async () => {
+  expect(new URL(url!).hostname).toBe("127.0.0.1");
+  expect(new URL(url!).pathname).toBe("/fleet_scope_test");
+  const db = new PrismaClient({ datasourceUrl:url });
+  const key = "service:" + randomUUID();
+  const snapshot: Snapshot = { services:[], events:[], recovery:"observe", conditions:[], skipped:[] };
+  const sample = vi.fn(async () => snapshot);
+  let monitor!: ReturnType<typeof registerMonitor>;
+  const build = () => buildTestApp(a => { registerAudit(a); monitor = registerMonitor(a,db,sample); });
+  const first = await build();
+  const path = "/api/ops/monitor";
+  try {
+    snapshot.conditions = [{ key, kind:"service", title:"Test outage", severity:"critical", detail:"Test", page:"monitor" }];
+    await Promise.all([monitor.tick(),monitor.tick()]);
+    expect(sample).toHaveBeenCalledTimes(1);
+    expect(await db.alert.count({ where:{key} })).toBe(0);
+    await monitor.tick();
+    const row = await db.alert.findFirstOrThrow({ where:{key} });
+    expect((await first.app.inject({url:path})).statusCode).toBe(401);
+    const viewer = bearer((await first.tokenFor("VIEWER")).token);
+    const staff = bearer((await first.tokenFor("FRONT_DESK")).token);
+    expect((await first.app.inject({url:path,headers:viewer})).json().open[0].id).toBe(row.id);
+    const ack = (headers: typeof viewer) => first.app.inject({method:"POST",url:path+"/"+row.id+"/acknowledge",headers});
+    expect((await ack(viewer)).statusCode).toBe(403);
+    expect((await ack(staff)).statusCode).toBe(204);
+    expect((await ack(staff)).statusCode).toBe(409);
+    expect((await first.store.listAudit(10)).some(r=>r.status===204 && r.target.includes(row.id))).toBe(true);
+    expect((await first.app.inject({url:path+"?brief=1",headers:viewer})).json().unacknowledged).toBe(0);
+    await first.app.close();
+    const next = await build();
+    const fault = snapshot.conditions;
+    snapshot.conditions = [];
+    await monitor.tick();
+    expect((await db.alert.findUniqueOrThrow({where:{id:row.id}})).clearedAt).toBeNull();
+    await monitor.tick();
+    expect((await db.alert.findUniqueOrThrow({where:{id:row.id}})).clearedAt).toBeTruthy();
+    snapshot.conditions = fault;
+    await monitor.tick(); await monitor.tick();
+    expect(await db.alert.findMany({where:{key}})).toMatchObject([{id:row.id,ackAt:null,ackBy:null,reopenCount:1,clearedAt:null}]);
+    await next.app.close();
+  } finally {
+    await db.alert.deleteMany({where:{key}}); await db.$disconnect();
+  }
+},15000);

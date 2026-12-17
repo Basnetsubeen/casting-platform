@@ -10,6 +10,7 @@ datasource db {
 }
 
 model Room {
+  publication      RoomPublication?
   id               String        @id @default(cuid())
   roomNumber       String        @unique
   chromecastIp     String
@@ -19,10 +20,60 @@ model Room {
   brandTheme       String?
   /// Shown on in-room TV when set; clear on checkout (null).
   guestDisplayName String?
+  guestTitle       String?
+  guestFirstName   String?
+  guestLastName    String?
+  guestLanguage    String?
+  guestVip         String?
+  reservationId    String?
+  guestDeparture   DateTime?
+  guestSource      String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
+  tablet           RoomTablet?
+  stayId           String        @default(dbgenerated("gen_random_uuid()::text"))
+  requests         RoomRequest[]
+  messages         RoomMessage[]
+  tvs              RoomTv[]
+  wakeUpCall       WakeUpCall?
   castSessions     CastSession[]
   menuItems        MenuItem[]
+  tvClassId        String?
+  tvClass          TvClass?      @relation(fields: [tvClassId], references: [id], onDelete: Restrict)
+}
+
+model TvTheme {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  version     Int       @default(1)
+  draft       Json
+  published   Json?
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model TvClass {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  version     Int          @default(1)
+  draft       Json
+  published   Json?
+  publishedAt DateTime?
+  isDefault   Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  rooms       Room[]
+  overrides   TvOverride[]
+}
+
+model TvOverride {
+  id        String   @id @default(cuid())
+  deviceId  String   @unique
+  tvClassId String
+  tvClass   TvClass  @relation(fields: [tvClassId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model CastSession {
@@ -37,6 +88,7 @@ model CastSession {
   endedAt        DateTime?
 
   @@index([guestDeviceId, status])
+  @@index([roomId, status])
 }
 
 model MenuItem {
@@ -188,8 +240,22 @@ model MediaGallery {
   category    String   @default("General")
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
+  uploaded    Boolean  @default(false)
+  fileName    String?
+  mime        String?
+  bytes       BigInt?
+  posterId    String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model MediaPlaylist {
+  id        String   @id @default(cuid())
+  name      String
+  kind      String
+  itemIds   String[] @default([])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 /// Singleton row (`id = "default"`) for integration-style settings (network, TV inventory, feature flags).
@@ -220,6 +286,8 @@ enum Role {
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
+  fleetBrands  String[] @default([])
+  fleetRegions String[] @default([])
   id           String    @id @default(cuid())
   username     String    @unique
   displayName  String
@@ -286,6 +354,7 @@ model WifiCode {
   revokedAt   DateTime?
   createdAt   DateTime     @default(now())
 
+  @@index([planId])
   @@index([createdAt])
   @@index([roomNumber])
 }
@@ -321,6 +390,7 @@ model WifiSession {
   lastDownCounter BigInt         @default(0)
   lastUpCounter   BigInt         @default(0)
 
+  @@index([planId])
   @@index([mac])
   @@index([endedAt])
   @@index([codeId])
@@ -344,4 +414,246 @@ model PortalAsset {
   mime      String
   data      Bytes
   createdAt DateTime @default(now())
+}
+
+model PmsEvent {
+  id            String   @id @default(cuid())
+  at            DateTime @default(now())
+  type          String
+  room          String?
+  reservationId String?
+  result        String
+  note          String?
+
+  @@index([at])
+}
+
+enum IptvChannelKind {
+  TV
+  RADIO
+}
+
+/// One hotel-wide multicast lineup. Sources are normalised udp:// or rtp:// addresses.
+model IptvChannel {
+  id           String          @id @default(cuid())
+  number       Int             @unique
+  name         String
+  kind         IptvChannelKind
+  source       String
+  backupSource String?
+  guideId      String?
+  isActive     Boolean         @default(false)
+  convert      Boolean         @default(true)
+  version      Int             @default(1)
+}
+
+model IptvGuideProgramme {
+  guideId     String
+  startsAt    DateTime
+  endsAt      DateTime
+  title       String
+  description String?
+
+  @@id([guideId, startsAt])
+  @@index([endsAt])
+}
+
+model RoomTablet {
+  roomId       String   @id
+  room         Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  codeHash     String?  @unique
+  codeUntil    DateTime?
+  tokenHash    String?  @unique
+  lastSeen     DateTime?
+  stay         String   @default(dbgenerated("gen_random_uuid()::text"))
+  privacy      Boolean  @default(false)
+  routines     Json     @default("{}")
+}
+
+model RoomRequest {
+  id        String   @id @default(cuid())
+  roomId    String
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  title     String
+  createdAt DateTime @default(now())
+  doneAt    DateTime?
+  source    String   @default("ipad")
+
+  @@index([roomId, createdAt])
+}
+
+model RoomTv {
+  id        String    @id @default(cuid())
+  roomId    String
+  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  label     String
+  codeHash  String?   @unique
+  codeUntil DateTime?
+  tokenHash String?   @unique
+  pairedAt  DateTime?
+  lastSeen  DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([roomId])
+}
+
+model RequestOption {
+  id        String  @id @default(cuid())
+  title     String  @unique
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+}
+
+model RoomMessage {
+  id     String    @id @default(cuid())
+  roomId String
+  room   Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  title  String
+  body   String
+  sentBy String
+  sentAt DateTime  @default(now())
+  readAt DateTime?
+
+  @@index([roomId, sentAt])
+}
+
+model WakeUpCall {
+  roomId       String    @id
+  room         Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  at           DateTime
+  setBy        String
+  snoozedUntil DateTime?
+  answeredAt   DateTime?
+  handledAt    DateTime?
+}
+
+model Survey {
+  id        String           @id @default(cuid())
+  title     String
+  questions Json
+  isActive  Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  responses SurveyResponse[]
+}
+
+model SurveyResponse {
+  id        String   @id @default(cuid())
+  surveyId  String
+  survey    Survey   @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  stayKey   String
+  answers   Json
+  createdAt DateTime @default(now())
+
+  @@unique([surveyId, stayKey])
+}
+
+// Used only by the separately deployed central monitoring service.
+model FleetHotel {
+  id          String    @id
+  name        String
+  region      String
+  brand       String?
+  keyHash     String?
+  received    DateTime?
+  captured    DateTime?
+  rooms       Int       @default(0)
+  inactive    Int       @default(0)
+  tablets     Int       @default(0)
+  overdue     Int       @default(0)
+  devices     Int       @default(0)
+  faults      Int       @default(0)
+  unknown     Int       @default(0)
+  requests    Int       @default(0)
+  managerDown Boolean   @default(false)
+  issues      Boolean   @default(false)
+  inventory   Json?
+  recoveryStatus String?
+
+  @@index([recoveryStatus, received])
+  @@index([received])
+  @@index([region, name, id])
+  @@index([region, brand])
+  @@index([brand, name, id])
+}
+
+model FleetTask {
+  batchId   String?
+  prior     Json?
+  @@index([batchId])
+  id        String    @id
+  hotelId   String
+  actorId   String
+  actor     String
+  kind      String
+  target    String
+  payload   Json
+  slot      String?   @unique
+  state     String
+  created   DateTime  @default(now())
+  expires   DateTime
+  claimed   DateTime?
+  finished  DateTime?
+  outcome   String?
+
+  @@index([hotelId, created])
+}
+
+// The hub retains the exact reviewed plan. Each hotel stores one immutable
+// edition per publication, shared by all assigned rooms.
+model FleetBatch {
+  id String @id
+  title String
+  actor String
+  actorId String
+  rollbackOf String?
+  created DateTime @default(now())
+  submitted DateTime?
+  plan Json
+  wifi Boolean @default(false)
+  @@index([wifi, submitted, id])
+  @@index([submitted])
+}
+
+model RoomEdition {
+  id String @id
+  channelIds String[]
+  landing Json?
+  tablet Json?
+  lineups RoomPublication[] @relation("lineups")
+  pages RoomPublication[] @relation("pages")
+  tablets RoomPublication[] @relation("tablets")
+}
+
+model RoomPublication {
+  roomId String @id
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  revision Int
+  lineupId String?
+  landingId String?
+  tabletId String?
+  lineup RoomEdition? @relation("lineups", fields: [lineupId], references: [id], onDelete: Restrict)
+  landing RoomEdition? @relation("pages", fields: [landingId], references: [id], onDelete: Restrict)
+  tablet RoomEdition? @relation("tablets", fields: [tabletId], references: [id], onDelete: Restrict)
+}
+
+model Alert {
+  id String @id @default(cuid())
+  key String
+  kind String
+  severity String
+  title String
+  detail String
+  page String
+  openedAt DateTime
+  clearedAt DateTime?
+  reopenCount Int @default(0)
+  ackAt DateTime?
+  ackBy String?
+  ackNote String?
+  emailedAt DateTime?
+  remindedAt DateTime?
+  resolvedEmailedAt DateTime?
+
+  @@index([clearedAt])
+  @@index([key, clearedAt])
 }

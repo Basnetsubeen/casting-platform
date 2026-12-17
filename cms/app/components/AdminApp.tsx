@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import CustomPagesEditor from "../CustomPagesEditor";
 import LandingEditor from "../LandingEditor";
 import MenuEditor from "../MenuEditor";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useCmsData } from "../hooks/useCmsData";
+import TvHomePanel from "./tv/TvHomePanel";
+import MediaLibraryPanel from "./media/MediaLibraryPanel";
+import AssignmentsPanel from "./tv/AssignmentsPanel";
+import { UNSAVED } from "./tv/types";
 
 const teal = "var(--accent)";
 
@@ -17,12 +21,18 @@ type AdminSection =
   | "schedules"
   | "media"
   | "landing"
-  | "announcements";
+  | "announcements"
+  | "tv-home"
+  | "tv-assign"
+  | "media-library";
 
 const NAV: NavGroup[] = [
   {
     label: "On the TV",
     items: [
+      { id: "tv-home", label: "TV home", icon: "home", perm: "content.manage" },
+      { id: "tv-assign", label: "TV assignments", icon: "list", perm: "content.manage" },
+      { id: "media-library", label: "Media library", icon: "play", perm: "content.manage" },
       { id: "landing", label: "Landing and TV shell", icon: "home" },
       { id: "menus", label: "Menus and dining", icon: "dining" },
       { id: "services", label: "Hotel services", icon: "list" },
@@ -40,12 +50,22 @@ const NAV: NavGroup[] = [
 ];
 
 export default function AdminApp() {
-  const { token, backendUrl } = useCmsAuth();
+  const { token, backendUrl, can } = useCmsAuth();
   const data = useCmsData(token);
   const [section, setSection] = useState<AdminSection>("menus");
+  useEffect(()=>{if(new URLSearchParams(location.search).get("section")==="tv-home") setSection("tv-home");},[]);
+  const [tvDirty, setTvDirty] = useState(false);
+  // Leaving TV home with unsaved edits asks first.
+  const select = (id: string) => {
+    if (id !== section && section === "tv-home" && tvDirty && !confirm(UNSAVED)) return;
+    setSection(id as AdminSection);
+  };
 
   return (
-    <ConsoleShell workspace="content" nav={NAV} current={section} onSelect={(id) => setSection(id as AdminSection)}>
+    <ConsoleShell workspace="content" nav={NAV} current={section} onSelect={select}>
+          {section === "tv-home" && token && <TvHomePanel token={token} onDirty={setTvDirty} />}
+          {section === "media-library" && token && <MediaLibraryPanel token={token} />}
+          {section === "tv-assign" && token && <AssignmentsPanel token={token} canViewDevices={can("devices.view")} />}
 
           {section === "menus" && token && (
             <div>

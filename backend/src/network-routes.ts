@@ -1,8 +1,24 @@
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "./auth.js";
-import { fetchPorts, putPort } from "./network-config-client.js";
+import { fetchPorts, putPort, gatewayRequest } from "./network-config-client.js";
 
 export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketPath: string) {
+  app.route({
+    method: ["GET", "POST"],
+    url: "/api/network/gateway",
+    preHandler: requirePermission("network.manage"),
+    handler: async (req, reply) => {
+      try {
+        const command =
+          req.method === "POST" ? { ...(req.body as object), actor: req.account!.username } : undefined;
+        const { status, body } = await gatewayRequest(networkConfigSocketPath, command);
+        return reply.header("Cache-Control", "no-store").code(status).send(body);
+      } catch (error) {
+        req.log.error({ error }, "Gateway service unavailable");
+        return reply.badGateway("Gateway service unavailable. Reconnect before editing.");
+      }
+    },
+  });
   app.get("/api/network/ports", { preHandler: requirePermission("network.manage") }, async (req, reply) => {
     try {
       const { status, body } = await fetchPorts(networkConfigSocketPath);

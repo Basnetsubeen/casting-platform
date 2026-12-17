@@ -1,0 +1,1 @@
+ALTER TABLE "IptvChannel" ADD COLUMN "convert" BOOLEAN NOT NULL DEFAULT true;

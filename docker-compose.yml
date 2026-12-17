@@ -24,6 +24,16 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       CASTING_PROXY_URL: ${CASTING_PROXY_URL:-http://casting-proxy:4100}
       PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET}
+      FLEET_REMOTE_ENABLED: ${FLEET_REMOTE_ENABLED:-0}
+      FLEET_URL: ${FLEET_URL:-}
+      FLEET_HOTEL_ID: ${FLEET_HOTEL_ID:-}
+      FLEET_REPORT_KEY: ${FLEET_REPORT_KEY:-}
+      ROOM_CONTROL_URL: ${ROOM_CONTROL_URL:-}
+      ROOM_CONTROL_TOKEN: ${ROOM_CONTROL_TOKEN:-}
+      ROOM_CONTROL_MAP: ${ROOM_CONTROL_MAP:-}
+      TABLET_WIFI_SSID: ${TABLET_WIFI_SSID:-}
+      TABLET_WIFI_PASSWORD: ${TABLET_WIFI_PASSWORD:-}
+      MEDIA_DIR: /data/media
       NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock
       DEVICE_MANAGER_SOCKET_PATH: /run/device-manager/device-manager.sock
       # Development on macOS only (host sockets can't be bind-mounted there), e.g.
@@ -32,10 +42,25 @@ services:
       PORTAL_SERVICE_SOCKET_PATH: /run/portal-service/portal.sock
       # Development on macOS only, like DEVICE_MANAGER_URL: portal-service with PORTAL_DRY_RUN=1 PORTAL_SERVICE_TCP_PORT=4310.
       PORTAL_SERVICE_URL: ${PORTAL_SERVICE_URL:-}
+      PMS_SERVICE_SOCKET_PATH: /run/pms-service/pms.sock
+      # Development on macOS only, like DEVICE_MANAGER_URL: PMS_SERVICE_URL=http://host.docker.internal:4320 with pms-service started with PMS_SERVICE_TCP_PORT=4320.
+      PMS_SERVICE_URL: ${PMS_SERVICE_URL:-}
+      IPTV_PROBE_SOCKET_PATH: /run/iptv-probe/probe.sock
+      # Development on macOS only, like PMS_SERVICE_URL: iptv-probe with IPTV_PROBE_TCP_PORT=4330.
+      IPTV_PROBE_URL: ${IPTV_PROBE_URL:-}
+      IPTV_HLS_SOCKET_PATH: /run/iptv-hls/hls.sock
+      # Development on macOS only, like IPTV_PROBE_URL: iptv-hls with IPTV_HLS_TCP_PORT set.
+      IPTV_HLS_URL: ${IPTV_HLS_URL:-}
     volumes:
       - ${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}:/run/network-config-service
       - ${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}:/run/device-manager
       - ${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}:/run/portal-service
+      - ${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}:/run/pms-service
+      - ${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}:/run/iptv-probe
+      - ${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}:/run/iptv-hls
+      - ${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}:/run/casting-backup-control:ro
+      - ${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}:/run/casting-backup-status:ro
+      - media:/data/media
     ports:
       - "4000:4000"
 
@@ -73,3 +98,4 @@ services:
 
 volumes:
   pgdata:
+  media:

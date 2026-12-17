@@ -1,0 +1,44 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  AA0000000000000000000001 = {
+   isa = PBXProject;
+   buildConfigurationList = AA0000000000000000000002;
+   compatibilityVersion = "Xcode 14.0";
+   developmentRegion = en;
+   knownRegions = (en, Base);
+   mainGroup = AA0000000000000000000005;
+   productRefGroup = AA0000000000000000000006;
+   projectDirPath = "";
+   projectRoot = "";
+   targets = (AA0000000000000000000007);
+  };
+  AA0000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (AA0000000000000000000003, AA0000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  AA0000000000000000000003 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+  AA0000000000000000000004 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 16.0; }; name = Release; };
+  AA0000000000000000000005 = {isa = PBXGroup; children = (AA0000000000000000000008, AA0000000000000000000006); sourceTree = "<group>"; };
+  AA0000000000000000000006 = {isa = PBXGroup; children = (AA0000000000000000000009); name = Products; sourceTree = "<group>"; };
+  AA0000000000000000000007 = {
+   isa = PBXNativeTarget;
+   buildConfigurationList = AA000000000000000000000A;
+   buildPhases = (AA000000000000000000000B);
+   buildRules = (); dependencies = ();
+   name = HotelRoom;
+   productName = HotelRoom;
+   productReference = AA0000000000000000000009;
+   productType = "com.apple.product-type.application";
+  };
+  AA0000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotelRoom.swift; sourceTree = "<group>"; };
+  AA0000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = HotelRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  AA000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (AA000000000000000000000C, AA000000000000000000000D); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  AA000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA000000000000000000000E); runOnlyForDeploymentPostprocessing = 0; };
+  AA000000000000000000000C = {isa = XCBuildConfiguration; baseConfigurationReference = AA000000000000000000000F; buildSettings = {}; name = Debug; };
+  AA000000000000000000000D = {isa = XCBuildConfiguration; baseConfigurationReference = AA000000000000000000000F; buildSettings = {}; name = Release; };
+  AA000000000000000000000E = {isa = PBXBuildFile; fileRef = AA0000000000000000000008; };
+  AA000000000000000000000F = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Room.xcconfig; sourceTree = SOURCE_ROOT; };
+ };
+ rootObject = AA0000000000000000000001;
+}

@@ -88,3 +88,16 @@ describe("network routes auth", () => {
     expect(JSON.parse(res.body)).toEqual({ ports: [] });
   });
 });
+it("requires network.manage for plans and attributes the request to the signed-in operator",async()=>{
+ const {app,tokenFor}=await buildTestApp();
+ const url="/api/network/gateway";
+ expect((await app.inject({url})).statusCode).toBe(401);
+ const request=(token:string)=>app.inject({url,method:"POST",headers:{authorization:"Bearer "+token},payload:{action:"apply",actor:"fake"}});
+ expect((await request((await tokenFor("FRONT_DESK")).token)).statusCode).toBe(403);
+ server=createServer((req,res)=>{let data="";req.on("data",c=>data+=c);req.on("end",()=>res.end(data))});
+ await new Promise<void>(r=>server!.listen(socketPath,r));
+ const auth=await tokenFor("IT_TECHNICIAN");
+ const response=await request(auth.token);
+ expect(response.json().actor).toBe(auth.user.username);
+ await app.close();
+});

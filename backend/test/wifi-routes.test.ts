@@ -221,3 +221,21 @@ describe("portal design", () => {
     expect([400, 413]).toContain((await as("IT_TECHNICIAN", "POST", "/api/wifi/assets", { mime: "image/png", dataBase64: big })).statusCode);
   });
 });
+
+describe("guest portal editor", () => {
+  it("persists branded controls for authorized staff and rejects invalid drafts", async () => {
+    const changes = {
+      headline: "Welcome home", showNetwork: false, helpText: "Call reception", showHelp: true,
+      codeLabel: "Voucher", roomField: "Suite", buttonShape: "pill", primaryMethod: "code",
+      onlineHeading: "Enjoy your stay", castHeading: "Cast here", welcomeTv: false,
+    };
+    const url = "/api/wifi/portal";
+    expect((await as("FRONT_DESK", "PUT", url, changes)).statusCode).toBe(403);
+    expect((await as("IT_TECHNICIAN", "PUT", url, changes)).statusCode).toBe(200);
+    for (const bad of [{ buttonShape: "test" }, { headline: "x".repeat(65) }, { primaryMethod: "invalid" },
+      { roomField: " " }, { methodCode: false, methodTerms: true }, { termsText: "" }]) {
+      expect((await as("IT_TECHNICIAN", "PUT", url, bad)).statusCode).toBe(400);
+    }
+    expect((await as("IT_TECHNICIAN", "GET", url)).json()).toMatchObject(changes);
+  });
+});

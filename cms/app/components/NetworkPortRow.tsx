@@ -7,6 +7,9 @@ const ROLES: PortRole[] = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE", "SPARE"]
 
 const MODE_FOR_ROLE: Record<PortRole, PortMode> = {
   WAN: "ACCESS",
+  PMS: "ACCESS",
+  LAN: "ACCESS",
+  IPTV: "ACCESS",
   HOTSPOT: "ACCESS",
   CORPORATE: "ACCESS",
   SPARE: "ACCESS",

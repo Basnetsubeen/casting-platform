@@ -1,4 +1,5 @@
 import "./globals.css";
+import "./console.css";
 import { CmsAuthProvider } from "./providers/CmsAuthProvider";
 
 export const metadata = {

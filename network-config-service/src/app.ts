@@ -1,13 +1,9 @@
+import { Gateway, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { loadPortsConfig } from "./store.js";
-import {
-  applyPortsConfig,
-  SystemCommandRunner,
-  type CommandRunner,
-  type ApplyPaths,
-} from "./apply.js";
+import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
 import { PHYSICAL_PORTS, DEFAULT_ZONE_CONFIG, type PortRole, type ZoneConfig } from "./types.js";
 
@@ -16,6 +12,7 @@ const UNIQUE_ROLES: readonly PortRole[] = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORP
 export interface BuildAppOptions {
   paths: ApplyPaths;
   zones?: ZoneConfig;
+  gateway?: GatewayOptions;
   runner?: CommandRunner;
 }
 
@@ -41,6 +38,41 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   // single-process in-memory lock, not a distributed one.
   let queue: Promise<unknown> = Promise.resolve();
 
+  function serial<T>(fn: () => Promise<T>) {
+    const job = queue.then(fn, fn);
+    queue = job.then(
+      () => undefined,
+      () => undefined,
+    );
+    return job;
+  }
+  if (options.gateway) {
+    const gateway = new Gateway(options.paths, zones, runner, options.gateway);
+    app.addHook("onReady", () => gateway.startup());
+    let checking = false;
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook("onListen", async () => {
+      timer = setInterval(() => {
+        if (checking) return;
+        checking = true;
+        void serial(() => gateway.recover())
+          .catch((e) => app.log.error(e))
+          .finally(() => {
+            checking = false;
+          });
+      }, 2000);
+      timer.unref();
+    });
+    app.addHook("onClose", async () => {
+      clearInterval(timer);
+      await queue;
+    });
+    app.get("/gateway", () => serial(() => gateway.state()));
+    app.post("/gateway", async (req, reply) => {
+      const result = await serial(() => gateway.run(req.body));
+      return reply.code(result.status).send(result.body);
+    });
+  }
   app.get("/health", async () => ({ ok: true }));
 
   app.get("/ports", async () => loadPortsConfig(options.paths.portsConfigPath));
@@ -56,6 +88,20 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     const applyUpdate = async () => {
       const current = await loadPortsConfig(options.paths.portsConfigPath);
+      if (options.gateway) {
+        const old = current.ports.find((p) => p.portId === portId);
+        // Permit the image smoke test to reapply an unchanged factory configuration.
+        if (
+          current.version === 2 ||
+          !old ||
+          old.role !== parsed.data.role ||
+          old.mode !== parsed.data.mode ||
+          old.vlanIds.join() !== parsed.data.vlanIds.join()
+        )
+          throw new PortsConfigValidationError(["Use the gateway change review for network edits"]);
+        await applyPortsConfig(current, zones, runner, options.paths);
+        return current;
+      }
       const incomingRole = parsed.data.role;
       const isUniqueRole = UNIQUE_ROLES.includes(incomingRole);
 
@@ -77,16 +123,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return nextConfig;
     };
 
-    // Chain this request's work onto the queue so it waits for any
-    // in-flight PUT to finish first. `scheduled` carries this request's
-    // result/error; `queue` is updated to a version that never rejects, so
-    // one request's failure never poisons the chain for later requests.
-    const scheduled = queue.then(applyUpdate, applyUpdate);
-    queue = scheduled.then(
-      () => undefined,
-      () => undefined,
-    );
-
+    const scheduled = serial(applyUpdate);
     let nextConfig: Awaited<ReturnType<typeof applyUpdate>>;
     try {
       nextConfig = await scheduled;

@@ -1,26 +1,36 @@
+import { useEffect, useState, type ReactElement } from "react";
 import type { GuestExperience } from "./types/guest";
 import type { LandingPageData } from "./types/landing";
 import { CustomPageView } from "./views/CustomPageView";
 import { EnterpriseCastingView } from "./views/EnterpriseCastingView";
 import { PairDeviceView } from "./views/PairDeviceView";
 import { MenusView } from "./views/MenusView";
+import { EventsView, GalleryView, ServicesView, WifiView } from "./views/TileListView";
+import { WeatherView } from "./views/WeatherView";
+import { VideosView } from "./views/VideosView";
+import { MusicView } from "./views/MusicView";
+import { DocumentsView } from "./views/DocumentsView";
+import { IptvView } from "./views/IptvView";
+import type { LocalInfo } from "./types/localInfo";
 import { TvHomeView } from "./views/TvHomeView";
 import { buildPairingUrl } from "./utils/pairUrl";
-import { defaultApiBase } from "./utils/apiBase";
+import { API_BASE } from "./utils/apiBase";
 import { fetchWithTimeout } from "./utils/fetchWithTimeout";
+import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
+import { RoomOverlay } from "./guest/RoomOverlay";
+import { GuestServicesView } from "./guest/GuestServicesView";
 // Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/newsreader/latin-500.css";
 import "./app.css";
-
-const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
+import "./polish.css";
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store" }, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -31,24 +41,13 @@ function getSearchParams() {
   return new URLSearchParams(window.location.search);
 }
 
-type MenuApi = {
-  id: string;
-  name: string;
-  description?: string | null;
-  category: string;
-  items: Array<{
-    id: string;
-    name: string;
-    description?: string | null;
-    price?: string | null;
-  }>;
-};
-
 export function App() {
   const params = getSearchParams();
   const view = params.get("view");
   const customPageSlug = params.get("slug")?.trim() ?? "";
   const roomFromUrl = params.get("room") ?? "101";
+  const tv = params.get("tv");
+  const preview = params.get("preview") === "1";
 
   const codeFromQuery = params.get("code");
   const wantsPair =
@@ -56,25 +55,61 @@ export function App() {
     params.get("pair") === "true" ||
     (codeFromQuery !== null && codeFromQuery !== "");
 
-  const landing = useLiveData(() => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
+  const landing = useLiveData(wantsPair ? null : () => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"].includes(view ?? "");
+  const needsCode = !wantsPair && !wantsHome && view !== "page" && !preview &&
+    !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
-    view === "tv" || wantsPair ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
+    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
     60_000,
-    [roomFromUrl, view, wantsPair],
-    (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000,
+    [roomFromUrl, needsCode],
+    (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true,
   );
   const guest = useLiveData(
-    wantsPair ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
+    // The console preview must never show a real guest's name.
+    wantsPair || preview ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
     15_000,
-    [roomFromUrl, wantsPair],
+    [roomFromUrl, wantsPair, preview], undefined, true,
   );
-  const menus = useLiveData(view === "menus" ? () => getJson<MenuApi[]>("/api/menus") : null, 60_000, [view]);
 
-  const landingPageData = landing.data;
-  const guestExperience = guest.data;
+  const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
+  const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
+  const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
+  // The console embeds the TV in an iframe and posts the draft home to it.
+  const [previewHour, setPreviewHour] = useState<number>();
+  const castPreview = preview && view === "cast";
+  const [castDraft, setCastDraft] = useState<LandingPageData | null>(null);
+  const [previewHome, setPreviewHome] = useState<TvHome | null>(null);
+  useEffect(() => {
+    if (!preview) return;
+    if (castPreview && window.parent !== window && document.referrer) {
+      const origin = new URL(document.referrer).origin;
+      const onCast = (e: MessageEvent) => {
+        if (e.source !== window.parent || e.origin !== origin || e.data?.type !== "cast-preview") return;
+        if (Array.isArray(e.data.draft?.instructions)) setCastDraft(e.data.draft);
+      };
+      window.addEventListener("message", onCast);
+      window.parent.postMessage({ type: "cast-preview-ready" }, origin);
+      return () => window.removeEventListener("message", onCast);
+    }
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window.parent || e.data?.type !== "tv-preview") return;
+      setPreviewHome(e.data.home as TvHome);
+      setPreviewHour(Number.isInteger(e.data.hour) && e.data.hour >= 0 && e.data.hour < 24 ? e.data.hour : undefined);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [preview, castPreview]);
+  const home = preview ? previewHome : live.data;
+
+  const landingPageData = castPreview ? castDraft ?? landing.data : landing.data;
+  const guestExperience = guest.failing ? null : guest.data;
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
+
+  // Room messages and wake-up calls ride over the TV screens; never in the console preview.
+  const withRoom = (screen: ReactElement) => preview ? screen : <>{screen}<RoomOverlay /></>;
 
   if (wantsPair) {
     return <PairDeviceView />;
@@ -96,29 +131,27 @@ export function App() {
         </div>
       );
     }
-    return <CustomPageView apiBase={API_BASE} slug={customPageSlug} />;
+    return withRoom(<CustomPageView apiBase={API_BASE} slug={customPageSlug} />);
   }
 
-  if (view === "menus") {
-    if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading menus…" />;
-    return (
-      <MenusView
-        landing={landingPageData}
-        roomNumber={roomFromUrl}
-        menus={menus.data ?? []}
-        loading={menus.data === null}
-      />
-    );
+  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv" || view === "guest-services") {
+    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading…" />);
+    const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
+    // A tile unpublished since the link was made sends the guest home.
+    if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
+    if (view === "menus") return withRoom(<MenusView landing={landingPageData} {...p} />);
+    // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
+    if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    if (view === "weather") return withRoom(<WeatherView {...p} info={local.data} />);
+    if (view === "guest-services") return withRoom(<GuestServicesView {...p} />);
+    const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
+    return withRoom(<V {...p} />);
   }
 
-  if (view === "tv" && landingPageData) {
-    return (
-      <TvHomeView
-        data={landingPageData}
-        roomNumber={roomFromUrl}
-        guestExperience={guestExperience}
-      />
-    );
+  if (view === "tv") {
+    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />);
+    return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;
@@ -127,13 +160,17 @@ export function App() {
   const code = pairing.data?.pairingCode ?? null;
   const pairUrl = code ? buildPairingUrl(landingPageData, roomFromUrl, code) : "";
 
-  return (
+  return withRoom(
     <EnterpriseCastingView
+      homeHref={preview ? undefined : `?view=tv&${homeQuery}`}
       data={landingPageData}
       roomNumber={roomFromUrl}
       pairingUrl={pairUrl}
+      expiresAt={pairing.data?.expiresAt}
+      pairingFailed={pairing.failing}
+      preview={preview}
       pairingLoading={!code}
-      guestBanner={guestExperience?.personalizedWelcome ?? null}
+      guestBanner={guest.failing ? null : guestExperience?.personalizedWelcome ?? null}
     />
   );
 }

@@ -19,6 +19,28 @@ export function NavIcon({ name }: { name: string }) {
           <path d="M4 8v8M20 8v8M8 4l-2 2M16 4l2 2M8 20l-2-2M16 20l2-2" />
         </svg>
       );
+    case "videos":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="M10 9v6l5-3z" />
+        </svg>
+      );
+    case "music":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M9 18V5l11-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="17" cy="16" r="3" />
+        </svg>
+      );
+    case "documents":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M6 3h8l4 4v14H6zM14 3v4h4" />
+          <path d="M9 13h6M9 17h4" />
+        </svg>
+      );
     case "tv":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
@@ -27,15 +49,50 @@ export function NavIcon({ name }: { name: string }) {
         </svg>
       );
     case "cast":
+      return <CastBrandIcon size={28} />;
+    case "weather":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
-          <path d="M3 18a7 7 0 0 1 7-7M3 14a3 3 0 0 1 3-3" />
-          <circle cx="4" cy="20" r="1.5" fill="currentColor" stroke="none" />
-          <rect x="14" y="5" width="7" height="5" rx="1" />
+          <circle cx="8" cy="8" r="3" />
+          <path d="M8 2v1.5M2 8h1.5M3.8 3.8l1 1M12.2 3.8l-1 1" />
+          <path d="M9 19h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A2.8 2.8 0 0 0 9 19z" />
+        </svg>
+      );
+    case "wifi":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0" />
+          <circle cx="12" cy="19" r="1.2" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "services":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M2 19h20M3 16a9 9 0 1 1 18 0ZM12 7V4m-2 0h4M7 13q1-2 3-2.5" />
+        </svg>
+      );
+    case "events":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="4" y="5" width="16" height="15" rx="2" />
+          <path d="M4 10h16M9 3v4M15 3v4" />
+        </svg>
+      );
+    case "gallery":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <circle cx="9" cy="10" r="1.5" />
+          <path d="M3 17l5-4 4 3 3-2 6 4" />
+        </svg>
+      );
+    case "page":
+      return (
+        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
+          <path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" />
         </svg>
       );
     case "link":
-    case "wifi":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
           <path d="M10 13a5 5 0 0 1 0-7l1-1a5 5 0 0 1 7 7l-1 1" />
@@ -73,10 +130,8 @@ export function CastBrandIcon({ size = 36 }: { size?: number }) {
       aria-hidden
       style={{ flexShrink: 0 }}
     >
-      <path
-        fill="currentColor"
-        d="M8 38v-6h4c5 0 10-4 10-10s-5-10-10-10H8V6h4c8 0 14 6 14 14s-6 14-14 14H8zm28-14c0 3-2 5-5 5s-5-2-5-5 2-5 5-5 5 2 5 5z"
-      />
+      <path d="M5 14V8h38v31H25M5 21a18 18 0 0 1 18 18M5 29a10 10 0 0 1 10 10" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/>
+      <circle cx="6" cy="38" r="3" fill="currentColor" />
     </svg>
   );
 }

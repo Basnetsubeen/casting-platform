@@ -1,3 +1,4 @@
+import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
@@ -26,6 +27,8 @@ class FakeClient implements PortalClient {
 let app: FastifyInstance;
 let store: MemoryWifiStore;
 let kicks: number;
+let phoneLiveTv = false;
+const db = { siteConfig: { findUnique: async () => ({ id: "iptv", payload: { phoneLiveTv } }) } };
 
 async function setup() {
   store = new MemoryWifiStore();
@@ -34,7 +37,7 @@ async function setup() {
     a.decorate("wifi", store);
     a.decorate("portal", new FakeClient());
     a.decorate("reconciler", { kick: () => void kicks++ } as unknown as WifiReconciler);
-    registerPortalRoutes(a);
+    registerPortalRoutes(a, db as unknown as PrismaClient);
   });
   app = built.app;
 }
@@ -149,6 +152,18 @@ describe("POST /api/portal/signin", () => {
 });
 
 describe("GET /api/portal/status", () => {
+  it("liveTv is true only for a CODE session with phone live TV switched on", async () => {
+    const status = async () => (await app.inject({ url: "/api/portal/status", remoteAddress: GUEST_IP })).json();
+    const start = (method: "TERMS" | "CODE") => store.startSession({ mac: MAC, ip: GUEST_IP, method, planId: "p", codeId: null, downKbps: 1, upKbps: 1, startedAt: new Date(), expiresAt: new Date(Date.now() + 3600_000) });
+    phoneLiveTv = true;
+    await start("TERMS");
+    expect(await status()).toMatchObject({ online: true, liveTv: false });
+    await start("CODE");
+    expect(await status()).toMatchObject({ online: true, liveTv: true });
+    phoneLiveTv = false;
+    expect(await status()).toMatchObject({ online: true, liveTv: false });
+  });
+
   it("is offline when the device came back on a different IP, so the guest can sign in again", async () => {
     await store.createPlan({ name: "Free", downKbps: 2000, upKbps: 1000, maxDevices: 1, durationMinutes: 60, isFreePlan: true });
     await signin({ method: "terms" });
@@ -209,6 +224,20 @@ describe("room number and surname sign-in", () => {
     await signin({ method: "room", room: "101", surname: "Müller" });
     await signin({ method: "room", room: "101", surname: "Müller" }, MOVED_IP);
     expect(store.codes.size).toBe(1);
+  });
+
+  it("room sign-in matches the PMS surname", async () => {
+    await stayPlan();
+    store.rooms.set("101", { isActive: true, guestName: "MR Subin BASNET", lastName: "Basnet" });
+    expect((await signin({ method: "room", room: "101", surname: "MR" })).statusCode).toBe(400);
+    expect((await signin({ method: "room", room: "101", surname: "basnet" })).statusCode).toBe(200);
+  });
+
+  it("room sign-in matches any word of a staff-entered name", async () => {
+    await stayPlan();
+    store.rooms.set("101", { isActive: true, guestName: "Subin Basnet", lastName: null });
+    expect((await signin({ method: "room", room: "101", surname: "Subin Basnet" })).statusCode).toBe(200);
+    expect((await signin({ method: "room", room: "101", surname: "Basnet" }, MOVED_IP)).statusCode).toBe(200);
   });
 
   it("gives the same answer for a wrong surname, a title, an empty room and an unknown room", async () => {
