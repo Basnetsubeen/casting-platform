@@ -28,7 +28,11 @@ export class AlertEngine {
         if (!prev || prev.clearedAt! < a.clearedAt) recent.set(a.key, a);
       }
     }
-    const skipped = (key: string) => result.skipped.some((p) => key.startsWith(p));
+    // A missing probe can skip the whole lineup. Index the prefixes once,
+    // so each open incident checks distinct lengths instead of every channel.
+    const prefixes = new Set(result.skipped);
+    const lengths = [...new Set(result.skipped.map(p => p.length))];
+    const skipped = (key: string) => lengths.some(n => n <= key.length && prefixes.has(key.slice(0, n)));
     const present = new Set<string>();
 
     for (const c of result.conditions) {

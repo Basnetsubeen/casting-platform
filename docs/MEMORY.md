@@ -6,8 +6,8 @@ Last updated: 2026-12-17
 
 ## Current state
 
-- Active branch: `staff-alerts` at `7e0e2e5`, open as PR #7. Its CI checks pass.
-- Latest work: staff alerts and emails, IPTV failover, A/B boot recovery, Next.js 16, zod 4.
+- Active branch `staff-alerts` has local changes beyond the previously checked PR #7 revision.
+- [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 40 emulator boot checks at `7e0e2e5`.
 - Next steps are in [TASKS.md](TASKS.md).
 
@@ -33,4 +33,5 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-17 Added casting, IPTV, temporary database and monitoring rule checks to CI.
 - 2026-12-17: Added PRD, ARCHITECTURE, RULES, DESIGN, TASKS and MEMORY.
