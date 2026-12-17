@@ -8,6 +8,11 @@ from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 
 
+def alert_title(label):
+    """Same wording as backend/src/alerts/checks.ts."""
+    return label + (" need" if label.lower().endswith("s") else " needs") + " attention"
+
+
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
@@ -158,7 +163,7 @@ def recover(name):
     assert all(row["ok"] and not row.get("incident") for row in data["services"].values())
     assert not data["services"][name]["attempts"], "Use a fresh copy with no attempts in the last hour"
     label = next(s["name"] for s in snapshot["services"] if s["id"] == name and s["state"] == "up")
-    title = label + " needs attention"
+    title = alert_title(label)
     assert not any(a["title"] == title for a in snapshot["open"])
     if name == "casting-proxy":
         cid = run("docker-compose", "-f", "/opt/casting-platform/docker-compose.yml", "ps", "-q", name)
@@ -413,7 +418,7 @@ def main(phase):
             if report["at"] - attempt < 3600:
                 assert attempt in row["attempts"]
             label = next(s["name"] for s in snapshot["services"] if s["id"] == name and s["state"] == "up")
-            assert any(e["title"] == label + " needs attention" for e in snapshot["history"])
+            assert any(e["title"] == alert_title(label) for e in snapshot["history"])
             print("PASS recovery history and restart limit across reboot", name, flush=True)
         return
     if phase == "health":
