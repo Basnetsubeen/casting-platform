@@ -1,0 +1,12 @@
+PRODUCT_BUNDLE_IDENTIFIER = com.castingplatform.hotelroom
+PRODUCT_NAME = HotelRoom
+TARGETED_DEVICE_FAMILY = 2
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_CFBundleDisplayName = Hotel Room
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIRequiresFullScreen = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = Connect to the hotel room controller on this property.
+CURRENT_PROJECT_VERSION = 1
+MARKETING_VERSION = 1.0

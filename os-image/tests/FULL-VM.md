@@ -1,0 +1,158 @@
+# Full appliance acceptance test
+
+Run this test with a **new disposable disk**. It changes the property configuration and
+firewall, then reboots the guest. Use fresh SSH keys, a VM-only environment file with
+plain unquoted values, no external integrations, and no USB, bridge or physical NIC passthrough.
+Do not use production credentials. The image contains the appliance environment and should
+remain private. The fleet controller runs separately and has its own sign-in.
+
+## Build
+
+In a clean checkout, run `os-image/build.sh --authorized-keys /path/to/vm.pub --env-file /path/to/vm.env`
+on a dedicated Linux builder with Docker. The live-build phase uses privileged mounts.
+The default target is amd64. `OS_LOCAL_POSTGRES=1` uses a locally cached amd64
+postgres:16. `OS_STAGE_ONLY=1` stops before Debian live-build and produces the staged
+filesystem only. A successful stage alone does not prove that the disk boots.
+
+The image uses a single live system and an ext4 persistence partition. The root overlay
+and Docker storage use separate source directories so Docker can use overlay2 directly
+on ext4. This layout is for new installations. Do not change persistence.conf in place
+on an installed system. Doing so could hide its existing writable files.
+
+## Install and start
+
+Use a private directory in an isolated test environment with qemu-img, qemu-system-x86_64
+and OpenSSH. Copy the **raw image** to disk.img once, grow that copy to 24 GiB with
+`qemu-img resize -f raw disk.img 24G`, then use the same disk for both boots.
+The forwarding socket is local to the emulator environment. QEMU user networks
+are restricted and the emulator itself should have no outside network.
+
+```sh
+qemu-system-x86_64 -machine q35 -accel tcg,tb-size=96 -cpu max -smp 4 -m 1536 \
+  -display none -monitor none -serial file:serial.log -no-reboot -boot c \
+  -drive if=virtio,file=disk.img,format=raw,cache=writeback \
+  -netdev user,id=wan,restrict=on -device virtio-net-pci,netdev=wan,mac=52:54:00:00:11:01 \
+  -netdev user,id=guest,restrict=on,ipv6=off,net=192.0.2.0/24 -device virtio-net-pci,netdev=guest,mac=52:54:00:00:11:02 \
+  -netdev user,id=tv,restrict=on,ipv6=off,net=198.51.100.0/24 -device virtio-net-pci,netdev=tv,mac=52:54:00:00:11:03 \
+  -netdev user,id=mgmt,restrict=on,net=10.10.40.0/24,host=10.10.40.2,dns=10.10.40.3,dhcpstart=10.10.40.15,hostfwd=tcp:127.0.0.1:2222-10.10.40.1:22 \
+  -device virtio-net-pci,netdev=mgmt,mac=52:54:00:00:11:04
+```
+
+The small RAM allocation is for an idle smoke test only. To see kernel logs, append
+`console=ttyS0` to the default Syslinux append line on the disposable copy.
+Wait for offline image import, migrations and web startup. In another shell, from
+the repository root, set VM_KEY to the private SSH key path and use a dedicated
+known-hosts file for this disposable guest. Only trust the first key on the isolated link.
+
+```sh
+vm_ssh() {
+  ssh -i "$VM_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+    -o UserKnownHostsFile="$VM_KEY.known_hosts" -p 2222 root@127.0.0.1 "$@"
+}
+vm_ssh 'systemctl --failed; docker ps; curl -fsS http://127.0.0.1:4000/health'
+vm_ssh 'python3 -u - save' < os-image/tests/full-appliance.py
+# Continue only after save passes.
+vm_ssh 'python3 -u - interrupt && systemctl reboot --no-block' < os-image/tests/full-appliance.py
+# Wait for QEMU to exit. Start the same disk again with the command above.
+# Wait for all services to settle, then run
+vm_ssh 'python3 -u - verify' < os-image/tests/full-appliance.py
+```
+
+The first phase writes a property setting through the API and commits a reviewed
+network plan. The second phase installs a different firewall rule without confirming
+it. The last phase checks the PostgreSQL value, the rollback audit trail, VLAN, route,
+DHCP configuration and live nftables rules. Use `health` for service checks alone.
+This exercises gateway rollback. It does not install firmware, verify A/B operating
+system updates, exercise physical cast receivers or deliver backups off the appliance.
+
+## Verify automatic recovery in a disposable VM
+
+Use an isolated four-port test copy with the current appliance payload, no real
+devices, no outbound network, no staff webhook and no maintenance hold. Wait for
+two healthy watchdog cycles and active recovery in the console. Run each fault
+once on a clean copy. These commands deliberately suspend the IPTV probe and the
+casting workers. Each phase can take several minutes. The test checks the staff
+incident, one restart, two good readings and the same incident moving to history.
+The casting test targets the Node workers because the launcher can stop while
+the workers still serve requests.
+
+```sh
+vm_ssh 'cd /opt/casting-platform && python3 -u - recover-iptv-probe' < os-image/tests/full-appliance.py
+vm_ssh 'cd /opt/casting-platform && python3 -u - recover-casting-proxy' < os-image/tests/full-appliance.py
+# After both pass, reboot this disposable copy. Restart QEMU if it exits.
+vm_ssh 'systemctl reboot --no-block'
+# Wait for the new boot to be confirmed and recovery to become active again.
+vm_ssh 'python3 -u - verify-recovery' < os-image/tests/full-appliance.py
+```
+
+Reboot within the hour to check both restart counters before they expire.
+The final phase checks pre-boot recovery events, any unexpired counters, current
+service health and resolved incidents through the authenticated API. Run the
+regular `verify` phase as well if the gateway fixture above was provisioned.
+
+## Verify IPTV failover on an installed A/B guest
+
+Use the disposable four-port profile described above with an empty IPTV lineup,
+a healthy monitor, no active streams and no notification webhook. Keep QEMU
+isolated from the hotel and lab. The test temporarily sets two probe targets on
+loopback, sends generated H.264 and AAC with multicast TTL zero and opens test
+streams on the appliance HLS socket. It leaves a resolved warning in the test
+database. Allow several minutes for the staff monitor to take consecutive
+readings.
+
+```sh
+vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
+```
+
+The test verifies the installed worker, service unit and active Node runtime
+against the build manifest. It checks both signals, cuts only the primary,
+checks signal loss, verifies the next TV segment after a discontinuity and
+starts radio while the primary is silent. It measures from the original tune
+request (32 seconds) or the TV signal cut (40 seconds including stall detection).
+The printed times are upper bounds because the checks share one polling thread.
+It probes the segment codecs, requires a warning without source addresses and confirms the
+same incident clears after cleanup. No hotel channel records are created.
+Physical receiver compatibility, commercial source quality and staff message
+delivery require separate checks.
+
+### Check recovery of the streaming service
+
+After the playback warning has cleared, test an unresponsive streaming process
+on the same isolated, idle VM. Run this once on a copy with no streaming service
+restart attempts in the last hour. It suspends the HLS service, waits for a
+staff incident, checks that the watchdog restarted the process once and waits
+for two good readings and resolution of the same incident. Then repeat the
+playback test to check that the replacement process can serve both TV and radio.
+
+```sh
+vm_ssh 'python3 -u - recover-iptv-hls' < os-image/tests/full-appliance.py
+vm_ssh 'python3 -u - verify-playback' < os-image/tests/full-appliance.py
+```
+
+### Measure TV and radio failover under CPU pressure
+
+On a disposable, isolated QEMU appliance with four vCPUs and the four test
+NICs, wait for slot confirmation and run the following from the checkout.
+
+```sh
+vm_ssh 'python3 -u -' < os-image/tests/iptv-load.py
+```
+
+The test launches a separate worker on a private Unix socket in a temporary
+directory. It uses the installed runtime and distribution by default. To
+compare a build before packaging, copy its compiled `dist`, package.json and
+matching production dependencies into a temporary location inside the guest.
+For example, use `python3 -u - /run/qa-iptv-fast/dist` instead of `python3 -u -`.
+The test leaves the installed service running. It requires no hotel records,
+external streams or guests.
+
+The fixture encodes a 160 × 96, 12 fps test clip before applying pressure.
+Three bounded CPU loops run alongside a loopback multicast sender. TV and
+radio start on the primary. With both playing, the test cuts that group and
+tunes an additional radio channel with a silent primary. It verifies the
+backup media codecs, stream status, discontinuity and continued progress.
+A CPU busy fraction below 70% invalidates the run. Each RESULT contains
+the measured busy fraction and elapsed seconds to retrieve media. Times
+include polling, and silent tuning is measured from the cut. Compare multiple
+runs on the same guest. This measures segment delivery under CPU contention.
+It cannot establish viewer stall time or production channel capacity.

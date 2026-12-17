@@ -1,11 +1,12 @@
 #!/bin/sh
 set -e
 for tarball in /opt/casting-platform/images/*.tar; do
-  tag=$(tar -xOf "$tarball" manifest.json | grep -o '"RepoTags":\["[^"]*"' | sed -E 's/.*\["([^"]*)"/\1/')
-  if [ -n "$tag" ] && docker image inspect "$tag" > /dev/null 2>&1; then
+  read -r tag expected < "$tarball.id"
+  if [ "$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || true)" = "$expected" ]; then
     echo "already loaded: $tag"
   else
     echo "loading: $tarball"
     docker load -i "$tarball"
+    test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$expected"
   fi
 done

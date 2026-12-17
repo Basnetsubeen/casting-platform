@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getOrCreateGuestDeviceId } from "../utils/guestDevice";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { defaultApiBase } from "../utils/apiBase";
@@ -7,23 +7,17 @@ const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 const CASTING_PROXY_BASE =
   import.meta.env.VITE_CASTING_PROXY_URL ?? defaultApiBase(4100);
 
-const FORCE_CAST_PROXY_DISCOVERY =
-  import.meta.env.VITE_FORCE_CASTING_PROXY_DISCOVERY === "true" ||
-  import.meta.env.VITE_FORCE_CASTING_PROXY_DISCOVERY === "1";
-
-/** Explicit skip, or dev server default (pair works without casting-proxy on 4100). Production runs discovery unless skipped. */
-const skipDiscoveryEffective =
-  import.meta.env.VITE_SKIP_CASTING_PROXY_DISCOVERY === "true" ||
-  import.meta.env.VITE_SKIP_CASTING_PROXY_DISCOVERY === "1" ||
-  (import.meta.env.DEV && !FORCE_CAST_PROXY_DISCOVERY);
+// Production and development both check discovery unless explicitly disabled.
+const skipDiscoveryEffective = ["true", "1"].includes(import.meta.env.VITE_SKIP_CASTING_PROXY_DISCOVERY);
 
 type Phase = "form" | "pairing" | "success" | "error";
 
 type Connected = {
   roomNumber: string;
   chromecastIp: string;
-  /** Casting-proxy discovery outcome, filled in after the guest already sees success. */
-  technical: string;
+  guestSessionId: string;
+  proxyToken: string;
+  device: string;
 };
 
 /**
@@ -37,6 +31,9 @@ export function PairDeviceView() {
   const [phase, setPhase] = useState<Phase>("form");
   const [errorMessage, setErrorMessage] = useState("");
   const [connected, setConnected] = useState<Connected | null>(null);
+  const [check, setCheck] = useState<"checking" | "ready" | "failed" | "skipped" | "expired">("checking");
+  const [retry, setRetry] = useState(0);
+  const busy = useRef(false);
   const [devHint, setDevHint] = useState<string | null>(null);
 
   // The appliance serves this app with the Vite dev server, so DEV is true there too; opt in explicitly.
@@ -68,24 +65,102 @@ export function PairDeviceView() {
   };
 
   const PAIR_TIMEOUT_MS = 20_000;
-  const DISCOVERY_TIMEOUT_MS = 12_000;
+  useEffect(() => {
+    if (!connected) return;
+    if (skipDiscoveryEffective) { setCheck("skipped"); return; }
+    const session = connected;
+    let timer: number | undefined;
+    let pending: AbortController | undefined;
+    let attempt = 0;
+    let ended = false;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      pending?.abort();
+      pending = undefined;
+    };
+    function expire() {
+      ended = true;
+      cancel();
+      setCheck("expired");
+    }
+    async function discover() {
+      if (ended || pending || document.hidden) return;
+      const request = pending = new AbortController();
+      const timeout = window.setTimeout(() => request.abort(), 5000);
+      try {
+        const res = await fetch(
+          CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId),
+          { cache: "no-store", redirect: "error", signal: request.signal, headers: {
+            Authorization: "Bearer " + session.proxyToken, "x-guest-device-id": session.device,
+          } });
+        if (pending !== request) return;
+        if ([401, 403, 410].includes(res.status)) return expire();
+        if (!res.ok) throw Error();
+        const mapping = await res.json();
+        if (pending !== request) return;
+        if (mapping?.roomNumber !== session.roomNumber || mapping?.chromecastIp !== session.chromecastIp)
+          return expire();
+        setCheck("ready");
+        attempt = 0;
+        // Stagger checks after a property-wide reconnect. Never repeat a pairing POST.
+        timer = window.setTimeout(discover, 55_000 + Math.random() * 10_000);
+      } catch {
+        if (pending !== request) return;
+        if (attempt < 2) {
+          setCheck("checking");
+          timer = window.setTimeout(discover, 1500 * 2 ** attempt++);
+        } else setCheck("failed");
+      } finally {
+        window.clearTimeout(timeout);
+        if (pending === request) pending = undefined;
+      }
+    }
+    function resume() {
+      if (ended) return;
+      cancel();
+      attempt = 0;
+      if (!navigator.onLine) { setCheck("failed"); return; }
+      setCheck("checking");
+      if (!document.hidden) void discover();
+    }
+    const offline = () => {
+      if (ended) return;
+      cancel();
+      setCheck("failed");
+    };
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", offline);
+    document.addEventListener("visibilitychange", resume);
+    resume();
+    return () => {
+      ended = true;
+      cancel();
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", offline);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [connected, retry]);
 
   const pairAgain = () => {
     setPhase("form");
+    setPairingCode("");
+    setCheck("checking");
     setConnected(null);
     setErrorMessage("");
   };
 
   const onPair = async () => {
     const code = pairingCode.trim();
-    if (code.length !== 4) {
+    if (busy.current) return;
+    const room = roomNumber.trim();
+    if (!room || !/^\d{4}$/.test(code)) {
       setPhase("error");
-      setErrorMessage("Enter all 4 digits of the pairing code.");
+      setErrorMessage("Enter your room number and the four digits shown on the TV.");
       return;
     }
 
     setPhase("pairing");
-    const guestDeviceId = getOrCreateGuestDeviceId();
+    busy.current = true;
 
     type PairOk = {
       guestSessionId: string;
@@ -97,12 +172,13 @@ export function PairDeviceView() {
 
     let pairPayload: PairOk & Record<string, unknown>;
     try {
+      const guestDeviceId = getOrCreateGuestDeviceId();
       const pairRes = await fetchWithTimeout(
         `${API_BASE}/api/pair`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pairingCode: code, guestDeviceId }),
+          body: JSON.stringify({ roomNumber: room, pairingCode: code, guestDeviceId }),
         },
         PAIR_TIMEOUT_MS,
       );
@@ -123,13 +199,16 @@ export function PairDeviceView() {
         );
         return;
       }
-      if (!pairPayload.guestSessionId || !pairPayload.proxyToken) {
+      if (!pairPayload?.guestSessionId || !pairPayload.proxyToken || pairPayload.roomNumber !== room || !pairPayload.chromecastIp) {
         setPhase("error");
         setErrorMessage(
-          "Server paired but returned an incomplete session — check backend logs.",
+          "We could not confirm this room. Scan the latest TV code.",
         );
         return;
       }
+      setConnected({ ...pairPayload, device: guestDeviceId });
+      setCheck("checking");
+      setPhase("success");
     } catch (e: unknown) {
       const aborted =
         e instanceof DOMException && e.name === "AbortError"
@@ -144,123 +223,33 @@ export function PairDeviceView() {
           : `Cannot reach the API at ${API_BASE}. Is it running? (${e instanceof Error ? e.message : "network error"})`,
       );
       return;
-    }
-
-    // Pairing itself succeeded — show the guest their confirmation now. Casting-proxy
-    // discovery is a technical follow-up, not something that should hold up "you're connected."
-    setConnected({
-      roomNumber: pairPayload.roomNumber,
-      chromecastIp: pairPayload.chromecastIp,
-      technical: "Checking cast connection…",
-    });
-    setPhase("success");
-
-    if (skipDiscoveryEffective) {
-      const hint = import.meta.env.DEV
-        ? "Dev: discovery auto-skipped. Set VITE_FORCE_CASTING_PROXY_DISCOVERY=1 to test port 4100."
-        : "Cast-proxy discovery was skipped (see VITE_SKIP_CASTING_PROXY_DISCOVERY).";
-      setConnected((c) => (c ? { ...c, technical: hint } : c));
-      return;
-    }
-
-    try {
-      const discoveryRes = await fetchWithTimeout(
-        `${CASTING_PROXY_BASE}/api/proxy/discovery/${pairPayload.guestSessionId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${pairPayload.proxyToken}`,
-            "x-guest-device-id": guestDeviceId,
-          },
-        },
-        DISCOVERY_TIMEOUT_MS,
-      );
-      const rawD = await discoveryRes.text();
-      let discoveryPayload: { roomNumber?: string; chromecastIp?: string; error?: string };
-      try {
-        discoveryPayload = JSON.parse(rawD) as typeof discoveryPayload;
-      } catch {
-        setConnected((c) =>
-          c ? { ...c, technical: `Casting-proxy responded with non-JSON (check ${CASTING_PROXY_BASE}).` } : c,
-        );
-        return;
-      }
-
-      if (!discoveryRes.ok) {
-        setConnected((c) =>
-          c
-            ? {
-                ...c,
-                technical:
-                  discoveryPayload.error ??
-                  `Discovery returned ${discoveryRes.status}. Start casting-proxy on port 4100.`,
-              }
-            : c,
-        );
-        return;
-      }
-
-      setConnected((c) =>
-        c
-          ? {
-              roomNumber: discoveryPayload.roomNumber ?? c.roomNumber,
-              chromecastIp: discoveryPayload.chromecastIp ?? c.chromecastIp,
-              technical: "Ready to cast from supported apps.",
-            }
-          : c,
-      );
-    } catch (e: unknown) {
-      const aborted =
-        e instanceof DOMException && e.name === "AbortError"
-          ? true
-          : e instanceof Error && e.name === "AbortError";
-      setConnected((c) =>
-        c
-          ? {
-              ...c,
-              technical: aborted
-                ? `The casting proxy at ${CASTING_PROXY_BASE} did not answer within ${DISCOVERY_TIMEOUT_MS / 1000}s (start it on port 4100), or set VITE_SKIP_CASTING_PROXY_DISCOVERY=true while developing.`
-                : `Discovery step failed: ${e instanceof Error ? e.message : "unknown error"}`,
-            }
-          : c,
-      );
+    } finally {
+      busy.current = false;
     }
   };
 
   if (phase === "success" && connected) {
+    const ready = check === "ready";
+    const checking = check === "checking";
     return (
       <div className="pair-shell">
-
         <main className="pair-card pair-card--success">
-          <div className="pair-check" aria-hidden>
-            <svg viewBox="0 0 52 52" fill="none">
-              <circle className="pair-check-ring" cx="26" cy="26" r="24" stroke="currentColor" strokeWidth="2.5" />
-              <path className="pair-check-mark" d="M15 27l7 7 15-15" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-            </svg>
+          <div role="status" aria-live="polite">
+            <p className="pair-kicker">Hotel casting · Room {connected.roomNumber}</p>
+            {checking && <div className="pair-progress" aria-hidden="true" />}
+            <h1 className="pair-title">{ready ? "Ready to cast" : checking ? "Finding your TV…" :
+              check === "skipped" ? "Room paired" : check === "expired" ? "Check your room code" : "TV unavailable"}</h1>
+            <p className="pair-lede">{ready ? "Open a supported streaming app, tap Cast and choose your room TV." :
+              checking ? "Stay on the hotel Wi-Fi while we check your room connection." :
+              check === "expired" ? "Scan the current code on your TV to pair again." :
+              check === "skipped" ? "TV discovery is disabled. We could not verify the connection." :
+              "Check the hotel Wi-Fi. You can retry the connection without entering your code again."}</p>
           </div>
-          <h1 className="pair-title">Connected</h1>
-          <div className="doorplate doorplate--light doorplate--center">
-            <p className="doorplate-label">Room</p>
-            <p className="doorplate-num">{connected.roomNumber}</p>
-          </div>
-          <p className="pair-lede">
-            This device is paired to the TV in your room. Open a streaming app and tap the
-            Cast icon to start watching.
-          </p>
-
-          {showDevTools ? <p className="pair-success-note">{connected.technical}</p> : null}
-
-          <button type="button" className="pair-submit" onClick={pairAgain}>
-            Pair another device
-          </button>
-
-          <details className="pair-details">
-            <summary>More information</summary>
-            <p>
-              Your session stays active for this stay. If the TV loses the connection, open
-              this page again and re-enter the code shown on screen.
-              {showDevTools ? ` Chromecast: ${connected.chromecastIp}.` : ""}
-            </p>
-          </details>
+          {check === "failed" && <button type="button" className="pair-submit"
+            onClick={() => { setCheck("checking"); setRetry(n => n + 1); }}>Retry connection</button>}
+          <button type="button" className={check === "failed" || checking ? "pair-restart" : "pair-submit"}
+            onClick={pairAgain}>{checking ? "Stop checking" : "Enter another code"}</button>
+          {showDevTools && <p className="pair-success-note">Discovery · {check}</p>}
         </main>
       </div>
     );
@@ -286,6 +275,7 @@ export function PairDeviceView() {
               inputMode="numeric"
               autoComplete="off"
               placeholder="e.g. 101"
+              disabled={phase === "pairing"}
               value={roomNumber}
               onChange={(e) => setRoomNumber(e.target.value)}
             />
@@ -299,6 +289,7 @@ export function PairDeviceView() {
               maxLength={4}
               autoComplete="off"
               placeholder="••••"
+              disabled={phase === "pairing"}
               value={pairingCode}
               onChange={(e) =>
                 setPairingCode(e.target.value.replace(/\D/g, "").slice(0, 4))
@@ -324,7 +315,7 @@ export function PairDeviceView() {
           <summary>How pairing works</summary>
           <p>
             The code on your TV changes every few minutes, so only someone in the room can
-            pair. Once paired, this device stays connected to your room&apos;s TV for your stay.
+            pair. Use the latest code if your session ends.
           </p>
         </details>
 

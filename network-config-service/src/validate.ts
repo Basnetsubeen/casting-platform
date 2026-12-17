@@ -1,3 +1,4 @@
+import { checkPlan } from "./plan.js";
 import type { PortConfig, PortsConfig, ZoneConfig } from "./types.js";
 
 export class PortsConfigValidationError extends Error {
@@ -11,6 +12,9 @@ export class PortsConfigValidationError extends Error {
 }
 
 const EXPECTED_MODE: Record<PortConfig["role"], PortConfig["mode"]> = {
+  LAN: "ACCESS",
+  PMS: "ACCESS",
+  IPTV: "ACCESS",
   WAN: "ACCESS",
   HOTSPOT: "ACCESS",
   CORPORATE: "ACCESS",
@@ -21,6 +25,9 @@ const EXPECTED_MODE: Record<PortConfig["role"], PortConfig["mode"]> = {
 function expectedVlanCount(role: PortConfig["role"]): { min: number; max: number } {
   switch (role) {
     case "WAN":
+    case "PMS":
+    case "LAN":
+    case "IPTV":
     case "SPARE":
       return { min: 0, max: 0 };
     case "HOTSPOT":
@@ -34,6 +41,20 @@ function expectedVlanCount(role: PortConfig["role"]): { min: number; max: number
 export function validatePortsConfig(config: PortsConfig): void {
   const issues: string[] = [];
 
+  if (config.version === 2) {
+    const errors = checkPlan(config);
+    if (errors.length) throw new PortsConfigValidationError(errors);
+    return;
+  }
+  if (
+    config.version !== undefined ||
+    config.routes ||
+    config.rules ||
+    config.ports.some((p) => p.subnet || p.tags || p.pool || p.staticWan || p.internet !== undefined)
+  )
+    issues.push("Advanced settings require version 2");
+  if (config.ports.some((p) => !["WAN", "HOTSPOT", "CORPORATE", "VLAN_TRUNK", "SPARE"].includes(p.role)))
+    issues.push("Invalid legacy port role");
   if (config.ports.length !== 6) {
     issues.push(`expected exactly 6 ports, got ${config.ports.length}`);
   }
@@ -56,9 +77,7 @@ export function validatePortsConfig(config: PortsConfig): void {
 
     const expectedMode = EXPECTED_MODE[port.role];
     if (port.mode !== expectedMode) {
-      issues.push(
-        `${port.portId}: role ${port.role} requires mode ${expectedMode}, got ${port.mode}`,
-      );
+      issues.push(`${port.portId}: role ${port.role} requires mode ${expectedMode}, got ${port.mode}`);
     }
 
     const { min, max } = expectedVlanCount(port.role);
@@ -83,12 +102,7 @@ export function validatePortsConfig(config: PortsConfig): void {
     }
   }
 
-  const REQUIRED_UNIQUE_ROLES: PortConfig["role"][] = [
-    "WAN",
-    "HOTSPOT",
-    "VLAN_TRUNK",
-    "CORPORATE",
-  ];
+  const REQUIRED_UNIQUE_ROLES: PortConfig["role"][] = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"];
   for (const role of REQUIRED_UNIQUE_ROLES) {
     const count = roleCounts[role] ?? 0;
     if (count !== 1) {
@@ -103,6 +117,7 @@ export function validatePortsConfig(config: PortsConfig): void {
 
 export function validateZoneCompatibility(config: PortsConfig, zones: ZoneConfig): void {
   const issues: string[] = [];
+  if (config.version === 2) return;
   const guestOctet = Number(zones.guestSubnet.split(".")[2]);
   const corporateOctet = Number(zones.corporateSubnet.split(".")[2]);
   const trunkPorts = config.ports.filter((p) => p.role === "VLAN_TRUNK");
@@ -112,10 +127,14 @@ export function validateZoneCompatibility(config: PortsConfig, zones: ZoneConfig
         issues.push(`${port.portId}: VLAN ID ${vlanId} cannot form a valid TV subnet octet (must be 1-255)`);
       }
       if (vlanId === guestOctet) {
-        issues.push(`${port.portId}: VLAN ID ${vlanId} collides with the Guest subnet (${zones.guestSubnet})`);
+        issues.push(
+          `${port.portId}: VLAN ID ${vlanId} collides with the Guest subnet (${zones.guestSubnet})`,
+        );
       }
       if (vlanId === corporateOctet) {
-        issues.push(`${port.portId}: VLAN ID ${vlanId} collides with the Corporate subnet (${zones.corporateSubnet})`);
+        issues.push(
+          `${port.portId}: VLAN ID ${vlanId} collides with the Corporate subnet (${zones.corporateSubnet})`,
+        );
       }
     }
   }

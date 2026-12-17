@@ -1,3 +1,4 @@
+import { dotted, numberOf, range } from "../plan.js";
 import type { PortConfig, PortsConfig, ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
@@ -55,9 +56,7 @@ function trunkPortFiles(port: PortConfig, zones: ZoneConfig): NetworkdFile[] {
     const name = `vlan${vlanId}`;
     files.push({
       filename: `20-${name}.netdev`,
-      content: ["[NetDev]", `Name=${name}`, "Kind=vlan", "", "[VLAN]", `Id=${vlanId}`, ""].join(
-        "\n",
-      ),
+      content: ["[NetDev]", `Name=${name}`, "Kind=vlan", "", "[VLAN]", `Id=${vlanId}`, ""].join("\n"),
     });
     files.push({
       filename: `20-${name}.network`,
@@ -76,10 +75,71 @@ function trunkPortFiles(port: PortConfig, zones: ZoneConfig): NetworkdFile[] {
   return files;
 }
 
-export function generateNetworkdFiles(
-  config: PortsConfig,
-  zones: ZoneConfig,
-): NetworkdFile[] {
+export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
+  if (config.version === 2)
+    return config.ports.flatMap((port) => {
+      const name = port.interfaceName;
+      const lines = ["[Match]", "Name=" + name, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
+      const files: NetworkdFile[] = [];
+      const lan = (cidr: string) => {
+        const { start, bits } = range(cidr);
+        return ["Address=" + dotted(start + 1) + "/" + bits, "IPForward=ipv4"];
+      };
+      if (port.role === "WAN") {
+        if (port.staticWan)
+          lines.push(
+            "Address=" + port.staticWan.address,
+            "Gateway=" + port.staticWan.gateway,
+            ...port.staticWan.dns.map((v) => "DNS=" + v),
+          );
+        else lines.push("DHCP=ipv4");
+        lines.push("IPForward=ipv4");
+      }
+      if (port.subnet) lines.push(...lan(port.subnet));
+      for (const tag of port.tags ?? []) {
+        const vlan = "vlan" + tag.id;
+        lines.push("VLAN=" + vlan);
+        files.push({
+          filename: "20-" + vlan + ".netdev",
+          content: ["[NetDev]", "Name=" + vlan, "Kind=vlan", "", "[VLAN]", "Id=" + tag.id, ""].join("\n"),
+        });
+        files.push({
+          filename: "20-" + vlan + ".network",
+          content: [
+            "[Match]",
+            "Name=" + vlan,
+            "",
+            "[Network]",
+            "LinkLocalAddressing=no",
+            "IPv6AcceptRA=no",
+            ...lan(tag.subnet),
+            "",
+          ].join("\n"),
+        });
+      }
+      if (port.pool && port.subnet) {
+        const start = numberOf(port.pool.start);
+        lines.push(
+          "DHCPServer=yes",
+          "",
+          "[DHCPServer]",
+          "PoolOffset=" + (start - range(port.subnet).start),
+          "PoolSize=" + (numberOf(port.pool.end) - start + 1),
+          "DefaultLeaseTimeSec=" + port.pool.lease,
+          "MaxLeaseTimeSec=" + port.pool.lease,
+        );
+      }
+      for (const route of config.routes ?? [])
+        if (route.portId === name)
+          lines.push(
+            "",
+            "[Route]",
+            "Destination=" + route.destination,
+            "Gateway=" + route.gateway,
+            "Metric=" + route.metric,
+          );
+      return [{ filename: "10-" + name + ".network", content: [...lines, ""].join("\n") }, ...files];
+    });
   const files: NetworkdFile[] = [];
 
   for (const port of config.ports) {

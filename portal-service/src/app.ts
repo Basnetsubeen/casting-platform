@@ -5,6 +5,7 @@ import type { EnforcerLike } from "./enforcer.js";
 import { inSubnet } from "./generators.js";
 import { GUEST_SUBNET } from "./types.js";
 
+const allowlist = (subnet:string) => {
 const entry = z.object({
   mac: z
     .string()
@@ -12,23 +13,25 @@ const entry = z.object({
     .refine((m) => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(m), "Invalid MAC address"),
   ip: z
     .string()
-    .refine((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && inSubnet(ip, GUEST_SUBNET), `IP must be inside ${GUEST_SUBNET}`),
+    .refine((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && inSubnet(ip, subnet), `IP must be inside ${subnet}`),
   downKbps: z.number().int().min(100).max(10_000_000),
   upKbps: z.number().int().min(100).max(10_000_000),
 });
-const allowlistBody = z
+return z
   .object({ entries: z.array(entry).max(4096) })
   .refine((b) => new Set(b.entries.map((e) => e.ip)).size === b.entries.length, "Each IP may appear once");
 
+};
 /** Control API on the root-only Unix socket; the backend is the only client. */
 export function buildApp({ enforcer }: { enforcer: EnforcerLike }): FastifyInstance {
   const app = Fastify({ logger: false });
   app.register(sensible);
 
+  app.get("/ready",async()=>({ready:enforcer.ready===true,subnet:enforcer.guestSubnet}));
   app.get("/health", async () => ({ ok: true, applied: enforcer.applied }));
 
   app.put("/allowlist", async (req, reply) => {
-    const parsed = allowlistBody.safeParse(req.body);
+    const parsed = allowlist(enforcer.guestSubnet??GUEST_SUBNET).safeParse(req.body);
     if (!parsed.success) return reply.badRequest(parsed.error.issues.map((i) => i.message).join("; "));
     try {
       await enforcer.apply(parsed.data.entries);

@@ -1,0 +1,159 @@
+import type { PrismaClient } from "@prisma/client";
+import { nearestAirports, type Airport } from "./airports.js";
+import { flightsRequest, parseFlights, parseWeather, weatherUrl, type Board, type FlightsVia, type Units, type Weather } from "./providers.js";
+
+/** SiteConfig id "local-info". Keys (weatherKey, flightsKey) never leave the backend. */
+export type LocalInfoSettings = {
+  latitude: number | null;
+  longitude: number | null;
+  units: Units;
+  airportIata: string | null;
+  flightsVia: FlightsVia;
+  weatherKey?: string;
+  flightsKey?: string;
+};
+
+export const DEFAULT_LOCAL_INFO: LocalInfoSettings = { latitude: null, longitude: null, units: "celsius", airportIata: null, flightsVia: "rapidapi" };
+
+export type LocalInfoSnapshot = {
+  units: Units;
+  weather: (Weather & { updatedAt: string }) | null;
+  airport: { iata: string; name: string; city: string } | null;
+  flights: (Board & { updatedAt: string }) | null;
+  attribution: string[];
+};
+
+export interface LocalInfoStore {
+  settings(): Promise<LocalInfoSettings>;
+  save(s: LocalInfoSettings): Promise<void>;
+}
+
+export class MemoryLocalInfoStore implements LocalInfoStore {
+  constructor(private s: LocalInfoSettings = DEFAULT_LOCAL_INFO) {}
+  async settings() { return structuredClone(this.s); }
+  async save(s: LocalInfoSettings) { this.s = structuredClone(s); }
+}
+
+const ID = "local-info";
+export class PrismaLocalInfoStore implements LocalInfoStore {
+  constructor(private db: PrismaClient) {}
+  async settings(): Promise<LocalInfoSettings> {
+    const row = await this.db.siteConfig.findUnique({ where: { id: ID } });
+    return { ...DEFAULT_LOCAL_INFO, ...(row?.payload as Partial<LocalInfoSettings> | null) };
+  }
+  async save(s: LocalInfoSettings) {
+    const payload = s as object;
+    await this.db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } });
+  }
+}
+
+export type FetchFn = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
+
+// Older than this, a reading is withheld rather than shown as current.
+const WEATHER_MAX_AGE = 3 * 60 * 60_000;
+const FLIGHTS_MAX_AGE = 60 * 60_000;
+// Flights every 20 min ≈ 2,200 AeroDataBox calls a month (inside the Pro plan).
+const WEATHER_EVERY = 15 * 60_000;
+const FLIGHTS_EVERY = 20 * 60_000;
+
+async function getJson(fetchFn: FetchFn, url: string, headers: Record<string, string>, what: string): Promise<unknown> {
+  const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`${what} service answered ${res.status}`);
+  return res.json();
+}
+
+/** Fetches weather and flights for the hotel's location and keeps the last good copy of each. */
+export class LocalInfo {
+  private weather: { data: Weather; at: number } | null = null;
+  private flights: { data: Board; at: number } | null = null;
+  private timers: NodeJS.Timeout[] = [];
+  // Bumped on every save; a fetch started under older settings is thrown away.
+  private generation = 0;
+
+  constructor(
+    private store: LocalInfoStore,
+    private fetchFn: FetchFn,
+    private airports: Airport[],
+    private now: () => number = Date.now,
+  ) {}
+
+  settings() { return this.store.settings(); }
+
+  airport(iata: string | null): Airport | null {
+    return (iata && this.airports.find((a) => a.iata === iata.toUpperCase())) || null;
+  }
+
+  nearest(lat: number, lon: number) {
+    return nearestAirports(this.airports, lat, lon, 5);
+  }
+
+  async saveSettings(next: LocalInfoSettings) {
+    const prev = await this.store.settings();
+    this.generation++;
+    await this.store.save(next);
+    if (prev.latitude !== next.latitude || prev.longitude !== next.longitude || prev.units !== next.units || prev.weatherKey !== next.weatherKey) this.weather = null;
+    if (prev.airportIata !== next.airportIata || prev.flightsKey !== next.flightsKey || prev.flightsVia !== next.flightsVia) this.flights = null;
+  }
+
+  /** Returns false when there is nothing to fetch (no location). Throws when the provider fails. */
+  async refreshWeather(): Promise<boolean> {
+    const s = await this.store.settings();
+    if (s.latitude === null || s.longitude === null) return false;
+    const gen = this.generation;
+    const data = parseWeather(await getJson(this.fetchFn, weatherUrl(s), {}, "Weather"));
+    if (gen === this.generation) this.weather = { data, at: this.now() };
+    return true;
+  }
+
+  /** Returns false when there is nothing to fetch (no airport or key). Throws when the provider fails. */
+  async refreshFlights(): Promise<boolean> {
+    const s = await this.store.settings();
+    if (!s.airportIata || !s.flightsKey) return false;
+    const { url, headers } = flightsRequest({ via: s.flightsVia, key: s.flightsKey }, s.airportIata);
+    const gen = this.generation;
+    const data = parseFlights(await getJson(this.fetchFn, url, headers, "Flight"));
+    if (gen === this.generation) this.flights = { data, at: this.now() };
+    return true;
+  }
+
+  async snapshot(): Promise<LocalInfoSnapshot> {
+    const s = await this.store.settings();
+    const now = this.now();
+    const w = this.weather && now - this.weather.at <= WEATHER_MAX_AGE ? { ...this.weather.data, updatedAt: new Date(this.weather.at).toISOString() } : null;
+    const f = this.flights && now - this.flights.at <= FLIGHTS_MAX_AGE ? { ...this.flights.data, updatedAt: new Date(this.flights.at).toISOString() } : null;
+    const a = this.airport(s.airportIata);
+    return {
+      units: s.units,
+      weather: w,
+      // An airport missing from the list still gets its flights, under its code.
+      airport: a ? { iata: a.iata, name: a.name, city: a.city } : s.airportIata ? { iata: s.airportIata, name: s.airportIata, city: "" } : null,
+      flights: f,
+      attribution: [...(w ? ["Weather data by Open-Meteo.com"] : []), ...(f ? ["Flight data by AeroDataBox"] : [])],
+    };
+  }
+
+  /** Whether an airport list is installed (without one, any 3-letter code is accepted). */
+  hasAirports() { return this.airports.length > 0; }
+
+  /** Fetches whatever a save cleared, in the background. */
+  refreshCleared(log?: { warn: (o: object, m: string) => void }) {
+    const warn = (what: string) => (err: Error) => log?.warn({ err: err.message }, `${what} refresh failed`);
+    if (!this.weather) this.refreshWeather().catch(warn("Weather"));
+    if (!this.flights) this.refreshFlights().catch(warn("Flights"));
+  }
+
+  /** Background refresh; failures are logged (never the key) and the last good copy stays. */
+  start(log: { warn: (o: object, m: string) => void }) {
+    const run = (fn: () => Promise<boolean>, what: string) => () => {
+      fn().catch((err: Error) => log.warn({ err: err.message }, `${what} refresh failed`));
+    };
+    const weather = run(() => this.refreshWeather(), "Weather");
+    const flights = run(() => this.refreshFlights(), "Flights");
+    weather();
+    flights();
+    this.timers = [setInterval(weather, WEATHER_EVERY), setInterval(flights, FLIGHTS_EVERY)];
+    for (const t of this.timers) t.unref();
+  }
+
+  stop() { this.timers.forEach(clearInterval); }
+}

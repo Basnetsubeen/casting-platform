@@ -1,0 +1,64 @@
+import { Readable } from "node:stream";
+import { Agent, fetch } from "undici";
+import type { IptvSettings } from "./settings.js";
+
+const TIMEOUT_MS = 2000;
+export type StartResult = "started" | "running" | "busy" | "no-interface" | "down";
+
+/** Talks to the host iptv-hls service. Control calls time out after 2 s; file streams never do. */
+export class HlsClient {
+  private agent: Agent | null = null;
+  private readonly base: string;
+
+  constructor(private readonly opts: { socketPath: string; url?: string; headersTimeoutMs?: number }) {
+    this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
+  }
+
+  private req(path: string, init: { method?: string; body?: unknown; timeout?: boolean; signal?: AbortSignal } = {}) {
+    if (!this.opts.url) this.agent ??= new Agent({ connect: { socketPath: this.opts.socketPath } });
+    return fetch(`${this.base}${path}`, {
+      method: init.method ?? "GET",
+      headers: init.body === undefined ? undefined : { "content-type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      dispatcher: this.opts.url ? undefined : this.agent!,
+      signal: init.signal ?? (init.timeout === false ? undefined : AbortSignal.timeout(TIMEOUT_MS)),
+    });
+  }
+
+  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean): Promise<StartResult> {
+    try {
+      const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {
+        method: "PUT",
+        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions },
+      });
+      if (res.status < 200 || res.status > 299) { await res.body?.cancel(); return "down"; }
+      const { result } = (await res.json()) as { result?: string };
+      return result === "started" || result === "running" || result === "busy" || result === "no-interface" ? result : "down";
+    } catch { return "down"; }
+  }
+
+  /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */
+  async fetchFile(id: string, file: string) {
+    if ([id, file].some((p) => p === "." || p === "..")) throw new Error("bad path segment"); // encodeURIComponent leaves dots alone
+    // Only the wait for headers is limited; the body streams for as long as the viewer stays.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), this.opts.headersTimeoutMs ?? 10_000);
+    let res;
+    try { res = await this.req(`/channels/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { timeout: false, signal: abort.signal }); } finally { clearTimeout(timer); }
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => { headers[k] = v; });
+    return { status: res.status, headers, body: res.body ? Readable.fromWeb(res.body as never) : null };
+  }
+
+  async stop(id: string) {
+    try { await (await this.req(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" })).body?.cancel(); } catch { /* best effort */ }
+  }
+
+  async status(): Promise<{ running: number; max: number; channels?: unknown[]; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number; autoMaxConversions?: number } | null> {
+    try {
+      const res = await this.req("/status");
+      if (!res.ok) { await res.body?.cancel(); return null; }
+      return (await res.json()) as NonNullable<Awaited<ReturnType<HlsClient["status"]>>>;
+    } catch { return null; }
+  }
+}

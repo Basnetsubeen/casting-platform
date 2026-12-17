@@ -1,0 +1,35 @@
+.tv-sub {
+  --ec-on-night-muted: #c2d4da;
+  --ec-night-line: #accfd338;
+  background-image: linear-gradient(110deg, #041f2ceb, #0d3740bc);
+}
+.tv-sub .tv-pick:focus, .tv-sub .tv-sub-back:focus {
+  background: #c3f9e8;
+  color: #072933;
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+}
+.tv-sub .tv-pick:focus .tv-sub-meta, .tv-sub .tv-pick:focus .iptv-number { color: inherit; }
+.tv-sub .tv-sub-item { border-bottom: 1px solid #ffffff28; border-radius: 5px; }
+/* Phone pairing form */
+.pair-shell {
+  --ec-text: #101e40;
+  --ec-muted: #445777;
+  --ec-line: #c7d2e5;
+  --ec-card: #fff;
+  --ec-bg: #f3f6fc;
+  --ec-headline: var(--tv-font);
+  --ticket: #1349c0;
+  overflow-wrap: anywhere;
+  color: var(--ec-text);
+  background: var(--ec-bg);
+}
+.pair-shell .pair-card { border-radius: 8px; border-top: 8px solid var(--ticket); }
+.pair-shell .pair-title { font-weight: 650; letter-spacing: -.04em; }
+.pair-shell .pair-kicker { color: var(--ticket); font-weight: 600; }
+.pair-shell .pair-input--code { background: #f3f6fc; }
+.pair-shell .pair-submit { background: var(--ticket); border-radius: 6px; }
+.pair-shell .pair-submit:enabled:hover { background: #0d348b; }
+@media (max-width: 760px) {
+  .tv-sub { padding: 24px; }
+}

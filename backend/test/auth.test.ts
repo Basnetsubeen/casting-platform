@@ -49,6 +49,28 @@ describe("requirePermission", () => {
     const token = app.jwt.sign({ sub: "gone", username: "gone", role: "ADMINISTRATOR" });
     expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(401);
   });
+
+  it("rejects expired, unsigned, altered and foreign tokens", async () => {
+    const { app, tokenFor } = await setup();
+    const { token, user } = await tokenFor("ADMINISTRATOR");
+    const claims = { sub: user.id, username: user.username, role: user.role };
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const [head, body, signature] = token.split(".");
+    const foreign = await buildTestApp(() => {});
+    const bad = {
+      expired: app.jwt.sign({ ...claims, iat: Math.floor(Date.now() / 1000) - 60, exp: Math.floor(Date.now() / 1000) - 1 } as never),
+      unsigned: `${part({ alg: "none", typ: "JWT" })}.${body}.`,
+      altered: `${head}.${part({ ...claims, role: "ADMINISTRATOR", extra: 1 })}.${signature}`,
+      array: `${head}.${Buffer.from("[]").toString("base64url")}.${signature}`,
+      empty: "",
+    };
+    for (const [name, value] of Object.entries(bad))
+      expect((await app.inject({ method: "POST", url: "/t", headers: bearer(value) })).statusCode, name).toBe(401);
+    // Same secret, but a user this server does not know.
+    const other = (await foreign.tokenFor("ADMINISTRATOR")).token;
+    expect((await app.inject({ method: "POST", url: "/t", headers: bearer(other) })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/t", headers: bearer(token) })).statusCode).toBe(200);
+  });
 });
 
 describe("requireAnyPermission", () => {

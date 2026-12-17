@@ -4,22 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { backendUrl } from "../lib/cms-config";
 
 export type SitePayload = {
-  managementNetwork?: {
-    address?: string;
-    netmask?: string;
-    gateway?: string;
-    dnsPrimary?: string;
-    dnsSecondary?: string;
-  };
-  iptvNetwork?: {
-    address?: string;
-    netmask?: string;
-    gateway?: string;
-    dhcpMin?: string;
-    dhcpMax?: string;
-    leaseSeconds?: number;
-    dhcpEnabled?: boolean;
-  };
   hotspot?: {
     portalTitle?: string;
     welcomeText?: string;

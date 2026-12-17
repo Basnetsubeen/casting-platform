@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { tvAppOrigin } from "./lib/cms-config";
 import type { CSSProperties } from "react";
 
 type Instruction = {
@@ -33,7 +34,6 @@ type LandingPayload = {
   weatherLabel?: string | null;
   weatherDisplay?: string | null;
   tvBackgroundImageUrl?: string | null;
-  tvNavItems?: unknown;
   instructions: Instruction[];
 };
 
@@ -50,9 +50,60 @@ const inputStyle: CSSProperties = {
   width: "100%",
 };
 
+function CastingPreview({ draft }: { draft: LandingPayload }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [open, setOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [scale, setScale] = useState(1);
+  const origin = typeof window !== "undefined" && !process.env.NEXT_PUBLIC_TV_APP_URL
+    ? window.location.protocol + "//" + window.location.hostname + ":5173" : tvAppOrigin;
+
+  useEffect(() => {
+    const box = frame.current?.parentElement;
+    if (!open || !box) return;
+    const resize = new ResizeObserver(() => setScale(box.clientWidth / 1280));
+    resize.observe(box);
+    const onReady = (e: MessageEvent) => {
+      if (e.source === frame.current?.contentWindow && e.origin === new URL(origin).origin &&
+          e.data?.type === "cast-preview-ready") setReady(true);
+    };
+    window.addEventListener("message", onReady);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("message", onReady);
+    };
+  }, [open, origin]);
+
+  useEffect(() => {
+    if (!ready || !open) return;
+    const timer = setTimeout(() => {
+      frame.current?.contentWindow?.postMessage({ type: "cast-preview", draft }, new URL(origin).origin);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [draft, ready, open, origin]);
+
+  return (
+    <section>
+      <button type="button" className="btn" aria-expanded={open} onClick={() => {
+        setReady(false);
+        setOpen(!open);
+      }}>{open ? "Hide preview" : "Preview casting page"}</button>
+      {open && <>
+        <p style={{ color: "var(--muted)" }}>{ready
+          ? "Draft preview · Live room codes and guest details are hidden."
+          : "Waiting for the TV app. Check the TV service if the preview stays blank."}</p>
+        <div style={{ position: "relative", width: "100%", aspectRatio: "16/9", overflow: "hidden", background: "#101820", borderRadius: 12 }}>
+          <iframe ref={frame} title="Casting draft" src={origin + "/?view=cast&preview=1&room=Preview"}
+            referrerPolicy="origin" style={{ position: "absolute", top: 0, left: 0, display: "block", width: 1280, maxWidth: "none", height: 720,
+              border: 0, transformOrigin: "top left", transform: "scale(" + scale + ")" }} />
+        </div>
+      </>}
+    </section>
+  );
+}
+
 export default function LandingEditor({ backendUrl, token }: Props) {
   const [landing, setLanding] = useState<LandingPayload | null>(null);
-  const [tvNavJson, setTvNavJson] = useState("");
   const [instrEdits, setInstrEdits] = useState<Record<string, Instruction>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -66,9 +117,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
       if (!res.ok) throw new Error("Failed to load");
       const data = (await res.json()) as LandingPayload;
       setLanding(data);
-      setTvNavJson(
-        JSON.stringify(data.tvNavItems ?? [], null, 2),
-      );
       const map: Record<string, Instruction> = {};
       for (const i of data.instructions) {
         map[i.id] = { ...i };
@@ -90,15 +138,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
     setSaving(true);
     setMessage(null);
     try {
-      let parsedNav: unknown = landing.tvNavItems;
-      try {
-        parsedNav = tvNavJson.trim() ? JSON.parse(tvNavJson) : null;
-      } catch {
-        setMessage("TV navigation JSON is invalid.");
-        setSaving(false);
-        return;
-      }
-
       const body = {
         hotelName: landing.hotelName,
         subtitle: landing.subtitle,
@@ -120,7 +159,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         weatherLabel: landing.weatherLabel || null,
         weatherDisplay: landing.weatherDisplay || null,
         tvBackgroundImageUrl: landing.tvBackgroundImageUrl || null,
-        tvNavItems: parsedNav as unknown[],
       };
 
       const putRes = await fetch(`${backendUrl}/api/landing-page`, {
@@ -156,8 +194,8 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         if (!patchRes.ok) throw new Error("Instruction save failed");
       }
 
-      setMessage("Saved successfully.");
       await load();
+      setMessage("Saved successfully.");
     } catch {
       setMessage("Save failed. Check your session and try again.");
     } finally {
@@ -168,7 +206,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
   if (loading || !landing) {
     return (
       <p style={{ color: "var(--muted)" }}>
-        {loading ? "Loading landing configuration…" : "Nothing to edit."}
+        {loading ? "Loading landing configuration…" : <>{message} <button type="button" className="btn" onClick={load}>Retry</button></>}
       </p>
     );
   }
@@ -178,17 +216,14 @@ export default function LandingEditor({ backendUrl, token }: Props) {
   };
 
   return (
-    <div style={{ display: "grid", gap: "24px" }}>
-      <p style={{ margin: 0, color: "var(--muted)", maxWidth: "720px", lineHeight: 1.6 }}>
-        Content here drives the guest site on{" "}
-        <strong>port 5173</strong>: enterprise casting instructions (default), and the TV
-        home layout when opened with{" "}
-        <code style={{ background: "var(--line)", padding: "2px 6px", borderRadius: 4 }}>
-          ?view=tv&amp;room=ROOM
-        </code>
-        . The API runs on <strong>port 4000</strong>; the admin CMS is on{" "}
-        <strong>port 3000</strong> (not 4000).
-      </p>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "24px" }}>
+      <CastingPreview draft={{
+        ...landing, guestName: null, pairingSiteHost: null,
+        instructions: landing.instructions.map((inst) => {
+          const row = instrEdits[inst.id] ?? inst;
+          return { ...row, sortOrder: row.stepNumber };
+        }),
+      }} />
 
       {message ? (
         <div
@@ -214,7 +249,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         <h3 style={{ marginTop: 0 }}>Headlines &amp; copy</h3>
         <div style={{ display: "grid", gap: "12px" }}>
           <label>
-            Main headline (casting page)
+            Welcome line (casting page)
             <input
               style={inputStyle}
               value={landing.welcomeTitle}
@@ -294,7 +329,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
             />
           </label>
           <label>
-            TV home full-screen background
+            TV home image URL
             <input
               style={inputStyle}
               value={landing.tvBackgroundImageUrl ?? ""}
@@ -384,31 +419,9 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
         }}
       >
-        <h3 style={{ marginTop: 0 }}>TV top navigation (JSON)</h3>
-        <p style={{ marginTop: 0, fontSize: "13px", color: "var(--muted)" }}>
-          Array of objects:{" "}
-          <code>{`{ "label": "CAST", "icon": "cast", "highlight": true }`}</code>
-          . Icons: radio, tv, cast, link, wifi, concierge.
-        </p>
-        <textarea
-          style={{ ...inputStyle, fontFamily: "monospace", fontSize: 12, minHeight: 160 }}
-          value={tvNavJson}
-          onChange={(e) => setTvNavJson(e.target.value)}
-        />
-      </section>
-
-      <section
-        style={{
-          background: "white",
-          padding: "24px",
-          borderRadius: "12px",
-          boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-        }}
-      >
-        <h3 style={{ marginTop: 0 }}>Instruction cards</h3>
+        <h3 style={{ marginTop: 0 }}>Casting steps</h3>
         <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: 0 }}>
-          Use **double asterisks** around words for bold. Set icon type on a step to{" "}
-          <code>qr</code> (shows pairing QR) or <code>cast</code> (Cast glyph).
+          Use **double asterisks** around words for bold. Choose Room pairing code on a step to show a single scannable code alongside the guide.
         </p>
         <div style={{ display: "grid", gap: "16px" }}>
           {landing.instructions.map((inst) => {
@@ -446,8 +459,8 @@ export default function LandingEditor({ backendUrl, token }: Props) {
                   }
                 />
                 <label style={{ fontSize: "13px", marginTop: 8, display: "block" }}>
-                  Icon type (optional)
-                  <input
+                  Step display
+                  <select
                     style={{ ...inputStyle, marginTop: 4 }}
                     value={row.iconType ?? ""}
                     onChange={(e) =>
@@ -456,8 +469,13 @@ export default function LandingEditor({ backendUrl, token }: Props) {
                         [inst.id]: { ...row, iconType: e.target.value || null },
                       }))
                     }
-                    placeholder="qr | cast"
-                  />
+                  >
+                    <option value="">Text only</option>
+                    <option value="qr">Room pairing code</option>
+                    <option value="cast">Cast icon</option>
+                    {row.iconType && !["qr", "cast"].includes(row.iconType) &&
+                      <option value={row.iconType}>{row.iconType}</option>}
+                  </select>
                 </label>
               </div>
             );

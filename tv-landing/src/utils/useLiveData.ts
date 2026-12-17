@@ -23,6 +23,7 @@ export function useLiveData<T>(
   everyMs: number,
   deps: unknown[],
   nextInMs?: (value: T) => number | null,
+  sensitive = false,
 ): LiveData<T> {
   const [state, setState] = useState<LiveData<T>>({ data: null, failing: false });
   const loadRef = useRef(load);
@@ -37,6 +38,16 @@ export function useLiveData<T>(
     let timer: number | undefined;
     let failures = 0;
     let running = false;
+    let generation = 0;
+    let suspended = false;
+    let resumePending = false;
+    const conceal = () => {
+      if (!sensitive) return;
+      generation++;
+      suspended = true;
+      window.clearTimeout(timer);
+      setState({ data: null, failing: true });
+    };
 
     const schedule = (ms: number) => {
       window.clearTimeout(timer);
@@ -45,39 +56,48 @@ export function useLiveData<T>(
 
     async function run() {
       const fn = loadRef.current;
-      if (cancelled || running || !fn) return;
+      if (cancelled || suspended || !fn) return;
+      if (running) { resumePending = true; return; }
+      const request = generation;
       running = true;
       try {
         const value = await fn();
-        if (cancelled) return;
+        if (cancelled || generation !== request) return;
         failures = 0;
         setState({ data: value, failing: false });
         const custom = nextRef.current?.(value);
         schedule(custom != null ? Math.max(1000, Math.min(custom, everyMs)) : everyMs);
       } catch {
-        if (cancelled) return;
+        if (cancelled || generation !== request) return;
         failures += 1;
-        setState((s) => ({ data: s.data, failing: true }));
+        setState((s) => ({ data: sensitive ? null : s.data, failing: true }));
         schedule(retryDelay(failures, everyMs));
       } finally {
         running = false;
+        if (resumePending && !cancelled && !suspended) schedule(0);
+        resumePending = false;
       }
     }
 
     const now = () => {
-      if (document.visibilityState === "visible") schedule(0);
+      if (document.visibilityState !== "visible") return conceal();
+      suspended = false;
+      schedule(0);
     };
-    run();
+    if (sensitive && document.hidden) conceal();
+    else run();
+    if (sensitive) window.addEventListener("offline", conceal);
     window.addEventListener("online", now);
     document.addEventListener("visibilitychange", now);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      window.removeEventListener("offline", conceal);
       window.removeEventListener("online", now);
       document.removeEventListener("visibilitychange", now);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [everyMs, ...deps]);
+  }, [everyMs, sensitive, ...deps]);
 
   return state;
 }

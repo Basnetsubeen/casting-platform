@@ -1,5 +1,7 @@
 export const PERMISSIONS = [
   "system.view",
+  "backups.manage",
+  "tablets.manage",
   "guests.manage",
   "content.manage",
   "config.manage",
