@@ -215,3 +215,8 @@ describe("conversion", () => {
     expect(out(h, { kind: "RADIO", source: B, backupSource: null, convert: true })).toMatchObject({ playsOn: "lg-only-mpeg2", order: [] });
   });
 });
+
+it("does not route viewers using future-dated signal reports", async () => {
+  const probe = await health({ [P]: reading("unhealthy", -30), [B]: reading("healthy") });
+  expect(probe.view({ source:P, backupSource:B }).primary.status).toBe("unchecked");
+});

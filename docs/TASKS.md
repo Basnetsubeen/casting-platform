@@ -28,11 +28,12 @@ Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 - [ ] Real room TVs and iPads
 - [ ] Real appliance hardware
 - [ ] A real mail provider for alert emails
-- [ ] `pms-service` in the appliance boot checks
+- [ ] End-to-end integration against a hotel PMS
 
 ## Not started
 
-- [ ] Prometheus, Grafana and Alertmanager
+- [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
+- [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console
 - [ ] Per-box SSH keys and secrets for a fleet
 - [ ] Choose and certify appliance hardware
@@ -40,5 +41,4 @@ Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 ## Housekeeping
 
 - [ ] Remove the stray ` 2` copies (65 in `git status` on 2026-12-17). Compare each with its original first
-- [ ] Add `casting-proxy`, `iptv-hls` and `iptv-probe` to CI
-- [ ] Update "What's not done yet" in RUNNING_AND_TESTING.md, which still lists A/B updates and IPTV as not started
+- [ ] Confirm the expanded CI jobs on the next pull request run

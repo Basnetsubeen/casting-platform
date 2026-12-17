@@ -21,7 +21,13 @@ jobs:
       matrix:
         include:
           - service: backend
-            run: npx prisma generate && npx tsc --noEmit -p . && npm test
+            run: npx prisma generate && npx tsc --noEmit -p . && sh ../.github/backend-test.sh
+          - service: casting-proxy
+            run: npm test
+          - service: iptv-probe
+            run: npx tsc --noEmit -p . && npm test
+          - service: iptv-hls
+            run: npx tsc --noEmit -p . && npm test
           - service: cms
             run: npx tsc --noEmit -p .
           - service: tv-landing
@@ -44,5 +50,19 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - name: Install playback test tools
+        if: matrix.service == 'iptv-hls'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg procps
+          ffmpeg -version
+          ffprobe -version
       - run: npm ci
       - run: ${{ matrix.run }}
+
+  monitor-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh verify.sh
+        working-directory: deployment/monitoring

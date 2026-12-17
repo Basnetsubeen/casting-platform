@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Bell, BellRing, CircleCheck, CircleHelp, CircleAlert, RefreshCw } from "lucide-react";
+import { Activity, Bell, BellRing, CircleCheck, CircleHelp, CircleAlert, RefreshCw, ChevronDown, ArrowRight, Radio } from "lucide-react";
 import Link from "next/link";
 import { api } from "../lib/api";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -13,6 +13,8 @@ const states = { up: "Online", down: "Failed", unknown: "Unverified", warning: "
 const modes = { active: "Automatic recovery enabled", paused: "Recovery paused", unavailable: "Watchdog unavailable", observe: "Monitoring only" };
 const actions = { requested: "Recovery requested", submitted: "Waiting for verification", rejected: "Recovery request failed", failed: "Failure confirmed", restored: "Health restored" };
 type Report = { checkedAt: number | null; stale: boolean; recovery: keyof typeof modes;
+  trends?: { start: number; series: Record<string, (keyof typeof states | null)[]> };
+  feeds?: Record<"primary" | "backup" | "standbyLost" | "unchecked" | "down", number>;
   services: { id: string; name: string; state: keyof typeof states; detail: string }[];
   events: { name: string; action: keyof typeof actions; at: number }[]; open: Incident[]; history: Incident[] };
 const url = "/api/ops/monitor";
@@ -65,7 +67,84 @@ export function MonitorNotice({ token, here, visit }: { token: string; here: boo
   </div>;
 }
 
-export default function ServiceMonitor({ token }: { token: string }) {
+type State = keyof typeof states;
+const order: State[] = ["down", "warning", "unknown", "up"];
+const destinations: Record<string, [string,string]> = {
+  "casting-proxy": ["cast-controller", "Inspect casting"],
+  "network-config-service": ["network-iptv", "Review the network"],
+  "portal-service": ["network-iptv", "Review the network"],
+  "pms-service": ["pms-integration", "Inspect the PMS link"],
+  backend: ["backend-detail", "Inspect the backend"],
+  backup: ["system-status", "Review backups"],
+};
+const feedLabels = { primary:"Primary healthy", standbyLost:"Backup lost", backup:"Backup needed", down:"No signal", unchecked:"Incomplete" };
+const shortTime = (t:number) => new Date(t).toLocaleTimeString(undefined, {hour:"2-digit",minute:"2-digit"});
+function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; visit:(section:string)=>void}) {
+  const {can} = useCmsAuth();
+  const [filter,setFilter] = useState<State | "all">("all");
+  const [expanded,setExpanded] = useState("");
+  const [selected,setSelected] = useState<number | null>(null);
+  const start = report.trends?.start ?? 0;
+  const rows = report.services.map(s=>({...s, state: stale ? "unknown" as const : s.state}))
+    .sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state) || a.name.localeCompare(b.name));
+  const shown = rows.filter(s=>filter==="all" || s.state===filter);
+  const feeds = report.feeds;
+  const total = feeds && Object.values(feeds).reduce((sum,n)=>sum+n,0);
+  const iptv = can("content.manage") ? "iptv" : "network-iptv";
+  return <>
+    {!stale && feeds && !!total && <aside className={styles.feeds}>
+      <div><Radio aria-hidden size={21}/><strong>TV &amp; radio</strong><span>{total} {total===1?"channel":"channels"}</span>
+        <button onClick={()=>visit(iptv)}>{iptv==="iptv"?"Channel diagnostics":"Network and IPTV"} <ArrowRight size={16}/></button></div>
+      <dl>{(Object.keys(feedLabels) as (keyof typeof feeds)[]).map(key=>
+        <div key={key} data-feed={feeds[key] ? key : ""}><dt>{feedLabels[key]}</dt><dd>{feeds[key]}</dd></div>)}</dl>
+    </aside>}
+    <div className={styles.heading}><h2>Service checks</h2><span>Last hour · One minute per bar</span></div>
+    <div className={styles.filters} role="group" aria-label="Filter service checks">
+      {(["all",...order] as const).map(key=><button key={key} data-level={key} aria-pressed={filter===key}
+        onClick={()=>{setFilter(key);setExpanded("");}}>
+        {key==="all"?"All":states[key]} <b>{key==="all"?rows.length:rows.filter(r=>r.state===key).length}</b>
+      </button>)}
+    </div>
+    <div className={styles.timeline}>
+      {!shown.length && <p>No matching services. <button onClick={()=>setFilter("all")}>Show all</button></p>}
+      {shown.map(s=>{
+        const Icon = s.state==="up"?CircleCheck:s.state==="unknown"?CircleHelp:CircleAlert;
+        const values = report.trends?.series[s.id] ?? [];
+        const open = expanded===s.id;
+        const position = selected===null?59:Math.min(59,Math.max(0,Math.round((selected-start)/60000)));
+        const point = values[position];
+        const destination = ["iptv-probe","iptv-hls","feeds"].includes(s.id) ? [iptv,"Review IPTV"] :
+          ["room-tvs","tablets"].includes(s.id) && can("guests.manage") ? ["room-tablets","Review room devices"] : destinations[s.id];
+        return <article key={s.id} data-level={s.state}>
+          <button className={styles.row} aria-expanded={open} onClick={()=>{setExpanded(open?"":s.id);setSelected(null);}}>
+            <strong>{s.name}</strong>
+            <span className={styles.status}><Icon size={16} aria-hidden/>{states[s.state]}</span>
+            <span className={styles.bars} aria-hidden>{values.map((v,i)=>
+              <i key={i} data-state={v ?? ""} data-selected={open && position===i}
+                title={shortTime(start+i*60000)+" · "+(v ? states[v] : "No reading")}/>)}</span>
+            <ChevronDown aria-hidden size={16}/>
+          </button>
+          {(!open && !stale && (s.state==="down" || s.state==="warning")) && <p>{s.detail}</p>}
+          {open && <div className={styles.expanded}>
+            <strong>{stale?"Live check unavailable":s.detail}</strong>
+            {values.length===60 && <>
+              <p>{values.filter(Boolean).length} of 60 minutes recorded · {values.filter(v=>v==="down").length} with failures · {values.filter(v=>v==="warning").length} degraded</p>
+              <label>Inspect minute <output>{shortTime(start+position*60000)} · {point ? states[point] : "No reading"}</output>
+                <input type="range" aria-label={"Inspect "+s.name+" minute"} min={0} max={59} value={position}
+                  aria-valuetext={shortTime(start+position*60000)+" "+(point ? states[point] : "No reading")}
+                  onChange={e=>setSelected(start+Number(e.target.value)*60000)}/>
+              </label>
+            </>}
+            {destination && <button onClick={()=>visit(destination[0])}>{destination[1]} <ArrowRight size={15}/></button>}
+          </div>}
+        </article>;
+      })}
+    </div>
+    <p>Each bar shows the worst check in that minute. Pale gaps have no reading. History starts again when the property API restarts.</p>
+  </>;
+}
+
+export default function ServiceMonitor({ token, visit }: { token: string; visit:(section:string)=>void }) {
   const { can } = useCmsAuth();
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState(false);
@@ -73,6 +152,8 @@ export default function ServiceMonitor({ token }: { token: string }) {
   const [busy, setBusy] = useState("");
   const [notify, setNotify] = useState(false);
   const [section, setSection] = useState("Open");
+  const [search,setSearch] = useState("");
+  const [critical,setCritical] = useState(false);
   const generation = useRef(0);
   const reload = useCallback(async () => {
     const id = ++generation.current;
@@ -89,10 +170,10 @@ export default function ServiceMonitor({ token }: { token: string }) {
     document.addEventListener("visibilitychange", tick);
     return () => { generation.current++; clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
   }, [reload]);
-  async function acknowledge(id: string) {
+  async function acknowledge({id, severity, reopenCount}: Incident) {
     setBusy(id); setMessage("");
     try {
-      await api(token, url + "/" + encodeURIComponent(id) + "/acknowledge", { method: "POST" });
+      await api(token, url + "/" + encodeURIComponent(id) + "/acknowledge", { method: "POST", body: { severity, reopenCount } });
       window.dispatchEvent(new Event("monitor-update"));
     } catch (e) { setMessage(e instanceof Error ? e.message : "Unable to acknowledge this incident."); }
     finally { await reload(); setBusy(""); }
@@ -109,7 +190,8 @@ export default function ServiceMonitor({ token }: { token: string }) {
     } catch { setMessage("Could not change browser notifications."); }
   }
   const stale = error || report?.stale;
-  const incidents = (section === "Open" ? report?.open : report?.history) ?? [];
+  const incidents = ((section === "Open" ? report?.open : report?.history) ?? []).filter(i =>
+    (!critical || i.severity==="critical") && [i.title,i.detail,i.ackBy].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   return <section className={styles.monitor}>
     <header>
       <div><small>PROPERTY OPERATIONS</small><h1>Service monitor</h1>
@@ -125,31 +207,30 @@ export default function ServiceMonitor({ token }: { token: string }) {
     {report && <>
       <div className={styles.strip}><Activity size={20}/><strong>{stale ? "Recovery status unknown" : modes[report.recovery]}</strong>
         <span>{report.open.filter(i => !i.ackAt).length} awaiting staff</span>
-        <span>{report.services.filter(s => s.state === "unknown").length} unverified</span>
+        <span>{stale ? report.services.length : report.services.filter(s => s.state === "unknown").length} unverified</span>
       </div>
       <nav aria-label="Monitor sections">{["Open", "Resolved", "Recovery log"].map(label =>
-        <button key={label} onClick={() => setSection(label)} aria-pressed={section === label}>{label}{label === "Open" && " (" + report.open.length + ")"}</button>)}</nav>
+        <button key={label} onClick={() => {setSection(label);setSearch("");setCritical(false);}} aria-pressed={section === label}>{label}{label === "Open" && " (" + report.open.length + ")"}</button>)}</nav>
+      {section !== "Recovery log" && <div className={styles.search}>
+        <input type="search" aria-label="Search incidents" placeholder="Search incidents or staff" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <button aria-pressed={critical} onClick={()=>setCritical(!critical)}>Critical only</button>
+        {section==="Resolved" && <small>Latest 40 resolutions</small>}
+      </div>}
       {section === "Recovery log" ? <div className={styles.log}>
         {!report.events.length && <p>No appliance recovery events reported.</p>}
         {report.events.map((e,i) => <article key={i}><strong>{e.name}</strong><span>{actions[e.action]}</span><time>{format(e.at * 1000)}</time></article>)}
       </div> : <div className={styles.log}>
-        {!incidents.length && <p>{section === "Open" ? "No open incidents recorded." : "No recent resolutions."}</p>}
+        {!incidents.length && <p>{search || critical ? "No matches for these filters." : section === "Open" ? "No open incidents recorded." : "No recent resolutions."}</p>}
         {incidents.map(i => <article key={i.id} data-level={i.clearedAt ? "resolved" : i.severity}>
           <div><strong>{i.title}</strong><p>{i.detail}</p><small>First seen {format(i.openedAt)}
             {i.reopenCount > 0 && " · Reopened " + i.reopenCount + "×"}
             {i.ackBy && i.ackAt && " · Acknowledged by " + i.ackBy + " at " + format(i.ackAt)}
             {i.clearedAt && " · Resolved " + format(i.clearedAt)}</small></div>
           {!i.ackAt && !i.clearedAt && (can("devices.control") || can("config.manage")) &&
-            <button disabled={!!busy || !!stale} onClick={() => acknowledge(i.id)}>{busy === i.id ? "Saving…" : "Acknowledge"}</button>}
+            <button disabled={!!busy || !!stale} onClick={() => acknowledge(i)}>{busy === i.id ? "Saving…" : "Acknowledge"}</button>}
         </article>)}
       </div>}
-      <h2>Service checks</h2>
-      <div className={styles.grid}>{report.services.map(s => {
-        const state = stale ? "unknown" : s.state;
-        const Icon = state === "up" ? CircleCheck : state === "unknown" ? CircleHelp : CircleAlert;
-        return <article key={s.id} data-level={state}><span><Icon size={17}/> {states[state]}</span>
-          <strong>{s.name}</strong><p>{stale ? "Awaiting fresh data" : s.detail}</p></article>;
-      })}</div>
+      <ServiceHistory report={report} stale={!!stale} visit={visit}/>
       <p>Browser alerts require an open, signed-in console. Acknowledging an incident leaves it open until checks confirm recovery.</p>
     </>}
   </section>;

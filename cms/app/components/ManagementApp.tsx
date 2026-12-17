@@ -178,7 +178,7 @@ export default function ManagementApp() {
           {secondary === "wifi-codes" && <CodesPanel />}
           {secondary === "wifi-online" && <OnlinePanel />}
           {secondary === "wifi-usage" && <UsagePanel />}
-          {secondary === "monitor" && token && <ServiceMonitor token={token} />}
+          {secondary === "monitor" && token && <ServiceMonitor token={token} visit={setSecondary} />}
           {secondary === "monitor" && token && can("config.manage") && <AlertEmail token={token} />}
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} go={setSecondary} />
