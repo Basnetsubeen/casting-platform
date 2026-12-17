@@ -28,7 +28,7 @@
     "nanoid": "^5.1.16",
     "nodemailer": "^10.6.7",
     "undici": "^7.30.5",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.7.5",

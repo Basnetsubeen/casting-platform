@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
-const ip = z.string().ip({ version: "v4" });
+const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
 const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 const vid = z.number().int().min(1).max(4094);

@@ -5,7 +5,7 @@ import type { PrismaClient, Prisma, RoomPublication } from "@prisma/client";
 import type { TvHome } from "../tv/resolve.js";
 import { FONTS, TILE_STYLES } from "../tv/schema.js";
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 export const number = z.number().int().min(1).max(9999);
 export const tablet = z.object({ tv: z.boolean(), radio: z.boolean(), cast: z.boolean() }).strict();
 const landing = z

@@ -21,7 +21,7 @@ const routine = z.object({
   tv: z.boolean().optional(),
   privacy: z.boolean().optional(),
 }).strict().refine(v => Object.keys(v).length > 0);
-const routines = z.record(slot, routine);
+const routines = z.partialRecord(slot, routine);
 const request = z.discriminatedUnion("type", [
   z.object({ type: z.literal("routine"), slot, settings: routine.nullable() }).strict(),
   z.object({ type: z.literal("privacy"), value: z.boolean() }).strict(),
@@ -30,7 +30,7 @@ const request = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cancel"), id: z.string().max(80) }).strict(),
   ...control.options,
 ]);
-const action = z.object({ stay: z.string().uuid(), command: request }).strict();
+const action = z.object({ stay: z.guid(), command: request }).strict();
 // The iPad rings from wakeAt alone, so hand it the next ring time and nothing once answered.
 const ring = (call: { at: Date; snoozedUntil: Date | null; answeredAt: Date | null } | null) =>
   call && !call.answeredAt ? (call.snoozedUntil ?? call.at) : null;

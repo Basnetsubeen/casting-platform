@@ -47,7 +47,7 @@ const command = z
     base: z.string(),
     plan: z.unknown().optional(),
     changeId: z.string().optional(),
-    draftId: z.string().uuid().optional(),
+    draftId: z.guid().optional(),
   })
   .strict();
 async function read<T>(path: string, fallback: T): Promise<T> {

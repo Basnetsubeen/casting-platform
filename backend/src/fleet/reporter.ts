@@ -97,7 +97,7 @@ export function startReporter(
         return null;
       }
       const rows = (await res.json()) as Parameters<typeof projectDevices>[0];
-      const parsed = report.innerType().shape.devices.safeParse(projectDevices(rows));
+      const parsed = report.shape.devices.safeParse(projectDevices(rows));
       return parsed.success ? parsed.data : null;
     } catch {
       return null;

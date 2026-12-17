@@ -17,7 +17,7 @@ const labels: Record<string, string> = {
 const reportSchema = z.object({
   at: z.number(), maintenance: z.boolean(),
   webhook: z.enum(["invalid", "waiting", "retrying", "delivered"]).optional(),
-  services: z.record(z.object({ ok: z.boolean(), attempts: z.array(z.number()).max(2) })),
+  services: z.record(z.string(), z.object({ ok: z.boolean(), attempts: z.array(z.number()).max(2) })),
   events: z.array(z.object({ at: z.number(), name: z.string(), action: z.enum(["failed","restored","requested","submitted","rejected"]) })).max(100),
 });
 type Host = z.infer<typeof reportSchema>;
@@ -63,7 +63,7 @@ const checks: Record<string, z.ZodTypeAny> = {
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.string() }),
   "iptv-hls": streaming,
-  "iptv-probe": z.object({ results: z.record(z.unknown()) }),
+  "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
 };
 
 async function inspect(e: Endpoint, required: boolean): Promise<Reading> {

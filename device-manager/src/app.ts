@@ -22,11 +22,11 @@ const listQuery = z.object({
   room: z.string().optional(),
 });
 
-const actionBody = z.object({ args: z.record(z.string()).optional(), actor: z.string().max(80).optional() }).optional();
+const actionBody = z.object({ args: z.record(z.string(), z.string()).optional(), actor: z.string().max(80).optional() }).optional();
 const bulkBody = z.object({
   ids: z.array(z.string()).min(1).max(1000),
   action: z.string().min(1),
-  args: z.record(z.string()).optional(),
+  args: z.record(z.string(), z.string()).optional(),
   actor: z.string().max(80).optional(),
 });
 

@@ -41,7 +41,7 @@ export const configuration = z
   })
   .strict();
 export type Configuration = z.infer<typeof configuration>;
-const device = z.object({ device: z.string().uuid(), room: z.string().min(1).max(128).nullable() }).strict();
+const device = z.object({ device: z.guid(), room: z.string().min(1).max(128).nullable() }).strict();
 export const operation = z
   .discriminatedUnion("kind", [
     device.extend({ kind: z.literal("diagnose") }),
@@ -58,7 +58,7 @@ export const operation = z
 export type Operation = z.infer<typeof operation>;
 export const delivery = z
   .object({
-    id: z.string().uuid(),
+    id: z.guid(),
     hotelId: z.string(),
     actor: z.string().min(1).max(80),
     expires: z.string().datetime(),
@@ -67,7 +67,7 @@ export const delivery = z
   .strict();
 export const result = z
   .object({
-    id: z.string().uuid(),
+    id: z.guid(),
     state: z.enum(["completed", "failed", "unconfirmed"]),
     outcome: z
       .string()

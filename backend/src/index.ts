@@ -82,7 +82,7 @@ const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
-  chromecastIp: z.string().ip(),
+  chromecastIp: z.union([z.ipv4(), z.ipv6()], "Invalid ip"),
   brandTheme: z.string().optional(),
 });
 

@@ -7,7 +7,7 @@ const room = z.string().min(1).max(128);
 const stamp = z.string().datetime().nullable();
 const device = z
   .object({
-    id: z.string().uuid(),
+    id: z.guid(),
     room: room.nullable(),
     kind: z.enum(["tv", "cast-dongle", "stb"]),
     platform: z.enum(["chromecast", "android-tv", "samsung-tizen", "lg-webos", "philips", "generic"]),
