@@ -71,17 +71,19 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
     };
     await db.fleetHotel.createMany({ data: ids.map((id, i) => ({
       id, name: "Hotel " + i, brand: [brand, brand, "Other", null, prefix][i], region: i === 1 ? west : east,
-      rooms: 100, keyHash: randomUUID(), received: new Date(), recoveryStatus: i === 0 ? "verified" : "incident",
+      healthSimulated:i!==0, serviceChecks:i===0?[]:["feeds:down"], healthReport: i===0 ? {} : {simulated:true,services:[{id:"feeds",state:"down"}]},
+      healthScore: i === 0 ? 93 : 22, flagged: i === 0 ? [] : ["feeds"],
+      forecastKeys: i === 0 ? [] : ["feeds"], rooms: 100, keyHash: randomUUID(), received: new Date(), recoveryStatus: i === 0 ? "verified" : "incident",
       inventory: { rooms: [], controls: [], devices: [], configuration: { private: true } },
     })) });
     const get = (url: string) => app.inject({ url, headers });
     const list = async (query = "") => (await get(hotels + "?" + query)).json();
     await assign([brand], [east]);
     const start = await list();
-    expect(start.summary).toMatchObject({ hotels: 1, rooms: 100, verified: 1, incident: 0 });
+    expect(start.summary).toMatchObject({ hotels: 1, rooms: 100, averageScore:93, impacts:[], coverage:[], simulated:0, forecast:0, verified: 1, incident: 0 });
     expect(start.brands).toEqual([{ brand, count: 1 }]);
     expect(start.rows.map((row: { id: string }) => row.id)).toEqual([ids[0]]);
-    for (const query of ["brand=", "brand=Other", "q=West", "filter=incident"])
+    for (const query of ["brand=", "brand=Other", "q=West", "filter=incident","filter=forecast","service=feeds","filter=lowScore"])
       expect((await list(query)).total).toBe(0);
     expect((await list("brand=Other")).summary.hotels).toBe(0);
     expect((await get(hotels + "/" + ids[0])).json().inventory).not.toHaveProperty("configuration");

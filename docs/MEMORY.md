@@ -7,6 +7,7 @@ Last updated: 2026-12-17
 ## Current state
 
 - Active branch `staff-alerts` has local changes beyond the previously checked PR #7 revision.
+- [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 40 emulator boot checks at `7e0e2e5`.
 - Next steps are in [TASKS.md](TASKS.md).

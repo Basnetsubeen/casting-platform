@@ -108,6 +108,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
   app.addHook("onClose", async () => { clearInterval(timer); });
   return {
     tick,
+    signals: () => telemetry.signals(Date.now()),
     start() {
       if (timer) return;
       timer = setInterval(() => void tick(), every);

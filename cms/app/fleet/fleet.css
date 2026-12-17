@@ -424,9 +424,11 @@ main.fl-wrap {
   }
   .fl-top nav {
     order: 3;
+    gap: 0 18px;
     flex-basis: 100%;
     min-height: 35px;
   }
+  .fl-top nav button { height: 44px; }
   .fl-tools h2 {
     width: 100%;
   }

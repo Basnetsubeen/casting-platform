@@ -1,3 +1,4 @@
+import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
 import { AlertsDetail, type HotelAlert } from "./Alerts";
 import { BrandFilter, brandParams, brandTitle, type Brand } from "./BrandFilter";
@@ -43,6 +44,10 @@ type Counts = {
   requests: number;
 };
 type Hotel = Counts & {
+  healthScore?: number | null;
+  healthSimulated?: boolean;
+  forecastKeys?: string[];
+  healthReport?: HealthReport | null;
   id: string;
   name: string;
   region: string;
@@ -63,7 +68,7 @@ export type List = {
   total: number;
   size: number;
   rows: Hotel[];
-  summary: Counts & RecoveryCounts & {
+  summary: Counts & RecoveryCounts & Partial<HealthTotals> & {
     hotels: number;
     online: number;
     offline: number;
@@ -90,6 +95,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const date = (t?: string | null) => (t ? new Date(t).toLocaleString() : "No report");
 const labels: Record<string, string> = {
   ...recoveryLabels,
+  forecast:"Early warnings", lowScore:"Score below 80", unscored:"No health score",
   healthy: "Reporting",
   attention: "Needs attention",
   offline: "Offline",
@@ -502,7 +508,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   const [data, setData] = useState<{ path: string; value: List | Detail; at: Date }>();
   const [error, fail] = useState(""),
     [loading, load] = useState(false);
-  const path = id ? "/" + id : "?" + new URLSearchParams({ q, filter, page: String(page), ...brandParams(brand) });
+  const path = id ? "/" + id : "?" + new URLSearchParams({ q, ...(filter.startsWith("service:") ? {service:filter.slice(8)} : {filter}), page: String(page), ...brandParams(brand) });
   const update = () => refresh((r) => r + 1);
   useEffect(() => {
     if (area !== "Hotels") return;
@@ -674,6 +680,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 </button>
               </p>
             )}
+            {!error && summary && summary.scored!==undefined &&
+              <FleetHealth summary={summary as HealthTotals} filter={filter} choose={key=>{search("");setFilter(key);}}/>}
+            {!error && hotel && <HotelHealth score={hotel.healthScore} report={hotel.healthReport}/>}
             {!error && current && (
               <div className="fl-metrics">
                 {summary ? (
@@ -782,9 +791,11 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                         "devices",
                         "requests",
                         ...(summary.verified === undefined ? [] : Object.keys(recoveryLabels)),
+                        ...(summary.scored===undefined ? [] : ["forecast","lowScore","unscored"]),
+                        ...(filter.startsWith("service:") ? [filter] : []),
                       ].map((k) => (
                         <option value={k} key={k}>
-                          {k === "healthy" ? "Reporting normally" : labels[k]}
+                          {k.startsWith("service:") ? serviceFilterName(k) : k === "healthy" ? "Reporting normally" : labels[k]}
                         </option>
                       ))}
                     </select>
@@ -793,7 +804,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                     <table>
                       <thead>
                         <tr>
-                          {["Hotel", "Region", "Status", "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
+                          {["Hotel", "Region", "Status", ...(summary.scored===undefined?[]:["Health"]), "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
                             (t) => (
                               <th key={t}>{t}</th>
                             ),
@@ -812,6 +823,9 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                               <Badge status={h.status} />
                               {h.managerDown && live(h) && <small>Manager unreachable</small>}
                             </td>
+                            {summary.scored!==undefined && <td><Score value={h.healthScore}/>{h.healthSimulated && live(h) && <small>Simulated</small>}
+                              {!!h.forecastKeys?.length && <small className="fl-fault">Early warning</small>}
+                            </td>}
                             <td>{h.captured ? fmt(h.rooms) : "—"}</td>
                             <td>
                               {h.captured ? fmt(h.tablets) : "—"}
