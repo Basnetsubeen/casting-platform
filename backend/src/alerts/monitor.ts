@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { requireAnyPermission, requirePermission } from "../auth.js";
 import { AlertEngine, type Condition } from "./engine.js";
 import type { Snapshot } from "./checks.js";
+import { REMIND_MS } from "./email.js";
 
 const fields = ({ key, severity, title, detail, page, kind }: Condition) =>
   ({ key, severity, title, detail, page, kind });
@@ -10,7 +11,8 @@ const select = { id:true, title:true, detail:true, severity:true, openedAt:true,
   ackAt:true, ackBy:true, reopenCount:true };
 const every = 30_000;
 
-export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: (now: number) => Promise<Snapshot>) {
+export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: (now: number) => Promise<Snapshot>,
+  afterTick?: () => Promise<void>) {
   let engine = new AlertEngine();
   let last: Pick<Snapshot, "events" | "recovery" | "services"> | undefined;
   let at = 0;
@@ -46,8 +48,9 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
             const old = previous.get(a.id)!;
             if (old.detail !== data.detail || old.title !== data.title || old.severity !== data.severity) {
               const escalate = old.severity !== data.severity && data.severity === "critical";
+              // Email goes out once the alert has stayed critical for five minutes, so a blip sends nothing.
               await tx.alert.update({ where: { id: a.id }, data: { ...data,
-                ...(escalate && { ackAt: null, ackBy: null, ackNote: null }) } });
+                ...(escalate && { ackAt: null, ackBy: null, ackNote: null, remindedAt: new Date(now.valueOf() - REMIND_MS + 5 * 60000) }) } });
             }
           }
         }
@@ -58,6 +61,8 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
       if (now.valueOf() >= pruneAt) pruneAt = now.valueOf() + 86400000;
       last = { services: snapshot.services, events: snapshot.events, recovery: snapshot.recovery };
       at = now.valueOf();
+      // Not awaited: a slow mail server must not delay the checks.
+      void afterTick?.();
     } catch (error) {
       engine = new AlertEngine();
       app.log.error({ error }, "Service monitoring cycle failed");

@@ -69,6 +69,10 @@ Deploy the hub first with migration `20261214163000_fleet_recovery`, then update
 
 The hotel reads `/run/casting-backup-status/status.json` and adjacent `history.json` from its read-only status mount. The optional `CASTING_BACKUP_STATUS_PATH` overrides the status file path. Only recovery flags, state and timestamps travel with the inventory. Backup files, paths, local staff identities, verification messages and job IDs stay at the hotel. Running a backup or testing a restore still requires the authorised property workflow.
 
+### Open alerts
+
+Open a hotel to see the alerts its Service monitor has open: severity, title, start time and whether someone acknowledged them. An open critical alert marks the hotel **Needs attention**. Details, staff names and notes stay at the hotel. No migration is needed. Deploy the hub first. It answers reports with `x-fleet-alerts: 1`, and hotels include up to 200 alerts from their next report.
+
 For integration tests, use fresh migrated loopback databases named `fleet_recovery_test` and `fleet_brand_test`. Set `FLEET_RECOVERY_TEST_URL` and `FLEET_BRAND_TEST_URL` to their respective PostgreSQL URLs before running `npm test` in `backend`. Without these options the PostgreSQL cases are skipped.
 
 ## Enable remote operations at a hotel

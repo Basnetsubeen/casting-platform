@@ -26,3 +26,6 @@
 .grid [data-level=warning] span {color:#905500}
 .notice {padding:14px 18px;color:#81290e;background:#fff0df;border:1px solid #f0cdb1;border-radius:12px;margin-bottom:16px}
 .notice strong {margin-right:auto}
+.email {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:16px}
+.fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px 16px}
+.fields label {grid-template-columns:minmax(0,1fr);align-content:start}

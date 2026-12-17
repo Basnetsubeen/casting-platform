@@ -79,6 +79,7 @@ it.skipIf(!url)("negotiates telemetry and scopes current coverage by brand, heal
       const response = await post(sample);
       expect(response.statusCode).toBe(204);
       expect(response.headers["x-fleet-recovery"]).toBe("1");
+      expect(response.headers["x-fleet-alerts"]).toBe("1");
       expect((await post(sample)).statusCode).toBe(409);
     }
     await db.fleetHotel.update({ where: { id: ids[5] }, data: { received: new Date(now - 900000) } });

@@ -16,6 +16,7 @@ import PmsPanel from "./pms/PmsPanel";
 import BackupStatusPanel from "./BackupStatusPanel";
 import IptvPanel from "./iptv/IptvPanel";
 import ServiceMonitor from "./ServiceMonitor";
+import AlertEmail from "./AlertEmail";
 import ManagementOverview from "./ManagementOverview";
 
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -178,6 +179,7 @@ export default function ManagementApp() {
           {secondary === "wifi-online" && <OnlinePanel />}
           {secondary === "wifi-usage" && <UsagePanel />}
           {secondary === "monitor" && token && <ServiceMonitor token={token} />}
+          {secondary === "monitor" && token && can("config.manage") && <AlertEmail token={token} />}
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} go={setSecondary} />
           )}

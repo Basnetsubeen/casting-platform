@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
-import { channelChecks, collect, webhookReading, type Snapshot } from "../src/alerts/checks.js";
+import { channelChecks, collect, tvDrop, webhookReading, type Snapshot } from "../src/alerts/checks.js";
 import { AlertEngine } from "../src/alerts/engine.js";
 import { registerMonitor } from "../src/alerts/monitor.js";
 import { registerAudit } from "../src/audit.js";
@@ -39,7 +39,7 @@ it("collects real HTTP checks without exposing private addresses or classifying 
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   try {
     const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
-    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>3} } as unknown as PrismaClient;
+    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>3}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
     const result = await collect(db, noHealth, [
       {name:"casting-proxy",url,path:"/health"}, {name:"network-config-service",url,path:"/gateway"},
       {name:"portal-service",url,path:"/ready"}, {name:"pms-service",url,path:"/status"},
@@ -57,7 +57,7 @@ it("alerts on failed and switched HLS streams even when the process and signal c
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   try {
     const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
-    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>0} } as unknown as PrismaClient;
+    const db = { iptvChannel:{findMany: async()=>[]}, roomTablet:{count:async()=>0}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
     const sample = () => collect(db, noHealth, [{ name:"iptv-hls", url, path:"/status" }], Date.now());
     const degraded = await sample();
     expect(degraded.conditions).toContainEqual(expect.objectContaining({ key:"service:iptv-hls", severity:"warning" }));
@@ -75,6 +75,33 @@ it("reports webhook failures without treating untested delivery as successful", 
   expect(webhookReading("invalid")?.state).toBe("warning");
   expect(webhookReading("retrying")).toMatchObject({id:"staff-webhook", state:"warning"});
   expect(webhookReading("delivered")?.state).toBe("up");
+});
+
+it("alerts when room TVs stop together, not when guests switch them off, and holds until most return", () => {
+  const now = Date.now();
+  const ago = (...minutes: number[]) => minutes.map(m => new Date(now - m * 60000));
+  const on = (n: number) => ago(...Array(n).fill(0.5));
+  expect(tvDrop([...on(4), ...ago(5, 5, 5, 5, 5, 5)], now)).toBe(6);
+  expect(tvDrop([...on(6), ...ago(5, 5, 5, 5)], now)).toBe(0);
+  expect(tvDrop(ago(5, 5, 5, 5), now)).toBe(0);
+  expect(tvDrop([...on(6), ...ago(4, 9, 12, 15, 18, 22, 25, 28)], now)).toBe(0);
+  expect(tvDrop([], now)).toBe(0);
+  // Two hours into an open alert: still down, then most back.
+  const since = now - 120 * 60000;
+  expect(tvDrop([...on(4), ...ago(125, 125, 125, 125, 125, 125)], now, since)).toBe(6);
+  expect(tvDrop([...on(9), ...ago(125)], now, since)).toBe(0);
+});
+
+it("waits for TVs to check in after a restart before judging a drop", async () => {
+  const now = Date.now();
+  const lastSeen = new Date(now - 300000);
+  const db = { iptvChannel:{findMany:async()=>[]}, roomTablet:{count:async()=>0}, alert:{findFirst:async()=>null},
+    roomTv:{findMany:async()=>Array(8).fill({ lastSeen })} } as unknown as PrismaClient;
+  const key = "service:room-tvs";
+  const early = await collect(db, noHealth, [], now, 60);
+  expect(early.skipped).toContain(key);
+  expect(early.conditions.map(c => c.key)).not.toContain(key);
+  expect((await collect(db, noHealth, [], now, 600)).conditions).toContainEqual(expect.objectContaining({ key, severity:"critical" }));
 });
 
 const url = process.env.FLEET_SCOPE_TEST_URL;

@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { inventory, report, type Report } from "../src/fleet/report.js";
 import { health, registerFleet } from "../src/fleet/routes.js";
-import { projectDevices, reporterConfig } from "../src/fleet/reporter.js";
+import { openAlerts, projectDevices, reporterConfig } from "../src/fleet/reporter.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const captured = new Date().toISOString(),
@@ -71,6 +71,23 @@ describe("central monitoring", () => {
     });
     expect(state.inventory.devices[0].status).toBe("unknown");
     expect(inventory({ ...sample, devices: [{ ...device, status: "offline" }] }).faults).toBe(1);
+  });
+  it("carries open alerts without detail or staff names and flags a hotel with a critical one", async () => {
+    const row = { kind: "iptv", severity: "critical", title: "Channel 7 has no healthy feed", openedAt: new Date(old), ackAt: null };
+    const db = { alert: { findMany: async () => [row] } } as unknown as PrismaClient;
+    const alerts = await openAlerts(db);
+    expect(alerts).toEqual([{ kind: "iptv", severity: "critical", title: row.title, since: old, acknowledged: false }]);
+    const healthy = { ...sample, rooms: [{ ...room, tablet: captured }], recovery: undefined };
+    const parse = (a?: unknown) => report.safeParse({ ...healthy, alerts: a });
+    const before = inventory(healthy);
+    expect(parse(alerts).success).toBe(true);
+    expect(parse(undefined).success).toBe(true);
+    expect(parse(Array(201).fill(alerts[0])).success).toBe(false);
+    expect(parse([{ ...alerts[0], ackBy: "someone" }]).success).toBe(false);
+    expect(before.inventory).not.toHaveProperty("alerts");
+    expect(before.issues).toBe(false);
+    expect(inventory({ ...healthy, alerts })).toMatchObject({ issues: true, inventory: { alerts } });
+    expect(inventory({ ...healthy, alerts: [{ ...alerts[0], severity: "warning" }] }).issues).toBe(false);
   });
   it("does not show previous readings as live after the hotel misses its heartbeat", () => {
     const current = { revoked: false, received: new Date(), issues: false };

@@ -164,7 +164,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       data: { ...inventory(parsed.data, previous), captured, received },
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
-    return reply.header("x-fleet-recovery", "1").code(204).send();
+    return reply.header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

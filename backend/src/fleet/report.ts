@@ -37,11 +37,21 @@ const control = z
   })
   .strict();
 export type Observation = z.infer<typeof control>;
+const alert = z
+  .object({
+    kind: z.string().max(40),
+    severity: z.enum(["critical", "warning"]),
+    title: z.string().max(200),
+    since: z.string().datetime(),
+    acknowledged: z.boolean(),
+  })
+  .strict();
 export const report = z
   .object({
     version: z.literal(1),
     recovery: recovery.optional(),
     configuration: configuration.optional(),
+    alerts: z.array(alert).max(200).optional(),
     captured: z.string().datetime(),
     rooms: z
       .array(
@@ -110,6 +120,7 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
       devices,
       controls,
       ...(input.configuration ? { configuration: input.configuration } : {}),
+      ...(input.alerts ? { alerts: input.alerts } : {}),
     },
     rooms: rooms.length,
     inactive: rooms.filter((r) => !r.active).length,
@@ -120,6 +131,7 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
     faults,
     unknown,
     managerDown,
-    issues: !!(recoveryStatus === "incident" || recoveryStatus === "unknown" || overdue || faults || managerDown || devices.some((d) => d.status === "unknown")),
+    issues: !!(recoveryStatus === "incident" || recoveryStatus === "unknown" || overdue || faults || managerDown || devices.some((d) => d.status === "unknown") ||
+      input.alerts?.some((a) => a.severity === "critical")),
   };
 }

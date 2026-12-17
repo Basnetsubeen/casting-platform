@@ -610,6 +610,9 @@ main.fl-wrap {
 .fr-detail dl { margin: 12px 0 0; }
 .fr-detail dd { margin: 1px 0; font-size: 13px; }
 .fr-detail dd::first-letter { text-transform: uppercase; }
+.fr-alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow: auto; }
+.fr-alerts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 14px; }
+.fr-alerts small { color: var(--muted); font-size: 12px; }
 @media (max-width: 990px) {
   .fl-recovery { grid-template-columns: 1fr; gap: 12px; }
   .fr-legend { padding: 0; }

@@ -95,7 +95,22 @@ Open **Operations → Service monitor** at `/management?section=monitor`. The pr
 - Alerts appear across the property console for accounts with `system.view`. Opt in to **Browser alerts** per workstation for desktop notifications while signed in. Background tab suspension and browser permission settings can delay or block them. No guest data is included in notification text.
 - Staff with `devices.control` or `config.manage` can acknowledge an incident. The API records the signed-in username and time, with a separate audit event. Acknowledgement removes the prompt and leaves the fault open. A return within ten minutes reopens the same incident and requires a new acknowledgement. The console shows the last 40 resolutions. Cleared incidents expire after 90 days.
 - Opening and clearing normally require two readings. Re-reading the same primary probe timestamp cannot confirm signal loss or restoration. A probe outage holds unresolved signal incidents. Primary failure with a healthy backup is a warning. Confirmed loss of all feeds is critical. Alert checks never retune a TV. See the guide behaviour above.
-- The API checks discovery, gateway status and WAN links, overdue rollback, the device manager, guest Wi-Fi readiness, PMS adapter errors, streaming, encoder fallback, paired tablet check-ins and backup health. Health endpoints measure service availability. They cannot prove physical receiver playback, guest internet access or picture and audio quality.
+- The API checks discovery, gateway status and WAN links, overdue rollback, the device manager, guest Wi-Fi readiness, PMS adapter errors, streaming, encoder fallback, paired tablet check-ins, room TVs that stop together and backup health. Health endpoints measure service availability. They cannot prove physical receiver playback, guest internet access or picture and audio quality.
+
+- Guests switch TVs off, so one quiet TV never raises an alert. **Room TVs** turns critical when at least five TVs, and at least half of those that were on, go silent within the same few minutes. It clears once most of them are back. The check waits three minutes after the backend starts.
+
+### Email alerts
+
+An Administrator sets these up under **Service monitor → Email alerts**: hotel name, mail server, From address and up to ten recipients. Use **Send test email** after saving. Emails stay off until all four are filled in.
+
+- An alert is emailed once it has lasted the chosen time (five minutes by default) and nobody has acknowledged it. Alerts due within a minute of each other share one email.
+- One "Resolved" email follows about ten minutes after the fault clears. A fault that returns inside that window is the same alert and sends nothing new.
+- Unacknowledged critical alerts are repeated every four hours. Warnings are sent once, or never if **Email warnings too** is off.
+- After 20 emails in an hour, one "More alerts" email goes out and sending pauses for an hour. Waiting alerts are sent afterwards if they are still open.
+- If the mail server fails, sending retries after 1, 2, 4, 8 and then every 16 minutes, and the settings page shows the reason. Checks carry on meanwhile.
+- The password is stored in the property database and its backups, and is never shown again. Changing the mail server or user name asks for it again.
+
+Emails come from the property backend. They stop if the appliance or its internet link is down, so keep the host webhook below or the fleet console for that case.
 
 ### Appliance recovery
 

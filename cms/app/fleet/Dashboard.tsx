@@ -1,4 +1,5 @@
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
+import { AlertsDetail, type HotelAlert } from "./Alerts";
 import { BrandFilter, brandParams, brandTitle, type Brand } from "./BrandFilter";
 import { Bulk, type BatchResponse } from "./Bulk";
 import { Controls, type Configuration, type Task } from "./Controls";
@@ -54,7 +55,7 @@ type Hotel = Counts & {
   inactive: number;
 };
 export type Detail = Hotel & {
-  inventory: { recovery?: Recovery; rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
+  inventory: { recovery?: Recovery; alerts?: HotelAlert[]; rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
 };
 export type List = {
   restricted?: boolean;
@@ -861,6 +862,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 </p>
               </>
             )}
+            {!error && hotel?.inventory?.alerts && <AlertsDetail alerts={hotel.inventory.alerts} live={live(hotel)} />}
             {!error && hotel && "recoveryStatus" in hotel &&
               <RecoveryDetail status={hotel.recoveryStatus} report={hotel.inventory?.recovery} live={live(hotel)} />}
             {!error &&

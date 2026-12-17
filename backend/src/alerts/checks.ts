@@ -140,13 +140,27 @@ export function channelChecks(channels: Channel[], health: ChannelHealth): Check
   return { conditions, skipped, readings };
 }
 
-export async function collect(db: PrismaClient, health: ChannelHealth, endpoints: Endpoint[], now: number): Promise<Snapshot> {
+const MIN = 60_000;
+/**
+ * Guests switch TVs off, so only a sudden drop counts: at least 5 TVs, and at least half of those that were on,
+ * silent for 3 minutes after being seen within the last 10. `since` is when an open alert began: it keeps counting
+ * the TVs that stopped then, until most are back. Returns how many stopped, or 0.
+ */
+export function tvDrop(seen: Date[], now: number, since = now): number {
+  const on = seen.filter(t => t.valueOf() >= since - 30 * MIN);
+  const stopped = on.filter(t => t.valueOf() >= since - 10 * MIN && t.valueOf() < now - 3 * MIN).length;
+  return stopped >= 5 && stopped * 2 >= on.length ? stopped : 0;
+}
+
+export async function collect(db: PrismaClient, health: ChannelHealth, endpoints: Endpoint[], now: number, uptime = process.uptime()): Promise<Snapshot> {
   const required = process.env.CASTING_MONITOR_REQUIRED === "1";
-  const [host, services, channels, quiet, paired, backups] = await Promise.all([
+  const [host, services, channels, quiet, paired, tvs, tvAlert, backups] = await Promise.all([
     required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, required))),
     db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true } } }),
+    db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true } }),
+    db.alert.findFirst({ where: { key: "service:room-tvs", clearedAt: null }, select: { openedAt: true } }),
     readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
   ]);
   const signal = channelChecks(channels, health);
@@ -173,6 +187,13 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   }
   services.push({ id: "tablets", name: "Room iPads", state: !paired ? "unknown" : quiet ? "warning" : "up",
     detail: !paired ? "No paired iPads" : quiet ? quiet + " of " + paired + " silent for over five minutes" : paired + " paired, none overdue" });
+  // After a restart every TV looks silent until it has had time to check in again.
+  const settling = uptime < 180;
+  if (settling) skipped.push("service:room-tvs");
+  const dropped = settling ? 0 : tvDrop(tvs.flatMap(t => t.lastSeen ?? []), now, tvAlert?.openedAt.valueOf());
+  services.push({ id: "room-tvs", name: "Room TVs", state: !tvs.length || settling ? "unknown" : dropped ? "down" : "up",
+    detail: !tvs.length ? "No paired TVs" : settling ? "Waiting for TVs to check in"
+      : dropped ? dropped + " TVs stopped at the same time. Check the TV network and switches." : tvs.length + " paired, no sudden drop" });
   services.push({ id: "backup", name: "Appliance backup",
     state: !backups.available ? required ? "warning" : "unknown" : !backups.configured ? "unknown" : backups.alerts.length ? "down" : "up",
     detail: !backups.available ? "Status unavailable" : !backups.configured ? "Not configured" : backups.alerts.length ? "Backup failed or overdue" : "On schedule" });

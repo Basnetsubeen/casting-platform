@@ -1,5 +1,13 @@
 # Staff alerts: design
 
+> **As built (2026-12-17).** The alerts live in **Operations → Service monitor** (`backend/src/alerts/`); README "Hotel service monitoring" describes the behaviour. Differences from this design:
+> - Checks cover every appliance service, backups and the host watchdog, with their own keys (`service:*`, `signal:*`, `coverage:iptv`).
+> - The console shows a notice on every page instead of a menu badge. There is no acknowledgement note and no filterable history: the last 40 resolutions are listed.
+> - The home page's "Needs attention" list still works from the browser.
+> - The "Resolved" email waits ten minutes, so a flapping fault sends one email. A failed send keeps retrying while the alert is open, not for one hour only.
+> - The room TV alert needs at least five TVs to have stopped, and stays open until most are back.
+> - The fleet list shows "Needs attention"; the alert count and list are on the hotel's page.
+
 ## Why
 
 When a channel goes off air, a room's iPad drops off the network or the property system link breaks, hotel staff only find out if someone has the console's home page open — or when a guest calls. Today's "Needs attention" list on the console home is worked out in the browser on each visit: it has no memory ("since 02:14"), nobody is told when no one is looking, and it doesn't cover iPads, TVs or the video encoder.
