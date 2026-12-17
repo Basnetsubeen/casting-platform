@@ -1,19 +1,20 @@
 # Tasks
 
-Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-PRs #1 to #9 are merged.
+PRs #1 to #10 are merged.
 
 | PR | Work |
 |---|---|
-| #10 | Fleet health scores, service history, wider CI |
+| Next | Hub authenticator codes (stage 1 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
 
 ## Before deploying
 
 - [ ] Rebuild the containers and apply the new migrations
 - [ ] Update the fleet hub before the hotels
+- [ ] Add `FLEET_MFA_KEY` to the hub's secret store and warn hub staff they will set up an authenticator at their next sign-in
 - [ ] Confirm room iPads run iPadOS 16.4 or later
 - [ ] Add any custom console hostname to `allowedDevOrigins` in `cms/next.config.js`
 - [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
@@ -27,6 +28,9 @@ PRs #1 to #9 are merged.
 
 ## Not started
 
+- [ ] Hub site access stage 2: Microsoft and Google sign-in (needs test app registrations)
+- [ ] Hub site access stage 3: site staff accounts and per-hotel rights
+- [ ] Hub site access stage 4: actions relayed to hotels
 - [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console

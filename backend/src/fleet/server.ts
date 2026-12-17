@@ -4,6 +4,7 @@ import jwt from "@fastify/jwt";
 import { prisma } from "../db.js";
 import { PrismaUserStore, ensureBootstrapAdmin } from "../users.js";
 import { registerUserRoutes } from "../user-routes.js";
+import { mfaKey } from "../mfa.js";
 import { registerAudit } from "../audit.js";
 import { registerFleet } from "./routes.js";
 
@@ -17,7 +18,7 @@ app.register(sensible);
 app.register(jwt, { secret });
 app.decorate("users", new PrismaUserStore(prisma));
 registerAudit(app);
-registerUserRoutes(app, { fleet: true });
+registerUserRoutes(app, { fleet: true, mfaKey: mfaKey(process.env.FLEET_MFA_KEY) });
 registerFleet(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {

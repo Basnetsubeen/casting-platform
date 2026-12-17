@@ -42,6 +42,8 @@ export type PublicUser = {
   permissions: Permission[];
   lastLoginAt: string | null;
   locked: boolean;
+  /** Hub accounts only: an authenticator is set up. */
+  mfaEnabled?: boolean;
 };
 
 export type Workspace = "overview" | "devices" | "operations" | "content" | "configuration";
