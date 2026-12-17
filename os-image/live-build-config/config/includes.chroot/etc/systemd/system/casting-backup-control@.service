@@ -1,0 +1,14 @@
+[Unit]
+Description=Accept an admin backup request
+
+[Service]
+ExecStart=/usr/local/sbin/casting-backup-health request
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=10
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/casting-backup /var/lib/casting-backup-status
+NoNewPrivileges=yes
+PrivateTmp=yes

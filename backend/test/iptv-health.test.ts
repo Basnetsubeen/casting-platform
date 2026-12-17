@@ -1,0 +1,217 @@
+import type { PrismaClient } from "@prisma/client";
+import { describe, expect, it, vi } from "vitest";
+import { ProbeHealth } from "../src/iptv/health.js";
+import { registerIptvRoutes } from "../src/iptv/routes.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+const T0 = Date.parse("2026-12-12T12:00:00Z");
+const iso = (agoMin: number) => new Date(T0 - agoMin * 60_000).toISOString();
+const P = "udp://239.1.1.5:1234";
+const B = "udp://239.1.1.6:1234";
+const reading = (status: "healthy" | "unhealthy", ago = 1) => ({ status, checkedAt: iso(ago) });
+
+async function health(results: Record<string, unknown>, now = T0) {
+  const h = new ProbeHealth({ socketPath: "/x", now: () => now, fetchResults: async () => ({ results }) as never });
+  await h.poll();
+  return h;
+}
+
+it("preferred rules", async () => {
+  expect((await health({ [P]: reading("unhealthy"), [B]: reading("healthy") })).view({ source: P, backupSource: B }).preferred).toBe("backup");
+  expect((await health({ [P]: reading("unhealthy"), [B]: reading("unhealthy") })).view({ source: P, backupSource: B }).preferred).toBe("primary");
+  expect((await health({ [P]: reading("unhealthy") })).view({ source: P, backupSource: null }).preferred).toBe("primary");
+  const old = (await health({ [P]: reading("unhealthy", 16), [B]: reading("healthy") })).view({ source: P, backupSource: B });
+  expect(old.primary.status).toBe("unchecked");
+  expect(old.preferred).toBe("primary");
+});
+
+it("probe failures never block", async () => {
+  let now = T0;
+  for (const fetchResults of [async () => { throw new Error("down"); }, () => new Promise<never>(() => {}), async () => "garbage" as never]) {
+    const h = new ProbeHealth({ socketPath: "/x", now: () => now, fetchResults });
+    const channels = { findMany: vi.fn(async () => [{ id: "c1", number: 1, name: "A", kind: "TV", source: P, backupSource: B, isActive: true }]) };
+    const { app, tokenFor } = await buildTestApp((a) => registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient, h));
+    const t = Date.now();
+    await h.poll();
+    const res = await app.inject({ method: "GET", url: "/api/admin/iptv/channels", headers: bearer((await tokenFor("CONTENT_EDITOR")).token) });
+    expect(Date.now() - t).toBeLessThan(2500);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().channels[0].health.primary.status).toBe("unchecked");
+    expect(h.probeStale()).toBe(false);
+    now += 15 * 60_000 + 1;
+    expect(h.probeStale()).toBe(true);
+    const pub = await app.inject({ method: "GET", url: "/api/iptv/channels" });
+    expect(pub.json()[0].preferred).toBe("primary");
+    now = T0;
+  }
+}, 15_000);
+
+it("refreshTargets sends active sources, backups and the saved interface", async () => {
+  const pushTargets = vi.fn(async () => {});
+  const findMany = vi.fn(async () => [{ source: P, backupSource: B }, { source: "udp://239.1.1.7:1", backupSource: null }]);
+  const { dbTargets } = await import("../src/iptv/health.js");
+  const db = { iptvChannel: { findMany }, siteConfig: { findUnique: async () => ({ payload: { interfaceName: "eth1" } }) } } as unknown as PrismaClient;
+  await new ProbeHealth({ socketPath: "/x", loadTargets: dbTargets(db), pushTargets }).refreshTargets();
+  expect(findMany.mock.calls[0][0].where).toEqual({ isActive: true });
+  expect(pushTargets).toHaveBeenCalledWith({ interfaceName: "eth1", sources: [P, B, "udp://239.1.1.7:1"] });
+});
+
+it("poll re-pushes targets when the probe came back empty", async () => {
+  const pushTargets = vi.fn(async () => {});
+  const targets = { interfaceName: null, sources: [P] };
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, loadTargets: async () => targets, pushTargets, fetchResults: async () => ({ results: {} }) as never });
+  await h.refreshTargets();
+  expect(pushTargets).toHaveBeenCalledTimes(1);
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+});
+
+it("poll trusts the probe's target count: an unfinished first sweep is not a restart", async () => {
+  const pushTargets = vi.fn(async () => {});
+  let targetCount = 1;
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources: [P] }), pushTargets, fetchResults: async () => ({ results: {}, targetCount }) as never });
+  await h.refreshTargets();
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(1);
+  targetCount = 0; // the probe restarted and lost its list
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+});
+
+it("poll pushes targets once the probe comes up after a failed first push", async () => {
+  let up = false;
+  const pushTargets = vi.fn(async () => { if (!up) throw new Error("down"); });
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources: [P] }), pushTargets, fetchResults: async () => ({ results: { [P]: reading("healthy") } }) as never });
+  await h.refreshTargets();
+  up = true;
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+  await h.poll();
+  expect(pushTargets).toHaveBeenCalledTimes(2);
+});
+
+it("overlapping refreshTargets: the last push carries the newest sources", async () => {
+  let reads = 0;
+  const current = [[P], [P, B]];
+  const pushed: string[][] = [];
+  const h = new ProbeHealth({
+    socketPath: "/x",
+    loadTargets: async () => {
+      const n = reads++;
+      const snapshot = current[Math.min(n, 1)];
+      if (n === 0) await new Promise((r) => setTimeout(r, 50)); // slow first read
+      return { interfaceName: null, sources: snapshot };
+    },
+    pushTargets: async (t) => { pushed.push(t.sources); },
+  });
+  await Promise.all([h.refreshTargets(), h.refreshTargets()]);
+  expect(pushed.at(-1)).toEqual([P, B]);
+});
+
+it("outsideLg keeps formats and lists qualifying sources", async () => {
+  const h = await health({ [P]: { ...reading("healthy"), video: "h264", audio: "mp2" }, [B]: { ...reading("healthy"), video: "mpeg2" } });
+  const o = h.outsideLg({ kind: "TV", source: P, backupSource: B, convert: false });
+  expect(o.playsOn).toBe("all");
+  expect(o.order).toEqual([P]);
+  expect(o.aac(P)).toBe(false);
+  expect(h.outsideLg({ kind: "TV", source: "udp://239.9.9.9:1", backupSource: null, convert: false })).toMatchObject({ playsOn: "unchecked", order: [] });
+});
+
+it("start order puts qualifying healthy sources first", async () => {
+  const h = await health({ [P]: { ...reading("unhealthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } });
+  const o = h.outsideLg({ kind: "TV", source: P, backupSource: B, convert: false });
+  expect(o.order).toEqual([B, P]);
+  expect(o.aac(B)).toBe(true);
+});
+
+it("formats outlive the 15 minute health rule", async () => {
+  const h = await health({ [P]: { ...reading("healthy", 30), video: "h264", audio: "aac" } });
+  expect(h.view({ source: P, backupSource: null }).primary.status).toBe("unchecked");
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null, convert: false }).order).toEqual([P]);
+});
+
+it("a poll with empty results (probe restarted) keeps the known formats", async () => {
+  let results: Record<string, unknown> = { [P]: { ...reading("healthy"), video: "h264", audio: "aac" } };
+  const h = new ProbeHealth({ socketPath: "/x", now: () => T0, fetchResults: async () => ({ results }) as never });
+  await h.poll();
+  results = {};
+  await h.poll();
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null, convert: false })).toMatchObject({ playsOn: "all", order: [P] });
+});
+
+it("a source no longer among the pushed targets loses its format", async () => {
+  let sources = [P, B];
+  const h = new ProbeHealth({
+    socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources }), pushTargets: async () => {},
+    fetchResults: async () => ({ results: { [P]: { ...reading("healthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } }, targetCount: 2 }) as never,
+  });
+  await h.refreshTargets();
+  await h.poll();
+  sources = [P];
+  await h.refreshTargets();
+  expect(h.outsideLg({ kind: "TV", source: B, backupSource: null, convert: false }).playsOn).toBe("unchecked");
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null, convert: false }).playsOn).toBe("all");
+});
+
+it("a poll answer that was already on its way does not bring a pruned source's format back", async () => {
+  let sources = [P, B];
+  const full = { results: { [P]: { ...reading("healthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } }, targetCount: 2 };
+  let answer: () => unknown = () => ({ results: {}, targetCount: 2 });
+  const h = new ProbeHealth({
+    socketPath: "/x", now: () => T0, loadTargets: async () => ({ interfaceName: null, sources }), pushTargets: async () => {},
+    fetchResults: async () => answer() as never,
+  });
+  await h.refreshTargets();
+  sources = [P];
+  await h.refreshTargets(); // B is pruned from the lineup
+  answer = () => full; // the older answer (still listing B) lands afterwards
+  await h.poll();
+  expect(h.outsideLg({ kind: "TV", source: B, backupSource: null, convert: false }).playsOn).toBe("unchecked");
+  expect(h.outsideLg({ kind: "TV", source: P, backupSource: null, convert: false }).playsOn).toBe("all");
+});
+
+describe("conversion", () => {
+  const out = (h: ProbeHealth, c: { source: string; backupSource: string | null; convert: boolean; kind?: "TV" | "RADIO" }) => h.outsideLg({ kind: "TV", ...c });
+
+  it("an MPEG-2 channel with conversion on plays everywhere, converted", async () => {
+    const h = await health({ [P]: { ...reading("healthy"), video: "mpeg2", audio: "mp2" } });
+    const o = out(h, { source: P, backupSource: null, convert: true });
+    expect(o).toMatchObject({ playsOn: "all-converted", order: [P] });
+    expect(o.convert(P)).toBe(true);
+  });
+
+  it("an H.264 backup wins over an MPEG-2 primary", async () => {
+    const h = await health({ [P]: { ...reading("healthy"), video: "mpeg2", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } });
+    const o = out(h, { source: P, backupSource: B, convert: true });
+    expect(o.playsOn).toBe("all");
+    expect(o.order[0]).toBe(B);
+    expect(o.convert(B)).toBe(false);
+  });
+
+  it("copy sources come first, then convertible, health-ranked within each", async () => {
+    const C = "udp://239.1.1.7:1234";
+    const h = await health({ [P]: { ...reading("healthy"), video: "mpeg2" }, [B]: { ...reading("unhealthy"), video: "h264" }, [C]: { ...reading("healthy"), video: "h265" } });
+    // primary is convertible, backup copies even though unhealthy
+    const o = out(h, { source: P, backupSource: B, convert: true });
+    expect(o.order).toEqual([B, P]);
+    expect(o.convert(P)).toBe(true);
+    expect(out(h, { source: C, backupSource: P, convert: true }).order).toEqual([C, P]);
+  });
+
+  it("cap 0 makes convertible channels LG-only", async () => {
+    const h = await health({ [P]: { ...reading("healthy"), video: "mpeg2" }, [B]: { ...reading("healthy"), video: "h265" } });
+    expect(out(h, { source: P, backupSource: null, convert: false })).toMatchObject({ playsOn: "lg-only-mpeg2-off", order: [] });
+    expect(out(h, { source: B, backupSource: null, convert: false })).toMatchObject({ playsOn: "lg-only-h265-off", order: [] });
+  });
+
+  it("unknown video never converts", async () => {
+    const h = await health({ [P]: { ...reading("healthy"), video: "other" } });
+    expect(out(h, { source: P, backupSource: null, convert: true })).toMatchObject({ playsOn: "lg-only-unknown", order: [] });
+  });
+
+  it("radio unchanged", async () => {
+    const h = await health({ [P]: { ...reading("healthy"), video: "none", audio: "mp2" }, [B]: { ...reading("healthy"), video: "mpeg2", audio: "other" } });
+    expect(out(h, { kind: "RADIO", source: P, backupSource: null, convert: true })).toMatchObject({ playsOn: "all", order: [P] });
+    expect(out(h, { kind: "RADIO", source: B, backupSource: null, convert: true })).toMatchObject({ playsOn: "lg-only-mpeg2", order: [] });
+  });
+});

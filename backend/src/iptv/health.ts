@@ -1,0 +1,159 @@
+import { headendRevision } from "../guest-network.js";
+import type { PrismaClient } from "@prisma/client";
+import { Agent, fetch } from "undici";
+import type { ChannelHealth, Health } from "./routes.js";
+import { convertible, playsOn, sourceQualifies, type Formats } from "./plays.js";
+import { getIptvSettings } from "./settings.js";
+
+export type ProbeResults = {
+  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string } & Partial<Formats>>;
+  interfaceFound?: boolean;
+  targetCount?: number; // sources the probe holds; 0 after it restarts
+};
+export type ProbeTargets = { interfaceName: string | null; sources: string[] };
+
+const STALE_MS = 15 * 60_000;
+const TIMEOUT_MS = 2000;
+const unchecked: Health = { status: "unchecked", checkedAt: null };
+
+/** What the probe should watch: every active channel's sources plus the saved interface. */
+export const dbTargets = (db: PrismaClient) => async (): Promise<ProbeTargets> => {
+  const rows = await db.iptvChannel.findMany({ where: { isActive: true }, select: { source: true, backupSource: true } });
+  return { interfaceName: (await getIptvSettings(db)).interfaceName, sources: rows.flatMap((r) => (r.backupSource ? [r.source, r.backupSource] : [r.source])) };
+};
+
+const withTimeout = <T>(p: Promise<T>) => {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("probe timeout")), TIMEOUT_MS); timer.unref(); });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+};
+
+/** Channel health from the host iptv-probe. It never throws into a request: no answer means "unchecked". */
+export class ProbeHealth implements ChannelHealth {
+  private readings = new Map<string, Health>();
+  private formats = new Map<string, Formats>(); // not subject to STALE_MS: the last known format stands
+  private watched: Set<string> | null = null; // sources of the last pushed targets; null until the first push
+  private lastSuccess: number;
+  private found: boolean | null = null;
+  private pushed = false; // the probe holds our latest targets
+  private targetCount = 0;
+  private network = headendRevision();
+  private timer: NodeJS.Timeout | null = null;
+  private agent: Agent | null = null;
+  private readonly now: () => number;
+  private readonly base: string;
+
+  constructor(private readonly opts: {
+    socketPath: string; url?: string; now?: () => number;
+    loadTargets?: () => Promise<ProbeTargets>;
+    fetchResults?: () => Promise<ProbeResults>;
+    pushTargets?: (t: ProbeTargets) => Promise<void>;
+  }) {
+    this.now = opts.now ?? Date.now;
+    this.lastSuccess = this.now();
+    this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
+  }
+
+  private async call(path: string, init: { method?: string; body?: unknown } = {}) {
+    if (!this.opts.url) this.agent ??= new Agent({ connect: { socketPath: this.opts.socketPath } });
+    const res = await fetch(`${this.base}${path}`, {
+      method: init.method ?? "GET",
+      headers: init.body === undefined ? undefined : { "content-type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      dispatcher: this.opts.url ? undefined : this.agent!,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status >= 400) throw new Error(`probe error ${res.status}`);
+    return res.status === 204 ? null : res.json();
+  }
+
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.poll(), 60_000);
+    this.timer.unref();
+    void this.refreshTargets().then(() => this.poll());
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async poll() {
+    try {
+      const raw = (await withTimeout((this.opts.fetchResults ?? (() => this.call("/results") as Promise<ProbeResults>))())) as ProbeResults | null;
+      if (!raw || typeof raw.results !== "object" || raw.results === null) throw new Error("bad probe answer");
+      const next = new Map<string, Health>();
+      for (const [source, r] of Object.entries(raw.results)) {
+        if (r && (r.status === "healthy" || r.status === "unhealthy") && typeof r.checkedAt === "string" && !Number.isNaN(Date.parse(r.checkedAt))) next.set(source, { status: r.status, checkedAt: r.checkedAt });
+        // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
+        // An answer older than the last push may still list a source that was pruned since: skip it.
+        if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null });
+      }
+      this.readings = next;
+      this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
+      this.lastSuccess = this.now();
+      // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
+      // Empty results alone could just be a first sweep still running; an older probe without targetCount falls back to that.
+      const lost = typeof raw.targetCount === "number" ? raw.targetCount === 0 : next.size === 0;
+      if (!this.pushed || this.network !== headendRevision() || (this.targetCount > 0 && lost)) await this.refreshTargets();
+    } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
+  }
+
+  private chain: Promise<void> = Promise.resolve();
+
+  /** Serialized: each call reads the DB after the previous push finished, so the last push is the newest snapshot. */
+  refreshTargets(): Promise<void> {
+    return (this.chain = this.chain.then(() => this.pushOnce()));
+  }
+
+  private async pushOnce() {
+    this.pushed = false;
+    try {
+      const network = headendRevision();
+      const targets = await this.opts.loadTargets?.();
+      if (!targets) return;
+      await withTimeout((this.opts.pushTargets ?? ((t) => this.call("/targets", { method: "PUT", body: t }).then(() => {})))(targets));
+      this.network = network;
+      this.targetCount = targets.sources.length;
+      const keep = (this.watched = new Set(targets.sources)); // formats are pruned only here, for sources the backend no longer watches
+      for (const s of this.formats.keys()) if (!keep.has(s)) this.formats.delete(s);
+      this.pushed = true;
+    } catch { /* the next refresh or poll will retry */ }
+  }
+
+  private reading(source: string): Health {
+    const h = this.readings.get(source);
+    return h?.checkedAt && this.now() - Date.parse(h.checkedAt) <= STALE_MS ? h : unchecked;
+  }
+
+  view(c: { source: string; backupSource: string | null }) {
+    const primary = this.reading(c.source);
+    const backup = c.backupSource ? this.reading(c.backupSource) : null;
+    const preferred = primary.status === "unhealthy" && backup && backup.status !== "unhealthy" ? ("backup" as const) : ("primary" as const);
+    return { primary, backup, preferred };
+  }
+
+  outsideLg(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }) {
+    const fp = this.formats.get(c.source) ?? null;
+    const fb = c.backupSource ? this.formats.get(c.backupSource) ?? null : null;
+    const rank = { healthy: 0, unchecked: 1, unhealthy: 2 };
+    const sources = [c.source, ...(c.backupSource ? [c.backupSource] : [])];
+    const ranked = (keep: (f: Formats | null) => boolean) => sources
+      .filter((s) => keep(this.formats.get(s) ?? null))
+      .map((s, i) => ({ s, i, r: rank[this.reading(s).status] }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .map((x) => x.s);
+    const copy = ranked((f) => sourceQualifies(c.kind, f));
+    const converted = c.kind === "TV" && c.convert ? ranked(convertible) : [];
+    return { playsOn: playsOn(c.kind, fp, fb, c.convert), order: [...copy, ...converted], aac: (src: string) => this.formats.get(src)?.audio === "aac", convert: (src: string) => converted.includes(src) };
+  }
+
+  probeStale() {
+    return this.now() - this.lastSuccess > STALE_MS;
+  }
+
+  interfaceFound() {
+    return this.found;
+  }
+}

@@ -1,12 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { api } from "./lib/api";
+import MessageDialog from "./components/guest/MessageDialog";
+
+type Msg = { id: string; title: string; body: string; sentAt: string; readAt: string | null };
 
 type RoomRow = {
   id: string;
   roomNumber: string;
   chromecastIp: string;
   guestDisplayName?: string | null;
+  guestSource?: "PMS" | "MANUAL" | null;
   isActive: boolean;
 };
 
@@ -19,7 +24,27 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
   const [rooms, setRooms] = useState<RoomRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [names, setNames] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessageText] = useState<string | null>(null);
+  const [isError, setIsError] = useState(false);
+  const setMessage = (m: string | null, error = false) => { setMessageText(m); setIsError(error); };
+  const [composing, setComposing] = useState<string | null>(null); // room number, or "" for all occupied rooms
+  const [last, setLast] = useState<Record<string, Msg | null>>({});
+  const loadLast = async (room: string) => {
+    try {
+      const list = await api<Msg[]>(token, `/api/ops/rooms/${encodeURIComponent(room)}/messages`);
+      setLast((m) => ({ ...m, [room]: list[0] ?? null }));
+    } catch (e) { setMessage("Could not load messages: " + (e as Error).message, true); }
+  };
+  const sendMessage = async (title: string, body: string) => {
+    if (composing === "") {
+      const r = await api<{ sent: number }>(token, "/api/ops/messages/occupied", { method: "POST", body: { title, body } });
+      setMessage(`Message sent to ${r.sent} occupied room${r.sent === 1 ? "" : "s"}.`);
+    } else if (composing) {
+      await api(token, `/api/ops/rooms/${encodeURIComponent(composing)}/messages`, { method: "POST", body: { title, body } });
+      setMessage(`Message sent to room ${composing}.`);
+      await loadLast(composing);
+    }
+  };
 
   const auth = useCallback(
     () => ({ Authorization: `Bearer ${token}` }),
@@ -40,7 +65,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       }
       setNames(n);
     } catch {
-      setMessage("Could not load rooms (admin API).");
+      setMessage("Could not load rooms (admin API).", true);
     } finally {
       setLoading(false);
     }
@@ -67,7 +92,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       setMessage(`Updated room ${roomNumber}.`);
       await load();
     } catch {
-      setMessage("Save failed. Check token and room number.");
+      setMessage("Save failed. Check token and room number.", true);
     }
   };
 
@@ -87,7 +112,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       setMessage(`Checked out room ${roomNumber} — guest name cleared on TV / APIs.`);
       await load();
     } catch {
-      setMessage("Checkout failed.");
+      setMessage("Checkout failed.", true);
     }
   };
 
@@ -104,13 +129,17 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
         guest for that room (same as ending a stay).
       </p>
 
+      <div><button type="button" className="btn" onClick={() => setComposing("")}>Message all occupied rooms</button></div>
+      {composing !== null && <MessageDialog heading={composing === "" ? "Message all occupied rooms" : `Message room ${composing}`}
+        onSend={sendMessage} onClose={() => setComposing(null)} />}
+
       {message ? (
         <div
           style={{
             padding: "12px 16px",
             borderRadius: 8,
-            background: message.includes("failed") ? "var(--danger-soft)" : "var(--success-soft)",
-            color: message.includes("failed") ? "var(--danger)" : "var(--success)",
+            background: isError ? "var(--danger-soft)" : "var(--success-soft)",
+            color: isError ? "var(--danger)" : "var(--success)",
           }}
         >
           {message}
@@ -156,6 +185,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                   </span>
                   <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)" }}>
                     Chromecast IP: {rm.chromecastIp}
+                    {rm.guestSource && ` · ${rm.guestSource === "PMS" ? "From PMS" : "Entered by staff"}`}
                   </p>
                 </div>
                 <div
@@ -184,6 +214,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                       fontFamily: "Inter, Arial",
                     }}
                   />
+                  {rm.guestDisplayName && <button type="button" className="btn" onClick={() => setComposing(rm.roomNumber)}>Message room</button>}
                   <button
                     type="button"
                     onClick={() => saveCheckIn(rm.roomNumber)}
@@ -216,6 +247,13 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
                   </button>
                 </div>
               </div>
+              <p style={{ margin: "10px 0 0", fontSize: "13px" }}>
+                {rm.roomNumber in last
+                  ? last[rm.roomNumber]
+                    ? <>Last message: <strong>{last[rm.roomNumber]!.title}</strong> · {last[rm.roomNumber]!.readAt ? "Read" : "Not read yet"}</>
+                    : "No messages sent."
+                  : <button type="button" className="btn" onClick={() => loadLast(rm.roomNumber)}>Show last message</button>}
+              </p>
             </div>
           ))}
         </div>

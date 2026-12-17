@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+systemctl enable device-manager.service
+chmod 755 /opt/device-manager/dist/cli.js
+ln -sf /opt/device-manager/dist/cli.js /usr/local/bin/hotelctl

@@ -1,0 +1,14 @@
+[Unit]
+Description=Block guest Wi-Fi forwarding until the captive portal is running
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target network-config-service.service portal-service.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /opt/portal-service/deploy/portal-block.nft
+
+[Install]
+WantedBy=multi-user.target

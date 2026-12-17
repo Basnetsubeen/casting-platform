@@ -100,6 +100,70 @@ mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
 cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
 
+echo "==> Building and staging device-manager"
+# Same pattern as network-config-service above: tsc output plus a production-only
+# node_modules (fastify, @fastify/sensible, multicast-dns, zod; all pure JS).
+(cd "$REPO_ROOT/device-manager" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/device-manager"
+cp -r "$REPO_ROOT/device-manager/dist" \
+      "$REPO_ROOT/device-manager/package.json" \
+      "$REPO_ROOT/device-manager/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/device-manager/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/device-manager"
+cp "$REPO_ROOT/device-manager/deploy/device-manager.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/device-manager.service"
+
+echo "==> Building and staging portal-service"
+# Same pattern again (fastify, @fastify/sensible, zod; all pure JS).
+(cd "$REPO_ROOT/portal-service" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/portal-service"
+cp -r "$REPO_ROOT/portal-service/dist" \
+      "$REPO_ROOT/portal-service/package.json" \
+      "$REPO_ROOT/portal-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/portal-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/portal-service"
+cp "$REPO_ROOT/portal-service/deploy/portal-service.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/portal-service.service"
+mkdir -p "$LB_DIR/config/includes.chroot/opt/portal-service/deploy"
+cp "$REPO_ROOT/portal-service/deploy/portal-block.nft" "$LB_DIR/config/includes.chroot/opt/portal-service/deploy/"
+cp "$REPO_ROOT/portal-service/deploy/portal-block.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/portal-block.service"
+
+echo "==> Building and staging pms-service"
+# Same pattern again (fastify, @fastify/sensible, zod; all pure JS).
+(cd "$REPO_ROOT/pms-service" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/pms-service"
+cp -r "$REPO_ROOT/pms-service/dist" \
+      "$REPO_ROOT/pms-service/package.json" \
+      "$REPO_ROOT/pms-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/pms-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/pms-service"
+cp "$REPO_ROOT/pms-service/deploy/pms-service.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/pms-service.service"
+
+echo "==> Building and staging iptv-probe"
+# Same pattern (fastify, zod; pure JS).
+(cd "$REPO_ROOT/iptv-probe" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/iptv-probe"
+cp -r "$REPO_ROOT/iptv-probe/dist" \
+      "$REPO_ROOT/iptv-probe/package.json" \
+      "$REPO_ROOT/iptv-probe/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/iptv-probe/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/iptv-probe"
+cp "$REPO_ROOT/iptv-probe/deploy/iptv-probe.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/iptv-probe.service"
+
+echo "==> Building and staging iptv-hls"
+(cd "$REPO_ROOT/iptv-hls" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/iptv-hls"
+cp -r "$REPO_ROOT/iptv-hls/dist" \
+      "$REPO_ROOT/iptv-hls/package.json" \
+      "$REPO_ROOT/iptv-hls/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/iptv-hls/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/iptv-hls"
+cp "$REPO_ROOT/iptv-hls/deploy/iptv-hls.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/iptv-hls.service"
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -122,11 +186,35 @@ rm -rf "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
 mkdir -p "$LB_DIR/config/includes.chroot/opt/casting-platform/images"
 for svc in backend cms tv-landing casting-proxy; do
   tag="casting-platform/$svc:appliance"
-  docker build --platform linux/amd64 -t "$tag" "$REPO_ROOT/$svc"
+  recipe="$REPO_ROOT/$svc/Dockerfile"
+  if [[ -f "$recipe.appliance" ]]; then recipe="$recipe.appliance"; fi
+  docker build --platform linux/amd64 -f "$recipe" -t "$tag" "$REPO_ROOT/$svc"
   docker save "$tag" -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
 done
-docker pull --platform linux/amd64 postgres:16
+if [[ "${OS_LOCAL_POSTGRES:-0}" != 1 ]]; then docker pull --platform linux/amd64 postgres:16; fi
+test "$(docker image inspect postgres:16 --format '{{.Architecture}}')" = amd64
 docker save postgres:16 -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
+
+stage="$LB_DIR/config/includes.chroot"
+# Verify exact image IDs, even when a subsequent release reuses an appliance tag.
+for svc in backend cms tv-landing casting-proxy db; do
+  tag="casting-platform/$svc:appliance"
+  if [[ "$svc" == db ]]; then tag=postgres:16; fi
+  id=$(docker image inspect --format '{{.Id}}' "$tag")
+  echo "$tag $id" > "$stage/opt/casting-platform/images/$svc.tar.id"
+done
+
+# Bookworm's distribution Node is too old for the appliance services.
+mkdir -p "$stage/usr/local/bin"
+docker run --rm --network none --platform linux/amd64 --entrypoint cat casting-platform/backend:appliance /usr/local/bin/node > "$stage/usr/local/bin/node"
+chmod 755 "$stage/usr/local/bin/node" "$stage/opt/device-manager/dist/cli.js"
+for svc in network-config-service device-manager portal-service pms-service iptv-probe iptv-hls; do
+  unit="$stage/etc/systemd/system/$svc.service"
+  sed 's|ExecStart=/usr/bin/node |ExecStart=/usr/local/bin/node |' "$unit" > "$unit.new"
+  mv "$unit.new" "$unit"
+done
+
+python3 "$REPO_ROOT/os-image/ab/iptv_payload.py" record "$stage"
 
 echo "==> Generating appliance docker-compose.yml"
 # NOTE: the repo's docker-compose.yml has no top-level `version:` key (it's
@@ -146,11 +234,20 @@ echo "==> Generating appliance docker-compose.yml"
 {
   echo 'version: "3.8"'
   sed \
-    -e 's#build: \./backend#image: casting-platform/backend:appliance#' \
-    -e 's#build: \./cms#image: casting-platform/cms:appliance#' \
-    -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance#' \
-    -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance#' \
+    -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"\n      CASTING_MONITOR_REQUIRED: "1"#' \
+    -e 's#- media:/data/media#- media:/data/media\n      - /var/lib/casting-monitor:/run/casting-monitor:ro#' \
+    -e 's#build: \./backend#image: casting-platform/backend:appliance\n    restart: on-failure#' \
+    -e 's#build: \./cms#image: casting-platform/cms:appliance\n    restart: "on-failure:2"#' \
+    -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance\n    restart: "on-failure:2"#' \
+    -e 's#build: \./casting-proxy#image: casting-platform/casting-proxy:appliance\n    restart: "on-failure:2"#' \
     -e 's#\${NETWORK_CONFIG_SOCKET_DIR:-/tmp/network-config-service}#/run/network-config-service#' \
+    -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
+    -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
+    -e 's#\${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}#/run/pms-service#' \
+    -e 's#\${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}#/run/iptv-probe#' \
+    -e 's#\${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}#/run/iptv-hls#' \
+    -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
+    -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 # NOTE: the socket-dir sed above only works while the repo compose file's default string is
@@ -159,6 +256,48 @@ echo "==> Generating appliance docker-compose.yml"
 if ! grep -q -- '- /run/network-config-service:/run/network-config-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/network-config-service — the sed for NETWORK_CONFIG_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/device-manager:/run/device-manager' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/device-manager — the sed for DEVICE_MANAGER_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/portal-service:/run/portal-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/portal-service — the sed for PORTAL_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/pms-service:/run/pms-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/pms-service — the sed for PMS_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/iptv-probe:/run/iptv-probe' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/iptv-probe — the sed for IPTV_PROBE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/iptv-hls:/run/iptv-hls' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/iptv-hls — the sed for IPTV_HLS_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -qF -- '- /run/casting-backup-control:/run/casting-backup-control:ro' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml lacks the backup request socket mount" >&2
+  exit 1
+fi
+
+if ! grep -qF -- '- /var/lib/casting-backup-status:/run/casting-backup-status:ro' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml lacks the read-only backup status mount" >&2
   exit 1
 fi
 
@@ -179,12 +318,13 @@ cat > "$LB_DIR/config/includes.chroot/opt/casting-platform/load-images.sh" <<'EO
 #!/bin/sh
 set -e
 for tarball in /opt/casting-platform/images/*.tar; do
-  tag=$(tar -xOf "$tarball" manifest.json | grep -o '"RepoTags":\["[^"]*"' | sed -E 's/.*\["([^"]*)"/\1/')
-  if [ -n "$tag" ] && docker image inspect "$tag" > /dev/null 2>&1; then
+  read -r tag expected < "$tarball.id"
+  if [ "$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || true)" = "$expected" ]; then
     echo "already loaded: $tag"
   else
     echo "loading: $tarball"
     docker load -i "$tarball"
+    test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$expected"
   fi
 done
 EOF
@@ -201,6 +341,7 @@ Requires=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=45min
 ExecStart=/opt/casting-platform/load-images.sh
 
 [Install]
@@ -217,12 +358,18 @@ Requires=casting-platform-load-images.service
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/casting-platform
+TimeoutStartSec=10min
 ExecStart=/usr/bin/docker-compose up -d
-ExecStop=/usr/bin/docker-compose down
+ExecStop=/usr/bin/docker-compose stop
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+if [[ "${OS_STAGE_ONLY:-0}" == 1 ]]; then
+  echo "==> Staged host services, Compose configuration and offline images"
+  exit 0
+fi
 
 echo "==> Running live-build"
 # NOTE: live-build (debootstrap) must run on a filesystem that supports device
@@ -278,6 +425,8 @@ echo "==> Running live-build"
 # a read-only squashfs with a tmpfs overlay for writes, discarded on every
 # shutdown, which would silently discard network-config-service's config
 # changes and all other appliance state on every reboot.
+# Installed servers must never auto-login a live user or wait for media removal.
+# Separate persistence sources keep Docker on ext4, outside the live root overlay.
 docker run --rm --privileged \
   --platform linux/amd64 \
   -v "$LB_DIR:/build-src" \
@@ -288,7 +437,7 @@ docker run --rm --privileged \
     cd /build && \
     lb config --distribution bookworm --architectures amd64 --binary-images hdd \
       --hdd-size 8192 \
-      --bootappend-live 'boot=live components persistence net.ifnames=0 biosdevname=0' \
+      --bootappend-live 'boot=live live-config.noautologin noeject components persistence net.ifnames=0 biosdevname=0' \
       --archive-areas 'main contrib non-free non-free-firmware' && \
     lb build && \
     cp /build/live-image-amd64.img /build-src/live-image-amd64.img && \
@@ -307,7 +456,7 @@ docker run --rm --privileged \
     mkfs.ext4 -L persistence \"\$MAPDEV\" && \
     mkdir -p /mnt/persist && \
     mount \"\$MAPDEV\" /mnt/persist && \
-    echo '/ union' > /mnt/persist/persistence.conf && \
+    printf '%s\n' '/ union,source=rootfs' '/var/lib/docker bind,source=containers' > /mnt/persist/persistence.conf && \
     umount /mnt/persist && \
     kpartx -d \"\$LOOP\" && \
     losetup -d \"\$LOOP\""

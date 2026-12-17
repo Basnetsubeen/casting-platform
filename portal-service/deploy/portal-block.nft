@@ -1,0 +1,12 @@
+# At early boot the guest subnet and port assignment are not known yet.
+# Hold physical port-to-port forwarding until portal-service atomically
+# replaces this table. Host-local and container management remain reachable.
+table inet hotelgw_portal {}
+delete table inet hotelgw_portal;
+
+table inet hotelgw_portal {
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname "port*" oifname "port*" drop
+  }
+}

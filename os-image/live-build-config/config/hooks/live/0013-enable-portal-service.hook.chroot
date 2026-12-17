@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+systemctl enable portal-block.service portal-service.service
+# portal-service writes /etc/dnsmasq.d/hotelgw-guest.conf for the guest port and (re)starts
+# dnsmasq itself. Started at boot with the stock config, dnsmasq would bind port 53 on every
+# address and clash with systemd-resolved's stub.
+systemctl disable dnsmasq.service

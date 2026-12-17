@@ -1,14 +1,17 @@
 # Running and Testing the Casting Platform
 
-This covers every piece built so far: the app stack, the network-config daemon, and the
-bootable appliance OS image. See `docs/superpowers/specs/` for the design rationale behind
+For the guest controller at `/tablet`, see [Room iPads, hardware mapping and Single App Mode](../ipad/README.md).
+
+This covers every piece built so far: the app stack, the network-config daemon, the
+device manager, and the bootable appliance OS image. See `docs/superpowers/specs/` for the design rationale behind
 each piece, and the bottom of this doc for what's still incomplete or explicitly deferred.
 
 ## Architecture at a glance
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│ CMS (Next.js, :3000) ── /  /admin  /management  /config  │
+│ CMS (Next.js, :3000) ── / /devices /management /admin    │
+│                          /config                         │
 │   /config → "Network" section: port-role table           │
 └───────────────┬───────────────────────────┬─────────────┘
                 │                            │
@@ -52,6 +55,12 @@ Open:
 - **TV app**: http://localhost:5173
 - **Backend health**: http://localhost:4000/health → `{"ok":true}`
 
+Both frontend images copy source during the build. Changes on disk do not appear in an existing container, even with the CMS development server running. To refresh only the local frontends from the repository root, run `docker compose up -d --no-deps --build cms tv-landing`. This leaves the existing API, database and casting proxy running. Check the CMS at `/config` and `/management`, casting at `http://localhost:5173/?room=201` and TV home at `http://localhost:5173/?view=tv&room=201`. Substitute a configured test room. Reload open tabs after the build. The central fleet console uses its own hub deployment as described in [FLEET.md](FLEET.md).
+
+The TV app container serves a production build through nginx. For hot reload, run it on the host instead:
+`cd tv-landing && npm install && npm run dev` (still on port 5173; stop the container first). The
+pairing page's "Fill code from API" helper only appears when built with `VITE_PAIR_DEV_TOOLS=1`.
+
 Login to any CMS section uses `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env` (defaults to
 `admin` / whatever `.env.example` has).
 
@@ -60,10 +69,40 @@ Login to any CMS section uses `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env` (def
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
+### Accounts and roles
+
+The console has named accounts, each with one role. The backend checks the role's permissions on
+every request and reloads the account each time, so disabling someone or changing their role
+takes effect on their next click.
+
+| Role | Can do |
+|---|---|
+| Administrator | Everything, including users and the audit log |
+| IT technician | Devices (view, control, add/remove), network ports, configuration, system status |
+| Front desk | Guests and rooms, system status, view devices and run actions on them |
+| Content editor | Menus, pages, announcements, services, schedules, media, landing screen |
+| Viewer | System status and devices, read-only |
+
+- **First start:** when there are no accounts, the backend creates an Administrator from
+  `ADMIN_USERNAME` / `ADMIN_PASSWORD`. After that those variables are ignored; change the
+  password from the console's account menu.
+- **Sign-in rules:** passwords need 10 or more characters; 5 wrong passwords lock the account for
+  15 minutes (an Administrator can unlock it sooner). The last active Administrator can't be
+  disabled or demoted.
+- **Audit log:** every change made through the console and every sign-in attempt, under
+  Configuration → Audit log.
+- **Lost every Administrator password:** on the box, as root,
+
+  ```bash
+  docker exec -i $(docker ps -q --filter name=backend) npx tsx src/reset-admin.ts admin
+  ```
+
+  then type a new password. Locally, `docker compose exec backend npx tsx src/reset-admin.ts admin`.
+
 ### Exercising the pairing flow
 1. Create a room: CMS → Admin, or `POST /api/rooms` with an admin token.
 2. Open the TV app for that room, note the 4-digit pairing code.
-3. `POST /api/pair` with that code + a `guestDeviceId` — see `README.md`'s Pairing Flow section
+3. `POST /api/pair` with `roomNumber`, `pairingCode` and `guestDeviceId` — see `README.md`'s Pairing Flow section
    for the full sequence.
 
 ---
@@ -110,7 +149,7 @@ bind-mounted from the host into the container (`/tmp/network-config-service` loc
 macOS.** Docker Desktop cannot connect from a container to a Unix socket created by a macOS host
 process, even when bind-mounted (verified: the file is visible but connecting gives
 `ECONNREFUSED`). On a Mac the rest of the CMS works and the Network section reports the service
-as unavailable (502). To exercise it end to end, use the appliance image (section 3) or a Linux
+as unavailable (502). To exercise it end to end, use the appliance image (section 4) or a Linux
 host/VM. The socket path and client are covered by automated tests either way.
 
 Try: change a port's role, save, and watch the row update. Try assigning a VLAN ID already used
@@ -121,12 +160,124 @@ passed through unchanged by the backend.
 
 ```bash
 cd network-config-service && npm test    # 61 tests
-cd backend && npm test                    # 12 tests (the /api/network/* proxy + client, over a real Unix socket)
+cd backend && npm test                    # roles, sign-in, audit, route permissions, and the network/device proxies over real Unix sockets
 ```
 
 ---
 
-## 3. The appliance OS image (`os-image/`)
+## 3. `device-manager` (TVs and Cast dongles)
+
+A second host-native service, built the same way as `network-config-service`: Fastify on a Unix
+socket (`/run/device-manager/device-manager.sock` on the appliance), a systemd unit, and an
+admin-only pass-through in the backend at `/api/dm/*`. It keeps the inventory of in-room devices,
+checks each one every 30 s, and runs remote actions.
+
+| Platform | How it's controlled | What works |
+|---|---|---|
+| Chromecast (gen 1–3, Ultra) | Google Cast v2 on :8009, `eureka_info` on :8008 | status, now playing, volume, mute, stop casting, launch app; reboot only on older firmware |
+| Android / Google TV (TVs with Cast built in, Chromecast with Google TV, Google TV Streamer) | Cast as above plus network ADB on :5555 | all of the above plus power, reboot, keys, input source, launch app, foreground app, logs, screenshot |
+| Samsung Tizen, LG webOS, Philips | network reachability | monitored only; the vendor hospitality APIs aren't integrated yet and the console says so |
+| Other | ping | monitored only |
+
+Android TVs need **Developer options → Network debugging** turned on once, and the first
+connection shows an "Allow debugging" prompt on the TV that someone has to accept (tick "Always
+allow"). The gateway's ADB key lives in `/var/lib/device-manager/.android`, so it survives
+restarts. Diagnostics tells the admin exactly this when the TV refuses.
+
+**Console:** CMS → *Devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
+a detail drawer (overview, control, diagnostics, activity), network discovery and the activity log.
+The *Overview* home shows fleet health and what needs attention.
+
+**CLI:** `hotelctl` on the appliance (over SSH), same API: `hotelctl summary`, `hotelctl devices
+--status offline`, `hotelctl diag 321`, `hotelctl action 321 screenshot --out s.png`, and
+`hotelctl --help` for the rest. Every command takes `--json`.
+
+### Running it locally
+
+```bash
+cd device-manager && npm install && npm run build
+DEVICE_MANAGER_TCP_PORT=4300 node dist/index.js      # socket in /tmp/device-manager, plus TCP for Docker Desktop
+DEVICE_MANAGER_URL=http://host.docker.internal:4300 docker compose up -d backend
+DEVICE_MANAGER_SOCKET_PATH=/tmp/device-manager/device-manager.sock node dist/cli.js summary
+```
+
+`DEVICE_MANAGER_TCP_PORT` exists only because Docker Desktop on macOS can't connect to a host
+Unix socket (see the note above). Leave it unset on Linux and on the appliance; the compose file
+bind-mounts the socket directory instead. Install `adb` (`brew install android-platform-tools`)
+to control Android TVs from a Mac.
+
+### Automated tests
+
+```bash
+cd device-manager && npm test    # Cast framing, ADB parsing, mDNS TXT, status rules, the HTTP API
+cd backend && npm test           # includes the /api/dm pass-through (auth, forwarding, 502)
+```
+
+Not yet verified against real hardware: the Cast client was tested against a local TLS receiver
+and discovery against a local mDNS responder. Test with the Chromecast gen 3 and the CHiQ
+Android TV before relying on it.
+
+---
+
+## 4. Guest Wi-Fi and captive portal (`portal-service`)
+
+Guests on the gateway's HOTSPOT port (subnet `10.10.20.0/24`) get an address from dnsmasq and
+are held at a sign-in page until they accept the terms (free plan) or type an access code.
+`portal-service` is a third host-native root service on a Unix socket
+(`/run/portal-service/portal.sock`). It owns the nftables table `inet hotelgw_portal` (the
+allowlist of MAC + IP pairs, the DNAT of port 80 to the redirect responder on 8080), the `tc`
+speed limits per device, and dnsmasq. It starts blocked: the empty allowlist loads before dnsmasq
+hands out the first address. The backend decides who is allowed and pushes the list every 60 s and
+right after each sign-in, revoke or disconnect; it also turns the traffic counters into daily usage
+(kept 90 days).
+
+Two safeguards keep this fail-closed and keep guests online. `portal-block.service` loads a
+drop-all-guest-forwarding table at boot, before the gateway firewall opens forwarding; portal-service
+replaces it when it starts. portal-service also saves the last list in `/var/lib/portal-service` and
+restores it after a restart, so signed-in guests aren't cut off while it waits for the backend.
+
+**Guest page:** the TV app at `?view=portal` (`http://<gateway>:5173/?view=portal`). Phones open
+it by themselves through DHCP option 114 (RFC 8908) or the port-80 redirect.
+
+**Console:**
+- *Configuration → Guest Wi-Fi → Plans* (IT): speed, devices per guest, length; one plan is the free plan.
+- *Configuration → Guest Wi-Fi → Portal design* (IT): name, logo, photo, colour, font, texts and
+  sign-in options, with a live phone preview.
+- *Operations → Guest Wi-Fi → Access codes* (front desk): create guest codes in batches or one
+  shared code with dates, print cards (2 per row on A4), revoke, add time.
+- *Operations → Guest Wi-Fi → Online devices* and *Usage* (front desk and IT): disconnect a
+  device, change its speed, traffic by day, code and device.
+
+### Running it locally
+
+`PORTAL_DRY_RUN=1` replaces nft, tc and dnsmasq with a fake that logs what it would run, and
+answers every device lookup with a made-up MAC derived from the IP, so the whole flow works on a Mac.
+
+```bash
+cd portal-service && npm install && npm run build
+PORTAL_DRY_RUN=1 PORTAL_SERVICE_TCP_PORT=4310 PORTAL_RESPONDER_PORT=8088 PORTAL_STATE_DIR=/tmp/portal-state PORTS_CONFIG_PATH=/nonexistent node dist/index.js
+PORTAL_SERVICE_URL=http://host.docker.internal:4310 docker compose up -d --build backend cms tv-landing
+docker compose exec backend npx prisma migrate deploy
+```
+
+Then add a plan in the console, mark it free, open `http://localhost:5173/?view=portal` and sign in.
+As with `device-manager`, the TCP port exists only for Docker Desktop on macOS.
+
+### Automated tests
+
+```bash
+cd portal-service && npm test    # nft/dnsmasq/tc generators, lease and counter parsers, the enforcer, the HTTP API
+cd backend && npm test           # code rules, the store, the reconciler, /api/portal and /api/wifi
+cd network-config-service && npm test   # hotspot firewall accepts DNS and the 8080 responder
+```
+
+`os-image/qemu-test.sh` boots the image with a second, isolated NIC as the hotspot port and checks
+the service, the nft table, dnsmasq, the 302 redirect, an allowlist push with its tc classes, and
+that a port re-apply keeps the allowlist. Not yet verified with a real phone on a real hotspot port.
+
+---
+
+## 5. The appliance OS image (`os-image/`)
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,
 `network-config-service`, SSH, all baked in — and boots it under QEMU to prove it really works.
@@ -273,7 +424,101 @@ against a DHCP server: no ifupdown/dhclient, networkd took the lease, the lease'
 resolved and `/run/systemd/resolve/resolv.conf`; the tmpfiles rule replaces a stale file with the
 stub symlink. Verified on a full appliance boot by `os-image/qemu-test.sh` (2026-12-03).
 
+Fixed since: the TV app ran the Vite dev server in every environment, including the appliance, so
+`import.meta.env.DEV` was true for guests (debug pairing helpers showed and casting-proxy discovery
+was skipped). It now ships as a static build behind nginx. Turning discovery on exposed that it had
+never worked: `casting-proxy` had `network_mode: bridge`, so it could not resolve `backend` and the
+backend could not register sessions with it (and the backend had no `PROXY_SHARED_SECRET`), and the
+proxy sent no CORS headers for the guest browser's cross-origin call. All three fixed; a pairing in
+the browser now gets a 200 from `/api/proxy/discovery`. Not yet re-run on a full appliance boot.
+
 Still open, in rough priority order:
 
 1. **macOS local dev of the CMS Network section** is not possible through Docker Desktop (see
    section 2). Use the appliance image or a Linux host.
+
+## Appliance backups and disaster recovery
+
+The appliance installs and enables `casting-backup.timer`. It runs daily at 02:15 appliance local time with a delay of up to 15 minutes. It catches up after a missed run. The backup uses the bundled PostgreSQL database, completed media from the same database snapshot, and the last confirmed gateway port configuration. Provisioning secrets and keys, external IPTV media, and uploads still in progress need separate handling. [PostgreSQL backup snapshots](https://www.postgresql.org/docs/16/app-pgdump.html#APP-PGDUMP-OPTIONS) · [systemd timers](https://www.freedesktop.org/software/systemd/man/256/systemd.timer.html)
+
+### Enable scheduled backups
+
+1. Generate an age identity with `age-keygen -o appliance-recovery.agekey` on a trusted recovery machine. Escrow the identity securely and record its public recipient. The source appliance only needs the public recipient.
+2. Mount a dedicated off-appliance backup destination at `/mnt/appliance-backups`. Give the appliance's root user write access and use a separate destination for each appliance. The job requires the configured path to be an actual mount point by default.
+3. Create `/var/lib/casting-backup` with `install -d -m 0700 /var/lib/casting-backup`. Install the sample with `install -m 0600 /etc/casting-backup/backup.example.json /var/lib/casting-backup/backup.json`, then set the recipient and destination. The default retention is seven successful archives. Keep an independent copy or snapshot of the backup destination.
+4. Run `systemctl start casting-backup.service` and check `journalctl -u casting-backup.service` for completion. Use `systemctl list-timers casting-backup.timer` to confirm the next run. A missing configuration skips the job. A missing mount or a failed backup appears in the service journal.
+
+### Restore onto a fresh appliance
+
+1. Use a fresh appliance with the same port map and the same release as the source. Confirm that the archive is from the intended appliance. Prepare its normal commissioning configuration and access credentials. At first boot, add `systemd.mask=casting-platform.service systemd.mask=network-config-service.service` to the kernel command line for that boot. This keeps first-run migrations from filling the empty target database. If the target image has an A/B health check, also mask `casting-boot-health.service` during the restore boot to prevent an automatic rollback while the application is held offline. Use local console access.
+2. Start `casting-platform-load-images.service` to load the bundled containers. Make the archive and recovery identity available locally on the target, then run `casting-backup restore /path/to/backup.tar.age --identity /path/to/appliance-recovery.agekey` as root. Leave free space in `/var/lib` for the decrypted archive components, PostgreSQL and the restored media. The restore validates the archive, refuses populated targets and checks the restored media files and database inventory.
+3. Once the command reports success, disconnect the recovery identity and reboot normally. Verify admin sign-in, a room's published TV content and media playback, and the gateway ports and VLANs from the console. For A/B systems, verify backup and restore before any upgrade that changes the shared database schema. [PostgreSQL restore](https://www.postgresql.org/docs/16/app-pgrestore.html)
+
+### Backup status and alerts
+
+Open **Overview**, **Operations → System status**, or **Operations → Maintenance** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
+
+The appliance writes alerts to the system journal. Use `journalctl -u casting-backup.service -u casting-backup-health.service` for job and alert details. To send alerts to an operations receiver, install `/etc/casting-backup/alerts.example.json` as `/var/lib/casting-backup/alerts.json` with mode 0600. Set a trusted HTTPS receiver URL and its optional bearer token. The appliance POSTs `backup.failed` or `backup.overdue` with a stable event ID and retries unsuccessful delivery on the next check. The receiver can deduplicate using the `Idempotency-Key` header. The dashboard receives only status and times through a read-only mount.
+
+#### Manual backups and history
+
+An Administrator can open **Appliance backups** on the Overview or Operations dashboard and select **Run backup now**. A queued request survives a restart and uses the same backup configuration and service as the scheduled job. A second request while one is queued or running returns HTTP 409. **Backup history** shows the 50 most recent completed attempts, newest first. Each manual entry records the signed-in account ID and username at the time of the request. Service-initiated runs are labeled **Appliance service**. On upgrade, the last known attempt is retained with an unknown initiator.
+
+The backend passes requests over the root-only `casting-backup-control.socket`. The `casting-backup-request.path` unit watches the private request file. The existing general status endpoint stays available to system viewers. Both history and manual execution at `/api/ops/backups` require the Administrator-only `backups.manage` permission.
+
+#### Verify a restore from backup history
+
+Open **Backup history → Verify restore** on a successful backup. The row shows the latest verification status, requester, request time, completion time and result. The audit log records each request. The appliance admits one verification at a time. A verification failure leaves the backup outcome intact. Archives created before per-run archive receipts were introduced, and archives removed by retention, are shown as unavailable.
+
+Provision the local verifier on the appliance before the first drill.
+
+1. On a Linux build machine, unpack the clean appliance root filesystem for the same release, with its bundled container images, commissioning configuration, kernel and matching initrd. Run `sudo os-image/prepare-restore-template.sh CLEAN_ROOT NEW_TEMPLATE_DIRECTORY`. Install the resulting `root.ext4`, `kernel` and `initrd` in root-owned `/var/lib/casting-restore-verifier/` (directory mode 0700). Size the template for the encrypted input, decrypted restore staging, imported images, database and media. The builder adds 16 GiB of spare capacity by default. Set `RESTORE_FREE_MIB` to adjust it.
+2. For separate recovery and verification keys, add the verifier's native age public recipient as `verification_recipient` in `/var/lib/casting-backup/backup.json`. Subsequent archives can be decrypted with either corresponding identity. During a drill, provision the matching verification identity as a root-owned regular file at `/run/casting-restore-verifier/identity` with mode 0600 inside a private directory. Keep the disaster-recovery identity in escrow.
+3. The updated image enables `casting-restore-verify.path`. The worker checks the selected ciphertext against its recorded SHA-256 and boots QEMU with a disposable root snapshot and no network adapter. It runs the appliance restore command against a fresh database, media volume and gateway configuration. A pass requires guest confirmation and VM exit. Inspect `journalctl -u casting-restore-verify.service` for failure details. Allow 1.5 GiB of guest RAM, emulator overhead and free host disk space for the input and a full root snapshot plus a reserve.
+
+## IPTV on site
+
+The gateway runs `iptv-probe` (a host service, like `pms-service`). Every 5 minutes it joins each channel's multicast group for about 3 seconds and reports whether MPEG-TS packets arrived. The console shows this as channel health, and the TV uses it to pick the primary or backup source.
+
+Checklist for an install:
+
+1. Confirm the HCAP call names (tune, channel list, radio) against LG's SDK for the TV model on site. The TV code uses the names from our notes; check them before relying on them.
+2. Test a radio channel on a real TV. Radio plays through the same tuner call; check that audio starts and the screen shows the radio state.
+3. Check how the TVs load the app: the TV must open the guest TV page from the gateway (not over guest Wi-Fi), because the channel and guide routes answer 403 on guest Wi-Fi.
+4. In the console, set the probe's network interface (needs `config.manage`) to the port that faces the headend (the multicast source). Health stays "Not checked" until this is right. It must be the port or VLAN facing the core switch, and it must have an IPv4 address; the console only offers WAN, the corporate port and the TV VLANs.
+5. On a real LG TV, confirm whether HCAP `onSuccess` means the picture is arriving or only that the tune request was accepted. If the SDK has signal or media events, wire them into `tv-landing/src/tuner/hcap.ts`. Until then a tune with no answer fails as "no signal" after 10 seconds.
+6. Import the real M3U from the headend. Read the preview first (it lists every unusable line), then import. Imported channels start inactive: activate them, then check the preview on a TV in a test room. Upload the XMLTV guide if there is one.
+
+The gateway also runs `iptv-hls` (a host service with `ffmpeg`), which repackages a channel's multicast stream into HLS for Samsung, Android TV and phone viewers; LG sets keep playing multicast. In the console, "Plays on" lists which device families a channel is offered to, and a phone switch turns phone viewing on or off; it is off by default. Phones are allowed only on guest Wi-Fi sessions that were started with an access code, so a phone without a code is told to ask the front desk for a Wi-Fi code. H.264 channels are repackaged without re-encoding; MPEG-2 and H.265 channels are converted to H.264 (see Converted channels below). The console's streaming status shows running streams against the limit.
+
+Converted channels:
+
+- What converts: only MPEG-2 and H.265 video is converted by `iptv-hls` to H.264 (interlaced pictures are de-interlaced, output is capped at 1080 lines). H.264 video is repackaged without conversion, and video of any other or unknown type stays LG-only. Conversion can be turned off for one channel with "Convert for Samsung, Android TV and phones", or hotel-wide by setting "Converted channels at once" to 0.
+- Hardware or software: conversion uses the Intel/AMD VAAPI render node (`/dev/dri/renderD128`) when one works at service start, and otherwise the CPU. The service reports which in its status (`encoder`, `encoderReason`).
+- Cap: the number of channels converted at once is automatic (8 with hardware; half the CPU cores, at least 1, with software). Set "Converted channels at once" in the console to override it (0 to 32).
+- Turning it off: set "Converted channels at once" to 0. Those channels then play on LG sets only.
+- Timing: a first tune of a converted channel can take a few seconds longer than a copied one.
+- Cost (one 30 s run in a container on a development Mac; real hardware may differ): one software conversion of 1080i MPEG-2 at 8 Mbps used about 287 MB of memory and 42% of one core. The service's memory limit (10 GB) covers 16 copy channels plus the console maximum of 32 conversions.
+- Not verified on real hardware: the hardware path. QEMU has no render node, so the boot test only checks the software fallback and that `vainfo` is installed.
+
+Dev (Mac): Docker Desktop can't bind-mount a host socket, so run the probe with `IPTV_PROBE_TCP_PORT=4330 npm start` in `iptv-probe/` and start the backend with `IPTV_PROBE_URL=http://host.docker.internal:4330`. As with PMS, there is no headend on a Mac, so health shows "Not checked" with the warning.
+
+## Guest services
+
+Guests use the room TV remote to send requests to the front desk, set a wake-up call and answer the stay survey. Staff add a "Guest services" tile to a TV class (Guest content → TV home).
+
+Pairing a TV to its room:
+
+1. Console → Operations → Room devices → "Pair a TV" on the room's row. The console shows a 6-digit code for 10 minutes.
+2. On the TV, open the Guest services tile → "Set up this TV", type the code with the number keys and press OK.
+
+An unpaired TV says it isn't set up yet; a paired TV in a vacant room says guest services open at check-in.
+
+Where staff find things (Operations):
+
+- Requests: the "Guest requests" column of Room devices (Complete marks them done; the guest sees "Done"). The request choices are set up under Guest requests.
+- Messages: Guests and rooms → message one room or all occupied rooms. They pop up on the TV until the guest presses OK.
+- Wake-up calls: the Wake-up calls page lists upcoming and missed calls. A missed call (the guest didn't answer) also shows as a banner on every console page.
+- Survey: Guest survey (one active survey; each stay can answer it once).
+
+The TV itself rings the wake-up call (on the TV home or any tile screen), so it must be left on overnight; the guest screen says so next to the wake-up call. If nobody answers, the call counts as missed and the console banner appears.

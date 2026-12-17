@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish appliance backup health and deliver alerts
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/casting-backup-health check
+StateDirectory=casting-backup
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=30s

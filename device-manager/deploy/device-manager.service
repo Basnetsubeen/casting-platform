@@ -1,0 +1,22 @@
+[Unit]
+Description=Hotel gateway device manager (TVs and Cast dongles)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=device-manager
+RuntimeDirectoryPreserve=yes
+StateDirectory=device-manager
+Environment=DEVICE_MANAGER_SOCKET_PATH=/run/device-manager/device-manager.sock
+Environment=DEVICE_STATE_PATH=/var/lib/device-manager/devices.json
+# adb keeps its RSA key in $HOME/.android; keeping it in the state dir means TVs that
+# accepted this gateway once stay authorised across restarts.
+Environment=HOME=/var/lib/device-manager
+ExecStart=/usr/bin/node /opt/device-manager/dist/index.js
+Restart=on-failure
+RestartSec=2
+User=root
+
+[Install]
+WantedBy=multi-user.target

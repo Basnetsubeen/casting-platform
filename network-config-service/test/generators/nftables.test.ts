@@ -49,6 +49,19 @@ describe("generateNftablesRuleset", () => {
     expect(ruleset).toContain(rule("vlan31", "5173, 4000", "TV -> landing page + backend API"));
   });
 
+  it("accepts IPTV multicast and IGMP on WAN and TV VLANs for the health probe, never on the guest interface", () => {
+    const config = defaultPortsConfig();
+    config.ports.find((p) => p.role === "VLAN_TRUNK")!.vlanIds = [30];
+    const ruleset = generateNftablesRuleset(config, DEFAULT_ZONE_CONFIG);
+    const wan = config.ports.find((p) => p.role === "WAN")!.interfaceName;
+    const hotspot = config.ports.find((p) => p.role === "HOTSPOT")!.interfaceName;
+    for (const iif of [wan, "vlan30"]) {
+      expect(ruleset).toContain(`iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`);
+      expect(ruleset).toContain(`iifname "${iif}" ip protocol igmp accept comment "IGMP for IPTV health probe"`);
+    }
+    expect(ruleset).not.toMatch(new RegExp(`iifname "${hotspot}" [^\\n]*(224\\.0\\.0\\.0/4|igmp)`));
+  });
+
   it("allows Corporate -> CMS, backend and TV preview, and no longer opens the unpublished Postgres port", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain(rule("port5", "3000, 4000, 5173", "Corporate -> CMS, backend, TV preview"));
@@ -114,5 +127,17 @@ describe("generateNftablesRuleset", () => {
     expect(() => generateNftablesRuleset(config, DEFAULT_ZONE_CONFIG)).toThrow(
       /requires WAN, HOTSPOT, VLAN_TRUNK, and CORPORATE/,
     );
+  });
+
+  it("lets guests reach dnsmasq's DNS and the captive portal responder on the gateway", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).toContain('iifname "port2" udp dport 53 accept comment "DNS (dnsmasq)"');
+    expect(ruleset).toContain('iifname "port2" tcp dport 53 accept comment "DNS (dnsmasq)"');
+    expect(ruleset).toContain('iifname "port2" tcp dport 8080 accept comment "Captive portal responder"');
+  });
+
+  it("never touches the captive portal's own table, so a ports apply keeps guests signed in", () => {
+    const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    expect(ruleset).not.toContain("hotelgw_portal");
   });
 });

@@ -1,0 +1,108 @@
+.studio {
+  background: linear-gradient(150deg, #102f40, #091a28);
+  color: #fff8e9;
+  border-radius: 14px;
+  padding: clamp(14px, 1.5vw, 28px);
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 14px;
+  color-scheme: dark;
+}
+.head,
+.timeline,
+.motion,
+.head button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.head h3 {
+  color: inherit;
+  margin: 0;
+  font:
+    400 24px/1.2 Georgia,
+    serif;
+}
+.head button {
+  font: inherit;
+  color: #ffdea0;
+  border: 1px solid #ffdea06b;
+  border-radius: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  background: transparent;
+}
+.head button:hover {
+  background: #ffdea020;
+}
+.studio small {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #c3d4df;
+}
+.screen {
+  pointer-events: none;
+  min-width: 0;
+}
+.timeline {
+  color: #ffdea0;
+}
+.timeline output {
+  font-variant-numeric: tabular-nums;
+  margin-right: 8px;
+  font-size: 18px;
+}
+.timeline input {
+  flex: 1;
+  min-width: 60px;
+  cursor: pointer;
+}
+.studio input {
+  accent-color: #ffd491;
+}
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.fields label {
+  display: grid;
+  flex: 1 1 125px;
+  gap: 6px;
+  font-size: 13px;
+  color: #e7ebef;
+}
+.fields select {
+  background: #193a4d;
+  color: #fff;
+  border: 1px solid #628093;
+  border-radius: 6px;
+  padding: 10px 6px;
+  width: 100%;
+  font: inherit;
+}
+.fields select:disabled {
+  opacity: 0.6;
+}
+.motion input {
+  width: 17px;
+  height: 17px;
+}
+
+.tools {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.head button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.studio {
+  scroll-margin-top: 90px;
+}

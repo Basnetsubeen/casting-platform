@@ -1,0 +1,37 @@
+"""Check the VM acceptance test against a delayed watchdog snapshot."""
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import Mock, patch
+
+active_monitor = runpy.run_path(str(Path(__file__).with_name("full-appliance.py")))["active_monitor"]
+
+
+class MonitorReadinessTest(unittest.TestCase):
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.sleep")
+    def test_wait_for_active_fresh_reading(self, sleep, exists):
+        api = Mock(side_effect=[dict(stale=False, recovery="paused"), dict(stale=True, recovery="active"),
+                                dict(stale=False, recovery="active")])
+        self.assertEqual(active_monitor(api), dict(stale=False, recovery="active"))
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.sleep")
+    @patch("time.monotonic", side_effect=[0, 3, 90])
+    def test_lingering_pause_fails(self, clock, sleep, exists):
+        with self.assertRaisesRegex(AssertionError, "did not become active"):
+            active_monitor(Mock(return_value=dict(stale=False, recovery="paused")))
+        sleep.assert_called_once()
+
+    def test_explicit_maintenance_stops_checks(self):
+        for folder in ("/etc", "/run"):
+            with self.subTest(folder=folder), patch.object(Path, "exists", lambda p: str(p.parent) == folder):
+                api = Mock(return_value=dict(stale=False, recovery="active"))
+                with self.assertRaisesRegex(AssertionError, "Maintenance hold"):
+                    active_monitor(api)
+                api.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

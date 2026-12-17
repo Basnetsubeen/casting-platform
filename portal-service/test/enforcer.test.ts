@@ -1,0 +1,177 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import { Enforcer } from "../src/enforcer.js";
+import { FakeRunner } from "./fake-runner.js";
+
+const A = { mac: "aa:bb:cc:dd:ee:01", ip: "10.10.20.37", downKbps: 10000, upKbps: 5000 };
+const B = { mac: "aa:bb:cc:dd:ee:02", ip: "10.10.20.38", downKbps: 10000, upKbps: 5000 };
+
+let dir: string;
+let runner: FakeRunner;
+let ports: { role: string; interfaceName: string }[];
+let enforcer: Enforcer;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "portal-"));
+  runner = new FakeRunner();
+  ports = [
+    { role: "WAN", interfaceName: "port1" },
+    { role: "HOTSPOT", interfaceName: "port2" },
+  ];
+  enforcer = new Enforcer(runner, async () => ports, {
+    nftPath: path.join(dir, "portal.nft"),
+    dnsmasqConfPath: path.join(dir, "dnsmasq.conf"),
+    leasesPath: path.join(dir, "leases"),
+    stateDir: dir,
+  });
+});
+
+describe("Enforcer.start", () => {
+  it("sets up dnsmasq, shaping and an empty allow set, and is not yet applied", async () => {
+    await enforcer.start();
+    const calls = runner.take();
+    expect(readFileSync(path.join(dir, "dnsmasq.conf"), "utf8")).toContain("interface=port2");
+    expect(calls).toContain("systemctl restart dnsmasq");
+    expect(calls).toContain("tc qdisc add dev port2 root handle 1: htb default 1");
+    expect(calls).toContain(`nft -f ${path.join(dir, "portal.nft")}`);
+    expect(readFileSync(path.join(dir, "portal.nft"), "utf8")).not.toContain("elements");
+    expect(enforcer.applied).toBe(false);
+  });
+
+  it("loads the empty allow set before starting dnsmasq", async () => {
+    await enforcer.start();
+    const calls = runner.take();
+    expect(calls.indexOf(`nft -f ${path.join(dir, "portal.nft")}`)).toBeLessThan(calls.indexOf("systemctl restart dnsmasq"));
+  });
+
+  it("restores the last applied list after a restart, so signed-in guests stay online", async () => {
+    await enforcer.start();
+    await enforcer.apply([A]);
+    runner.take();
+    const restarted = new Enforcer(runner, async () => ports, {
+      nftPath: path.join(dir, "portal.nft"),
+      dnsmasqConfPath: path.join(dir, "dnsmasq.conf"),
+      leasesPath: path.join(dir, "leases"),
+      stateDir: dir,
+    });
+    await restarted.start();
+    const calls = runner.take();
+    expect(readFileSync(path.join(dir, "portal.nft"), "utf8")).toContain(`${A.mac} . ${A.ip}`);
+    expect(calls.some((c) => c.startsWith("tc class add dev port2") && c.includes("rate 10000kbit"))).toBe(true);
+    // Still blocked first: the empty set loads before dnsmasq hands out addresses.
+    expect(calls.indexOf(`nft -f ${path.join(dir, "portal.nft")}`)).toBeLessThan(calls.indexOf("systemctl restart dnsmasq"));
+    // The backend hasn't confirmed this list yet.
+    expect(restarted.applied).toBe(false);
+  });
+
+  it("starts normally when the saved list was cut short by a power loss", async () => {
+    writeFileSync(path.join(dir, "allowlist.json"), "");
+    await expect(enforcer.start()).resolves.toBeUndefined();
+    expect(runner.take()).toContain("systemctl restart dnsmasq");
+  });
+
+  it("keeps going when best-effort setup deletes fail", async () => {
+    runner.failOn = (c) => c.includes(" del ");
+    await expect(enforcer.start()).resolves.toBeUndefined();
+  });
+});
+
+describe("Enforcer.apply", () => {
+  beforeEach(async () => {
+    await enforcer.start();
+    runner.take();
+  });
+
+  it("loads the allow set and adds shaping for a new device", async () => {
+    await enforcer.apply([A]);
+    const calls = runner.take();
+    expect(readFileSync(path.join(dir, "portal.nft"), "utf8")).toContain("aa:bb:cc:dd:ee:01 . 10.10.20.37");
+    expect(calls).toContain("tc class add dev port2 parent 1: classid 1:25 htb rate 10000kbit ceil 10000kbit");
+    expect(enforcer.applied).toBe(true);
+  });
+
+  it("removes, changes and keeps devices without rebuilding shaping", async () => {
+    await enforcer.apply([A, B]);
+    runner.take();
+    await enforcer.apply([{ ...B, downKbps: 2000 }]);
+    const calls = runner.take();
+    expect(calls).toContain("tc class del dev port2 classid 1:25");
+    expect(calls).toContain("tc class change dev port2 parent 1: classid 1:26 htb rate 2000kbit ceil 2000kbit");
+    expect(calls.some((c) => c.startsWith("tc class add"))).toBe(false);
+    expect(calls).not.toContain("tc qdisc add dev port2 root handle 1: htb default 1");
+  });
+
+  it("does nothing to shaping when nothing changed", async () => {
+    await enforcer.apply([A]);
+    runner.take();
+    await enforcer.apply([A]);
+    expect(runner.take().filter((c) => c.startsWith("tc"))).toEqual([]);
+  });
+
+  it("rebuilds everything when the guest port moved", async () => {
+    await enforcer.apply([A]);
+    runner.take();
+    ports = [
+      { role: "WAN", interfaceName: "port1" },
+      { role: "HOTSPOT", interfaceName: "port4" },
+    ];
+    await enforcer.apply([A]);
+    const calls = runner.take();
+    expect(calls).toContain("systemctl restart dnsmasq");
+    expect(calls).toContain("tc qdisc add dev port4 root handle 1: htb default 1");
+    expect(calls).toContain("tc class add dev port4 parent 1: classid 1:25 htb rate 10000kbit ceil 10000kbit");
+  });
+
+  it("rejects and keeps the previous state when nft refuses the ruleset", async () => {
+    await enforcer.apply([A]);
+    runner.take();
+    runner.failOn = (c) => c.startsWith("nft -f");
+    await expect(enforcer.apply([A, B])).rejects.toThrow(/nft/);
+    expect(runner.take().some((c) => c.includes("1:26"))).toBe(false);
+    runner.failOn = null;
+    await enforcer.apply([A, B]);
+    expect(runner.take()).toContain("tc class add dev port2 parent 1: classid 1:26 htb rate 10000kbit ceil 10000kbit");
+  });
+
+  it("retries a device whose shaping failed on the next apply", async () => {
+    runner.failOn = (c) => c.startsWith("tc class add dev port2 parent 1: classid 1:25");
+    await expect(enforcer.apply([A])).rejects.toThrow(/shaping/);
+    runner.failOn = null;
+    runner.take();
+    await enforcer.apply([A]);
+    expect(runner.take()).toContain("tc class add dev port2 parent 1: classid 1:25 htb rate 10000kbit ceil 10000kbit");
+  });
+});
+
+describe("Enforcer.counters and lookup", () => {
+  beforeEach(async () => {
+    await enforcer.start();
+    await enforcer.apply([A]);
+  });
+
+  it("reports cumulative bytes per applied device", async () => {
+    runner.answers = [
+      { prefix: "tc -s -j class show dev port2", stdout: JSON.stringify([{ handle: "1:25", stats: { bytes: 5000 } }]) },
+      { prefix: "tc -s -j class show dev ifb-guest", stdout: JSON.stringify([{ handle: "1:25", stats: { bytes: 700 } }]) },
+    ];
+    expect(await enforcer.counters()).toEqual([{ mac: A.mac, ip: A.ip, down: 5000, up: 700 }]);
+  });
+
+  it("finds a MAC in the leases file first, then the neighbour table", async () => {
+    writeFileSync(path.join(dir, "leases"), "1 aa:bb:cc:dd:ee:09 10.10.20.50 phone *\n");
+    expect(await enforcer.lookup("10.10.20.50")).toBe("aa:bb:cc:dd:ee:09");
+    runner.answers = [
+      { prefix: "ip -j neigh show dev port2", stdout: JSON.stringify([{ dst: "10.10.20.60", lladdr: "aa:bb:cc:dd:ee:10", state: ["STALE"] }]) },
+    ];
+    expect(await enforcer.lookup("10.10.20.60")).toBe("aa:bb:cc:dd:ee:10");
+    expect(await enforcer.lookup("10.10.20.70")).toBeNull();
+  });
+
+  it("never identifies a device outside the guest subnet", async () => {
+    // A staff PC on the management LAN is in the neighbour table too; it must not get a session.
+    runner.answers = [{ prefix: "ip -j neigh show", stdout: JSON.stringify([{ dst: "10.10.40.20", lladdr: "aa:bb:cc:dd:ee:11", state: ["REACHABLE"] }]) }];
+    expect(await enforcer.lookup("10.10.40.20")).toBeNull();
+  });
+});

@@ -1,16 +1,58 @@
+import { startReporter } from "./fleet/reporter.js";
+import { registerTablets } from "./tablets.js";
+import { registerTvPairing } from "./guest-services/pairing.js";
+import { registerTvRoom } from "./guest-services/room-state.js";
+import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
-import { nanoid } from "nanoid";
+import { registerMonitor } from "./alerts/monitor.js";
+import { collect } from "./alerts/checks.js";
+import { registerAlertEmail } from "./alerts/email.js";
+import { registerCastPairing } from "./cast-pairing.js";
 import os from "node:os";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
-import { verifyAdmin, type AdminJwtPayload } from "./auth.js";
+import { requirePermission } from "./auth.js";
+import { registerBackupStatus } from "./backup-status.js";
+import { registerAudit } from "./audit.js";
+import { registerUserRoutes } from "./user-routes.js";
+import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
+import { registerDeviceRoutes } from "./device-routes.js";
+import { HttpPortalClient } from "./portal-client.js";
+import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
+import { registerWifiRoutes } from "./wifi-routes.js";
+import { WifiReconciler } from "./wifi-reconcile.js";
+import { PrismaWifiStore } from "./wifi-store.js";
+import { PrismaTvStore } from "./tv/store.js";
+import { registerTvRoutes, seedIfEmpty } from "./tv/routes.js";
+import { registerLocalInfoRoutes } from "./local-info/routes.js";
+import { LocalInfo, PrismaLocalInfoStore } from "./local-info/service.js";
+import { loadAirports } from "./local-info/airports.js";
 import { zodMessage } from "./zod-message.js";
+import { registerErrorHandler } from "./error-handler.js";
+import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
+import { HttpPmsClient } from "./pms/client.js";
+import { wirePms } from "./pms/routes.js";
+import { personalizedWelcome, staffGuestFields } from "./pms/settings.js";
+import { PrismaPmsStore } from "./pms/store.js";
+import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { PrismaMediaStore } from "./media/store.js";
+import { Uploads } from "./media/uploads.js";
+import { registerMediaRoutes } from "./media/routes.js";
+import { dbTargets, ProbeHealth } from "./iptv/health.js";
+import { HlsClient } from "./iptv/hls-client.js";
+import { registerIptvRoutes } from "./iptv/routes.js";
+import { registerIptvSettings } from "./iptv/settings.js";
+import { registerIptvGuide } from "./iptv/guide.js";
+import { registerIptvPlayback } from "./iptv/playback.js";
+import { registerIptvHls } from "./iptv/hls-routes.js";
 
 const app = Fastify({ logger: true });
 const port = Number(process.env.BACKEND_PORT ?? 4000);
@@ -19,6 +61,7 @@ const pairingCodeTtlSeconds = Number(
 );
 const sessionTtlMinutes = Number(process.env.SESSION_TTL_MINUTES ?? 720);
 const jwtSecret = process.env.JWT_SECRET ?? "change-me-in-production";
+// Only used to create the first Administrator when there are no accounts yet.
 const adminUsername = process.env.ADMIN_USERNAME ?? "admin";
 const adminPassword = process.env.ADMIN_PASSWORD ?? "admin123";
 const cleanupIntervalSeconds = Number(
@@ -29,50 +72,56 @@ const castingProxyUrl =
 const proxySharedSecret = process.env.PROXY_SHARED_SECRET ?? "proxy-secret";
 const networkConfigSocketPath =
   process.env.NETWORK_CONFIG_SOCKET_PATH ?? "/tmp/network-config-service/network-config.sock";
+const deviceManagerSocketPath =
+  process.env.DEVICE_MANAGER_SOCKET_PATH ?? "/tmp/device-manager/device-manager.sock";
+const deviceManagerUrl = process.env.DEVICE_MANAGER_URL || undefined;
+const portalServiceSocketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/run/portal-service/portal.sock";
+const portalServiceUrl = process.env.PORTAL_SERVICE_URL || undefined;
+const pmsServiceSocketPath = process.env.PMS_SERVICE_SOCKET_PATH ?? "/run/pms-service/pms.sock";
+const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
-  chromecastIp: z.string().ip(),
+  chromecastIp: z.union([z.ipv4(), z.ipv6()], "Invalid ip"),
   brandTheme: z.string().optional(),
 });
 
-const pairSchema = z.object({
-  pairingCode: z.string().length(4),
-  guestDeviceId: z.string().min(4),
-});
-
-const loginSchema = z.object({
-  username: z.string().min(1),
-  password: z.string().min(1),
-});
-
-const proxyAuthorizeSchema = z.object({
-  guestDeviceId: z.string().min(4),
-});
-
 function generatePairingCode(): string {
-  return `${Math.floor(1000 + Math.random() * 9000)}`;
+  return String(randomInt(1000, 10000));
 }
 
-async function rotateCodeByRoomNumber(roomNumber: string) {
-  const code = generatePairingCode();
+async function rotateCodeByRoomNumber(roomNumber: string, reset = false) {
+  const current = await prisma.room.findUniqueOrThrow({ where: { roomNumber }, select: { pairingCode: true } });
+  let code = generatePairingCode();
+  while (code === current.pairingCode) code = generatePairingCode();
   const pairingCodeUntil = new Date(Date.now() + pairingCodeTtlSeconds * 1000);
   return prisma.room.update({
     where: { roomNumber },
-    data: { pairingCode: code, pairingCodeUntil },
+    data: {
+      pairingCode: code, pairingCodeUntil,
+      ...(reset && { castSessions: { updateMany: {
+        where: { status: "ACTIVE" }, data: { status: "TERMINATED", endedAt: new Date() },
+      } } }),
+    },
   });
 }
 
 app.register(cors, { origin: true });
 app.register(sensible);
+registerErrorHandler(app);
 app.register(jwt, { secret: jwtSecret });
-
-type GuestProxyJwtPayload = {
-  sid: string;
-  gdid: string;
-  roomNumber: string;
-  scope: "cast:proxy";
-};
+app.decorate("users", new PrismaUserStore(prisma));
+app.decorate("wifi", new PrismaWifiStore(prisma));
+app.decorate("tv", new PrismaTvStore(prisma));
+app.decorate("portal", new HttpPortalClient({ socketPath: portalServiceSocketPath, url: portalServiceUrl }));
+app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log));
+wirePms(app, {
+  client: new HttpPmsClient({ socketPath: pmsServiceSocketPath, url: pmsServiceUrl }),
+  store: new PrismaPmsStore(prisma),
+  rotatePairing: async (room) => void (await rotateCodeByRoomNumber(room)),
+});
+registerAudit(app);
+registerUserRoutes(app);
 
 app.get("/", async () => ({
   name: "casting-platform-api",
@@ -82,26 +131,7 @@ app.get("/", async () => ({
 
 app.get("/health", async () => ({ ok: true }));
 
-app.post("/api/auth/login", async (req, reply) => {
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-  if (
-    parsed.data.username !== adminUsername ||
-    parsed.data.password !== adminPassword
-  ) {
-    return reply.unauthorized("Invalid credentials");
-  }
-
-  const token = app.jwt.sign(
-    { sub: adminUsername, role: "admin" } satisfies AdminJwtPayload,
-    {
-      expiresIn: "12h",
-    },
-  );
-  return { token };
-});
-
-app.post("/api/rooms", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/rooms", { preHandler: requirePermission("guests.manage") }, async (req, reply) => {
   const parsed = roomCreateSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -115,30 +145,9 @@ app.post("/api/rooms", { preHandler: verifyAdmin }, async (req, reply) => {
   return reply.code(201).send(room);
 });
 
-app.get("/api/rooms", { preHandler: verifyAdmin }, async () =>
+app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async () =>
   prisma.room.findMany({ orderBy: { roomNumber: "asc" } }),
 );
-
-app.get("/api/rooms/:roomNumber/pairing-code", async (req, reply) => {
-  const roomNumber = (req.params as { roomNumber: string }).roomNumber;
-  const room = await prisma.room.findUnique({ where: { roomNumber } });
-  if (!room) return reply.notFound("Room not found");
-
-  if (!room.isActive) return reply.forbidden("Room is inactive");
-  if (room.pairingCodeUntil.getTime() < Date.now()) {
-    const rotated = await rotateCodeByRoomNumber(roomNumber);
-    return {
-      roomNumber,
-      pairingCode: rotated.pairingCode,
-      expiresAt: rotated.pairingCodeUntil,
-    };
-  }
-  return {
-    roomNumber,
-    pairingCode: room.pairingCode,
-    expiresAt: room.pairingCodeUntil,
-  };
-});
 
 const roomGuestUpdateSchema = z.object({
   guestDisplayName: z.string().nullable(),
@@ -154,17 +163,15 @@ app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
     select: { hotelName: true, guestName: true },
   });
   const hotelName = landing?.hotelName ?? "Hotel";
-  const guestName = room.guestDisplayName?.trim();
-  const personalizedWelcome = guestName
-    ? `Welcome to ${hotelName} ${guestName}`
-    : null;
+  // Guest Wi-Fi can reach this API (pairing); names go only to TV and staff networks.
+  const guestName = fromGuestWifi(req.ip) ? undefined : room.guestDisplayName?.trim();
 
   return {
     roomNumber,
     guestDisplayName: guestName ?? null,
     checkedIn: Boolean(guestName),
     hotelName,
-    personalizedWelcome,
+    personalizedWelcome: await personalizedWelcome(app.pmsStore, guestName, hotelName),
     cmsFallbackGuestName: landing?.guestName ?? null,
   };
 });
@@ -172,7 +179,7 @@ app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
 /** Admin: set guest name on check-in; send null or "" to clear on checkout */
 app.put(
   "/api/rooms/:roomNumber/guest",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("guests.manage") },
   async (req, reply) => {
     const roomNumber = (req.params as { roomNumber: string }).roomNumber;
     const parsed = roomGuestUpdateSchema.safeParse(req.body);
@@ -189,8 +196,10 @@ app.put(
 
     const updated = await prisma.room.update({
       where: { roomNumber },
-      data: { guestDisplayName: nextName },
+      data: staffGuestFields(nextName, existing.guestDisplayName),
     });
+    // A new name or a checkout ends the last guest's room Wi-Fi.
+    if ((existing.guestDisplayName ?? null) !== nextName) await endRoomStay(app, roomNumber);
 
     return {
       roomNumber: updated.roomNumber,
@@ -200,80 +209,18 @@ app.put(
   },
 );
 
-app.post("/api/pair", async (req, reply) => {
-  const parsed = pairSchema.safeParse(req.body);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-  const room = await prisma.room.findFirst({
-    where: {
-      pairingCode: parsed.data.pairingCode,
-      isActive: true,
-      pairingCodeUntil: { gte: new Date() },
-    },
-  });
-
-  if (!room) return reply.unauthorized("Invalid or expired pairing code");
-
-  const session = await prisma.castSession.create({
-    data: {
-      guestDeviceId: parsed.data.guestDeviceId,
-      guestSessionId: nanoid(16),
-      roomId: room.id,
-      expiresAt: new Date(Date.now() + sessionTtlMinutes * 60 * 1000),
-    },
-  });
-
-  const proxyToken = app.jwt.sign(
-    {
-      sid: session.guestSessionId,
-      gdid: parsed.data.guestDeviceId,
-      roomNumber: room.roomNumber,
-      scope: "cast:proxy",
-    } satisfies GuestProxyJwtPayload,
-    { expiresIn: `${sessionTtlMinutes}m` },
-  );
-
-  try {
-    await fetch(`${castingProxyUrl}/api/proxy/register`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-proxy-secret": proxySharedSecret,
-      },
-      body: JSON.stringify({
-        guestSessionId: session.guestSessionId,
-        roomNumber: room.roomNumber,
-        chromecastIp: room.chromecastIp,
-      }),
-    });
-  } catch (error) {
-    req.log.warn({ error }, "Failed to register session with casting proxy");
-  }
-
-  return reply.code(201).send({
-    message: "Pairing successful",
-    guestSessionId: session.guestSessionId,
-    guestDeviceId: session.guestDeviceId,
-    proxyToken,
-    roomNumber: room.roomNumber,
-    chromecastIp: room.chromecastIp,
-    expiresAt: session.expiresAt,
-  });
-});
+registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber });
 
 app.post(
   "/api/rooms/:roomNumber/end-session",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("guests.manage") },
   async (req, reply) => {
     const roomNumber = (req.params as { roomNumber: string }).roomNumber;
     const room = await prisma.room.findUnique({ where: { roomNumber } });
     if (!room) return reply.notFound("Room not found");
 
-    await prisma.castSession.updateMany({
-      where: { roomId: room.id, status: "ACTIVE" },
-      data: { status: "TERMINATED", endedAt: new Date() },
-    });
-    const rotated = await rotateCodeByRoomNumber(roomNumber);
+    // The code and active sessions must change in one transaction.
+    const rotated = await rotateCodeByRoomNumber(roomNumber, true);
     return {
       message: "Room session reset",
       roomNumber,
@@ -283,7 +230,7 @@ app.post(
   },
 );
 
-app.get("/api/ops/active-sessions", { preHandler: verifyAdmin }, async () => {
+app.get("/api/ops/active-sessions", { preHandler: requirePermission("system.view") }, async () => {
   const sessions = await prisma.castSession.findMany({
     where: { status: "ACTIVE", expiresAt: { gt: new Date() } },
     include: { room: true },
@@ -302,26 +249,10 @@ app.get("/api/ops/active-sessions", { preHandler: verifyAdmin }, async () => {
 
 const siteConfigPayloadSchema = z
   .object({
-    managementNetwork: z
-      .object({
-        address: z.string().optional(),
-        netmask: z.string().optional(),
-        gateway: z.string().optional(),
-        dnsPrimary: z.string().optional(),
-        dnsSecondary: z.string().optional(),
-      })
-      .optional(),
-    iptvNetwork: z
-      .object({
-        address: z.string().optional(),
-        netmask: z.string().optional(),
-        gateway: z.string().optional(),
-        dhcpMin: z.string().optional(),
-        dhcpMax: z.string().optional(),
-        leaseSeconds: z.number().optional(),
-        dhcpEnabled: z.boolean().optional(),
-      })
-      .optional(),
+    // Reject stale clients explicitly. Gateway changes require network.manage
+    // and must go through the reviewed configuration workflow.
+    managementNetwork: z.never().optional(),
+    iptvNetwork: z.never().optional(),
     hotspot: z
       .object({
         portalTitle: z.string().optional(),
@@ -342,7 +273,9 @@ const siteConfigPayloadSchema = z
   })
   .passthrough();
 
-app.get("/api/ops/system-info", { preHandler: verifyAdmin }, async () => {
+registerBackupStatus(app, process.env.CASTING_BACKUP_STATUS_PATH);
+
+app.get("/api/ops/system-info", { preHandler: requirePermission("system.view") }, async () => {
   const mem = process.memoryUsage();
   const [roomCount, activeCastSessions, guestRoomsNamed] = await Promise.all([
     prisma.room.count(),
@@ -382,12 +315,12 @@ app.get("/api/ops/system-info", { preHandler: verifyAdmin }, async () => {
   };
 });
 
-app.get("/api/admin/site-config", { preHandler: verifyAdmin }, async () => {
+app.get("/api/admin/site-config", { preHandler: requirePermission("config.manage") }, async () => {
   const row = await prisma.siteConfig.findUnique({ where: { id: "default" } });
   return { payload: row?.payload ?? {} };
 });
 
-app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage") }, async (req, reply) => {
   const body = req.body as unknown;
   const parsed = siteConfigPayloadSchema.safeParse(body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -401,73 +334,55 @@ app.put("/api/admin/site-config", { preHandler: verifyAdmin }, async (req, reply
 });
 
 registerNetworkRoutes(app, networkConfigSocketPath);
+registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+registerPortalRoutes(app, prisma);
+registerWifiRoutes(app);
+registerTvRoutes(app, prisma);
+app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
+registerLocalInfoRoutes(app);
+const roomDevices = registerTablets(app, prisma);
+registerTvPairing(app, prisma);
+registerTvRoom(app, prisma);
+registerGuestStaffRoutes(app, prisma);
 
-app.get("/api/sessions/:guestSessionId", async (req, reply) => {
-  const guestSessionId = (req.params as { guestSessionId: string })
-    .guestSessionId;
-  const session = await prisma.castSession.findUnique({
-    where: { guestSessionId },
-    include: { room: true },
-  });
-  if (!session) return reply.notFound("Session not found");
-
-  if (session.status !== "ACTIVE" || session.expiresAt.getTime() < Date.now()) {
-    return reply.unauthorized("Session expired or terminated");
-  }
-
-  return {
-    guestSessionId,
-    guestDeviceId: session.guestDeviceId,
-    chromecastIp: session.room.chromecastIp,
-    roomNumber: session.room.roomNumber,
-  };
+const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
+mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
+app.decorate("media", new PrismaMediaStore(prisma));
+app.decorate("uploads", new Uploads(MEDIA_DIR));
+registerMediaRoutes(app, { dir: MEDIA_DIR });
+const iptvHealth = new ProbeHealth({
+  socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
+  url: process.env.IPTV_PROBE_URL || undefined,
+  loadTargets: dbTargets(prisma),
 });
-
-app.get("/api/sessions/:guestSessionId/authorize-proxy", async (req, reply) => {
-  const guestSessionId = (req.params as { guestSessionId: string })
-    .guestSessionId;
-  const parsed = proxyAuthorizeSchema.safeParse(req.query);
-  if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer "))
-    return reply.unauthorized("Missing proxy token");
-  const token = authHeader.slice("Bearer ".length);
-
-  let payload: GuestProxyJwtPayload;
-  try {
-    payload = app.jwt.verify<GuestProxyJwtPayload>(token);
-  } catch {
-    return reply.unauthorized("Invalid proxy token");
-  }
-
-  if (
-    payload.scope !== "cast:proxy" ||
-    payload.sid !== guestSessionId ||
-    payload.gdid !== parsed.data.guestDeviceId
-  ) {
-    return reply.forbidden("Proxy token/session mismatch");
-  }
-
-  const session = await prisma.castSession.findUnique({
-    where: { guestSessionId },
-    include: { room: true },
-  });
-  if (!session) return reply.notFound("Session not found");
-  if (
-    session.status !== "ACTIVE" ||
-    session.expiresAt.getTime() < Date.now() ||
-    session.guestDeviceId !== parsed.data.guestDeviceId
-  ) {
-    return reply.unauthorized("Session expired or invalid");
-  }
-
-  return {
-    authorized: true,
-    roomNumber: session.room.roomNumber,
-    chromecastIp: session.room.chromecastIp,
-  };
+const hlsClient = new HlsClient({
+  socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
+  url: process.env.IPTV_HLS_URL || undefined,
 });
+const alertEmail = registerAlertEmail(app, prisma);
+const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, [
+  { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
+  { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
+  { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
+  { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
+  { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
+  { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
+  { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
+], now), alertEmail.run);
+const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
+registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
+startReporter(
+  app, prisma,
+  { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
+  roomDevices.observations,
+  () => iptvHealth.refreshTargets(),
+);
+registerIptvPlayback(app, prisma, iptvHealth);
+registerIptvSettings(app, prisma, iptvHealth);
+registerIptvGuide(app, prisma);
+setInterval(() => {
+  app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
+}, 3600_000).unref();
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({
@@ -557,7 +472,7 @@ app.get("/api/landing-page", async () => {
 
 app.put(
   "/api/landing-page",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const parsed = landingPageUpdateSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -585,7 +500,7 @@ app.put(
 
 app.post(
   "/api/landing-page/instructions",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const parsed = instructionSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -609,7 +524,7 @@ app.post(
 
 app.put(
   "/api/landing-page/instructions/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = instructionSchema.partial().safeParse(req.body);
@@ -626,7 +541,7 @@ app.put(
 
 app.delete(
   "/api/landing-page/instructions/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
 
@@ -642,6 +557,7 @@ const menuSchema = z.object({
   description: z.string().optional(),
   category: z.string().optional(),
   sortOrder: z.number().optional(),
+  isActive: z.boolean().optional(),
 });
 
 const menuItemSchema = z.object({
@@ -653,15 +569,24 @@ const menuItemSchema = z.object({
   isAvailable: z.boolean().optional(),
 });
 
+// Public: guests and TVs see only menus that are on, with dishes that are available.
 app.get("/api/menus", async () => {
-  const menus = await prisma.hotelMenu.findMany({
+  return prisma.hotelMenu.findMany({
+    where: { isActive: true },
+    include: { items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" } } },
+    orderBy: { sortOrder: "asc" },
+  });
+});
+
+// The console also needs what is switched off.
+app.get("/api/admin/menus", { preHandler: requirePermission("content.manage") }, async () => {
+  return prisma.hotelMenu.findMany({
     include: { items: { orderBy: { sortOrder: "asc" } } },
     orderBy: { sortOrder: "asc" },
   });
-  return menus;
 });
 
-app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/menus", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = menuSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -669,9 +594,10 @@ app.post("/api/menus", { preHandler: verifyAdmin }, async (req, reply) => {
   return menu;
 });
 
-app.put("/api/menus/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/menus/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
-  const parsed = menuSchema.safeParse(req.body);
+  // Partial, so the console can switch a menu on or off without resending it.
+  const parsed = menuSchema.partial().safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   const menu = await prisma.hotelMenu.update({
@@ -683,7 +609,7 @@ app.put("/api/menus/:id", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.delete(
   "/api/menus/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.hotelMenu.delete({ where: { id } });
@@ -693,7 +619,7 @@ app.delete(
 
 app.post(
   "/api/menus/:menuId/items",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const menuId = (req.params as { menuId: string }).menuId;
     const parsed = menuItemSchema.safeParse(req.body);
@@ -708,10 +634,10 @@ app.post(
 
 app.put(
   "/api/menus/items/:itemId",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
-    const parsed = menuItemSchema.safeParse(req.body);
+    const parsed = menuItemSchema.partial().safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
     const item = await prisma.menuItemEntry.update({
@@ -724,7 +650,7 @@ app.put(
 
 app.delete(
   "/api/menus/items/:itemId",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
     await prisma.menuItemEntry.delete({ where: { id: itemId } });
@@ -752,7 +678,7 @@ app.get("/api/announcements", async () => {
 
 app.post(
   "/api/announcements",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const parsed = announcementSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -766,7 +692,7 @@ app.post(
 
 app.put(
   "/api/announcements/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = announcementSchema.safeParse(req.body);
@@ -782,7 +708,7 @@ app.put(
 
 app.delete(
   "/api/announcements/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.announcement.delete({ where: { id } });
@@ -810,7 +736,7 @@ app.get("/api/services", async () => {
   return services;
 });
 
-app.post("/api/services", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/services", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = serviceSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -820,7 +746,7 @@ app.post("/api/services", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.put(
   "/api/services/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = serviceSchema.safeParse(req.body);
@@ -836,7 +762,7 @@ app.put(
 
 app.delete(
   "/api/services/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.hotelService.delete({ where: { id } });
@@ -855,14 +781,17 @@ const pageSchema = z.object({
   sortOrder: z.number().optional(),
 });
 
+// Public: guests and TVs see only published pages.
 app.get("/api/pages", async () => {
-  const pages = await prisma.customPage.findMany({
-    orderBy: { sortOrder: "asc" },
-  });
-  return pages;
+  return prisma.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } });
 });
 
-app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
+// The console also needs drafts.
+app.get("/api/admin/pages", { preHandler: requirePermission("content.manage") }, async () => {
+  return prisma.customPage.findMany({ orderBy: { sortOrder: "asc" } });
+});
+
+app.post("/api/pages", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -870,7 +799,7 @@ app.post("/api/pages", { preHandler: verifyAdmin }, async (req, reply) => {
   return page;
 });
 
-app.put("/api/pages/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/pages/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -884,7 +813,7 @@ app.put("/api/pages/:id", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.delete(
   "/api/pages/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.customPage.delete({ where: { id } });
@@ -912,7 +841,7 @@ app.get("/api/schedules", async () => {
   return schedules;
 });
 
-app.post("/api/schedules", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/schedules", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = scheduleSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -929,7 +858,7 @@ app.post("/api/schedules", { preHandler: verifyAdmin }, async (req, reply) => {
 
 app.put(
   "/api/schedules/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const parsed = scheduleSchema.safeParse(req.body);
@@ -952,7 +881,7 @@ app.put(
 
 app.delete(
   "/api/schedules/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
     await prisma.schedule.delete({ where: { id } });
@@ -970,15 +899,20 @@ const mediaSchema = z.object({
   sortOrder: z.number().optional(),
 });
 
+// Every column but the BIGINT bytes, which JSON can't carry.
+const linkSelect = { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, fileName: true, mime: true, posterId: true, createdAt: true, updatedAt: true } as const;
+
 app.get("/api/media", async () => {
+  // Link rows only: uploads belong to /api/library, and their BIGINT bytes can't be sent as JSON.
   const media = await prisma.mediaGallery.findMany({
-    where: { isActive: true },
+    where: { isActive: true, uploaded: false },
     orderBy: { sortOrder: "asc" },
+    select: linkSelect,
   });
   return media;
 });
 
-app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
+app.post("/api/media", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
@@ -986,24 +920,24 @@ app.post("/api/media", { preHandler: verifyAdmin }, async (req, reply) => {
   return media;
 });
 
-app.put("/api/media/:id", { preHandler: verifyAdmin }, async (req, reply) => {
+app.put("/api/media/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const media = await prisma.mediaGallery.update({
-    where: { id },
-    data: parsed.data,
-  });
-  return media;
+  // Link rows only: uploaded files are managed through /api/library.
+  const { count } = await prisma.mediaGallery.updateMany({ where: { id, uploaded: false }, data: parsed.data });
+  if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
+  return prisma.mediaGallery.findUnique({ where: { id }, select: linkSelect });
 });
 
 app.delete(
   "/api/media/:id",
-  { preHandler: verifyAdmin },
+  { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.mediaGallery.delete({ where: { id } });
+    const { count } = await prisma.mediaGallery.deleteMany({ where: { id, uploaded: false } });
+    if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
     return { message: "Media deleted" };
   },
 );
@@ -1016,7 +950,25 @@ setInterval(async () => {
   });
 }, cleanupIntervalSeconds * 1000);
 
-app.listen({ port, host: "0.0.0.0" }).catch((err) => {
-  app.log.error(err);
-  process.exit(1);
-});
+ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
+  .then((created) => {
+    if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
+  })
+  .then(() => app.listen({ port, host: "0.0.0.0" }))
+  .then(() => {
+    portalSettings(app).then((s) => seedIfEmpty(app.tv, app.log, s.networkName)).catch((err) => app.log.error(err, "Could not seed TV classes"));
+    app.localInfo.start(app.log);
+    // Push the allowlist straight away: portal-service blocks everyone until it gets one.
+    void app.reconciler.runOnce();
+    app.reconciler.start();
+    if (process.env.NODE_ENV !== "test") {
+      iptvHealth.start();
+      monitor.start();
+      void app.pmsSync.runOnce();
+      app.pmsSync.start();
+    }
+  })
+  .catch((err) => {
+    app.log.error(err);
+    process.exit(1);
+  });

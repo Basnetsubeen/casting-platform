@@ -12,8 +12,6 @@ services:
 
   tv-landing:
     restart: unless-stopped
-    environment:
-      NODE_ENV: production
 
   casting-proxy:
     restart: unless-stopped

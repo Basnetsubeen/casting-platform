@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { api } from "../lib/api";
 import { backendUrl } from "../lib/cms-config";
 
 export function useCmsData(token: string | null) {
@@ -18,12 +19,12 @@ export function useCmsData(token: string | null) {
 
   const reloadMenus = useCallback(async () => {
     try {
-      const res = await fetch(`${backendUrl}/api/menus`);
+      const res = await fetch(`${backendUrl}/api/admin/menus`, { headers: { Authorization: `Bearer ${token}` } });
       if (res.ok) setMenus(await res.json());
     } catch (e) {
       console.error(e);
     }
-  }, []);
+  }, [token]);
 
   const loadAllData = useCallback(async () => {
     try {
@@ -35,10 +36,10 @@ export function useCmsData(token: string | null) {
         schedulesRes,
         mediaRes,
       ] = await Promise.all([
-        fetch(`${backendUrl}/api/menus`),
+        fetch(`${backendUrl}/api/admin/menus`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${backendUrl}/api/announcements`),
         fetch(`${backendUrl}/api/services`),
-        fetch(`${backendUrl}/api/pages`),
+        fetch(`${backendUrl}/api/admin/pages`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${backendUrl}/api/schedules`),
         fetch(`${backendUrl}/api/media`),
       ]);
@@ -52,7 +53,7 @@ export function useCmsData(token: string | null) {
     } catch (error) {
       console.error("Data load error:", error);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -61,39 +62,30 @@ export function useCmsData(token: string | null) {
     return () => clearInterval(interval);
   }, [token, loadAllData]);
 
+  const [announcementError, setAnnouncementError] = useState<string | null>(null);
+  const failed = (e: unknown) => setAnnouncementError(e instanceof Error ? e.message : "Something went wrong. Try again.");
+
   const handleAddAnnouncement = async () => {
     if (!token || !newAnnouncement.title) return;
+    setAnnouncementError(null);
     try {
-      const res = await fetch(`${backendUrl}/api/announcements`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(newAnnouncement),
-      });
-      if (res.ok) {
-        const a = await res.json();
-        setAnnouncements((prev) => [...prev, a]);
-        setNewAnnouncement({ title: "", message: "", priority: "NORMAL" });
-      }
-    } catch (error) {
-      console.error("Error adding announcement:", error);
+      const a = await api<Record<string, unknown>>(token, "/api/announcements", { method: "POST", body: newAnnouncement });
+      setAnnouncements((prev) => [...prev, a]);
+      setNewAnnouncement({ title: "", message: "", priority: "NORMAL" });
+    } catch (e) {
+      failed(e);
     }
   };
 
   const handleDeleteAnnouncement = async (id: string) => {
     if (!token) return;
+    setAnnouncementError(null);
     try {
-      const res = await fetch(`${backendUrl}/api/announcements/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        setAnnouncements((prev) => prev.filter((a) => a.id !== id));
-      }
-    } catch (error) {
-      console.error("Error deleting announcement:", error);
+      await api(token, `/api/announcements/${id}`, { method: "DELETE" });
+      setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+    } catch (e) {
+      failed(e);
+      void loadAllData();
     }
   };
 
@@ -110,5 +102,6 @@ export function useCmsData(token: string | null) {
     loadAllData,
     handleAddAnnouncement,
     handleDeleteAnnouncement,
+    announcementError,
   };
 }

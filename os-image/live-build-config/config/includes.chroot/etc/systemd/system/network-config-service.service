@@ -10,7 +10,7 @@ Environment=NETWORK_CONFIG_SOCKET_PATH=/run/network-config-service/network-confi
 Environment=NETWORKD_DIR=/etc/systemd/network
 Environment=NFTABLES_CONF_PATH=/etc/nftables.conf
 Environment=PORTS_CONFIG_PATH=/etc/network-config-service/ports.json
-ExecStart=/usr/bin/node /opt/network-config-service/dist/index.js
+ExecStart=/usr/local/bin/node /opt/network-config-service/dist/index.js
 Restart=on-failure
 RestartSec=2
 User=root

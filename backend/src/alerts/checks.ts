@@ -1,0 +1,216 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { Agent, fetch } from "undici";
+import { z } from "zod";
+import type { PrismaClient } from "@prisma/client";
+import type { ChannelHealth } from "../iptv/routes.js";
+import { readStatus } from "../backup-status.js";
+import type { CheckResult, Condition } from "./engine.js";
+
+const labels: Record<string, string> = {
+  "casting-proxy": "Cast discovery", "network-config-service": "Gateway controller",
+  "device-manager": "Device manager", "portal-service": "Guest Wi-Fi",
+  "iptv-probe": "IPTV signal checks", "iptv-hls": "TV streaming", "pms-service": "Property system",
+  backend: "Property API", cms: "Staff console", "tv-landing": "TV home",
+  dnsmasq: "DHCP and DNS", nftables: "Firewall service", "systemd-networkd": "Network manager",
+};
+const reportSchema = z.object({
+  at: z.number(), maintenance: z.boolean(),
+  webhook: z.enum(["invalid", "waiting", "retrying", "delivered"]).optional(),
+  services: z.record(z.string(), z.object({ ok: z.boolean(), attempts: z.array(z.number()).max(2) })),
+  events: z.array(z.object({ at: z.number(), name: z.string(), action: z.enum(["failed","restored","requested","submitted","rejected"]) })).max(100),
+});
+type Host = z.infer<typeof reportSchema>;
+export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string };
+export type Snapshot = CheckResult & {
+  services: Reading[]; recovery: "paused" | "active" | "unavailable" | "observe";
+  events: { at: number; name: string; action: string }[];
+};
+
+export function webhookReading(status: Host["webhook"]): Reading | undefined {
+  if (!status) return;
+  const base = { id: "staff-webhook", name: "Staff alert delivery" };
+  switch (status) {
+    case "invalid": return { ...base, state: "warning", detail: "Check the appliance webhook settings and HTTPS address." };
+    case "retrying": return { ...base, state: "warning", detail: "Delivery failed. The appliance will retry automatically." };
+    case "waiting": return { ...base, state: "unknown", detail: "Configured. No delivery confirmed yet." };
+    case "delivered": return { ...base, state: "up", detail: "Last delivery accepted by the receiver." };
+  }
+}
+
+async function hostReport(now: number): Promise<Host | null> {
+  try {
+    const data = reportSchema.parse(JSON.parse(await readFile("/run/casting-monitor/status.json", "utf8")));
+    const age = now - data.at * 1000;
+    return age >= -10000 && age < 100000 && Object.keys(labels).every(k => data.services[k]) ? data : null;
+  } catch { return null; }
+}
+
+type Endpoint = { name: string; socket?: string; url?: string; path: string };
+const gateway = z.object({
+  simulation: z.boolean(), pending: z.object({ deadline: z.number() }).nullable(),
+  ports: z.array(z.object({ portId: z.string(), state: z.string() })),
+  config: z.object({ ports: z.array(z.object({ portId: z.string(), role: z.string() })) }),
+});
+const streaming = z.object({
+  running: z.number(), encoderReason: z.string().optional(),
+  channels: z.array(z.object({ state: z.string(), failover: z.boolean().optional() })).optional(),
+});
+const checks: Record<string, z.ZodTypeAny> = {
+  "network-config-service": gateway,
+  "casting-proxy": z.object({ ok: z.literal(true) }),
+  "device-manager": z.object({ ok: z.literal(true) }),
+  "portal-service": z.object({ ready: z.boolean() }),
+  "pms-service": z.object({ state: z.string() }),
+  "iptv-hls": streaming,
+  "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
+};
+
+async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
+  const row = (state: Reading["state"], detail: string): Reading => ({ id: e.name, name: labels[e.name], state, detail });
+  if (!required && !e.url && (!e.socket || !existsSync(e.socket))) return row("unknown", "No local service connected");
+  const agent = !e.url && e.socket ? new Agent({ connect: { socketPath: e.socket } }) : undefined;
+  try {
+    const res = await fetch((e.url || "http://localhost").replace(/\/$/, "") + e.path,
+      { dispatcher: agent, signal: AbortSignal.timeout(3000), redirect: "error" });
+    if (!res.ok) { await res.body?.cancel(); return row("down", "Service returned an error"); }
+    const data = await res.json();
+    if (!checks[e.name].safeParse(data).success) return row("down", "Invalid service response");
+    if (e.name === "network-config-service") {
+      const g = gateway.parse(data);
+      if (g.pending) return g.pending.deadline < Date.now() - 30000
+        ? row("down", "Rollback overdue. Check the gateway journal.")
+        : row("up", "Network change awaiting confirmation");
+      const wan = g.config.ports.filter(p => p.role === "WAN");
+      if (!g.simulation && wan.length && wan.every(p => ["down","lowerlayerdown","missing"].includes(
+        g.ports.find(l => l.portId === p.portId)?.state ?? "missing")))
+        return row("down", "WAN links down. Check cabling and upstream equipment.");
+      if (g.simulation) return row("up", "Gateway simulator connected");
+    }
+    const fields = data as Record<string, unknown>;
+    if (e.name === "portal-service" && !fields.ready) return row("down", "Guest portal is not ready. Check gateway policies.");
+    if (e.name === "pms-service") {
+      if (fields.state === "off") return row("unknown", "Adapter disabled");
+      if (fields.state === "error") return row("down", "Property link failed. Check the PMS integration.");
+    }
+    if (e.name === "iptv-hls") {
+      // The channel list is internal. Report counts only, never multicast URLs.
+      const { channels = [], encoderReason } = streaming.parse(data);
+      const failed = channels.filter(c => c.state === "failed").length;
+      const switched = channels.filter(c => c.state !== "failed" && c.failover).length;
+      const details = [];
+      if (failed) details.push(`${failed} ${failed === 1 ? "stream has" : "streams have"} no playable source.`);
+      if (switched) details.push(`${switched} ${switched === 1 ? "stream is" : "streams are"} using an alternate feed.`);
+      if (failed || switched) details.push("Check IPTV channel diagnostics.");
+      if (encoderReason?.startsWith("The hardware encoder failed")) details.push("Hardware encoder failed. Using software.");
+      if (details.length) return row("warning", details.join(" "));
+    }
+    return row("up", "Responding");
+  } catch { return row("down", "No valid response within three seconds"); }
+  finally { if (agent) await agent.destroy(); }
+}
+
+type Channel = { id: string; number: number; source: string; backupSource: string | null };
+export function channelChecks(channels: Channel[], health: ChannelHealth): CheckResult {
+  const conditions: Condition[] = [], skipped: string[] = [];
+  const readings = new Map<string,string>();
+  const stale = health.probeStale() || health.interfaceFound?.() === false;
+  let missing = 0;
+  for (const c of channels) {
+    const { primary, backup } = health.view(c);
+    const key = "signal:" + c.id + ":";
+    if (stale || primary.status === "unchecked" || (primary.status === "unhealthy" && backup?.status === "unchecked")) {
+      skipped.push(key);
+      missing++;
+      continue;
+    }
+    const reading = String(primary.checkedAt);
+    for (const suffix of ["down","backup"]) readings.set(key + suffix, reading);
+    if (primary.status === "healthy") continue;
+    const alternate = backup?.status === "healthy";
+    conditions.push({ key: key + (alternate ? "backup" : "down"), kind: "iptv", severity: alternate ? "warning" : "critical",
+      title: "Channel " + c.number + (alternate ? " needs its backup" : " has no healthy feed"),
+      detail: alternate ? "Check the primary feed. The backup is available." : "Check the headend and IPTV network.",
+      page: "iptv", reading });
+  }
+  if (channels.length && (stale || missing > 0)) conditions.push({
+    key: "coverage:iptv", kind: "iptv", severity: "warning", title: "IPTV signal checks incomplete",
+    detail: missing + " of " + channels.length + " channels lack a current reading. Check the probe and headend interface.", page: "iptv",
+  });
+  return { conditions, skipped, readings };
+}
+
+const MIN = 60_000;
+/**
+ * Guests switch TVs off, so only a sudden drop counts: at least 5 TVs, and at least half of those that were on,
+ * silent for 3 minutes after being seen within the last 10. `since` is when an open alert began: it keeps counting
+ * the TVs that stopped then, until most are back. Returns how many stopped, or 0.
+ */
+export function tvDrop(seen: Date[], now: number, since = now): number {
+  const on = seen.filter(t => t.valueOf() >= since - 30 * MIN);
+  const stopped = on.filter(t => t.valueOf() >= since - 10 * MIN && t.valueOf() < now - 3 * MIN).length;
+  return stopped >= 5 && stopped * 2 >= on.length ? stopped : 0;
+}
+
+export async function collect(db: PrismaClient, health: ChannelHealth, endpoints: Endpoint[], now: number, uptime = process.uptime()): Promise<Snapshot> {
+  const required = process.env.CASTING_MONITOR_REQUIRED === "1";
+  const [host, services, channels, quiet, paired, tvs, tvAlert, backups] = await Promise.all([
+    required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, required))),
+    db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }),
+    db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
+    db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true } } }),
+    db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true } }),
+    db.alert.findFirst({ where: { key: "service:room-tvs", clearedAt: null }, select: { openedAt: true } }),
+    readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
+  ]);
+  const signal = channelChecks(channels, health);
+  const { conditions, skipped } = signal;
+  if (host) {
+    const delivery = webhookReading(host.webhook);
+    if (delivery) services.push(delivery);
+    signal.readings!.set("service:staff-webhook", String(host.at));
+    for (const [id, name] of Object.entries(labels)) {
+      const entry = host.services[id];
+      const direct = services.find(r => r.id === id);
+      if (!direct) {
+        services.push({ id, name, state: entry.ok ? "up" : "down", detail: entry.ok ? "Responding" : "Failed appliance check" });
+        signal.readings!.set("service:" + id, String(host.at));
+      } else if (!entry.ok && direct.state !== "down") {
+        direct.state = "down"; direct.detail = "Failed appliance check";
+      }
+      if (!entry.ok && entry.attempts.length >= 2) services.find(r => r.id === id)!.detail = "Recovery limit reached. Inspect service logs.";
+    }
+  } else if (required) {
+    skipped.push("service:staff-webhook");
+    services.push({ id: "watchdog", name: "Service watchdog", state: "down", detail: "Missing or stale report. Check casting-monitor.timer." });
+    for (const id of Object.keys(labels)) if (!services.some(r => r.id === id)) skipped.push("service:" + id);
+  }
+  services.push({ id: "tablets", name: "Room iPads", state: !paired ? "unknown" : quiet ? "warning" : "up",
+    detail: !paired ? "No paired iPads" : quiet ? quiet + " of " + paired + " silent for over five minutes" : paired + " paired, none overdue" });
+  // After a restart every TV looks silent until it has had time to check in again.
+  const settling = uptime < 180;
+  if (settling) skipped.push("service:room-tvs");
+  const dropped = settling ? 0 : tvDrop(tvs.flatMap(t => t.lastSeen ?? []), now, tvAlert?.openedAt.valueOf());
+  services.push({ id: "room-tvs", name: "Room TVs", state: !tvs.length || settling ? "unknown" : dropped ? "down" : "up",
+    detail: !tvs.length ? "No paired TVs" : settling ? "Waiting for TVs to check in"
+      : dropped ? dropped + " TVs stopped at the same time. Check the TV network and switches." : tvs.length + " paired, no sudden drop" });
+  services.push({ id: "backup", name: "Appliance backup",
+    state: !backups.available ? required ? "warning" : "unknown" : !backups.configured ? "unknown" : backups.alerts.length ? "down" : "up",
+    detail: !backups.available ? "Status unavailable" : !backups.configured ? "Not configured" : backups.alerts.length ? "Backup failed or overdue" : "On schedule" });
+  for (const s of services) {
+    const key = "service:" + s.id;
+    if (s.state === "unknown") {
+      if (s.detail === "No local service connected" || s.detail === "Status unavailable") skipped.push(key);
+      continue;
+    }
+    if (s.state === "up") continue;
+    conditions.push({ key, kind: "service", severity: s.state === "warning" ? "warning" : "critical",
+      title: s.name + " needs attention", detail: s.detail, page: "system-status", reading: signal.readings?.get(key) });
+  }
+  const feedProblems = conditions.filter(c => c.kind === "iptv");
+  services.push({ id: "feeds", name: "TV and radio feeds",
+    state: !channels.length ? "unknown" : feedProblems.some(c => c.severity === "critical") ? "down" : feedProblems.length ? "warning" : "up",
+    detail: !channels.length ? "No published channels" : feedProblems.length ? feedProblems[0].detail : channels.length + " channels checked" });
+  return { ...signal, services, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
+    events: (host?.events ?? []).filter(e => Object.hasOwn(labels, e.name)).map(e => ({ ...e, name: labels[e.name] })) };
+}

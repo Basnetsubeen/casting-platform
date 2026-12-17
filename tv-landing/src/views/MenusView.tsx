@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import type { LandingPageData } from "../types/landing";
+import type { HomeTile, ThemeJson } from "../types/tvHome";
+import { themeVars } from "../utils/theme";
 
 type MenuItem = {
   id: string;
@@ -19,16 +21,18 @@ type HotelMenu = {
 type Props = {
   landing: LandingPageData;
   roomNumber: string;
-  menus: HotelMenu[];
-  loading: boolean;
+  tile: HomeTile;
+  theme: ThemeJson;
+  tv: string | null;
 };
 
-export function MenusView({ landing, roomNumber, menus, loading }: Props) {
-  const homeHref = `?view=tv&room=${encodeURIComponent(roomNumber)}`;
+export function MenusView({ landing, roomNumber, tile, theme, tv }: Props) {
+  const menus = tile.items as HotelMenu[];
+  const homeHref = `?view=tv&room=${encodeURIComponent(roomNumber)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const accent = landing.primaryColor?.trim() || "#8a6a2f";
 
   return (
-    <div className="mv-page" style={{ "--ec-accent": accent } as CSSProperties}>
+    <div className="mv-page" style={{ "--ec-accent": accent, ...themeVars(theme) } as CSSProperties}>
       <header className="mv-header">
         <div className="mv-header-inner">
           <div className="mv-brand">
@@ -50,9 +54,7 @@ export function MenusView({ landing, roomNumber, menus, loading }: Props) {
           <p className="mv-sub">Room {roomNumber}</p>
         </div>
 
-        {loading ? (
-          <p className="mv-loading">Loading menus…</p>
-        ) : menus.length === 0 ? (
+        {menus.length === 0 ? (
           <div className="mv-empty">
             <p>Menus are not available right now. Please call the front desk.</p>
           </div>
