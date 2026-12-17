@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Publish the appliance's backup health and deliver active alert episodes."""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+import re
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from time import time
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
+
+
+MAX_AGE = 30 * 3600
+ALERT_MESSAGES = {
+    "failed": "Appliance backup failed. Review the casting-backup.service journal.",
+    "overdue": "Appliance backup is overdue. No successful backup within 30 hours.",
+}
+
+
+def timestamp(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds") if seconds is not None else None
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def write_json(path, value, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".health-", delete=False) as temp:
+        try:
+            temp.write(json.dumps(value, separators=(",", ":")).encode())
+            os.fchmod(temp.fileno(), mode)
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.replace(temp.name, path)
+            parent = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+
+@contextmanager
+def state(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (directory / "health.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = directory / "health.json"
+        yield path, read_json(path)
+
+
+def validate_actor(actor):
+    if not isinstance(actor, dict) or set(actor) != {"id", "username"} or not all(
+        isinstance(v, str) and 0 < len(v) <= 128 and v.isprintable() for v in actor.values()
+    ):
+        raise ValueError("Invalid backup actor")
+
+
+def enqueue(directory, actor):
+    validate_actor(actor)
+    with state(directory) as (_, data):
+        if not (directory / "backup.json").is_file():
+            return "unconfigured"
+        queued = directory / "requested.json"
+        if data.get("running") or queued.exists():
+            return "busy"
+        request = {"id": uuid4().hex, "actor": actor, "source": "manual"}
+        write_json(queued, request, 0o600)
+        print("Backup requested " + json.dumps(request), file=sys.stderr)
+        return "queued"
+
+
+def public_attempt(attempt):
+    return {**attempt, "startedAt": timestamp(attempt["startedAt"]), "finishedAt": timestamp(attempt["finishedAt"])}
+
+
+def publish_history(report_dir, data, job):
+    rows = []
+    for run in data.get("history", []):
+        row = public_attempt(run)
+        receipt = row.pop("archive", None)
+        row["archiveAvailable"] = bool(receipt and Path(receipt["path"]).is_file() and not Path(receipt["path"]).is_symlink())
+        if job and job["backupId"] == run["id"] and (row.get("verification") or {}).get("id") != job["id"]:
+            row["verification"] = job
+        rows.append(row)
+    report_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    write_json(report_dir / "history.json", rows, 0o600)
+
+
+def enqueue_verify(directory, report_dir, backup_id, actor, template, identity):
+    from casting_restore_verify import provisioned
+    validate_actor(actor)
+    if not isinstance(backup_id, str) or not re.fullmatch("[0-9a-f]{32}", backup_id):
+        return "missing"
+    queue = directory / "verify-request.json"
+    with state(directory) as (_, data):
+        if queue.exists():
+            return "busy"
+        row = next((r for r in data.get("history", []) if r["id"] == backup_id), None)
+        if not row or row["outcome"] != "succeeded" or not row.get("archive"):
+            return "missing"
+        archive = Path(row["archive"]["path"])
+        if archive.is_symlink() or not archive.is_file():
+            return "missing"
+        if not provisioned(template, identity):
+            return "unconfigured"
+        job = {"id": uuid4().hex, "backupId": backup_id, "status": "queued", "actor": actor,
+               "requestedAt": timestamp(int(time()))}
+        write_json(queue, job, 0o600)
+        print("Restore verification requested " + json.dumps(job), file=sys.stderr)
+        publish_history(report_dir, data, job)
+        return "queued"
+
+
+def verify_job(directory, report_dir, runner, interrupted=False):
+    from casting_restore_verify import VerifyError
+    queue = directory / "verify-request.json"
+    with state(directory) as (path, data):
+        job = read_json(queue)
+        if not job:
+            return
+        row = next((r for r in data.get("history", []) if r["id"] == job["backupId"]), None)
+        if not row:
+            raise ValueError("Verification lost its history entry")
+        previous = row.get("verification", {})
+        same = previous.get("id") == job["id"]
+        if same and previous["status"] in ("succeeded", "failed"):
+            queue.unlink()
+            return
+        if interrupted and not same:
+            return
+        if same:
+            result = "Restore verification was interrupted."
+        else:
+            result = None
+            row["verification"] = {**job, "status": "running", "startedAt": timestamp(int(time()))}
+            write_json(path, data, 0o600)
+            publish_history(report_dir, data, job)
+        receipt = row["archive"]
+    if result is None:
+        try:
+            runner(receipt)
+        except VerifyError as error:
+            result = str(error)
+        except Exception as error:
+            print(f"Verification worker failed: {type(error).__name__}", file=sys.stderr)
+            result = "The verification worker failed. Check the verifier journal."
+    with state(directory) as (path, data):
+        row = next(r for r in data["history"] if r["id"] == job["backupId"])
+        row["verification"].update(status="failed" if result else "succeeded",
+                                   finishedAt=timestamp(int(time())), message=result or "Database, media and gateway restored.")
+        write_json(path, data, 0o600)
+        publish_history(report_dir, data, {})
+        queue.unlink()
+        print("Restore verification completed " + json.dumps(row["verification"]), file=sys.stderr)
+
+
+def evaluate(data, action, configured, now, boot, result, request=None, protected_id=None):
+    history = data.setdefault("history", [])
+    if not history and data.get("lastAttempt"):
+        history.append({**data["lastAttempt"], "id": uuid4().hex, "source": "unknown"})
+    running = data.get("running")
+    if action == "finish" or (running and running["boot"] != boot):
+        success = action == "finish" and result == "success"
+        data["lastAttempt"] = {
+            "startedAt": running["at"] if running else now,
+            "finishedAt": now,
+            "outcome": "succeeded" if success else "failed",
+        }
+        history.insert(0, {
+            **data["lastAttempt"],
+            "id": (running or {}).get("id", uuid4().hex),
+            "source": (running or {}).get("source", "unknown"),
+            "actor": (running or {}).get("actor"),
+        })
+        if len(history) > 50:
+            history.pop(-2 if history[-1]["id"] == protected_id else -1)
+        if success:
+            data["lastSuccess"] = now
+        data.pop("running", None)
+    if action == "start":
+        data["running"] = {"at": now, "boot": boot, **(request or {"id": uuid4().hex, "source": "automatic"})}
+
+    enabled = data.get("configuredSince")
+    data["configuredSince"] = (now if enabled is None else enabled) if configured else None
+    last_success = data.get("lastSuccess")
+    attempt = data.get("lastAttempt")
+    enabled = data["configuredSince"]
+    deadline = max(enabled, last_success if last_success is not None else enabled) + MAX_AGE if configured else None
+    active = []
+    if configured and attempt and attempt["outcome"] == "failed" and attempt["finishedAt"] >= enabled:
+        active.append("failed")
+    if deadline is not None and now >= deadline:
+        active.append("overdue")
+
+    episodes = data.setdefault("alerts", {})
+    for kind in list(episodes):
+        if kind not in active:
+            del episodes[kind]
+    for kind in active:
+        if kind not in episodes:
+            episodes[kind] = {"id": uuid4().hex, "since": now, "sent": False}
+            print(f"<3>{ALERT_MESSAGES[kind]}", file=sys.stderr)
+    report = {
+        "version": 1,
+        "observedAt": timestamp(now),
+        "configured": configured,
+        "runningSince": timestamp(data["running"]["at"]) if configured and "running" in data else None,
+        "lastAttempt": public_attempt(attempt) if attempt else None,
+        "lastSuccessAt": timestamp(last_success),
+        "overdueAt": timestamp(deadline),
+        "alerts": [{"kind": kind, "since": timestamp(episodes[kind]["since"])} for kind in active],
+    }
+    return report, [(kind, episodes[kind].copy()) for kind in active if not episodes[kind]["sent"]]
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def send_webhook(config, kind, episode, report):
+    url = urlsplit(config["url"])
+    if url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None or url.fragment:
+        raise ValueError("Backup alerts require an HTTPS webhook URL without embedded credentials or a fragment")
+    headers = {"Content-Type": "application/json", "Idempotency-Key": episode["id"]}
+    if config.get("token"):
+        headers["Authorization"] = "Bearer " + config["token"]
+    body = {
+        "event": "backup." + kind,
+        "id": episode["id"],
+        "since": timestamp(episode["since"]),
+        "message": ALERT_MESSAGES[kind],
+        "lastSuccessAt": report["lastSuccessAt"],
+    }
+    request = Request(url.geturl(), data=json.dumps(body).encode(), headers=headers, method="POST")
+    with build_opener(NoRedirect()).open(request, timeout=5) as response:
+        if not 200 <= response.status < 300:
+            raise ValueError("Unexpected backup webhook response")
+
+
+def update(action, state_dir, report_dir, now, boot, result="", send=send_webhook):
+    with state(state_dir) as (path, value):
+        try:
+            configured = stat.S_ISREG((state_dir / "backup.json").stat().st_mode)
+        except FileNotFoundError:
+            configured = False
+        queued = state_dir / "requested.json"
+        request = read_json(queued) if action == "start" else None
+        job = read_json(state_dir / "verify-request.json")
+        report, pending = evaluate(value, action, configured, now, boot, result, request, job.get("backupId"))
+        if action == "finish" and result == "success":
+            receipt = read_json(state_dir / "archive-receipt.json")
+            if receipt.get("invocation") and receipt["invocation"] == os.environ.get("INVOCATION_ID"):
+                value["history"][0]["archive"] = {"path": receipt["path"], "sha256": receipt["sha256"]}
+        write_json(path, value, 0o600)
+        if request:
+            queued.unlink()
+        report_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+        report_dir.chmod(0o755)
+        publish_history(report_dir, value, job)
+        write_json(report_dir / "status.json", report, 0o644)
+    if action != "check" or not pending:
+        return
+    try:
+        config = read_json(state_dir / "alerts.json")
+        if not config:
+            return
+        for kind, episode in pending:
+            try:
+                send(config, kind, episode, report)
+            except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError):
+                print("<4>Backup alert webhook delivery failed. Will retry.", file=sys.stderr)
+                continue
+            with state(state_dir) as (path, value):
+                current = value.get("alerts", {}).get(kind)
+                if current and current["id"] == episode["id"]:
+                    current["sent"] = True
+                    write_json(path, value, 0o600)
+    except (OSError, ValueError):
+        print("<4>Backup alert webhook configuration could not be read.", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["start", "finish", "check", "request", "verify", "verify-interrupted"])
+    args = parser.parse_args()
+    os.umask(0o077)
+    directory = Path(os.environ.get("CASTING_BACKUP_STATE_DIR", "/var/lib/casting-backup"))
+    report_dir = Path(os.environ.get("CASTING_BACKUP_REPORT_DIR", "/var/lib/casting-backup-status"))
+    template = Path("/var/lib/casting-restore-verifier")
+    identity = Path("/run/casting-restore-verifier/identity")
+    if args.action in ("verify", "verify-interrupted"):
+        from casting_restore_verify import verify
+        verify_job(directory, report_dir, lambda receipt: verify(
+            receipt, template, identity, Path("/var/cache/casting-restore-verify")), args.action == "verify-interrupted")
+        return
+    if args.action == "request":
+        line = sys.stdin.buffer.readline(2049)
+        if len(line) > 2048 or not line.endswith(b"\n"):
+            raise ValueError("Invalid backup request")
+        body = json.loads(line)
+        if isinstance(body, dict) and set(body) == {"backupId", "actor"}:
+            print(enqueue_verify(directory, report_dir, body["backupId"], body["actor"], template, identity))
+        else:
+            print(enqueue(directory, body))
+        return
+    update(
+        args.action,
+        directory,
+        Path(os.environ.get("CASTING_BACKUP_REPORT_DIR", "/var/lib/casting-backup-status")),
+        int(time()),
+        Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        os.environ.get("SERVICE_RESULT", ""),
+    )
+
+
+if __name__ == "__main__":
+    main()

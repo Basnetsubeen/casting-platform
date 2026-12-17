@@ -1,0 +1,246 @@
+.root {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  color: #163249;
+  font-size: 14px;
+}
+.root * {
+  box-sizing: border-box;
+}
+.root button,
+.root input,
+.root select {
+  font: inherit;
+  color: inherit;
+  min-height: 41px;
+  background: white;
+  border-radius: 8px;
+  border: 1px solid #ccd7df;
+  padding: 9px 12px;
+}
+.root button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.root button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.root button:hover:not(:disabled) {
+  border-color: #108980;
+}
+.root button:focus-visible,
+.root input:focus-visible,
+.root select:focus-visible {
+  outline: 3px solid #0b968d;
+  outline-offset: 2px;
+}
+.root .primary {
+  color: white;
+  background: #06665f;
+  border-color: #06665f;
+}
+.root .primary:hover:not(:disabled) {
+  background: #084f4a;
+}
+.bar,
+.row,
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bar {
+  justify-content: space-between;
+}
+.bar span,
+.root p {
+  color: #54697a;
+}
+.rack {
+  color: #eef7fc;
+  background: linear-gradient(120deg, #102536, #153c50);
+  padding: 20px;
+  border-radius: 14px;
+  box-shadow: inset 0 1px #ffffff20;
+}
+.rack span,
+.rack p {
+  color: #bad4e0;
+  font-size: 12px;
+}
+.rack .row span {
+  margin-left: auto;
+}
+.ports {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(121px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+.ports button {
+  display: flex;
+  flex-direction: column;
+  background: #091e2e;
+  border: 1px solid #3b5867;
+  border-radius: 9px;
+  padding: 13px 4px;
+  min-width: 0;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+.ports button[aria-pressed="true"] {
+  background: #104d50;
+  border-color: #69e5c5;
+  box-shadow: inset 0 -3px #69e5c5;
+}
+.ports button small {
+  letter-spacing: 1.4px;
+  color: #bed8e3;
+}
+.ports button span {
+  font:
+    11px ui-monospace,
+    monospace;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.tabs {
+  border-bottom: 1px solid #dee5e9;
+  gap: 4px;
+}
+.tabs button {
+  border: 0;
+  background: none;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+.tabs button[aria-pressed="true"] {
+  color: #06655f;
+  border-bottom-color: #09867b;
+}
+.root fieldset {
+  padding: 0 0 15px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid #d9e4eb;
+  min-width: 0;
+}
+.root h2 {
+  margin: 0;
+}
+.root label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  color: #42566a;
+  font-weight: 600;
+  font-size: 13px;
+}
+.root label input,
+.root label select {
+  font-size: 14px;
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+  color: #112c42;
+}
+.root .check {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+}
+.root .check input {
+  accent-color: #077168;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(222px, 100%), 1fr));
+  gap: 16px;
+  margin: 18px 0;
+}
+.root fieldset > .row {
+  align-items: flex-end;
+  margin: 14px 0;
+}
+.row label {
+  flex: 1 1 128px;
+}
+.warn,
+.review {
+  background: #fffaec;
+  padding: 18px;
+  border: 1px solid #edd3a9;
+  border-radius: 10px;
+}
+.root .warn {
+  color: #78420e;
+}
+.review {
+  background: #f2faf8;
+  border-color: #beded7;
+}
+.root pre {
+  background: #102536;
+  color: #d3e7ee;
+  padding: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.root details {
+  padding: 13px 0;
+  border-bottom: 1px solid #d8e6ea;
+}
+.root summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media (max-width: 620px) {
+  .ports {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rack {
+    padding: 12px;
+  }
+  .tabs button {
+    flex: 1 1 40%;
+  }
+  .root .bar > .row {
+    width: 100%;
+  }
+  .bar .row button {
+    flex: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ports button {
+    transition: none;
+  }
+}
+
+.draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #f2faf8;
+  border: 1px solid #b6dcd6;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.draft strong { color: #06665f; }
+.draft p { margin: 4px 0 0; font-size: 13px; }

@@ -1,0 +1,120 @@
+import { configuration } from "./commands.js";
+import { z } from "zod";
+
+export const hotelId = z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/);
+const room = z.string().min(1).max(128);
+const stamp = z.string().datetime().nullable();
+const device = z
+  .object({
+    id: z.string().uuid(),
+    room: room.nullable(),
+    kind: z.enum(["tv", "cast-dongle", "stb"]),
+    platform: z.enum(["chromecast", "android-tv", "samsung-tizen", "lg-webos", "philips", "generic"]),
+    status: z.enum(["online", "degraded", "offline", "unknown"]),
+    checked: stamp,
+    seen: stamp,
+  })
+  .strict();
+const control = z
+  .object({
+    room,
+    kind: z.enum(["light", "shade", "climate", "media"]),
+    label: z.enum([
+      "Left pendant",
+      "Right pendant",
+      "Cove",
+      "Ceiling",
+      "Night",
+      "Bath",
+      "Curtain",
+      "Sheer",
+      "Climate",
+      "TV",
+    ]),
+    status: z.enum(["online", "unavailable", "unknown"]),
+    checked: stamp,
+  })
+  .strict();
+export type Observation = z.infer<typeof control>;
+export const report = z
+  .object({
+    version: z.literal(1),
+    configuration: configuration.optional(),
+    captured: z.string().datetime(),
+    rooms: z
+      .array(
+        z
+          .object({
+            number: room,
+            active: z.boolean(),
+            tablet: stamp,
+            requests: z.number().int().min(0).max(10000),
+          })
+          .strict(),
+      )
+      .max(5000),
+    devices: z.array(device).max(15000).nullable(),
+    controls: z.array(control).max(35000),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    const unique = (keys: string[]) => new Set(keys).size === keys.length;
+    if (
+      !unique(data.rooms.map((r) => r.number)) ||
+      !unique((data.devices ?? []).map((d) => d.id)) ||
+      !unique(data.controls.map((c) => JSON.stringify([c.room, c.kind, c.label])))
+    ) {
+      ctx.addIssue({ code: "custom", message: "Duplicate inventory entry" });
+    }
+    const max = Date.parse(data.captured) + 30000;
+    const future = (time: string | null) => time && Date.parse(time) > max;
+    if (
+      data.rooms.some((r) => future(r.tablet)) ||
+      data.devices?.some((d) => future(d.checked) || future(d.seen)) ||
+      data.controls.some((c) => future(c.checked))
+    )
+      ctx.addIssue({ code: "custom", message: "Future observation" });
+  });
+export type Report = z.infer<typeof report>;
+
+// Status belongs to the time of this snapshot. A late hotel heartbeat overrides
+// all of these readings in the console. A missing source is never a healthy zero.
+export function inventory(input: Report, previous: Report["devices"] = []) {
+  const at = Date.parse(input.captured);
+  const stale = (t: string | null, ms: number) => !t || at - Date.parse(t) > ms;
+  const managerDown = input.devices === null;
+  const devices = (input.devices ?? previous ?? []).map((d) => ({
+    ...d,
+    status: managerDown || stale(d.checked, 300000) ? ("unknown" as const) : d.status,
+  }));
+  const controls = input.controls.map((c) => ({
+    ...c,
+    status: stale(c.checked, 120000) ? ("unknown" as const) : c.status,
+  }));
+  const rooms = input.rooms.map((r) => ({
+    ...r,
+    status: !r.tablet ? "unassigned" : stale(r.tablet, 100000) ? "overdue" : "online",
+  }));
+  const overdue = rooms.filter((r) => r.status === "overdue").length;
+  const all = [...devices, ...controls];
+  const faults = all.filter((d) => ["offline", "degraded", "unavailable"].includes(d.status)).length;
+  const unknown = all.filter((d) => d.status === "unknown").length;
+  return {
+    inventory: {
+      rooms,
+      devices,
+      controls,
+      ...(input.configuration ? { configuration: input.configuration } : {}),
+    },
+    rooms: rooms.length,
+    inactive: rooms.filter((r) => !r.active).length,
+    tablets: rooms.filter((r) => r.tablet).length,
+    overdue,
+    requests: rooms.reduce((n, r) => n + r.requests, 0),
+    devices: all.length,
+    faults,
+    unknown,
+    managerDown,
+    issues: !!(overdue || faults || managerDown || devices.some((d) => d.status === "unknown")),
+  };
+}

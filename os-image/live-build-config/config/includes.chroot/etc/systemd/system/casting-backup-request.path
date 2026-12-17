@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the appliance backup when an admin requests one
+
+[Path]
+PathExists=/var/lib/casting-backup/requested.json
+Unit=casting-backup.service
+
+[Install]
+WantedBy=paths.target

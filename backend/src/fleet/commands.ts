@@ -1,0 +1,90 @@
+import { snapshot } from "./wireless.js";
+import { action, marks } from "./editions.js";
+import { z } from "zod";
+import { parseSource } from "../iptv/source.js";
+
+export const policyId = "tablet-media";
+export const policy = z
+  .object({
+    tv: z.boolean(),
+    radio: z.boolean(),
+    cast: z.boolean(),
+    version: z.number().int().positive(),
+  })
+  .strict();
+export const defaults = { tv: true, radio: true, cast: true, version: 1 };
+const version = z.number().int().min(1).max(2147483646);
+const address = z
+  .string()
+  .trim()
+  .max(128)
+  .refine((v) => !!parseSource(v), "Use a UDP or RTP multicast address and port")
+  .transform((v) => parseSource(v)!);
+export const entry = z
+  .object({
+    number: z.number().int().min(1).max(9999),
+    name: z.string().trim().min(1).max(80),
+    kind: z.enum(["TV", "RADIO"]),
+    source: address,
+    backupSource: address.nullable(),
+    guideId: z.string().trim().min(1).max(128).nullable(),
+    isActive: z.boolean(),
+  })
+  .strict();
+const channelId = z.string().min(1).max(100);
+export const configuration = z
+  .object({
+    channels: z.array(entry.extend({ id: channelId, version })).max(9999),
+    policy,
+    publishing: marks.optional(),
+    wifi: snapshot.optional(),
+  })
+  .strict();
+export type Configuration = z.infer<typeof configuration>;
+const device = z.object({ device: z.string().uuid(), room: z.string().min(1).max(128).nullable() }).strict();
+export const operation = z
+  .discriminatedUnion("kind", [
+    device.extend({ kind: z.literal("diagnose") }),
+    device.extend({ kind: z.literal("restart"), confirmed: z.literal(true) }),
+    z.object({ kind: z.literal("create"), channel: entry }).strict(),
+    z.object({ kind: z.literal("edit"), id: channelId, version, channel: entry }).strict(),
+    z.object({ kind: z.literal("remove"), id: channelId, version, confirmed: z.literal(true) }).strict(),
+    z.object({ kind: z.literal("policy"), settings: policy }).strict(),
+  ])
+  .superRefine((c, ctx) => {
+    if ("channel" in c && c.channel.source === c.channel.backupSource)
+      ctx.addIssue({ code: "custom", message: "The backup must differ from the primary source." });
+  });
+export type Operation = z.infer<typeof operation>;
+export const delivery = z
+  .object({
+    id: z.string().uuid(),
+    hotelId: z.string(),
+    actor: z.string().min(1).max(80),
+    expires: z.string().datetime(),
+    payload: z.union([operation, action]),
+  })
+  .strict();
+export const result = z
+  .object({
+    id: z.string().uuid(),
+    state: z.enum(["completed", "failed", "unconfirmed"]),
+    outcome: z
+      .string()
+      .min(1)
+      .max(300)
+      .regex(/^[a-zA-Z0-9 .,:()-]+$/),
+  })
+  .strict();
+export type Outcome = Omit<z.infer<typeof result>, "id">;
+export const historyFields = {
+  id: true,
+  actor: true,
+  kind: true,
+  target: true,
+  state: true,
+  created: true,
+  claimed: true,
+  finished: true,
+  outcome: true,
+} as const;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"] as const;
 export const FONTS = ["classic", "modern", "rounded"] as const;
 export const TILE_STYLES = ["rounded", "square", "pill"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
@@ -11,12 +11,20 @@ const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const url = z.string().trim().max(500).nullish();
 
 export const themeJson = z.object({
+  scene: z.enum(["auto", "day", "dusk", "plain"]).optional(),
+  dayStart: z.number().int().min(0).max(22).optional(),
+  duskStart: z.number().int().min(1).max(23).optional(),
+  motion: z.boolean().optional(),
+  idleClock: z.boolean().optional(),
+  idleSeconds: z.union([z.literal(0), z.literal(30), z.literal(60), z.literal(120), z.literal(300)]).optional(),
   colors: z.object({ primary: colour, secondary: colour, tertiary: colour, quaternary: colour, text: colour }),
   backgroundImageUrl: url,
   logoUrl: url,
   backgroundVideoId: z.string().min(1).max(60).nullish(),
   font: z.enum(FONTS),
   tileStyle: z.enum(TILE_STYLES),
+}).refine(t => (t.dayStart ?? 6) < (t.duskStart ?? 18), {
+  message: "Day must start before dusk", path: ["dayStart"],
 });
 export type ThemeJson = z.infer<typeof themeJson>;
 
@@ -43,6 +51,7 @@ export const classJson = z
     showClock: z.boolean(),
     showWeather: z.boolean(),
     showAnnouncements: z.boolean(),
+    liveTv: z.enum(["lg-native", "appliance-hls", "off"]).default("off"),
     tiles: z.array(tileSchema).max(12),
   })
   .refine((c) => new Set(c.tiles.map((t) => t.id)).size === c.tiles.length, { message: "Tile ids must be unique", path: ["tiles"] });

@@ -1,0 +1,88 @@
+# Installed A/B appliance
+
+Build on a dedicated amd64 Debian 12 Linux builder. Use a clean checkout and the
+usual os-image/build.sh workflow with unique commissioning credentials. Its live
+image is an intermediate input. Install the **factory disk** for UEFI A/B operation.
+The disk contains two 6 GiB ext4 OS partitions, an EFI partition and 16 GiB of
+application state. Never write a factory disk over a deployed hotel. There is no
+in-place partition conversion in these commands.
+
+The builder needs root, RAUC, squashfs-tools, mtools, dosfstools, e2fsprogs,
+fdisk, grub-common and grub-efi-amd64-bin. Use an empty private output directory.
+Run from os-image/ab with LIVE pointing to the new image, TRUST pointing to the
+release CA certificate, and ENV_FILE and KEYS pointing to this unit's private
+environment file and authorized SSH public keys.
+
+```sh
+umask 077
+./build-root.sh "$LIVE" "$TRUST" 1.0.0 root.ext4
+./state-image.sh "$ENV_FILE" "$KEYS" state.ext4
+./factory-image.sh root.ext4 state.ext4 factory.img
+```
+
+Only A is initially enabled. The verified UEFI test profile uses OVMF without
+Secure Boot. The boot loader lives on the EFI partition. RAUC verifies signed
+verity bundles for casting-gateway-amd64-ab-v1. Firmware Secure Boot and continuous root verification are separate deployment concerns.
+The state disk contains the provisioned credentials and host keys, Docker data
+including database and media volumes, gateway plans, device/PMS/portal state,
+backup controls and RAUC status. Keep this disk private. The OS bundle must
+never contain private signing keys or a hotel's provisioning files.
+
+## Release and installation
+
+Build a new root from the next clean image. Use the public trust anchor in the
+root and keep the private key on a separate signing machine. The signer must
+have an in-date certificate chaining to the installed CA. Use increasing versions
+with three numeric components. Keep data migrations compatible with the previous
+slot. Take a tested backup before changing the database schema. OS rollback
+retains the shared state, including database writes from a trial.
+
+```sh
+./build-root.sh "$NEXT_LIVE" "$TRUST" 1.0.2 next.ext4
+./sign-bundle.sh next.ext4 1.0.2 "$CERT" "$SIGNING_KEY" "$TRUST" next.raucb
+```
+
+On the appliance, stage the signed release from private read-only media. Run
+these commands as root during an approved maintenance window.
+
+```sh
+rauc status
+casting-install-update /mnt/updates/next.raucb
+# Only following a successful install
+systemctl reboot
+```
+
+GRUB records the attempt before transferring control. The service checks the
+database-backed services endpoint, CMS API proxy, management page, TV page,
+casting, host sockets and service units. It marks the slot good only after
+the checks pass. A persistent service failure or an expired 20-minute health
+window triggers a reboot to the usable fallback. A kernel panic requests a
+reset. A hard hang before userspace still requires a platform watchdog or a
+manual reset. GRUB skips an exhausted trial at the next boot. With no usable
+fallback, the service records failure and does not force a reboot loop.
+
+Inspect `rauc status`, `journalctl -b -u casting-boot-health` and
+`/srv/casting/rauc/boot.log`. A failed trial may remain first in GRUB's
+ORDER even when disabled. The recovered slot repairs that ordering after
+passing checks. The installer requires a healthy current slot and refuses
+to supersede a staged update. The wrapper's version comparison is an operator
+guard. A root administrator can bypass it by invoking RAUC directly.
+
+## Regression test
+
+Use a disposable four-port VM as described in ../tests/FULL-VM.md with UEFI
+firmware, a writable copy of the factory disk and **automatic reboots enabled**.
+Keep the same boot variables, disk and NIC addresses. Use a separate test key.
+On a commissioned copy containing the saved acceptance fixtures, run
+`python3 full-appliance.py verify` inside the guest before and after the trial.
+For a safe fault injection, add a systemd drop-in in the test release only
+that clears ExecStart, sets it to /bin/false and sets Restart=no for
+iptv-hls.service. Verify a damaged signature is rejected without changing
+GRUB state. Install the validly signed faulty release and reboot once.
+The expected boot log shows A confirmed, B checking, B failed with rollback=A,
+then A confirmed. Check the actual boot ID changes, disabled B, live network
+rules, all API checks and the saved PostgreSQL setting. Check the serial log
+for any failed unmount or media-removal prompt. Keep faulty releases out of
+all production distribution paths.
+
+Run `python3 ../tests/verify-ab.py SERIAL_LOG` against the serial output of the three boots.

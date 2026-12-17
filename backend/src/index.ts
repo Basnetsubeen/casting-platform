@@ -1,3 +1,8 @@
+import { startReporter } from "./fleet/reporter.js";
+import { registerTablets } from "./tablets.js";
+import { registerTvPairing } from "./guest-services/pairing.js";
+import { registerTvRoom } from "./guest-services/room-state.js";
+import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
@@ -7,6 +12,7 @@ import os from "node:os";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
 import { requirePermission } from "./auth.js";
+import { registerBackupStatus } from "./backup-status.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
@@ -38,6 +44,13 @@ import { join } from "node:path";
 import { PrismaMediaStore } from "./media/store.js";
 import { Uploads } from "./media/uploads.js";
 import { registerMediaRoutes } from "./media/routes.js";
+import { dbTargets, ProbeHealth } from "./iptv/health.js";
+import { HlsClient } from "./iptv/hls-client.js";
+import { registerIptvRoutes } from "./iptv/routes.js";
+import { registerIptvSettings } from "./iptv/settings.js";
+import { registerIptvGuide } from "./iptv/guide.js";
+import { registerIptvPlayback } from "./iptv/playback.js";
+import { registerIptvHls } from "./iptv/hls-routes.js";
 
 const app = Fastify({ logger: true });
 const port = Number(process.env.BACKEND_PORT ?? 4000);
@@ -333,26 +346,10 @@ app.get("/api/ops/active-sessions", { preHandler: requirePermission("system.view
 
 const siteConfigPayloadSchema = z
   .object({
-    managementNetwork: z
-      .object({
-        address: z.string().optional(),
-        netmask: z.string().optional(),
-        gateway: z.string().optional(),
-        dnsPrimary: z.string().optional(),
-        dnsSecondary: z.string().optional(),
-      })
-      .optional(),
-    iptvNetwork: z
-      .object({
-        address: z.string().optional(),
-        netmask: z.string().optional(),
-        gateway: z.string().optional(),
-        dhcpMin: z.string().optional(),
-        dhcpMax: z.string().optional(),
-        leaseSeconds: z.number().optional(),
-        dhcpEnabled: z.boolean().optional(),
-      })
-      .optional(),
+    // Reject stale clients explicitly. Gateway changes require network.manage
+    // and must go through the reviewed configuration workflow.
+    managementNetwork: z.never().optional(),
+    iptvNetwork: z.never().optional(),
     hotspot: z
       .object({
         portalTitle: z.string().optional(),
@@ -372,6 +369,8 @@ const siteConfigPayloadSchema = z
     modules: z.record(z.string(), z.boolean()).optional(),
   })
   .passthrough();
+
+registerBackupStatus(app, process.env.CASTING_BACKUP_STATUS_PATH);
 
 app.get("/api/ops/system-info", { preHandler: requirePermission("system.view") }, async () => {
   const mem = process.memoryUsage();
@@ -433,16 +432,41 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
-registerPortalRoutes(app);
+registerPortalRoutes(app, prisma);
 registerWifiRoutes(app);
-registerTvRoutes(app);
+registerTvRoutes(app, prisma);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
+const roomDevices = registerTablets(app, prisma);
+registerTvPairing(app, prisma);
+registerTvRoom(app, prisma);
+registerGuestStaffRoutes(app, prisma);
+
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
 registerMediaRoutes(app, { dir: MEDIA_DIR });
+const iptvHealth = new ProbeHealth({
+  socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
+  url: process.env.IPTV_PROBE_URL || undefined,
+  loadTargets: dbTargets(prisma),
+});
+const hlsClient = new HlsClient({
+  socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
+  url: process.env.IPTV_HLS_URL || undefined,
+});
+const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
+registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
+startReporter(
+  app, prisma,
+  { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
+  roomDevices.observations,
+  () => iptvHealth.refreshTargets(),
+);
+registerIptvPlayback(app, prisma, iptvHealth);
+registerIptvSettings(app, prisma, iptvHealth);
+registerIptvGuide(app, prisma);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();
@@ -1092,6 +1116,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     void app.reconciler.runOnce();
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {
+      iptvHealth.start();
       void app.pmsSync.runOnce();
       app.pmsSync.start();
     }

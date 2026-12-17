@@ -273,6 +273,43 @@ ssh "${SSH_OPTS[@]}" root@localhost 'B=$(docker ps -q --filter name=backend --fi
 # NOTE: QEMU gives the VM two virtio NICs (WAN and an isolated guest NIC), so the udev rule
 # (70-hotelgw-ports.rules) must have renamed them port1 (= WAN) and port2 (= HOTSPOT): the whole
 # port model and firewall are keyed on port1..port6.
+echo "==> Checking iptv-probe is active and answering on its socket"
+IP_OK=""
+IP_LAST=""
+for i in $(seq 1 12); do
+  # Keep the last attempt's output and ssh errors so a failure says why.
+  IP_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-probe && test -S /run/iptv-probe/probe.sock && curl -sf --unix-socket /run/iptv-probe/probe.sock http://localhost/results" 2>&1 || true)
+  if echo "$IP_LAST" | grep -q '"results"'; then
+    IP_OK=1; break
+  fi
+  sleep 5
+done
+[ -n "$IP_OK" ] && echo "PASS: iptv-probe is active and /results answers over its socket" \
+  || { echo "FAIL: iptv-probe is not active or its socket did not answer. Last attempt:" >&2; echo "$IP_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-probe --no-pager -l | tail -30" >&2 || true; exit 1; }
+
+echo "==> Checking iptv-hls is active, answering on its socket, and ffmpeg runs"
+HLS_OK=""
+HLS_LAST=""
+for i in $(seq 1 12); do
+  # Keep the last attempt's output and ssh errors so a failure says why.
+  HLS_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active iptv-hls && test -S /run/iptv-hls/hls.sock && curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status && echo && ffmpeg -version | head -1" 2>&1 || true)
+  if echo "$HLS_LAST" | grep -q '"max"' && echo "$HLS_LAST" | grep -q '^ffmpeg version'; then
+    HLS_OK=1; break
+  fi
+  sleep 5
+done
+[ -n "$HLS_OK" ] && echo "PASS: iptv-hls is active, /status answers over its socket and ffmpeg runs" \
+  || { echo "FAIL: iptv-hls is not active, its socket did not answer, or ffmpeg is missing. Last attempt:" >&2; echo "$HLS_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-hls --no-pager -l | tail -30" >&2 || true; exit 1; }
+
+echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
+HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
+if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \
+  && ssh "${SSH_OPTS[@]}" root@localhost "command -v vainfo" >/dev/null 2>&1; then
+  echo "PASS: iptv-hls reports the software encoder with a reason, and vainfo runs"
+else
+  echo "FAIL: expected encoder software with an encoderReason and a working vainfo, got:" >&2; echo "$HLS_ENC" >&2; exit 1
+fi
+
 echo "==> Checking the NIC was renamed to its stable port name"
 LINKS=$(ssh "${SSH_OPTS[@]}" root@localhost "ip -br link" 2>/dev/null || true)
 if echo "$LINKS" | grep -q "^port1 " && ! echo "$LINKS" | grep -q "^eth"; then
@@ -298,6 +335,14 @@ if echo "$RESOLV" | grep -q "^../run/systemd/resolve/stub-resolv.conf$" && echo 
   echo "PASS: /etc/resolv.conf is resolved's stub and port1 has DNS from its lease"
 else
   echo "FAIL: DNS not wired through systemd-resolved:" >&2; echo "$RESOLV" >&2; exit 1
+fi
+
+echo "==> Checking the iptv-hls socket is owner-only (0600, root)"
+HLS_STAT=$(ssh "${SSH_OPTS[@]}" root@localhost "stat -c '%a %U' /run/iptv-hls/hls.sock" 2>/dev/null || true)
+if [[ "$HLS_STAT" == "600 root" ]]; then
+  echo "PASS: /run/iptv-hls/hls.sock is mode 600 owned by root"
+else
+  echo "FAIL: /run/iptv-hls/hls.sock should be 600 root, got: '$HLS_STAT'" >&2; exit 1
 fi
 
 # NOTE: the backend container runs as root, so a regression to a world-writable socket would

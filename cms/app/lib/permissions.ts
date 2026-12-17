@@ -1,6 +1,8 @@
 // Mirrors backend/src/permissions.ts; the backend enforces, the console only hides.
 export type Permission =
   | "system.view"
+  | "backups.manage"
+  | "tablets.manage"
   | "guests.manage"
   | "content.manage"
   | "config.manage"

@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Create and restore encrypted snapshots of a single casting-appliance deployment."""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from uuid import uuid4
+
+
+MIB = 1024**2
+RESERVE = 256 * MIB
+FORMAT = 1
+MEDIA_TYPES = {
+    "video/mp4": "mp4", "audio/mp4": "m4a", "audio/aac": "aac", "audio/mpeg": "mp3",
+    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf",
+}
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+MEDIA_NAME = re.compile(UUID + r"\.(mp4|m4a|aac|mp3|jpg|png|webp|pdf)")
+BACKUP_NAME = re.compile(r"casting-\d{8}T\d{6}Z-[0-9a-f]{12}\.tar\.age")
+MEDIA_SQL = (
+    """SELECT COALESCE(json_agg(json_build_array(id,mime,bytes) ORDER BY id),'[]')"""
+    """ FROM "MediaGallery" WHERE uploaded;"""
+)
+EMPTY_SQL = """
+SELECT NOT EXISTS (
+  SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+);
+"""
+DB_SHELL = 'export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=5; exec "$0" -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"'
+BACKEND_SETTINGS = """
+const url = new URL(process.env.DATABASE_URL);
+console.log(JSON.stringify({
+  host: url.hostname, port: url.port || "5432", db: decodeURIComponent(url.pathname.slice(1)),
+  user: decodeURIComponent(url.username), media: process.env.MEDIA_DIR,
+}));
+"""
+MEDIA_DIR = "/data/media"
+MEDIA_INSPECT = """
+const fs = require('node:fs');
+const root = process.argv[1];
+const entries = fs.readdirSync(root, {withFileTypes: true});
+console.log(JSON.stringify(entries.flatMap(entry =>
+  entry.name === '.uploads' && entry.isDirectory() && fs.readdirSync(root + '/.uploads').length === 0
+  ? [] : [entry.name])));
+"""
+MEDIA_REMOVE = """
+const fs = require('node:fs');
+const root = process.argv[1];
+for (const name of JSON.parse(fs.readFileSync(0, 'utf8'))) fs.rmSync(root + '/' + name, {force:true});
+"""
+MEDIA_VERIFY = """
+const fs = require('node:fs');
+const {createHash} = require('node:crypto');
+const root = process.argv[1];
+function sync(path) {
+  const file = fs.openSync(path, 'r');
+  try { fs.fsyncSync(file); } finally { fs.closeSync(file); }
+}
+async function verify() {
+  const files = JSON.parse(fs.readFileSync(0, 'utf8'));
+  for (const [name, expected] of Object.entries(files)) {
+    const file = root + '/' + name;
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.size !== expected.size) throw Error('Bad media size: ' + name);
+    const hash = createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+    if (hash.digest('hex') !== expected.sha256) throw Error('Bad media checksum: ' + name);
+    sync(file);
+  }
+  sync(root);
+}
+verify().catch(error => { console.error(error.message); process.exitCode = 1; });
+"""
+GATEWAY_VALIDATE = """
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const root = process.argv[1];
+const load = name => import(pathToFileURL(join(root, 'dist', name + '.js')).href);
+const { validatePortsConfig, validateZoneCompatibility } = await load('validate');
+const { PHYSICAL_PORTS, defaultPortsConfig, DEFAULT_ZONE_CONFIG } = await load('types');
+const config = JSON.parse(readFileSync(0, 'utf8'));
+if (!Array.isArray(config.ports) || config.ports.some(p =>
+    !PHYSICAL_PORTS.some(port => p.portId === port.portId && p.interfaceName === port.interfaceName))) {
+  throw Error('Gateway config does not match the appliance port map');
+}
+validatePortsConfig(config);
+validateZoneCompatibility(config, DEFAULT_ZONE_CONFIG);
+console.log(JSON.stringify(defaultPortsConfig()));
+"""
+
+
+class BackupError(Exception):
+    pass
+
+
+class MediaChanged(BackupError):
+    pass
+
+
+def note(message):
+    print(message, flush=True)
+
+
+def run(command, **kwargs):
+    proc = subprocess.run(command, check=False, **kwargs)
+    if proc.returncode:
+        raise BackupError(f"{Path(command[0]).name} exited with status {proc.returncode}")
+    return proc
+
+
+def capture(command, **kwargs):
+    return run(command, stdout=subprocess.PIPE, **kwargs).stdout
+
+
+class Compose:
+    def __init__(self, args):
+        configured = os.environ.get("CASTING_COMPOSE_COMMAND")
+        if configured:
+            self.base = shlex.split(configured)
+        elif shutil.which("docker-compose"):
+            self.base = ["docker-compose"]
+        else:
+            self.base = ["docker", "compose"]
+        self.base += ["--project-directory", str(args.project_dir), "-f", str(args.project_dir / "docker-compose.yml")]
+        if args.project_name:
+            self.base += ["--project-name", args.project_name]
+
+    def command(self, *args):
+        return self.base + list(args)
+
+    def exec(self, service, *args):
+        return self.command("exec", "-T", service, *args)
+
+    def helper(self, program, *args):
+        return self.command("run", "--no-deps", "--rm", "-T", "--entrypoint", program, "backend", *args)
+
+    def pg(self, program, *args):
+        return self.exec("db", "sh", "-ec", DB_SHELL, program, *args)
+
+    def sql(self, sql):
+        return capture(self.pg("psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", sql)).decode().strip()
+
+    def verify_target(self, fresh=False):
+        command = self.helper("node", "-e", BACKEND_SETTINGS) if fresh else self.exec("backend", "node", "-e", BACKEND_SETTINGS)
+        target = json.loads(capture(command))
+        expected_db = self.sql("SELECT current_database();")
+        expected_user = self.sql("SELECT current_user;")
+        if target != {"host": "db", "port": "5432", "db": expected_db, "user": expected_user, "media": MEDIA_DIR}:
+            raise BackupError("This workflow requires the appliance's bundled database and media volume")
+
+    def ensure_backend_stopped(self):
+        ids = capture(self.command("ps", "-q", "backend")).decode().split()
+        if ids and b"true" in capture(["docker", "inspect", "--format", "{{.State.Running}}", *ids]).splitlines():
+            raise BackupError("Stop the target backend before restoring")
+
+    def media_entries(self):
+        return json.loads(capture(self.helper("node", "-e", MEDIA_INSPECT, MEDIA_DIR)))
+
+
+def parse_media(serialized):
+    rows = json.loads(serialized)
+    result = {}
+    for ident, mime, size in rows:
+        if not isinstance(ident, str) or not re.fullmatch(UUID, ident) or mime not in MEDIA_TYPES or type(size) is not int or size < 1:
+            raise BackupError("The database contains invalid metadata for an uploaded media item")
+        result[f"{ident}.{MEDIA_TYPES[mime]}"] = size
+    return result
+
+
+def free_space(path, needed):
+    if shutil.disk_usage(path).free < needed + RESERVE:
+        raise BackupError(f"Insufficient free space in {path}; the backup and restore keep a 256 MiB reserve")
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_file(path, contents):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", delete=False) as temp:
+        try:
+            temp.write(contents)
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.replace(temp.name, path)
+            sync_dir(path.parent)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def private_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise BackupError(f"Use a private staging directory owned by the current user: {path}")
+
+
+@contextmanager
+def locked(state):
+    private_dir(state)
+    with (state / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise BackupError("A backup or restore is already running") from error
+        for candidate in state.iterdir():
+            if re.fullmatch(r"(create|restore)-[a-z0-9_]{8}", candidate.name) and stat.S_ISDIR(candidate.lstat().st_mode):
+                shutil.rmtree(candidate)
+        yield
+
+
+@contextmanager
+def pipe(command, **kwargs):
+    proc = subprocess.Popen(command, **kwargs)
+    try:
+        yield proc
+    finally:
+        for stream in (proc.stdin, proc.stdout):
+            if stream is not None:
+                stream.close()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def dump_and_inventory(compose, file):
+    sql = (
+        "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();\n"
+        "SELECT current_setting('server_version_num')::int / 10000;\n"
+        "SELECT pg_database_size(current_database());\n" + MEDIA_SQL + "\n"
+    )
+    with pipe(compose.pg("psql", "-XqAt", "-v", "ON_ERROR_STOP=1"),
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1) as session:
+        session.stdin.write(sql)
+        session.stdin.flush()
+        snapshot = session.stdout.readline().strip()
+        if not re.fullmatch(r"[0-9A-Fa-f-]+", snapshot):
+            raise BackupError("Could not acquire a PostgreSQL backup snapshot")
+        major = int(session.stdout.readline())
+        free_space(file.parent, int(session.stdout.readline()))
+        media = parse_media(session.stdout.readline())
+        with file.open("xb") as out:
+            run(compose.pg("pg_dump", "--format=custom", "--no-owner", "--no-acl", "--snapshot", snapshot), stdout=out)
+        session.stdin.write("ROLLBACK;\n")
+        session.stdin.close()
+        if session.wait():
+            raise BackupError("PostgreSQL backup snapshot closed unexpectedly")
+    return major, media
+
+
+class HashReader:
+    def __init__(self, source):
+        self.source = source
+        self.digest = sha256()
+
+    def read(self, size):
+        data = self.source.read(size)
+        self.digest.update(data)
+        return data
+
+
+def add_file(archive, name, source, size):
+    entry = tarfile.TarInfo(name)
+    entry.mode = 0o600
+    entry.size = size
+    reader = HashReader(source)
+    archive.addfile(entry, reader)
+    return {"size": size, "sha256": reader.digest.hexdigest()}
+
+
+def capture_media(compose, archive, expected):
+    if not expected:
+        return {}
+    names = b"\0".join(name.encode("ascii") for name in expected) + b"\0"
+    # Feed the file list over a regular temporary file, so stdout can stream a large archive
+    # without either end blocking on the other side's pipe.
+    with tempfile.TemporaryFile() as listing:
+        listing.write(names)
+        listing.seek(0)
+        command = compose.exec("backend", "tar", "-C", MEDIA_DIR, "-c", "-f", "-", "--null", "-T", "-")
+        try:
+            with pipe(command, stdin=listing, stdout=subprocess.PIPE) as copier:
+                found = {}
+                with tarfile.open(fileobj=copier.stdout, mode="r|") as incoming:
+                    for member in incoming:
+                        if not member.isfile() or expected.get(member.name) != member.size or member.name in found:
+                            raise MediaChanged("Media files changed while the database backup was being copied")
+                        name = "media/" + member.name
+                        with incoming.extractfile(member) as source:
+                            found[member.name] = add_file(archive, name, source, member.size)
+                while copier.stdout.read(MIB):
+                    pass
+                if copier.wait() or found.keys() != expected.keys():
+                    raise MediaChanged("A media file disappeared during backup")
+            return {"media/" + name: info for name, info in found.items()}
+        except tarfile.ReadError as error:
+            raise MediaChanged("Could not finish copying media referenced by the snapshot") from error
+
+
+def encrypted_backup(compose, destination, recipients, database, gateway, media, major):
+    stamp = datetime.now(timezone.utc)
+    name = "casting-" + stamp.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12] + ".tar.age"
+    output = destination / name
+    partial = output.with_suffix(".partial")
+    total = database.stat().st_size + len(gateway) + sum(media.values())
+    free_space(destination, total + (len(media) + 3) * 1024 + total // 500 + MIB)
+    try:
+        encrypt = ["age"]
+        for recipient in recipients:
+            encrypt.extend(["-r", recipient])
+        with partial.open("xb") as out, pipe(encrypt, stdin=subprocess.PIPE, stdout=out) as enc:
+            with tarfile.open(fileobj=enc.stdin, mode="w|") as archive:
+                with database.open("rb") as source:
+                    entries = {"database.dump": add_file(archive, "database.dump", source, database.stat().st_size)}
+                entries["gateway.json"] = add_file(archive, "gateway.json", io.BytesIO(gateway), len(gateway))
+                entries.update(capture_media(compose, archive, media))
+                manifest = json.dumps({"format": FORMAT, "created_at": stamp.isoformat(), "postgres_major": major, "files": entries}).encode()
+                add_file(archive, "manifest.json", io.BytesIO(manifest), len(manifest))
+            enc.stdin.close()
+            if enc.wait():
+                raise BackupError("Could not encrypt the completed backup")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(partial, output)
+        sync_dir(destination)
+        return output
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def gateway_defaults(args, data):
+    return json.loads(capture(["node", "--input-type=module", "-e", GATEWAY_VALIDATE, str(args.gateway_tools)], input=data))
+
+
+def create(args, compose, stage):
+    config = json.loads(args.config.read_text())
+    backup_dir = Path(config["directory"])
+    if not backup_dir.is_absolute() or backup_dir.is_symlink() or not backup_dir.is_dir():
+        raise BackupError("The configured backup directory must already exist and be an absolute path")
+    require_mount = config.get("require_mount", True)
+    if type(require_mount) is not bool:
+        raise BackupError("require_mount must be true or false")
+    if require_mount and subprocess.run(["mountpoint", "-q", "--", backup_dir], check=False).returncode:
+        raise BackupError("The configured backup mount is unavailable")
+    if backup_dir.stat().st_mode & 0o022:
+        raise BackupError("The backup directory must not be writable by group or other users")
+    for partial in backup_dir.iterdir():
+        if partial.suffix == ".partial" and BACKUP_NAME.fullmatch(partial.with_suffix(".age").name):
+            partial.unlink()
+    keep = config.get("keep", 7)
+    if type(keep) is not int or not 1 <= keep <= 365:
+        raise BackupError("The backup retention count must be between 1 and 365")
+    recipients = [config["recipient"]]
+    if "verification_recipient" in config:
+        recipients.append(config["verification_recipient"])
+    if not all(isinstance(r, str) and re.fullmatch(r"age1[0-9a-z]{58}", r) for r in recipients):
+        raise BackupError("Configure valid native age public recipients")
+    compose.verify_target()
+    gateway = args.gateway_config.read_bytes()
+    gateway_defaults(args, gateway)
+    for attempt in range(3):
+        dump = stage / "database.dump"
+        try:
+            major, media = dump_and_inventory(compose, dump)
+            output = encrypted_backup(compose, backup_dir, recipients, dump, gateway, media, major)
+            break
+        except MediaChanged:
+            if attempt == 2:
+                raise
+            note("Media changed during backup; retrying with a new database snapshot.")
+            time.sleep(2)
+        finally:
+            dump.unlink(missing_ok=True)
+    older = sorted((p for p in backup_dir.iterdir()
+                    if p != output and BACKUP_NAME.fullmatch(p.name) and not p.is_symlink() and p.is_file()), reverse=True)
+    for old in older[keep - 1:]:
+        old.unlink()
+    sync_dir(backup_dir)
+    if args.record_archive:
+        with output.open("rb") as source:
+            digest = sha256()
+            for chunk in iter(lambda: source.read(MIB), b""):
+                digest.update(chunk)
+        receipt = {"invocation": os.environ["INVOCATION_ID"], "path": str(output), "sha256": digest.hexdigest()}
+        atomic_file(args.state_dir / "archive-receipt.json", json.dumps(receipt).encode())
+    note(f"Backup completed: {output.name} ({len(media)} media files)")
+
+
+def read_backup(archive_path, identity, stage):
+    extracted = {}
+    with pipe(["age", "-d", "-i", str(identity), str(archive_path)], stdout=subprocess.PIPE) as dec:
+        with tarfile.open(fileobj=dec.stdout, mode="r|") as archive:
+            names = set()
+            for member in archive:
+                name = member.name
+                is_media = name.startswith("media/") and MEDIA_NAME.fullmatch(name[6:])
+                if not member.isfile() or name in names or not (is_media or name in {"database.dump", "gateway.json", "manifest.json"}):
+                    raise BackupError("The backup contains a duplicate or unsupported entry")
+                if (member.size < 1 or (is_media and member.size > 4 * 1024 * MIB)
+                        or (name == "gateway.json" and member.size > MIB)
+                        or (name == "manifest.json" and member.size > 16 * MIB)):
+                    raise BackupError("The backup contains an invalid entry size")
+                free_space(stage, member.size)
+                names.add(name)
+                target = stage / name
+                target.parent.mkdir(exist_ok=True)
+                with archive.extractfile(member) as source, target.open("xb") as out:
+                    reader = HashReader(source)
+                    shutil.copyfileobj(reader, out, MIB)
+                extracted[name] = {"size": member.size, "sha256": reader.digest.hexdigest()}
+        # Read to the end so age verifies the final encrypted chunk as well as the tar payload.
+        while dec.stdout.read(MIB):
+            pass
+        if dec.wait():
+            raise BackupError("Could not decrypt or authenticate the backup")
+    if not {"database.dump", "gateway.json", "manifest.json"} <= extracted.keys():
+        raise BackupError("The backup is missing a required component")
+    manifest = json.loads((stage / "manifest.json").read_bytes())
+    extracted.pop("manifest.json")
+    if manifest.get("format") != FORMAT or manifest.get("files") != extracted or type(manifest.get("postgres_major")) is not int:
+        raise BackupError("The backup manifest does not match the verified files")
+    media = {name[6:]: entry["size"] for name, entry in extracted.items() if name.startswith("media/")}
+    return manifest, media
+
+
+def restore_media(compose, stage, names):
+    if not names:
+        return
+    with pipe(compose.helper("tar", "--no-same-owner", "--no-same-permissions", "-x", "-C", MEDIA_DIR, "-f", "-"),
+              stdin=subprocess.PIPE) as loader:
+        with tarfile.open(fileobj=loader.stdin, mode="w|") as archive:
+            for name, size in names.items():
+                with (stage / "media" / name).open("rb") as source:
+                    add_file(archive, name, source, size)
+        loader.stdin.close()
+        if loader.wait():
+            raise BackupError("Could not write the restored media files")
+
+
+def read_confirmed_target(args, defaults):
+    path = args.gateway_config
+    if path.is_symlink() or path.with_name(path.name + ".trial").exists():
+        raise BackupError("The target has a linked configuration or an unresolved network trial")
+    if not path.exists():
+        return None
+    previous = path.read_bytes()
+    if json.loads(previous) != defaults:
+        raise BackupError("Restore requires a fresh gateway configuration")
+    return previous
+
+
+def restore(args, compose, stage):
+    manifest, media = read_backup(args.archive.resolve(), args.identity.resolve(), stage)
+    gateway = (stage / "gateway.json").read_bytes()
+    defaults = gateway_defaults(args, gateway)
+    previous = read_confirmed_target(args, defaults)
+    if not args.staged_gateway and subprocess.run(
+            ["systemctl", "is-active", "--quiet", "network-config-service.service"], check=False).returncode == 0:
+        raise BackupError("Stop the target network configuration service before restoring")
+    compose.ensure_backend_stopped()
+    run(compose.command("up", "-d", "--no-deps", "db"), stdout=subprocess.DEVNULL)
+    ready = compose.exec("db", "sh", "-ec", 'pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
+    for _ in range(60):
+        if subprocess.run(ready, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        raise BackupError("The target database did not become ready")
+    compose.verify_target(fresh=True)
+    if compose.sql(EMPTY_SQL) != "t":
+        raise BackupError("The target database is not empty")
+    if int(compose.sql("SELECT current_setting('server_version_num')::int / 10000")) < manifest["postgres_major"]:
+        raise BackupError("The target PostgreSQL major version is older than the backup")
+    if compose.media_entries():
+        raise BackupError("The target media volume is not empty")
+    with (stage / "database.dump").open("rb") as source:
+        run(compose.exec("db", "pg_restore", "--list"), stdin=source, stdout=subprocess.DEVNULL)
+
+    # The backend and gateway service stay quiescent throughout. Commit PostgreSQL last.
+    gateway_touched = False
+    try:
+        restore_media(compose, stage, media)
+        if media:
+            checksums = {name: manifest["files"]["media/" + name] for name in media}
+            run(compose.helper("node", "-e", MEDIA_VERIFY, MEDIA_DIR), input=json.dumps(checksums).encode())
+        gateway_touched = True
+        atomic_file(args.gateway_config, gateway)
+        with (stage / "database.dump").open("rb") as source:
+            run(compose.pg("pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl"), stdin=source)
+    except (BackupError, OSError):
+        try:
+            if compose.sql(EMPTY_SQL) == "t":
+                if media:
+                    run(compose.helper("node", "-e", MEDIA_REMOVE, MEDIA_DIR), input=json.dumps(list(media)).encode())
+                if gateway_touched:
+                    if previous is None:
+                        args.gateway_config.unlink(missing_ok=True)
+                        sync_dir(args.gateway_config.parent)
+                    else:
+                        atomic_file(args.gateway_config, previous)
+            else:
+                note("The database may have committed. The target remains stopped for inspection.")
+        except (BackupError, OSError):
+            note("Cleanup could not complete. Keep this target stopped and use a fresh target for the next attempt.")
+        raise
+    if parse_media(compose.sql(MEDIA_SQL)) != media or set(compose.media_entries()) != set(media):
+        raise BackupError("Post-restore verification failed. Leave the target stopped for inspection.")
+    note(f"Restore completed and verified ({len(media)} media files). The application and gateway can now start.")
+
+
+def interrupted(_signum, _frame):
+    raise InterruptedError("Interrupted")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project-dir", type=Path, default=Path("/opt/casting-platform"))
+    parser.add_argument("--project-name")
+    parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/casting-backup"))
+    parser.add_argument("--gateway-config", type=Path, default=Path("/etc/network-config-service/ports.json"))
+    parser.add_argument("--gateway-tools", type=Path, default=Path("/opt/network-config-service"))
+    actions = parser.add_subparsers(dest="action", required=True)
+    backup = actions.add_parser("create")
+    backup.add_argument("--record-archive", action="store_true", help=argparse.SUPPRESS)
+    backup.add_argument("--config", type=Path)
+    restore_cmd = actions.add_parser("restore")
+    restore_cmd.add_argument("archive", type=Path)
+    restore_cmd.add_argument("--identity", required=True, type=Path)
+    restore_cmd.add_argument("--staged-gateway", action="store_true", help="Validate an offline gateway root instead of checking the host service")
+    args = parser.parse_args()
+    if args.action == "create" and args.config is None:
+        args.config = args.state_dir / "backup.json"
+    if args.action == "restore" and args.staged_gateway and args.gateway_config.resolve() == Path("/etc/network-config-service/ports.json"):
+        parser.error("--staged-gateway requires the ports.json path in an offline root")
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        with locked(args.state_dir), tempfile.TemporaryDirectory(dir=args.state_dir, prefix=args.action + "-") as stage:
+            compose = Compose(args)
+            (create if args.action == "create" else restore)(args, compose, Path(stage))
+    except (BackupError, OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
+        print(f"Casting {args.action} failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

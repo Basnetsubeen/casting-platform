@@ -1,0 +1,572 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
+import { API_BASE } from "../utils/apiBase";
+import { fetchWithTimeout } from "../utils/fetchWithTimeout";
+import { isBack } from "../utils/mediaUrl";
+import { report } from "../utils/playbackReport";
+import { useLiveData } from "../utils/useLiveData";
+import { getTuner, type Tuner } from "../tuner";
+import { getHlsTuner } from "../tuner/hls";
+import { tileHref } from "../utils/theme";
+import { CastBrandIcon } from "../components/NavIcons";
+import "./guide.css";
+import type { TileViewProps } from "./TileListView";
+
+const DIGIT_WINDOW_MS = 1500;
+const BANNER_MS = 5000;
+type Phase = "list" | "tuning" | "playing" | "unavailable";
+type Reason = "tune_failed" | "no_signal";
+type Source = "primary" | "backup";
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+function nowNext(programmes: IptvProgramme[] | undefined, now: number) {
+  const list = programmes ?? [];
+  return {
+    now: list.filter((p) => Date.parse(p.startsAt) <= now && Date.parse(p.endsAt) > now).pop(),
+    next: list.find((p) => Date.parse(p.startsAt) > now),
+  };
+}
+
+/** CH+/CH- arrive as ChannelUp/Down, PageUp/Down, or the LG key codes 427/428. */
+function keyName(e: KeyboardEvent): string {
+  if (e.keyCode === 427) return "ChannelUp";
+  if (e.keyCode === 428) return "ChannelDown";
+  return e.key === "PageUp" ? "ChannelUp" : e.key === "PageDown" ? "ChannelDown" : e.key;
+}
+
+export function IptvView({
+  hls,
+  tuner = hls ? getHlsTuner() : getTuner(),
+  castTile,
+  ...frame
+}: TileViewProps & {
+  hls?: boolean;
+  tuner?: Tuner & { lastMessage?: string | null };
+  castTile?: TileViewProps["tile"];
+}) {
+  const cast = useRef<HTMLAnchorElement>(null);
+  const scope = "?room=" + encodeURIComponent(frame.roomNumber);
+  const lineup = useLiveData(
+    () =>
+      hls
+        ? // The appliance lineup has no sources: the channel id is what gets tuned.
+          getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO" }[]>(
+            "/api/iptv/hls/channels" + scope,
+          ).then((rows) =>
+            rows.map((r): IptvChannel => ({ ...r, source: r.id, backupSource: null, preferred: "primary" })),
+          )
+        : getJson<IptvChannel[]>("/api/iptv/channels" + scope),
+    30_000,
+    [scope, hls],
+  );
+  const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide" + scope), 30_000, [scope]);
+  const [filter, setFilter] = useState<"All" | "TV" | "RADIO">("All");
+  const all = useMemo(() => [...(lineup.data ?? [])].sort((a, b) => a.number - b.number), [lineup.data]);
+  const channels = useMemo(
+    () => (filter === "All" ? all : all.filter((c) => c.kind === filter)),
+    [all, filter],
+  );
+  const [time, setTime] = useState(Date.now);
+  const [sleep, setSleep] = useState<{ minutes: number; end: number } | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const tick = () => setTime(Date.now());
+    const timer = setInterval(tick, 10000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  const reportEvent = (body: Parameters<typeof report>[0]) => {
+    if (!tuner.preview) report(body);
+  };
+
+  const [phase, setPhase] = useState<Phase>("list");
+  const [current, setCurrent] = useState<IptvChannel | null>(null);
+  const [rawFocus, setFocus] = useState(0);
+  // The lineup refreshes under us and can shrink: never point past its end.
+  const focus = Math.max(0, Math.min(rawFocus, channels.length - 1));
+  const [banner, setBanner] = useState(false);
+  const bannerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [typed, setTyped] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  // One attempt: the sources to try in order, and which one is on the air.
+  const attempt = useRef<{ channel: IptvChannel; order: Source[]; i: number } | null>(null);
+  const phaseRef = useRef<Phase>("list");
+  const digits = useRef({ text: "", timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  const setPhaseBoth = (p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  };
+
+  /** Show the channel banner, hiding it BANNER_MS after the last call. */
+  const flashBanner = () => {
+    setBanner(true);
+    clearTimeout(bannerTimer.current);
+    bannerTimer.current = setTimeout(() => setBanner(false), BANNER_MS);
+  };
+
+  const tuneCurrent = () => {
+    const a = attempt.current!;
+    tuner.tune(a.order[a.i] === "backup" ? a.channel.backupSource! : a.channel.source);
+  };
+
+  const clearDigits = () => {
+    clearTimeout(digits.current.timer);
+    digits.current.text = "";
+    setTyped("");
+  };
+  const start = (channel: IptvChannel) => {
+    clearDigits();
+    setNotice("");
+    const inFilter = channels.findIndex((c) => c.id === channel.id);
+    setFocus(
+      inFilter >= 0
+        ? inFilter
+        : Math.max(
+            0,
+            all.findIndex((c) => c.id === channel.id),
+          ),
+    );
+    const order: Source[] = !channel.backupSource
+      ? ["primary"]
+      : channel.preferred === "backup"
+        ? ["backup", "primary"]
+        : ["primary", "backup"];
+    attempt.current = { channel, order, i: 0 };
+    setCurrent(channel);
+    flashBanner();
+    setPhaseBoth("tuning");
+    tuneCurrent();
+  };
+
+  const leavePlayback = () => {
+    clearDigits();
+    clearTimeout(bannerTimer.current);
+    setBanner(false);
+    tuner.stop();
+    attempt.current = null;
+    setCurrent(null);
+    setPhaseBoth("list");
+  };
+
+  useEffect(() => {
+    if (!sleep) return;
+    const finish = () => {
+      if (Date.now() < sleep.end) return;
+      setSleep(null);
+      leavePlayback();
+      setNotice("Sleep timer finished");
+    };
+    const timer = setTimeout(finish, Math.max(0, sleep.end - Date.now()));
+    document.addEventListener("visibilitychange", finish);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", finish);
+    };
+  }, [sleep, tuner]);
+
+  const cycleSleep = () => {
+    setNotice("");
+    const minutes = [15, 30, 60, 90].find((v) => v > (sleep?.minutes ?? 0));
+    setTime(Date.now());
+    setSleep(minutes ? { minutes, end: Date.now() + minutes * 60000 } : null);
+  };
+
+  const step = (d: 1 | -1) => {
+    if (!channels.length) return;
+    const at = current ? channels.findIndex((c) => c.id === current.id) : focus;
+    start(channels[(at + d + channels.length) % channels.length]);
+  };
+
+  /** Returns whether the key was used. */
+  const onKey = (key: string): boolean => {
+    if (key === "OK" || key === "Select") key = "Enter";
+    const tools = Array.from(toolbar.current?.querySelectorAll<HTMLElement>("a,button") ?? []).filter(
+      (el) => !el.closest("[hidden]"),
+    );
+    const tool = tools.indexOf(document.activeElement as HTMLElement);
+    if (/^(Digit)?\d$/.test(key)) {
+      const d = digits.current;
+      d.text = (d.text + key.slice(-1)).slice(-4);
+      setTyped(d.text);
+      flashBanner();
+      clearTimeout(d.timer);
+      d.timer = setTimeout(() => {
+        const number = d.text;
+        const picked = keyRef.current.all.find((c) => c.number === Number(number));
+        d.text = "";
+        setTyped("");
+        if (picked) {
+          if (!keyRef.current.channels.includes(picked)) setFilter("All");
+          keyRef.current.start(picked);
+        } else {
+          setTyped("Channel " + number + " isn’t in this lineup");
+          d.timer = setTimeout(() => setTyped(""), 2500);
+        }
+      }, DIGIT_WINDOW_MS);
+    } else if (key === "ChannelUp") step(1);
+    else if (key === "ChannelDown") step(-1);
+    else if (isBack(key) || key === "Back") {
+      clearDigits();
+      if (phase === "list") document.querySelector<HTMLAnchorElement>("a.tv-sub-back")?.click();
+      else leavePlayback();
+    } else if (phase === "unavailable" && key === "Enter") {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.closest(".air-out, .air-head")
+      ) {
+        document.activeElement.click();
+        return true;
+      }
+      if (current) start(current);
+    } else if ((phase === "playing" || phase === "tuning") && key === "Enter") {
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".air-preview"))
+        document.activeElement.click();
+      else flashBanner();
+    } else if (phase === "list" && tool >= 0) {
+      if (key === "Enter") tools[tool].click();
+      else if (key === "ArrowDown") box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
+      else if (key === "ArrowLeft" || key === "ArrowRight")
+        tools[(tool + (key === "ArrowLeft" ? -1 : 1) + tools.length) % tools.length].focus();
+      else return false;
+    } else if (
+      phase === "list" &&
+      (key === "ArrowLeft" || key === "ArrowRight" || (key === "ArrowUp" && focus === 0))
+    ) {
+      (key === "ArrowRight"
+        ? tools.find((t) => t.tagName === "BUTTON")
+        : (cast.current ?? tools[0])
+      )?.focus();
+    } else if (phase === "list" && channels.length) {
+      if (key === "ArrowUp") setFocus(Math.max(focus - 1, 0));
+      else if (key === "ArrowDown") setFocus(Math.min(focus + 1, channels.length - 1));
+      else if (key === "Enter") start(channels[focus]);
+      else return false;
+    } else return false;
+    return true;
+  };
+
+  // Listeners registered once read the latest closures through this ref.
+  const keyRef = useRef({ onKey, channels, all, start });
+  keyRef.current = { onKey, channels, all, start };
+
+  useEffect(
+    () =>
+      tuner.subscribe((e) => {
+        if (e.type === "key") return void keyRef.current.onKey(e.key);
+        const a = attempt.current;
+        // A late answer for an abandoned tune is ignored; a stream that dies while playing (the HLS tuner gave up recovering) is not.
+        if (!a || !(phaseRef.current === "tuning" || (phaseRef.current === "playing" && e.type === "failed")))
+          return;
+        const source = a.order[a.i];
+        // A tuner that names the source it answered for must not have a stale answer applied to the channel now on air.
+        if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source))
+          return;
+        if (e.type === "playing") {
+          reportEvent({ event: "started", channelId: a.channel.id, source });
+          flashBanner();
+          return setPhaseBoth("playing");
+        }
+        reportEvent({ event: "source_error", channelId: a.channel.id, source, reason: e.reason });
+        if (a.i + 1 < a.order.length) {
+          a.i++;
+          reportEvent({ event: "fallback", channelId: a.channel.id, source: a.order[a.i], reason: e.reason });
+          setPhaseBoth("tuning");
+          tuneCurrent();
+        } else {
+          reportEvent({ event: "unavailable", channelId: a.channel.id, source, reason: e.reason });
+          tuner.stop();
+          clearTimeout(bannerTimer.current);
+          setPhaseBoth("unavailable");
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }),
+    [tuner],
+  );
+
+  // Leaving the screen releases the tuner.
+  useEffect(
+    () => () => {
+      tuner.stop();
+      clearTimeout(digits.current.timer);
+      clearTimeout(bannerTimer.current);
+    },
+    [tuner],
+  );
+
+  // The tuner paints below the page while a channel is on.
+  useEffect(() => {
+    document.body.classList.toggle("iptv-live", phase === "tuning" || phase === "playing");
+    return () => document.body.classList.remove("iptv-live");
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase === "list" && !toolbar.current?.contains(document.activeElement))
+      box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
+  }, [focus, phase, channels.length]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (keyRef.current.onKey(keyName(e))) e.preventDefault();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  const typedBanner = typed && (
+    <p className="iptv-live-banner" role="status">
+      {typed}
+    </p>
+  );
+  const sleepLabel = sleep ? Math.max(1, Math.ceil((sleep.end - time) / 60000)) + " min" : "Off";
+  const back =
+    "?view=tv&room=" +
+    encodeURIComponent(frame.roomNumber) +
+    (frame.tv ? "&tv=" + encodeURIComponent(frame.tv) : "");
+  if (phase === "tuning" || phase === "playing") {
+    return (
+      <>
+        {tuner.preview && (
+          <div className="air-preview">
+            <Signal radio={current?.kind === "RADIO"} />
+            <small>Browser preview · Room {frame.roomNumber}</small>
+            <strong>{current?.name}</strong>
+            <span>Live TV plays on the hotel TV</span>
+            <div>
+              <button onClick={() => step(-1)}>− Channel</button>
+              <button onClick={leavePlayback}>Back to guide</button>
+              <button onClick={() => step(1)}>+ Channel</button>
+            </div>
+          </div>
+        )}
+        {!typed && (banner || phase === "tuning") && (
+          <p className="iptv-live-banner" role="status">
+            {current?.number} {current?.name}
+            {phase === "tuning" ? " · Tuning…" : ""}
+            {sleep ? " · Sleep in " + sleepLabel : ""}
+          </p>
+        )}
+        {typedBanner}
+      </>
+    );
+  }
+
+  const selected = channels[focus];
+  const listings = guide.data;
+  const featured = selected && nowNext(listings?.[selected.id], time);
+  const hasTimes = channels.some((c) => listings?.[c.id]?.length);
+  const radio = selected?.kind === "RADIO";
+  return (
+    <div className="air" data-motion={frame.theme.motion !== false} data-radio={radio}>
+      {typedBanner}
+      <header ref={toolbar}>
+        <div className="air-head">
+          <a className="tv-sub-back" href={back}>
+            ‹ TV home
+          </a>
+          <h1>{frame.tile.label}</h1>
+          <span className="air-room">Room {frame.roomNumber}</span>
+          {castTile && (
+            <a className="live-cast" ref={cast} href={tileHref(castTile, frame.roomNumber, frame.tv)}>
+              <CastBrandIcon size={24} /> Cast to this TV
+            </a>
+          )}
+          <time>{formatTime(time)}</time>
+        </div>
+        <div className="air-tools" hidden={phase !== "list"}>
+          {(["All", "TV", "RADIO"] as const).map((k) => (
+            <button
+              key={k}
+              aria-pressed={filter === k}
+              onClick={() => {
+                setFocus(0);
+                setFilter(k);
+              }}
+            >
+              {k === "RADIO" ? "Radio" : k === "TV" ? "TV" : "All channels"}{" "}
+              <span>{k === "All" ? all.length : all.filter((c) => c.kind === k).length}</span>
+            </button>
+          ))}
+          <button
+            className="air-sleep"
+            onClick={cycleSleep}
+            title="Stop playback and return to the guide after 15, 30, 60 or 90 minutes"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+              <path d="M10 3a9 9 0 1 0 11 11A8 8 0 0 1 10 3Z" />
+            </svg>
+            Sleep timer · {sleepLabel}
+          </button>
+        </div>
+      </header>
+      {phase === "unavailable" ? (
+        <section className="air-out">
+          <p role="alert">{tuner.lastMessage || "This channel isn't available right now."}</p>
+          <button onClick={() => current && start(current)}>Try again</button>{" "}
+          <button onClick={leavePlayback}>Back to guide</button>
+        </section>
+      ) : (
+        <>
+          <section className="air-feature">
+            <Signal radio={radio} />
+            {selected && (
+              <div key={selected.id} className="air-caption">
+                <small>
+                  {radio ? "Radio" : "Television"} &nbsp; / &nbsp; CH{" "}
+                  {String(selected.number).padStart(2, "0")}
+                </small>
+                <h2>{featured?.now?.title || selected.name}</h2>
+                {featured?.now && (
+                  <div>
+                    {selected.name} · {formatTime(featured.now.startsAt)} – {formatTime(featured.now.endsAt)}
+                  </div>
+                )}
+                <button onClick={() => start(selected)} tabIndex={-1}>
+                  ▶ &nbsp; {radio ? "Listen" : "Watch"} {tuner.preview ? "preview" : "now"}
+                </button>
+              </div>
+            )}
+          </section>
+          <div className="air-info" role="status">
+            {notice ||
+              (lineup.failing
+                ? lineup.data
+                  ? "Reconnecting · Showing saved channels"
+                  : "Live TV isn't available right now."
+                : !lineup.data
+                  ? "Loading channels…"
+                  : !channels.length
+                    ? all.length
+                      ? "No channels in this category."
+                      : hls
+                        ? "Live TV isn't available on this TV yet."
+                        : "No channels are available right now."
+                    : guide.failing
+                      ? "Refreshing programme information…"
+                      : hasTimes
+                        ? "Programme guide"
+                        : "Channel guide · Programme times unavailable")}
+            <span>↑ ↓ Browse　 OK Select　 0–9 Tune</span>
+          </div>
+          {!!channels.length && (
+            <div ref={box} className="air-body">
+              {hasTimes && (
+                <div className="air-columns">
+                  <span>Channel</span>
+                  <span>On now</span>
+                  <span>Up next</span>
+                </div>
+              )}
+              <ul className="air-list" aria-label="Channel lineup">
+                {channels.map((c, i) => {
+                  const { now, next } = nowNext(listings?.[c.id], time);
+                  return (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        className="air-row"
+                        aria-current={focus === i}
+                        data-i={i}
+                        tabIndex={focus === i ? 0 : -1}
+                        onFocus={() => setFocus(i)}
+                        onClick={() => start(c)}
+                      >
+                        <span>
+                          <b>{String(c.number).padStart(2, "0")}</b>
+                          {c.name}
+                        </span>
+                        {hasTimes ? (
+                          <>
+                            <span>
+                              {now ? (
+                                <>
+                                  {now.title}
+                                  <progress
+                                    value={time - Date.parse(now.startsAt)}
+                                    max={Date.parse(now.endsAt) - Date.parse(now.startsAt)}
+                                  />
+                                </>
+                              ) : (
+                                "—"
+                              )}
+                            </span>
+                            <span>
+                              {next ? (
+                                <>
+                                  {formatTime(next.startsAt)} · {next.title}
+                                </>
+                              ) : (
+                                "—"
+                              )}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="air-type">{c.kind === "RADIO" ? "Radio" : "TV"}</span>
+                            <span className="air-indicator" aria-hidden>
+                              {focus === i ? (
+                                <>
+                                  {Array.from({ length: 9 }, (_, j) => (
+                                    <i key={j} style={{ animationDelay: -j * 0.13 + "s" }} />
+                                  ))}
+                                </>
+                              ) : (
+                                "›"
+                              )}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+const clock = new Intl.DateTimeFormat("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false });
+function formatTime(input: number | string) {
+  return clock.format(new Date(input));
+}
+
+// Decorative spectrum. No stream is opened until a guest selects a channel.
+function Signal({ radio }: { radio: boolean }) {
+  return (
+    <svg aria-hidden className="air-signal" viewBox="0 0 800 300" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="spectrum">
+          <stop stopColor="#6e61ff" stopOpacity="0" />
+          <stop offset=".34" stopColor={radio ? "#06cfcb" : "#7462ff"} />
+          <stop offset=".68" stopColor={radio ? "#bbfa66" : "#ff64cd"} />
+          <stop offset="1" stopColor={radio ? "#5e93ff" : "#ffab58"} />
+        </linearGradient>
+      </defs>
+      {[0, 1, 2].map((group) => (
+        <g key={group} stroke="url(#spectrum)" fill="none">
+          {Array.from({ length: 15 }, (_, i) => {
+            const n = i + group * 15;
+            return (
+              <path
+                key={n}
+                d={`M0 ${220 - n * 2}C190 ${30 + n * 5} 225 ${350 - n * 9} 390 ${153 + n * 2}S560 ${-65 + n * 6} 830 ${132 + n * 2.8}`}
+              />
+            );
+          })}
+        </g>
+      ))}
+    </svg>
+  );
+}

@@ -1,0 +1,4 @@
+{
+  "url": "https://monitoring.example.net/appliance-events",
+  "token": "REPLACE_WITH_WEBHOOK_BEARER_TOKEN"
+}

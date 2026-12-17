@@ -7,6 +7,7 @@ Requires=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=45min
 ExecStart=/opt/casting-platform/load-images.sh
 
 [Install]

@@ -45,3 +45,23 @@ iproute2
 
 # growpart, used by grow-persistence to fill the disk on every boot
 cloud-guest-utils
+
+# Encrypted appliance backups and backup health reporting
+age
+python3
+qemu-system-x86
+# Docker loads its container profile when the verification guest boots.
+apparmor
+
+# iptv-hls repackages IPTV into HLS
+ffmpeg
+intel-media-va-driver-non-free
+i965-va-driver
+mesa-va-drivers
+vainfo
+
+# A/B slots use the Debian updater service, verity bundle reader and GRUB environment tool.
+rauc
+rauc-service
+grub-common
+squashfs-tools

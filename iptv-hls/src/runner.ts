@@ -1,0 +1,278 @@
+import { spawn as cpSpawn } from "node:child_process";
+import type { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import type { Readable } from "node:stream";
+import type { Encoder } from "./encoder.js";
+import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
+
+export type Proc = EventEmitter & { kill(signal?: NodeJS.Signals): boolean; stderr?: Readable | null };
+export type SpawnFn = (args: string[]) => Proc;
+export type StartRequest = { sources: { url: string; audioIsAac: boolean; video: "copy" | "convert" }[]; kind: "TV" | "RADIO"; interfaceName: string | null };
+export type State = "starting" | "ready" | "failed" | "stopped";
+
+const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
+const POLL_MS = 250;
+const KILL_GRACE_MS = 2000;
+const LOG_LINES_PER_MIN = 20;
+const CONVERT_FIRST_SEGMENT_MS = 12_000;
+const HW_FAULT_REASON = "The hardware encoder failed on a channel; using software until the service restarts.";
+
+const realSpawn: SpawnFn = (args) => cpSpawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+
+type Channel = {
+  id: string;
+  req: StartRequest;
+  addr: string;
+  index: number;
+  state: "starting" | "ready" | "failed";
+  proc: Proc | null;
+  poll?: NodeJS.Timeout;
+  first?: NodeJS.Timeout;
+  idle?: NodeJS.Timeout;
+  log: { since: number; lines: number };
+};
+
+export class Runner {
+  private spawn: SpawnFn;
+  private root: string;
+  private now: () => number;
+  private max: number;
+  private firstSegmentMs: number;
+  private idleMs: number;
+  private ifaceAddress: (name: string) => string | null;
+  private testInput: boolean;
+  private minFreeBytes: number;
+  private freeBytes: () => number;
+  private encoder: Encoder;
+  private cores: number;
+  private maxConversions: number | "auto" = "auto";
+  private channels = new Map<string, Channel>();
+
+  constructor(opts: { spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
+    ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number;
+    encoder?: Encoder; cores?: number }) {
+    this.spawn = opts.spawn ?? realSpawn;
+    this.root = opts.root;
+    this.now = opts.now ?? Date.now;
+    this.max = opts.maxChannels;
+    this.firstSegmentMs = opts.firstSegmentMs ?? 10_000;
+    this.idleMs = opts.idleMs ?? 60_000;
+    this.ifaceAddress = opts.ifaceAddress;
+    this.testInput = opts.testInput ?? false;
+    this.minFreeBytes = opts.minFreeBytes ?? 64 * 1024 * 1024;
+    this.encoder = opts.encoder ?? { encoder: "software" };
+    this.cores = opts.cores ?? os.availableParallelism();
+    this.freeBytes = opts.freeBytes ?? (() => { mkdirSync(this.root, { recursive: true }); const f = statfsSync(this.root); return f.bavail * f.bsize; });
+  }
+
+  start(id: string, req: StartRequest): "started" | "running" | "busy" | "no-interface" {
+    const existing = this.channels.get(id);
+    if (existing && existing.state !== "failed") {
+      this.touch(id);
+      return "running";
+    }
+    const addr = this.testInput ? "127.0.0.1" : req.interfaceName ? this.ifaceAddress(req.interfaceName) : null;
+    if (!addr) return "no-interface";
+    // The segment root is a RAM-backed tmpfs: a new channel must not start where ffmpeg could not write.
+    // Channels still starting haven't filled their segment window yet: hold ~32 MB each for them.
+    const starting = [...this.channels.values()].filter((c) => c.state === "starting").length;
+    if (this.running() >= this.max || (converts(req, 0) && this.converting() >= this.resolvedMaxConversions())
+      || this.freeBytes() - starting * 32 * 1024 * 1024 < this.minFreeBytes) return "busy";
+    if (existing) {
+      this.clearTimers(existing);
+      clearTimeout(existing.idle);
+    }
+    const ch: Channel = { id, req, addr, index: 0, state: "starting", proc: null, log: { since: this.now(), lines: 0 } };
+    this.channels.set(id, ch);
+    this.touch(id);
+    this.launch(ch);
+    return "started";
+  }
+
+  touch(id: string): void {
+    const ch = this.channels.get(id);
+    if (!ch) return;
+    clearTimeout(ch.idle);
+    ch.idle = setTimeout(() => void this.stop(id), this.idleMs);
+  }
+
+  state(id: string): State {
+    return this.channels.get(id)?.state ?? "stopped";
+  }
+
+  file(id: string, name: string): string | null {
+    if (!FILE.test(name) || !this.channels.has(id)) return null;
+    const p = path.join(this.dir(id), name);
+    return existsSync(p) ? p : null;
+  }
+
+  async stop(id: string): Promise<void> {
+    const ch = this.channels.get(id);
+    if (!ch) return;
+    this.channels.delete(id);
+    this.clearTimers(ch);
+    clearTimeout(ch.idle);
+    const proc = ch.proc;
+    ch.proc = null;
+    if (proc) await kill(proc);
+    rmSync(this.dir(id), { recursive: true, force: true });
+  }
+
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.channels.keys()].map((id) => this.stop(id)));
+  }
+
+  setMax(n: number): void {
+    this.max = n;
+  }
+
+  setMaxConversions(n: number | "auto"): void {
+    this.maxConversions = n;
+  }
+
+  status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number; autoMaxConversions: number;
+    channels: { id: string; state: string; source: string; converted: boolean }[] } {
+    return {
+      running: this.running(),
+      max: this.max,
+      encoder: this.encoder.encoder,
+      ...(this.encoder.reason ? { encoderReason: this.encoder.reason } : {}),
+      converting: this.converting(),
+      maxConversions: this.resolvedMaxConversions(),
+      autoMaxConversions: this.autoMaxConversions(),
+      channels: [...this.channels.values()].map((c) => {
+        const i = Math.min(c.index, c.req.sources.length - 1);
+        return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i) };
+      }),
+    };
+  }
+
+  private running(): number {
+    return [...this.channels.values()].filter((c) => c.state !== "failed").length;
+  }
+
+  private converting(): number {
+    return [...this.channels.values()].filter((c) => c.state !== "failed" && converts(c.req, c.index)).length;
+  }
+
+  private resolvedMaxConversions(): number {
+    return this.maxConversions !== "auto" ? this.maxConversions : this.autoMaxConversions();
+  }
+
+  private autoMaxConversions(): number {
+    return this.encoder.encoder === "hardware" ? 8 : Math.max(1, Math.floor(this.cores / 2));
+  }
+
+  private dir(id: string): string {
+    return path.join(this.root, id);
+  }
+
+  private clearTimers(ch: Channel): void {
+    clearInterval(ch.poll);
+    clearTimeout(ch.first);
+  }
+
+  private launch(ch: Channel): void {
+    const dir = this.dir(ch.id);
+    if (ch.index >= ch.req.sources.length) {
+      rmSync(dir, { recursive: true, force: true });
+      ch.state = "failed";
+      return;
+    }
+    // Mid-stream (was ready): keep the old segments and playlist for players, continue numbering after them.
+    const startNumber = ch.state === "ready" ? nextSegment(dir) : undefined;
+    if (startNumber === undefined) {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      ch.state = "starting";
+    }
+    const playlist = path.join(dir, "index.m3u8");
+    const src = ch.req.sources[ch.index];
+    const convert = converts(ch.req, ch.index);
+    // Only a hardware conversion uses VAAPI, so only its stderr can name a hardware fault.
+    const hardware = convert && this.encoder.encoder === "hardware";
+    let hwFault = false;
+    // Once this process has written its first segment the hardware works; routine "[h264_vaapi @ ...]" warnings
+    // and a later exit are a source problem, not a hardware fault.
+    let produced = false;
+    const proc = this.spawn(ffmpegArgs({ source: src.url, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, outDir: dir,
+      testInput: this.testInput, startNumber, video: src.video, encoder: this.encoder.encoder }));
+    ch.proc = proc;
+    proc.once("exit", () => exited.add(proc));
+    // Only the current process of a live channel may move it on; killed or replaced ones are ignored.
+    const current = () => this.channels.get(ch.id) === ch && ch.proc === proc;
+    const next = () => {
+      this.clearTimers(ch);
+      ch.proc = null;
+      ch.index++;
+      this.launch(ch);
+    };
+    // A hardware fault line can trail "exit" (ffmpeg dies within a second of a VAAPI init failure), so a hardware
+    // conversion decides once stderr has ended too. Others decide on exit, as before. Decide at most once.
+    let hasExited = false;
+    let stderrEnded = !hardware || !proc.stderr;
+    let decided = false;
+    const settle = () => {
+      if (decided || !hasExited || !stderrEnded) return;
+      decided = true;
+      if (!current()) return;
+      if (!hwFault || produced) return next();
+      // The encoder, not the source, failed: the whole service drops to software and this source restarts at once.
+      console.error(`[${ch.id}] hardware encoder fault; switching to software`);
+      this.encoder = { encoder: "software", reason: HW_FAULT_REASON };
+      this.clearTimers(ch);
+      ch.proc = null;
+      this.launch(ch);
+    };
+    proc.on("exit", () => { hasExited = true; settle(); });
+    proc.on("error", (err) => { console.error(`[${ch.id}] ffmpeg: ${err.message}`); if (current()) next(); });
+    if (proc.stderr) readline.createInterface({ input: proc.stderr }).on("line", (line) => {
+      if (hardware && !produced && HW_FAULT.test(line)) hwFault = true;
+      this.logLine(ch, line);
+    }).on("close", () => { stderrEnded = true; settle(); });
+    ch.poll = setInterval(() => {
+      // After a switch the old playlist is still there; wait until it lists the new source's first segment.
+      if (current() && existsSync(playlist) && (startNumber === undefined || readFileSync(playlist, "utf8").includes(`seg${startNumber}.ts`))) {
+        ch.state = "ready";
+        produced = true;
+        this.clearTimers(ch);
+      }
+    }, POLL_MS);
+    ch.first = setTimeout(() => {
+      if (!current()) return;
+      this.clearTimers(ch);
+      ch.proc = null;
+      void kill(proc).then(() => { if (this.channels.get(ch.id) === ch && ch.proc === null) { ch.index++; this.launch(ch); } });
+    }, convert ? CONVERT_FIRST_SEGMENT_MS : this.firstSegmentMs);
+  }
+
+  private logLine(ch: Channel, line: string): void {
+    const t = this.now();
+    if (t - ch.log.since >= 60_000) ch.log = { since: t, lines: 0 };
+    if (ch.log.lines++ < LOG_LINES_PER_MIN) console.error(`[${ch.id}] ${line}`);
+  }
+}
+
+const exited = new WeakSet<Proc>();
+
+function converts(req: StartRequest, index: number): boolean {
+  return req.kind === "TV" && req.sources[index]?.video === "convert";
+}
+
+function nextSegment(dir: string): number {
+  const ns = readdirSync(dir).map((f) => /^seg(\d{1,9})\.ts$/.exec(f)?.[1]).filter((n) => n !== undefined).map(Number);
+  return ns.length ? Math.max(...ns) + 1 : 0;
+}
+
+// SIGTERM, then SIGKILL after 2 s; resolves once the process has exited.
+function kill(proc: Proc): Promise<void> {
+  return new Promise((resolve) => {
+    if (exited.has(proc)) return resolve();
+    const timer = setTimeout(() => proc.kill("SIGKILL"), KILL_GRACE_MS);
+    proc.once("exit", () => { clearTimeout(timer); resolve(); });
+    proc.kill("SIGTERM");
+  });
+}

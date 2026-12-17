@@ -4,6 +4,7 @@ import {
   dnsmasqConf,
   guestNetFrom,
   nftRuleset,
+  isBestEffort,
   tcAddDevice,
   tcChangeDevice,
   tcDelDevice,
@@ -110,6 +111,18 @@ describe("tc commands", () => {
     expect(joined.some((c) => c.includes("redirect dev ifb-guest"))).toBe(true);
   });
 
+  it("sends hotel TV (appliance port 4000) to the unshaped class before any device filter", () => {
+    const joined = tcSetupCommands(net).map((c) => c.join(" "));
+    const filter = `tc filter add dev port2 parent 1: protocol ip prio 1 u32 match ip src ${net.gatewayIp}/32 match ip sport 4000 0xffff flowid 1:1`;
+    expect(joined).toContain(filter);
+    expect(joined.indexOf(filter)).toBeGreaterThan(joined.indexOf("tc class add dev port2 parent 1: classid 1:1 htb rate 10gbit"));
+    expect(isBestEffort(filter.split(" "))).toBe(false);
+  });
+
+  it("keeps prio 1 for that filter: the gateway address is never a device", () => {
+    expect(() => tcAddDevice(net, { ...A, ip: net.gatewayIp })).toThrow();
+  });
+
   it("gives a device its own class, leaf and filter in both directions", () => {
     const joined = tcAddDevice(net, A).map((c) => c.join(" "));
     expect(joined).toContain("tc class add dev port2 parent 1: classid 1:25 htb rate 10000kbit ceil 10000kbit");
@@ -136,4 +149,9 @@ describe("tc commands", () => {
       "tc class del dev ifb-guest classid 1:25",
     ]);
   });
+});
+
+it("derives the captive portal and DHCP pool from the active guest port",()=>{
+ const net=guestNetFrom([{role:"WAN",interfaceName:"port6"},{role:"HOTSPOT",interfaceName:"port4",subnet:"10.22.0.0/22"}]);
+ expect(net).toMatchObject({gatewayIp:"10.22.0.1",poolStart:"10.22.0.10",poolEnd:"10.22.3.250",portalUrl:"http://10.22.0.1:5173/?view=portal"});
 });

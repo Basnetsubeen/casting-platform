@@ -1,0 +1,128 @@
+import { createHash } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { AttemptLimiter } from "../attempt-limiter.js";
+import { fromGuestWifi } from "../guest-network.js";
+import { occupied } from "./occupied.js";
+import { roomTvFor } from "./token.js";
+import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
+
+const id = z.string().min(1).max(80);
+const command = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("request"), optionId: id }).strict(),
+  z.object({ type: z.literal("cancel"), id }).strict(),
+  z.object({ type: z.literal("read"), id }).strict(),
+  z.object({ type: z.literal("wake"), at: z.string().datetime().nullable() }).strict(),
+  z.object({ type: z.literal("snooze") }).strict(),
+  z.object({ type: z.literal("answer") }).strict(),
+  z.object({ type: z.literal("survey"), surveyId: id, answers: z.array(z.number().int().min(1).max(5)).min(1).max(5) }).strict(),
+]);
+const action = z.object({ stay: id, command }).strict();
+const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
+
+/** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
+export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
+  const commands = new AttemptLimiter(60, 60_000);
+
+  app.get("/api/tv/room", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
+    const found = await roomTvFor(db, req);
+    if (!found) return reply.unauthorized("Set up this TV.");
+    const { room } = found;
+    const now = new Date();
+    const vacant = { room: room.roomNumber, now, occupied: false, stay: null, options: [], requests: [], messages: [],
+      wakeUp: null, survey: null };
+    if (!occupied(room)) return vacant;
+    const [options, requests, messages, call, survey] = await Promise.all([
+      db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
+      db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
+        orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, createdAt: true, doneAt: true, source: true } }),
+      db.roomMessage.findMany({ where: { roomId: room.id, readAt: null }, orderBy: { sentAt: "desc" },
+        select: { id: true, title: true, body: true, sentAt: true } }),
+      db.wakeUpCall.findUnique({ where: { roomId: room.id } }),
+      db.survey.findFirst({ where: { isActive: true }, orderBy: { createdAt: "desc" } }),
+    ]);
+    const answered = survey && await db.surveyResponse.findUnique({
+      where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
+    const state = wakeState(call, now);
+    const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
+    const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
+    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages,
+      wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
+      survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
+  });
+
+  app.post("/api/tv/room/actions", async (req, reply) => {
+    if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
+    const parsed = action.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Invalid room action.");
+    const found = await roomTvFor(db, req);
+    if (!found) return reply.unauthorized("Set up this TV.");
+    if (commands.blocked(found.tv.id)) return reply.tooManyRequests("Please wait before trying again.");
+    commands.fail(found.tv.id);
+    const { stay, command } = parsed.data;
+    const roomId = found.room.id;
+    try {
+      return await db.$transaction(async tx => {
+      // Serialize with checkout (which rotates stayId) and with other TVs in the room.
+      const rows = await tx.$queryRaw<{ id: string; stayId: string }[]>`SELECT r.id, r."stayId" FROM "Room" r WHERE r.id = ${roomId} FOR UPDATE`;
+      if (rows[0]?.stayId !== stay) return reply.forbidden("This stay has ended.");
+      const room = await tx.room.findUniqueOrThrow({ where: { id: roomId } });
+      if (!occupied(room)) return reply.forbidden("Guest services open when you check in.");
+      const now = new Date();
+      switch (command.type) {
+        case "request": {
+          const option = await tx.requestOption.findFirst({ where: { id: command.optionId, isActive: true } });
+          if (!option) return reply.badRequest("Request unavailable.");
+          const recent = await tx.roomRequest.findFirst({ where: { roomId, source: "tv", createdAt: { gt: new Date(now.getTime() - 10_000) } },
+            orderBy: { createdAt: "desc" } });
+          if (recent) return reply.tooManyRequests("Please wait before trying again.");
+          if (await tx.roomRequest.count({ where: { roomId, doneAt: null } }) >= 10) return reply.conflict("Too many open requests.");
+          await tx.roomRequest.createMany({ data: [{ roomId, title: option.title, source: "tv" }], skipDuplicates: true });
+          break;
+        }
+        case "cancel": {
+          const result = await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });
+          if (!result.count) return reply.conflict("This request is no longer pending.");
+          break;
+        }
+        case "read": {
+          const message = await tx.roomMessage.findFirst({ where: { id: command.id, roomId } });
+          if (!message) return reply.notFound("Message not found.");
+          if (!message.readAt) await tx.roomMessage.update({ where: { id: message.id }, data: { readAt: now } });
+          break;
+        }
+        case "wake": {
+          const at = command.at ? new Date(command.at) : null;
+          if (at && !validWakeTime(at, now)) return reply.badRequest("Choose a time within the next day.");
+          await setWake(tx, roomId, at, "tv", now);
+          break;
+        }
+        case "snooze":
+        case "answer":
+          if (!await (command.type === "snooze" ? snooze : answer)(tx, roomId, now)) return reply.conflict("No wake-up call is ringing.");
+          break;
+        case "survey": {
+          const survey = await tx.survey.findUnique({ where: { id: command.surveyId } });
+          if (!survey?.isActive) return reply.badRequest("Survey unavailable.");
+          if (command.answers.length !== (survey.questions as string[]).length) return reply.badRequest("Answer every question.");
+          const key = stayKey(survey.id, room.stayId);
+          if (await tx.surveyResponse.findUnique({ where: { surveyId_stayKey: { surveyId: survey.id, stayKey: key } } })) {
+            return reply.conflict("Already answered.");
+          }
+          await tx.surveyResponse.create({ data: { surveyId: survey.id, stayKey: key, answers: command.answers } });
+          break;
+        }
+      }
+      return { ok: true };
+      });
+    } catch (err) {
+      // Another TV in the room answered the survey at the same moment.
+      if (command.type === "survey" && (err as { code?: string }).code === "P2002") return reply.conflict("Already answered.");
+      req.log.error({ err }, "tv room action failed");
+      return reply.serviceUnavailable("Could not confirm the change. Check the room and try again.");
+    }
+  });
+}

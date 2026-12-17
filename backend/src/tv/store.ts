@@ -127,8 +127,10 @@ export class MemoryTvStore implements TvStore {
 
 const asTheme = (r: { id: string; name: string; version: number; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ThemeRow =>
   ({ id: r.id, name: r.name, version: r.version, draft: r.draft as ThemeJson, published: r.published as ThemeJson | null, publishedAt: r.publishedAt });
-const asClass = (r: { id: string; name: string; version: number; isDefault: boolean; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ClassRow =>
-  ({ id: r.id, name: r.name, version: r.version, isDefault: r.isDefault, draft: r.draft as ClassJson, published: r.published as ClassJson | null, publishedAt: r.publishedAt });
+// Classes stored before liveTv existed have no key; default it on read.
+const withLiveTv = (j: ClassJson): ClassJson => ({ ...j, liveTv: j.liveTv ?? "off" });
+export const asClass = (r: { id: string; name: string; version: number; isDefault: boolean; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ClassRow =>
+  ({ id: r.id, name: r.name, version: r.version, isDefault: r.isDefault, draft: withLiveTv(r.draft as ClassJson), published: r.published ? withLiveTv(r.published as ClassJson) : null, publishedAt: r.publishedAt });
 
 function jsonPatch(patch: Patch<ThemeRow> | Patch<ClassRow>) {
   const { draft, published, ...rest } = patch;

@@ -49,13 +49,7 @@ export function NavIcon({ name }: { name: string }) {
         </svg>
       );
     case "cast":
-      return (
-        <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
-          <path d="M3 18a7 7 0 0 1 7-7M3 14a3 3 0 0 1 3-3" />
-          <circle cx="4" cy="20" r="1.5" fill="currentColor" stroke="none" />
-          <rect x="14" y="5" width="7" height="5" rx="1" />
-        </svg>
-      );
+      return <CastBrandIcon size={28} />;
     case "weather":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
@@ -74,7 +68,7 @@ export function NavIcon({ name }: { name: string }) {
     case "services":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>
-          <path d="M4 17h16M6 17a6 6 0 0 1 12 0M12 7v4M10 7h4" />
+          <path d="M2 19h20M3 16a9 9 0 1 1 18 0ZM12 7V4m-2 0h4M7 13q1-2 3-2.5" />
         </svg>
       );
     case "events":
@@ -136,10 +130,8 @@ export function CastBrandIcon({ size = 36 }: { size?: number }) {
       aria-hidden
       style={{ flexShrink: 0 }}
     >
-      <path
-        fill="currentColor"
-        d="M8 38v-6h4c5 0 10-4 10-10s-5-10-10-10H8V6h4c8 0 14 6 14 14s-6 14-14 14H8zm28-14c0 3-2 5-5 5s-5-2-5-5 2-5 5-5 5 2 5 5z"
-      />
+      <path d="M5 14V8h38v31H25M5 21a18 18 0 0 1 18 18M5 29a10 10 0 0 1 10 10" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/>
+      <circle cx="6" cy="38" r="3" fill="currentColor" />
     </svg>
   );
 }
