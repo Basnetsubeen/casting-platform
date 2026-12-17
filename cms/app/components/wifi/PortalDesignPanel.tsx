@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { backendUrl, tvAppOrigin } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import "./studio.css";
 import { prepareImage } from "./prepareImage";
 import type { LogoAlign, Plan, PortalFont, PortalLayout, PortalSettings, PortalTheme } from "./shared";
 
@@ -20,7 +21,7 @@ const kb = (n: number) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} kB` : `${(
 
 const LAYOUTS: { id: PortalLayout; label: string; hint: string }[] = [
   { id: "card", label: "Card", hint: "A card centred over your photo" },
-  { id: "cover", label: "Cover", hint: "Full-screen photo, sign-in at the bottom" },
+  { id: "cover", label: "Cover", hint: "Full-bleed photo and floating form" },
   { id: "split", label: "Split", hint: "Photo beside the sign-in form" },
 ];
 
@@ -54,11 +55,38 @@ export default function PortalDesignPanel() {
   const [uploading, setUploading] = useState<"logoAssetId" | "backgroundAssetId" | null>(null);
   const [photoMax, setPhotoMax] = useState(1920);
   const frame = useRef<HTMLIFrameElement>(null);
+  const [saved, setSaved] = useState<PortalSettings | null>(null);
+  const [tab, setTab] = useState("Style");
+  const [connected, setConnected] = useState(false);
+  const [previewMethod, setPreviewMethod] = useState<PortalSettings["primaryMethod"] | "">("");
+  const [desktop, setDesktop] = useState(false);
+  const [width, setWidth] = useState(390);
+  const [ready, setReady] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const loaded = !!form;
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  const origin = typeof window !== "undefined" && !process.env.NEXT_PUBLIC_TV_APP_URL
+    ? window.location.protocol + "//" + window.location.hostname + ":5173" : tvAppOrigin;
+
+  useEffect(() => {
+    if (!stage.current) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(stage.current);
+    return () => observer.disconnect();
+  }, [loaded]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   useEffect(() => {
     if (!token) return;
     Promise.all([api<PortalSettings>(token, "/api/wifi/portal"), api<Plan[]>(token, "/api/wifi/plans")]).then(
       ([s, plans]) => {
+        setSaved(s);
         setForm(s);
         setPlans(plans.filter((p) => p.active));
         const free = plans.find((p) => p.isFreePlan && p.active);
@@ -71,21 +99,26 @@ export default function PortalDesignPanel() {
   const send = useCallback(() => {
     if (!form) return;
     const config = { ...form, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", freePlan };
-    frame.current?.contentWindow?.postMessage({ type: "portal-preview", config }, tvAppOrigin);
-  }, [form, freePlan]);
+    frame.current?.contentWindow?.postMessage({ type: "portal-preview", config, connected, method: previewMethod || form.primaryMethod }, origin);
+  }, [form, freePlan, connected, origin, previewMethod]);
 
   useEffect(send, [send]);
   useEffect(() => {
-    const onReady = (e: MessageEvent) => e.origin === tvAppOrigin && e.data?.type === "portal-preview-ready" && send();
+    const onReady = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow || e.origin !== origin || e.data?.type !== "portal-preview-ready") return;
+      setReady(true);
+      send();
+    };
     window.addEventListener("message", onReady);
     return () => window.removeEventListener("message", onReady);
-  }, [send]);
+  }, [send, origin]);
 
   if (!form) {
     return message ? <p className="notice notice-error">{message.text}</p> : <div className="empty">Loading…</div>;
   }
 
   const set = <K extends keyof PortalSettings>(key: K, value: PortalSettings[K]) => {
+    if (key === "primaryMethod" || key.startsWith("method")) setPreviewMethod("");
     setForm((f) => f && { ...f, [key]: value });
     setMessage(null);
   };
@@ -110,10 +143,12 @@ export default function PortalDesignPanel() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!token || !form) return;
+    if (!token || !form || uploading || busy || !dirty || invalid) return;
     setBusy(true);
     try {
-      setForm(await api<PortalSettings>(token, "/api/wifi/portal", { method: "PUT", body: form }));
+      const result = await api<PortalSettings>(token, "/api/wifi/portal", { method: "PUT", body: form });
+      setForm(result);
+      setSaved(result);
       setMessage({ ok: true, text: "Saved. Guests see the new page on their next visit." });
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });
@@ -124,26 +159,110 @@ export default function PortalDesignPanel() {
 
   const lowContrast = isHex(form.brandColor) && contrastOnWhite(form.brandColor) < 3;
 
+  const invalid =
+    !form.hotelName.trim() ? "Enter a hotel name in Welcome." :
+    !isHex(form.brandColor) ? "Choose a six-digit brand colour in Style." :
+    !form.methodCode && !form.methodRoom && !(form.methodTerms && freePlan) ? "Enable a sign-in method with an available plan." :
+    form.methodRoom && !plans.some(p => p.id === form.roomPlanId) ? "Choose an active room plan in Sign-in." :
+    form.methodTerms && !form.termsText.trim() ? "Enter terms of use in Sign-in." : "";
+  const scale = Math.min(1, width / (desktop ? 1280 : 390));
+  const field = (key: keyof PortalSettings, label: string, maxLength: number, optional = false) => (
+    <label className="field"><span>{label}</span>
+      <input className="input" value={String(form[key] ?? "")} required={!optional} maxLength={maxLength}
+        onChange={e => set(key, e.target.value)} />
+    </label>
+  );
+  const toggle = (key: keyof PortalSettings, label: string) => (
+    <label className="toggle"><input type="checkbox" checked={!!form[key]} onChange={e => set(key, e.target.checked)} /><span>{label}</span></label>
+  );
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-start" }}>
-      <form className="panel" style={{ flex: "1 1 360px", maxWidth: 520, padding: 20, display: "grid", gap: 16 }} onSubmit={save}>
-        <div>
-          <h2 className="panel-title">Portal design</h2>
-          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>The page guests see when they join the Wi-Fi</div>
+    <div className="ps-grid">
+      <form className="ps-editor" onSubmit={save} onInvalid={event => {
+        const pane = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab;
+        if (pane) setTab(pane);
+      }}>
+        <button type="button" className="ps-jump btn btn-sm" onClick={() => stage.current?.closest("aside")?.scrollIntoView()}>Show live preview ↓</button>
+        <div role="group" className="ps-tabs" aria-label="Edit portal">
+          {["Style", "Welcome", "Sign-in", "Connected"].map(name =>
+            <button key={name} type="button" aria-pressed={tab === name} onClick={() => {
+              setTab(name); setConnected(name === "Connected"); setPreviewMethod("");
+            }}>{name}</button>
+          )}
         </div>
-        {message && <p className={`notice ${message.ok ? "notice-ok" : "notice-error"}`} role="status" style={{ margin: 0 }}>{message.text}</p>}
+        <fieldset disabled={busy} className="ps-options">
+        <section hidden={tab !== "Style"} data-tab="Style">
+          <h2>Choose a look</h2>
+          <div className="ps-looks">
+            {([
+              ["Dune", "#985038", "light", "cover", "pill"],
+              ["Lagoon", "#12615b", "light", "split", "soft"],
+              ["Midnight", "#dfb788", "dark", "card", "square"],
+            ] as const).map(([name, brandColor, theme, layout, buttonShape]) =>
+              <button type="button" key={name} onClick={() => {
+                setForm({ ...form, brandColor, theme, layout, buttonShape }); setMessage(null);
+              }} aria-pressed={form.brandColor === brandColor && form.theme === theme && form.layout === layout && form.buttonShape === buttonShape}>
+                <span style={{ background: "linear-gradient(140deg, " + brandColor + ", " + (theme === "dark" ? "#151622" : "#f8ecdb") + ")" }} />{name}
+              </button>
+            )}
+          </div>
+          <div className="muted">Presets change the palette, layout and button shape. Your content and photos stay in place.</div>
+        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="field" style={{ marginBottom: 8 }}>Layout</legend>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+            {LAYOUTS.map((l) => (
+              <label key={l.id} className={`panel choice-card${form.layout === l.id ? " is-selected" : ""}`}>
+                <input type="radio" name="layout" className="visually-hidden" checked={form.layout === l.id} onChange={() => set("layout", l.id)} />
+                <span style={{ display: "block", fontWeight: 600, fontSize: 14 }}>{l.label}</span>
+                <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 2 }}>{l.hint}</span>
+              </label>
+            ))}
+          </div>
+          {form.layout !== "card" && !form.backgroundAssetId && (
+            <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>This layout looks best with a background photo. Without one, the portal uses artwork in your brand colour.</p>
+          )}
+        </fieldset>
 
         <div className="form-grid">
           <label className="field">
-            <span>Hotel name</span>
-            <input className="input" required maxLength={80} value={form.hotelName} onChange={(e) => set("hotelName", e.target.value)} />
+            <span>Theme</span>
+            <select className="input" value={form.theme} onChange={(e) => set("theme", e.target.value as PortalTheme)}>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
           </label>
-          <label className="field">
-            <span>Wi-Fi name</span>
-            <input className="input" maxLength={32} value={form.networkName} onChange={(e) => set("networkName", e.target.value)} placeholder="Printed on code cards" />
+          <label className="toggle" style={{ alignSelf: "end", minHeight: 38 }}>
+            <input type="checkbox" checked={form.showSpeed} onChange={(e) => set("showSpeed", e.target.checked)} />
+            <span>Show Wi-Fi speed to guests</span>
           </label>
         </div>
 
+        <div className="form-grid">
+          <label className="field">
+            <span>Brand colour</span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input type="color" aria-label="Pick brand colour" value={isHex(form.brandColor) ? form.brandColor : "#1f6f5c"} onChange={(e) => set("brandColor", e.target.value)} style={{ width: 44, height: 38, padding: 2, border: "1px solid var(--line)", borderRadius: 8, background: "none" }} />
+              <input className="input mono" value={form.brandColor} onChange={(e) => set("brandColor", e.target.value)} aria-invalid={!isHex(form.brandColor)} />
+            </div>
+          </label>
+          <label className="field">
+            <span>Font</span>
+            <select className="input" value={form.font} onChange={(e) => set("font", e.target.value as PortalFont)}>
+              {FONTS.map((f) => (
+                <option key={f.id} value={f.id}>{f.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {lowContrast && (
+          <p className="notice" style={{ margin: 0 }}>This colour is hard to see on the white card. A darker shade keeps buttons and focus outlines visible.</p>
+        )}
+
+
+          <label className="field"><span>Button shape</span>
+            <select className="input" value={form.buttonShape} onChange={e => set("buttonShape", e.target.value as PortalSettings["buttonShape"])}>
+              <option value="pill">Pill</option><option value="soft">Rounded</option><option value="square">Square</option>
+            </select>
+          </label>
         <fieldset className="design-group">
           <legend>Logo</legend>
           <div className="design-media">
@@ -239,62 +358,46 @@ export default function PortalDesignPanel() {
           )}
         </fieldset>
 
-        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-          <legend className="field" style={{ marginBottom: 8 }}>Layout</legend>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
-            {LAYOUTS.map((l) => (
-              <label key={l.id} className={`panel choice-card${form.layout === l.id ? " is-selected" : ""}`}>
-                <input type="radio" name="layout" className="visually-hidden" checked={form.layout === l.id} onChange={() => set("layout", l.id)} />
-                <span style={{ display: "block", fontWeight: 600, fontSize: 14 }}>{l.label}</span>
-                <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 2 }}>{l.hint}</span>
-              </label>
-            ))}
-          </div>
-          {form.layout !== "card" && !form.backgroundAssetId && (
-            <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>This layout looks best with a background photo. Without one, the brand colour fills the space.</p>
-          )}
-        </fieldset>
-
+        </section>
+        <section hidden={tab !== "Welcome"} data-tab="Welcome">
+          <h2>Hotel and welcome</h2>
         <div className="form-grid">
           <label className="field">
-            <span>Theme</span>
-            <select className="input" value={form.theme} onChange={(e) => set("theme", e.target.value as PortalTheme)}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
+            <span>Hotel name</span>
+            <input className="input" required maxLength={80} value={form.hotelName} onChange={(e) => set("hotelName", e.target.value)} />
           </label>
-          <label className="toggle" style={{ alignSelf: "end", minHeight: 38 }}>
-            <input type="checkbox" checked={form.showSpeed} onChange={(e) => set("showSpeed", e.target.checked)} />
-            <span>Show Wi-Fi speed to guests</span>
+          <label className="field">
+            <span>Wi-Fi name</span>
+            <input className="input" maxLength={32} value={form.networkName} onChange={(e) => set("networkName", e.target.value)} placeholder="Printed on code cards" />
           </label>
         </div>
 
-        <div className="form-grid">
-          <label className="field">
-            <span>Brand colour</span>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input type="color" aria-label="Pick brand colour" value={isHex(form.brandColor) ? form.brandColor : "#1f6f5c"} onChange={(e) => set("brandColor", e.target.value)} style={{ width: 44, height: 38, padding: 2, border: "1px solid var(--line)", borderRadius: 8, background: "none" }} />
-              <input className="input mono" value={form.brandColor} onChange={(e) => set("brandColor", e.target.value)} aria-invalid={!isHex(form.brandColor)} />
-            </div>
-          </label>
-          <label className="field">
-            <span>Font</span>
-            <select className="input" value={form.font} onChange={(e) => set("font", e.target.value as PortalFont)}>
-              {FONTS.map((f) => (
-                <option key={f.id} value={f.id}>{f.label}</option>
-              ))}
+          {toggle("showNetwork", "Display the Wi-Fi name on the portal")}
+          {field("headline", "Welcome headline", 64, true)}
+          <label className="field"><span>Headline font</span>
+            <select className="input" value={form.headlineFont} onChange={e => set("headlineFont", e.target.value as PortalFont)}>
+              {FONTS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
             </select>
           </label>
-        </div>
-        {lowContrast && (
-          <p className="notice" style={{ margin: 0 }}>This colour is hard to see on the white card. A darker shade keeps buttons and focus outlines visible.</p>
-        )}
-
         <label className="field">
           <span>Welcome text</span>
           <textarea className="input" rows={2} maxLength={300} value={form.welcomeText} onChange={(e) => set("welcomeText", e.target.value)} />
         </label>
 
+          {toggle("showHelp", "Show a help button")}
+          {field("helpHeading", "Help button", 40)}
+          <label className="field"><span>Reception and support instructions</span>
+            <textarea className="input" rows={5} maxLength={600} required value={form.helpText} onChange={e => set("helpText", e.target.value)} />
+          </label>
+        </section>
+        <section hidden={tab !== "Sign-in"} data-tab="Sign-in">
+          <h2>Guest access</h2>
+          {form.methodTerms && !freePlan && <div className="notice">Free access is hidden until you activate a free plan under Plans.</div>}
+          <label className="field"><span>Preferred method when available</span>
+            <select className="input" value={form.primaryMethod} onChange={e => set("primaryMethod", e.target.value as PortalSettings["primaryMethod"])}>
+              <option value="terms">Free Wi-Fi</option><option value="room">Room number</option><option value="code">Access code</option>
+            </select>
+          </label>
         <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
           <legend className="field" style={{ marginBottom: 8 }}>Sign-in options</legend>
           <label className="toggle">
@@ -359,12 +462,27 @@ export default function PortalDesignPanel() {
             <span>Access code hint</span>
             <input className="input" maxLength={200} value={form.codeHint} onChange={(e) => set("codeHint", e.target.value)} />
           </label>
-          <label className="field">
-            <span>Message once online</span>
-            <input className="input" maxLength={200} value={form.onlineText} onChange={(e) => set("onlineText", e.target.value)} />
-          </label>
+          {field("codePlaceholder", "Code placeholder", 40)}
+          {field("planHeading", "Free heading (optional)", 65, true)}
+          {field("termsLabel", "Free tab", 24)}
+          {field("termsIntro", "Consent text before link", 64)}
+          {field("termsTitle", "Terms link", 60)}
+          {field("termsAccept", "Accept terms button", 40)}
+          {field("codeLabel", "Access code tab", 24)}
+          {field("roomLabel", "Room tab", 24)}
+          {field("roomField", "Room field", 40)}
+          {field("surnameField", "Surname field", 40)}
         </div>
+        <label className="field">
+          <span>Terms of use</span>
+          <textarea className="input" rows={6} maxLength={5000} value={form.termsText} onChange={(e) => set("termsText", e.target.value)} />
+        </label>
 
+        </section>
+        <section hidden={tab !== "Connected"} data-tab="Connected">
+          <h2>After sign-in</h2>
+          {field("onlineHeading", "Connected heading", 80)}
+          {field("onlineText", "Message once online", 200, true)}
         <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
           <legend className="field" style={{ marginBottom: 8 }}>After guests connect, also show</legend>
           <label className="toggle">
@@ -381,28 +499,58 @@ export default function PortalDesignPanel() {
           </label>
         </fieldset>
 
-        <label className="field">
-          <span>Terms of use</span>
-          <textarea className="input" rows={6} maxLength={5000} value={form.termsText} onChange={(e) => set("termsText", e.target.value)} />
-        </label>
-
-        <div>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !isHex(form.brandColor) || (!form.methodCode && !form.methodTerms && !form.methodRoom) || (form.methodRoom && !form.roomPlanId)}>
-            {busy ? "Saving…" : "Save"}
+          {toggle("welcomeTv", "Show live TV for eligible guests")}
+          <div className="form-grid">
+            {field("tvHeading", "TV button", 60)}
+            {field("castHeading", "Casting button", 80)}
+            {field("castNote", "Casting description", 160, true)}
+            {field("menusHeading", "Menu heading", 50)}
+            {field("pagesHeading", "Hotel information heading", 50)}
+          </div>
+        </section>
+        </fieldset>
+        <div className="ps-save">
+          {(invalid || message) && <div className={invalid || !message?.ok ? "notice notice-error" : "notice notice-ok"} role="status">{invalid || message?.text}</div>}
+          <span className="muted">{dirty ? "Unsaved changes" : "Saved"}</span>
+          <button type="button" className="btn btn-sm" disabled={!dirty || busy || !!uploading} onClick={() => { setForm(saved); setPreviewMethod(""); setMessage(null); }}>Revert</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !!uploading || !dirty || !!invalid}>
+            {busy ? "Saving…" : "Save changes"}
           </button>
         </div>
       </form>
-
-      <div style={{ position: "sticky", top: 16, flex: "0 1 390px" }}>
-        <div className="muted" style={{ fontSize: 13, marginBottom: 8 }}>Preview on a phone</div>
-        <iframe
-          ref={frame}
-          title="Portal preview"
-          src={`${tvAppOrigin}/?view=portal&preview=1`}
-          onLoad={send}
-          style={{ width: 390, maxWidth: "100%", height: 720, border: "1px solid var(--line)", borderRadius: 24, background: "#fff" }}
-        />
-      </div>
+      <aside className="ps-preview">
+        <div className="ps-toolbar">
+          <h2>Live preview</h2>
+          <button type="button" className="ps-jump btn btn-sm" onClick={e => e.currentTarget.closest(".ps-grid")?.scrollIntoView()}>Edit ↑</button>
+          <a href={origin + "/?view=portal"} target="_blank" rel="noopener noreferrer">Open saved portal ↗</a>
+        </div>
+        <div className="ps-toolbar">
+          <div role="group" className="ps-tabs" aria-label="Preview size">
+            <button type="button" aria-pressed={!desktop} onClick={() => setDesktop(false)}>Phone</button>
+            <button type="button" aria-pressed={desktop} onClick={() => setDesktop(true)}>Desktop</button>
+          </div>
+          <select className="input" aria-label="Preview screen" value={connected ? "connected" : previewMethod || "signin"} onChange={e => {
+            const choice = e.target.value;
+            setConnected(choice === "connected");
+            setPreviewMethod(choice === "code" || choice === "room" || choice === "terms" ? choice : "");
+          }}>
+            <option value="signin">Sign-in</option>
+            {form.methodTerms && freePlan && <option value="terms">Free Wi-Fi</option>}
+            {form.methodCode && <option value="code">Access code</option>}
+            {form.methodRoom && <option value="room">Room</option>}
+            <option value="connected">Connected</option>
+          </select>
+        </div>
+        <div className="ps-stage" ref={stage}>
+          {!ready && <div role="status">Waiting for the guest portal…</div>}
+          <div className="ps-frame" style={{ width: scale * (desktop ? 1280 : 390), height: scale * (desktop ? 800 : 844) }}>
+            <iframe ref={frame} title="Portal preview" src={origin + "/?view=portal&preview=1"} onLoad={send}
+              width={desktop ? 1280 : 390} height={desktop ? 800 : 844}
+              style={{ transform: "scale(" + scale + ")" }} />
+          </div>
+        </div>
+        <div className="muted">{connected ? "Sample connection. TV requires guest access. Links are disabled." : "Try the sign-in options here. Connecting is disabled in preview."}</div>
+      </aside>
     </div>
   );
 }

@@ -19,10 +19,11 @@ export interface AllowEntry {
 
 export interface PortRoleEntry {
   role: string;
+  subnet?: string;
   interfaceName: string;
 }
 
-/** network-config-service's DEFAULT_ZONE_CONFIG.guestSubnet; it isn't configurable yet. */
+/** Default for legacy appliances. */
 export const GUEST_SUBNET = "10.10.20.0/24";
 export const RESPONDER_PORT = 8080;
 export const IFB = "ifb-guest";

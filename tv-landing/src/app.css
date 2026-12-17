@@ -38,288 +38,14 @@ body {
   color: var(--ec-text);
 }
 
-/* ——— Enterprise casting (default guide) ——— */
-
-.ec-page {
-  min-height: 100vh;
-  overflow-x: hidden;
-  background: var(--ec-bg);
-}
-
-.ec-root {
-  min-height: 100vh;
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 48px 64px;
-}
-
-.ec-welcome-line {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 32px;
-  margin-bottom: 32px;
-}
-
-.ec-kicker {
-  margin: 0 0 8px;
-  font-size: 0.875rem;
-  color: var(--ec-accent);
-}
-
-.ec-title {
-  margin: 0;
-  max-width: 22ch;
-  font-family: var(--ec-headline);
-  font-size: 2.5rem;
-  font-weight: 400;
-  line-height: 1.1;
-  color: var(--ec-text);
-}
-
-.ec-split {
-  display: grid;
-  grid-template-columns: minmax(260px, 360px) 1fr;
-  gap: 24px;
-  align-items: stretch;
-  margin-bottom: 24px;
-}
-
-.ec-split--solo {
-  grid-template-columns: 1fr;
-}
-
-.ec-brand-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 32px;
-  text-align: center;
-  background: var(--ec-card);
-  border: 1px solid var(--ec-line);
-  border-radius: 16px;
-}
-
-.ec-split--solo .ec-brand-panel {
-  align-items: flex-start;
-  text-align: left;
-}
-
-.ec-logo-img {
-  max-width: 100%;
-  max-height: 148px;
-  object-fit: contain;
-}
-
-.ec-hotel-name {
-  margin: 0;
-  font-family: var(--ec-headline);
-  font-size: 2rem;
-  font-weight: 400;
-  line-height: 1.2;
-  color: var(--ec-text);
-}
-
-.ec-subtitle-quiet {
-  margin: 0;
-  font-size: 1rem;
-  line-height: 1.5;
-  color: var(--ec-muted);
-}
-
-.ec-hero-panel {
-  min-height: 240px;
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid var(--ec-line);
-  background: var(--ec-line);
-}
-
-.ec-hero-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 280px;
-  object-fit: cover;
-}
-
-.ec-steps-grid {
-  display: grid;
-  grid-template-columns: 1fr minmax(200px, 280px);
-  gap: 24px;
-  align-items: start;
-}
-
-/* No remote hint: let the step cards use the full width. */
-.ec-steps-grid:not(:has(.ec-remote-aside)) {
-  grid-template-columns: 1fr;
-}
-
-.ec-cards-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 16px;
-}
-
-.ec-card {
-  padding: 24px;
-  background: var(--ec-card);
-  border: 1px solid var(--ec-line);
-  border-radius: 16px;
-}
-
-.ec-card-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-bottom: 16px;
-  border-radius: 16px;
-  font-size: 0.875rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--ec-accent);
-  background: var(--ec-accent-soft);
-}
-
-.ec-card-head {
-  margin: 0 0 8px;
-  font-family: var(--ec-headline);
-  font-size: 1.25rem;
-  font-weight: 400;
-  line-height: 1.25;
-  color: var(--ec-text);
-}
-
-.ec-card-body {
-  margin: 0;
-  font-size: 1rem;
-  line-height: 1.55;
-  color: var(--ec-muted);
-}
-
-.ec-card-body strong {
-  color: var(--ec-text);
-  font-weight: 500;
-}
-
-.ec-qr-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 16px;
-  background: var(--ec-bg);
-  border-radius: 10px;
-}
-
-/* As large as the card allows, so a phone can scan it from the bed; the white margin is the quiet zone scanners need. */
-.ec-qr {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 240px;
-  height: auto;
-  padding: 12px;
-  border-radius: 6px;
-  background: #fff;
-}
-
-.ec-room-badge {
-  margin: 0;
-  font-size: 0.875rem;
-  color: var(--ec-muted);
-}
-
-.ec-room-badge strong {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--ec-text);
-}
-
-.ec-cast-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 12px 16px;
-  color: var(--ec-muted);
-  background: var(--ec-bg);
-  border-radius: 10px;
-}
-
-.ec-cast-row svg {
-  color: var(--ec-accent);
-}
-
-.ec-muted {
-  font-size: 0.875rem;
-  color: var(--ec-muted);
-}
-
-.ec-remote-aside {
-  padding: 24px;
-  font-size: 1rem;
-  line-height: 1.55;
-  color: var(--ec-muted);
-  background: var(--ec-card);
-  border: 1px solid var(--ec-line);
-  border-radius: 16px;
-}
-
-.ec-remote-aside strong {
-  color: var(--ec-text);
-  font-weight: 500;
-}
-
-.ec-footer {
-  margin-top: 32px;
-  padding-top: 16px;
-  border-top: 1px solid var(--ec-line);
-  text-align: center;
-}
-
-.ec-footer-inner {
-  font-size: 0.875rem;
-  color: var(--ec-muted);
-}
-
-.ec-guest-banner {
-  margin-bottom: 24px;
-  padding: 16px 20px;
-  border-radius: 12px;
-  font-size: 1.125rem;
-  font-weight: 500;
-  color: var(--ec-text);
-  background: var(--ec-accent-soft);
-  border: 1px solid var(--ec-line);
-}
-
-@media (max-width: 960px) {
-  .ec-root {
-    padding: 32px 20px;
-  }
-
-  .ec-split,
-  .ec-steps-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .ec-title {
-    font-size: 2rem;
-  }
-}
-
 /* ——— TV shell (?view=tv) ——— */
 
 .tv-shell {
+  --tv-gutter: 4.3vw;
   min-height: 100vh;
   background-color: var(--tv-secondary, var(--ec-night));
-  background-size: cover;
-  background-position: center;
+  background-image: radial-gradient(ellipse at 10% 50%, rgba(200, 168, 107, .09), transparent 65%),
+    linear-gradient(120deg, rgba(14, 16, 20, .18), rgba(14, 16, 20, .6));
   color: var(--ec-on-night);
   display: flex;
   flex-direction: column;
@@ -327,24 +53,26 @@ body {
 }
 
 .tv-topbar {
-  padding: 32px 64px 0;
+  padding: 3.5vh var(--tv-gutter) 0;
 }
 
 .tv-topbar-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 32px;
-  padding-bottom: 20px;
+  gap: 2vw;
+  padding-bottom: 2vh;
   border-bottom: 1px solid var(--ec-night-line);
 }
 
 .tv-brand {
-  flex-shrink: 0;
+  max-width: 25%;
+  overflow-wrap: anywhere;
 }
 
 .tv-logo {
-  height: 48px;
+  height: 3rem;
+  max-width: 100%;
   object-fit: contain;
 }
 
@@ -358,9 +86,14 @@ body {
   min-width: 0;
 }
 
+.tv-nav:only-child {
+  margin-inline: auto;
+}
+
 .tv-nav-scroll {
   display: flex;
-  gap: 8px;
+  gap: .4vw;
+  padding: 6px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -372,23 +105,23 @@ body {
 .tv-nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
+  gap: .55em;
+  padding: .65em .9em;
   border: none;
   border-radius: var(--tv-tile-radius, 10px);
   background: none;
   color: var(--ec-on-night-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 1rem;
+  font-size: clamp(14px, 1.1vw, 1.1rem);
   white-space: nowrap;
   text-decoration: none;
   transition: background-color 0.15s ease-out, color 0.15s ease-out;
 }
 
 .tv-nav-item svg {
-  width: 20px;
-  height: 20px;
+  width: 1.35em;
+  height: 1.35em;
   flex-shrink: 0;
 }
 
@@ -406,7 +139,8 @@ body {
 }
 
 .tv-announcements {
-  margin: 16px 64px 0;
+  margin: 2vh var(--tv-gutter) 0;
+  overflow-wrap: anywhere;
 }
 
 .tv-announcement {
@@ -429,12 +163,37 @@ body {
   box-shadow: inset 0 0 0 1px var(--ec-night-line);
 }
 
+.tv-stage {
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 3vw;
+  padding: 3vh var(--tv-gutter);
+}
+
+.tv-stage--split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr);
+}
+
+.tv-feature {
+  position: relative;
+  align-self: stretch;
+  min-height: 20vh;
+}
+
+/* The remaining space sets the size, even with an announcement or a tall poster. */
+.tv-feature > video,
+.tv-feature > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .tv-welcome-block {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 64px;
+  overflow-wrap: anywhere;
 }
 
 .tv-headline {
@@ -444,6 +203,32 @@ body {
   font-size: 4rem;
   font-weight: 400;
   line-height: 1.1;
+}
+
+.tv-stage--split .tv-headline {
+  font-size: 4.25vw;
+  text-wrap: balance;
+}
+
+@media (max-aspect-ratio: 6/5) {
+  .tv-topbar-inner {
+    flex-direction: column;
+  }
+  .tv-nav, .tv-brand {
+    max-width: 100%;
+  }
+  .tv-nav-scroll {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .tv-stage--split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(20vh, 1fr);
+    align-content: center;
+  }
+  .tv-stage--split .tv-headline {
+    font-size: 6vw;
+  }
 }
 
 .tv-cta-row {
@@ -470,11 +255,12 @@ body {
 
 .tv-meta-bar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: 1fr minmax(0, 2fr) 1fr;
   align-items: end;
-  gap: 32px;
-  margin: 0 64px;
-  padding: 24px 0 48px;
+  gap: 2vw;
+  margin: 0 var(--tv-gutter);
+  padding: 2vh 0 4vh;
+  overflow-wrap: anywhere;
   border-top: 1px solid var(--ec-night-line);
 }
 
@@ -1025,3 +811,48 @@ body {
 .tv-flight-status--warn { color: #f0b35a; }
 .tv-wx-credit { margin-top: 24px; font-size: 0.9rem; color: var(--ec-on-night-muted); }
 .tv-wx-updated { margin: 0 0 8px; font-size: 0.95rem; color: var(--ec-on-night-muted); }
+
+/* Videos, Music, Documents */
+.tv-media-rows { display: grid; gap: 32px; max-height: 78vh; overflow-y: auto; }
+.tv-media-row h2 { margin: 0 0 12px; font-size: 1.6rem; }
+.tv-media-cards { display: flex; gap: 16px; overflow-x: auto; padding: 4px; }
+.tv-media-card {
+  flex: 0 0 300px; aspect-ratio: 16 / 9; position: relative; overflow: hidden; display: flex; align-items: flex-end;
+  padding: 0; border: 0; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.08);
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.tv-media-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tv-media-card span { position: relative; width: 100%; padding: 10px 14px; font-size: 1.15rem; background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); }
+.tv-media-card:focus-visible, .tv-pick:focus-visible, .tv-music-shuffle:focus-visible {
+  outline: 3px solid var(--tv-primary, #fff); outline-offset: 3px;
+}
+.tv-pick { width: 100%; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tv-pick[aria-current] { background: rgba(244, 239, 230, 0.18); }
+.tv-player, .tv-doc { position: fixed; inset: 0; z-index: 10; background: #000; }
+.tv-player { width: 100%; height: 100%; object-fit: contain; }
+.tv-music { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
+.tv-music-player { padding: 24px; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.08); }
+.tv-music-title { margin: 4px 0 20px; font-size: 2rem; }
+.tv-music-shuffle { padding: 10px 24px; border: 1px solid currentColor; border-radius: var(--tv-tile-radius, 10px); background: transparent; color: inherit; font: inherit; font-size: 1.15rem; }
+.tv-music-shuffle[aria-pressed="true"] { background: var(--tv-primary, #fff); }
+.tv-doc { display: flex; flex-direction: column; align-items: center; color: #fff; }
+.tv-doc-page { flex: 1; width: min(100%, 1200px); overflow-y: auto; }
+.tv-doc-page canvas { display: block; width: 100%; background: #fff; }
+.tv-doc-count { margin: 8px 0 16px; font-size: 1.2rem; }
+
+/* Live TV: the TV's tuner draws the picture under the page, so the page goes see-through while a channel plays. */
+body.iptv-live { background: transparent; }
+.iptv-video { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; background: #000; object-fit: contain; }
+.iptv-live-banner { position: fixed; z-index: 6; left: 48px; bottom: 40px; padding: 12px 20px; border-radius: var(--tv-tile-radius, 10px); background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 1.5rem; }
+.iptv-standin { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: #111; color: #ddd; font-size: 2rem; pointer-events: none; }
+.iptv-lineup { grid-template-columns: 1fr; }
+.iptv-number { display: inline-block; min-width: 3.5rem; font-weight: 600; }
+.iptv-now { display: block; font-size: 1rem; opacity: 0.75; }
+
+.pair-restart { color: inherit; background: transparent; border: none; text-decoration: underline; padding: 16px; cursor: pointer; }
+.pair-progress { height: 4px; border-radius: 4px; margin: 16px 0; background: #d5e2df; overflow: hidden; }
+.pair-progress::after { content: ""; display: block; height: 100%; width: 40%; background: #057067; }
+@media (prefers-reduced-motion: no-preference) {
+  .pair-progress::after { animation: search-room 1.4s ease-in-out infinite alternate; }
+}
+@keyframes search-room { to { transform: translateX(150%); } }

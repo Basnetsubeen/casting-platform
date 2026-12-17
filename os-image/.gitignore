@@ -17,3 +17,12 @@ live-build-config/config/includes.chroot/etc/systemd/system/device-manager.servi
 live-build-config/config/includes.chroot/opt/portal-service/
 live-build-config/config/includes.chroot/etc/systemd/system/portal-service.service
 live-build-config/config/includes.chroot/etc/systemd/system/portal-block.service
+live-build-config/config/includes.chroot/opt/iptv-probe/
+live-build-config/config/includes.chroot/etc/systemd/system/iptv-probe.service
+
+# Staged Linux runtime and host builds
+live-build-config/config/includes.chroot/usr/local/bin/node
+live-build-config/config/includes.chroot/opt/iptv-hls/
+live-build-config/config/includes.chroot/opt/pms-service/
+live-build-config/config/includes.chroot/etc/systemd/system/iptv-hls.service
+live-build-config/config/includes.chroot/etc/systemd/system/pms-service.service

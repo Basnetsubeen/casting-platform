@@ -14,16 +14,19 @@ export function resolveClass(input: { classes: ClassRow[]; themes: Pick<ThemeRow
 }
 
 // Tiles that open a fixed screen rather than a list of items; never hidden.
-const NO_ITEMS = new Set<TileType>(["cast", "wifi", "weather"]);
+const NO_ITEMS = new Set<TileType>(["cast", "wifi", "weather", "iptv", "guest-services"]);
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
-export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
+export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: ClassJson["liveTv"]; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
 
 const pool = (type: TileType, c: Content): { id: string }[] => {
   switch (type) {
     case "menus": return c.menus;
     case "services": return c.services;
     case "events": return c.events;
-    case "gallery": return c.gallery;
+    case "gallery": return c.gallery.filter((m) => m.type === "IMAGE");
+    case "videos": return c.playlists.filter((p) => p.kind === "VIDEO" && p.items.length);
+    case "music": return c.playlists.filter((p) => p.kind === "AUDIO" && p.items.length);
+    case "documents": return c.documents;
     // The TV fetches the page body by slug; never ship it here.
     case "page": return c.pages.map(({ content: _drop, ...rest }: any) => rest);
     default: return [];
@@ -43,11 +46,12 @@ const keeps = (t: ClassJson["tiles"][number], items: unknown[]) => NO_ITEMS.has(
 export function buildHome(name: string, cls: ClassJson, theme: ThemeJson, content: Content): TvHome {
   const tiles: HomeTile[] = [];
   for (const t of cls.tiles) {
+    if (t.type === "iptv" && cls.liveTv === "off") continue;
     const items = pick(t, content);
     if (!keeps(t, items)) continue;
     tiles.push({ id: t.id, type: t.type, label: t.label, icon: t.icon, highlight: t.highlight ?? false, items, ...(t.wifi && { wifi: t.wifi }) });
   }
-  return { className: name, theme, showWelcome: cls.showWelcome, showClock: cls.showClock, showWeather: cls.showWeather, announcements: cls.showAnnouncements ? content.announcements : [], tiles };
+  return { className: name, theme, showWelcome: cls.showWelcome, showClock: cls.showClock, showWeather: cls.showWeather, liveTv: cls.liveTv, announcements: cls.showAnnouncements ? content.announcements : [], tiles };
 }
 
 export function emptyTiles(cls: ClassJson, content: Content): string[] {

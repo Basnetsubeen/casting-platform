@@ -1,6 +1,8 @@
 // Mirrors backend/src/permissions.ts; the backend enforces, the console only hides.
 export type Permission =
   | "system.view"
+  | "backups.manage"
+  | "tablets.manage"
   | "guests.manage"
   | "content.manage"
   | "config.manage"
@@ -29,6 +31,8 @@ export const ROLE_DESCRIPTION: Record<Role, string> = {
 };
 
 export type PublicUser = {
+  fleetBrands?: string[];
+  fleetRegions?: string[];
   id: string;
   username: string;
   displayName: string;

@@ -1,0 +1,505 @@
+#!/usr/bin/python3
+"""Local console only. Never accept a device, command or mount path from the TUI."""
+import datetime
+import getpass
+import hashlib
+import hmac
+import json
+from collections import deque
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager, ExitStack
+from pathlib import Path
+
+LOG = Path("/var/log/boot-repair.log")
+WORK = Path("/run/casting-recovery")
+LABEL = {1: "casting-esp", 2: "casting-root-a", 3: "casting-root-b",
+         4: "casting-state", 5: "casting-recovery"}
+SLOTS = {"A": 2, "B": 3}
+PROFILES = {"1": "minimal", "2": "network", "3": "command", "4": "debug"}
+EFI = Path("EFI/BOOT/BOOTX64.EFI")
+BACKUP = Path("/boot/casting-rescue.efi")
+
+
+class Fault(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Fault(message)
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def log(check, action, result, detail=""):
+    with LOG.open("a") as stream:
+        print(json.dumps(dict(time=now(), check=check, action=action,
+                              result=result, detail=str(detail)[-3000:])), file=stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    print(f"  {result.upper():8} {check} — {action}", flush=True)
+
+
+def run(*args, accept=(0,), timeout=180):
+    try:
+        proc = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=timeout, text=True, errors="replace",
+                              env=dict(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C",
+                                       SYSTEMD_OFFLINE="1" if args[0] == "chroot" else "0",
+                                       DEBIAN_FRONTEND="noninteractive", NEEDRESTART_SUSPEND="1"))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Fault(f"{args[0]} unavailable or timed out") from error
+    if proc.returncode not in accept:
+        raise Fault(f"{args[0]} returned {proc.returncode} {proc.stdout[-450:]}")
+    return proc.stdout.strip(), proc.returncode
+
+
+def output(*args):
+    return run(*args)[0]
+
+
+def derive(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1).hex()
+
+
+def make_password():
+    password = getpass.getpass("New maintenance passphrase (12+ characters) ")
+    require(len(password) >= 12 and password == getpass.getpass("Repeat passphrase "), "Invalid passphrase")
+    salt = os.urandom(16)
+    print(salt.hex() + ":" + derive(password, salt))
+
+
+def discover(safe):
+    root = Path("/sys/dev/block", output("findmnt", "-nro", "MAJ:MIN", "/")).resolve(strict=True)
+    number = int((root / "partition").read_text())
+    require(number in ((2, 3) if safe else (5,)), "Unexpected running root")
+    devices = {}
+    for entry in root.parent.glob("*/partition"):
+        index = int(entry.read_text())
+        if index in LABEL:
+            dev = Path("/dev", entry.parent.name)
+            require(dev.is_block_device() and output("blkid", "-p", "-s", "PART_ENTRY_NAME",
+                    "-o", "value", dev) == LABEL[index], f"Unexpected partition {index}")
+            devices[index] = dev
+    require(devices.keys() == LABEL.keys(), "Incomplete recovery layout")
+    return devices, Path("/dev", root.parent.name)
+
+
+def offline(dev):
+    ident = dev.stat().st_rdev
+    key = f"{os.major(ident)}:{os.minor(ident)}"
+    require(dev.is_block_device() and not any(line.split()[2] == key for line in
+            Path("/proc/self/mountinfo").read_text().splitlines()) and
+            not any(Path("/sys/dev/block", key, "holders").iterdir()), f"{dev} is in use")
+
+
+@contextmanager
+def mounted(dev, writable=False):
+    offline(dev)
+    dest = WORK / dev.name
+    dest.mkdir(exist_ok=True)
+    options = "rw" if writable else ("ro" if dev.name == devices[1].name else "ro,noload")
+    output("mount", "-o", options + ",nosuid,nodev", dev, dest)
+    try:
+        yield dest
+    finally:
+        output("umount", dest)
+
+
+def env_read():
+    with mounted(devices[1]) as esp:
+        values = dict(line.split("=", 1) for line in output(
+            "grub-editenv", esp/EFI.parent/"grubenv", "list").splitlines() if "=" in line)
+    require(values.get("last_attempt") in SLOTS and values.get("ORDER") in ("A B", "B A"),
+            "GRUB state damaged. Use the authenticated terminal or recovery media.")
+    return values
+
+
+def set_env(**fields):
+    with mounted(devices[1], True) as esp:
+        path = esp/EFI.parent/"grubenv"
+        output("grub-editenv", path, "set", *(f"{k}={v}" for k, v in fields.items()))
+        output("sync", "-f", path)
+    state = env_read()
+    require(all(state.get(k) == str(v) for k, v in fields.items()), "GRUB state write failed")
+    log("GRUB", "save boot selection", "pass", fields)
+
+
+def authenticate():
+    with mounted(devices[4]) as state:
+        file = state/"commission/recovery.scrypt"
+        require(file.is_file() and file.resolve().is_relative_to(state) and
+                file.stat().st_uid == 0 and not file.stat().st_mode & 0o077,
+                "Maintenance access unavailable. Provision commission/recovery.scrypt on state.")
+        record = file.read_text().strip()
+    require(re.fullmatch("[0-9a-f]{32}:[0-9a-f]{128}", record), "Invalid maintenance credential")
+    salt, expected = record.split(":")
+    if not hmac.compare_digest(derive(getpass.getpass("Maintenance passphrase "), bytes.fromhex(salt)), expected):
+        log("Console", "authentication", "denied")
+        time.sleep(4)
+        raise Fault("Access denied")
+    log("Console", "authentication", "pass")
+
+
+def fsck(dev):
+    offline(dev)
+    log(dev.name, "checking offline ext4 filesystem (up to 10 minutes)", "start")
+    # Avoid saturating small virtio queues with speculative metadata reads.
+    report, fixed = run("e2fsck", "-f", "-p", "-E", "readahead_kb=0", dev, accept=(0, 1), timeout=600)
+    if fixed:
+        offline(dev)
+        run("e2fsck", "-fn", "-E", "readahead_kb=0", dev, timeout=600)
+    log(dev.name, "ext4 preen and verify", "repaired" if fixed else "pass", report)
+    return bool(fixed)
+
+
+def boot_files(esp):
+    live = esp/EFI
+    require(BACKUP.is_file() and BACKUP.stat().st_size > 1024, "Recovery EFI copy missing")
+    changed = not live.exists() or BACKUP.read_bytes() != live.read_bytes()
+    if changed:
+        temp = live.with_suffix(".new")
+        shutil.copyfile(BACKUP, temp)
+        output("sync", "-f", temp)
+        require(temp.read_bytes() == BACKUP.read_bytes(), "EFI verification failed")
+        os.replace(temp, live)
+        output("sync", "-f", live)
+    log("UEFI", "embedded GRUB and configuration", "repaired" if changed else "pass")
+    if shutil.which("efibootmgr"):
+        entries, rc = run("efibootmgr", "-v", accept=(0, 1, 2))
+        present = not rc and any("casting appliance" in line.lower() and
+                                  r"\efi\boot\bootx64.efi" in line.lower()
+                                  for line in entries.splitlines())
+        log("NVRAM", "dedicated entry" if present else "using fallback path or firmware entry",
+            "pass" if present else "info")
+    return changed
+
+
+def diagnoses(root, slot):
+    evidence = []
+    try:
+        with mounted(devices[4]) as state:
+            file = state/f"rauc/failed-{slot}.log"
+            if file.is_file() and file.resolve().is_relative_to(state):
+                evidence.append(file.read_text(errors="replace")[-2000:])
+    except Fault as error:
+        log("State", "read failure record", "warning", error)
+    journal, _ = run("journalctl", "--root", root, "--no-pager", "-n", "60",
+                     "--grep=Failed to start|Failed with result|DKMS|GPU|module verification|Unknown symbol",
+                     accept=(0, 1))
+    if journal and not journal.startswith(("-- No entries", "No journal files")):
+        evidence.append(journal)
+    log("systemd", "last failed units and driver errors", "warning" if evidence else "info", evidence)
+    drivers = []
+    for file in (root/"usr/lib/modules").glob("*/updates/dkms/*.ko*"):
+        drivers.append((file.name, file.stat().st_mtime))
+    for file in (root/"var/lib/dkms").glob("**/make.log"):
+        if re.search(r"error:|Error [1-9]", file.read_text(errors="replace"), re.I):
+            drivers.append((str(file.relative_to(root)), "build failed"))
+    log("DKMS", "out-of-tree modules and build failures", "warning" if drivers else "info", drivers)
+
+
+@contextmanager
+def package_session(root):
+    # Private mount namespace in recovery-menu.service. Never bind state or the ESP.
+    with ExitStack() as stack:
+        for name in ("dev", "proc", "sys"):
+            target = root/name
+            require(target.resolve() == target and target.is_dir(), "Unsafe chroot mount")
+            output("mount", "--bind", "/"+name, target)
+            stack.callback(output, "umount", target)
+        yield
+
+
+def packages(root):
+    log("Packages", "audit package database", "start")
+    audit = ("chroot", root, "dpkg", "--audit")
+    pending = output(*audit)
+    updates = root/"var/lib/dpkg/updates"
+    interrupted = any(f.name.isdigit() for f in updates.glob("*")) or bool(re.search(
+        r"half configured|unpacked|half-installed|triggers|awaiting", pending, re.I))
+    if interrupted:
+        log("dpkg", "interrupted transaction", "fault", pending)
+        with package_session(root):
+            run("chroot", root, "dpkg", "--configure", "-a", timeout=600)
+        pending = output(*audit)
+    require(not pending, "Unresolved dpkg audit " + pending[:400])
+    run("chroot", root, "apt-get", "--no-download", "check")
+    log("Packages", "dpkg audit and apt-get check", "repaired" if interrupted else "pass")
+    return interrupted
+
+
+def repair():
+    try:
+        diagnose()
+    except (Fault, OSError, ValueError) as error:
+        log("Repair", "stopped before retry", "error", error)
+        print(ascii(str(error)))
+
+
+def diagnose():
+    print("\033[2J\033[HPreparing Automatic Repair\n\nDiagnosing System", flush=True)
+    offline(devices[1])
+    output("fsck.fat", "-n", devices[1])
+    log("ESP", "FAT consistency", "pass")
+    log("GRUB", "read last boot attempt", "start")
+    state = env_read()
+    slot = state["last_attempt"]
+    log("GRUB", "last attempted slot " + slot, "pass")
+    rootdev = devices[SLOTS[slot]]
+    fixed = fsck(rootdev)
+    fixed |= fsck(devices[4])
+    with mounted(devices[1], True) as esp:
+        fixed |= boot_files(esp)
+    with mounted(rootdev, True) as root:
+        try:
+            require(all((root/"boot"/name).is_file() for name in ("casting-vmlinuz", "casting-initrd")),
+                    "Slot kernel or initramfs missing")
+            fixed |= packages(root)
+        finally:
+            diagnoses(root, slot)
+    if fixed and state.get("repair_attempted") != "1" and state.get(slot+"_OK") == "1":
+        log("Repair", f"retry slot {slot} once", "pass")
+        set_env(boot_fail_count=0, boot_pending=0, repair_attempted=1,
+                ORDER=slot+" "+other(slot), **{slot+"_TRY": 0})
+        reboot()
+    else:
+        log("Repair", "operator review required", "info")
+
+
+def other(slot):
+    return "B" if slot == "A" else "A"
+
+
+def reboot(*args):
+    log("Console", "reboot", "requested", args)
+    output("sync")
+    output("systemctl", "--no-block", "reboot", *args)
+    time.sleep(30)
+    raise Fault("Shutdown did not start. Check the systemd job queue.")
+
+
+def confirm(message):
+    require(input(message + "  Type YES to proceed > ").strip() == "YES", "Cancelled")
+
+
+def restore():
+    state = env_read()
+    target = other(state["last_attempt"])
+    dev = devices[SLOTS[target]]
+    require(state.get(target+"_OK") == "1" and state.get("confirmed_"+target),
+            "The other slot has no confirmed working release")
+    offline(dev)
+    output("e2fsck", "-fn", "-E", "readahead_kb=0", dev)
+    with mounted(dev) as root:
+        release = (root/"etc/casting-release").read_text().strip()
+        require(release == state["confirmed_"+target] and
+                all((root/"boot"/name).is_file() for name in ("casting-vmlinuz", "casting-initrd")),
+                "Slot changed since confirmation")
+    confirm(f"Boot previous OS and kernel in {target} ({release}) and preserve shared data?")
+    set_env(ORDER=target+" "+other(target), boot_pending=0, boot_fail_count=0,
+            **{target+"_TRY": 0})
+    reboot()
+
+
+def transactions(text):
+    for entry in reversed(text.split("\n\n")):
+        data = dict(line.split(": ", 1) for line in entry.splitlines() if ": " in line)
+        if "Start-Date" not in data:
+            continue
+        updates = []
+        if "End-Date" in data and not data.keys() & {"Install", "Remove", "Purge", "Downgrade", "Reinstall"}:
+            for item in data.get("Upgrade", "").split("), "):
+                match = re.fullmatch(r"([a-z0-9][a-z0-9+.-]+(?::[a-z0-9-]+)?) "
+                                     r"\(([0-9A-Za-z.+:~-]+), ([0-9A-Za-z.+:~-]+)\)?", item)
+                if not match or match[1].startswith(("linux-", "grub", "shim", "initramfs", "rauc")):
+                    updates = []
+                    break
+                updates.append(match.groups())
+        yield data, updates
+
+
+def cached_package(root, name, version):
+    # Old versions often disappear from the current apt indexes. Inspect the
+    # actual Debian archive and pass a local path to apt for dependency checks.
+    package = name.split(":")[0]
+    arch = output("chroot", root, "dpkg-query", "-W", "-f=${Architecture}", name)
+    cache = root/"var/cache/apt/archives"
+    require(cache.resolve() == cache, "Unsafe package cache")
+    for path in cache.glob(package+"_*.deb"):
+        if path.is_symlink() or not path.is_file() or path.stat().st_uid or path.stat().st_mode & 0o022:
+            continue
+        local = "/" + str(path.relative_to(root))
+        info = output("chroot", root, "dpkg-deb", "-f", local, "Package", "Version", "Architecture")
+        if set(info.splitlines()) == {"Package: "+package, "Version: "+version, "Architecture: "+arch}:
+            return local
+    raise Fault(f"Missing trusted cached package {name} {version}. Use System Restore.")
+
+
+def rollback():
+    slot = env_read()["last_attempt"]
+    with mounted(devices[SLOTS[slot]], True) as root:
+        history = root/"var/log/apt/history.log"
+        entries = list(transactions(history.read_text(errors="replace")))[:8] if history.exists() else []
+        for i, (entry, updates) in enumerate(entries, 1):
+            summary = " ".join(entry.get(k, "") for k in ("Upgrade", "Install", "Remove", "Purge"))
+            print(i, ascii(entry["Start-Date"]), ascii(summary[:160]), "requires cached packages" if updates else "slot only")
+        choice = input("K  Previous OS and kernel   |   Transaction number   |   Enter to return > ")
+        if choice.upper() != "K":
+            require(choice.isdigit() and 1 <= int(choice) <= len(entries), "Cancelled")
+            updates = entries[int(choice)-1][1]
+            require(updates, "Use previous OS for mixed, kernel or bootloader changes")
+            apt = ["chroot", root, "apt-get", "-o", "Dpkg::Use-Pty=0", "--no-download", "--no-remove", "--allow-downgrades"]
+            installs = ["install"]
+            for name, old, new in updates:
+                require(output("chroot", root, "dpkg-query", "-W", "-f=${Version}", name) == new,
+                        f"{name} has changed since this upgrade")
+                installs.append(cached_package(root, name, old))
+            plan = output(*apt, "-s", *installs)
+            print(plan)
+            changed = re.findall(r"^Inst (\S+)", plan, re.M)
+            require(sorted(changed) == sorted(name.split(":")[0] for name, _, _ in updates)
+                    and not re.search(r"^Remv ", plan, re.M), "Unexpected package changes")
+            confirm("Apply cached downgrade? Shared data is not reverted.")
+            log("APT", "downgrade requested", "start", installs)
+            with package_session(root):
+                run(*apt, "-y", *installs, timeout=600)
+            packages(root)
+            for name, old, _ in updates:
+                require(output("chroot", root, "dpkg-query", "-W", "-f=${Version}", name) == old,
+                        f"Cannot verify rollback of {name}")
+            log("APT", "downgrade", "pass", installs)
+            return
+    restore()
+
+
+def settings():
+    print("1  Minimal     2  Networking     3  Command prompt     4  Driver debug")
+    profile = PROFILES.get(input("One boot only > ").strip())
+    require(profile, "Cancelled")
+    driver = ""
+    if profile == "debug":
+        driver = input("Additional modules to disable, comma separated > ").strip()
+        require(len(driver) <= 160 and re.fullmatch(r"[\w-]+(?:,[\w-]+)*", driver, re.ASCII),
+                "Invalid module list")
+    set_env(next_profile=profile, debug_driver=driver)
+    reboot()
+
+
+def summary():
+    with LOG.open() as stream:
+        for line in deque(stream, 20):
+            print(line.strip())
+
+
+def terminal(safe):
+    network = not safe and input("Start basic networking for this session? [y/N] ") == "y"
+    try:
+        if network:
+            output("systemctl", "start", "systemd-networkd", "systemd-resolved")
+        log("Console", "root terminal", "start")
+        label = "SAFE MODE" if safe else "recovery"
+        subprocess.call(["/bin/bash", "--noprofile", "--norc", "-i"],
+                        env=dict(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root",
+                                 TERM="linux", PS1=f"[{label}] \\w # "))
+    finally:
+        log("Console", "root terminal", "closed")
+        if network:
+            # Stopping networkd alone can leave addresses configured. Return to offline recovery.
+            set_env(next_profile="menu")
+            reboot()
+
+
+def menu(safe):
+    while True:
+        print("\n" + "-"*58)
+        if safe:
+            print("SAFE MODE  ·  " + safe.upper() + "\n1  Reboot to recovery")
+        else:
+            print("APPLIANCE RECOVERY\n1  Startup Repair\n2  Uninstall updates / previous kernel"
+                  "\n3  System Restore (previous confirmed OS)\n4  Startup Settings (Safe Mode)")
+        print("5  Root terminal\n6  UEFI firmware settings\n7  Repair log\n8  Retry normal startup"
+              "\n9  Register appliance EFI entry\n0  Power off")
+        try:
+            choice = input("Selection > ").strip()
+            if len(choice) != 1 or choice not in ("1506789" if safe else "1234567890"):
+                continue
+            authenticate()
+            if choice == "1":
+                if safe:
+                    set_env(next_profile="menu")
+                    reboot()
+                repair()
+                summary()
+            elif choice == "2":
+                rollback()
+            elif choice == "3":
+                restore()
+            elif choice == "4":
+                settings()
+            elif choice == "5":
+                terminal(safe)
+            elif choice == "6":
+                reboot("--firmware-setup")
+            elif choice == "7":
+                summary()
+            elif choice == "8":
+                state = env_read()
+                slot = state["last_attempt"]
+                require(state[slot+"_OK"] == "1", "Slot disabled, select restore")
+                confirm(f"Retry slot {slot}?")
+                set_env(boot_fail_count=0, boot_pending=0, ORDER=slot+" "+other(slot), **{slot+"_TRY": 0})
+                reboot()
+            elif choice == "9":
+                confirm("Register the fallback loader first in UEFI boot order?")
+                output("efibootmgr", "--create", "--disk", disk, "--part", "1",
+                       "--label", "Casting Appliance", "--loader", r"\EFI\BOOT\BOOTX64.EFI")
+                log("UEFI", "register entry", "pass")
+            elif choice == "0":
+                output("systemctl", "--no-block", "poweroff")
+        except (Fault, OSError, ValueError, KeyError, KeyboardInterrupt) as error:
+            log("Console", "operation stopped", "error", error)
+            print(ascii(str(error)))
+
+
+def main():
+    global devices, disk
+    if sys.argv[1:] == ["--make-password"]:
+        return make_password()
+    require(os.geteuid() == 0 and sys.stdin.isatty() and len(sys.argv) == 1, "Run from the appliance recovery target")
+    args = dict(token.split("=", 1) for token in Path("/proc/cmdline").read_text().split() if "=" in token)
+    safe = args.get("casting.safe")
+    mode = args.get("casting.recovery")
+    require((safe in PROFILES.values() and not mode) or (mode in ("auto", "manual") and not safe),
+            "Recovery or Safe Mode required")
+    WORK.mkdir(mode=0o700, exist_ok=True)
+    devices, disk = discover(safe)
+    if LOG.exists() and LOG.stat().st_size > 2**20:
+        LOG.replace(LOG.with_suffix(".old"))
+    log("Boot", safe or mode, "start")
+    try:
+        if safe:
+            print("SAFE MODE  -  " + safe.upper(), flush=True)
+            for unit in ("systemd-networkd", "docker", "casting-platform", "boot-healthy"):
+                status, _ = run("systemctl", "is-active", unit, accept=(0, 3, 4))
+                log(unit, status, "info")
+        if mode == "auto":
+            repair()
+        if safe == "command":
+            authenticate()
+            terminal(safe)
+    except (Fault, OSError, ValueError, KeyboardInterrupt) as error:
+        log("Startup", "manual intervention required", "error", error)
+        print(ascii(str(error)))
+    menu(safe)
+
+
+if __name__ == "__main__":
+    main()

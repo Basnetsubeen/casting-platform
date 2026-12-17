@@ -1,0 +1,5 @@
+[Unit]
+Description=Offline appliance recovery
+Requires=recovery-menu.service
+After=recovery-menu.service
+AllowIsolate=yes

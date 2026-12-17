@@ -1,0 +1,17 @@
+[Unit]
+Description=Encrypted backup of the casting appliance
+After=docker.service casting-platform.service
+Wants=docker.service
+ConditionPathExists=|/var/lib/casting-backup/backup.json
+ConditionPathExists=|/var/lib/casting-backup/requested.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/local/sbin/casting-backup-health start
+ExecStart=/usr/local/sbin/casting-backup create --record-archive
+ExecStopPost=-/usr/local/sbin/casting-backup-health finish
+ExecStopPost=-/usr/bin/systemctl --no-block start casting-backup-health.service
+StateDirectory=casting-backup
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=3h

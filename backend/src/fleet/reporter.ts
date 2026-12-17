@@ -1,0 +1,266 @@
+import { readRecovery } from "./recovery.js";
+import { artIds, readWireless, type Wireless } from "./wireless.js";
+import { mark } from "./editions.js";
+import { execute, readPolicy } from "./execute.js";
+import type { PrismaClient } from "@prisma/client";
+import type { FastifyInstance } from "fastify";
+import { Agent, fetch } from "undici";
+import type { DeviceManagerTarget } from "../device-routes.js";
+import { hotelId, report, type Observation, type Report } from "./report.js";
+
+export function reporterConfig(env: NodeJS.ProcessEnv) {
+  if (!env.FLEET_URL && !env.FLEET_HOTEL_ID && !env.FLEET_REPORT_KEY) return null;
+  const { FLEET_REPORT_KEY: key, FLEET_HOTEL_ID: id } = env;
+  const url = new URL(env.FLEET_URL ?? "");
+  if (
+    (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== "/" ||
+    !hotelId.safeParse(id).success ||
+    !key ||
+    !/^[a-f0-9]{64}$/.test(key)
+  )
+    throw Error("Invalid fleet settings");
+  return { endpoint: url.origin + "/api/fleet/report/" + id, key };
+}
+
+export function projectDevices(
+  devices: Array<{
+    id: string;
+    kind: string;
+    platform: string;
+    roomNumber?: string;
+    state: { status: string; lastSeen?: string; lastChecked?: string };
+  }>,
+) {
+  return devices.map((d) => ({
+    id: d.id,
+    room: d.roomNumber || null,
+    kind: d.kind,
+    platform: d.platform,
+    status: d.state.status,
+    checked: d.state.lastChecked ?? null,
+    seen: d.state.lastSeen ?? null,
+  }));
+}
+
+/** Open alerts for the hub: what and since when. No detail, staff names or notes. */
+export async function openAlerts(db: PrismaClient): Promise<NonNullable<Report["alerts"]>> {
+  const rows = await db.alert.findMany({
+    where: { clearedAt: null },
+    orderBy: [{ severity: "asc" }, { openedAt: "desc" }],
+    take: 200,
+    select: { kind: true, severity: true, title: true, openedAt: true, ackAt: true },
+  });
+  return rows.map((a) => ({
+    kind: a.kind,
+    severity: a.severity === "critical" ? "critical" : "warning",
+    title: a.title,
+    since: a.openedAt.toISOString(),
+    acknowledged: !!a.ackAt,
+  }));
+}
+
+export function startReporter(
+  app: FastifyInstance,
+  db: PrismaClient,
+  dm: DeviceManagerTarget,
+  observations: () => Observation[],
+  refreshTargets?: () => Promise<void>,
+) {
+  let config;
+  try {
+    config = reporterConfig(process.env);
+  } catch {
+    app.log.error("Fleet reporting disabled. Check the hub origin, hotel ID and report key.");
+    return;
+  }
+  if (!config) return;
+  const { endpoint, key } = config;
+  const propertyId = process.env.FLEET_HOTEL_ID!;
+  const agent = dm.url ? undefined : new Agent({ connect: { socketPath: dm.socketPath } });
+  let stopped = false,
+    timer: NodeJS.Timeout,
+    failures = 0;
+  async function devices() {
+    try {
+      const res = await fetch(new URL("/devices", dm.url || "http://localhost"), {
+        dispatcher: agent,
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const rows = (await res.json()) as Parameters<typeof projectDevices>[0];
+      const parsed = report.shape.devices.safeParse(projectDevices(rows));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+  const enabled = process.env.FLEET_REMOTE_ENABLED === "1";
+  let sending = false,
+    pollTimer: NodeJS.Timeout;
+  const request = async (path: string, body: object) => {
+    const res = await fetch(endpoint + path, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw Error("Control service unavailable");
+    }
+    return res.status === 204 ? null : res.json();
+  };
+  // Remember only artwork verified by this appliance on a successful publish.
+  // A restart drops this optimisation. A failed delivery requests fresh bytes next time.
+  let knownArt: string[] = [];
+  async function poll() {
+    try {
+      const task = await request("/next", knownArt.length ? { knownArt } : {});
+      if (task && !stopped) {
+        const result = await execute(db, propertyId, task, async (path, post, actor) => {
+          const res = await fetch(new URL(path, dm.url || "http://localhost"), {
+            dispatcher: agent,
+            redirect: "error",
+            signal: AbortSignal.timeout(20000),
+            headers: { "x-actor": "fleet:" + actor, ...(post ? { "content-type": "application/json" } : {}) },
+            method: post ? "POST" : "GET",
+            body: post ? "{}" : undefined,
+          });
+          if (!res.ok && res.status !== 422) {
+            await res.body?.cancel();
+            throw Error();
+          }
+          return res.json();
+        });
+        const payload = (task as { payload: { kind: string; changes?: { wifi?: Wireless } } }).payload;
+        if (payload.kind === "publish" && payload.changes?.wifi) {
+          knownArt = result.state === "completed" ? artIds(payload.changes.wifi) : [];
+        }
+        if (result.state === "completed") void refreshTargets?.().catch(() => {});
+        // Publish the new configuration before waking the operator's dashboard.
+        if (!stopped) {
+          if (sending) await inFlight;
+          if (!stopped) {
+            clearTimeout(timer);
+            await send();
+          }
+        }
+        await request("/result", result);
+      }
+    } catch {
+      app.log.warn("Fleet action exchange failed. Check connectivity and the action history.");
+    } finally {
+      if (!stopped) pollTimer = setTimeout(poll, 5000 + Math.random() * 2000).unref();
+    }
+  }
+  let inFlight: Promise<void> | undefined;
+  function send() {
+    return (inFlight = heartbeat());
+  }
+  // Older hubs reject unknown fields. Negotiate on the first successful report.
+  let includeRecovery = false,
+    includeAlerts = false;
+  async function heartbeat() {
+    sending = true;
+    try {
+      const [rooms, managed, recovery, alerts] = await Promise.all([
+        db.room.findMany({
+          select: {
+            id: true,
+            publication: true,
+            roomNumber: true,
+            isActive: true,
+            tablet: { select: { lastSeen: true } },
+            _count: { select: { requests: { where: { doneAt: null } } } },
+          },
+        }),
+        devices(),
+        includeRecovery ? readRecovery() : undefined,
+        includeAlerts ? openAlerts(db) : undefined,
+      ]);
+      const body: Report = {
+        version: 1,
+        captured: new Date().toISOString(),
+        devices: managed,
+        ...(recovery ? { recovery } : {}),
+        ...(alerts ? { alerts } : {}),
+        controls: observations(),
+        ...(enabled
+          ? {
+              configuration: {
+                policy: await readPolicy(db),
+                // A legacy or invalid Wi-Fi setup must not interrupt device monitoring.
+                wifi: await readWireless(db).catch(() => {
+                  app.log.warn("Wi-Fi configuration unavailable for fleet publishing.");
+                  return undefined;
+                }),
+                publishing: rooms.filter((r) => r.isActive).map(mark),
+                channels: await db.iptvChannel.findMany({
+                  orderBy: { number: "asc" },
+                  select: {
+                    id: true,
+                    number: true,
+                    version: true,
+                    name: true,
+                    kind: true,
+                    source: true,
+                    backupSource: true,
+                    guideId: true,
+                    isActive: true,
+                  },
+                }),
+              },
+            }
+          : {}),
+        rooms: rooms.map((r) => ({
+          number: r.roomNumber,
+          active: r.isActive,
+          tablet: r.tablet?.lastSeen?.toISOString() ?? null,
+          requests: r._count.requests,
+        })),
+      };
+      if (stopped) return;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+        body: JSON.stringify(report.parse(body)),
+      });
+      await res.body?.cancel();
+      if (res.status === 400) includeRecovery = includeAlerts = false;
+      if (res.status !== 204) throw Error();
+      includeRecovery = res.headers.get("x-fleet-recovery") === "1";
+      includeAlerts = res.headers.get("x-fleet-alerts") === "1";
+      if (failures) app.log.info("Fleet reporting restored");
+      failures = 0;
+    } catch {
+      failures++;
+      app.log.warn("Fleet heartbeat failed. Check connectivity, clock, inventory and enrollment.");
+    } finally {
+      sending = false;
+      const delay = Math.min(300000, 60000 * 2 ** Math.min(3, failures));
+      if (!stopped) timer = setTimeout(send, delay * (0.9 + Math.random() * 0.2)).unref();
+    }
+  }
+  app.addHook("onReady", async () => {
+    if (enabled) pollTimer = setTimeout(poll, 1000).unref();
+    timer = setTimeout(send, Math.random() * 10000).unref();
+  });
+  app.addHook("onClose", async () => {
+    stopped = true;
+    clearTimeout(timer);
+    clearTimeout(pollTimer);
+    await agent?.close();
+  });
+}

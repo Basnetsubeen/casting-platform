@@ -33,6 +33,6 @@ export async function savePortsConfig(
   // one, never a torn write, and a crash mid-write leaves the previous
   // valid file untouched instead of a corrupt one.
   const tmpPath = `${configPath}.tmp`;
-  await fs.writeFile(tmpPath, JSON.stringify(config, null, 2), "utf8");
+  await fs.writeFile(tmpPath, JSON.stringify(config, null, 2), { mode: 0o600, flush: true });
   await fs.rename(tmpPath, configPath);
 }

@@ -1,0 +1,234 @@
+.wf-editor {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.wf-editor details,
+.wf-review details {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.wf-editor summary,
+.wf-review summary {
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+}
+.wf-editor details[open] summary {
+  margin-bottom: 15px;
+}
+.wf-editor textarea {
+  display: block;
+  width: 100%;
+  border: 1px solid #c4d1d6;
+  padding: 9px;
+  resize: vertical;
+  font: 400 14px/1.5 var(--font-sans);
+  border-radius: 6px;
+  margin: 5px 0 10px;
+}
+.wf-plan {
+  background: #eff5f6;
+  margin: 14px 0;
+  padding: 16px;
+}
+.wf-fields {
+  display: grid;
+  gap: 4px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+}
+.wf-fields label {
+  min-width: 0;
+}
+.wf-palettes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.wf-palettes button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  color: var(--ink);
+  flex: auto;
+  background: white;
+  border: 1px solid #c4d1d6;
+  padding: 9px;
+  border-radius: 6px;
+}
+.wf-palettes button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+}
+.wf-palettes span {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+}
+.wf-sample {
+  min-width: 0;
+  margin: 10px 0 20px;
+}
+.wf-sample small {
+  margin-top: 5px;
+}
+.wf-poster {
+  overflow-wrap: anywhere;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 10px;
+  padding: 20px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  border-radius: 7px;
+  flex-wrap: wrap;
+}
+.wf-hero {
+  flex: 1 1 170px;
+  min-width: 0;
+  text-shadow: 0 1px 6px #0005;
+}
+.wf-hero img {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+.wf-hero strong {
+  display: block;
+  font: 36px/1 Georgia;
+  letter-spacing: -1px;
+  margin: 12px 0;
+}
+.wf-sheet {
+  width: min(100%, 250px);
+  padding: 18px;
+  font-size: 12px;
+  background: #fffefb;
+  border-radius: 16px;
+  color: #292937;
+  text-align: center;
+}
+.wf-sheet svg {
+  vertical-align: middle;
+}
+.wf-sheet h4 {
+  font-size: 16px;
+  margin: 8px 0;
+}
+.wf-sheet div {
+  margin: 7px 0;
+}
+.wf-cta {
+  color: white;
+  padding: 9px;
+}
+.dark .wf-sheet {
+  background: #18191c;
+  color: #fcfbf8;
+}
+.wf-poster.card {
+  flex-direction: column;
+}
+.wf-poster.cover {
+  align-items: flex-end;
+  min-height: 310px;
+}
+.wf-poster.split {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  align-items: stretch;
+}
+.wf-poster.split .wf-hero {
+  padding: 20px;
+  align-self: center;
+}
+.wf-poster.split .wf-sheet {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: 0;
+  flex: 1 1 235px;
+}
+.wf-poster.card .wf-hero {
+  flex: auto;
+}
+.wf-review > div {
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr;
+  border-top: 1px solid #d9e3e6;
+  padding: 8px 0;
+  gap: 10px;
+}
+.wf-review > div strong {
+  text-transform: capitalize;
+  font-weight: 500;
+}
+.wf-review > div span {
+  white-space: pre-wrap;
+}
+.wf-review > div span:last-child {
+  color: var(--accent);
+}
+.wf-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+}
+@media (max-width: 620px) {
+  .wf-review > div {
+    font-size: 12px;
+  }
+  .wf-poster {
+    overflow-wrap: anywhere;
+    padding: 14px;
+  }
+}
+
+.wf-sheet .wf-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wf-methods button {
+  flex: auto;
+  color: inherit;
+  background: none;
+  padding: 8px 4px;
+  font: inherit;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.wf-methods button[aria-pressed="true"] {
+  font-weight: 650;
+  border-color: currentColor;
+}
+.wf-sheet .wf-field {
+  text-align: left;
+  border: 1px solid #80808066;
+  padding: 7px;
+  border-radius: 5px;
+}
+.wf-sheet .wf-note {
+  border: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  padding: 5px 0;
+}
+.wf-sheet .wf-note summary {
+  font-size: 12px;
+  text-decoration: underline;
+  font-weight: 500;
+}
+.wf-review .wf-compare {
+  margin-top: 8px;
+}
+.wf-sheet h4 {
+  color: inherit;
+}

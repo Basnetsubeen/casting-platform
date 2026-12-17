@@ -3,6 +3,9 @@ import { defaultApiBase } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { retryDelay } from "../utils/useLiveData";
 import { PortalWelcome } from "./PortalWelcome";
+import "@fontsource/newsreader/latin-400.css";
+import "@fontsource/dm-sans/latin-400.css";
+import "@fontsource/dm-sans/latin-600.css";
 import "./portal.css";
 
 const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
@@ -10,7 +13,33 @@ const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 type Method = "terms" | "room" | "code";
 
 export type PortalConfig = {
+  termsIntro?: string;
+  termsTitle?: string;
+  termsAccept?: string;
+  planHeading?: string;
+  headlineFont?: PortalConfig["font"];
+  headline?: string;
+  helpHeading?: string;
+  helpText?: string;
+  termsLabel?: string;
+  roomLabel?: string;
+  codeLabel?: string;
+  codePlaceholder?: string;
+  roomField?: string;
+  surnameField?: string;
+  onlineHeading?: string;
+  castHeading?: string;
+  castNote?: string;
+  menusHeading?: string;
+  pagesHeading?: string;
+  tvHeading?: string;
+  showNetwork?: boolean;
+  showHelp?: boolean;
+  welcomeTv?: boolean;
+  primaryMethod?: "terms" | "room" | "code";
+  buttonShape?: "pill" | "soft" | "square";
   hotelName: string;
+  networkName?: string;
   logoAssetId: string | null;
   backgroundAssetId: string | null;
   brandColor: string;
@@ -44,12 +73,12 @@ export type PortalConfig = {
   freePlan?: { name: string; durationMinutes: number; downKbps?: number; upKbps?: number } | null;
 };
 
-type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number };
+type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number; liveTv?: boolean };
 
 // Bundled stacks only: a guest who isn't online yet can't download web fonts.
 const FONT_STACK: Record<PortalConfig["font"], string> = {
-  system: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-  serif: '"Iowan Old Style", Georgia, "Times New Roman", serif',
+  system: '"DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  serif: '"Newsreader", "Iowan Old Style", Georgia, "Times New Roman", serif',
   rounded: 'ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif',
   mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
 };
@@ -119,15 +148,24 @@ export function PortalView() {
   const [surname, setSurname] = useState("");
   const [error, setError] = useState<{ method: Method; text: string } | null>(null);
   const [busy, setBusy] = useState<Method | null>(null);
-  const [showTerms, setShowTerms] = useState(false);
-  const termsLinkRef = useRef<HTMLButtonElement>(null);
+  const [selected, setSelected] = useState<Method | null>(null);
+  const [sheet, setSheet] = useState<"terms" | "help" | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     if (preview) {
       const onMessage = (e: MessageEvent) => {
         // Same host as this page (the console's preview frame); the port differs.
-        if (new URL(e.origin).hostname !== window.location.hostname) return;
-        if (e.data?.type === "portal-preview") setConfig(e.data.config as PortalConfig);
+        if (e.source !== window.parent || e.origin === "null" || new URL(e.origin).hostname !== window.location.hostname) return;
+        if (e.data?.type !== "portal-preview") return;
+        const next = e.data.config as PortalConfig;
+        setConfig(next);
+        setSelected(previous => e.data.method ?? previous);
+        setStatus(e.data.connected ? {
+          online: true, planName: next.freePlan?.name ?? "Guest Wi-Fi",
+          expiresAt: new Date(Date.now() + (next.freePlan?.durationMinutes ?? 1440) * 60000).toISOString(),
+          downKbps: next.freePlan?.downKbps, liveTv: true,
+        } : { online: false });
       };
       window.addEventListener("message", onMessage);
       window.parent?.postMessage({ type: "portal-preview-ready" }, "*");
@@ -165,18 +203,16 @@ export function PortalView() {
   }, [preview]);
 
   useEffect(() => {
-    if (!showTerms) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setShowTerms(false);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      // Give keyboard and screen-reader users their place back when the sheet closes.
-      termsLinkRef.current?.focus();
-    };
-  }, [showTerms]);
+    if (sheet) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [sheet]);
+
+  useEffect(() => {
+    if (config) document.title = config.hotelName + " · Wi-Fi";
+  }, [config?.hotelName]);
 
   async function signIn(body: { method: "terms" } | { method: "code"; code: string } | { method: "room"; room: string; surname: string }) {
-    if (preview) return;
+    if (preview || busy) return;
     setBusy(body.method);
     setError(null);
     try {
@@ -212,6 +248,8 @@ export function PortalView() {
 
   const style = {
     "--brand": config.brandColor,
+    "--headline": FONT_STACK[config.headlineFont ?? "serif"],
+    "--corners": config.buttonShape === "square" ? "3px" : config.buttonShape === "soft" ? "14px" : "100px",
     "--on-brand": textOn(config.brandColor),
     fontFamily: FONT_STACK[config.font] ?? FONT_STACK.system,
     "--photo": config.backgroundAssetId ? `url(${API_BASE}/api/portal/assets/${config.backgroundAssetId})` : undefined,
@@ -220,13 +258,19 @@ export function PortalView() {
     "--logo-size": `${config.logoSize ?? 52}px`,
   } as React.CSSProperties;
 
-  const methodRoom = config.methodRoom === true;
-  // The first option leads with a filled button; each later one sits under an "or" divider with its heading.
-  const roomFirst = methodRoom && !config.methodTerms;
-  const codeFirst = config.methodCode && !config.methodTerms && !methodRoom;
-  const layout = config.layout ?? "card";
   const free = config.freePlan;
+  const enabled: Record<Method, boolean> = {
+    terms: !!(config.methodTerms && free),
+    room: !!config.methodRoom,
+    code: config.methodCode,
+  };
+  const methods = (["terms", "room", "code"] as const).filter(m => enabled[m]);
+  const preferred = selected ?? config.primaryMethod ?? "terms";
+  const method = enabled[preferred] ? preferred : methods[0];
+  const labels = { terms: config.termsLabel || "Free Wi-Fi", room: config.roomLabel || "Room", code: config.codeLabel || "Access code" };
+  const layout = config.layout ?? "card";
   const showSpeed = config.showSpeed !== false;
+  const showTerms = sheet === "terms";
 
   const hasLogo = Boolean(config.logoAssetId);
   // With a logo, the logo's position sets the whole header's alignment so name and logo stay together.
@@ -238,9 +282,10 @@ export function PortalView() {
           <img className="portal-logo" src={`${API_BASE}/api/portal/assets/${config.logoAssetId}`} alt={config.showHotelName === false ? config.hotelName : ""} />
         </span>
       ) : (
-        <span className="portal-badge"><WifiIcon /></span>
+        null
       )}
       <h1 id="portal-title" className={`portal-title${hasLogo && config.showHotelName === false ? " visually-hidden" : ""}`}>{config.hotelName}</h1>
+      {!status.online && config.headline !== "" && <p className="portal-headline">{config.headline ?? "Welcome."}</p>}
       {!status.online && config.welcomeText && <p className="portal-welcome">{config.welcomeText}</p>}
     </div>
   );
@@ -259,17 +304,23 @@ export function PortalView() {
         {layout === "card" && <header className="portal-hero">{brand}</header>}
 
         <div className="portal-body">
+          {config.showNetwork !== false && config.networkName && (
+            <div className="portal-network"><WifiIcon />{config.networkName}</div>
+          )}
           {status.online ? (
             <div className="portal-online" role="status">
               <span className="portal-online-mark" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               </span>
-              <p className="portal-online-head">You're online</p>
+              <p className="portal-online-head">{config.onlineHeading || "You're online"}</p>
               <p className="portal-online-plan">{status.planName}</p>
               <p className="portal-muted">{until(status.expiresAt)}</p>
               {showSpeed && status.downKbps ? <p className="portal-muted">{speed(status.downKbps)}</p> : null}
               {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
+              {status.liveTv && config.welcomeTv !== false && <a className="portal-button" aria-disabled={preview} href={preview ? undefined : "?view=live"}>{config.tvHeading || "Watch hotel TV"}</a>}
               <PortalWelcome
+                labels={config}
+                preview={preview}
                 apiBase={API_BASE}
                 cast={config.welcomeCast !== false}
                 showMenus={config.welcomeMenus !== false}
@@ -278,15 +329,26 @@ export function PortalView() {
             </div>
           ) : (
             <>
-              {config.methodTerms && (
+              {methods.length > 1 && (
+                <div className="portal-methods" role="group" aria-label="Sign-in method">
+                  {methods.map(m => (
+                    <button type="button" key={m} aria-pressed={m === method} disabled={!!busy}
+                      onClick={() => { setSelected(m); setError(null); }}>
+                      <MethodIcon method={m} />{labels[m]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!methods.length && <p className="portal-error" role="alert">Wi-Fi access is currently unavailable. Please contact reception.</p>}
+              {method === "terms" && (
                 <div className="portal-option">
-                  <div className="portal-option-head">
-                    <p className="portal-option-title">{free?.name ?? "Free Wi-Fi"}</p>
-                  </div>
+                  {(config.planHeading || methods.length === 1 || free?.name !== labels.terms) && (
+                    <p className="portal-option-title">{config.planHeading || free?.name}</p>
+                  )}
                   {free && (
                     <div className="portal-chips">
-                      <span className="portal-chip">Free for {freeFor(free.durationMinutes)}</span>
-                      {showSpeed && free.downKbps ? <span className="portal-chip portal-chip-soft">{speed(free.downKbps)}</span> : null}
+                      <span className="portal-chip"><DetailIcon clock />Free for {freeFor(free.durationMinutes)}</span>
+                      {showSpeed && free.downKbps ? <span className="portal-chip portal-chip-soft"><DetailIcon />{speed(free.downKbps)}</span> : null}
                     </div>
                   )}
                   {config.freeNote && <p className="portal-muted portal-option-note">{config.freeNote}</p>}
@@ -294,8 +356,8 @@ export function PortalView() {
                     <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                     <span className="portal-check-box" aria-hidden="true" />
                     <span>
-                      I agree to the{" "}
-                      <button type="button" ref={termsLinkRef} className="portal-link" onClick={(e) => { e.preventDefault(); setShowTerms(true); }}>terms of use</button>
+                      {config.termsIntro || "I agree to the"}{" "}
+                      <button type="button" className="portal-link" onClick={(e) => { e.preventDefault(); setSheet("terms"); }}>{config.termsTitle || "terms of use"}</button>
                     </span>
                   </label>
                   <button
@@ -309,9 +371,7 @@ export function PortalView() {
                 </div>
               )}
 
-              {methodRoom && !roomFirst && <div className="portal-or"><span>{config.roomHeading || "Staying with us?"}</span></div>}
-
-              {methodRoom && (
+              {method === "room" && (
                 <form
                   className="portal-form"
                   onSubmit={(e) => {
@@ -319,27 +379,27 @@ export function PortalView() {
                     if (room.trim() && surname.trim()) void signIn({ method: "room", room, surname });
                   }}
                 >
-                  {roomFirst && <p className="portal-label">{config.roomHeading || "Staying with us?"}</p>}
+                  <p className="portal-label">{config.roomHeading || "Staying with us?"}</p>
                   <div className="portal-room-row">
                     <label className="portal-field">
-                      <span className="portal-field-label">Room</span>
+                      <span className="portal-field-label">{config.roomField || "Room"}</span>
                       <input
                         className="portal-input"
                         value={room}
                         onChange={(e) => setRoom(e.target.value)}
-                        inputMode="numeric"
+                        maxLength={20}
                         autoComplete="off"
                         aria-invalid={error?.method === "room"}
                         aria-describedby={error?.method === "room" ? "portal-error" : undefined}
                       />
                     </label>
                     <label className="portal-field">
-                      <span className="portal-field-label">Surname</span>
+                      <span className="portal-field-label">{config.surnameField || "Surname"}</span>
                       <input
                         className="portal-input"
                         value={surname}
                         onChange={(e) => setSurname(e.target.value)}
-                        autoComplete="family-name"
+                        autoComplete="family-name" maxLength={80}
                         autoCapitalize="words"
                         spellCheck={false}
                         aria-invalid={error?.method === "room"}
@@ -348,7 +408,7 @@ export function PortalView() {
                     </label>
                   </div>
                   <button
-                    className={roomFirst ? "portal-button" : "portal-button portal-button-outline"}
+                    className="portal-button"
                     type="submit"
                     disabled={preview || busy !== null || !room.trim() || !surname.trim()}
                   >
@@ -357,9 +417,7 @@ export function PortalView() {
                 </form>
               )}
 
-              {config.methodCode && !codeFirst && <div className="portal-or"><span>{config.codeHeading || "Have an access code?"}</span></div>}
-
-              {config.methodCode && (
+              {method === "code" && (
                 <form
                   className="portal-form"
                   onSubmit={(e) => {
@@ -367,15 +425,15 @@ export function PortalView() {
                     if (code.trim()) void signIn({ method: "code", code });
                   }}
                 >
-                  {codeFirst && <label className="portal-label" htmlFor="portal-code">{config.codeHeading || "Access code"}</label>}
+                  <label className="portal-label" htmlFor="portal-code">{config.codeHeading || "Access code"}</label>
                   <div className="portal-code-row">
                     <input
                       id="portal-code"
                       className="portal-input"
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
-                      placeholder="Enter code"
-                      aria-label="Access code"
+                      maxLength={40} placeholder={config.codePlaceholder || "Enter code"}
+                      aria-label={labels.code}
                       inputMode="text"
                       autoCapitalize="characters"
                       autoComplete="off"
@@ -385,7 +443,7 @@ export function PortalView() {
                       aria-describedby={error?.method === "code" ? "portal-error" : undefined}
                     />
                     <button
-                      className={codeFirst ? "portal-button" : "portal-button portal-button-outline"}
+                      className="portal-button"
                       type="submit"
                       disabled={preview || busy !== null || !code.trim()}
                     >
@@ -399,30 +457,48 @@ export function PortalView() {
               {error && <p id="portal-error" role="alert" className="portal-error">{error.text}</p>}
             </>
           )}
+          {config.showHelp !== false && (
+            <button type="button" className="portal-help" onClick={() => setSheet("help")}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/><path d="M9 10a3 3 0 1 1 4 2.8q-1 .4-1 2M12 16v1.5"/>
+              </svg>
+              {config.helpHeading || "Need help?"}
+            </button>
+          )}
         </div>
       </section>
-
-      {showTerms && (
-        <div className="portal-dialog-backdrop" onClick={() => setShowTerms(false)}>
-          <div className="portal-dialog" role="dialog" aria-modal="true" aria-labelledby="portal-terms-title" onClick={(e) => e.stopPropagation()}>
-            <div className="portal-dialog-head">
-              <h2 id="portal-terms-title" className="portal-dialog-title">Terms of use</h2>
-              <button type="button" className="portal-dialog-close" aria-label="Close" onClick={() => setShowTerms(false)}>×</button>
-            </div>
-            <div className="portal-dialog-body">{config.termsText}</div>
-            <div className="portal-dialog-actions">
-              {config.methodTerms && (
-                <button type="button" className="portal-button" autoFocus onClick={() => { setAgreed(true); setShowTerms(false); }}>
-                  I agree
-                </button>
-              )}
-              <button type="button" className="portal-button portal-button-quiet" autoFocus={!config.methodTerms} onClick={() => setShowTerms(false)}>
-                Close
-              </button>
-            </div>
+      <dialog className="portal-sheet" ref={dialog} aria-labelledby="portal-sheet-title"
+        onClose={() => setSheet(null)} onClick={e => { if (e.target === dialog.current) setSheet(null); }}>
+        {sheet && <div className="portal-dialog">
+          <div className="portal-dialog-head">
+            <h2 id="portal-sheet-title" className="portal-dialog-title">{showTerms ? config.termsTitle || "Terms of use" : config.helpHeading || "Need help?"}</h2>
+            <button type="button" className="portal-dialog-close" aria-label="Close" onClick={() => setSheet(null)}>×</button>
           </div>
-        </div>
-      )}
+          <div className="portal-dialog-body">{showTerms ? config.termsText : config.helpText}</div>
+          {showTerms && <div className="portal-dialog-actions">
+            <button type="button" className="portal-button" onClick={() => { setAgreed(true); setSheet(null); }}>{config.termsAccept || "I agree"}</button>
+          </div>}
+        </div>}
+      </dialog>
     </main>
+  );
+}
+
+function MethodIcon({ method }: { method: Method }) {
+  if (method === "terms") return <WifiIcon />;
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {method === "room" ? <path d="M3 21h18M6 21V3h12v18M14 12h.5"/> :
+        <path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2"/>}
+    </svg>
+  );
+}
+
+function DetailIcon({ clock = false }: { clock?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+      {clock ? <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></> :
+        <path d="M3 18a10 10 0 1 1 18 0H3ZM12 14l5-5M6 13h.5M12 8v.5"/>}
+    </svg>
   );
 }

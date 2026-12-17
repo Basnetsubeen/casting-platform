@@ -1,4 +1,13 @@
-export const PORT_ROLES = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE", "SPARE"] as const;
+export const PORT_ROLES = [
+  "WAN",
+  "HOTSPOT",
+  "VLAN_TRUNK",
+  "CORPORATE",
+  "SPARE",
+  "IPTV",
+  "PMS",
+  "LAN",
+] as const;
 export type PortRole = (typeof PORT_ROLES)[number];
 
 export const PORT_MODES = ["ACCESS", "TRUNK"] as const;
@@ -10,10 +19,18 @@ export interface PortConfig {
   role: PortRole;
   mode: PortMode;
   vlanIds: number[];
+  subnet?: string;
+  tags?: { id: number; subnet: string }[];
+  staticWan?: { address: string; gateway: string; dns: string[] };
+  pool?: { start: string; end: string; lease: number };
+  internet?: boolean;
 }
 
 export interface PortsConfig {
   ports: PortConfig[];
+  version?: 2;
+  routes?: { portId: string; destination: string; gateway: string; metric: number }[];
+  rules?: { from: string; to: string; protocol: "tcp" | "udp"; port: number; action: "accept" | "drop" }[];
 }
 
 export interface ZoneConfig {

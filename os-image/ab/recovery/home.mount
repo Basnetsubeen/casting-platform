@@ -1,0 +1,12 @@
+[Unit]
+Description=Preserve user homes across OS slot replacements
+RequiresMountsFor=/srv/casting
+ConditionPathIsDirectory=/srv/casting/home
+ConditionKernelCommandLine=!casting.safe
+ConditionKernelCommandLine=!casting.recovery
+
+[Mount]
+What=/srv/casting/home
+Where=/home
+Type=none
+Options=bind

@@ -21,11 +21,12 @@ export type PublicMenu = { id: string; name: string; description: string | null;
 export type PublicService = { id: string; name: string; description: string | null; category: string; phoneNumber: string | null; email: string | null; hours: string | null; iconUrl: string | null; isActive: boolean; sortOrder: number };
 export type PublicEvent = { id: string; title: string; description: string | null; type: string; startTime: Date; endTime: Date | null; date: Date | null; location: string | null; isActive: boolean };
 export type PublicPage = { id: string; title: string; slug: string; backgroundColor: string | null; textColor: string | null; isActive: boolean; sortOrder: number };
-export type PublicMedia = { id: string; title: string; description: string | null; url: string; type: string; category: string; isActive: boolean; sortOrder: number };
+export type PublicMedia = { id: string; title: string; description: string | null; url: string; type: string; category: string; isActive: boolean; sortOrder: number; posterUrl: string | null };
+export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"; items: PublicMedia[] };
 export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: Date | null; endDate: Date | null; backgroundColor: string | null; textColor: string | null };
-export type Content = { menus: PublicMenu[]; services: PublicService[]; events: PublicEvent[]; pages: PublicPage[]; gallery: PublicMedia[]; announcements: PublicAnnouncement[] };
+export type Content = { menus: PublicMenu[]; services: PublicService[]; events: PublicEvent[]; pages: PublicPage[]; gallery: PublicMedia[]; announcements: PublicAnnouncement[]; playlists: PublicPlaylist[]; documents: PublicMedia[] };
 
-export type ContentIds = Record<"menus" | "services" | "events" | "pages" | "gallery", Set<string>>;
+export type ContentIds = Record<"menus" | "services" | "events" | "pages" | "gallery" | "playlists" | "documents", Set<string>>;
 
 type Patch<R> = Partial<Pick<R, Extract<keyof R, "name" | "draft" | "published" | "publishedAt">>>;
 
@@ -63,7 +64,7 @@ export class MemoryTvStore implements TvStore {
 
   constructor(opts: { rooms?: RoomAssign[]; content?: Partial<Content>; landing?: LandingSeed } = {}) {
     this.roomRows = (opts.rooms ?? []).map((r) => ({ ...r }));
-    this.contentData = { menus: [], services: [], events: [], pages: [], gallery: [], announcements: [], ...opts.content };
+    this.contentData = { menus: [], services: [], events: [], pages: [], gallery: [], announcements: [], playlists: [], documents: [], ...opts.content };
     this.landing = opts.landing ?? null;
   }
 
@@ -115,19 +116,21 @@ export class MemoryTvStore implements TvStore {
   async content() {
     const d = structuredClone(this.contentData);
     const live = <T extends { isActive: boolean }>(a: T[]) => a.filter((i) => i.isActive);
-    return { ...d, menus: live(d.menus), services: live(d.services), events: live(d.events), pages: live(d.pages), gallery: live(d.gallery) };
+    return { ...d, menus: live(d.menus), services: live(d.services), events: live(d.events), pages: live(d.pages), gallery: live(d.gallery), documents: live(d.documents) };
   }
   async contentIds(): Promise<ContentIds> {
     const d = this.contentData; const ids = (a: { id: string }[]) => new Set(a.map((i) => i.id));
-    return { menus: ids(d.menus), services: ids(d.services), events: ids(d.events), pages: ids(d.pages), gallery: ids(d.gallery) };
+    return { menus: ids(d.menus), services: ids(d.services), events: ids(d.events), pages: ids(d.pages), gallery: ids(d.gallery), playlists: ids(d.playlists), documents: ids(d.documents) };
   }
   async landingSeed() { return structuredClone(this.landing); }
 }
 
 const asTheme = (r: { id: string; name: string; version: number; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ThemeRow =>
   ({ id: r.id, name: r.name, version: r.version, draft: r.draft as ThemeJson, published: r.published as ThemeJson | null, publishedAt: r.publishedAt });
-const asClass = (r: { id: string; name: string; version: number; isDefault: boolean; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ClassRow =>
-  ({ id: r.id, name: r.name, version: r.version, isDefault: r.isDefault, draft: r.draft as ClassJson, published: r.published as ClassJson | null, publishedAt: r.publishedAt });
+// Classes stored before liveTv existed have no key; default it on read.
+const withLiveTv = (j: ClassJson): ClassJson => ({ ...j, liveTv: j.liveTv ?? "off" });
+export const asClass = (r: { id: string; name: string; version: number; isDefault: boolean; draft: Prisma.JsonValue; published: Prisma.JsonValue | null; publishedAt: Date | null }): ClassRow =>
+  ({ id: r.id, name: r.name, version: r.version, isDefault: r.isDefault, draft: withLiveTv(r.draft as ClassJson), published: r.published ? withLiveTv(r.published as ClassJson) : null, publishedAt: r.publishedAt });
 
 function jsonPatch(patch: Patch<ThemeRow> | Patch<ClassRow>) {
   const { draft, published, ...rest } = patch;
@@ -193,25 +196,34 @@ export class PrismaTvStore implements TvStore {
 
   async content(): Promise<Content> {
     const now = new Date();
-    const [menus, services, events, pages, gallery, announcements] = await Promise.all([
+    const [menus, services, events, pages, media, announcements, lists] = await Promise.all([
       this.db.hotelMenu.findMany({ where: { isActive: true }, include: { items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" } } }, orderBy: { sortOrder: "asc" } }),
       this.db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
       this.db.schedule.findMany({ where: { isActive: true }, orderBy: { startTime: "asc" } }),
       this.db.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, slug: true, backgroundColor: true, textColor: true, isActive: true, sortOrder: true } }),
-      this.db.mediaGallery.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
+      this.db.mediaGallery.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, posterId: true } }),
       this.db.announcement.findMany({ where: { isActive: true, AND: [{ OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gte: now } }] }] }, orderBy: { createdAt: "desc" } }),
+      this.db.mediaPlaylist.findMany({ orderBy: { name: "asc" } }),
     ]);
-    return { menus, services, events, pages, gallery, announcements };
+    const byId = new Map(media.map((m) => [m.id, m]));
+    // bytes is BigInt and uploaded/posterId are internal: build the public shape field by field.
+    const pub = (m: (typeof media)[number]): PublicMedia => ({ id: m.id, title: m.title, description: m.description, url: m.url, type: m.type, category: m.category, isActive: m.isActive, sortOrder: m.sortOrder, posterUrl: (m.posterId && byId.get(m.posterId)?.url) || null });
+    const playlists = lists.flatMap((l): PublicPlaylist[] =>
+      l.kind === "VIDEO" || l.kind === "AUDIO"
+        ? [{ id: l.id, name: l.name, kind: l.kind, items: l.itemIds.flatMap((id) => { const m = byId.get(id); return m?.uploaded ? [pub(m)] : []; }) }]
+        : []);
+    return { menus, services, events, pages, gallery: media.filter((m) => m.type === "IMAGE").map(pub), announcements, playlists, documents: media.filter((m) => m.uploaded && m.type === "PDF").map(pub) };
   }
 
   async contentIds(): Promise<ContentIds> {
     const ids = async (rows: Promise<{ id: string }[]>) => new Set((await rows).map((r) => r.id));
     const sel = { select: { id: true } };
-    const [menus, services, events, pages, gallery] = await Promise.all([
+    const [menus, services, events, pages, gallery, playlists, documents] = await Promise.all([
       ids(this.db.hotelMenu.findMany(sel)), ids(this.db.hotelService.findMany(sel)), ids(this.db.schedule.findMany(sel)),
-      ids(this.db.customPage.findMany(sel)), ids(this.db.mediaGallery.findMany(sel)),
+      ids(this.db.customPage.findMany(sel)), ids(this.db.mediaGallery.findMany({ ...sel, where: { type: "IMAGE" } })),
+      ids(this.db.mediaPlaylist.findMany(sel)), ids(this.db.mediaGallery.findMany({ ...sel, where: { type: "PDF" } })),
     ]);
-    return { menus, services, events, pages, gallery };
+    return { menus, services, events, pages, gallery, playlists, documents };
   }
 
   async landingSeed(): Promise<LandingSeed | null> {

@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+systemctl enable casting-backup.timer casting-backup-health.timer casting-backup-control.socket casting-backup-request.path casting-restore-verify.path

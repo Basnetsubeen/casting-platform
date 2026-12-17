@@ -30,4 +30,32 @@ describe("tv schema", () => {
     const t = (font: string, tileStyle: string) => themeJson.safeParse({ colors: { primary: "#000000", secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font, tileStyle }).success;
     expect([t("mono", "rounded"), t("modern", "glass"), t("classic", "pill")]).toEqual([false, false, true]);
   });
+  it("accepts media tiles and a theme background video", () => {
+    expect(classJson.safeParse(cls([tile({ type: "videos", items: ["p1"] })])).success).toBe(true);
+    const th = (backgroundVideoId: unknown) => themeJson.safeParse({ colors: { primary: "#000000", secondary: "#000000", tertiary: "#000000", quaternary: "#000000", text: "#FFFFFF" }, font: "modern", tileStyle: "rounded", backgroundVideoId }).success;
+    expect([th("v1"), th(null)]).toEqual([true, true]);
+  });
+});
+
+describe("liveTv", () => {
+  it("defaults to off and accepts lg-native", () => {
+    expect(classJson.parse(cls([])).liveTv).toBe("off");
+    expect(classJson.parse({ ...cls([]), liveTv: "lg-native" }).liveTv).toBe("lg-native");
+    expect(classJson.parse({ ...cls([]), liveTv: "appliance-hls" }).liveTv).toBe("appliance-hls");
+  });
+  it("rejects an unknown value and accepts an iptv tile", () => {
+    expect(classJson.safeParse({ ...cls([]), liveTv: "x" }).success).toBe(false);
+    expect(classJson.safeParse(cls([tile({ type: "iptv" })])).success).toBe(true);
+    expect(classJson.safeParse(cls([tile({ type: "guest-services" })])).success).toBe(true);
+  });
+});
+
+it("preserves optional scene settings and rejects invalid schedules", () => {
+  const theme = { colors: { primary: "#123456", secondary: "#123456", tertiary: "#123456", quaternary: "#123456", text: "#ffffff" }, font: "modern", tileStyle: "pill" };
+  const draft = { ...theme, scene: "auto", dayStart: 7, duskStart: 19, idleSeconds: 60, motion: false };
+  expect(themeJson.parse(theme)).toEqual(theme);
+  expect(themeJson.parse(draft)).toEqual(draft);
+  for (const invalid of [{dayStart: 19}, {duskStart: 24}, {dayStart: -1}, {idleSeconds: 2}, {scene: "unknown"}, {motion: "true"}]) {
+    expect(themeJson.safeParse({ ...draft, ...invalid }).success).toBe(false);
+  }
 });

@@ -102,6 +102,7 @@ describe("room number and surname sign-in", () => {
       }),
     );
     render(<PortalView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Room" }));
     await screen.findByText("Staying with us?");
     const connect = screen.getAllByRole("button", { name: "Connect" })[0] as HTMLButtonElement;
     expect(connect.disabled).toBe(true);
@@ -141,5 +142,50 @@ describe("welcome page once online", () => {
     expect(await screen.findByText("Pillow menu")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /cast to your room tv/i })).toBeNull();
     expect(screen.queryByText("In-room dining")).toBeNull();
+  });
+});
+
+describe("hotel TV link", () => {
+  it("appears only when the hotel's live TV is available to this guest", async () => {
+    mockApi(config, { ...online, liveTv: true });
+    render(<PortalView />);
+    expect(await screen.findByRole("link", { name: "Watch hotel TV" })).toBeTruthy();
+    cleanup();
+    mockApi(config, { ...online, liveTv: false });
+    render(<PortalView />);
+    await screen.findByText("You're online");
+    expect(screen.queryByRole("link", { name: "Watch hotel TV" })).toBeNull();
+  });
+});
+
+describe("hotel branding and available methods", () => {
+  it("offers code access when there is no active free plan", async () => {
+    mockApi({ ...config, freePlan: null, networkName: "Guest", headline: "Hello", codePlaceholder: "Voucher" });
+    render(<PortalView />);
+    expect(await screen.findByPlaceholderText("Voucher")).toBeTruthy();
+    expect(screen.getByText("Hello")).toBeTruthy();
+    expect(screen.getByText("Guest")).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("uses preferred method and retains entered code when switching", async () => {
+    mockApi({ ...config, primaryMethod: "code", codeLabel: "Voucher", showHelp: false });
+    render(<PortalView />);
+    const input = await screen.findByRole("textbox", { name: "Voucher" });
+    fireEvent.change(input, { target: { value: "ABC123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Free Wi-Fi" }));
+    expect(screen.getByRole("checkbox")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Voucher" }));
+    expect(screen.getByDisplayValue("ABC123")).toBeTruthy();
+    expect(screen.queryByText("Need help?")).toBeNull();
+  });
+
+  it("respects connected-page labels and visibility even for guests eligible for TV", async () => {
+    mockApi({ ...config, onlineHeading: "Connected", castHeading: "My TV", welcomeTv: false, showNetwork: false, networkName: "Hidden" }, { ...online, liveTv: true });
+    render(<PortalView />);
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.getByText("My TV")).toBeTruthy();
+    expect(screen.queryByText("Hidden")).toBeNull();
+    expect(screen.queryByText("Watch hotel TV")).toBeNull();
   });
 });

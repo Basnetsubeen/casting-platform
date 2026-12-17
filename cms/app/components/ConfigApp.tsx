@@ -1,14 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { useSiteConfig } from "../hooks/useSiteConfig";
 import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCastSessions } from "../hooks/useCastSessions";
-import { useNetworkPorts } from "../hooks/useNetworkPorts";
-import NetworkPortRow from "./NetworkPortRow";
+import GatewayPanel from "./GatewayPanel";
 import UsersPanel from "./UsersPanel";
 import AuditPanel from "./AuditPanel";
 import PlansPanel from "./wifi/PlansPanel";
@@ -19,7 +18,6 @@ const teal = "var(--accent)";
 
 type Section =
   | "network"
-  | "general"
   | "local-info"
   | "vod"
   | "tv"
@@ -34,7 +32,7 @@ const NAV: NavGroup[] = [
   {
     label: "Infrastructure",
     items: [
-      { id: "network", label: "Network ports", icon: "network", perm: "network.manage" },
+      { id: "network", label: "Gateway & ports", icon: "network", perm: "network.manage" },
       { id: "tv", label: "TV platform", icon: "devices", perm: "config.manage" },
       { id: "status", label: "Status and logs", icon: "operations", perm: "config.manage" },
     ],
@@ -42,7 +40,6 @@ const NAV: NavGroup[] = [
   {
     label: "Property",
     items: [
-      { id: "general", label: "General and hotspot", icon: "globe", perm: "config.manage" },
       { id: "local-info", label: "Location, weather and flights", icon: "globe", perm: "config.manage" },
       { id: "vod", label: "VoD and media", icon: "play", perm: "config.manage" },
       { id: "administration", label: "Modules", icon: "layers", perm: "config.manage" },
@@ -79,13 +76,33 @@ function fmtUptime(sec: number) {
 }
 
 export default function ConfigApp() {
-  const { token } = useCmsAuth();
+  const { token, can } = useCmsAuth();
   const site = useSiteConfig(token);
   const sys = useSystemInfo(token);
   const cast = useCastSessions(token);
-  const netPorts = useNetworkPorts(token);
-  const [section, setSection] = useState<Section>("network");
 
+  const [section, setSection] = useState<Section>("network");
+  const [gatewayDirty, setGatewayDirty] = useState(false);
+
+  useEffect(() => {
+    const open = () => {
+      if (location.hash === "#wifi-portal" || location.hash === "#general") setSection("wifi-portal");
+      else if (location.hash === "#wifi-plans") setSection("wifi-plans");
+    };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, []);
+  const selectSection = (id: string) => {
+    if (section === "network" && id !== section && gatewayDirty &&
+        !confirm("Leave without saving your port changes? Choose Cancel to save a draft first.")) return;
+    setSection(id as Section);
+    const hash = id.startsWith("wifi-") ? "#" + id : "";
+    window.history.replaceState(window.history.state, "", location.pathname + location.search + hash);
+  };
+
+  const group = NAV.find(g => g.items.some(item => item.id === section));
+  const title = group?.items.find(item => item.id === section)?.label;
   const p = site.payload;
 
   const updatePayload = (patch: Partial<typeof p>) => {
@@ -128,227 +145,30 @@ export default function ConfigApp() {
   };
 
   return (
-    <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={(id) => setSection(id as Section)}>
+    <ConsoleShell workspace="configuration" nav={NAV} current={section} onSelect={selectSection}>
 
+      <header className="op-hero property-settings">
+        <div>
+          <div className="op-kicker">Configuration · {group?.label}</div>
+          <h1>{title}</h1>
+        </div>
+        {sys.info && !sys.error && (
+          <div className="property-readings">
+            <div><strong>{sys.info.hotelData.roomCount}</strong>Rooms</div>
+            <div><strong>{sys.info.hotelData.activeCastSessions}</strong>Active casts</div>
+            <div><strong>{fmtUptime(sys.info.process.uptimeSeconds)}</strong>Server uptime</div>
+          </div>
+        )}
+      </header>
+      <div className={section === "wifi-portal" ? "portal-studio" : section === "wifi-plans" ? "property-plans" : "property-settings-panel"}>
           {section === "local-info" && <LocalInfoPanel />}
 
-          {!site.loaded && (
+          {section !== "network" && !site.loaded && (
             <p style={{ color: "var(--muted)" }}>Loading configuration…</p>
           )}
 
-          {section === "network" && (
-            <div style={{ maxWidth: "900px" }}>
-              <h2 style={{ marginTop: 0 }}>Physical port roles</h2>
-              <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
-                Assigns each of the appliance's 6 physical ports live — applied immediately via
-                systemd-networkd + nftables on the gateway.
-              </p>
-              {netPorts.loadError && (
-                <p style={{ color: "var(--danger)" }}>{netPorts.loadError}</p>
-              )}
-              {netPorts.loaded && !netPorts.loadError && (
-                <table
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    background: "white",
-                    marginBottom: "28px",
-                  }}
-                >
-                  <thead>
-                    <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
-                      <th style={{ padding: "10px" }}>Port</th>
-                      <th style={{ padding: "10px" }}>Interface</th>
-                      <th style={{ padding: "10px" }}>Role</th>
-                      <th style={{ padding: "10px" }}>VLAN ID(s)</th>
-                      <th style={{ padding: "10px", width: "100px" }} />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {netPorts.ports.map((portRow) => (
-                      <NetworkPortRow
-                        key={`${portRow.portId}:${portRow.role}:${portRow.vlanIds.join(",")}`}
-                        port={portRow}
-                        onSave={netPorts.savePort}
-                        saving={netPorts.savingPortId === portRow.portId}
-                        error={netPorts.rowErrors[portRow.portId]}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              )}
-
-              {site.loaded && (
-                <>
-                  <h2 style={{ marginTop: 0 }}>Management network</h2>
-                  <p style={{ color: "var(--muted)", marginBottom: "20px" }}>
-                    Stored on the API as the record of intent for this property's management network.
-                    Apply the actual network change on the host OS separately.
-                  </p>
-                  <div style={{ display: "grid", gap: "14px", marginBottom: "28px" }}>
-                    {(
-                      [
-                        ["address", "Management address"],
-                        ["netmask", "Netmask"],
-                        ["gateway", "Gateway"],
-                        ["dnsPrimary", "Primary DNS"],
-                        ["dnsSecondary", "Secondary DNS"],
-                      ] as const
-                    ).map(([key, lab]) => (
-                      <div key={key}>
-                        <label style={labelStyle}>{lab}</label>
-                        <input
-                          style={fieldStyle}
-                          value={p.managementNetwork?.[key] ?? ""}
-                          onChange={(e) =>
-                            updatePayload({
-                              managementNetwork: {
-                                ...p.managementNetwork,
-                                [key]: e.target.value,
-                              },
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-
-                  <h2>IPTV / guest subnet</h2>
-                  <div style={{ display: "grid", gap: "14px", marginBottom: "16px" }}>
-                    {(
-                      [
-                        ["address", "IPTV interface address"],
-                        ["netmask", "Netmask"],
-                        ["gateway", "Gateway"],
-                        ["dhcpMin", "Address range (min)"],
-                        ["dhcpMax", "Address range (max)"],
-                      ] as const
-                    ).map(([key, lab]) => (
-                      <div key={key}>
-                        <label style={labelStyle}>{lab}</label>
-                        <input
-                          style={fieldStyle}
-                          value={p.iptvNetwork?.[key] ?? ""}
-                          onChange={(e) =>
-                            updatePayload({
-                              iptvNetwork: {
-                                ...p.iptvNetwork,
-                                [key]: e.target.value,
-                              },
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                    <div>
-                      <label style={labelStyle}>Lease time (seconds)</label>
-                      <input
-                        type="number"
-                        style={fieldStyle}
-                        value={p.iptvNetwork?.leaseSeconds ?? 86400}
-                        onChange={(e) =>
-                          updatePayload({
-                            iptvNetwork: {
-                              ...p.iptvNetwork,
-                              leaseSeconds: Number(e.target.value) || 0,
-                            },
-                          })
-                        }
-                      />
-                    </div>
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={p.iptvNetwork?.dhcpEnabled ?? true}
-                        onChange={(e) =>
-                          updatePayload({
-                            iptvNetwork: {
-                              ...p.iptvNetwork,
-                              dhcpEnabled: e.target.checked,
-                            },
-                          })
-                        }
-                      />
-                      <span style={{ fontSize: "14px" }}>DHCP enabled for IPTV range</span>
-                    </label>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => site.save()}
-                    disabled={site.saving}
-                    style={{
-                      padding: "12px 22px",
-                      background: teal,
-                      color: "white",
-                      border: "none",
-                      borderRadius: "6px",
-                      cursor: site.saving ? "wait" : "pointer",
-                      fontWeight: 600,
-                    }}
-                  >
-                    {site.saving ? "Saving…" : "Apply"}
-                  </button>
-                  {site.saveMessage && (
-                    <span style={{ marginLeft: "12px", fontSize: "14px", color: "var(--muted)" }}>
-                      {site.saveMessage}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {section === "general" && site.loaded && (
-            <div style={{ maxWidth: "720px" }}>
-              <h2 style={{ marginTop: 0 }}>Hotspot &amp; guest customization</h2>
-              <p style={{ color: "var(--muted)" }}>
-                Copy for captive portal / Wi‑Fi welcome — wire your HSIA stack to read these values
-                when you integrate.
-              </p>
-              <label style={labelStyle}>Portal title</label>
-              <input
-                style={{ ...fieldStyle, maxWidth: "100%" }}
-                value={p.hotspot?.portalTitle ?? ""}
-                placeholder="Welcome to Hotel Wi‑Fi"
-                onChange={(e) =>
-                  updatePayload({
-                    hotspot: { ...p.hotspot, portalTitle: e.target.value },
-                  })
-                }
-              />
-              <label style={{ ...labelStyle, marginTop: "16px" }}>Welcome text</label>
-              <textarea
-                style={{ ...fieldStyle, maxWidth: "100%", minHeight: "100px" }}
-                value={p.hotspot?.welcomeText ?? ""}
-                placeholder="Connect to stream and cast…"
-                onChange={(e) =>
-                  updatePayload({
-                    hotspot: { ...p.hotspot, welcomeText: e.target.value },
-                  })
-                }
-              />
-              <button
-                type="button"
-                onClick={() => site.save()}
-                disabled={site.saving}
-                style={{
-                  marginTop: "18px",
-                  padding: "12px 22px",
-                  background: teal,
-                  color: "white",
-                  border: "none",
-                  borderRadius: "6px",
-                  cursor: site.saving ? "wait" : "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                {site.saving ? "Saving…" : "Apply"}
-              </button>
-              {site.saveMessage && (
-                <span style={{ marginLeft: "12px", fontSize: "14px" }}>{site.saveMessage}</span>
-              )}
-            </div>
+          {section === "network" && token && can("network.manage") && (
+            <GatewayPanel token={token} onDirty={setGatewayDirty} />
           )}
 
           {section === "vod" && (
@@ -512,7 +332,7 @@ export default function ConfigApp() {
           )}
 
           {section === "status" && (
-            <div style={{ maxWidth: "1000px" }}>
+            <div className="property-fields">
               <h2 style={{ marginTop: 0 }}>Backend status</h2>
               {sys.error && <p style={{ color: "var(--danger)" }}>{sys.error}</p>}
               {sys.info && (
@@ -672,6 +492,7 @@ export default function ConfigApp() {
               )}
             </div>
           )}
+      </div>
     </ConsoleShell>
   );
 }

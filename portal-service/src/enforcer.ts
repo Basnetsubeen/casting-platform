@@ -33,6 +33,8 @@ export interface DeviceCounters {
 /** What the HTTP layer needs; the tests fake it. */
 export interface EnforcerLike {
   readonly applied: boolean;
+  readonly guestSubnet?:string;
+  readonly ready?:boolean;
   apply(entries: AllowEntry[]): Promise<void>;
   counters(): Promise<DeviceCounters[]>;
   lookup(ip: string): Promise<string | null>;
@@ -55,6 +57,8 @@ export class Enforcer implements EnforcerLike {
     private readonly paths: EnforcerPaths,
   ) {}
 
+  get guestSubnet(){return this.net?.subnet??GUEST_SUBNET}
+  get ready(){return !!this.net}
   get applied(): boolean {
     return this.firstApplyDone;
   }
@@ -88,7 +92,8 @@ export class Enforcer implements EnforcerLike {
   /** `confirmed`: the list came from the backend (not restored from disk). */
   private async enforce(entries: AllowEntry[], confirmed: boolean): Promise<void> {
     const net = guestNetFrom(await this.readPorts());
-    if (!this.net || this.net.guestIf !== net.guestIf || this.net.wanIf !== net.wanIf) await this.setup(net);
+    if(entries.some(e=>!inSubnet(e.ip,net.subnet)))throw Error("Device outside current guest subnet");
+    if (!this.net || this.net.subnet!==net.subnet || this.net.guestIf !== net.guestIf || this.net.wanIf !== net.wanIf) await this.setup(net);
     await this.loadNft(net, entries);
 
     const next = new Map(entries.map((e) => [e.ip, e]));
@@ -137,7 +142,7 @@ export class Enforcer implements EnforcerLike {
 
   async lookup(ip: string): Promise<string | null> {
     // Only guests get sessions; the neighbour table also holds management-LAN machines.
-    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || !inSubnet(ip, GUEST_SUBNET)) return null;
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || !inSubnet(ip, this.guestSubnet)) return null;
     const leases = await fs.readFile(this.paths.leasesPath, "utf8").catch(() => "");
     const fromLease = parseLeases(leases).get(ip);
     if (fromLease) return fromLease;
