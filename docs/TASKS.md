@@ -4,19 +4,13 @@ Updated 2026-12-17. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-`main` is at 2026-12-03 and all work since is in open pull requests. #7 is stacked on #6; check each base branch before merging.
+PRs #1 to #9 are merged.
 
 | PR | Work |
 |---|---|
-| #1 | Device manager, console roles, guest Wi-Fi portal |
-| #2 | PMS integration |
-| #3 | TV home: classes, themes, room assignment |
-| #4 | Weather, nearest airport, live flights |
-| #5 | Media library |
-| #6 | Live TV for LG, Samsung, Android TV and phones; guest services |
-| #7 | Staff alerts, failover and recovery, security updates |
+| #10 | Fleet health scores, service history, wider CI |
 
-## Before deploying #7
+## Before deploying
 
 - [ ] Rebuild the containers and apply the new migrations
 - [ ] Update the fleet hub before the hotels
