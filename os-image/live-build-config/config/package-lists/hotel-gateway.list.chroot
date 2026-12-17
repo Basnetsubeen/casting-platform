@@ -65,3 +65,8 @@ rauc
 rauc-service
 grub-common
 squashfs-tools
+
+# Offline recovery
+e2fsprogs
+dosfstools
+efibootmgr

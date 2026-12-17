@@ -1,0 +1,6 @@
+[Unit]
+Description=Appliance Safe Mode (network)
+Requires=recovery-menu.service
+After=recovery-menu.service
+AllowIsolate=yes
+Wants=systemd-networkd.service systemd-resolved.service

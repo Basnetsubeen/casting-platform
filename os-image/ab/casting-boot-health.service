@@ -2,7 +2,10 @@
 Description=Verify the active hotel appliance slot before accepting an update
 ConditionKernelCommandLine=rauc.slot
 Wants=rauc.service casting-backup-health.service
-After=local-fs.target rauc.service
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=multi-user.target local-fs.target rauc.service
 RequiresMountsFor=/boot/efi /srv/casting
 
 [Service]

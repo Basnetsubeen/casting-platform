@@ -3,8 +3,9 @@
 Build on a dedicated amd64 Debian 12 Linux builder. Use a clean checkout and the
 usual os-image/build.sh workflow with unique commissioning credentials. Its live
 image is an intermediate input. Install the **factory disk** for UEFI A/B operation.
-The disk contains two 6 GiB ext4 OS partitions, an EFI partition and 16 GiB of
-application state. Never write a factory disk over a deployed hotel. There is no
+The disk contains two 6 GiB ext4 OS partitions, an EFI partition, 16 GiB of
+application state and a separate 6 GiB [recovery system](recovery/README.md).
+Allow at least 35 GiB of usable disk space. Never write a factory disk over a deployed hotel. There is no
 in-place partition conversion in these commands.
 
 The builder needs root, RAUC, squashfs-tools, mtools, dosfstools, e2fsprogs,
@@ -16,7 +17,8 @@ environment file and authorized SSH public keys.
 ```sh
 umask 077
 ./build-root.sh "$LIVE" "$TRUST" 1.0.0 root.ext4
-./state-image.sh "$ENV_FILE" "$KEYS" state.ext4
+./recovery/casting-recovery --make-password > recovery.scrypt
+./state-image.sh "$ENV_FILE" "$KEYS" state.ext4 recovery.scrypt
 ./factory-image.sh root.ext4 state.ext4 factory.img
 ```
 
@@ -58,10 +60,11 @@ casting, host sockets and service units. It marks the slot good only after
 the checks pass. A persistent service failure or an expired 20-minute health
 window triggers a reboot to the usable fallback. A kernel panic requests a
 reset. A hard hang before userspace still requires a platform watchdog or a
-manual reset. GRUB skips an exhausted trial at the next boot. With no usable
-fallback, the service records failure and does not force a reboot loop.
+manual reset. GRUB skips an exhausted trial at the next boot. On recovery-enabled factory disks, three consecutive
+unconfirmed starts trigger offline checks, including when no fallback is available.
+Older four-partition disks keep their original no-fallback behavior.
 
-Inspect `rauc status`, `journalctl -b -u casting-boot-health` and
+Inspect `rauc status`, `journalctl -b -u boot-healthy` and
 `/srv/casting/rauc/boot.log`. A failed trial may remain first in GRUB's
 ORDER even when disabled. The recovered slot repairs that ordering after
 passing checks. The installer requires a healthy current slot and refuses

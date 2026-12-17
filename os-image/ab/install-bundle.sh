@@ -36,4 +36,10 @@ if ! dpkg --compare-versions "$version" gt "$(cat /etc/casting-release)"; then
   exit 1
 fi
 rauc install "$bundle"
+# A new image in the inactive slot must earn its own confirmation.
+if grep -qw casting.resilient=1 /proc/cmdline; then
+  case "$slot" in A) target=B ;; B) target=A ;; esac
+  grub-editenv /boot/efi/EFI/BOOT/grubenv unset "confirmed_$target"
+  sync -f /boot/efi
+fi
 echo 'Update staged. Reboot during the maintenance window to validate the new slot.'

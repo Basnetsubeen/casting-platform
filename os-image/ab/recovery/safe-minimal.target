@@ -1,0 +1,5 @@
+[Unit]
+Description=Appliance Safe Mode (minimal)
+Requires=recovery-menu.service
+After=recovery-menu.service
+AllowIsolate=yes

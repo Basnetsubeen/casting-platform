@@ -65,12 +65,24 @@ while (( SECONDS < deadline )); do
        grep -Eq "^(${fallback}_OK=0|${fallback}_TRY=1)$" <<<"$state"; then
       timeout 45 rauc status mark-active booted
     fi
+    if grep -qw casting.resilient=1 /proc/cmdline; then
+      grub-editenv "$envfile" set boot_fail_count=0 boot_pending=0 repair_attempted=0 \
+        "confirmed_$slot=$(cat /etc/casting-release)" "last_good=$slot"
+      sync -f "$envfile"
+    fi
     record confirmed
     touch /run/casting-slot-confirmed
     exit 0
   fi
   sleep 5
 done
+if grep -qw casting.resilient=1 /proc/cmdline; then
+  {
+    date -u +%FT%TZ
+    systemctl --failed --plain --no-legend --no-pager || :
+    journalctl -k -b --no-pager -p warning -n 200 | grep -Ei 'dkms|module|nvidia|drm|gpu|firmware' || :
+  } > "${audit%/*}/failed-$slot.log" || :
+fi
 state=$(grub-editenv "$envfile" list)
 if grep -qx "${fallback}_OK=1" <<<"$state" && grep -qx "${fallback}_TRY=0" <<<"$state"; then
   record "failed rollback=$fallback"
@@ -79,5 +91,6 @@ if grep -qx "${fallback}_OK=1" <<<"$state" && grep -qx "${fallback}_TRY=0" <<<"$
   systemctl --no-block reboot
 else
   record "failed no-confirmed-fallback"
+  if grep -qw casting.resilient=1 /proc/cmdline; then systemctl --no-block reboot; fi
 fi
 exit 1
