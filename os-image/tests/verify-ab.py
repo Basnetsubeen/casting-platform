@@ -1,4 +1,4 @@
-"""Check serial evidence. Use B- for a rejected trial or B-cut for a power interruption before confirmation."""
+"""Check serial evidence. Use B- for a rejected trial, B-cut for an interruption, A-retry for a failed fallback or restore for manual System Restore."""
 import argparse
 import re
 from pathlib import Path
@@ -17,8 +17,26 @@ def verify(log, sequence):
     recovery = False
     failures = 0
     interruptions = 0
+    retries = 0
+    restored = 0
+    known = {}
     for i, (boot, spec) in enumerate(zip(boots, sequence), 1):
-        match = re.fullmatch(r"([AB])(?::(\d+\.\d+\.\d+))?(-cut|-)?", spec)
+        if spec == "restore":
+            require(not recovery and previous and i < len(boots), "Incomplete restore sequence")
+            target = "B" if previous[0] == "A" else "A"
+            require(target in known, "No confirmed previous release")
+            cmd = boot.splitlines()[0].split()
+            require("root=PARTLABEL=casting-recovery" in cmd and "casting.recovery=manual" in cmd
+                    and "systemd.unit=auto-repair.target" in cmd, "Wrong recovery environment")
+            require(re.search(r"PASS +Console .* authentication", boot), "Unauthenticated recovery")
+            require(f"Boot previous OS and kernel in {target} ({known[target]})" in boot
+                    and re.search(r"PASS +GRUB .* save boot selection", boot)
+                    and "reboot: machine restart" in boot, "Restore was not committed")
+            previous = (target, known[target])
+            restored += 1
+            recovery = True
+            continue
+        match = re.fullmatch(r"([AB])(?::(\d+\.\d+\.\d+))?(-retry|-cut|-)?", spec)
         require(match, f"Invalid slot specification {spec}")
         slot, version, outcome = match.groups()
         cmd = boot.splitlines()[0].split()
@@ -33,15 +51,23 @@ def verify(log, sequence):
             if checks or version:
                 require(len(set(checks)) == 1 and checks[0][0] == slot and
                         (not version or checks[0][1] == version), f"Unverified interrupted release on boot {i}")
+            known.pop(slot, None)
             interruptions += 1
             recovery = True
             continue
         require(len(set(checks)) == 1 and checks[0][0] == slot, f"Missing or ambiguous health check on boot {i}")
         require(not version or checks[0][1] == version, f"Unexpected version on boot {i}")
-        if recovery:
+        if outcome == "-retry":
+            require(recovery and checks[0] == previous, "Unexpected fallback retry")
+            require("reboot: machine restart" in boot, "No restart after failed fallback")
+            retries += 1
+        elif recovery:
             require(not outcome and checks[0] == previous, f"Did not recover the last good release on boot {i}")
         outcomes = re.findall(r"slot=([AB]) version=(\S+) (confirmed|failed [^\n\r]+)", boot)
-        if outcome == "-":
+        if outcome == "-retry":
+            expected = "failed no-confirmed-fallback"
+        elif outcome == "-":
+            known.pop(slot, None)
             failures += 1
             require(previous and slot != previous[0], "No previous healthy fallback")
             expected = "failed rollback=" + previous[0]
@@ -49,6 +75,7 @@ def verify(log, sequence):
         else:
             expected = "confirmed"
             previous = checks[0]
+            known[slot] = previous[1]
         require(outcomes == [(*checks[0], expected)] * len(checks), f"Expected {expected} on boot {i}, got {outcomes}")
         recovery = bool(outcome)
         if i < len(boots):
@@ -58,6 +85,10 @@ def verify(log, sequence):
                     "Could not detach loopback", "Please remove the live-medium"):
         require(warning not in log, warning)
     extra = f", interrupted trials {interruptions}" if interruptions else ""
+    if retries:
+        extra += f", fallback retries {retries}"
+    if restored:
+        extra += f", manual restores {restored}"
     print(f"PASS: {len(boots)} boots, {failures} rollbacks{extra}, no live-medium warnings")
 
 
