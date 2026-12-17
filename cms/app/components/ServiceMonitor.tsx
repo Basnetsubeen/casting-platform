@@ -5,6 +5,7 @@ import { Activity, Bell, BellRing, CircleCheck, CircleHelp, CircleAlert, Refresh
 import Link from "next/link";
 import { api } from "../lib/api";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { PropertyQuality, type Quality } from "./Quality";
 import styles from "./monitor.module.css";
 
 type Incident = { id: string; title: string; detail: string; openedAt: string; severity: string;
@@ -12,7 +13,7 @@ type Incident = { id: string; title: string; detail: string; openedAt: string; s
 const states = { up: "Online", down: "Failed", unknown: "Unverified", warning: "Degraded" };
 const modes = { active: "Automatic recovery enabled", paused: "Recovery paused", unavailable: "Watchdog unavailable", observe: "Monitoring only" };
 const actions = { requested: "Recovery requested", submitted: "Waiting for verification", rejected: "Recovery request failed", failed: "Failure confirmed", restored: "Health restored" };
-type Report = { checkedAt: number | null; stale: boolean; recovery: keyof typeof modes;
+type Report = { quality?: Quality; checkedAt: number | null; stale: boolean; recovery: keyof typeof modes;
   trends?: { start: number; series: Record<string, (keyof typeof states | null)[]> };
   feeds?: Record<"primary" | "backup" | "standbyLost" | "unchecked" | "down", number>;
   services: { id: string; name: string; state: keyof typeof states; detail: string }[];
@@ -98,6 +99,7 @@ function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; 
       <dl>{(Object.keys(feedLabels) as (keyof typeof feeds)[]).map(key=>
         <div key={key} data-feed={feeds[key] ? key : ""}><dt>{feedLabels[key]}</dt><dd>{feeds[key]}</dd></div>)}</dl>
     </aside>}
+    <PropertyQuality sample={stale?undefined:report.quality}/>
     <div className={styles.heading}><h2>Service checks</h2><span>Last hour · One minute per bar</span></div>
     <div className={styles.filters} role="group" aria-label="Filter service checks">
       {(["all",...order] as const).map(key=><button key={key} data-level={key} aria-pressed={filter===key}

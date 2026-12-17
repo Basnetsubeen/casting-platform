@@ -1,3 +1,4 @@
+import { checkQuality, type JourneyMeter, type Quality } from "./quality.js";
 import { z } from "zod";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -18,7 +19,8 @@ const episode = z.strictObject({
 });
 
 export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: (now: number) => Promise<Snapshot>,
-  afterTick?: () => Promise<void>) {
+  afterTick?: () => Promise<void>, meter?: JourneyMeter) {
+  let latest:Quality|undefined;
   let engine = new AlertEngine();
   const telemetry = new Telemetry();
   registerMetrics(app, telemetry, process.env.MONITOR_SCRAPE_SHA256);
@@ -32,6 +34,8 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
     try {
       const now = new Date();
       const snapshot = await sample(now.valueOf());
+      const outcomes=meter?.snapshot(snapshot.resources);
+      if(outcomes) checkQuality(snapshot,outcomes,snapshot.hostAt,meter);
       if (telemetry.stale(now.valueOf())) engine = new AlertEngine();
       await db.$transaction(async tx => {
         // Serialize any overlapping appliance processes during a rolling restart.
@@ -66,6 +70,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
       });
       if (now.valueOf() >= pruneAt) pruneAt = now.valueOf() + 86400000;
       telemetry.record(now.valueOf(), snapshot);
+      latest=outcomes;
       // Not awaited: a slow mail server must not delay the checks.
       void afterTick?.();
     } catch (error) {
@@ -90,7 +95,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
       db.alert.findMany({ where: { clearedAt: null }, select, orderBy: [{ severity: "asc" }, { openedAt: "desc" }] }),
       db.alert.findMany({ where: { clearedAt: { not: null } }, select, orderBy: { clearedAt: "desc" }, take: 40 }),
     ]);
-    return { ...summary, trends: telemetry.trends(now), feeds: stale ? undefined : last?.feeds, services: last?.services ?? [], recovery: stale ? "unavailable" : last?.recovery,
+    return { ...summary, quality:stale?undefined:latest, trends: telemetry.trends(now), feeds: stale ? undefined : last?.feeds, services: last?.services ?? [], recovery: stale ? "unavailable" : last?.recovery,
       events: last?.events ?? [], open, history };
   });
 
@@ -109,6 +114,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
   return {
     tick,
     repairsAllowed: () => !telemetry.stale(Date.now()) && telemetry.last?.recovery === "active",
+    quality: () => telemetry.stale(Date.now())?undefined:latest,
     signals: () => telemetry.signals(Date.now()),
     start() {
       if (timer) return;

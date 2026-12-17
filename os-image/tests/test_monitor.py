@@ -14,6 +14,29 @@ loader.exec_module(watch)
 
 
 class TestMonitor(unittest.TestCase):
+    def test_resource_report(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            missing = watch.resources("unrelated=private", False, base, base)
+            self.assertIsNone(missing["memoryFree"])
+            self.assertIsNone(missing["confirmed"])
+            (base / "proc").mkdir()
+            (base / "etc").mkdir()
+            (base / "proc/meminfo").write_text("MemTotal: 10000 kB\nMemAvailable: 901 kB\n")
+            (base / "proc/uptime").write_text("123.4 200")
+            release = base / "etc/casting-release"
+            release.write_text("2.3.0")
+            sample = watch.resources("rauc.slot=B private=secret", False, base, base)
+            self.assertEqual(sample["slot"], "B")
+            self.assertFalse(sample["confirmed"])
+            self.assertEqual(sample["memoryFree"], 9)
+            self.assertEqual(sample["uptime"], 123)
+            self.assertEqual(sample["release"], "2.3.0")
+            self.assertNotIn("secret", json.dumps(sample))
+            release.write_text("invalid release")
+            self.assertIsNone(watch.resources("", False, base, base)["release"])
+
     def setUp(self):
         self.now = 10000
         self.data = {}

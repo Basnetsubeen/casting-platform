@@ -79,6 +79,10 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
     const get = (url: string) => app.inject({ url, headers });
     const list = async (query = "") => (await get(hotels + "?" + query)).json();
     await assign([brand], [east]);
+    const scoped=(await get("/api/fleet/quality")).json();
+    expect(scoped.total).toBe(1);
+    expect(scoped.rows.map((r:{id:string})=>r.id)).toEqual([ids[0]]);
+    expect((await get("/api/fleet/quality?q=West")).json().total).toBe(0);
     const start = await list();
     expect(start.summary).toMatchObject({ hotels: 1, rooms: 100, averageScore:93, impacts:[], coverage:[], simulated:0, forecast:0, verified: 1, incident: 0 });
     expect(start.brands).toEqual([{ brand, count: 1 }]);

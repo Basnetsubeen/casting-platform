@@ -61,7 +61,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
   const data=result?.data;
   if(!active) return data && (data.open>0 || !data.settings.enabled) ?
     <button className="fa-banner" onClick={open}><BellRing size={18}/>
-      {!data.settings.enabled && "Automation paused · "}{data.open} open incidents · {data.urgent} urgent
+      {!data.settings.enabled && "Automation paused · "}{data.open} open {data.open===1?"incident":"incidents"} · {data.urgent} urgent
       <span>Review alerts <ArrowRight size={16}/></span></button> : null;
 
   async function send(path:string,body:unknown,success:string){
@@ -98,7 +98,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
     </div>
     {error && <p role="alert">{error}</p>}
     {settings && data && <div className="fa-mode"><ShieldCheck size={18}/>
-      {settings.enabled ? settings.services.length ? "Recovery enabled for "+settings.services.length+" services" : "Alerts only" : "Automation paused"}
+      {settings.enabled ? settings.services.length ? "Recovery enabled for "+settings.services.length+(settings.services.length===1?" service":" services") : "Alerts only" : "Automation paused"}
       <span>Rule v{data.version} · {data.actor}</span>
       <span>{settings.enabled && "Score ≤ "+settings.threshold+" · Escalate at ≤ "+settings.urgent+" or after "+settings.delay+" min"}</span>
     </div>}
@@ -140,7 +140,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
             <small>{i.simulated?"Simulation · ":""}Score {i.score}/100</small></div>
           <div><button className="fl-name" onClick={()=>showHotel(i.hotelId)}>{i.name} <ArrowRight size={15}/></button>
             <small>{names(i.service)} · {i.reason}</small></div>
-          <div><strong>{i.status}</strong><small>{i.attempts} repair attempts {i.ackBy && " · Seen by "+i.ackBy}</small></div>
+          <div><strong>{i.status}</strong><small>{i.attempts} repair {i.attempts===1?"attempt":"attempts"} {i.ackBy && " · Seen by "+i.ackBy}</small></div>
           <div><small>Opened {when(i.opened)}</small>
             {i.escalated && <small>Urgent {when(i.escalated)}</small>}{i.closed && <small>Closed {when(i.closed)}</small>}</div>
           {!i.closed && !i.ackBy && <button className="fl-btn" disabled={busy} onClick={()=>{

@@ -25,6 +25,12 @@ Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 - [ ] Test fleet email against a controlled relay and verify each opt-in repair on pilot equipment before enabling it across hotels
 - [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
 
+## Service quality follow-up
+
+- [ ] Run [two-node gateway failover and receiver isolation tests](SERVICE_QUALITY.md#market-comparison-and-remaining-tests) before a multi-property rollout
+- [ ] Validate disk and memory pressure and boot reporting in the next signed appliance build
+- [ ] Measure real TV first frame and display revision receipts, then introduce canary publishing gates
+
 ## Not tested yet
 
 - [ ] Real room TVs and iPads

@@ -1,3 +1,4 @@
+import { readQuality, searchQuality } from "./quality.js";
 import { registerAutomation } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
@@ -146,6 +147,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!found) return reply.unauthorized();
   }
+  app.get("/api/fleet/quality",read,async(req,reply)=>{
+    const filters=searchQuality.safeParse(req.query);
+    if(!filters.success) return reply.badRequest("Invalid service quality filters.");
+    return readQuality(db,req.account!,filters.data);
+  });
   registerAutomation(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
@@ -169,14 +175,18 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       if (!last) return { count: 0 };
       const counts = inventory(parsed.data, last.previous);
       const scores = assess(parsed.data.signals, counts, last.healthWindow, received.getTime());
+      const sample=parsed.data.quality;
+      const recent=sample && sample.at<=+received+10000 && +received-sample.at<=90000;
+      const healthReport=recent ? {...scores.healthReport,quality:{...sample,
+        ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:scores.healthReport;
       return tx.fleetHotel.updateMany({
         where: { id, keyHash },
-        data: { ...counts, ...scores, captured, received,
+        data: { ...counts, ...scores, healthReport, captured, received,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
-    return reply.header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

@@ -1,3 +1,4 @@
+import { resources, type Resources } from "./quality.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { Agent, fetch } from "undici";
@@ -15,6 +16,7 @@ const labels: Record<string, string> = {
   dnsmasq: "DHCP and DNS", nftables: "Firewall service", "systemd-networkd": "Network manager",
 };
 const reportSchema = z.object({
+  resources: resources.optional().catch(undefined),
   at: z.number(), maintenance: z.boolean(),
   webhook: z.enum(["invalid", "waiting", "retrying", "delivered"]).optional(),
   services: z.record(z.string(), z.object({ ok: z.boolean(), attempts: z.array(z.number()).max(2) })),
@@ -24,6 +26,7 @@ type Host = z.infer<typeof reportSchema>;
 export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string };
 export type FeedCounts = { primary: number; standbyLost: number; backup: number; down: number; unchecked: number };
 export type Snapshot = CheckResult & {
+  resources?: Resources; hostAt?:number;
   feeds?: FeedCounts;
   services: Reading[]; recovery: "paused" | "active" | "unavailable" | "observe";
   events: { at: number; name: string; action: string }[];
@@ -240,6 +243,6 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   services.push({ id: "feeds", name: "TV and radio feeds",
     state: !channels.length ? "unknown" : feedProblems.some(c => c.severity === "critical") ? "down" : feedProblems.length ? "warning" : "up",
     detail: !channels.length ? "No published channels" : feedProblems.length ? feedProblems[0].detail : channels.length + " channels checked" });
-  return { ...signal, services, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
+  return { ...signal, services, resources:host?.resources, hostAt:host?.at, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
     events: (host?.events ?? []).filter(e => Object.hasOwn(labels, e.name)).map(e => ({ ...e, name: labels[e.name] })) };
 }

@@ -16,6 +16,7 @@ import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
 import { requirePermission } from "./auth.js";
 import { registerBackupStatus } from "./backup-status.js";
+import { observe, JourneyMeter } from "./alerts/quality.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
@@ -121,6 +122,8 @@ wirePms(app, {
   rotatePairing: async (room) => void (await rotateCodeByRoomNumber(room)),
 });
 registerAudit(app);
+const journeys = new JourneyMeter();
+observe(app,journeys);
 registerUserRoutes(app);
 
 app.get("/", async () => ({
@@ -368,7 +371,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), alertEmail.run);
+], now), alertEmail.run, journeys);
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 startReporter(
@@ -384,6 +387,7 @@ startReporter(
       case "portal-service": return app.reconciler.runChecked();
     }
   } },
+  monitor.quality,
 );
 registerIptvPlayback(app, prisma, iptvHealth);
 registerIptvSettings(app, prisma, iptvHealth);

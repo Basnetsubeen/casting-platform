@@ -2,6 +2,8 @@
 
 Run the central service once on its own infrastructure. Each hotel keeps its existing appliance, database and accounts. Reporting is off unless configured. A disconnected hub does not stop local room controls. Each hotel must opt in separately to remote actions. The appliance initiates all connections to the hub.
 
+See [Guest service quality and OS release comparisons](SERVICE_QUALITY.md) for workflow measurements, trigger criteria and limits.
+
 ## Health scores and early warnings
 
 Open **Hotels → Fleet health**. The score averages reporting hotels with usable evidence, giving each property equal weight. A brand selection or viewer grant limits the summary, service counts, filters and detail. Text search and status filters narrow the table only. Select **Below 80**, **Early warnings**, or **No score** to inspect a group. Select the same filter again to clear it.

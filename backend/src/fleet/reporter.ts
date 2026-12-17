@@ -73,6 +73,7 @@ export function startReporter(
   refreshTargets?: () => Promise<void>,
   signals?: () => Report["signals"],
   healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
+  outcomes?: () => Report["quality"],
 ) {
   let config;
   try {
@@ -178,7 +179,7 @@ export function startReporter(
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
-    includeSignals = false, allowRepair = false,
+    includeQuality = false, includeSignals = false, allowRepair = false,
     includeAlerts = false;
   async function heartbeat() {
     sending = true;
@@ -203,6 +204,7 @@ export function startReporter(
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
+        quality: includeQuality ? outcomes?.() : undefined,
         signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
         ...(alerts ? { alerts } : {}),
@@ -253,6 +255,7 @@ export function startReporter(
       if (res.status === 400) includeRecovery = includeAlerts = includeSignals = false;
       if (res.status !== 204) throw Error();
       allowRepair = res.headers.get("x-fleet-repair") === "1";
+      includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";

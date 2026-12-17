@@ -204,6 +204,34 @@ def notify(data, config, post):
         print("Service alert delivery failed", flush=True)
 
 
+def resources(cmdline, confirmed, root=ROOT, base=Path("/")):
+    """Only a fixed set of fields can leave the host. Missing counters stay unknown."""
+    slot = next((s[-1] for s in cmdline.split() if s in ("rauc.slot=A", "rauc.slot=B")), None)
+    result = dict(slot=slot, confirmed=confirmed if slot else None, release=None,
+                  uptime=None, memoryFree=None, diskFree=None)
+    try:
+        release = (base / "etc/casting-release").read_text().strip()
+        if re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", release):
+            result["release"] = release
+    except (OSError, ValueError):
+        pass
+    try:
+        result["uptime"] = int(float((base / "proc/uptime").read_text().split()[0]))
+    except (OSError, ValueError, IndexError, OverflowError):
+        pass
+    try:
+        values = dict(re.findall(r"^(MemTotal|MemAvailable):\s+([0-9]+)", (base / "proc/meminfo").read_text(), re.M))
+        result["memoryFree"] = 100 * int(values["MemAvailable"]) // int(values["MemTotal"])
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        pass
+    try:
+        disk = os.statvfs(root)
+        result["diskFree"] = 100 * disk.f_bavail // disk.f_blocks
+    except (OSError, ZeroDivisionError):
+        pass
+    return result
+
+
 def main():
     with (ROOT / "monitor.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -211,7 +239,10 @@ def main():
         data = json.loads(path.read_text()) if path.exists() else {}
         with ThreadPoolExecutor(max_workers=8) as pool:
             checks = dict(zip(TARGETS, pool.map(probe, TARGETS)))
-        trial = "rauc.slot=" in Path("/proc/cmdline").read_text() and not Path("/run/casting-slot-confirmed").exists()
+        cmdline = Path("/proc/cmdline").read_text()
+        confirmed = Path("/run/casting-slot-confirmed").exists()
+        data["resources"] = resources(cmdline, confirmed)
+        trial = "rauc.slot=" in cmdline and not confirmed
         hold = trial or Path("/etc/casting-monitor.pause").exists() or Path("/run/casting-monitor.pause").exists()
         cycle(data, checks, int(time.time()), hold, save, recovery_command, run)
         Path("/run/casting-monitor/ready").touch()
