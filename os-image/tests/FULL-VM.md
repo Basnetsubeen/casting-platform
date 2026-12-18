@@ -231,3 +231,17 @@ release, include the failed attempt in the evidence. For example, use
 failure with no other eligible slot, a restart and a final confirmation on the
 same version. An early interruption alone cannot establish the candidate
 version. Retain the installation transcript and signed root digest too.
+
+### Optional catalogue acceptance
+
+Run with a fresh synthetic property, the three isolated service containers, hybrid-only SSH and an ML-DSA release pin on the A/B root. Copy full-appliance.py, signed-rollback.py and catalog-guest.py together into a private guest directory. First run full-appliance.py save and signed-rollback.py baseline. Preserve the baseline evidence digest outside the guest.
+
+Run catalog-guest.py exercise before the failed-update drill. It verifies container limits, restarts the unconfigured PMS adapter, checks recovery of an intentionally terminated SNMP process, then leaves FreeRADIUS intentionally stopped. Use the normal casting-install-update path with the disposable signed trial and its adjacent .mldsa file. Keep a failed trial away from distribution channels. After automatic fallback run signed-rollback.py fallback, compare the baseline digest and run catalog-guest.py after. This verifies that the administrator stop persisted and explicitly starts FreeRADIUS again. Retain the serial capture and check it with verify-ab.py.
+
+For the custom workload drill, load an independent Linux AMD64 Alpine Docker archive in the isolated guest. After the other fault probes, place workload-guest.py alongside full-appliance.py and run `python3 workload-guest.py deploy "$ALPINE_ID"` using its full image ID. The fixture checks rejection before approval, authenticated deploy, HTTP responses, limits, restart, stop and start. Leave this extra container running during the trial update. When slot A confirms again run `python3 workload-guest.py after "$ALPINE_ID"` before the exact platform image count check. This verifies the original container ID and application response, removes the test container and revokes the profile. The test assumes no other custom profiles are present.
+
+### Slow emulated disks
+
+For the isolated QEMU test with a synthetic property, use two virtual CPUs and at least 1664 MiB of guest RAM. A one-CPU run stalled during the inactive slot write. Record serial output and preserve the disk before attempting recovery from a stalled write. Verify the original slot, unchanged data digest and ineligible trial slot before retrying.
+
+After the baseline and before starting the installer, run `bash prepare-update-vm.sh` inside the disposable guest if testing this constrained virtio setup. The helper requires confirmed slot A, ineligible B, /dev/vda4 and the synthetic baseline. It moves any recognised private staging directory left over from an earlier boot to /home/rollback-evidence. Allow enough state space for both copies. It sets dirty page thresholds to 8 and 32 MiB and temporarily disables virtio writeback latency throttling. Reboot restores the defaults. Record these conditions in test results. The helper is separate from the installed update service and is unsuitable for a production site.

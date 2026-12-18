@@ -208,6 +208,9 @@ async function check() {
   } catch {
     if (target === proc && !busy) {
       checked = new Date().toISOString();
+      // A cold PMS process can spend more than three probe cycles loading on
+      // a CPU-limited appliance. It still has to prove readiness before use.
+      if (state === "starting" && Date.now() - Date.parse(since) < 300000) return;
       state = "degraded";
       detail = "Protocol probe failed";
       if (++failures >= 3) {
@@ -305,6 +308,15 @@ server.listen(socketPath, () => {
   chmodSync(socketPath, 0o600);
   start();
 });
+// Keep the Docker probe cheap on embedded systems. A wedged supervisor
+// cannot refresh this file. Expire stale positive protocol results too.
+function heartbeat() {
+  const fresh = state === "healthy" && checked && Date.now() - Date.parse(checked) < 35000;
+  const path = "/tmp/.service-ready";
+  if (fresh || (state === "stopped" && !enabled)) write(path, "ready");
+  else if (existsSync(path)) unlinkSync(path);
+}
+setInterval(heartbeat, 3000);
 setInterval(check, 10000);
 for (const signal of ["SIGTERM", "SIGINT"])
   process.once(signal, async () => {

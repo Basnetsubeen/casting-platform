@@ -7,12 +7,12 @@ Requires=casting-platform-load-images.service
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/casting-platform
-TimeoutStartSec=10min
-# Bound individual Docker API calls within the ten-minute service budget.
-Environment=COMPOSE_HTTP_TIMEOUT=150
+TimeoutStartSec=15min
+# Compose v1 uses nested worker pools. Stage cold startup via dependencies.
+Environment=COMPOSE_HTTP_TIMEOUT=300
 ExecStart=/usr/bin/docker-compose up -d
 # Remove restart policies with the old containers. Keep named DB and media volumes.
-TimeoutStopSec=180
+TimeoutStopSec=360
 ExecStop=/usr/bin/docker-compose down --timeout 20
 
 [Install]

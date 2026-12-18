@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { registerServices } from "../src/services.js";
+import { registerServices, registerWorkloads } from "../src/services.js";
 import { registerAudit } from "../src/audit.js";
 import { buildTestApp, bearer } from "./helpers.js";
 
@@ -35,4 +35,28 @@ it("restricts service changes and records actions before dispatch and their outc
   } finally {
     await app.close();
   }
+});
+
+it("restricts custom image actions to audited profile references", async () => {
+  const dispatch = vi.fn(async () => []);
+  const { app, tokenFor } = await buildTestApp((a) => {
+    registerAudit(a);
+    registerWorkloads(a, dispatch);
+  });
+  try {
+    const admin = bearer((await tokenFor("ADMINISTRATOR")).token);
+    const tech = bearer((await tokenFor("IT_TECHNICIAN")).token);
+    const path = "/api/ops/workloads";
+    const post = (url: string, headers = admin, payload?: object) =>
+      app.inject({ url: path + url, method: "POST", headers, payload });
+    expect((await post("/agent/deploy", tech)).statusCode).toBe(403);
+    expect((await post("/agent/exec")).statusCode).toBe(400);
+    expect((await post("/agent/deploy", admin, { image: "test:latest" })).statusCode).toBe(400);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((await post("/agent/deploy")).statusCode).toBe(200);
+    expect(dispatch).toHaveBeenCalledWith({ name: "agent", action: "deploy" });
+    const audit = await app.users.listAudit(20);
+    expect(audit.some(e => e.target === "agent/deploy" && e.status === 202)).toBe(true);
+    expect(audit.some(e => e.target === path + "/agent/deploy" && e.status === 200)).toBe(true);
+  } finally { await app.close(); }
 });

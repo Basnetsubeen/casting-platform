@@ -20,6 +20,15 @@ if [[ ! -s "$root/usr/local/sbin/casting-monitor" ||
   echo 'Rebuild the live image with appliance monitoring enabled before packaging a slot.' >&2
   exit 1
 fi
+# An unanchored export exclusion for /proc or /sys also strips policy includes.
+if [[ -e "$root/etc/apparmor.d/tunables/global" ]]; then
+  for name in proc sys; do
+    if [[ ! -s "$root/etc/apparmor.d/tunables/$name" ]]; then
+      echo "Incomplete AppArmor policy in staging root: missing tunables/$name" >&2
+      exit 1
+    fi
+  done
+fi
 python3 "$here/iptv_payload.py" check "$root"
 for tool in ffmpeg ffprobe certbot openssl; do
   if [[ ! -x "$root/usr/bin/$tool" ]]; then
@@ -33,6 +42,12 @@ for file in "$root/opt/casting-platform/.env" "$root/root/.ssh/authorized_keys";
     exit 1
   fi
 done
+# An exported Debian root can carry a build-container marker. It causes
+# systemd to skip services conditioned on a real machine or VM.
+if [[ -e "$root/.dockerenv" || -L "$root/.dockerenv" ]]; then
+  [[ -f "$root/.dockerenv" && ! -L "$root/.dockerenv" && ! -s "$root/.dockerenv" ]]
+  unlink "$root/.dockerenv"
+fi
 install -d "$root/etc/rauc" "$root/boot/efi" "$root/root/.ssh" "$root/usr/local/sbin" \
   "$root/etc/systemd/system/multi-user.target.wants" "$root/etc/systemd/system/rauc.service.d" "$root/var/lib/rauc"
 install -m 0644 "$here/system.conf" "$root/etc/rauc/system.conf"
@@ -45,6 +60,7 @@ install -m 0644 "$here/rauc-state-mounts.conf" "$root/etc/systemd/system/rauc.se
 for unit in containerd docker casting-backup-health; do
   install -D -m 0644 "$here/$unit-startup.conf" "$root/etc/systemd/system/$unit.service.d/casting-startup.conf"
 done
+bash "$here/../workloads/stage.sh" "$root"
 # The tunnel is opt-in. Credentials stay on the persistent commissioning volume.
 install -D -m 0755 "$here/../ha/ha-ready" "$root/usr/local/sbin/ha-ready"
 install -D -m 0755 "$here/../support/casting-support" "$root/usr/local/sbin/casting-support"

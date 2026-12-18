@@ -137,3 +137,17 @@
     padding: 15px;
   }
 }
+.instructions {
+  padding: 18px;
+  margin: 16px 0;
+  background: #eef4fb;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.instructions summary { cursor: pointer; font-weight: 600; }
+.instructions p { margin-top: 10px; }
+.title strong[data-state="unhealthy"], .title strong[data-state="blocked"] {
+  background: #fff1e3;
+  color: #954100;
+}
+.details > div { overflow-wrap: anywhere; }

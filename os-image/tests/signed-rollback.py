@@ -32,7 +32,7 @@ def fingerprint():
         name, expected = marker.read_text().split()
         assert run("docker", "image", "inspect", "-f", "{{.Id}}", name) == expected
         images[name] = expected
-    assert len(images) == 5 and running == set(images.values()), "A running container differs from this release"
+    assert len(images) == len(running) and running == set(images.values()), "A running container differs from this release"
     worker = digest(Path("/opt/iptv-hls/dist/runner.js").read_bytes())
     print("PASS confirmed", slot, version, "running containers match release, IPTV", worker[:12], flush=True)
     return dict(slot=slot, version=version, images=images, worker=worker)

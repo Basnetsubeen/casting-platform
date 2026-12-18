@@ -271,6 +271,10 @@ if [[ -e "$override" || -L "$override" ]]; then
   fi
   rm -f "$override"
 fi
+if [[ ${OS_CONSOLE_TLS:-0} != 0 && ( ${OS_CONSOLE_TLS} != 1 || ${OS_SERVICE_CATALOG:-0} != 1 ) ]]; then
+  echo "OS_CONSOLE_TLS=1 needs OS_SERVICE_CATALOG=1" >&2
+  exit 1
+fi
 case ${OS_SERVICE_CATALOG:-0} in
   0) ;;
   1) bash "$REPO_ROOT/os-image/stage-catalog.sh" "$stage/opt/casting-platform" ;;

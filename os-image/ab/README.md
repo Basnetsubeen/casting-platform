@@ -96,7 +96,10 @@ Run `python3 ../tests/verify-ab.py SERIAL_LOG` against the serial output of the 
 
 The installed profile sets six-minute startup timeouts for containerd and Docker,
 and three minutes for the backup health check. Startup CPU weights favour the
-runtime and daemon during boot. The existing 20-minute overall gate still applies.
+runtime and daemon during boot. The service overlay staggers startup through dependencies,
+with five minutes per Docker request, fifteen minutes for startup and six
+minutes for shutdown. A separate twenty-minute health gate runs after startup.
+The loader compares the cached image IDs in a batch before reconciling differences.
 It requires an initial successful backup status publication on this boot, running
 runtime and image loader units, all application checks and a healthy active slot.
 A successful status publication can report an overdue backup. The check tests
@@ -177,3 +180,11 @@ Run `python3 os-image/tests/test_iptv_payload.py` from the project root for
 the packaging checks. After installation use the
 [virtual playback test](../tests/FULL-VM.md#verify-iptv-failover-on-an-installed-ab-guest)
 to check the signal probe, stream switch and staff warning together.
+
+### Catalogue and hybrid console on an installed appliance
+
+Build with OS_SERVICE_CATALOG=1 to embed the FreeRADIUS, PMS adapter and SNMPv3 supervisors. Add OS_CONSOLE_TLS=1 for a separate strict TLS 1.3 management listener on 127.0.0.1 port 8443. These switches are opt-in. The listener keeps existing TV and health-check routes unchanged. Protect the original HTTP paths at the network boundary. This profile does not replace certificate management, device authentication or guest network isolation.
+
+For a new state volume with this listener, set CASTING_CONSOLE_CERT_DIR when invoking state-image.sh. This directory must contain a fullchain.pem issued for localhost, its corresponding unencrypted key.pem and the trusted ca.pem. Use a separate private issuer and key per deployment. Commission the directory through a trusted path on an existing state volume before updating. The files belong in /srv/casting/commission/console, directory 0750, files 0640, owner root and group 33. The proxy runs as UID and GID 33. Check expiry and rotate before it affects boot confirmation. Do not put private materials in a release root. Use a client with hybrid key exchange support over an authenticated management tunnel and validate the certificate against the commissioned CA.
+
+During each boot the slot gate checks each catalogue image ID and Docker health status. The supervisors perform local protocol checks. A saved operator stop remains healthy. When the console is included the gate also checks certificate trust, hybrid TLS and rejection of legacy handshakes. Both slots must carry appropriate policy and commissioning files. See [Post-quantum rollout](../../docs/POST_QUANTUM.md) for the separate build-root.sh release pin, SSH exchange policy and signing key.
