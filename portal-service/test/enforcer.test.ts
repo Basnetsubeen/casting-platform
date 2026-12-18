@@ -174,4 +174,16 @@ describe("Enforcer.counters and lookup", () => {
     runner.answers = [{ prefix: "ip -j neigh show", stdout: JSON.stringify([{ dst: "10.10.40.20", lladdr: "aa:bb:cc:dd:ee:11", state: ["REACHABLE"] }]) }];
     expect(await enforcer.lookup("10.10.40.20")).toBeNull();
   });
+
+  it("finds the guest-subnet IP a fixed device holds, never a management LAN one", async () => {
+    writeFileSync(path.join(dir, "leases"), "1 aa:bb:cc:dd:ee:20 10.10.20.80 printer *\n");
+    expect(await enforcer.ipOf("aa:bb:cc:dd:ee:20")).toBe("10.10.20.80");
+    runner.answers = [{ prefix: "ip -j neigh show", stdout: JSON.stringify([
+      { dst: "10.10.40.21", lladdr: "aa:bb:cc:dd:ee:21", state: ["REACHABLE"] },
+      { dst: "10.10.20.81", lladdr: "aa:bb:cc:dd:ee:22", state: ["STALE"] },
+    ]) }];
+    expect(await enforcer.ipOf("aa:bb:cc:dd:ee:22")).toBe("10.10.20.81");
+    expect(await enforcer.ipOf("aa:bb:cc:dd:ee:21")).toBeNull();
+    expect(await enforcer.ipOf("not-a-mac")).toBeNull();
+  });
 });

@@ -2,6 +2,16 @@ import { z } from "zod";
 import { PORTAL_FONTS, PORTAL_LAYOUTS, PORTAL_THEMES, LOGO_ALIGNS } from "./wifi.js";
 
 export const kbps = z.number().int().min(100).max(10_000_000);
+export const DEVICE_KINDS = ["PRINTER", "PHONE", "SCANNER", "OTHER"] as const;
+export const MAX_ALLOWED_DEVICES = 200;
+export const allowedDeviceBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  kind: z.enum(DEVICE_KINDS),
+  mac: z.string().trim().regex(/^[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}$/, "Enter a MAC address like aa:bb:cc:dd:ee:ff").transform((m) => m.toLowerCase().replaceAll("-", ":")),
+  ip: z.ipv4().nullable().default(null),
+  downKbps: kbps,
+  upKbps: kbps,
+}).strict();
 export const planBody = z.object({
   name: z.string().trim().min(1).max(60),
   downKbps: kbps,

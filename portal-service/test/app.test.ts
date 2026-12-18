@@ -16,6 +16,9 @@ function fakeEnforcer() {
     async lookup(ip: string) {
       return ip === "10.10.20.37" ? "aa:bb:cc:dd:ee:01" : null;
     },
+    async ipOf(mac: string) {
+      return mac === "aa:bb:cc:dd:ee:01" ? "10.10.20.37" : null;
+    },
   };
 }
 
@@ -60,6 +63,8 @@ describe("portal-service API", () => {
     const app = buildApp({ enforcer: fakeEnforcer() });
     expect((await app.inject({ url: "/counters" })).json().devices).toHaveLength(1);
     expect((await app.inject({ url: "/lookup?ip=10.10.20.37" })).json()).toEqual({ mac: "aa:bb:cc:dd:ee:01" });
+    expect((await app.inject({ url: "/lookup?mac=AA:BB:CC:DD:EE:01" })).json()).toEqual({ ip: "10.10.20.37" });
+    expect((await app.inject({ url: "/lookup?mac=aa:bb:cc:dd:ee:02" })).statusCode).toBe(404);
     const missing = await app.inject({ url: "/lookup?ip=10.10.20.99" });
     expect(missing.statusCode).toBe(404);
     expect(missing.json().message).toBe("Unknown device");

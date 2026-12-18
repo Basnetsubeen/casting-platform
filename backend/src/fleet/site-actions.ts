@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { SiteRight } from "../permissions.js";
-import { kbps } from "../wifi-schema.js";
+import { allowedDeviceBody, kbps } from "../wifi-schema.js";
 
 /** Actions hotel staff send from the hub. Validated on the hub, again on the hotel, then by the hotel's own route. */
 const ref = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
@@ -29,6 +29,9 @@ export const siteAction = z.discriminatedUnion("action", [
     note: z.string().trim().max(80).optional(),
   }).strict(),
   z.object({ action: z.literal("codes.revoke"), code: ref }).strict(),
+  z.object({ action: z.literal("devices.list") }).strict(),
+  z.object({ action: z.literal("devices.add"), device: allowedDeviceBody }).strict(),
+  z.object({ action: z.literal("devices.remove"), device: ref }).strict(),
   z.object({ action: z.literal("cast.get") }).strict(),
   z.object({ action: z.literal("cast.save"), changes: castFields }).strict(),
   z.object({ action: z.literal("portal.get") }).strict(),
@@ -46,6 +49,9 @@ export const actionRight: Record<SiteAction["action"], SiteRight> = {
   "codes.list": "site.wifi.codes",
   "codes.create": "site.wifi.codes",
   "codes.revoke": "site.wifi.codes",
+  "devices.list": "site.network.allowlist",
+  "devices.add": "site.network.allowlist",
+  "devices.remove": "site.network.allowlist",
   "cast.get": "site.content.cast",
   "cast.save": "site.content.cast",
   "portal.get": "site.content.portal",
@@ -60,6 +66,9 @@ export const actionLabel: Record<SiteAction["action"], string> = {
   "codes.list": "Access codes",
   "codes.create": "New access codes",
   "codes.revoke": "Revoke access code",
+  "devices.list": "Allowed devices",
+  "devices.add": "Add allowed device",
+  "devices.remove": "Remove allowed device",
   "cast.get": "Casting page",
   "cast.save": "Casting page change",
   "portal.get": "Guest page",

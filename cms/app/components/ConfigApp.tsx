@@ -10,6 +10,7 @@ import { useCastSessions } from "../hooks/useCastSessions";
 import GatewayPanel from "./GatewayPanel";
 import UsersPanel from "./UsersPanel";
 import AuditPanel from "./AuditPanel";
+import AllowedDevicesPanel from "./wifi/AllowedDevicesPanel";
 import PlansPanel from "./wifi/PlansPanel";
 import PortalDesignPanel from "./wifi/PortalDesignPanel";
 import LocalInfoPanel from "./localinfo/LocalInfoPanel";
@@ -26,6 +27,7 @@ type Section =
   | "users"
   | "audit"
   | "wifi-plans"
+  | "wifi-devices"
   | "wifi-portal";
 
 const NAV: NavGroup[] = [
@@ -49,6 +51,7 @@ const NAV: NavGroup[] = [
     label: "Guest Wi-Fi",
     items: [
       { id: "wifi-plans", label: "Plans", icon: "discover", perm: "network.manage" },
+      { id: "wifi-devices", label: "Allowed devices", icon: "plug", perm: "network.manage" },
       { id: "wifi-portal", label: "Portal design", icon: "image", perm: "network.manage" },
     ],
   },
@@ -88,6 +91,7 @@ export default function ConfigApp() {
     const open = () => {
       if (location.hash === "#wifi-portal" || location.hash === "#general") setSection("wifi-portal");
       else if (location.hash === "#wifi-plans") setSection("wifi-plans");
+      else if (location.hash === "#wifi-devices") setSection("wifi-devices");
     };
     open();
     window.addEventListener("hashchange", open);
@@ -160,7 +164,7 @@ export default function ConfigApp() {
           </div>
         )}
       </header>
-      <div className={section === "wifi-portal" ? "portal-studio" : section === "wifi-plans" ? "property-plans" : "property-settings-panel"}>
+      <div className={section === "wifi-portal" ? "portal-studio" : section === "wifi-plans" || section === "wifi-devices" ? "property-plans" : "property-settings-panel"}>
           {section === "local-info" && <LocalInfoPanel />}
 
           {section !== "network" && !site.loaded && (
@@ -428,6 +432,7 @@ export default function ConfigApp() {
           {section === "users" && <UsersPanel />}
           {section === "audit" && <AuditPanel />}
           {section === "wifi-plans" && <PlansPanel />}
+          {section === "wifi-devices" && <AllowedDevicesPanel />}
           {section === "wifi-portal" && <PortalDesignPanel />}
 
           {section === "administration" && site.loaded && (

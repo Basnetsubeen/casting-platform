@@ -38,6 +38,8 @@ export interface EnforcerLike {
   apply(entries: AllowEntry[]): Promise<void>;
   counters(): Promise<DeviceCounters[]>;
   lookup(ip: string): Promise<string | null>;
+  /** Guest-subnet IP a MAC holds now, for devices the hotel lets through without signing in. */
+  ipOf(mac: string): Promise<string | null>;
 }
 
 /**
@@ -149,6 +151,17 @@ export class Enforcer implements EnforcerLike {
     const dev = this.net?.guestIf;
     const res = await this.runner.run("ip", ["-j", "neigh", "show", ...(dev ? ["dev", dev] : [])]);
     return parseNeigh(res.stdout.toString("utf8")).get(ip) ?? null;
+  }
+
+  async ipOf(mac: string): Promise<string | null> {
+    if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) return null;
+    const ok = (ip: string) => inSubnet(ip, this.guestSubnet);
+    const leases = await fs.readFile(this.paths.leasesPath, "utf8").catch(() => "");
+    for (const [ip, m] of parseLeases(leases)) if (m === mac && ok(ip)) return ip;
+    const dev = this.net?.guestIf;
+    const res = await this.runner.run("ip", ["-j", "neigh", "show", ...(dev ? ["dev", dev] : [])]);
+    for (const [ip, m] of parseNeigh(res.stdout.toString("utf8"))) if (m === mac && ok(ip)) return ip;
+    return null;
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
