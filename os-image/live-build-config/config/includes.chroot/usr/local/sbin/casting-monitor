@@ -135,8 +135,17 @@ def cycle(data, checks, now, maintenance, persist, command, execute):
         record(name, "requested")
         persist(data)  # reserve the budget before invoking the service manager
         try:
-            execute(*cmd, timeout=20)
+            # Docker waits for graceful shutdown and then starts a replacement.
+            # Budget for both phases within the 55-second systemd deadline.
+            execute(*cmd, timeout=32 if cmd[:2] == ["docker", "restart"] else 20)
             record(name, "submitted")
+        except subprocess.TimeoutExpired:
+            if cmd[:2] == ["docker", "restart"]:
+                # A lost client reply cannot establish whether the daemon acted.
+                # Keep "requested" and the cooldown until probes confirm health.
+                print(name, "restart response timed out, awaiting probes", flush=True)
+            else:
+                record(name, "rejected")
         except (OSError, subprocess.SubprocessError):
             record(name, "rejected")
         break

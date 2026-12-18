@@ -81,6 +81,31 @@ class TestMonitor(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.data["events"][0]["action"], "rejected")
 
+    def test_docker_deadline_does_not_record_rejection_or_resubmit(self):
+        def delayed(*cmd, timeout):
+            self.assertEqual(timeout, 32)
+            self.calls.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        command = ["docker", "restart", "--time", "10", "a" * 64]
+        for i in range(6):
+            self.now += 30
+            watch.cycle(self.data, {n: n != "casting-proxy" or i >= 4 for n in watch.TARGETS},
+                        self.now, False, lambda data: None, lambda name: command, delayed)
+        self.assertEqual(self.calls, [tuple(command)])
+        self.assertEqual([e["action"] for e in self.data["events"]], ["restored", "requested", "failed"])
+        self.assertEqual(len(self.data["services"]["casting-proxy"]["attempts"]), 1)
+
+    def test_explicit_docker_error_is_still_rejected(self):
+        def failed(*cmd, timeout):
+            raise subprocess.CalledProcessError(1, cmd)
+
+        for _ in range(3):
+            self.now += 30
+            watch.cycle(self.data, {n: n != "casting-proxy" for n in watch.TARGETS}, self.now, False,
+                        lambda data: None, lambda name: ["docker", "restart", "a" * 64], failed)
+        self.assertEqual(self.data["events"][0]["action"], "rejected")
+
     def test_no_restart_storm_or_interruption_in_maintenance(self):
         for _ in range(5):
             self.cycle("backend","iptv-probe","portal-service")
