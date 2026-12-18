@@ -245,6 +245,11 @@ if echo "$ALLOWED" | grep -q "02:00:0a:0a:14:25 . 10.10.20.37" && echo "$ALLOWED
 else
   echo "FAIL: allowlist or shaping missing:" >&2; echo "$ALLOWED" >&2; exit 1
 fi
+# Allowed devices (printers, phones) without a fixed IP are found by the address they lease.
+LEASES=/var/lib/portal-service/dnsmasq.leases
+FOUND=$(ssh "${SSH_OPTS[@]}" root@localhost "echo '9999999999 02:00:0a:0a:14:50 10.10.20.80 printer *' >> $LEASES; curl -s --unix-socket $PS_SOCK 'http://localhost/lookup?mac=02:00:0A:0A:14:50'; sed -i '/02:00:0a:0a:14:50/d' $LEASES" 2>/dev/null || true)
+[[ "$FOUND" == '{"ip":"10.10.20.80"}' ]] && echo "PASS: portal-service finds the guest IP an allowed device leases" \
+  || { echo "FAIL: MAC lookup answered '$FOUND'" >&2; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"role\":\"HOTSPOT\",\"mode\":\"ACCESS\",\"vlanIds\":[20]}' http://localhost/ports/port2" >/dev/null \
   || { echo "FAIL: re-applying port2 via network-config-service failed" >&2; exit 1; }
 # Up to 3 looks, each reported, to tell a real gap in the set from a failed ssh call.
