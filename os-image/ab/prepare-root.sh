@@ -79,6 +79,13 @@ case "${CASTING_STATE_MODE:-plain}" in
     ;;
   *) exit 2 ;;
 esac
+if [[ -n ${CASTING_RELEASE_PQ_PIN:-} ]]; then
+  [[ -x "$root/usr/local/bin/node" ]]
+  node "$here/release-signature.mjs" pin "$CASTING_RELEASE_PQ_PIN"
+  install -m 0644 "$CASTING_RELEASE_PQ_PIN" "$root/etc/rauc/release-pq.pem"
+  install -m 0644 "$here/release-signature.mjs" "$root/usr/local/sbin/release-signature.mjs"
+  sed -i '/^compatible=/s/$/-pq1/' "$root/etc/rauc/system.conf"
+fi
 [[ $5 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 echo "$5" > "$root/etc/casting-release"
 "$here/recovery/install.sh" "$root"

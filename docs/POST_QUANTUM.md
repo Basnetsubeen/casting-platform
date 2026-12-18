@@ -10,11 +10,14 @@ Deploy the new hub first. Keep offline administrator access and a tested rollbac
 | Controller administrator recovery | Ed25519 and ML-DSA-65 over the same versioned approval | Install separate recovery keys on the hub and site |
 | License verification | Ed25519 and ML-DSA-65 over the same versioned grant | Install separate license keys on the hub and site |
 | Appliance SSH including engineer sessions over WireGuard | Hybrid SNTRUP761 and X25519 exchange | Opt in when building A/B roots |
+| Optional dashboard listener | TLS 1.3 with X25519MLKEM768 | Choose the property or fleet proxy overlay below |
+| A/B update wrapper | Detached ML-DSA-65 signature in addition to the RAUC signer | Provision a dedicated appliance release pin on both slots |
+| Newly created backups | Hybrid recipients for primary and verification keys | Use the included age tools and configure both recipients |
 | New encrypted state | AES-256-XTS with two 256-bit keys, optional two-host TPM enrollment | Follow the [appliance guide](APPLIANCE_SECURITY.md) |
 
 The goal is to reduce exposure to [recorded traffic and future quantum decryption](https://www.nist.gov/cybersecurity-and-privacy/what-post-quantum-cryptography). ML-KEM is used for key establishment. ML-DSA provides signatures. XTS protects storage confidentiality. It supplies neither authenticated storage nor a trusted boot chain. The application combines two signatures with a purpose tag and both public keys. This application format needs independent review before deployment. It is not a standardized composite certificate or a FIPS validation.
 
-TLS certificate authentication, SSH host and user signatures, WireGuard itself, signed RAUC bundles, the boot chain, backups, browser ingress, support GUI, webhooks, third-party devices and media protocols have separate security boundaries. These changes do not make those systems quantum-safe. Keep the internal API, databases and dashboards on restricted management networks. Use HTTPS at browser ingress. Inventory external TLS termination, key storage, firmware and vendor dependencies before making a site-wide assurance.
+TLS certificate authentication, SSH host and user signatures, WireGuard itself, direct RAUC access, the boot chain, historical backups, unprotected browser origins, support GUI, webhooks, third-party devices and media protocols have separate security boundaries. These changes do not make those systems quantum-safe. Keep the internal API, databases and dashboards on restricted management networks. Use HTTPS at browser ingress. Inventory external TLS termination, key storage, firmware and vendor dependencies before making a site-wide assurance.
 
 ## Appliance reporting and control
 
@@ -60,3 +63,36 @@ Set `CASTING_SSH_KEX=hybrid` when building **each** A/B root with build-root.sh.
 ## Local evidence
 
 The test suite exercises hybrid and legacy controller recovery, tampering, grant migration and rollback, TLS handshake rejection in both directions and certificate trust. The [SSH test](../os-image/tests/ssh-hybrid) runs with --disposable in a network-disabled Debian 12 container with openssh-server and openssh-client. It creates temporary identities, starts a loopback listener with a fixed diagnostic command and checks both hybrid and classical-only connections. Run the separate [encrypted takeover drill](../os-image/tests/state-tpm/check) with --disposable.
+
+## Strict console ingress
+
+Use a staging property or fleet first. These overlays run an nginx proxy in the console's network namespace. Only TLS 1.3 with X25519MLKEM768 is offered. The upstream HTTP hop stays on loopback. Browser authentication still uses the provisioned conventional certificate. Old browsers, embedded TVs and captive portal clients may fail. The property overlay removes the host API port, which can affect existing TV clients. Keep them on a separate, validated access path. Do not apply the overlay blindly to a mixed-use appliance.
+
+1. Set CONSOLE_TLS_DIR to a dedicated absolute directory with fullchain.pem and key.pem readable by the proxy user 33. Limit read permission to the proxy. Use a trusted certificate matching the DNS name. The build requires Compose v2.24.4 or later with override support.
+2. For a property, append docker-compose.console-tls.yml to docker-compose.yml. For a hub, append docker-compose.fleet-tls.yml to docker-compose.fleet.yml. Keep the existing environment and project name. Recreate the proxy when replacing its console. The defaults bind loopback ports 8443 and 8444 respectively. Set CONSOLE_BIND and CONSOLE_TLS_PORT explicitly for an approved management interface. Restrict internal API, reporter and container networks separately. Use a production CMS build before remote exposure.
+3. Run `node deployment/hybrid-console/check.mjs console.example.org 8443 CA.pem` on a trusted Node 24 client, then test an actual administrator login, streaming and uploads. The check expects both classical-only TLS 1.3 and TLS 1.2 to fail. The [nginx TLS module](https://nginx.org/en/docs/http/ngx_http_ssl_module.html) and [OpenSSL group settings](https://docs.openssl.org/3.5/man3/SSL_CONF_cmd/) govern negotiation. Do not leave a second plaintext dashboard accessible to clients.
+
+## Release signing
+
+Use a dedicated offline ML-DSA-65 key with unencrypted PKCS#8 PEM in a protected offline signing environment and a separate SPKI public PEM. Keep these independent of licensing, recovery and the conventional RAUC signer. Node 24 with ML-DSA support is required on the Linux builder and signer. Verify the public key fingerprint through an independent channel. On a secured disposable signer an example generation command is
+
+```sh
+umask 077
+node --input-type=module <<'JS'
+import {generateKeyPairSync} from "node:crypto";
+import {writeFileSync} from "node:fs";
+const pair = generateKeyPairSync("ml-dsa-65");
+writeFileSync("release.key",pair.privateKey.export({type:"pkcs8",format:"pem"}),{flag:"wx"});
+writeFileSync("release-pq.pem",pair.publicKey.export({type:"spki",format:"pem"}),{flag:"wx"});
+JS
+```
+
+Set CASTING_RELEASE_PQ_PIN to the absolute public PEM path when running ab/build-root.sh for both slots. This selects a distinct -pq1 compatibility profile. Commission both slots from trusted installation media. An existing classical-only slot cannot establish this trust by accepting a new key in a remote update. Keep offline recovery media for rotation.
+
+Set CASTING_RELEASE_PQ_KEY to the offline private PEM path when running ab/sign-bundle.sh. Distribute both RELEASE.raucb and RELEASE.raucb.mldsa. The second signature covers a purpose tag, size and SHA-512 digest of the final conventional verity bundle. The signer checks the public key in the target filesystem. The installed casting-install-update wrapper checks a private copy using the running slot's pin before invoking normal RAUC signature and version checks. Allow a full bundle plus 1 GiB of spare space on the state partition. This custom envelope uses [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) and needs independent review. Limit direct root and [RAUC D-Bus access](https://rauc.readthedocs.io/en/v1.8/reference.html) because direct RAUC calls bypass the wrapper. Firmware, bootloader and rollback-slot integrity require independent verification.
+
+## Encrypted backups
+
+The build stages [age 1.3.2](https://github.com/FiloSottile/age/releases) for amd64. Create independent private identities using `/usr/local/bin/age-keygen -pq -o recovery.agekey` on a secured recovery host and a separate verification host. Use the corresponding public age1pq1 recipients in recipient and verification_recipient. Set require_post_quantum to true in the backup JSON. A release pin also enforces this for new backups. A classical verifier alongside a hybrid recipient is rejected. Legacy backups require their original keys. Test the updated restore environment, including the verification VM, before rotating old keys. Re-encrypt retained data under the new policy after a verified restore. Previously copied archives cannot be retroactively secured.
+
+Run the release unit tests with `node --test os-image/tests/release-signature.test.mjs`. The disposable Linux fixture `os-image/tests/hybrid-bundle --disposable` builds two synthetic 6 GiB sparse roots with real RAUC verity bundles. It does not boot them.

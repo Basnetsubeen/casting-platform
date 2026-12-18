@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run only on a disposable Debian builder with RAUC, Node 24 and e2fsprogs.
+set -euo pipefail
+[[ ${1:-} == --disposable ]]
+dir=$(cd "$(dirname "$0")/../ab" && pwd)
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+mkdir -p tree/etc/rauc
+openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -subj /CN=test-only -days 1 -keyout signing.key -out trust.pem
+node --input-type=module <<'JS'
+import {generateKeyPairSync} from "node:crypto";
+import {writeFileSync} from "node:fs";
+const {privateKey, publicKey} = generateKeyPairSync("ml-dsa-65");
+writeFileSync("pq.key", privateKey.export({format:"pem",type:"pkcs8"}));
+writeFileSync("tree/etc/rauc/release-pq.pem",publicKey.export({format:"pem",type:"spki"}));
+JS
+echo compatible=casting-gateway-amd64-ab-v1-pq1 >tree/etc/rauc/system.conf
+for version in 1.0.0 1.1.0; do
+  echo "$version" >tree/etc/casting-release
+  truncate -s 6G root.ext4
+  mkfs.ext4 -q -F -d tree root.ext4
+  CASTING_RELEASE_PQ_KEY=pq.key bash "$dir/sign-bundle.sh" root.ext4 "$version" trust.pem signing.key trust.pem "$version.raucb"
+  rauc --keyring trust.pem info --output-format=shell "$version.raucb" | grep -Fx "RAUC_MF_VERSION='$version'"
+  node "$dir/release-signature.mjs" verify tree/etc/rauc/release-pq.pem "$version.raucb" "$version.raucb.mldsa"
+done
+if node "$dir/release-signature.mjs" verify tree/etc/rauc/release-pq.pem 1.1.0.raucb 1.0.0.raucb.mldsa 2>/dev/null;then exit 1;fi
+echo 'PASS dual signatures on two verity bundles, mismatched evidence rejected'
