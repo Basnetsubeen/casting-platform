@@ -1,16 +1,48 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
 cd "$(mktemp -d)"
 tar xf -
-mkdir tpm
+mkdir a b other
 truncate -s 128M test.img
-for mode in create reopen wrong;do
- [ "$mode" != wrong ] || { mkdir other; mv tpm first;mv other tpm; }
- swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path="$PWD"/sock --terminate &
- pid=$!
- sleep 1
- timeout 130 qemu-system-x86_64 -nodefaults -machine q35 -cpu max -smp 2 -m 960M -display none -no-reboot -serial stdio -nic none -kernel kernel -initrd ramfs -append "console=ttyS0 quiet panic=-1 lab=$mode" -drive file=test.img,format=raw,if=virtio -chardev socket,id=chrtpm,path="$PWD"/sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 >log 2>&1 || { tail -25 log;exit 1; }
- cat log
- wait "$pid" || true
- grep -q "PASS $mode" log || exit 1
+cat >launch <<'SH'
+#!/bin/bash
+set -eu
+node=$1
+mode=${2:-live-$node}
+swtpm socket --tpm2 --tpmstate dir="$node" --ctrl type=unixio,path="$PWD/$node.sock" --terminate &
+for i in {1..100};do [[ ! -S $node.sock ]] || break; sleep .05;done
+exec qemu-system-x86_64 -nodefaults -machine q35 -cpu max -smp 2 -m 960M -display none -no-reboot -serial stdio -nic none -kernel kernel -initrd ramfs -append "console=ttyS0 quiet panic=-1 lab=$mode" -pidfile "$node.pid" -drive file=test.img,format=raw,if=virtio -chardev socket,id=chrtpm,path="$PWD/$node.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 >"$mode.log" 2>&1
+SH
+printf '%s\n' '#!/bin/bash' 'grep -q "PASS live-$1" "live-$1.log"' >probe
+chmod +x launch probe
+run() {
+ timeout 150 ./launch "$1" "$2" || { tail -20 "$2.log";exit 1; }
+ cat "$2.log"
+ grep -q "PASS $2" "$2.log"
+}
+run a create
+run b standby
+run other wrong
+touch events
+python3 /pair.py --grace 150 --interval 1 state.json ./launch ./probe >events &
+supervisor=$!
+trap 'kill "$supervisor" 2>/dev/null || true; wait "$supervisor" || true' EXIT
+for n in a b;do
+ for i in {1..155};do
+   grep -q "\"event\": \"ready\", \"node\": \"$n\"" events && break
+   kill -0 "$supervisor" || break
+   sleep 1
+ done
+ cat "live-$n.log" events
+ grep -q "\"event\": \"ready\", \"node\": \"$n\"" events
+ if [[ $n = a ]];then
+   pid=$(cat a.pid)
+   [[ $(readlink "/proc/$pid/exe") = */qemu-system-x86_64 ]]
+   kill -KILL "$pid"
+ fi
 done
+kill "$supervisor"
+wait "$supervisor"
+trap - EXIT
+grep -q '"event": "fenced", "node": "a", "code": -9' events
+run a return

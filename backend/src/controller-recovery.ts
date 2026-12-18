@@ -1,3 +1,4 @@
+import { pqKey, authorize, authorized } from "./fleet/pq.js";
 import { authority, consent } from "./fleet/authority.js";
 import {
   createHash,
@@ -5,9 +6,7 @@ import {
   createPrivateKey,
   createPublicKey,
   randomBytes,
-  sign,
   timingSafeEqual,
-  verify,
 } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -27,7 +26,7 @@ const identity = z
       .transform(normalizeUsername),
   })
   .strict();
-const request = identity.extend({ challenge: z.string().regex(/^[\w-]{32}\.[\w-]{43}$/) });
+const request = identity.extend({ challenge: z.string().regex(/^(?:pq1\.)?[\w-]{32}\.[\w-]{43}$/) });
 const issue = request.extend({
   ticket: z
     .string()
@@ -36,7 +35,7 @@ const issue = request.extend({
   currentPassword: z.string().min(1).max(1024),
 });
 const complete = request.extend({
-  approval: z.string().regex(/^[\w-]{86}$/),
+  approval: z.string().regex(/^(?:[\w-]{86}|pq1\.[\w-]{86}\.[\w-]{4412})$/),
   newPassword: z
     .string()
     .max(128)
@@ -48,8 +47,11 @@ function message(site: string, username: string, challenge: string) {
 function reference(data: Buffer) {
   return createHash("sha256").update(data).digest("hex").slice(0, 20);
 }
+function nonceOf(challenge: string) {
+  return challenge.split(".").at(-2)!;
+}
 function expiry(challenge: string) {
-  const issued = Number(Buffer.from(challenge.slice(0, 32), "base64url").readBigUInt64BE());
+  const issued = Number(Buffer.from(nonceOf(challenge), "base64url").readBigUInt64BE());
   const now = Date.now();
   return issued <= now + 10000 && issued + ttl > now ? issued + ttl : 0;
 }
@@ -60,7 +62,8 @@ function signer() {
       format: "der",
       type: "pkcs8",
     });
-    if (key.asymmetricKeyType === "ed25519") return key;
+    if (key.asymmetricKeyType === "ed25519")
+      return { ed: key, pq: pqKey(process.env.FLEET_RECOVERY_MLDSA_PRIVATE_KEY, "private") };
   } catch {
     /* Disabled or invalid key. */
   }
@@ -72,7 +75,8 @@ function verifier() {
       format: "der",
       type: "spki",
     });
-    if (key.asymmetricKeyType === "ed25519") return key;
+    if (key.asymmetricKeyType === "ed25519")
+      return { ed: key, pq: pqKey(process.env.FLEET_RECOVERY_MLDSA_PUBLIC_KEY, "public") };
   } catch {
     /* Disabled or invalid pin. */
   }
@@ -96,6 +100,8 @@ export function registerRecoverySigner(app: FastifyInstance, db: PrismaClient, g
     if (!hotelId.safeParse(site).success || !parsed.success)
       return reply.badRequest("Check the account, request and ticket.");
     const { username, challenge, currentPassword, ticket } = parsed.data;
+    const hybrid = challenge.startsWith("pq1.");
+    if (hybrid && !key.pq) return reply.conflict("Configure the fleet ML-DSA recovery key first.");
     if (attempts.blocked(actor.id)) return reply.tooManyRequests("Wait 15 minutes before another approval.");
     // Reserve the attempt before starting asynchronous work, including concurrent requests.
     attempts.fail(actor.id);
@@ -136,7 +142,7 @@ export function registerRecoverySigner(app: FastifyInstance, db: PrismaClient, g
     if (result === "denied")
       return reply.conflict("A matching independent review from the last five minutes is required.");
     if (result === "reviewed") return { reviewed: true, expires: Math.min(expires, Date.now() + 300000) };
-    return { approval: sign(null, data, key).toString("base64url"), expires };
+    return { approval: authorize("controller-reset", data, key.ed, hybrid ? key.pq : undefined), expires };
   });
 }
 
@@ -169,10 +175,10 @@ export function registerControllerRecovery(app: FastifyInstance, db: PrismaClien
     bytes.writeBigUInt64BE(BigInt(now));
     const nonce = bytes.toString("base64url");
     // Always issue the same opaque format, even for unknown or ineligible usernames.
-    const challenge = nonce + "." + bind(nonce, username, user);
+    const challenge = (key?.pq ? "pq1." : "") + nonce + "." + bind(nonce, username, user);
     return { site, username, challenge, expires: now + ttl };
   });
-  app.post(path + "/complete", { preHandler: available, bodyLimit: 2048 }, async (req, reply) => {
+  app.post(path + "/complete", { preHandler: available, bodyLimit: 8192 }, async (req, reply) => {
     const parsed = complete.safeParse(req.body);
     if (!parsed.success || !key || !site)
       return reply.badRequest("Check the codes and use 15 to 128 characters for your new password.");
@@ -190,14 +196,20 @@ export function registerControllerRecovery(app: FastifyInstance, db: PrismaClien
         "Invalid or expired recovery. Start again with an active site administrator account.",
       );
     }
-    const signature = Buffer.from(approval, "base64url");
-    if (!expiry(challenge) || signature.toString("base64url") !== approval || !verify(null, data, key, signature))
+    if (
+      !expiry(challenge) ||
+      challenge.startsWith("pq1.") !== !!key.pq ||
+      !authorized("controller-reset", data, approval, key.ed, key.pq)
+    )
       return deny();
     const user = await app.users.findByUsername(username);
     if (
       !user?.active ||
       user.role !== "ADMINISTRATOR" ||
-      !timingSafeEqual(Buffer.from(challenge.slice(33)), Buffer.from(bind(challenge.slice(0, 32), username, user)))
+      !timingSafeEqual(
+        Buffer.from(challenge.split(".").at(-1)!),
+        Buffer.from(bind(nonceOf(challenge), username, user)),
+      )
     )
       return deny();
     if (await verifyPassword(newPassword, user.passwordHash))

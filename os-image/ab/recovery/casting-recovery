@@ -489,8 +489,7 @@ def main():
     if kind == "crypto_LUKS":
         offline(devices[4])
         try:
-            output("/lib/systemd/systemd-cryptsetup", "attach", "casting-rescue", devices[4],
-                   "-", "headless=yes,tpm2-device=auto")
+            output("/usr/local/sbin/casting-unlock-state", "casting-rescue", devices[4])
         except Fault:
             print("TPM unlock unavailable. Enter the offline disk recovery key on this console.")
             require(subprocess.call(["cryptsetup", "open", "--type", "luks2",

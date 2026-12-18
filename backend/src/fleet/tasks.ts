@@ -162,7 +162,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         // until a pinned site reports the new revision on its next poll.
         const revision = req.headers["x-license-revision"];
         if (license && revision !== undefined && String(license.revision) !== revision) {
-          reply.header("x-fleet-license", issue(license));
+          reply.header("x-fleet-license", issue(license, req.headers["x-fleet-signature"] === "pq1"));
           return null;
         }
       }

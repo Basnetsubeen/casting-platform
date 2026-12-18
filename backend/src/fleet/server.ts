@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { reportListener } from "./transport.js";
 import { startAutomation } from "./automation.js";
 import Fastify from "fastify";
 import sensible from "@fastify/sensible";
@@ -29,4 +31,23 @@ app.setErrorHandler((cause, req, reply) => {
 });
 await ensureBootstrapAdmin(app.users, process.env.FLEET_ADMIN_USERNAME || "admin", password);
 startAutomation(app, prisma);
+const tlsDir = process.env.FLEET_REPORT_TLS_DIR;
+if (tlsDir) {
+  const listener = reportListener(
+    app,
+    readFileSync(tlsDir + "/fullchain.pem"),
+    readFileSync(tlsDir + "/privkey.pem"),
+  );
+  app.addHook("onClose", async () => {
+    listener.close();
+  });
+  await app.ready();
+  await new Promise<void>((resolve, reject) => {
+    listener.once("error", reject);
+    listener.listen(4443, process.env.FLEET_BIND || "127.0.0.1", () => {
+      listener.off("error", reject);
+      resolve();
+    });
+  });
+}
 await app.listen({ host: process.env.FLEET_BIND || "127.0.0.1", port: Number(process.env.BACKEND_PORT || 4000) });

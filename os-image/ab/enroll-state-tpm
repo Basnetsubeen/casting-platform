@@ -1,20 +1,48 @@
 #!/bin/bash
-# First boot on the installed target, after manual unlock with its unique recovery key.
+# Commission one host at a time, with the other host fenced and the witness stopped.
 set -euo pipefail
 umask 077
 device=/dev/disk/by-partlabel/casting-state
-[[ $EUID = 0 && $# = 1 && $1 == --enroll && -b $device && -c /dev/tpmrm0 ]]
+[[ $EUID = 0 && $# = 1 && -b $device && -c /dev/tpmrm0 ]]
 cryptsetup isLuks --type luks2 "$device"
 mapper=$(lsblk -dnro MAJ:MIN /dev/mapper/casting-state)
 backing=$(basename "$(readlink -f "$device")")
 [[ -n $mapper && $(findmnt -nro MAJ:MIN --mountpoint /srv/casting) = "$mapper" ]]
 [[ -e "/sys/dev/block/$mapper/slaves/$backing" ]]
-# Retain the unique offline recovery passphrase. Never wipe or replace a key slot.
-header=$(cryptsetup luksDump "$device")
-if [[ "$header" == *systemd-tpm2* ]]; then
-  echo 'A TPM enrollment already exists. Verify it before manual rotation.' >&2
-  exit 1
-fi
-systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=4+7 "$device"
-cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 "$device"
-echo "TPM token verified for current boot measurements. Reboot and verify before delivery."
+# Never remove tokens or slots. Only accept the layout made by state-image.sh.
+layout() {
+  cryptsetup luksDump --dump-json-metadata "$device" | python3 -c '
+import json, sys
+h = json.load(sys.stdin)
+t = h["tokens"]
+n = len(t)
+if n > 2 or set(h["keyslots"]) != {str(i) for i in range(n+1)}:
+    sys.exit("Unexpected state key slots")
+for i in range(n):
+    tok = t[str(i)]
+    if (tok["type"] != "systemd-tpm2" or tok["keyslots"] != [str(i+1)] or
+        tok["tpm2-pcrs"] != ([4,7] if i == 0 else [0,4,7])):
+        sys.exit("Unexpected state token policy")
+print(n)'
+}
+verify() {
+  cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 --token-id "$1" "$device" </dev/null
+}
+count=$(layout)
+case "$1:$count" in
+  --enroll:0) pcrs=4+7 ;;
+  --enroll-standby:1)
+    if verify 0; then
+      echo 'This boot already unlocks the primary token. Stop and check the standby.' >&2
+      exit 1
+    fi
+    # Bookworm ignores a second enrollment for an identical PCR policy.
+    pcrs=0+4+7 ;;
+  --verify-primary:1|--verify-primary:2) verify 0; exit ;;
+  --verify-standby:2) verify 1; exit ;;
+  *) echo 'Unexpected action or enrollment count. Inspect both hosts before proceeding.' >&2; exit 1 ;;
+esac
+systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs="$pcrs" "$device"
+[[ $(layout) = $((count+1)) ]]
+verify "$count"
+echo "TPM token $count verified. Reboot and verify both hosts before enabling takeover."

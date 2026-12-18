@@ -1,3 +1,4 @@
+import { fleetAgent } from "./transport.js";
 import { securitySample } from "../alerts/security.js";
 import { projectDirectory } from "./directory.js";
 import { storeGrant } from "./licensing.js";
@@ -16,6 +17,9 @@ export function reporterConfig(env: NodeJS.ProcessEnv) {
   if (!env.FLEET_URL && !env.FLEET_HOTEL_ID && !env.FLEET_REPORT_KEY) return null;
   const { FLEET_REPORT_KEY: key, FLEET_HOTEL_ID: id } = env;
   const url = new URL(env.FLEET_URL ?? "");
+  const mode = env.FLEET_TLS_MODE ?? "prefer";
+  if ((mode !== "prefer" && mode !== "require") || (mode === "require" && url.protocol !== "https:"))
+    throw Error("Invalid fleet TLS settings");
   if (
     (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
     url.username ||
@@ -28,7 +32,7 @@ export function reporterConfig(env: NodeJS.ProcessEnv) {
     !/^[a-f0-9]{64}$/.test(key)
   )
     throw Error("Invalid fleet settings");
-  return { endpoint: url.origin + "/api/fleet/report/" + id, key };
+  return { endpoint: url.origin + "/api/fleet/report/" + id, key, mode };
 }
 
 export function projectDevices(
@@ -86,7 +90,10 @@ export function startReporter(
     return;
   }
   if (!config) return;
-  const { endpoint, key } = config;
+  const { endpoint, key, mode } = config;
+  const transport = endpoint.startsWith("https:") ? fleetAgent(mode) : undefined;
+  const signatureHeaders: Record<string, string> = process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY
+    ? { "x-fleet-signature": "pq1" } : {};
   const propertyId = process.env.FLEET_HOTEL_ID!;
   const agent = dm.url ? undefined : new Agent({ connect: { socketPath: dm.socketPath } });
   let stopped = false,
@@ -126,11 +133,12 @@ export function startReporter(
     pollTimer: NodeJS.Timeout;
   const request = async (path: string, body: object) => {
     const res = await fetch(endpoint + path, {
+      dispatcher: transport,
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(10000),
       headers: {
-        authorization: "Bearer " + key, "content-type": "application/json",
+        ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
         ...(path === "/next" && process.env.FLEET_LICENSE_PIN && { "x-license-revision": String(receivedRevision) }),
       },
       body: JSON.stringify(body),
@@ -270,10 +278,11 @@ export function startReporter(
       };
       if (stopped) return;
       const res = await fetch(endpoint, {
+        dispatcher: transport,
         method: "POST",
         redirect: "error",
         signal: AbortSignal.timeout(10000),
-        headers: { authorization: "Bearer " + key, "content-type": "application/json",
+        headers: { ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
           "x-license-revision": String(receivedRevision) },
         body: JSON.stringify(report.parse(body)),
       });
@@ -308,5 +317,6 @@ export function startReporter(
     clearTimeout(timer);
     clearTimeout(pollTimer);
     await agent?.close();
+    await transport?.close();
   });
 }

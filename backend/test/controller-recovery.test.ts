@@ -31,12 +31,22 @@ it("disables controller recovery without a valid trust anchor", async () => {
   await app.close();
 });
 
-it.skipIf(!url)(
-  "binds approval to one enrolled hotel and active admin, audits redemption and invalidates sessions",
-  async () => {
+it.skipIf(!url).each([false, true])(
+  "binds approval to one enrolled hotel and active admin, audits redemption and invalidates sessions (hybrid %s)",
+  async (hybrid) => {
     expect(new URL(url!).hostname).toBe("127.0.0.1");
     expect(new URL(url!).pathname).toBe("/fleet_scope_test");
     const db = new PrismaClient({ datasourceUrl: url });
+    if (hybrid) {
+      const pq = generateKeyPairSync("ml-dsa-65");
+      vi.stubEnv(
+        "FLEET_RECOVERY_MLDSA_PRIVATE_KEY",
+        pq.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+      ).stubEnv(
+        "FLEET_RECOVERY_MLDSA_PUBLIC_KEY",
+        pq.publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+      );
+    }
     const site = randomUUID(),
       other = randomUUID(),
       username = randomUUID();
@@ -151,6 +161,14 @@ it.skipIf(!url)(
       expect(signed.statusCode).toBe(200);
       const { approval, expires } = signed.json();
       const data = { username, challenge, approval, newPassword };
+      expect(challenge.startsWith("pq1.")).toBe(hybrid);
+      if (hybrid) {
+        expect((await complete({ ...data, approval: approval.split(".")[1] })).statusCode).toBe(403);
+        expect(
+          (await complete({ ...data, approval: approval.slice(0, -1) + (approval.endsWith("A") ? "B" : "A") }))
+            .statusCode,
+        ).toBe(403);
+      }
       expect((await complete({ ...data, username: "nobody" })).statusCode).toBe(403);
       expect((await complete({ ...data, newPassword: "short" })).statusCode).toBe(400);
       await app.users.update(user.id, { role: "VIEWER" });

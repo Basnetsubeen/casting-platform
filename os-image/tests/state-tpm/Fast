@@ -1,3 +1,4 @@
 FROM debian:bookworm-slim
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 swtpm systemd cryptsetup-bin libtss2-esys-3.0.2-0 libtss2-tcti-device0 libtss2-rc0 cpio busybox-static e2fsprogs openssl kmod tpm2-tools stunnel4 python3-minimal
 RUN ver=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-/{print $2;exit}') && apt-get download "$ver" && dpkg-deb -x linux-image-*.deb /kernel && cp -a /kernel/lib/modules /lib/ && cp /kernel/boot/vmlinuz-* /boot/ && depmod -a "${ver#linux-image-}"
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3

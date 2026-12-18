@@ -1,4 +1,5 @@
-import { createPrivateKey, createPublicKey, hkdfSync, sign, verify } from "node:crypto";
+import { createPrivateKey, createPublicKey, hkdfSync } from "node:crypto";
+import { pqKey, authorized, authorize } from "./pq.js";
 import { z } from "zod";
 import type { PrismaClient, SiteLicense } from "@prisma/client";
 import { hotelId } from "./report.js";
@@ -33,20 +34,17 @@ const grant = z
     expires: z.string().datetime(),
   })
   .strict();
-export function issue({ hotelId, revision, term, expires }: SiteLicense) {
+export function issue({ hotelId, revision, term, expires }: SiteLicense, hybrid = false) {
+  const pq = hybrid ? pqKey(process.env.FLEET_LICENSE_MLDSA_PRIVATE_KEY, "private") : undefined;
+  if (hybrid && !pq) throw Error("Missing ML-DSA license key");
   const body = Buffer.from(JSON.stringify({ hotelId, revision, term, expires })).toString("base64url");
-  return body + "." + sign(null, Buffer.from(body), key()).toString("base64url");
+  return body + "." + authorize("site-license", Buffer.from(body), key(), pq);
 }
 export function validate(value: string, id: string, publicPin: string) {
-  const [body, sig, extra] = value.split(".");
+  const [body, ...parts] = value.split(".");
+  const pq = pqKey(process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY, "public");
   const pub = createPublicKey({ type: "spki", format: "der", key: Buffer.from(publicPin, "base64") });
-  if (
-    extra !== undefined ||
-    !body ||
-    !sig ||
-    pub.asymmetricKeyType !== "ed25519" ||
-    !verify(null, Buffer.from(body), pub, Buffer.from(sig, "base64url"))
-  )
+  if (!body || !authorized("site-license", Buffer.from(body), parts.join("."), pub, pq))
     throw Error("Invalid license signature");
   const data = grant.parse(JSON.parse(Buffer.from(body, "base64url").toString()));
   if (data.hotelId !== id) throw Error("License site mismatch");
@@ -61,9 +59,18 @@ export async function storeGrant(db: PrismaClient, id: string, value: string, pu
       const old = await tx.siteConfig.findUnique({ where });
       if (old) {
         const prior = z.object({ revision: z.number(), value: z.string() }).parse(old.payload);
-        if (prior.revision > data.revision || (prior.revision === data.revision && prior.value !== value))
-          throw Error("Old license revision");
-        if (prior.value === value) return data.revision;
+        // ML-DSA signatures are randomized. Compare the authenticated body at equal revision.
+        if (prior.revision > data.revision) throw Error("Old license revision");
+        if (prior.revision === data.revision) {
+          if (prior.value.split(".")[0] !== value.split(".")[0]) throw Error("Conflicting license revision");
+          if (prior.value === value) return data.revision;
+          try {
+            validate(prior.value, id, publicPin);
+            return data.revision;
+          } catch {
+            /* Refresh an old signature after an operator changes the pin. */
+          }
+        }
       }
       const payload = { revision: data.revision, value };
       await tx.siteConfig.upsert({ where, create: { ...where, payload }, update: { payload } });
@@ -74,11 +81,16 @@ export async function storeGrant(db: PrismaClient, id: string, value: string, pu
 }
 export async function localPermission(db: PrismaClient, id: string) {
   const publicPin = process.env.FLEET_LICENSE_PIN;
+  if (!publicPin && process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY) return false;
   if (!publicPin) return true; // legacy installations still checked by hub at dispatch
   const row = await db.siteConfig.findUnique({ where: { id: slot(id) } });
   // Explicit opt-in for an existing site during initial enrollment only.
   // Once a signed record exists an expired grant must never fall back.
-  if (!row) return process.env.FLEET_LICENSE_MIGRATION === "1";
+  if (!row) return !process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY && process.env.FLEET_LICENSE_MIGRATION === "1";
   const { value } = z.object({ value: z.string() }).parse(row.payload);
-  return Date.parse(validate(value, id, publicPin).expires) > Date.now();
+  try {
+    return Date.parse(validate(value, id, publicPin).expires) > Date.now();
+  } catch {
+    return false;
+  }
 }

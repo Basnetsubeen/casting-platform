@@ -2,6 +2,8 @@
 
 Use this workflow to reset an existing, active controller Administrator at a single enrolled hotel. It works for a locked account. It cannot create accounts, change roles, reactivate disabled users, recover fleet credentials, or change Linux, SSH, guest or Safe Mode access. The operator must independently verify the hotel, requester and support ticket. An approval is a temporary bearer secret. Never save it in a ticket, chat, analytics tool or log.
 
+For two mandatory signatures on upgraded sites, follow the [hybrid approval guide](POST_QUANTUM.md#signed-approval-and-license-rollout) in addition to the steps below.
+
 ## Commission the fleet
 
 1. Install the updated API and console. All previously issued staff sessions require a new sign-in. Choose two different named Administrators. In **Users**, open each account and copy its **Fleet account ID**. Set `FLEET_RECOVERY_ADMIN_ID` for the final approver and `FLEET_REVIEWER_ID` for the reviewer. Provision separate authenticator seeds as described in [Appliance security](APPLIANCE_SECURITY.md) before activating either ID. Both accounts are protected from console edits, resets and unlocks. Keep a separate host recovery procedure and protect the management network with MFA.

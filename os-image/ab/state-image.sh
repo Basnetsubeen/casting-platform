@@ -6,7 +6,7 @@ if [[ $# != 3 && $# != 4 ]]; then
   echo 'Usage: state-image.sh PLATFORM.env AUTHORIZED_KEYS NEW_STATE.ext4|NEW_STATE.luks [RECOVERY.scrypt]' >&2
   exit 2
 fi
-if [[ -f "$1" ]] && grep -Eq 'FLEET_(RECOVERY_(PRIVATE_KEY|ADMIN_ID)|ADMIN_TOTP|REVIEWER_(ID|TOTP))' "$1"; then
+if [[ -f "$1" ]] && grep -Eq 'FLEET_((RECOVERY|LICENSE)_MLDSA_PRIVATE_KEY|RECOVERY_(PRIVATE_KEY|ADMIN_ID)|ADMIN_TOTP|REVIEWER_(ID|TOTP))' "$1"; then
   echo 'Fleet recovery authority belongs on the fleet server only.' >&2
   exit 1
 fi
@@ -40,7 +40,7 @@ fi
 truncate -s 16G "$out"
 target=$out
 if [[ $3 = *.luks ]]; then
-  cryptsetup luksFormat --type luks2 --batch-mode --pbkdf argon2id --pbkdf-memory 65536 \
+  cryptsetup luksFormat --type luks2 --cipher aes-xts-plain64 --key-size 512 --batch-mode --pbkdf argon2id --pbkdf-memory 65536 \
     --pbkdf-force-iterations 4 --pbkdf-parallel 1 --key-file "$key" "$out"
   name=casting-build-$$
   cryptsetup open --key-file "$key" "$out" "$name"

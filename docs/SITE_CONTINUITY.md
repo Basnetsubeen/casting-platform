@@ -1,6 +1,6 @@
 # Site continuity and engineer access
 
-**Encrypted state and standby hosts** · A state volume bound to one TPM will require its recovery passphrase on a different TPM. Verify the unlock strategy for both hosts before enabling automatic takeover. See [Appliance security](APPLIANCE_SECURITY.md).
+**Encrypted state and standby hosts** · A state volume bound to one TPM will require its recovery passphrase on a different TPM. Verify the unlock strategy for both hosts before enabling automatic takeover. Use the [second-host enrollment procedure](APPLIANCE_SECURITY.md#optional-second-host-for-an-encrypted-pair) before automated takeover. See [post-quantum rollout](POST_QUANTUM.md) for the separate transport and signing options.
 
 ## Failure boundary
 

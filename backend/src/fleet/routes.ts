@@ -220,7 +220,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
-      reply.header("x-fleet-license", issue(updated.license));
+      reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
     return reply.header("x-fleet-security","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 

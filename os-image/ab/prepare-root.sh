@@ -69,6 +69,10 @@ case "${CASTING_STATE_MODE:-plain}" in
     [[ -s "$root/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so" &&
        -x "$root/usr/sbin/cryptsetup" && -e "$root/usr/lib/x86_64-linux-gnu/libtss2-tcti-device.so.0" ]]
     install -m 0755 "$here/enroll-state-tpm" "$root/usr/local/sbin/casting-enroll-state-tpm"
+    install -m 0755 "$here/unlock-state" "$root/usr/local/sbin/casting-unlock-state"
+    unit="$root/etc/systemd/system/systemd-cryptsetup@casting\x2dstate.service.d"
+    install -d "$unit"
+    printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/local/sbin/casting-unlock-state casting-state' > "$unit/paired.conf"
     echo 'casting-state /dev/disk/by-partlabel/casting-state none luks,noauto,tpm2-device=auto' >> "$root/etc/crypttab"
     sed -i 's|^PARTLABEL=casting-state |/dev/mapper/casting-state |' "$root/etc/fstab"
     sed -i 's/^compatible=casting-gateway-amd64-ab-v1$/compatible=casting-gateway-amd64-luks2-v1/' "$root/etc/rauc/system.conf"
@@ -101,6 +105,17 @@ After=systemd-tmpfiles-setup.service
 StateDirectory=
 ReadWritePaths=/srv/casting/casting-monitor
 EOF
+case "${CASTING_SSH_KEX:-default}" in
+  default) ;;
+  hybrid)
+    # Put this first. sshd keeps the first KexAlgorithms directive it reads.
+    conf="$root/etc/ssh/sshd_config"
+    [[ -f $conf && ! -L $conf ]]
+    install -m 0644 "$here/ssh-hybrid.conf" "$root/etc/ssh/casting-hybrid.conf"
+    sed -i '1iInclude /etc/ssh/casting-hybrid.conf' "$conf"
+    ;;
+  *) echo "Invalid CASTING_SSH_KEX" >&2; exit 2 ;;
+esac
 for type in rsa ecdsa ed25519; do
   for suffix in "" .pub; do
     key="ssh_host_${type}_key${suffix}"

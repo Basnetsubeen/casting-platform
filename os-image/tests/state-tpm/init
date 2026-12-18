@@ -24,18 +24,48 @@ if [ "$mode" = create ];then
  chmod 600 /run/key
  TMPDIR=/run CASTING_STATE_KEY_FILE=/run/key /bin/bash /state-image.sh /run/platform.env /run/authorized_keys /run/sample.luks
  dd if=/run/sample.luks of="$dev" bs=1M
+ cryptsetup luksDump --dump-json-metadata "$dev" | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["keyslots"]["0"]["key_size"]==64 and h["segments"]["0"]["encryption"]=="aes-xts-plain64"'
  sync
- systemd-cryptenroll --unlock-key-file=/run/key --tpm2-device=auto --tpm2-pcrs=4+7 "$dev"
 fi
-if [ "$mode" = wrong ];then
- if "$tool" attach state "$dev" - headless=yes,tpm2-device=auto;then exit 1;fi
- cryptsetup open --key-file /run/key "$dev" state
-else
- "$tool" attach state "$dev" - headless=yes,tpm2-device=auto
+mkdir -p /dev/disk/by-partlabel /srv/casting
+ln -s "$dev" /dev/disk/by-partlabel/casting-state
+case "$mode" in
+ create|standby|wrong)
+  if /bin/bash /unlock-state casting-rescue "$dev";then exit 1;fi
+  cryptsetup open --key-file /run/key "$dev" casting-state ;;
+ *) /bin/bash /unlock-state casting-state ;;
+esac
+mount /dev/mapper/casting-state /srv/casting
+cd /srv/casting
+grep -q sample-site-state commission/platform.env
+case "$mode" in
+ create)
+  /bin/bash /enroll-state-tpm --enroll
+  if /bin/bash /enroll-state-tpm --enroll-standby;then exit 1;fi ;;
+ standby)
+  /bin/bash /enroll-state-tpm --enroll-standby
+  if /bin/bash /enroll-state-tpm --enroll-standby;then exit 1;fi ;;
+ live-a)
+  /bin/bash /enroll-state-tpm --verify-primary
+  echo hotel-201 >commission/test
+  sync ;;
+ live-b)
+  /bin/bash /enroll-state-tpm --verify-standby
+  grep -qx hotel-201 commission/test
+  echo standby-confirmed >>commission/test
+  sync ;;
+ return)
+  /bin/bash /enroll-state-tpm --verify-primary
+  grep -qx standby-confirmed commission/test ;;
+ wrong) ;;
+ *) exit 1 ;;
+esac
+cd /
+case "$mode" in live-*) echo "PASS $mode"; while :;do sleep 5;done ;; esac
+umount /srv/casting
+cryptsetup close casting-state
+if [ "$mode" = standby ];then
+ /bin/bash /unlock-state casting-rescue "$dev"
+ cryptsetup close casting-rescue
 fi
-mount /dev/mapper/state /tmp
-if [ "$mode" != wrong ];then cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 "$dev"; echo "PASS mounted token check";fi
-grep -q sample-site-state /tmp/commission/platform.env
-umount /tmp
-cryptsetup close state
 echo "PASS $mode"
