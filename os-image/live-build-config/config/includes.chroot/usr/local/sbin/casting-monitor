@@ -92,7 +92,9 @@ def save(data):
 
 def cycle(data, checks, now, maintenance, persist, command, execute):
     previous = data.get("at", 0)
-    contiguous = 0 < now - previous <= 90
+    # A failed probe during an unconfirmed boot or maintenance window must
+    # never count toward an automatic restart after the hold is released.
+    contiguous = 0 < now - previous <= 90 and data.get("maintenance", False) == maintenance
     data.update(at=now, maintenance=maintenance)
     services = data.setdefault("services", {})
     events = data.setdefault("events", [])

@@ -115,6 +115,19 @@ class TestMonitor(unittest.TestCase):
         self.cycle("backend")
         self.assertFalse(self.calls)
 
+    def test_restart_requires_three_new_failures_after_boot_confirmation(self):
+        for _ in range(4):
+            self.cycle("backend", paused=True)
+        self.cycle("backend")
+        self.cycle("backend")
+        self.assertFalse(self.calls)
+        self.cycle("backend")
+        self.assertEqual(self.calls, [("restart", "backend")])
+        self.cycle("backend", paused=True)
+        for _ in range(3):
+            self.cycle("backend")
+        self.assertEqual(len(self.calls), 1, "A hold must not erase the restart budget")
+
     def test_no_restart_for_infrastructure_or_active_gateway(self):
         for _ in range(4):
             self.cycle("nftables", "dnsmasq")

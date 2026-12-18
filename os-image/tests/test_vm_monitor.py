@@ -74,6 +74,15 @@ class MonitorReadinessTest(unittest.TestCase):
                 self.assertEqual(args[:3], ("docker", "exec", "fixture"))
                 self.assertEqual(args[-1], sig)
 
+    def test_late_docker_recovery_needs_independent_evidence(self):
+        verified = runner["verified_restart"]
+        late = ["failed", "requested", "restored"]
+        self.assertTrue(verified("casting-proxy", late, 1, True))
+        self.assertFalse(verified("casting-proxy", late, 1, False))
+        self.assertFalse(verified("casting-proxy", late, 2, True))
+        self.assertFalse(verified("iptv-probe", late, 1, True))
+        self.assertFalse(verified("casting-proxy", ["failed", "requested", "rejected", "restored"], 1, True))
+
     def test_explicit_maintenance_stops_checks(self):
         for folder in ("/etc", "/run"):
             with self.subTest(folder=folder), patch.object(Path, "exists", lambda p: str(p.parent) == folder):
