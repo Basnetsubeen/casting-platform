@@ -1,3 +1,4 @@
+import { authority, consent } from "./authority.js";
 import { recoveryStatus, registerRecoverySigner } from "../controller-recovery.js";
 import { timingSafeEqual } from "node:crypto";
 import { Prisma, type PrismaClient, type SupportPeer } from "@prisma/client";
@@ -211,6 +212,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       name: h.name,
       enabled: !!h.keyHash,
       recovery: recoveryStatus(req.account!),
+      sshAuthority: authority(req.account!),
       license,
       expired: !!license && +license.expires <= Date.now(),
       pin: pin(),
@@ -291,6 +293,11 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
             where: { addressSlot: { not: null }, expires: { lt: new Date(Date.now() - 120000) } },
             data: { addressSlot: null, revoked: true },
           });
+        if (!isSite && c.port===22) {
+          const decision=await consent(app,tx,req.account!,id,"ssh",[c,user!.id,registered!.serial],h.keyHash!,user!.username+" "+c.minutes+" min "+c.reason);
+          if (decision==="denied") return "SSH requires matching independent review and a designated super admin with MFA.";
+          if (decision==="reviewed") return "reviewed";
+        }
         const first = isSite ? 1 : 65536;
         const [free] = await tx.$queryRaw<{ slot: number }[]>`
           SELECT n::int AS slot FROM generate_series(${first}::int,${first + 65533}::int) n
@@ -332,6 +339,6 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       });
       return null;
     });
-    return error ? reply.conflict(error) : { id };
+    return error === "reviewed" ? {id,reviewed:true} : error ? reply.conflict(error) : { id };
   });
 }

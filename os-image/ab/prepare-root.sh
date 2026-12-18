@@ -21,7 +21,7 @@ if [[ ! -s "$root/usr/local/sbin/casting-monitor" ||
   exit 1
 fi
 python3 "$here/iptv_payload.py" check "$root"
-for tool in ffmpeg ffprobe; do
+for tool in ffmpeg ffprobe certbot openssl; do
   if [[ ! -x "$root/usr/bin/$tool" ]]; then
     echo "Missing IPTV runtime dependency $tool" >&2
     exit 1
@@ -48,6 +48,10 @@ done
 # The tunnel is opt-in. Credentials stay on the persistent commissioning volume.
 install -D -m 0755 "$here/../ha/ha-ready" "$root/usr/local/sbin/ha-ready"
 install -D -m 0755 "$here/../support/casting-support" "$root/usr/local/sbin/casting-support"
+install -m 0755 "$here/../support/rotate_tls.py" "$root/usr/local/sbin/casting-renew"
+install -m 0644 "$here/../support"/casting-renew.{timer,service} "$root/etc/systemd/system/"
+install -d "$root/etc/systemd/system/timers.target.wants"
+ln -sfn ../casting-renew.timer "$root/etc/systemd/system/timers.target.wants/casting-renew.timer"
 for unit in casting-support casting-support-gui; do
   install -m 0644 "$here/../support/$unit.service" "$root/etc/systemd/system/$unit.service"
   ln -sfn "../$unit.service" "$root/etc/systemd/system/multi-user.target.wants/$unit.service"
@@ -58,6 +62,19 @@ cat > "$root/etc/fstab" <<'EOF'
 LABEL=HGW-ESP             /boot/efi vfat umask=0077 0 2
 PARTLABEL=casting-state   /srv/casting  ext4 defaults    0 2
 EOF
+case "${CASTING_STATE_MODE:-plain}" in
+  plain) ;;
+  luks2)
+    [[ -x "$root/usr/bin/systemd-cryptenroll" && -x "$root/lib/systemd/systemd-cryptsetup" ]]
+    [[ -s "$root/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so" &&
+       -x "$root/usr/sbin/cryptsetup" && -e "$root/usr/lib/x86_64-linux-gnu/libtss2-tcti-device.so.0" ]]
+    install -m 0755 "$here/enroll-state-tpm" "$root/usr/local/sbin/casting-enroll-state-tpm"
+    echo 'casting-state /dev/disk/by-partlabel/casting-state none luks,noauto,tpm2-device=auto' >> "$root/etc/crypttab"
+    sed -i 's|^PARTLABEL=casting-state |/dev/mapper/casting-state |' "$root/etc/fstab"
+    sed -i 's/^compatible=casting-gateway-amd64-ab-v1$/compatible=casting-gateway-amd64-luks2-v1/' "$root/etc/rauc/system.conf"
+    ;;
+  *) exit 2 ;;
+esac
 [[ $5 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 echo "$5" > "$root/etc/casting-release"
 "$here/recovery/install.sh" "$root"

@@ -1,0 +1,41 @@
+#!/bin/busybox sh
+[ "$$" = 1 ] || exit 1
+/bin/busybox --install -s /bin
+export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+mount -t devtmpfs dev /dev
+mount -t sysfs sys /sys
+mount -t proc proc /proc
+mount -t tmpfs tmpfs /run
+mkdir -p /run/cryptsetup /dev/mapper
+while read m;do insmod "$m" || true; done </modules
+trap 'sync; poweroff -f' EXIT
+set -e
+mode=$(sed 's/^.*lab=//' /proc/cmdline)
+ls /dev/tpm* /dev/vda
+test -e /dev/mapper/control || mknod /dev/mapper/control c 10 236
+dev=/dev/vda
+tool=/lib/systemd/systemd-cryptsetup
+# Disposable QA key inside this isolated guest only.
+umask 077
+printf '%064d' 7 >/run/key
+if [ "$mode" = create ];then
+ echo sample-site-state >/run/platform.env
+ echo example >/run/authorized_keys
+ chmod 600 /run/key
+ TMPDIR=/run CASTING_STATE_KEY_FILE=/run/key /bin/bash /state-image.sh /run/platform.env /run/authorized_keys /run/sample.luks
+ dd if=/run/sample.luks of="$dev" bs=1M
+ sync
+ systemd-cryptenroll --unlock-key-file=/run/key --tpm2-device=auto --tpm2-pcrs=4+7 "$dev"
+fi
+if [ "$mode" = wrong ];then
+ if "$tool" attach state "$dev" - headless=yes,tpm2-device=auto;then exit 1;fi
+ cryptsetup open --key-file /run/key "$dev" state
+else
+ "$tool" attach state "$dev" - headless=yes,tpm2-device=auto
+fi
+mount /dev/mapper/state /tmp
+if [ "$mode" != wrong ];then cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 "$dev"; echo "PASS mounted token check";fi
+grep -q sample-site-state /tmp/commission/platform.env
+umount /tmp
+cryptsetup close state
+echo "PASS $mode"

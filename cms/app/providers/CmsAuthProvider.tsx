@@ -20,7 +20,7 @@ type AuthContextValue = {
   backendUrl: string;
   can: (p: Permission) => boolean;
   /** Resolves to an error message, or null on success. */
-  signIn: (username: string, password: string) => Promise<string | null>;
+  signIn: (username: string, password: string, otp?: string) => Promise<string | null>;
   signOut: () => void;
 };
 
@@ -86,17 +86,17 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
       });
   }, []);
 
-  const signIn = useCallback(async (username: string, password: string) => {
+  const signIn = useCallback(async (username: string, password: string, otp?: string) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
     try {
       const res = await fetch(`${backendUrl}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, otp }),
         signal: controller.signal,
       });
-      if (res.status === 401) return "Wrong username or password.";
+      if (res.status === 401) return "Check your username, password or authenticator code.";
       if (res.status === 403 || res.status === 423) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
         return body?.message ?? "You can't sign in right now.";

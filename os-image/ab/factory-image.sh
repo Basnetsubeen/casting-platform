@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# != 3 ]]; then
-  echo 'Usage: factory-image.sh ROOTFS.ext4 STATE.ext4 NEW_FACTORY.img' >&2
+  echo 'Usage: factory-image.sh ROOTFS.ext4 STATE.ext4|STATE.luks NEW_FACTORY.img' >&2
   exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 root=$1 state=$2 output=$3
 [[ -f $root && ! -L $root && -f $state && ! -L $state && $output == *.img && ! -e $output && ! -L $output ]]
 for tool in blkid sfdisk grub-mkstandalone grub-editenv mkfs.vfat mcopy mmd tune2fs debugfs e2fsck grub-script-check; do command -v "$tool" >/dev/null; done
-[[ $(blkid -p -s TYPE -o value "$root") == ext4 && $(blkid -p -s TYPE -o value "$state") == ext4 ]]
+[[ $(blkid -p -s TYPE -o value "$root") == ext4 ]]
+layout=$(debugfs -R 'cat /etc/fstab' "$root" 2>/dev/null)
+if grep -q '^/dev/mapper/casting-state ' <<<"$layout"; then
+  cryptsetup isLuks --type luks2 "$state"
+else
+  grep -q '^PARTLABEL=casting-state ' <<<"$layout"
+  [[ $(blkid -p -s TYPE -o value "$state") == ext4 ]]
+fi
 dir=$(mktemp -d)
 image=$(mktemp "${output}.tmp.XXXXXXXX")
 trap 'rm -rf "$dir"; rm -f "$image"' EXIT

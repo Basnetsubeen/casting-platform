@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+cd "$(mktemp -d)"
+tar xf -
+mkdir tpm
+truncate -s 128M test.img
+for mode in create reopen wrong;do
+ [ "$mode" != wrong ] || { mkdir other; mv tpm first;mv other tpm; }
+ swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path="$PWD"/sock --terminate &
+ pid=$!
+ sleep 1
+ timeout 130 qemu-system-x86_64 -nodefaults -machine q35 -cpu max -smp 2 -m 960M -display none -no-reboot -serial stdio -nic none -kernel kernel -initrd ramfs -append "console=ttyS0 quiet panic=-1 lab=$mode" -drive file=test.img,format=raw,if=virtio -chardev socket,id=chrtpm,path="$PWD"/sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 >log 2>&1 || { tail -25 log;exit 1; }
+ cat log
+ wait "$pid" || true
+ grep -q "PASS $mode" log || exit 1
+done

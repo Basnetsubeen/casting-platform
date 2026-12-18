@@ -20,7 +20,8 @@ class RecoveryCommissioning(unittest.TestCase):
             keys = temp / "authorized_keys"
             keys.write_text("mock public key")
             disk = temp / "invalid-output"
-            for name in ("FLEET_RECOVERY_PRIVATE_KEY", "FLEET_RECOVERY_ADMIN_ID"):
+            for name in ("FLEET_RECOVERY_PRIVATE_KEY", "FLEET_RECOVERY_ADMIN_ID",
+                         "FLEET_ADMIN_TOTP", "FLEET_REVIEWER_ID", "FLEET_REVIEWER_TOTP"):
                 env.write_text(f"export {name}=must-not-appear-in-logs\n")
                 for command in (
                     [root / "build.sh", "--env-file", env, "--authorized-keys", keys],

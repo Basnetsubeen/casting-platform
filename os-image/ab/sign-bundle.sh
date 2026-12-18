@@ -18,9 +18,11 @@ temporary=$(mktemp "${output}.tmp.XXXXXXXX")
 trap 'rm -rf "$stage"; rm -f "$temporary"' EXIT
 rm "$temporary" # RAUC creates the bundle itself and rejects an existing target.
 cp --sparse=always -- "$rootfs" "$stage/rootfs.ext4"
+compat=$(debugfs -R 'cat /etc/rauc/system.conf' "$rootfs" 2>/dev/null | sed -n 's/^compatible=//p')
+[[ $compat = casting-gateway-amd64-ab-v1 || $compat = casting-gateway-amd64-luks2-v1 ]]
 cat > "$stage/manifest.raucm" <<EOF
 [update]
-compatible=casting-gateway-amd64-ab-v1
+compatible=$compat
 version=$version
 
 [bundle]

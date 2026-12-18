@@ -1,3 +1,4 @@
+import { factorVersion, protectedAccount, verifyFactor } from "./fleet/authority.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { credentialVersion, requirePermission, requireSignedIn, type SessionJwtPayload } from "./auth.js";
@@ -10,7 +11,7 @@ import { zodMessage } from "./zod-message.js";
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 
-const loginBody = z.object({ username: z.string().min(1), password: z.string().min(1) });
+const loginBody = z.object({ otp: z.string().max(6).optional(), username: z.string().min(1), password: z.string().min(1) });
 const passwordChangeBody = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const createBody = z.object({
   fleetAccess: fleetAccess.optional(),
@@ -67,7 +68,10 @@ export function registerUserRoutes(app: FastifyInstance, { fleet = false } = {})
       const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
       return fail(reply, username, 423, `Too many failed sign-ins. Try again in ${minutes} minutes.`);
     }
-    if (!(await verifyPassword(parsed.data.password, user.passwordHash))) {
+    const second = fleet && protectedAccount(user.id);
+    const correct = await verifyPassword(parsed.data.password, user.passwordHash);
+    if (correct && second && !parsed.data.otp) return fail(reply,username,403,"Enter your six-digit authenticator code.");
+    if (!correct || (second && !(await verifyFactor(app,user,parsed.data.otp)))) {
       const failedLogins = user.failedLogins + 1;
       await users().update(user.id, {
         failedLogins,
@@ -79,7 +83,7 @@ export function registerUserRoutes(app: FastifyInstance, { fleet = false } = {})
     const updated = await users().update(user.id, { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
     await audit(username, 200);
     const token = app.jwt.sign(
-      { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user) } satisfies SessionJwtPayload,
+      { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user), ...(second && {mfa:factorVersion(user.id)}) } satisfies SessionJwtPayload,
       { expiresIn: "12h" },
     );
     return { token, user: toPublicUser(updated) };
@@ -129,7 +133,7 @@ export function registerUserRoutes(app: FastifyInstance, { fleet = false } = {})
   });
 
   const findTarget = async (id: string, reply: FastifyReply): Promise<UserRecord | null> => {
-    if (fleet && id === process.env.FLEET_RECOVERY_ADMIN_ID) {
+    if (fleet && protectedAccount(id)) {
       reply.forbidden("This account is protected. Use your own password settings or the fleet host console.");
       return null;
     }

@@ -481,6 +481,23 @@ def main():
             "Recovery or Safe Mode required")
     WORK.mkdir(mode=0o700, exist_ok=True)
     devices, disk = discover(safe)
+    # Recovery boots with fstab disabled. Only check or mount the decrypted mapping.
+    kind, _ = run("blkid", "-p", "-s", "TYPE", "-o", "value", devices[4], accept=(0, 2))
+    crypttab = Path("/etc/crypttab")
+    if crypttab.exists() and "casting-state " in crypttab.read_text():
+        require(kind == "crypto_LUKS", "Expected encrypted state. Stop and inspect the LUKS header.")
+    if kind == "crypto_LUKS":
+        offline(devices[4])
+        try:
+            output("/lib/systemd/systemd-cryptsetup", "attach", "casting-rescue", devices[4],
+                   "-", "headless=yes,tpm2-device=auto")
+        except Fault:
+            print("TPM unlock unavailable. Enter the offline disk recovery key on this console.")
+            require(subprocess.call(["cryptsetup", "open", "--type", "luks2",
+                                     str(devices[4]), "casting-rescue"]) == 0, "State locked")
+        devices[4] = Path("/dev/mapper/casting-rescue").resolve(strict=True)
+        require(output("blkid", "-p", "-s", "TYPE", "-o", "value", devices[4]) == "ext4",
+                "Invalid encrypted state filesystem")
     if LOG.exists() and LOG.stat().st_size > 2**20:
         LOG.replace(LOG.with_suffix(".old"))
     log("Boot", safe or mode, "start")

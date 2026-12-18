@@ -46,7 +46,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-if grep -Eq 'FLEET_RECOVERY_(PRIVATE_KEY|ADMIN_ID)' "$ENV_FILE"; then
+if grep -Eq 'FLEET_(RECOVERY_(PRIVATE_KEY|ADMIN_ID)|ADMIN_TOTP|REVIEWER_(ID|TOTP))' "$ENV_FILE"; then
   echo 'Fleet recovery authority belongs on the fleet server only.' >&2
   exit 1
 fi

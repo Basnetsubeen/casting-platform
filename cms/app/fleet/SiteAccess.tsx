@@ -27,7 +27,8 @@ type Access = {
   name: string;
   enabled: boolean;
   expired: boolean;
-  recovery?: "ready" | "restricted" | "unconfigured";
+  recovery?: "ready" | "review" | "restricted" | "unconfigured";
+  sshAuthority?: "ready" | "review" | "restricted" | "unconfigured";
   relayConfigured: boolean;
   pin: string;
   peers: Peer[];
@@ -168,6 +169,7 @@ function Settings({
     [busy, save] = useState(false),
     [error, fail] = useState(""),
     [message, say] = useState("");
+  const [ssh, setSsh] = useState(false);
   const path = "/" + id + "/access";
   useEffect(() => {
     const ac = new AbortController();
@@ -195,10 +197,11 @@ function Settings({
     fail("");
     say("");
     try {
-      await call(path, body);
+      const result = await call(path, body);
       form?.reset();
+      setSsh(false);
       changed();
-      say("action" in body && body.action === "reissue"
+      say("reviewed" in result ? "SSH review recorded. The super admin has five minutes to submit matching details." : "action" in body && body.action === "reissue"
         ? "License reissued with the original expiry. Waiting for the appliance to report."
         : "Saved to the fleet. Check the status below.");
     } catch (e) {
@@ -338,7 +341,7 @@ function Settings({
                   ? { ...values, action: "grant", port: Number(values.port), minutes: Number(values.minutes) }
                   : { ...values, action: "enroll" },
                 enrolled
-                  ? "Grant " +
+                  ? (ssh && info.sshAuthority==="review" ? "Review " : "Grant ") +
                       (values.port === "22" ? "SSH" : "HTTPS") +
                       " access to " +
                       values.username +
@@ -364,9 +367,9 @@ function Settings({
                 <div className="fl-actions">
                   <label>
                     Protocol
-                    <select name="port">
+                    <select name="port" value={ssh ? "22" : "443"} onChange={e=>setSsh(e.target.value==="22")}>
                       <option value="443">HTTPS · 443</option>
-                      <option value="22">SSH · 22</option>
+                      <option value="22" disabled={!["ready","review"].includes(info.sshAuthority || "")}>SSH · 22</option>
                     </select>
                   </label>
                   <label>
@@ -403,8 +406,11 @@ function Settings({
                 placeholder="No guest information"
               />
             </label>
+            {enrolled && <p>{info.sshAuthority==="review" || info.sshAuthority==="ready"
+              ? "SSH requires a reviewer and a super admin to enter the same username, key, duration and reason within five minutes."
+              : "SSH requires two designated operators with MFA."}</p>}
             <button className="fl-btn fl-primary" disabled={busy || !info.relayConfigured}>
-              {enrolled ? "Grant access" : "Enroll appliance"}
+              {enrolled ? (ssh && info.sshAuthority==="review" ? "Review SSH grant" : "Grant access") : "Enroll appliance"}
             </button>
           </form>
         )}

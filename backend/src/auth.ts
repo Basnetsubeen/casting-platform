@@ -1,3 +1,4 @@
+import { protectedAccount, factorVersion } from "./fleet/authority.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { permissionsFor, type Permission, type Role } from "./permissions.js";
 import type { UserRecord, UserStore } from "./users.js";
@@ -12,7 +13,7 @@ declare module "fastify" {
   }
 }
 
-export type SessionJwtPayload = { sub: string; username: string; role: Role; version: string };
+export type SessionJwtPayload = { sub: string; username: string; role: Role; version: string; mfa?: string };
 
 // Every password write generates a fresh, public scrypt salt. Never include the derived key.
 export const credentialVersion = (user: UserRecord) => user.passwordHash.split("$")[1] ?? "";
@@ -30,6 +31,9 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
   }
   const user = typeof payload.sub === "string" ? await req.server.users.findById(payload.sub) : null;
   if (!user || !user.active || !payload.version || payload.version !== credentialVersion(user)) return reply.unauthorized("Invalid or missing token");
+  if (req.server.fleetDb && (protectedAccount(user.id) || payload.mfa) &&
+    (!payload.mfa || payload.mfa !== factorVersion(user.id) || user.role !== "ADMINISTRATOR" ||
+     (user.lockedUntil && +user.lockedUntil > Date.now()))) return reply.unauthorized("Sign in again with your authenticator.");
   req.account = user;
 }
 

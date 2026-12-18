@@ -1,3 +1,5 @@
+import {factorVersion} from "../src/fleet/authority.js";
+import {credentialVersion} from "../src/auth.js";
 import { randomUUID, randomBytes } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { it, expect, vi, afterEach } from "vitest";
@@ -7,6 +9,7 @@ import { extend, validate, localPermission, pin, storeGrant } from "../src/fleet
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 it("clamps calendar months in UTC including leap years", () => {
   expect(extend(new Date("2028-01-31T15:03:04Z"), 1).toISOString()).toBe("2028-02-29T15:03:04.000Z");
@@ -35,6 +38,10 @@ it.skipIf(!url)(
     const admin = await tokenFor("ADMINISTRATOR"),
       viewer = await tokenFor("VIEWER"),
       tech = await tokenFor("IT_TECHNICIAN");
+    const reviewer=await tokenFor("ADMINISTRATOR");
+    vi.stubEnv("FLEET_RECOVERY_ADMIN_ID",admin.user.id).stubEnv("FLEET_ADMIN_TOTP","A".repeat(32))
+      .stubEnv("FLEET_REVIEWER_ID",reviewer.user.id).stubEnv("FLEET_REVIEWER_TOTP","B".repeat(32));
+    for (const op of [admin,reviewer]) op.token=app.jwt.sign({sub:op.user.id,version:credentialVersion(op.user),mfa:factorVersion(op.user.id)});
     const headers = bearer(admin.token);
     const post = (payload: object, h = headers) =>
       app.inject({ method: "POST", url: path, headers: h, payload });
@@ -201,9 +208,16 @@ it.skipIf(!url)(
         where: { hotelId: id, engineer: tech.user.id },
         data: { expires: new Date(Date.now() - 180000) },
       });
-      expect((await post({ ...grant, port: 22, key: key(), username: admin.user.username })).statusCode).toBe(
-        200,
-      );
+      const ssh={ ...grant, port:22, key:key(),username:admin.user.username };
+      expect((await post(ssh)).statusCode).toBe(409);
+      expect((await post(ssh,bearer(reviewer.token))).json().reviewed).toBe(true);
+      expect((await post({...ssh,minutes:30})).statusCode).toBe(409);
+      const future=vi.spyOn(Date,"now").mockReturnValue(Date.now()+301000);
+      expect((await post(ssh)).statusCode).toBe(409);
+      future.mockRestore();
+      expect((await post(ssh,bearer(reviewer.token))).json().reviewed).toBe(true);
+      expect((await post(ssh)).statusCode).toBe(200);
+      expect((await post(ssh)).statusCode).toBe(409);
       expect((await read()).peers[1].address).toBe(oldAddress);
       expect((await feed()).grants[0].port).toBe(22);
       const peers = (await read()).peers;

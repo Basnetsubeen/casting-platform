@@ -1,3 +1,8 @@
+import { codeAt } from "../src/fleet/authority.js";
+const first = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+  second = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+it("matches the low six digits of the RFC 6238 SHA1 vector at 59 seconds", () =>
+  expect(codeAt(first, 1)).toBe("287082"));
 import { afterEach, expect, it, vi } from "vitest";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
@@ -65,14 +70,26 @@ it.skipIf(!url)(
       role: "ADMINISTRATOR",
       passwordHash: await hashPassword(currentPassword),
     });
-    vi.stubEnv("FLEET_RECOVERY_ADMIN_ID", actor.id);
-    const token = (
-      await hub.inject({
-        url: "/api/auth/login",
-        method: "POST",
-        payload: { username: actor.username, password: currentPassword },
-      })
-    ).json().token;
+    const reviewerPassword = randomUUID();
+    const reviewer = await store.create({
+      username: "second",
+      displayName: "Reviewer",
+      role: "ADMINISTRATOR",
+      passwordHash: await hashPassword(reviewerPassword),
+    });
+    const auth = (username: string, password: string, otp?: string) =>
+      hub.inject({ url: "/api/auth/login", method: "POST", payload: { username, password, otp } });
+    const prior = (await auth(actor.username, currentPassword)).json().token;
+    vi.stubEnv("FLEET_RECOVERY_ADMIN_ID", actor.id)
+      .stubEnv("FLEET_ADMIN_TOTP", first)
+      .stubEnv("FLEET_REVIEWER_ID", reviewer.id)
+      .stubEnv("FLEET_REVIEWER_TOTP", second);
+    expect((await hub.inject({ url: "/api/auth/me", headers: bearer(prior) })).statusCode).toBe(401);
+    expect((await auth(actor.username, currentPassword)).statusCode).toBe(403);
+    const n = Math.floor(Date.now() / 30000);
+    const token = (await auth(actor.username, currentPassword, codeAt(first, n))).json().token;
+    expect((await auth(actor.username, currentPassword, codeAt(first, n))).statusCode).toBe(401);
+    const reviewerToken = (await auth(reviewer.username, reviewerPassword, codeAt(second, n))).json().token;
     const login = (password: string) =>
       app.inject({ method: "POST", url: "/api/auth/login", payload: { username, password } });
     const request = (name = username) =>
@@ -122,8 +139,14 @@ it.skipIf(!url)(
         ).statusCode,
       ).toBe(403);
       expect((await approve(site, { ...body, currentPassword: "wrong" })).statusCode).toBe(400);
+      const review = (id: string) => approve(id, { ...body, currentPassword: reviewerPassword }, reviewerToken);
+      expect((await review(other)).json()).toMatchObject({ reviewed: true });
+      expect((await approve(site)).statusCode).toBe(409);
       const wrongHotel = (await approve(other)).json().approval;
       expect((await complete({ username, challenge, approval: wrongHotel, newPassword })).statusCode).toBe(403);
+      const check = await review(site);
+      expect(check.json().approval).toBeUndefined();
+      expect(check.json().reviewed).toBe(true);
       const signed = await approve();
       expect(signed.statusCode).toBe(200);
       const { approval, expires } = signed.json();
@@ -152,7 +175,6 @@ it.skipIf(!url)(
       for (const value of [approval, challenge, old, newPassword, currentPassword])
         expect(JSON.stringify(logs)).not.toContain(value);
       await db.fleetHotel.update({ where: { id: site }, data: { keyHash: null } });
-      expect((await approve()).statusCode).toBe(409);
       expect((await approve()).statusCode).toBe(409);
       expect((await approve()).statusCode).toBe(429);
     } finally {

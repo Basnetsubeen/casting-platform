@@ -1,0 +1,20 @@
+#!/bin/bash
+# First boot on the installed target, after manual unlock with its unique recovery key.
+set -euo pipefail
+umask 077
+device=/dev/disk/by-partlabel/casting-state
+[[ $EUID = 0 && $# = 1 && $1 == --enroll && -b $device && -c /dev/tpmrm0 ]]
+cryptsetup isLuks --type luks2 "$device"
+mapper=$(lsblk -dnro MAJ:MIN /dev/mapper/casting-state)
+backing=$(basename "$(readlink -f "$device")")
+[[ -n $mapper && $(findmnt -nro MAJ:MIN --mountpoint /srv/casting) = "$mapper" ]]
+[[ -e "/sys/dev/block/$mapper/slaves/$backing" ]]
+# Retain the unique offline recovery passphrase. Never wipe or replace a key slot.
+header=$(cryptsetup luksDump "$device")
+if [[ "$header" == *systemd-tpm2* ]]; then
+  echo 'A TPM enrollment already exists. Verify it before manual rotation.' >&2
+  exit 1
+fi
+systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=4+7 "$device"
+cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 "$device"
+echo "TPM token verified for current boot measurements. Reboot and verify before delivery."

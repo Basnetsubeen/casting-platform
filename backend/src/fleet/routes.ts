@@ -99,6 +99,7 @@ function guard(write: boolean) {
 }
 
 export function registerFleet(app: FastifyInstance, db: PrismaClient) {
+  app.decorate("fleetDb", db);
   const read = { preHandler: guard(false) },
     manage = { preHandler: guard(true) };
   app.addHook("onRequest", async (_, reply) => {

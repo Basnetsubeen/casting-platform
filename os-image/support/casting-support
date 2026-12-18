@@ -21,7 +21,16 @@ awk -F ' = ' '
   END {if (i!=1||p!=1||a!=1||k!=1||u!=1||e!=1||r!=1) exit 1}
 ' "$file"
 address=$(sed -n 's|^Address = \(.*\)/32$|\1|p' "$file")
-cat >/run/casting-support.conf <<CONFIG
+if [ "${1:-}" != "--gui" ]; then
+  exec /usr/bin/wg-quick up "$file"
+fi
+cert=$dir/server.crt
+key=$dir/server.key
+if [ -f "$dir/managed.pem" ]; then
+  cert=$dir/managed.pem
+  key=$cert
+fi
+cat >/run/casting-gui/stunnel.conf <<CONFIG
 foreground = yes
 pid =
 setuid = stunnel4
@@ -30,7 +39,6 @@ sslVersionMin = TLSv1.2
 [management]
 accept = $address:443
 connect = 127.0.0.1:3000
-cert = $dir/server.crt
-key = $dir/server.key
+cert = $cert
+key = $key
 CONFIG
-exec /usr/bin/wg-quick up "$file"

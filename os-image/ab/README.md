@@ -1,5 +1,7 @@
 # Installed A/B appliance
 
+For a fresh server with encrypted state, follow the [LUKS2 provisioning steps](../../docs/APPLIANCE_SECURITY.md) before creating either image. The default commands below build unencrypted state.
+
 Build on a dedicated amd64 Debian 12 Linux builder. Use a clean checkout and the
 usual os-image/build.sh workflow with unique commissioning credentials. Its live
 image is an intermediate input. Install the **factory disk** for UEFI A/B operation.

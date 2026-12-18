@@ -9,6 +9,7 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 export default function AuthGate({ children, fleet = false }: { children: React.ReactNode; fleet?: boolean }) {
   const { authState, signIn } = useCmsAuth();
   const [username, setUsername] = useState("admin");
+  const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,8 @@ export default function AuthGate({ children, fleet = false }: { children: React.
     e.preventDefault();
     success(false);
     setBusy(true);
-    setError(await signIn(username, password));
+    setError(await signIn(username, password, otp || undefined));
+    setOtp("");
     setBusy(false);
   }
 
@@ -61,6 +63,14 @@ export default function AuthGate({ children, fleet = false }: { children: React.
             autoFocus
           />
         </label>
+        {fleet && (
+          <label className="field">
+            <span>Authenticator code</span>
+            <input className="input" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}"
+              placeholder="Required for recovery operators" maxLength={6}
+              value={otp} onChange={e=>setOtp(e.target.value)} />
+          </label>
+        )}
         {changed && <span role="status">Password changed. Sign in again.</span>}
         {error && (
           <p className="auth-error" role="alert">

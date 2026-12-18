@@ -1,3 +1,4 @@
+import { authority, consent } from "./fleet/authority.js";
 import {
   createHash,
   createHmac,
@@ -78,14 +79,7 @@ function verifier() {
 }
 
 export function recoveryStatus(actor: UserRecord) {
-  const id = process.env.FLEET_RECOVERY_ADMIN_ID;
-  if (!id || !signer()) return "unconfigured";
-  return actor.id === id &&
-    actor.role === "ADMINISTRATOR" &&
-    actor.active &&
-    (!actor.lockedUntil || +actor.lockedUntil <= Date.now())
-    ? "ready"
-    : "restricted";
+  return signer() ? authority(actor) : "unconfigured";
 }
 
 type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -95,7 +89,8 @@ export function registerRecoverySigner(app: FastifyInstance, db: PrismaClient, g
     reply.header("Cache-Control", "no-store");
     const actor = req.account!;
     const key = signer();
-    if (!key || recoveryStatus(actor) !== "ready") return reply.forbidden("Recovery authority required.");
+    if (!key || !["review", "ready"].includes(recoveryStatus(actor)))
+      return reply.forbidden("Recovery authority required.");
     const site = (req.params as { id: string }).id;
     const parsed = issue.safeParse(req.body);
     if (!hotelId.safeParse(site).success || !parsed.success)
@@ -111,17 +106,37 @@ export function registerRecoverySigner(app: FastifyInstance, db: PrismaClient, g
     const expires = expiry(challenge);
     if (!expires) return reply.badRequest("Request expired or clocks disagree. Start again on the controller.");
     const data = message(site, username, challenge);
-    const approval = sign(null, data, key).toString("base64url");
-    await db.auditEvent.create({
-      data: {
-        username: actor.username,
-        method: "APPROVE",
-        route: "/fleet/recovery",
-        status: 200,
-        target: JSON.stringify({ site, username, ticket, actor: actor.id, ref: reference(data) }),
-      },
+    const result = await db.$transaction(async (tx) => {
+      const [live] = await tx.$queryRaw<
+        { keyHash: string | null }[]
+      >`SELECT "keyHash" FROM "FleetHotel" WHERE id=${site} FOR UPDATE`;
+      if (!live?.keyHash || !expiry(challenge)) return "denied";
+      const check = await consent(
+        app,
+        tx,
+        actor,
+        site,
+        "recovery",
+        [username, challenge, ticket],
+        live.keyHash,
+        username + " " + ticket,
+      );
+      if (check !== "allowed") return check;
+      await tx.auditEvent.create({
+        data: {
+          username: actor.username,
+          method: "APPROVE",
+          route: "/fleet/recovery",
+          status: 200,
+          target: JSON.stringify({ site, username, ticket, actor: actor.id, ref: reference(data) }),
+        },
+      });
+      return "allowed";
     });
-    return { approval, expires };
+    if (result === "denied")
+      return reply.conflict("A matching independent review from the last five minutes is required.");
+    if (result === "reviewed") return { reviewed: true, expires: Math.min(expires, Date.now() + 300000) };
+    return { approval: sign(null, data, key).toString("base64url"), expires };
   });
 }
 

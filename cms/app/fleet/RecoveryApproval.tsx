@@ -2,10 +2,16 @@ import { useEffect, useState } from "react";
 import { KeyRound } from "lucide-react";
 import type { Client } from "./Dashboard";
 
-type Approval = { approval: string; expires: number };
-type Hotel = { id: string; name: string; enabled: boolean; recovery?: "ready" | "restricted" | "unconfigured" };
+type Approval = { approval?: string; reviewed?: boolean; expires: number };
+type Hotel = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  recovery?: "ready" | "review" | "restricted" | "unconfigured";
+};
 
 export function RecoveryApproval({ hotel, call }: { hotel: Hotel; call: Client }) {
+  const review = hotel.recovery === "review";
   const [result, show] = useState<Approval>();
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -28,7 +34,15 @@ export function RecoveryApproval({ hotel, call }: { hotel: Hotel; call: Client }
     const username = String(data.get("username")).trim();
     if (
       busy ||
-      !window.confirm("Approve a password reset for " + username + " at " + hotel.name + " (" + hotel.id + ")?")
+      !window.confirm(
+        (review ? "Record an independent review for " : "Approve a password reset for ") +
+          username +
+          " at " +
+          hotel.name +
+          " (" +
+          hotel.id +
+          ")?",
+      )
     )
       return;
     fail("");
@@ -57,10 +71,15 @@ export function RecoveryApproval({ hotel, call }: { hotel: Hotel; call: Client }
         <p>Enroll this hotel before approving requests.</p>
       ) : hotel.recovery === "restricted" ? (
         <p>Only the designated fleet super admin can approve a reset.</p>
-      ) : hotel.recovery !== "ready" ? (
+      ) : hotel.recovery !== "ready" && !review ? (
         <p>
-          Recovery is off. Configure a dedicated signing key and super admin on the fleet server, then install its
-          public key on the controller.
+          Recovery is off. Configure a signing key, super admin and independent reviewer with separate
+          authenticators. Install the public key on the controller.
+        </p>
+      ) : result?.reviewed ? (
+        <p role="status">
+          Review recorded. The super admin must submit identical details by{" "}
+          {new Date(result.expires).toLocaleTimeString()}.
         </p>
       ) : result ? (
         <>
@@ -79,6 +98,9 @@ export function RecoveryApproval({ hotel, call }: { hotel: Hotel; call: Client }
       ) : (
         <form onSubmit={approve}>
           <p>
+            {review
+              ? "Verify the ticket independently. Your review alone cannot reset a password."
+              : "An independent reviewer must submit the same details first. Reviews last five minutes."}{" "}
             Verify the request with site staff. On the controller sign-in page, choose Recover controller password.
             Check the site ID matches <b>{hotel.id}</b>.
           </p>
@@ -101,7 +123,7 @@ export function RecoveryApproval({ hotel, call }: { hotel: Hotel; call: Client }
             <input name="currentPassword" type="password" autoComplete="current-password" required />
           </label>
           <button className="fl-btn fl-primary" disabled={busy}>
-            {busy ? "Checking…" : "Approve recovery"}
+            {busy ? "Checking…" : review ? "Record review" : "Approve recovery"}
           </button>
         </form>
       )}
