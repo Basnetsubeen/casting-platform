@@ -1,3 +1,4 @@
+import { Directory, type Branch } from "./Directory";
 import { FleetQuality } from "../components/Quality";
 import { SiteAccess } from "./SiteAccess";
 import { Automation } from "./Automation";
@@ -54,6 +55,7 @@ type Hotel = Counts & {
   id: string;
   name: string;
   region: string;
+  siteGroup?: string;
   brand: string | null;
   captured: string | null;
   received: string | null;
@@ -379,7 +381,7 @@ function Inventory({
   );
 }
 
-type Operation = { action: "register" | "rotate" | "revoke" | "brand"; id?: string; brand?: string | null };
+type Operation = { action: "register" | "rotate" | "revoke" | "brand"; id?: string; region?: string; siteGroup?: string; brand?: string | null };
 function Enrollment({
   call,
   op,
@@ -399,7 +401,7 @@ function Enrollment({
     ref.current?.showModal();
   }, []);
   const add = op.action === "register";
-  const title = op.action === "brand" ? "Save brand" : add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
+  const title = op.action === "brand" ? "Save placement" : add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
   return (
     <dialog
       className="fl-dialog"
@@ -464,22 +466,24 @@ function Enrollment({
                   required
                 />
               </label>
-              <label>
-                Region
-                <input name="region" maxLength={64} required />
-              </label>
             </>
-          ) : op.action === "brand" ? <p>Set the brand for <b>{op.id}</b>. Clear the field to unassign it.</p> : (
-            <p>
-              The current key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new
-              key is installed.
-            </p>
+          ) : op.action === "brand" ? <p>Moving <b>{op.id}</b> changes who can see it. Check the branch before saving.</p> : (
+            <p>The reporting key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new key is installed.</p>
           )}
-          {(add || op.action === "brand") && (
-            <label>Hotel brand
-              <input name="brand" maxLength={80} placeholder="Unassigned" defaultValue={op.brand ?? ""} />
+          {(add || op.action === "brand") && <>
+            <label>Region
+              <input name="region" list="dt-regions" maxLength={64} required defaultValue={op.region??""} placeholder="Select or enter region" />
+              <datalist id="dt-regions">{["APAC","EMEA","Europe","America"].map(v=><option key={v} value={v}/>)}</datalist>
             </label>
-          )}
+            <label>Group or organisation
+              <input name="siteGroup" list="dt-groups" maxLength={80} required defaultValue={op.siteGroup??""} placeholder="Select or enter group"/>
+              <datalist id="dt-groups">{["Accor","Marriott","IHG","Independent","Local","Generic","Hospitals","Schools"].map(v=><option key={v} value={v}/>)}</datalist>
+            </label>
+            <label>Brand
+              <datalist id="dt-brands">{["Sofitel","Mantra"].map(v=><option key={v} value={v}/>)}</datalist>
+              <input list="dt-brands" name="brand" maxLength={80} placeholder="Unassigned" defaultValue={op.brand ?? ""} />
+            </label>
+          </>}
           {error && <p role="alert">{error}</p>}
           <button className="fl-btn fl-primary" disabled={busy}>
             {busy ? "Saving…" : title}
@@ -507,13 +511,14 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     [filter, choose] = useState("all"),
     [brand, setBrand] = useState(""),
     [page, go] = useState(1);
+  const [branch, setBranch] = useState<Branch>({});
   const [id, select] = useState("");
   const [op, manage] = useState<Operation>();
   const [revision, refresh] = useState(0);
   const [data, setData] = useState<{ path: string; value: List | Detail; at: Date }>();
   const [error, fail] = useState(""),
     [loading, load] = useState(false);
-  const path = id ? "/" + id : "?" + new URLSearchParams({ q, ...(filter.startsWith("service:") ? {service:filter.slice(8)} : {filter}), page: String(page), ...brandParams(brand) });
+  const path = id ? "/" + id : "?" + new URLSearchParams({ q, ...(filter.startsWith("service:") ? {service:filter.slice(8)} : {filter}), page: String(page), ...branch, ...brandParams(brand) });
   const update = () => refresh((r) => r + 1);
   useEffect(() => {
     if (area !== "Hotels") return;
@@ -550,7 +555,10 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
       clearTimeout(timer);
     };
   }, [id, path, call, revision, area]);
-  const list = !id && data?.path.startsWith("?") ? (data.value as List) : undefined;
+  const loaded = new URLSearchParams(data?.path);
+  const sameBranch = loaded.get("region")===(branch.region??null) && loaded.get("group")===(branch.group??null)
+    && loaded.get("brand")===(branch.brand??brandParams(brand).brand??null);
+  const list = !id && sameBranch && data?.path.startsWith("?") ? (data.value as List) : undefined;
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
   const show = (roomId: string) => {
@@ -568,6 +576,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     show("");
     search("");
     setBrand("");
+    setBranch({});
     setFilter("all");
   };
   const drillInto = (section: string, filter: string) => {
@@ -581,6 +590,10 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
     }
   };
   const current = summary || hotel;
+  function pick(next:Branch){
+    const {site,...parent}=next;
+    setBranch(parent);setBrand("");search("");setFilter("all");show(site??"");
+  }
   return (
     <div className="fleet">
       <header className="fl-top">
@@ -618,8 +631,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             {area === "Users" ? (
               <>
                 <p>
-                  Administrators manage every hotel. Give viewers read-only access to selected brands and
-                  regions or to the entire fleet.
+                  Administrators manage all sites. Assign IT managers and viewers to specific regions, groups, brands or sites.
                 </p>
                 {users}
               </>
@@ -628,6 +640,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             )}
           </div>
         ) : (
+          <Directory demo={demo} call={call} branch={branch} details={id} select={pick} refresh={update} revision={revision}>
           <>
             {id && (
               <button className="fl-link fl-back" onClick={() => show("")}>
@@ -636,7 +649,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
             )}
             <div className="fl-flex fl-title">
               <div>
-                <div className="fl-region">{id ? (hotel ? (hotel.brand || "Unassigned") + " · " + hotel.region : id) : brand ? "Brand · " + brandTitle(brand) : list?.restricted ? "Assigned hotels · Read only" : "Central operations"}</div>
+                <div className="fl-region">{id ? (hotel ? [hotel.region,hotel.siteGroup,hotel.brand||"Unassigned"].filter(Boolean).join(" · ") : id) : brand ? "Brand · " + brandTitle(brand) : list?.restricted ? "Assigned hotels · Read only" : "Central operations"}</div>
                 <h1>{id ? hotel?.name || id : "Fleet overview"}</h1>
                 {hotel && (
                   <div className="fl-sub">
@@ -658,14 +671,14 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                   <RefreshCw size={16} />
                 </button>
                 {admin && !id && (
-                  <button className="fl-btn fl-primary" onClick={() => manage({ action: "register" })}>
+                  <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", region:branch.region, siteGroup:branch.group, brand:branch.brand })}>
                     <Plus size={17} /> Register hotel
                   </button>
                 )}
                 {admin && hotel && (
                   <>
-                    <button className="fl-btn" onClick={() => manage({ action: "brand", id, brand: hotel.brand })}>
-                      Edit brand
+                    <button className="fl-btn" onClick={() => manage({ action: "brand", id, region:hotel.region, siteGroup:hotel.siteGroup, brand: hotel.brand })}>
+                      Edit placement
                     </button>
                     <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>
                       Rotate key
@@ -726,7 +739,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                   <BedDouble />
                   <span>Rooms</span>
                   <strong>{fmt(current.rooms)}</strong>
-                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : brand ? "Across selected hotels" : "Across all hotels"}</small>
+                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : brand || branch.region ? "Across selected hotels" : "Across all hotels"}</small>
                 </button>
                 <button
                   type="button"
@@ -784,7 +797,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                         go(1);
                       }}
                     />
-                    <BrandFilter brands={list.brands} value={brand} change={v => { setBrand(v); go(1); }} />
+                    {branch.brand===undefined&&<BrandFilter brands={list.brands} value={brand} change={v => { setBrand(v); go(1); }} />}
                     <select aria-label="Hotel status" value={filter} onChange={(e) => setFilter(e.target.value)}>
                       {[
                         "all",
@@ -825,7 +838,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                               <button className="fl-name">{h.name}</button>
                               <small>{h.id} · {h.brand ?? "Unassigned"}</small>
                             </td>
-                            <td>{h.region}</td>
+                            <td>{h.region}<small>{h.siteGroup}</small></td>
                             <td>
                               <Badge status={h.status} />
                               {h.managerDown && live(h) && <small>Manager unreachable</small>}
@@ -905,9 +918,10 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 <Inventory key={id} drill={drill} hotel={hotel} />
               ))}
           </>
+          </Directory>
         )}
       </main>
-      {op && <Enrollment call={call} op={op} done={update} close={() => manage(undefined)} />}
+      {op && <Enrollment call={call} op={op} done={()=>{if(op.action==="brand"){setBranch({});setBrand("")}update()}} close={() => manage(undefined)} />}
     </div>
   );
 }

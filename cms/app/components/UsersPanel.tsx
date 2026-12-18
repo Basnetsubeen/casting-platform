@@ -119,10 +119,10 @@ function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; o
       <span>Role</span>
       <select className="input" value={value} onChange={(e) => onChange(e.target.value as Role)}>
         {ROLES.filter(r => !fleet || r === "ADMINISTRATOR" || r === "VIEWER" || r === "IT_TECHNICIAN").map((r) => (
-          <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+          <option key={r} value={r}>{fleet && r==="IT_TECHNICIAN"?"IT manager / technician":ROLE_LABEL[r]}</option>
         ))}
       </select>
-      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "IT_TECHNICIAN" ? "Monitor assigned hotels and receive time-limited HTTPS access" : value === "VIEWER" ? "Monitor assigned hotels with read-only access" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
+      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "IT_TECHNICIAN" ? "View assigned sites, local accounts and audit activity. Eligible for time-limited HTTPS grants." : value === "VIEWER" ? "Monitor assigned hotels with read-only access" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
     </label>
   );
 }
@@ -135,7 +135,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length;
+  const incomplete = fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length && !access.groups.length && !access.sites.length;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -200,7 +200,7 @@ function EditUserDrawer({
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length;
+  const incomplete = fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length && !access.groups.length && !access.sites.length;
 
   async function run(label: string, fn: () => Promise<PublicUser | void>) {
     setBusy(true);

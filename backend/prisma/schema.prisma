@@ -286,6 +286,8 @@ enum Role {
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
+  fleetGroups String[] @default([])
+  fleetSites String[] @default([])
   fleetBrands  String[] @default([])
   fleetRegions String[] @default([])
   id           String    @id @default(cuid())
@@ -549,6 +551,9 @@ model SurveyResponse {
 
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  siteGroup String @default("Generic")
+  directory Json?
+  @@index([region, siteGroup, brand, id])
   id          String    @id
   name        String
   region      String

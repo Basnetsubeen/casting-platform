@@ -1,3 +1,4 @@
+import { projectDirectory } from "./directory.js";
 import { storeGrant } from "./licensing.js";
 import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
@@ -196,11 +197,11 @@ export function startReporter(
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
     includeQuality = false, includeSignals = false, allowRepair = false,
-    includeAlerts = false;
+    includeDirectory = false, includeAlerts = false;
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -214,12 +215,17 @@ export function startReporter(
         devices(),
         includeRecovery ? readRecovery() : undefined,
         includeAlerts ? openAlerts(db) : undefined,
+        includeDirectory ? projectDirectory(db).catch(() => {
+          app.log.warn("Site directory unavailable for this report.");
+          return undefined;
+        }) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
+        directory,
         quality: includeQuality ? outcomes?.() : undefined,
         signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
@@ -269,10 +275,11 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeRecovery = includeAlerts = includeSignals = false;
+      if (res.status === 400) includeDirectory = includeRecovery = includeAlerts = includeSignals = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
+      includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";

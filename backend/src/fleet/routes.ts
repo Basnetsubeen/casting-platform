@@ -4,7 +4,8 @@ import { readQuality, searchQuality } from "./quality.js";
 import { registerAutomation } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
-import { visibility } from "./access.js";
+import { registerDirectory } from "./directory.js";
+import { branch, visibility } from "./access.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -17,17 +18,21 @@ import { hotelId, inventory, report } from "./report.js";
 // Omitted means fleet-wide. An explicit empty brand selects unassigned hotels.
 const brandName = z.string().max(80).refine(v => !v.includes("\0"))
   .transform(v => v.normalize("NFC").trim().replace(/\s+/g, " ") || null);
+const groupName=z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f]+$/);
+const regionName=z.string().trim().min(1).max(64).regex(/^[^\x00-\x1f]+$/);
 const registration = z
   .object({
     id: hotelId,
     name: z.string().trim().min(1).max(100),
     brand: brandName.optional(),
-    region: z.string().trim().min(1).max(64),
+    region: regionName,
+    siteGroup: groupName.optional(),
   })
   .strict();
 const search = z
   .object({
     brand: brandName.optional(),
+    ...branch,
     service: serviceId.optional(),
     q: z.string().trim().max(100).default(""),
     page: z.coerce.number().int().min(1).max(100000).default(1),
@@ -57,6 +62,7 @@ const columns = {
   id: true,
   name: true,
   region: true,
+  siteGroup: true,
   brand: true,
   captured: true,
   received: true,
@@ -97,6 +103,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   app.addHook("onRequest", async (_, reply) => {
     reply.header("cache-control", "no-store");
   });
+  registerDirectory(app,db,guard(false));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`
       SELECT brand, region, count(*)::int AS count FROM "FleetHotel"
@@ -120,11 +127,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   });
   app.post("/api/fleet/hotels/:id/brand", manage, async (req, reply) => {
     const id = site(req);
-    const info = z.object({ brand: brandName }).strict().safeParse(req.body);
+    const info = z.object({ brand: brandName, region: regionName.optional(), siteGroup: groupName.optional() }).strict().safeParse(req.body);
     if (!info.success || !hotelId.safeParse(id).success) return reply.badRequest("Invalid hotel or brand.");
     const changed = await db.fleetHotel.updateMany({ where: { id }, data: info.data });
     if (!changed.count) return reply.notFound("Hotel not found.");
-    req.log.info({ hotelId: id, actor: req.account!.id, brand: info.data.brand }, "Hotel brand updated");
+    req.log.info({ hotelId: id, actor: req.account!.id, ...info.data }, "Site placement updated");
     return { id, brand: info.data.brand };
   });
   for (const action of ["rotate", "revoke"]) {
@@ -191,7 +198,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
         ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:scores.healthReport;
       return tx.fleetHotel.updateMany({
         where: { id, keyHash },
-        data: { ...counts, ...scores, healthReport, captured, received,
+        data: { ...counts, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
     });
@@ -202,14 +209,14 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       if(req.headers["x-license-revision"]===String(license.revision) && license.acknowledged!==license.revision)
         await db.siteLicense.updateMany({where:{hotelId:id,revision:license.revision},data:{acknowledged:license.revision}});
     }
-    return reply.header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
     const query = search.safeParse(req.query);
     if (!query.success) return reply.badRequest("Invalid search.");
     const { q, page, filter, brand, service } = query.data;
-    const access = visibility(req.account!);
+    const access = visibility(req.account!,query.data);
     const scope = access.sql(brand);
     const now = Date.now(),
       cutoff = new Date(now - lifetime);
@@ -236,7 +243,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const contains = { contains: q.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
     const where = {
       ...(brand !== undefined ? { brand } : {}),
-      AND: [access.where, filters[filter], service ? { ...active, flagged: { has: service } } : {}, q ? { OR: [{ id: contains }, { name: contains }, { region: contains }] } : {}],
+      AND: [access.where, filters[filter], service ? { ...active, flagged: { has: service } } : {}, q ? { OR: [{ id: contains }, { name: contains }, { region: contains }, { siteGroup: contains }, { brand: contains }] } : {}],
     };
     const size = 25;
     const hotels = db.fleetHotel;
@@ -317,7 +324,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
 
   app.get("/api/fleet/hotels/:id", read, async (req, reply) => {
     const hotel = await db.fleetHotel.findFirst({
-      where: { id: site(req), ...visibility(req.account!).where },
+      where: { AND: [{ id: site(req) },visibility(req.account!).where] },
       select: { ...columns, keyHash: true, inventory: true, healthReport: true },
     });
     if (!hotel) return reply.notFound("Hotel not found.");

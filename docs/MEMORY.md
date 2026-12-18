@@ -6,6 +6,8 @@ Last updated: 2026-12-18
 
 ## Current state
 
+- [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
+
 - Active branch `staff-alerts` has local changes beyond the previously checked PR #7 revision.
 - [Site continuity](SITE_CONTINUITY.md) adds cold VM takeover with an external owner, signed management licenses and per-hotel WireGuard support grants. Apply both database migrations before upgrades. No relay or production credentials are provisioned by default.
 - [Service quality](SERVICE_QUALITY.md) compares guest outcomes and reported OS releases. Metrics are per-process, rolling and anonymous. Updated appliance readings need a new image.
