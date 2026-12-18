@@ -70,3 +70,7 @@ squashfs-tools
 e2fsprogs
 dosfstools
 efibootmgr
+
+# Outbound support tunnel and optional TLS termination on its private address
+wireguard-tools
+stunnel4

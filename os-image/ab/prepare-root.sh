@@ -45,6 +45,13 @@ install -m 0644 "$here/rauc-state-mounts.conf" "$root/etc/systemd/system/rauc.se
 for unit in containerd docker casting-backup-health; do
   install -D -m 0644 "$here/$unit-startup.conf" "$root/etc/systemd/system/$unit.service.d/casting-startup.conf"
 done
+# The tunnel is opt-in. Credentials stay on the persistent commissioning volume.
+install -D -m 0755 "$here/../ha/ha-ready" "$root/usr/local/sbin/ha-ready"
+install -D -m 0755 "$here/../support/casting-support" "$root/usr/local/sbin/casting-support"
+for unit in casting-support casting-support-gui; do
+  install -m 0644 "$here/../support/$unit.service" "$root/etc/systemd/system/$unit.service"
+  ln -sfn "../$unit.service" "$root/etc/systemd/system/multi-user.target.wants/$unit.service"
+done
 ln -s /srv/casting/commission/platform.env "$root/opt/casting-platform/.env"
 ln -s /srv/casting/commission/authorized_keys "$root/root/.ssh/authorized_keys"
 cat > "$root/etc/fstab" <<'EOF'

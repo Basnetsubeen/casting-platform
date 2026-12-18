@@ -16,7 +16,7 @@ export const fleetAccess = z.union([
 // status or display-name change on its own must never reset hotel access.
 export function assignment(fleet: boolean, role?: UserRecord["role"], access?: z.infer<typeof fleetAccess>) {
   if (!fleet || !role) return access ? null : {};
-  if (role === "VIEWER" ? !access : role !== "ADMINISTRATOR" || access) return null;
+  if ((role === "VIEWER" || role === "IT_TECHNICIAN") ? !access : role !== "ADMINISTRATOR" || access) return null;
   return access?.mode === "limited"
     ? { fleetBrands: access.brands, fleetRegions: access.regions }
     : { fleetBrands: [], fleetRegions: [] };
@@ -25,8 +25,8 @@ export function assignment(fleet: boolean, role?: UserRecord["role"], access?: z
 // Keep the authorization predicate separate from the optional user-selected brand.
 // SQL counters, dropdowns, paginated results and direct detail reads use the same grants.
 export function visibility(user: UserRecord) {
-  const brands = user.role === "VIEWER" ? user.fleetBrands : [];
-  const regions = user.role === "VIEWER" ? user.fleetRegions : [];
+  const brands = (user.role === "VIEWER" || user.role === "IT_TECHNICIAN") ? user.fleetBrands : [];
+  const regions = (user.role === "VIEWER" || user.role === "IT_TECHNICIAN") ? user.fleetRegions : [];
   const where: Prisma.FleetHotelWhereInput = {};
   const terms: Prisma.Sql[] = [];
   if (brands.length) {

@@ -17,9 +17,11 @@ describe("ffmpegArgs", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: false }))
       .toEqual([...base, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...hls]);
   });
-  it("radio drops video", () => {
+  it("radio drops video and bounds startup with a short probe and 2 second segments", () => {
+    const radioHls = [...hls];
+    radioHls[radioHls.indexOf("-hls_time") + 1] = "2";
     expect(ffmpegArgs({ ...o, kind: "RADIO", audioIsAac: false }))
-      .toEqual([...base, ...udpIn, ...maps, "-vn", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...hls]);
+      .toEqual([...base, "-analyzeduration", "2000000", ...udpIn, ...maps, "-vn", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...radioHls]);
   });
   it("RTP sources use rtp://@", () => {
     expect(ffmpegArgs({ ...o, source: "rtp://239.2.0.1:5000", kind: "TV", audioIsAac: true }))

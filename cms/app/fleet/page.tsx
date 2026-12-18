@@ -27,7 +27,7 @@ function Console() {
     },
     [token, backendUrl, signOut],
   );
-  if (!user || !["ADMINISTRATOR", "VIEWER"].includes(user.role)) {
+  if (!user || !["ADMINISTRATOR", "IT_TECHNICIAN", "VIEWER"].includes(user.role)) {
     return (
       <main className="auth-screen">
         <div className="auth-card">

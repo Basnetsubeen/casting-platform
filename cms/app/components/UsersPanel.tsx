@@ -118,11 +118,11 @@ function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; o
     <label className="field">
       <span>Role</span>
       <select className="input" value={value} onChange={(e) => onChange(e.target.value as Role)}>
-        {ROLES.filter(r => !fleet || r === "ADMINISTRATOR" || r === "VIEWER").map((r) => (
+        {ROLES.filter(r => !fleet || r === "ADMINISTRATOR" || r === "VIEWER" || r === "IT_TECHNICIAN").map((r) => (
           <option key={r} value={r}>{ROLE_LABEL[r]}</option>
         ))}
       </select>
-      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "VIEWER" ? "Monitor assigned hotels with read-only access" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
+      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "IT_TECHNICIAN" ? "Monitor assigned hotels and receive time-limited HTTPS access" : value === "VIEWER" ? "Monitor assigned hotels with read-only access" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
     </label>
   );
 }
@@ -135,14 +135,14 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
+  const incomplete = fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api(token, "/api/users", { method: "POST", body: { displayName, username, role, password, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) } });
+      await api(token, "/api/users", { method: "POST", body: { displayName, username, role, password, ...(fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") ? accessBody(access) : {}) } });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -164,7 +164,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
           <input className="input mono" required autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="frontdesk1" />
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
-        {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && <ViewerAccess token={token} value={access} change={setAccess} />}
         <label className="field">
           <span>Initial password</span>
           <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -200,7 +200,7 @@ function EditUserDrawer({
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
+  const incomplete = fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length;
 
   async function run(label: string, fn: () => Promise<PublicUser | void>) {
     setBusy(true);
@@ -236,7 +236,7 @@ function EditUserDrawer({
         style={{ display: "grid", gap: 16 }}
         onSubmit={(e) => {
           e.preventDefault();
-          run("Saved.", () => patch({ displayName, role, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) }));
+          run("Saved.", () => patch({ displayName, role, ...(fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") ? accessBody(access) : {}) }));
         }}
       >
         <label className="field">
@@ -244,7 +244,7 @@ function EditUserDrawer({
           <input className="input" required value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
-        {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && <ViewerAccess token={token} value={access} change={setAccess} />}
         <div>
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>Save changes</button>
         </div>

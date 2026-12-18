@@ -1,3 +1,4 @@
+import { storeGrant } from "./licensing.js";
 import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
@@ -108,6 +109,17 @@ export function startReporter(
     }
   }
   const enabled = process.env.FLEET_REMOTE_ENABLED === "1";
+  let receivedRevision = 0;
+  async function receiveLicense(value: string | null) {
+    const publicPin = process.env.FLEET_LICENSE_PIN;
+    if (!value || !publicPin) return;
+    try {
+      receivedRevision = await storeGrant(db, propertyId, value, publicPin);
+    } catch {
+      receivedRevision = 0;
+      app.log.error("Site license rejected. Check hotel ID, revision and signing key.");
+    }
+  }
   let sending = false,
     pollTimer: NodeJS.Timeout;
   const request = async (path: string, body: object) => {
@@ -115,13 +127,17 @@ export function startReporter(
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(10000),
-      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      headers: {
+        authorization: "Bearer " + key, "content-type": "application/json",
+        ...(path === "/next" && process.env.FLEET_LICENSE_PIN && { "x-license-revision": String(receivedRevision) }),
+      },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
       await res.body?.cancel();
       throw Error("Control service unavailable");
     }
+    if (path === "/next") await receiveLicense(res.headers.get("x-fleet-license"));
     return res.status === 204 ? null : res.json();
   };
   // Remember only artwork verified by this appliance on a successful publish.
@@ -248,12 +264,14 @@ export function startReporter(
         method: "POST",
         redirect: "error",
         signal: AbortSignal.timeout(10000),
-        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+        headers: { authorization: "Bearer " + key, "content-type": "application/json",
+          "x-license-revision": String(receivedRevision) },
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
       if (res.status === 400) includeRecovery = includeAlerts = includeSignals = false;
       if (res.status !== 204) throw Error();
+      await receiveLicense(res.headers.get("x-fleet-license"));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";

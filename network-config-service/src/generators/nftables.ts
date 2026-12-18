@@ -32,6 +32,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("    type filter hook input priority 0; policy drop;");
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
+  // Dedicated overlay only. The relay also enforces engineer, site, port and expiry.
+  lines.push('    iifname "wg-support" ip saddr 10.253.0.0/16 ip daddr 10.252.0.0/16 tcp dport { 22, 443 } accept;');
   lines.push(`    iifname "${corporatePort.interfaceName}" accept;`);
   lines.push(
     `    iifname "${hotspotPort.interfaceName}" udp dport 5353 accept comment "mDNS to Avahi reflector"`,
@@ -68,6 +70,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("");
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
+  lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
   if(managed){
     lines.push(`    iifname "${hotspotPort.interfaceName}" meta nfproto ipv6 drop;`);
     lines.push(`    iifname "${hotspotPort.interfaceName}" ip saddr != ${hotspotPort.subnet} drop;`);

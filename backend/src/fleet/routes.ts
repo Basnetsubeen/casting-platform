@@ -1,3 +1,5 @@
+import { issue } from "./licensing.js";
+import { registerSupport } from "./support.js";
 import { readQuality, searchQuality } from "./quality.js";
 import { registerAutomation } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
@@ -85,7 +87,7 @@ function guard(write: boolean) {
     await requireSignedIn(req, reply);
     if (reply.sent) return;
     const role = req.account?.role;
-    if (role !== "ADMINISTRATOR" && (write || role !== "VIEWER")) return reply.forbidden("Fleet access required.");
+    if (role !== "ADMINISTRATOR" && (write || (role !== "VIEWER" && role !== "IT_TECHNICIAN"))) return reply.forbidden("Fleet access required.");
   };
 }
 
@@ -104,9 +106,14 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const info = registration.safeParse(req.body);
     if (!info.success) return reply.badRequest("Enter a hotel name, region and a lowercase hotel ID.");
     const key = randomBytes(32).toString("hex");
-    const result = await db.fleetHotel.createMany({
-      data: [{ ...info.data, keyHash: hash(key) }],
-      skipDuplicates: true,
+    const result = await db.$transaction(async tx=>{
+      const added=await tx.fleetHotel.createMany({
+        data: [{ ...info.data, keyHash: hash(key) }],skipDuplicates: true,
+      });
+      if(added.count && process.env.FLEET_REQUIRE_LICENSE==="1")
+        await tx.siteLicense.create({data:{hotelId:info.data.id,revision:0,term:"pending",
+          expires:new Date(0),actor:req.account!.username}});
+      return added;
     });
     if (!result.count) return reply.conflict("Hotel ID already registered.");
     return reply.code(201).send({ id: info.data.id, key });
@@ -129,6 +136,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
           where: { id },
           data: { keyHash: key && hash(key), received: null, ...clearHealth, healthReport: Prisma.DbNull },
         });
+        if(action==="revoke") await tx.supportPeer.updateMany({where:{hotelId:id,revoked:false},
+          data:{revoked:true,site:null}});
         await expire(tx, id, true);
         return updated;
       });
@@ -152,6 +161,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if(!filters.success) return reply.badRequest("Invalid service quality filters.");
     return readQuality(db,req.account!,filters.data);
   });
+  registerSupport(app,db,guard(true));
   registerAutomation(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
@@ -186,6 +196,12 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       });
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
+    const license=await db.siteLicense.findUnique({where:{hotelId:id}});
+    if(license && license.revision>0) {
+      reply.header("x-fleet-license",issue(license));
+      if(req.headers["x-license-revision"]===String(license.revision) && license.acknowledged!==license.revision)
+        await db.siteLicense.updateMany({where:{hotelId:id,revision:license.revision},data:{acknowledged:license.revision}});
+    }
     return reply.header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 

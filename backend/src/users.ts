@@ -64,7 +64,7 @@ export type PublicUser = Partial<FleetScope> & {
 
 export function toPublicUser(u: UserRecord): PublicUser {
   return {
-    ...(u.role === "VIEWER" ? { fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
+    ...((u.role === "VIEWER" || u.role === "IT_TECHNICIAN") ? { fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
     id: u.id,
     username: u.username,
     displayName: u.displayName,

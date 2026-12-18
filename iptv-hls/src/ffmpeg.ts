@@ -45,8 +45,11 @@ export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV"
     : o.testInput ? ["-c:v", "libx264", "-preset", "veryfast", "-g", "50"] : ["-c:v", "copy"];
   const hwInit = hw ? ["-init_hw_device", `vaapi=va:${VAAPI_DEVICE}`, "-filter_hw_device", "va"] : [];
   const audio = o.audioIsAac && !o.testInput ? ["-c:a", "copy"] : aac;
-  return ["-hide_banner", "-loglevel", "warning", ...hwInit, ...(o.standby && !o.testInput ? ["-analyzeduration", "2000000"] : []), ...input, ...video, ...audio,
-    "-f", "hls", "-hls_time", o.standby ? "2" : "4", "-hls_list_size", "6",
+  // Radio has no keyframe boundary. Use short segments to leave startup time for
+  // demuxing after a cold boot, even when other services are warming up.
+  const shortSegments = o.standby || o.kind === "RADIO";
+  return ["-hide_banner", "-loglevel", "warning", ...hwInit, ...(shortSegments && !o.testInput ? ["-analyzeduration", "2000000"] : []), ...input, ...video, ...audio,
+    "-f", "hls", "-hls_time", shortSegments ? "2" : "4", "-hls_list_size", "6",
     // A mid-stream source switch continues the numbering and marks the join for players.
     ...(o.startNumber === undefined ? ["-hls_flags", "delete_segments+omit_endlist"]
       : ["-start_number", String(o.startNumber), "-hls_flags", "delete_segments+omit_endlist+discont_start"]),

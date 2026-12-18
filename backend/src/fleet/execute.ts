@@ -1,3 +1,4 @@
+import { licensedChange, localPermission } from "./licensing.js";
 import { applyWireless, PlanInUse } from "./wireless.js";
 import { applyRelease } from "./editions.js";
 import type { PrismaClient, Prisma } from "@prisma/client";
@@ -113,6 +114,11 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
   if (!receipt.count) throw Error("Duplicate delivery");
   let result: Outcome;
   try {
+    if (licensedChange(c.kind) && !(await localPermission(db,hotelId))) {
+      const blocked=failed("Waiting for a valid signed site license.");
+      await db.fleetTask.update({where:{id},data:{...blocked,finished:new Date()}});
+      return {id,...blocked};
+    }
     if ("batchId" in c && c.wifi && c.changes.wifi) {
       return { id, ...(await applyWireless(db, hotelId, id, {
         wifi: c.wifi, restore: c.restore, change: c.changes.wifi, art: c.art ?? [],

@@ -183,3 +183,7 @@ See the [local benchmark](FLEET_LOAD.md) for reproduction steps and results from
 Run `npm run prisma:generate`, `npm run build` and `npm test` in the backend, then build the CMS with `FLEET_CONSOLE=1` and the intended internal `BACKEND_URL`. For an isolated test the hub can run as `node dist/fleet/server.js` with its own migrated database, and the reporter accepts HTTP only to 127.0.0.1.
 
 Exercise different hotels with identical room labels, delayed reports, revoked credentials, device-manager loss and restoration, and a disabled console account. Measure sustained report traffic, database growth, restoration and failover on the intended infrastructure. Local synthetic load results are not production capacity guarantees.
+
+## Site access
+
+Use the administrator-only [Site access](http://localhost:3080/fleet#access) tab for license expiry, remote renewal, first-month activation and time-limited support grants. IT technicians receive the same scoped read views as viewers and may receive explicit site HTTPS grants. Viewers cannot receive VPN grants. See [Site continuity and engineer access](SITE_CONTINUITY.md) for the enforcement boundary, trust keys, private relay installation and failover drill.

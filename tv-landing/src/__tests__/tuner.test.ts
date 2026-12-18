@@ -352,6 +352,57 @@ describe("hls tuner", () => {
       expect(seen).toEqual([{ type: "playing", source: "c1" }]);
     });
 
+    it("renews a watch ticket after a cold appliance switch", async () => {
+      let online = true;
+      const fetchTicket = vi.fn(async () => {
+        if (!online) throw new TypeError("offline");
+        return "http://b/live/" + Date.now() + "/index.m3u8";
+      });
+      const { v, seen } = await playing(fetchTicket);
+      const old = v.src;
+      online = false;
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(600000);
+      expect(document.querySelector(".iptv-reconnecting")).toBeTruthy();
+      expect(fetchTicket.mock.calls.length).toBeLessThan(50);
+      online = true;
+      await vi.advanceTimersToNextTimerAsync();
+      expect(v.src).not.toBe(old);
+      v.dispatchEvent(new Event("playing"));
+      expect(document.querySelector(".iptv-reconnecting")).toBeNull();
+      expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    });
+
+    it("waits for a warming HLS worker after loss of a playing stream", async () => {
+      const fetchTicket = vi.fn(async () => "http://b/live/old/index.m3u8");
+      const { t, v, seen } = await playing(fetchTicket);
+      fetchTicket.mockRejectedValueOnce(new TypeError("offline"))
+        .mockRejectedValueOnce(Object.assign(new Error("warming"), { status: 503 }))
+        .mockResolvedValue("http://b/live/new/index.m3u8");
+      v.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(v.src).toBe("http://b/live/new/index.m3u8");
+      v.dispatchEvent(new Event("playing"));
+      expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+      t.stop();
+    });
+
+    it("stops reconnecting after access denial, guest exit or the outage budget", async () => {
+      for (const action of ["stop", "timeout", "deny"]) {
+        const fetchTicket = vi.fn(async () => "http://b/live/x/index.m3u8");
+        const { t, v, seen } = await playing(fetchTicket);
+        fetchTicket.mockRejectedValue(Object.assign(new Error("offline"), { status: action==="deny"?403:502 }));
+        v.dispatchEvent(new Event("error"));
+        await vi.advanceTimersByTimeAsync(1);
+        if (action === "stop") t.stop();
+        await vi.advanceTimersByTimeAsync(1201000);
+        expect(document.querySelector(".iptv-reconnecting")).toBeNull();
+        if (action !== "timeout") expect(fetchTicket).toHaveBeenCalledTimes(2);
+        expect(seen.length).toBe(action === "stop"?1:2);
+        t.stop();
+      }
+    });
+
     it("a second failure before the stream has played for a while emits failed", async () => {
       const fetchTicket = urls("http://b/live/x/index.m3u8");
       const { v, seen } = await playing(fetchTicket);

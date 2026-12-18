@@ -1,4 +1,5 @@
 import { FleetQuality } from "../components/Quality";
+import { SiteAccess } from "./SiteAccess";
 import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
@@ -495,7 +496,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
   useEffect(() => {
     const route = () => {
       if (!demo && location.hash === "#quality") setArea("Service quality");
-      else if (admin) setArea(location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
+      else if (admin) setArea(location.hash === "#access" ? "Site access" : location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
       else setArea("Hotels");
     };
     route();
@@ -589,13 +590,13 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
           </button>
           <nav>
             {(admin
-              ? ["Hotels", "Service quality", "Automation", "Guest Wi-Fi", "Bulk publish", "Users", "Audit log"]
+              ? ["Hotels", "Service quality", "Automation", "Guest Wi-Fi", "Bulk publish", "Site access", "Users", "Audit log"]
               : demo
                 ? ["Hotels", "Bulk publish"]
                 : ["Hotels","Service quality"]
             ).map((t) => (
               <button key={t} aria-pressed={t === area} onClick={() => {
-                  const hash = t === "Service quality" ? "#quality" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
+                  const hash = t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
                   window.history.replaceState(window.history.state, "", location.pathname + hash);
                   if (t === "Hotels") home(); else setArea(t);
                 }}>
@@ -609,7 +610,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
       <main className="fl-wrap">
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+        {area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">

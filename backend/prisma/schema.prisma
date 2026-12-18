@@ -704,3 +704,29 @@ model FleetNotice {
   due DateTime @default(now())
   @@index([state, due])
 }
+
+model SiteLicense {
+  hotelId String @id
+  revision Int
+  term String
+  expires DateTime
+  actor String
+  acknowledged Int @default(0)
+}
+
+model SupportPeer {
+  serial Int @id @default(autoincrement())
+  addressSlot Int? @unique
+  key String @unique
+  hotelId String
+  site String? @unique
+  engineer String?
+  port Int
+  expires DateTime?
+  revoked Boolean @default(false)
+  actor String
+  reason String
+  created DateTime @default(now())
+  @@index([hotelId,created])
+  @@index([revoked,expires])
+}

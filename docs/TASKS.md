@@ -27,6 +27,8 @@ Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Service quality follow-up
 
+- [ ] Commission a private relay, verify signed license delivery on deployed hardware and test HTTPS and SSH identities across two authorized properties. See [Site continuity](SITE_CONTINUITY.md).
+- [ ] Exercise independent hypervisors and exclusive storage fencing, including loss of the management network. Record physical recovery time.
 - [ ] Run [two-node gateway failover and receiver isolation tests](SERVICE_QUALITY.md#market-comparison-and-remaining-tests) before a multi-property rollout
 - [ ] Validate disk and memory pressure and boot reporting in the next signed appliance build
 - [ ] Measure real TV first frame and display revision receipts, then introduce canary publishing gates

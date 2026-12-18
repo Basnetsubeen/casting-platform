@@ -9,12 +9,12 @@ type Choice = { mode: "" | "limited" | "all"; brands: string[]; regions: string[
 export function initialChoice(user?: PublicUser): Choice {
   const brands = user?.fleetBrands ?? [];
   const regions = user?.fleetRegions ?? [];
-  return { mode: user?.role !== "VIEWER" ? "" : brands.length || regions.length ? "limited" : "all", brands, regions };
+  return { mode: user?.role !== "VIEWER" && user?.role !== "IT_TECHNICIAN" ? "" : brands.length || regions.length ? "limited" : "all", brands, regions };
 }
 
 export function accessLabel(user: PublicUser) {
   if (user.role === "ADMINISTRATOR") return "All hotels";
-  if (user.role !== "VIEWER") return "No fleet access";
+  if (user.role !== "VIEWER" && user.role !== "IT_TECHNICIAN") return "No fleet access";
   const { brands, regions } = initialChoice(user);
   return [brands.length ? "Brand · " + brands.join(", ") : "", regions.length ? "Region · " + regions.join(", ") : ""]
     .filter(Boolean).join(" / ") || "All hotels";

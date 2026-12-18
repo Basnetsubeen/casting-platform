@@ -1,0 +1,16 @@
+[Unit]
+Description=Hotel support HTTPS on the tunnel address
+After=casting-support.service casting-platform.service
+Requires=casting-support.service
+PartOf=casting-support.service
+ConditionPathExists=/srv/casting/commission/support/wg-support.conf
+ConditionPathExists=/srv/casting/commission/support/server.key
+
+[Service]
+ExecStart=/usr/bin/stunnel4 /run/casting-support.conf
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
