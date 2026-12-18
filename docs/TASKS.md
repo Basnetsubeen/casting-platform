@@ -18,7 +18,7 @@ PRs #1 to #13 are merged.
 - [ ] Confirm room iPads run iPadOS 16.4 or later
 - [ ] Add any custom console hostname to `allowedDevOrigins` in `cms/next.config.js`
 - [ ] Let site staff upload images from the hub, including guest Wi-Fi page images, instead of pasting links
-- [ ] Build a new appliance image so devices without a fixed IP address can be allowed, then test a real printer and VoIP phone on the guest network
+- [ ] Test a real printer and VoIP phone on the guest network with the new appliance image
 - [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
 
 ## Not tested yet
