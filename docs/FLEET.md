@@ -73,6 +73,16 @@ Every hub sign-in needs a 6-digit code from an authenticator app, after the pass
 - Another administrator can open **Users → account → Reset authenticator**. This ends that account's sessions and asks for setup again at its next sign-in. Nobody can reset their own.
 - Hotel consoles do not ask for codes.
 
+### Site staff
+
+Hotel staff can sign in to the hub and see only their own hotels.
+
+- In **Users**, add an account with the **Site staff** role. Choose up to 20 hotels and what they can do there. Each hotel page then shows a **Site staff at this hotel** panel, where an administrator chooses what that hotel allows. A person gets a right at a hotel only when both their account and that hotel allow it. New hotels allow nothing until you turn rights on.
+- Site staff get their own page: their hotels, their access at each one, and, with **See TVs, Chromecasts and rooms**, the hotel's rooms, TVs and Chromecasts. They never see hotel settings, recovery, alerts or other hotels. Another hotel's address answers "not found".
+- Fleet pages, bulk publish, users and the audit log stay closed to site staff.
+- The other rights (guest devices, bandwidth, access codes, allowed devices, TV images, casting and guest pages) can be granted now. They take effect when relayed hotel actions arrive in stage 4.
+- Hotel consoles refuse the Site staff role. It exists on the hub only.
+
 ### Microsoft and Google sign-in
 
 Staff can sign in with their work Microsoft or Google account. The authenticator code is still required afterwards.

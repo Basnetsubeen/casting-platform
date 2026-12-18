@@ -4,11 +4,11 @@ Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #11 are merged.
+PRs #1 to #12 are merged.
 
 | PR | Work |
 |---|---|
-| Next | Microsoft and Google sign-in (stage 2 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
+| Next | Site staff with per-hotel rights (stage 3 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
 
 ## Before deploying
 

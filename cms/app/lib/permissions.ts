@@ -12,7 +12,7 @@ export type Permission =
   | "devices.manage"
   | "users.manage";
 
-export type Role = "ADMINISTRATOR" | "IT_TECHNICIAN" | "FRONT_DESK" | "CONTENT_EDITOR" | "VIEWER";
+export type Role = "ADMINISTRATOR" | "IT_TECHNICIAN" | "FRONT_DESK" | "CONTENT_EDITOR" | "VIEWER" | "SITE_STAFF";
 
 export const ROLE_LABEL: Record<Role, string> = {
   ADMINISTRATOR: "Administrator",
@@ -20,6 +20,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   FRONT_DESK: "Front desk",
   CONTENT_EDITOR: "Content editor",
   VIEWER: "Viewer",
+  SITE_STAFF: "Site staff",
 };
 
 export const ROLE_DESCRIPTION: Record<Role, string> = {
@@ -28,9 +29,25 @@ export const ROLE_DESCRIPTION: Record<Role, string> = {
   FRONT_DESK: "Guests and rooms, system status, and device actions such as reboot",
   CONTENT_EDITOR: "Menus, pages, announcements, media and the TV landing screen",
   VIEWER: "System status and devices, read-only",
+  SITE_STAFF: "Their own hotels only, with the rights each hotel allows",
 };
 
+// Mirrors SITE_RIGHTS in backend/src/permissions.ts, in the same order.
+export const SITE_RIGHTS = [
+  ["site.devices.view", "See TVs, Chromecasts and rooms"],
+  ["site.guests.view", "See guest devices"],
+  ["site.wifi.bandwidth", "Change guest bandwidth"],
+  ["site.wifi.codes", "Create and revoke access codes"],
+  ["site.network.allowlist", "Allow printers, phones and scanners"],
+  ["site.content.tv", "Update TV icons and images"],
+  ["site.content.cast", "Edit the casting landing page"],
+  ["site.content.portal", "Edit the guest landing page"],
+] as const;
+export type SiteRight = (typeof SITE_RIGHTS)[number][0];
+
 export type PublicUser = {
+  fleetHotels?: string[];
+  siteRights?: SiteRight[];
   fleetBrands?: string[];
   fleetRegions?: string[];
   id: string;

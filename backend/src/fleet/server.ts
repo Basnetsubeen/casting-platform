@@ -9,6 +9,7 @@ import { providersFromEnv, publicOrigin } from "../oidc.js";
 import { registerSsoRoutes } from "../sso-routes.js";
 import { registerAudit } from "../audit.js";
 import { registerFleet } from "./routes.js";
+import { registerSite } from "./site.js";
 
 // A separate process and database. No hotel routes, discovery or controllers.
 const { FLEET_JWT_SECRET: secret, FLEET_ADMIN_PASSWORD: password } = process.env;
@@ -25,6 +26,7 @@ const providers = providersFromEnv(process.env);
 registerUserRoutes(app, { fleet: true, mfaKey: key, sso: providers.length > 0 });
 registerSsoRoutes(app, { providers, mfaKey: key, publicUrl: providers.length ? publicOrigin(process.env.FLEET_PUBLIC_URL) : "" });
 registerFleet(app, prisma);
+registerSite(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {
   const error = cause as Error & { statusCode?: number; code?: string };

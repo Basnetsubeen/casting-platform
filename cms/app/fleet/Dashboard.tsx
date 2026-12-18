@@ -4,6 +4,7 @@ import { AlertsDetail, type HotelAlert } from "./Alerts";
 import { BrandFilter, brandParams, brandTitle, type Brand } from "./BrandFilter";
 import { Bulk, type BatchResponse } from "./Bulk";
 import { Controls, type Configuration, type Task } from "./Controls";
+import { StaffRights } from "./Site";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -60,6 +61,7 @@ type Hotel = Counts & {
   inactive: number;
 };
 export type Detail = Hotel & {
+  staffRights?: string[];
   inventory: { recovery?: Recovery; alerts?: HotelAlert[]; rooms: Room[]; devices: Device[]; controls: Device[]; configuration?: Configuration } | null;
 };
 export type List = {
@@ -123,7 +125,7 @@ const age = (t: string | null) => {
         ? Math.floor(secs / 3600) + " hr ago"
         : Math.floor(secs / 86400) + " d ago";
 };
-function Badge({ status }: { status: string }) {
+export function Badge({ status }: { status: string }) {
   return (
     <span className={"fl-badge " + status}>
       {labels[status] || status.charAt(0).toUpperCase() + status.slice(1)}
@@ -171,7 +173,7 @@ function Pager({ page, total, set }: { page: number; total: number; set: (v: num
 }
 
 type Drill = { section: string; filter: string };
-function Inventory({
+export function Inventory({
   hotel,
   actions,
   drill,
@@ -876,6 +878,8 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
                 </p>
               </>
             )}
+            {!error && admin && hotel?.staffRights &&
+              <StaffRights id={id} value={hotel.staffRights} call={call} saved={update} />}
             {!error && hotel?.inventory?.alerts && <AlertsDetail alerts={hotel.inventory.alerts} live={live(hotel)} />}
             {!error && hotel && "recoveryStatus" in hotel &&
               <RecoveryDetail status={hotel.recoveryStatus} report={hotel.inventory?.recovery} live={live(hotel)} />}

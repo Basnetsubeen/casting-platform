@@ -7,6 +7,7 @@ import UsersPanel from "../components/UsersPanel";
 import AuditPanel from "../components/AuditPanel";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { Dashboard, type Client } from "./Dashboard";
+import { SiteConsole } from "./Site";
 import "./fleet.css";
 
 function Console() {
@@ -27,6 +28,7 @@ function Console() {
     },
     [token, backendUrl, signOut],
   );
+  if (user?.role === "SITE_STAFF" && token) return <SiteConsole token={token} account={<AccountMenu />} />;
   if (!user || !["ADMINISTRATOR", "VIEWER"].includes(user.role)) {
     return (
       <main className="auth-screen">

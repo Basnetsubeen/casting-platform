@@ -282,12 +282,15 @@ enum Role {
   FRONT_DESK
   CONTENT_EDITOR
   VIEWER
+  SITE_STAFF
 }
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
   fleetBrands  String[] @default([])
   fleetRegions String[] @default([])
+  fleetHotels  String[] @default([])
+  siteRights   String[] @default([])
   mfaSecret    String?
   mfaLastStep  Int?
   mfaRecovery  String[] @default([])
@@ -559,6 +562,8 @@ model SurveyResponse {
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
   id          String    @id
+  /// Rights this hotel lets its site staff hold.
+  staffRights String[]  @default([])
   name        String
   region      String
   brand       String?

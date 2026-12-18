@@ -8,6 +8,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSignedIn } from "../auth.js";
+import { SITE_RIGHTS } from "../permissions.js";
 import { hotelId, inventory, report } from "./report.js";
 
 // Omitted means fleet-wide. An explicit empty brand selects unassigned hotels.
@@ -118,6 +119,20 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     req.log.info({ hotelId: id, actor: req.account!.id, brand: info.data.brand }, "Hotel brand updated");
     return { id, brand: info.data.brand };
   });
+  // Which rights this hotel lets its site staff hold. Accounts keep their own list; the overlap applies.
+  app.post("/api/fleet/hotels/:id/staff-rights", manage, async (req, reply) => {
+    const id = site(req);
+    const info = z.object({ rights: z.array(z.enum(SITE_RIGHTS)).max(SITE_RIGHTS.length) }).strict().safeParse(req.body);
+    if (!info.success || !hotelId.safeParse(id).success) return reply.badRequest("Invalid hotel or rights.");
+    const staffRights = SITE_RIGHTS.filter((r) => info.data.rights.includes(r));
+    const changed = await db.fleetHotel.updateMany({ where: { id }, data: { staffRights } });
+    if (!changed.count) return reply.notFound("Hotel not found.");
+    return { id, staffRights };
+  });
+  // Every hotel, for choosing a site staff account's hotels.
+  app.get("/api/fleet/hotel-names", manage, async () =>
+    db.fleetHotel.findMany({ select: { id: true, name: true, region: true }, orderBy: { name: "asc" } }),
+  );
   for (const action of ["rotate", "revoke"]) {
     app.post("/api/fleet/hotels/:id/" + action, manage, async (req, reply) => {
       const id = site(req);
@@ -290,7 +305,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/fleet/hotels/:id", read, async (req, reply) => {
     const hotel = await db.fleetHotel.findFirst({
       where: { id: site(req), ...visibility(req.account!).where },
-      select: { ...columns, keyHash: true, inventory: true, healthReport: true },
+      select: { ...columns, keyHash: true, inventory: true, healthReport: true, staffRights: true },
     });
     if (!hotel) return reply.notFound("Hotel not found.");
     const { keyHash, ...row } = hotel;
