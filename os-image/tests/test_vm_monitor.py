@@ -83,6 +83,21 @@ class MonitorReadinessTest(unittest.TestCase):
         self.assertFalse(verified("iptv-probe", late, 1, True))
         self.assertFalse(verified("casting-proxy", ["failed", "requested", "rejected", "restored"], 1, True))
 
+    @patch("time.sleep")
+    def test_wait_for_other_services_before_suspension(self, sleep):
+        def sample(successes, incident=None):
+            return {"services": {"backend": {"ok": True, "successes": 5},
+                                 "iptv-hls": {"ok": True, "successes": successes, "incident": incident}}}
+        report = Mock(side_effect=[sample(1), sample(2, 123), sample(3)])
+        self.assertEqual(runner["settled_watchdog"](report), sample(3))
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("time.monotonic", side_effect=[0, 320])
+    def test_persistent_failure_blocks_vm_drill(self, clock):
+        report = Mock(return_value={"services": {"backend": {"ok": False}}})
+        with self.assertRaisesRegex(AssertionError, "backend"):
+            runner["settled_watchdog"](report)
+
     def test_explicit_maintenance_stops_checks(self):
         for folder in ("/etc", "/run"):
             with self.subTest(folder=folder), patch.object(Path, "exists", lambda p: str(p.parent) == folder):

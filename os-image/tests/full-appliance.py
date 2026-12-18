@@ -171,6 +171,20 @@ def verified_restart(name, actions, attempts, changed):
     return changed and attempts == 1 and (actions == expected or pending)
 
 
+def settled_watchdog(report):
+    # One healthy read may still have an open incident from the previous boot.
+    deadline = time.monotonic() + 320
+    while True:
+        data = report()
+        waiting = [key for key, row in data["services"].items()
+                   if not row["ok"] or row.get("incident") or row.get("successes", 0) < 2]
+        if not waiting:
+            return data
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Services still settling before recovery test: {waiting}")
+        time.sleep(8)
+
+
 def recover(name):
     # Run only with the disposable test profile checked in main().
     assert name in ("iptv-probe", "iptv-hls", "casting-proxy")
@@ -196,6 +210,8 @@ def recover(name):
         else:
             signal_proxy(cid, sig, main_is_node)
 
+    active_monitor(api)
+    settled_watchdog(report)
     snapshot = active_monitor(api, {name}, wait_for_clear=True)
     data = report()
     assert all(row["ok"] and not row.get("incident") for row in data["services"].values())
