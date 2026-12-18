@@ -20,6 +20,9 @@ export type UsageRow = { day: string; mac: string; codeId: string; planId: strin
 export type Asset = { id: string; mime: string; data: Buffer };
 
 export class DuplicateCodeError extends Error {}
+export class DuplicateDeviceError extends Error {}
+export type AllowedDevice = { id: string; name: string; kind: string; mac: string; ip: string | null; downKbps: number; upKbps: number; createdBy: string; createdAt: Date };
+export type AllowedDeviceCreate = Omit<AllowedDevice, "id" | "createdAt">;
 
 export interface WifiStore {
   listPlans(): Promise<WifiPlan[]>;
@@ -65,6 +68,13 @@ export interface WifiStore {
   roomGuest(roomNumber: string): Promise<{ isActive: boolean; guestName: string | null; lastName: string | null } | null>;
   /** The room's codes that aren't revoked. */
   roomCodes(roomNumber: string): Promise<WifiCode[]>;
+
+  /** By name. */
+  allowedDevices(): Promise<AllowedDevice[]>;
+  /** MACs are stored lower-case; throws DuplicateDeviceError if the MAC is already listed. */
+  addAllowedDevice(data: AllowedDeviceCreate): Promise<AllowedDevice>;
+  /** False when it was already gone. */
+  removeAllowedDevice(id: string): Promise<boolean>;
 }
 
 const newest = <T extends { createdAt?: Date; startedAt?: Date }>(a: T, b: T) =>
@@ -77,6 +87,21 @@ export class MemoryWifiStore implements WifiStore {
   usageRows = new Map<string, UsageRow>();
   assets = new Map<string, Asset>();
   rooms = new Map<string, { isActive: boolean; guestName: string | null; lastName?: string | null }>();
+  devices = new Map<string, AllowedDevice>();
+
+  async allowedDevices() {
+    return [...this.devices.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async addAllowedDevice(data: AllowedDeviceCreate) {
+    const mac = data.mac.toLowerCase();
+    if ([...this.devices.values()].some((d) => d.mac === mac)) throw new DuplicateDeviceError();
+    const d = { ...data, mac, id: randomUUID(), createdAt: new Date() };
+    this.devices.set(d.id, d);
+    return d;
+  }
+  async removeAllowedDevice(id: string) {
+    return this.devices.delete(id);
+  }
 
   async roomGuest(roomNumber: string) {
     const r = this.rooms.get(roomNumber);
@@ -375,6 +400,21 @@ export class PrismaWifiStore implements WifiStore {
   async getAsset(id: string) {
     const a = await this.db.portalAsset.findUnique({ where: { id } });
     return a ? { id: a.id, mime: a.mime, data: Buffer.from(a.data) } : null;
+  }
+
+  async allowedDevices() {
+    return this.db.wifiAllowedDevice.findMany({ orderBy: { name: "asc" } });
+  }
+  async addAllowedDevice(data: AllowedDeviceCreate) {
+    try {
+      return await this.db.wifiAllowedDevice.create({ data: { ...data, mac: data.mac.toLowerCase() } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new DuplicateDeviceError();
+      throw error;
+    }
+  }
+  async removeAllowedDevice(id: string) {
+    return (await this.db.wifiAllowedDevice.deleteMany({ where: { id } })).count > 0;
   }
 
   // Its own SiteConfig row: saving the General settings replaces the "default" row's payload.

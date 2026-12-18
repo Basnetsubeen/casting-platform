@@ -44,7 +44,11 @@ export function buildApp({ enforcer }: { enforcer: EnforcerLike }): FastifyInsta
   app.get("/counters", async () => ({ devices: await enforcer.counters() }));
 
   app.get("/lookup", async (req, reply) => {
-    const ip = (req.query as { ip?: string }).ip ?? "";
+    const { ip = "", mac: wanted } = req.query as { ip?: string; mac?: string };
+    if (wanted !== undefined) {
+      const found = await enforcer.ipOf(wanted.toLowerCase());
+      return found ? { ip: found } : reply.notFound("Unknown device");
+    }
     const mac = await enforcer.lookup(ip);
     if (!mac) return reply.notFound("Unknown device");
     return { mac };

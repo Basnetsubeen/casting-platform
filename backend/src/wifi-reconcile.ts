@@ -1,4 +1,4 @@
-import type { PortalClient } from "./portal-client.js";
+import type { AllowEntry, PortalClient } from "./portal-client.js";
 import type { WifiStore } from "./wifi-store.js";
 import { localDay, type WifiSession } from "./wifi.js";
 
@@ -80,7 +80,10 @@ export class WifiReconciler {
         const held = byIp.get(s.ip);
         if (inGuestSubnet(s.ip) && (!held || s.startedAt > held.startedAt)) byIp.set(s.ip, s);
       }
-      await this.client.putAllowlist([...byIp.values()].map(({ mac, ip, downKbps, upKbps }) => ({ mac, ip, downKbps, upKbps })));
+      const entries = new Map<string, AllowEntry>([...byIp].map(([ip, { mac, downKbps, upKbps }]) => [ip, { mac, ip, downKbps, upKbps }]));
+      // A listed printer or phone keeps its address even if a guest session claims the same one.
+      for (const d of await this.fixedDevices()) entries.set(d.ip, d);
+      await this.client.putAllowlist([...entries.values()]);
     } catch (error) {
       this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
     }
@@ -100,6 +103,21 @@ export class WifiReconciler {
         this.log.error({ error }, "Wi-Fi reconcile: could not purge old usage");
       }
     }
+  }
+
+  /** Listed devices at their fixed address, or the one they lease now; devices not on the network are skipped. */
+  private async fixedDevices(): Promise<AllowEntry[]> {
+    const out: AllowEntry[] = [];
+    for (const d of await this.store.allowedDevices()) {
+      let ip = d.ip;
+      try {
+        ip ??= (await this.client.ipOf?.(d.mac)) ?? null;
+      } catch (error) {
+        this.log.error({ error }, "Wi-Fi reconcile: could not find an allowed device's address");
+      }
+      if (ip && inGuestSubnet(ip)) out.push({ mac: d.mac, ip, downKbps: d.downKbps, upKbps: d.upKbps });
+    }
+    return out;
   }
 
   /** Ends expired sessions and those on revoked or ended codes; returns the ones still active. */

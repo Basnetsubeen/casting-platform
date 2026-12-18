@@ -88,6 +88,22 @@ describe("actions relayed to the hotel", () => {
     } finally { await app.close(); }
   });
 
+  it("lists, adds and removes allowed devices through the hotel's own routes", async () => {
+    process.env.FLEET_DELEGATION_ENABLED = "1";
+    const { app, store } = await hotel();
+    try {
+      const device = { name: "Lobby printer", kind: "PRINTER" as const, mac: "aa:bb:cc:dd:ee:20", ip: null, downKbps: 5000, upKbps: 5000 };
+      const added = await runSite(app, { action: "devices.add", device }, "desk");
+      expect(added).toMatchObject({ state: "completed", data: [{ name: "Lobby printer", mac: "aa:bb:cc:dd:ee:20" }] });
+      expect((await store.allowedDevices())[0].createdBy).toBe("hub:desk");
+      expect(await runSite(app, { action: "devices.add", device }, "desk")).toMatchObject({ state: "failed", outcome: "That device is already on the list." });
+      expect(await runSite(app, { action: "devices.add", device: { ...device, mac: "aa:bb:cc:dd:ee:21", ip: "10.10.40.5" } }, "desk")).toMatchObject({ state: "failed" });
+      const [row] = (await runSite(app, { action: "devices.list" }, "desk")).data as { id: string }[];
+      expect(await runSite(app, { action: "devices.remove", device: row.id }, "desk")).toMatchObject({ state: "completed", data: [] });
+      expect(await runSite(app, { action: "devices.remove", device: row.id }, "desk")).toMatchObject({ state: "failed" });
+    } finally { await app.close(); }
+  });
+
   it("runs Wi-Fi actions through the hotel's own routes, masking guest devices", async () => {
     process.env.FLEET_DELEGATION_ENABLED = "1";
     const { app, store, plan } = await hotel();

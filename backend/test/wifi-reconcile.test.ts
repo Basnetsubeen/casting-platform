@@ -18,6 +18,10 @@ class FakeClient implements PortalClient {
   async lookup() {
     return null;
   }
+  leases = new Map<string, string>();
+  async ipOf(mac: string) {
+    return this.leases.get(mac) ?? null;
+  }
   async health() {
     return { ok: true, applied: true };
   }
@@ -60,6 +64,21 @@ beforeEach(async () => {
 });
 
 describe("WifiReconciler.runOnce", () => {
+  it("adds listed devices at their fixed or leased address, ahead of a guest on the same IP", async () => {
+    await session({ ip: "10.10.20.80" });
+    const base = { kind: "PRINTER", downKbps: 2000, upKbps: 2000, createdBy: "it" };
+    await store.addAllowedDevice({ ...base, name: "Printer", mac: "aa:bb:cc:dd:ee:20", ip: null });
+    await store.addAllowedDevice({ ...base, name: "Phone", mac: "aa:bb:cc:dd:ee:21", ip: "10.10.20.81" });
+    await store.addAllowedDevice({ ...base, name: "Scanner (off)", mac: "aa:bb:cc:dd:ee:22", ip: null });
+    await store.addAllowedDevice({ ...base, name: "Wrong subnet", mac: "aa:bb:cc:dd:ee:23", ip: "10.10.40.5" });
+    client.leases.set("aa:bb:cc:dd:ee:20", "10.10.20.80");
+    await reconciler.runOnce();
+    expect(client.pushed.at(-1)).toEqual([
+      { mac: "aa:bb:cc:dd:ee:20", ip: "10.10.20.80", downKbps: 2000, upKbps: 2000 },
+      { mac: "aa:bb:cc:dd:ee:21", ip: "10.10.20.81", downKbps: 2000, upKbps: 2000 },
+    ]);
+  });
+
   it("pushes active sessions as the allowlist", async () => {
     await session();
     await reconciler.runOnce();

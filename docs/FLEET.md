@@ -91,7 +91,10 @@ Hotel staff can sign in to the hub and see only their own hotels.
   - Edit the guest Wi-Fi page: hotel name, headline, welcome and help text, and brand colour.
   - Change TV theme logo and background images, and TV tile icons.
 - **How TV changes publish.** Image links must be `https://` or a path on the hotel's own server. TV changes are saved and published straight away. A theme or layout with unpublished changes from central operations is refused rather than published.
-- **Not yet relayed.** The allowed devices right can be granted now, but it does nothing until the hotel has a list of allowed devices. Guest Wi-Fi page images and image uploads are also not relayed yet.
+- **Printers, phones and scanners.** With the allowed devices right, staff can list, add and remove devices that go online on the guest network without the sign-in page. Each needs a name, a type, a MAC address and a speed, and can have a fixed IP address.
+- **Allowed devices at the hotel.** Hotel IT manage the same list in the hotel console under Configuration, Guest Wi-Fi, Allowed devices. It holds up to 200 devices.
+- **How allowed devices get online.** The hotel's minute-by-minute Wi-Fi check lets each device through at its fixed IP address. A device without a fixed address uses the address it currently leases on the guest network, which needs the updated portal-service in a new appliance image. A device on the list takes its address ahead of a guest device.
+- **Not yet relayed.** Guest Wi-Fi page images and image uploads.
 - Hotel consoles refuse the Site staff role. It exists on the hub only.
 
 ### Microsoft and Google sign-in

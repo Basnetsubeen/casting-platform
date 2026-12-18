@@ -10,6 +10,8 @@ export interface PortalClient {
   counters(): Promise<DeviceCounters[]>;
   /** MAC for a guest IP, or null when portal-service doesn't know it. */
   lookup(ip: string): Promise<string | null>;
+  /** Guest-subnet IP a MAC holds now, or null. Older portal-service builds don't answer it. */
+  ipOf?(mac: string): Promise<string | null>;
   health(): Promise<{ ok: boolean; applied: boolean }>;
 }
 
@@ -61,6 +63,12 @@ export class HttpPortalClient implements PortalClient {
     return String(body.mac);
   }
 
+  async ipOf(mac: string) {
+    const { status, body } = await this.call(`/lookup?mac=${encodeURIComponent(mac)}`);
+    if (status === 404 || status === 400) return null;
+    if (status !== 200) throw new Error(`portal-service lookup failed (${status})`);
+    return String(body.ip);
+  }
   async health() {
     const { body } = await this.call("/health");
     return { ok: body.ok === true, applied: body.applied === true };

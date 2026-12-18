@@ -16,13 +16,13 @@ const mbps = (kbps: number) => Math.round(kbps / 100) / 10;
  */
 export async function runSite(app: FastifyInstance, c: SiteAction, actor: string): Promise<SiteOutcome> {
   if (process.env.FLEET_DELEGATION_ENABLED !== "1") return failed("This hotel has not turned on actions from the hub.");
-  const call = async (role: Role, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: object) => {
+  const call = async (role: Role, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object) => {
     const jti = randomUUID();
     relayTokens.add(jti);
     try {
       const token = app.jwt.sign({ sub: "fleet-relay", username: ("hub:" + actor).slice(0, 80), role, relay: jti }, { expiresIn: 60 });
       const res = await app.inject({ method, url, payload, headers: { authorization: "Bearer " + token } });
-      return { status: res.statusCode, body: res.statusCode < 300 ? res.json() : null };
+      return { status: res.statusCode, body: res.statusCode < 300 && res.body ? res.json() : null };
     } finally {
       relayTokens.delete(jti);
     }
@@ -67,6 +67,24 @@ export async function runSite(app: FastifyInstance, c: SiteAction, actor: string
       if (r.status === 404) return failed("Code not found.");
       return r.status === 200 ? done("Code revoked.") : failed("Revoke rejected.");
     }
+    case "devices.list": {
+      const r = await call("IT_TECHNICIAN", "GET", "/api/wifi/allowed-devices");
+      return r.status === 200 ? done(`${(r.body as unknown[]).length} allowed devices.`, devicesOut(r.body)) : failed("Allowed devices unavailable.");
+    }
+    case "devices.add": {
+      const r = await call("IT_TECHNICIAN", "POST", "/api/wifi/allowed-devices", c.device);
+      if (r.status === 409) return failed("That device is already on the list.");
+      if (r.status !== 201) return failed("The hotel rejected this device. Check the IP is on the guest network.");
+      const list = await call("IT_TECHNICIAN", "GET", "/api/wifi/allowed-devices");
+      return done("Device added. It goes online within a minute.", devicesOut(list.body));
+    }
+    case "devices.remove": {
+      const r = await call("IT_TECHNICIAN", "DELETE", "/api/wifi/allowed-devices/" + id(c.device));
+      if (r.status === 404) return failed("That device was already removed.");
+      if (r.status !== 204) return failed("Remove rejected.");
+      const list = await call("IT_TECHNICIAN", "GET", "/api/wifi/allowed-devices");
+      return done("Device removed.", devicesOut(list.body));
+    }
     case "cast.get": {
       const r = await call("CONTENT_EDITOR", "GET", "/api/landing-page");
       return r.status === 200 ? done("Casting page loaded.", pick(r.body, castKeys)) : failed("Casting page unavailable.");
@@ -105,7 +123,7 @@ export async function runSite(app: FastifyInstance, c: SiteAction, actor: string
   }
 }
 
-type Call = (role: Role, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: object) => Promise<{ status: number; body: unknown }>;
+type Call = (role: Role, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object) => Promise<{ status: number; body: unknown }>;
 type TvRow = { id: string; name: string; version: number; hasDraft: boolean; draft: Record<string, unknown> };
 const castKeys = ["hotelName", "subtitle", "welcomeTitle", "welcomeMessage", "logoUrl", "backgroundImageUrl", "heroImageUrl", "tvBackgroundImageUrl", "primaryColor", "secondaryColor"];
 const portalKeys = ["hotelName", "headline", "welcomeText", "helpText", "brandColor"];
@@ -135,3 +153,6 @@ async function publish(call: Call, kind: "themes" | "classes", row: TvRow, draft
   if (live.status !== 200) return failed("Saved as a draft, but the hotel could not publish it. Ask central operations.");
   return done(ok, await tvDesign(call));
 }
+
+// Hotel equipment, not guest data, so the full MAC is shown to the staff who manage it.
+const devicesOut = (body: unknown) => ((body ?? []) as Record<string, unknown>[]).map(({ id, name, kind, mac, ip, downKbps, upKbps }) => ({ id, name, kind, mac, ip, downKbps, upKbps }));

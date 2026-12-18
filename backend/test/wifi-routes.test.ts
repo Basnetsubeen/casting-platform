@@ -239,3 +239,26 @@ describe("guest portal editor", () => {
     expect((await as("IT_TECHNICIAN", "GET", url)).json()).toMatchObject(changes);
   });
 });
+
+describe("devices let through without signing in", () => {
+  const printer = { name: "Lobby printer", kind: "PRINTER", mac: "AA-BB-CC-DD-EE-20", downKbps: 5000, upKbps: 5000 };
+
+  it("lets IT list, add and remove them, and refreshes the allowlist each time", async () => {
+    expect((await as("FRONT_DESK", "GET", "/api/wifi/allowed-devices")).statusCode).toBe(403);
+    const made = await as("IT_TECHNICIAN", "POST", "/api/wifi/allowed-devices", printer);
+    expect(made.statusCode).toBe(201);
+    expect(made.json()).toMatchObject({ mac: "aa:bb:cc:dd:ee:20", ip: null, createdBy: expect.any(String) });
+    expect(kicks).toBe(1);
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/allowed-devices", { ...printer, mac: "aa:bb:cc:dd:ee:20" })).statusCode).toBe(409);
+    expect((await as("IT_TECHNICIAN", "GET", "/api/wifi/allowed-devices")).json()).toHaveLength(1);
+    expect((await as("IT_TECHNICIAN", "DELETE", `/api/wifi/allowed-devices/${made.json().id}`)).statusCode).toBe(204);
+    expect((await as("IT_TECHNICIAN", "DELETE", `/api/wifi/allowed-devices/${made.json().id}`)).statusCode).toBe(404);
+    expect(kicks).toBe(2);
+  });
+
+  it("refuses bad addresses and fixed IPs off the guest network", async () => {
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/allowed-devices", { ...printer, mac: "aa:bb:cc" })).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/allowed-devices", { ...printer, ip: "10.10.40.5" })).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/allowed-devices", { ...printer, ip: "10.10.20.80" })).statusCode).toBe(201);
+  });
+});

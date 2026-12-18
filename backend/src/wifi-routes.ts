@@ -2,11 +2,12 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { portalSettings } from "./portal-routes.js";
-import { DuplicateCodeError } from "./wifi-store.js";
+import { inGuestSubnet } from "./guest-network.js";
+import { DuplicateCodeError, DuplicateDeviceError } from "./wifi-store.js";
 import { codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
 import { zodMessage } from "./zod-message.js";
 
-import { kbps, planBody, portalBody } from "./wifi-schema.js";
+import { allowedDeviceBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody } from "./wifi-schema.js";
 const codeBody = z
   .object({
     kind: z.enum(["GUEST", "SHARED"]),
@@ -197,6 +198,30 @@ export function registerWifiRoutes(app: FastifyInstance) {
       codes: top(codeRows),
       topDevices: top([...devices].map(([mac, v]) => ({ mac, ...v }))),
     };
+  });
+
+  // ---- Devices let through without signing in (printers, phones, scanners) ----
+  app.get("/api/wifi/allowed-devices", it, async () => app.wifi.allowedDevices());
+
+  app.post("/api/wifi/allowed-devices", it, async (req, reply) => {
+    const parsed = allowedDeviceBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if (parsed.data.ip && !inGuestSubnet(parsed.data.ip)) return reply.badRequest("Use an address on the guest network, or leave it blank");
+    if ((await app.wifi.allowedDevices()).length >= MAX_ALLOWED_DEVICES) return reply.badRequest(`Up to ${MAX_ALLOWED_DEVICES} devices can be allowed`);
+    try {
+      const device = await app.wifi.addAllowedDevice({ ...parsed.data, createdBy: req.account!.username });
+      app.reconciler.kick();
+      return reply.code(201).send(device);
+    } catch (error) {
+      if (error instanceof DuplicateDeviceError) return reply.conflict("That device is already on the list");
+      throw error;
+    }
+  });
+
+  app.delete("/api/wifi/allowed-devices/:id", it, async (req, reply) => {
+    if (!(await app.wifi.removeAllowedDevice(id(req)))) return notFound(reply, "Device");
+    app.reconciler.kick();
+    return reply.code(204).send();
   });
 
   // ---- Portal design ----
