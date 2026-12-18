@@ -146,6 +146,23 @@ def active_monitor(api, required=(), *, wait_for_clear=False):
         time.sleep(3)
 
 
+def signal_proxy(cid, sig, main_is_node):
+    # A signal from inside the PID namespace can leave PID 1 running.
+    # Use Docker for that case. Older images launch Node as a child of npm.
+    if main_is_node:
+        run("docker", "kill", "--signal", sig, cid)
+    else:
+        run("docker", "exec", cid, "sh", "-ec", """
+            found=0
+            for path in /proc/[0-9]*; do
+                [ "$(cat "$path/comm" 2>/dev/null)" = node ] || continue
+                kill "-$1" "${path##*/}"
+                found=1
+            done
+            test "$found" = 1
+        """, "sh", sig)
+
+
 def recover(name):
     # Run only with the disposable test profile checked in main().
     assert name in ("iptv-probe", "iptv-hls", "casting-proxy")
@@ -169,16 +186,7 @@ def recover(name):
         if name in ("iptv-probe", "iptv-hls"):
             run("systemctl", "kill", "--kill-who=main", "--signal=" + sig, name)
         else:
-            # PID 1 may be npm. Freeze the actual Node workers in this container.
-            run("docker", "exec", cid, "sh", "-ec", """
-                found=0
-                for path in /proc/[0-9]*; do
-                    [ "$(cat "$path/comm" 2>/dev/null)" = node ] || continue
-                    kill "-$1" "${path##*/}"
-                    found=1
-                done
-                test "$found" = 1
-            """, "sh", sig)
+            signal_proxy(cid, sig, main_is_node)
 
     snapshot = active_monitor(api, {name}, wait_for_clear=True)
     data = report()
@@ -190,6 +198,7 @@ def recover(name):
     if name == "casting-proxy":
         cid = run("docker-compose", "-f", "/opt/casting-platform/docker-compose.yml", "ps", "-q", name)
         assert len(cid) == 64 and run("docker", "inspect", "--format", "{{.State.Status}}", cid) == "running"
+        main_is_node = run("docker", "exec", cid, "cat", "/proc/1/comm") == "node"
     before = identity()
     assert before and before != "0"
     start = data["at"]
@@ -197,6 +206,11 @@ def recover(name):
     print("Suspending", name, flush=True)
     try:
         signal_guest("STOP")
+        if name == "casting-proxy":
+            probe = subprocess.run(["curl", "-s", "--noproxy", "*", "--max-time", "4", "-o", "/dev/null",
+                                    "http://127.0.0.1:4100/health"])
+            assert probe.returncode == 28, "Expected a timeout from the suspended casting proxy"
+            print("PASS casting proxy health probe timed out", flush=True)
         deadline = time.monotonic() + 360
         while time.monotonic() < deadline:
             time.sleep(6)

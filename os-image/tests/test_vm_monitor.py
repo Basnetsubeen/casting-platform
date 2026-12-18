@@ -4,7 +4,8 @@ import runpy
 import unittest
 from unittest.mock import Mock, patch
 
-active_monitor = runpy.run_path(str(Path(__file__).with_name("full-appliance.py")))["active_monitor"]
+runner = runpy.run_path(str(Path(__file__).with_name("full-appliance.py")))
+active_monitor = runner["active_monitor"]
 
 
 class MonitorReadinessTest(unittest.TestCase):
@@ -60,6 +61,18 @@ class MonitorReadinessTest(unittest.TestCase):
                                      open=[dict(title="Cast needs attention")]))
         with self.assertRaisesRegex(AssertionError, "proxy"):
             active_monitor(api, {"proxy"}, wait_for_clear=True)
+
+    def test_freeze_and_resume_the_actual_proxy_worker(self):
+        signal = runner["signal_proxy"]
+        for sig in ("STOP", "CONT"):
+            with patch.dict(signal.__globals__, run=Mock()) as helper:
+                signal("fixture", sig, True)
+                helper["run"].assert_called_once_with("docker", "kill", "--signal", sig, "fixture")
+                helper["run"].reset_mock()
+                signal("fixture", sig, False)
+                args = helper["run"].call_args.args
+                self.assertEqual(args[:3], ("docker", "exec", "fixture"))
+                self.assertEqual(args[-1], sig)
 
     def test_explicit_maintenance_stops_checks(self):
         for folder in ("/etc", "/run"):
