@@ -642,3 +642,6 @@ main.fl-wrap {
 .fs-access { display: grid; gap: 12px; margin-bottom: 16px; }
 .fs-access h2 { font-size: 16px; margin: 0; }
 .fs-rights { margin: 0; padding-left: 18px; display: grid; gap: 4px; grid-template-columns: repeat(auto-fit, minmax(min(240px,100%), 1fr)); }
+.fs-row { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
+.fs-speed { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.fs-speed input { width: 76px; padding: 6px; border: 1px solid #c2d4da; border-radius: 6px; margin-left: 4px; }

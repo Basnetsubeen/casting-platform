@@ -3,6 +3,8 @@ import { applyRelease } from "./editions.js";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { defaults, delivery, policy, policyId, type Outcome, type Operation } from "./commands.js";
+import type { SiteOutcome } from "./delegate.js";
+import type { SiteAction } from "./site-actions.js";
 
 export async function readPolicy(db: Prisma.TransactionClient) {
   const row = await db.siteConfig.findUnique({ where: { id: policyId } });
@@ -85,7 +87,10 @@ async function apply(db: PrismaClient, c: Exclude<Operation, { device: string }>
   return done("Hotel lineup updated.");
 }
 
-export async function execute(db: PrismaClient, hotelId: string, raw: unknown, call: DeviceCall) {
+export async function execute(
+  db: PrismaClient, hotelId: string, raw: unknown, call: DeviceCall,
+  site?: (request: SiteAction, actor: string) => Promise<SiteOutcome>,
+) {
   const task = delivery.parse(raw);
   if (task.hotelId !== hotelId || Date.parse(task.expires) <= Date.now())
     throw Error("Wrong hotel or expired action");
@@ -111,7 +116,7 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
     skipDuplicates: true,
   });
   if (!receipt.count) throw Error("Duplicate delivery");
-  let result: Outcome;
+  let result: SiteOutcome;
   try {
     if ("batchId" in c && c.wifi && c.changes.wifi) {
       return { id, ...(await applyWireless(db, hotelId, id, {
@@ -119,10 +124,13 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
       })) };
     }
     if ("batchId" in c) return { id, ...(await applyRelease(db, hotelId, id, c)) };
-    result = "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
+    result = c.kind === "site"
+      ? site ? await site(c.request, actor) : failed("This hotel has not turned on actions from the hub.")
+      : "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
   } catch (err) {
     result = failed(
       err instanceof PlanInUse ? "Cannot remove a plan linked to codes or sessions. Publish a replacement instead."
+      : c.kind === "site" ? "Hub action failed at the hotel."
       : "wifi" in c ? "Wi-Fi update rejected. Check local plans and newer changes before previewing again."
       : "device" in c
         ? "Device manager unavailable. Check the hotel connection."
@@ -131,6 +139,8 @@ export async function execute(db: PrismaClient, hotelId: string, raw: unknown, c
           : "Update rejected. Check channel number and local configuration.",
     );
   }
-  await db.fleetTask.update({ where: { id }, data: { ...result, finished: new Date() } });
+  // What a read returns goes back to the hub only, never into this hotel's task history.
+  const { data: _data, ...outcome } = result;
+  await db.fleetTask.update({ where: { id }, data: { ...outcome, finished: new Date() } });
   return { id, ...result };
 }

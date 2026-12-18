@@ -5,6 +5,11 @@ import { SITE_RIGHTS } from "../permissions.js";
 import type { UserRecord } from "../users.js";
 import { hotelId } from "./report.js";
 import { health } from "./routes.js";
+import { z } from "zod";
+import { actionLabel, actionRight, siteAction, takeResult } from "./site-actions.js";
+import { expire } from "./tasks.js";
+
+const send = z.object({ id: z.guid(), request: siteAction }).strict();
 
 /** What this account may do at this hotel: its own rights, limited by what the hotel allows. */
 export const effectiveRights = (user: Pick<UserRecord, "siteRights">, hotel: { staffRights: string[] }) =>
@@ -58,4 +63,54 @@ export function registerSite(app: FastifyInstance, db: PrismaClient) {
       inventory: inv ? { rooms: inv.rooms ?? [], devices: inv.devices ?? [], controls: inv.controls ?? [] } : null,
     };
   });
+
+  // One relayed action. Same queue, expiry and one-at-a-time rule as central operations' actions.
+  app.post("/api/site/hotels/:id/actions", staff, async (req, reply) => {
+    const me = req.account!;
+    const hotelId = (req.params as { id: string }).id;
+    if (!ownHotel(hotelId, me)) return reply.notFound("Hotel not found.");
+    const parsed = send.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
+    const { id, request } = parsed.data;
+    const problem = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE`;
+      const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
+      if (!hotel) return 404;
+      if (!effectiveRights(me, hotel).includes(actionRight[request.action])) return "Your access to this hotel doesn't include this.";
+      if (!hotel.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000) return "The hotel isn't reporting right now.";
+      const inv = hotel.inventory as { configuration?: unknown } | null;
+      if (!inv?.configuration) return "Actions from the hub are turned off at this hotel.";
+      await expire(tx, hotelId);
+      const queued = await tx.fleetTask.createMany({
+        data: [{
+          id, hotelId, actorId: me.id, actor: me.username, kind: "site", target: actionLabel[request.action],
+          payload: { kind: "site", request }, slot: hotelId, state: "queued", expires: new Date(Date.now() + 90000),
+        }],
+        skipDuplicates: true,
+      });
+      return queued.count ? null : "Another change is in progress at this hotel. Try again in a moment.";
+    });
+    if (problem === 404) return reply.notFound("Hotel not found.");
+    if (problem === "Your access to this hotel doesn't include this.") return reply.forbidden(problem);
+    if (problem) return reply.conflict(problem);
+    return reply.code(202).send({ id });
+  });
+
+  // Progress of one of this account's actions, with what the hotel returned for a read.
+  app.get("/api/site/hotels/:id/actions/:task", staff, async (req, reply) => {
+    const me = req.account!;
+    const { id: hotelId, task } = req.params as { id: string; task: string };
+    if (!ownHotel(hotelId, me) || !z.guid().safeParse(task).success) return reply.notFound("Action not found.");
+    const open = await db.fleetTask.findUnique({ where: { slot: hotelId }, select: { expires: true } });
+    if (open && open.expires <= new Date()) await expire(db, hotelId);
+    const row = await db.fleetTask.findFirst({
+      where: { id: task, hotelId, actorId: me.id, kind: "site" },
+      select: { state: true, outcome: true },
+    });
+    if (!row) return reply.notFound("Action not found.");
+    const data = row.state === "completed" ? takeResult(task, me.id) : undefined;
+    return { ...row, ...(data !== undefined ? { data } : {}) };
+  });
 }
+
+const ownHotel = (id: string, me: { fleetHotels: string[] }) => hotelId.safeParse(id).success && me.fleetHotels.includes(id);

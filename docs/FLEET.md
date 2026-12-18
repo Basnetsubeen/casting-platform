@@ -80,7 +80,18 @@ Hotel staff can sign in to the hub and see only their own hotels.
 - In **Users**, add an account with the **Site staff** role. Choose up to 20 hotels and what they can do there. Each hotel page then shows a **Site staff at this hotel** panel, where an administrator chooses what that hotel allows. A person gets a right at a hotel only when both their account and that hotel allow it. New hotels allow nothing until you turn rights on.
 - Site staff get their own page: their hotels, their access at each one, and, with **See TVs, Chromecasts and rooms**, the hotel's rooms, TVs and Chromecasts. They never see hotel settings, recovery, alerts or other hotels. Another hotel's address answers "not found".
 - Fleet pages, bulk publish, users and the audit log stay closed to site staff.
-- The other rights (guest devices, bandwidth, access codes, allowed devices, TV images, casting and guest pages) can be granted now. They take effect when relayed hotel actions arrive in stage 4.
+- **Guest Wi-Fi from the hub.** With the guest device, bandwidth and access code rights, staff can do the following from their hotel page:
+  - See which guest devices are online. Only the last 4 characters of each device address leave the hotel.
+  - Change one device's speed.
+  - List, create and revoke access codes.
+- **How it works.** Each action goes to the hotel through the same queue as central operations' actions, and usually takes under 10 seconds. The hotel runs it through its own Wi-Fi routes, so its normal limits apply. Its audit log shows the person as `hub:<username>`. The hub's action history stores only a one-line outcome. Device lists and codes stay in the hub's memory for at most 10 minutes, for the person who asked.
+- **Turning it on.** A hotel runs these actions only if it has `FLEET_REMOTE_ENABLED=1` and `FLEET_DELEGATION_ENABLED=1` in its backend settings. The hub checks the person's rights again when the hotel collects the action.
+- **Screens and pages from the hub.** With the matching right, staff can do the following:
+  - Edit the casting page: names, welcome text, image links and colours.
+  - Edit the guest Wi-Fi page: hotel name, headline, welcome and help text, and brand colour.
+  - Change TV theme logo and background images, and TV tile icons.
+- **How TV changes publish.** Image links must be `https://` or a path on the hotel's own server. TV changes are saved and published straight away. A theme or layout with unpublished changes from central operations is refused rather than published.
+- **Not yet relayed.** The allowed devices right can be granted now, but it does nothing until the hotel has a list of allowed devices. Guest Wi-Fi page images and image uploads are also not relayed yet.
 - Hotel consoles refuse the Site staff role. It exists on the hub only.
 
 ### Microsoft and Google sign-in

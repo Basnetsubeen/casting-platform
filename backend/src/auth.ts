@@ -14,7 +14,9 @@ declare module "fastify" {
   }
 }
 
-export type SessionJwtPayload = { sub: string; username: string; role: Role; mfa?: true };
+export type SessionJwtPayload = { sub: string; username: string; role: Role; mfa?: true; relay?: string };
+/** Live single-request tokens for actions relayed from the hub (fleet/delegate.ts). Never leave this process. */
+export const relayTokens = new Set<string>();
 /** Only completes the authenticator step. `setup` carries a new secret for first-time setup. */
 export type MfaTicket = { sub: string; purpose: "mfa"; setup?: string };
 
@@ -30,6 +32,16 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
     return reply.unauthorized("Invalid or missing token");
   }
   if (payload.purpose !== undefined) return reply.unauthorized("Invalid or missing token");
+  if (payload.relay !== undefined) {
+    if (typeof payload.relay !== "string" || !relayTokens.has(payload.relay)) return reply.unauthorized("Invalid or missing token");
+    req.account = {
+      id: "fleet-relay", username: payload.username, displayName: payload.username, passwordHash: "", role: payload.role,
+      active: true, failedLogins: 0, lockedUntil: null, lastLoginAt: null, createdAt: new Date(0),
+      mfaSecret: null, mfaLastStep: null, mfaRecovery: [], email: null, passwordLogin: false, ssoProvider: null, ssoSubject: null,
+      fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
+    };
+    return;
+  }
   const user = typeof payload.sub === "string" ? await req.server.users.findById(payload.sub) : null;
   if (!user || !user.active) return reply.unauthorized("Invalid or missing token");
   // Sessions from before MFA, or from before an administrator reset it, stop working.
