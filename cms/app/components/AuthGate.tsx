@@ -1,6 +1,7 @@
 "use client";
 
 import { Building2, Globe2 } from "lucide-react";
+import { ControllerRecovery } from "./ControllerRecovery";
 import { useState } from "react";
 import { propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -12,12 +13,21 @@ export default function AuthGate({ children, fleet = false }: { children: React.
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [recovery, recover] = useState(false);
+  const [changed, success] = useState(false);
+
   if (authState === "ready") return <>{children}</>;
   const Crest = fleet ? Globe2 : Building2;
   if (authState === "loading") return <div className="auth-screen" aria-busy="true" />;
 
+  if (recovery && !fleet) return <ControllerRecovery initial={username} close={name => {
+    recover(false);
+    if (name) { setUsername(name); success(true); }
+  }} />;
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    success(false);
     setBusy(true);
     setError(await signIn(username, password));
     setBusy(false);
@@ -51,6 +61,7 @@ export default function AuthGate({ children, fleet = false }: { children: React.
             autoFocus
           />
         </label>
+        {changed && <span role="status">Password changed. Sign in again.</span>}
         {error && (
           <p className="auth-error" role="alert">
             {error}
@@ -59,6 +70,9 @@ export default function AuthGate({ children, fleet = false }: { children: React.
         <button className="btn btn-primary" type="submit" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
+        {!fleet && <button className="btn" type="button" disabled={busy} onClick={()=>{
+          setPassword(""); setError(null); success(false); recover(true);
+        }}>Recover controller password</button>}
       </form>
     </main>
   );

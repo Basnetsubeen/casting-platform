@@ -1,3 +1,4 @@
+import { credentialVersion } from "../src/auth.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
@@ -27,9 +28,9 @@ export async function buildTestApp(
   await app.ready();
 
   async function tokenFor(role: Role, opts: { active?: boolean } = {}): Promise<{ token: string; user: UserRecord }> {
-    let user = await store.create({ username: `${role.toLowerCase()}-${++seq}`, displayName: role, passwordHash: "x", role });
+    let user = await store.create({ username: `${role.toLowerCase()}-${++seq}`, displayName: role, passwordHash: "scrypt$00$00", role });
     if (opts.active === false) user = await store.update(user.id, { active: false });
-    return { token: app.jwt.sign({ sub: user.id, username: user.username, role }), user };
+    return { token: app.jwt.sign({ sub: user.id, username: user.username, role, version: credentialVersion(user) }), user };
   }
 
   return { app, store, tokenFor };

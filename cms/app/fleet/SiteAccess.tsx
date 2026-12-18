@@ -1,3 +1,4 @@
+import { RecoveryApproval } from "./RecoveryApproval";
 import { useEffect, useState } from "react";
 import { KeyRound, ShieldCheck, RefreshCw } from "lucide-react";
 import type { Client } from "./Dashboard";
@@ -26,6 +27,7 @@ type Access = {
   name: string;
   enabled: boolean;
   expired: boolean;
+  recovery?: "ready" | "restricted" | "unconfigured";
   relayConfigured: boolean;
   pin: string;
   peers: Peer[];
@@ -283,6 +285,7 @@ function Settings({
           <code>{info.pin}</code>
         </details>
       </article>
+      <RecoveryApproval hotel={info} call={call} />
       <article className="fl-panel">
         <h3>
           <ShieldCheck size={20} /> Engineer VPN

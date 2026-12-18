@@ -1,3 +1,4 @@
+import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
 import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
@@ -64,7 +65,12 @@ const sessionTtlMinutes = Number(process.env.SESSION_TTL_MINUTES ?? 720);
 const jwtSecret = process.env.JWT_SECRET ?? "change-me-in-production";
 // Only used to create the first Administrator when there are no accounts yet.
 const adminUsername = process.env.ADMIN_USERNAME ?? "admin";
-const adminPassword = process.env.ADMIN_PASSWORD ?? "admin123";
+const adminPassword = process.env.ADMIN_PASSWORD ?? "";
+const commissioningHash = process.env.ADMIN_SCRYPT ?? "";
+const appliance = process.env.CASTING_MONITOR_REQUIRED === "1";
+if ((commissioningHash || process.env.FLEET_RECOVERY_PUBLIC_KEY) && jwtSecret.length < 32) {
+  throw Error("Commissioning and controller recovery require a unique JWT_SECRET of at least 32 characters.");
+}
 const cleanupIntervalSeconds = Number(
   process.env.SESSION_CLEANUP_INTERVAL_SECONDS ?? 60,
 );
@@ -125,6 +131,7 @@ registerAudit(app);
 const journeys = new JourneyMeter();
 observe(app,journeys);
 registerUserRoutes(app);
+registerControllerRecovery(app, prisma);
 
 app.get("/", async () => ({
   name: "casting-platform-api",
@@ -962,7 +969,7 @@ setInterval(async () => {
   });
 }, cleanupIntervalSeconds * 1000);
 
-ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
+ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash, appliance || !!process.env.FLEET_RECOVERY_PUBLIC_KEY)
   .then((created) => {
     if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
   })

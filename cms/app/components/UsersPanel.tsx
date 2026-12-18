@@ -226,6 +226,10 @@ function EditUserDrawer({
       <dl className="facts" style={{ marginBottom: 24 }}>
         <dt>Username</dt>
         <dd className="mono">{user.username}</dd>
+        {fleet && user.role === "ADMINISTRATOR" && <>
+          <dt>Fleet account ID</dt>
+          <dd className="mono" style={{ overflowWrap: "anywhere" }}>{user.id}</dd>
+        </>}
         <dt>Status</dt>
         <dd>{statusOf(user).label}</dd>
         <dt>Last sign-in</dt>

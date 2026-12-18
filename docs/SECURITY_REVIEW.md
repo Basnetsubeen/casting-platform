@@ -26,3 +26,5 @@ The site alert engine requires two observations for opening and clearing an aler
 ## Response
 
 Check the timestamp, coverage and maintenance window. Preserve evidence, contact the hotel and validate the change against authorized activity. Use the existing reviewed rollback or VPN revocation controls where appropriate. Service recovery remains subject to existing site permission, eligible services, budgets and maintenance controls. The model cannot enable, disable or trigger those actions. Treat a suspected compromise as a human incident response matter.
+
+For lost site administrator credentials, follow [controller recovery and commissioning](CONTROLLER_RECOVERY.md).

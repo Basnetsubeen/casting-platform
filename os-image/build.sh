@@ -46,6 +46,10 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
+if grep -Eq 'FLEET_RECOVERY_(PRIVATE_KEY|ADMIN_ID)' "$ENV_FILE"; then
+  echo 'Fleet recovery authority belongs on the fleet server only.' >&2
+  exit 1
+fi
 echo "==> Staging SSH key"
 mkdir -p "$LB_DIR/config/includes.chroot/root/.ssh"
 cp "$AUTHORIZED_KEYS" "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import { requirePermission, requireSignedIn, type SessionJwtPayload } from "./auth.js";
+import { credentialVersion, requirePermission, requireSignedIn, type SessionJwtPayload } from "./auth.js";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords.js";
 import { assignment, fleetAccess } from "./fleet/access.js";
 import { ROLES } from "./permissions.js";
@@ -79,7 +79,7 @@ export function registerUserRoutes(app: FastifyInstance, { fleet = false } = {})
     const updated = await users().update(user.id, { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
     await audit(username, 200);
     const token = app.jwt.sign(
-      { sub: user.id, username: user.username, role: user.role } satisfies SessionJwtPayload,
+      { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user) } satisfies SessionJwtPayload,
       { expiresIn: "12h" },
     );
     return { token, user: toPublicUser(updated) };
@@ -129,6 +129,10 @@ export function registerUserRoutes(app: FastifyInstance, { fleet = false } = {})
   });
 
   const findTarget = async (id: string, reply: FastifyReply): Promise<UserRecord | null> => {
+    if (fleet && id === process.env.FLEET_RECOVERY_ADMIN_ID) {
+      reply.forbidden("This account is protected. Use your own password settings or the fleet host console.");
+      return null;
+    }
     const user = await users().findById(id);
     if (!user) reply.notFound("User not found");
     return user;

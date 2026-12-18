@@ -12,7 +12,10 @@ declare module "fastify" {
   }
 }
 
-export type SessionJwtPayload = { sub: string; username: string; role: Role };
+export type SessionJwtPayload = { sub: string; username: string; role: Role; version: string };
+
+// Every password write generates a fresh, public scrypt salt. Never include the derived key.
+export const credentialVersion = (user: UserRecord) => user.passwordHash.split("$")[1] ?? "";
 
 /**
  * Verifies the token and reloads the user, so disabling an account or changing its role takes
@@ -26,7 +29,7 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
     return reply.unauthorized("Invalid or missing token");
   }
   const user = typeof payload.sub === "string" ? await req.server.users.findById(payload.sub) : null;
-  if (!user || !user.active) return reply.unauthorized("Invalid or missing token");
+  if (!user || !user.active || !payload.version || payload.version !== credentialVersion(user)) return reply.unauthorized("Invalid or missing token");
   req.account = user;
 }
 

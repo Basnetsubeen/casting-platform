@@ -77,13 +77,21 @@ export function toPublicUser(u: UserRecord): PublicUser {
   };
 }
 
-/** Creates the first Administrator from the deployment's ADMIN_USERNAME / ADMIN_PASSWORD. */
-export async function ensureBootstrapAdmin(store: UserStore, username: string, password: string): Promise<boolean> {
+/** A commissioning hash allows a new site to start without a plaintext bootstrap password. */
+export async function ensureBootstrapAdmin(
+  store: UserStore, username: string, password: string, commissioningHash = "", appliance = false,
+): Promise<boolean> {
   if ((await store.count()) > 0) return false;
+  if (commissioningHash && (password || !/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(commissioningHash))) {
+    throw Error("Provide a valid ADMIN_SCRYPT alone for commissioning.");
+  }
+  if (!commissioningHash && (!password || (appliance && password.trim().length < 15))) {
+    throw Error("Set ADMIN_SCRYPT or a unique administrator password before first boot.");
+  }
   await store.create({
     username,
     displayName: "Administrator",
-    passwordHash: await hashPassword(password),
+    passwordHash: commissioningHash ? "scrypt$" + commissioningHash.replace(":", "$") : await hashPassword(password),
     role: "ADMINISTRATOR",
   });
   return true;

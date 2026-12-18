@@ -6,6 +6,10 @@ if [[ $# != 3 && $# != 4 ]]; then
   echo 'Usage: state-image.sh PLATFORM.env AUTHORIZED_KEYS NEW_STATE.ext4 [RECOVERY.scrypt]' >&2
   exit 2
 fi
+if [[ -f "$1" ]] && grep -Eq 'FLEET_RECOVERY_(PRIVATE_KEY|ADMIN_ID)' "$1"; then
+  echo 'Fleet recovery authority belongs on the fleet server only.' >&2
+  exit 1
+fi
 [[ $EUID = 0 && -s "$1" && -s "$2" && "$3" = *.ext4 && ! -e "$3" && ! -L "$3" ]]
 root=$(mktemp -d)
 out=$(mktemp "$3.tmp.XXXXXXXX")

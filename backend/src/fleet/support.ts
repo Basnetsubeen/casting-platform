@@ -1,3 +1,4 @@
+import { recoveryStatus, registerRecoverySigner } from "../controller-recovery.js";
 import { timingSafeEqual } from "node:crypto";
 import { Prisma, type PrismaClient, type SupportPeer } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -107,6 +108,7 @@ export async function manifest(app: FastifyInstance, db: PrismaClient) {
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: Check, read: Check) {
+  registerRecoverySigner(app, db, admin);
   const path = "/api/fleet/hotels/:id/access";
   const site = (req: FastifyRequest) => (req.params as { id: string }).id;
   app.get("/api/fleet/support/relay", async (req, reply) => {
@@ -208,6 +210,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       id,
       name: h.name,
       enabled: !!h.keyHash,
+      recovery: recoveryStatus(req.account!),
       license,
       expired: !!license && +license.expires <= Date.now(),
       pin: pin(),
