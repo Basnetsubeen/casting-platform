@@ -2,6 +2,7 @@ import { snapshot } from "./wireless.js";
 import { action, marks } from "./editions.js";
 import { z } from "zod";
 import { parseSource } from "../iptv/source.js";
+import { siteTask } from "./site-actions.js";
 
 export const policyId = "tablet-media";
 export const policy = z
@@ -62,7 +63,7 @@ export const delivery = z
     hotelId: z.string(),
     actor: z.string().min(1).max(80),
     expires: z.string().datetime(),
-    payload: z.union([operation, action]),
+    payload: z.union([operation, action, siteTask]),
   })
   .strict();
 export const result = z
@@ -74,6 +75,8 @@ export const result = z
       .min(1)
       .max(300)
       .regex(/^[a-zA-Z0-9 .,:()-]+$/),
+    // Site staff reads only. The hub keeps it in memory for the asking account; see site-actions.ts.
+    data: z.unknown().optional(),
   })
   .strict();
 export type Outcome = Omit<z.infer<typeof result>, "id">;

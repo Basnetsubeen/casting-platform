@@ -4,11 +4,11 @@ Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #12 are merged.
+PRs #1 to #13 are merged.
 
 | PR | Work |
 |---|---|
-| Next | Site staff with per-hotel rights (stage 3 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
+| Next | Guest Wi-Fi actions for site staff (stage 4 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
 
 ## Before deploying
 
@@ -17,6 +17,8 @@ PRs #1 to #12 are merged.
 - [ ] Add `FLEET_MFA_KEY` to the hub's secret store and warn hub staff they will set up an authenticator at their next sign-in
 - [ ] Confirm room iPads run iPadOS 16.4 or later
 - [ ] Add any custom console hostname to `allowedDevOrigins` in `cms/next.config.js`
+- [ ] Relay the casting landing page, guest landing page and TV image changes for site staff
+- [ ] Add a hotel list of allowed devices (printers, VoIP phones, scanners) and relay it for site staff
 - [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
 
 ## Not tested yet

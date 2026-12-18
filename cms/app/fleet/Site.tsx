@@ -3,6 +3,7 @@ import { ArrowLeft, Globe2, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { SITE_RIGHTS, type SiteRight } from "../lib/permissions";
 import { Badge, Inventory, type Client, type Detail } from "./Dashboard";
+import { SiteWifi } from "./SiteWifi";
 
 type SiteHotel = { id: string; name: string; region: string; status: string; captured: string | null; rights: SiteRight[] };
 const labelOf = (r: string) => SITE_RIGHTS.find(([k]) => k === r)?.[1] ?? r;
@@ -70,6 +71,7 @@ export function SiteConsole({ token, account }: { token: string; account: ReactN
         : <p className="fl-panel fl-empty">No hotels are assigned to you yet. Ask central operations.</p>)}
       {hotel && <>
         <section className="fl-panel fs-access"><h2>Your access here</h2><Rights rights={hotel.rights} /></section>
+        <SiteWifi key={"wifi-" + hotel.id}token={token} hotel={hotel.id} rights={hotel.rights} />
         {detail?.id === hotel.id
           ? <Inventory key={hotel.id} hotel={detail} drill={{ section: "Rooms", filter: "" }} />
           : hotel.rights.length > 0 && !hotel.rights.includes("site.devices.view") &&

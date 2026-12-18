@@ -2,6 +2,7 @@ import { readRecovery } from "./recovery.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
+import { runSite } from "./delegate.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { Agent, fetch } from "undici";
@@ -142,7 +143,7 @@ export function startReporter(
             throw Error();
           }
           return res.json();
-        });
+        }, (request, actor) => runSite(app, request, actor));
         const payload = (task as { payload: { kind: string; changes?: { wifi?: Wireless } } }).payload;
         if (payload.kind === "publish" && payload.changes?.wifi) {
           knownArt = result.state === "completed" ? artIds(payload.changes.wifi) : [];

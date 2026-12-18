@@ -5,6 +5,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { historyFields, operation, result } from "./commands.js";
 import type { inventory } from "./report.js";
+import { actionRight, keepResult, type SiteAction } from "./site-actions.js";
+import { effectiveRights } from "./site.js";
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 const site = (req: FastifyRequest) => (req.params as { id: string }).id;
@@ -147,12 +149,19 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       if (!valid.length) return null;
       const user = await tx.user.findUnique({
         where: { id: candidate.actorId },
-        select: { role: true, active: true },
+        select: { role: true, active: true, fleetHotels: true, siteRights: true },
       });
-      if (!user?.active || user.role !== "ADMINISTRATOR") {
+      // Re-check access at delivery: a site staff action needs the right at this hotel still.
+      const request = candidate.kind === "site" ? (candidate.payload as { request: SiteAction }).request : null;
+      const hotel = request && (await tx.fleetHotel.findUnique({ where: { id: hotelId }, select: { staffRights: true } }));
+      const allowed = !!user?.active && (request
+        ? user.role === "SITE_STAFF" && user.fleetHotels.includes(hotelId) && !!hotel &&
+          effectiveRights(user, hotel).includes(actionRight[request.action])
+        : user.role === "ADMINISTRATOR");
+      if (!allowed) {
         await tx.fleetTask.updateMany({
           where: { id: candidate.id, state: "queued" },
-          data: { slot: null, state: "cancelled", finished: now(), outcome: "Administrator access revoked." },
+          data: { slot: null, state: "cancelled", finished: now(), outcome: request ? "Access changed." : "Administrator access revoked." },
         });
         return null;
       }
@@ -189,12 +198,16 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     const parsed = result.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid result.");
     const hotelId = site(req),
-      { id, state, outcome } = parsed.data;
+      { id, state, outcome, data } = parsed.data;
     const done = await db.fleetTask.updateMany({
       where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
       data: { state, outcome, finished: now(), slot: null },
     });
     if (!done.count) return reply.conflict("Action already closed.");
+    if (data !== undefined && state === "completed") {
+      const task = await db.fleetTask.findUnique({ where: { id }, select: { kind: true, actorId: true } });
+      if (task?.kind === "site") keepResult(id, task.actorId, data);
+    }
     return reply.code(204).send();
   });
 }
