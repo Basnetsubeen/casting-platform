@@ -6,7 +6,7 @@ Last updated: 2026-12-18
 
 ## Current state
 
-- PRs #1 to #13 are merged. [Hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md) stages 1 to 3 are merged. Stage 4 relays Guest Wi-Fi actions on branch `hub-site-actions`. Landing pages, TV images and an allowed-device list come next.
+- PRs #1 to #13 are merged. [Hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md) stages 1 to 3 are merged. Stage 4 relays Wi-Fi, casting page, guest page and TV image and icon changes on branch `hub-site-actions`. An allowed-device list and image uploads come next.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 40 emulator boot checks at `221ee1d`.

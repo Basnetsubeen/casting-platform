@@ -4,6 +4,18 @@ import { kbps } from "../wifi-schema.js";
 
 /** Actions hotel staff send from the hub. Validated on the hub, again on the hotel, then by the hotel's own route. */
 const ref = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
+const text = (max: number) => z.string().trim().max(max);
+// Images are links, as in the hotel's own editors: https or a path on the hotel's own server.
+const image = z.string().trim().max(500).regex(/^(https:\/\/|\/(?!\/))\S*$/, "Use an https:// link or a path starting with /").nullable();
+const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+export const castFields = z.object({
+  hotelName: text(80).min(1), subtitle: text(120), welcomeTitle: text(120).min(1), welcomeMessage: text(600).nullable(),
+  logoUrl: image, backgroundImageUrl: image, heroImageUrl: image, tvBackgroundImageUrl: image,
+  primaryColor: colour, secondaryColor: colour,
+}).partial().strict();
+export const portalFields = z.object({
+  hotelName: text(80).min(1), headline: text(64), welcomeText: text(300), helpText: text(600).min(1), brandColor: colour,
+}).partial().strict();
 export const siteAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("guests.list") }).strict(),
   z.object({ action: z.literal("guests.speed"), session: ref, downKbps: kbps, upKbps: kbps }).strict(),
@@ -17,6 +29,13 @@ export const siteAction = z.discriminatedUnion("action", [
     note: z.string().trim().max(80).optional(),
   }).strict(),
   z.object({ action: z.literal("codes.revoke"), code: ref }).strict(),
+  z.object({ action: z.literal("cast.get") }).strict(),
+  z.object({ action: z.literal("cast.save"), changes: castFields }).strict(),
+  z.object({ action: z.literal("portal.get") }).strict(),
+  z.object({ action: z.literal("portal.save"), changes: portalFields }).strict(),
+  z.object({ action: z.literal("tv.get") }).strict(),
+  z.object({ action: z.literal("tv.theme"), theme: ref, logoUrl: image, backgroundImageUrl: image }).strict(),
+  z.object({ action: z.literal("tv.icons"), class: ref, icons: z.record(z.string().min(1).max(40), z.string().regex(/^[a-z0-9-]{1,40}$/)) }).strict(),
 ]);
 export type SiteAction = z.infer<typeof siteAction>;
 export const siteTask = z.object({ kind: z.literal("site"), request: siteAction }).strict();
@@ -27,6 +46,13 @@ export const actionRight: Record<SiteAction["action"], SiteRight> = {
   "codes.list": "site.wifi.codes",
   "codes.create": "site.wifi.codes",
   "codes.revoke": "site.wifi.codes",
+  "cast.get": "site.content.cast",
+  "cast.save": "site.content.cast",
+  "portal.get": "site.content.portal",
+  "portal.save": "site.content.portal",
+  "tv.get": "site.content.tv",
+  "tv.theme": "site.content.tv",
+  "tv.icons": "site.content.tv",
 };
 export const actionLabel: Record<SiteAction["action"], string> = {
   "guests.list": "Guest devices",
@@ -34,6 +60,13 @@ export const actionLabel: Record<SiteAction["action"], string> = {
   "codes.list": "Access codes",
   "codes.create": "New access codes",
   "codes.revoke": "Revoke access code",
+  "cast.get": "Casting page",
+  "cast.save": "Casting page change",
+  "portal.get": "Guest page",
+  "portal.save": "Guest page change",
+  "tv.get": "TV design",
+  "tv.theme": "TV images",
+  "tv.icons": "TV icons",
 };
 
 // Hub only. What a hotel returns for a read (guest devices, codes) lives here, in memory, for at most

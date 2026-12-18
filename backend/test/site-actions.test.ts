@@ -10,6 +10,9 @@ import { registerSite } from "../src/fleet/site.js";
 import type { WifiReconciler } from "../src/wifi-reconcile.js";
 import { registerWifiRoutes } from "../src/wifi-routes.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
+import { registerTvRoutes } from "../src/tv/routes.js";
+import { MemoryTvStore } from "../src/tv/store.js";
+import type { ThemeJson } from "../src/tv/schema.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 afterEach(() => { delete process.env.FLEET_DELEGATION_ENABLED; });
@@ -25,6 +28,57 @@ async function hotel() {
   const plan = await store.createPlan({ name: "Standard", downKbps: 10000, upKbps: 5000, maxDevices: 3, durationMinutes: 1440 });
   return { ...built, store, plan };
 }
+
+describe("page and TV changes relayed to the hotel", () => {
+  const theme: ThemeJson = { colors: { primary: "#111111", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "rounded" };
+
+  it("edits the guest page and publishes TV images and icons, never a pending head office draft", async () => {
+    process.env.FLEET_DELEGATION_ENABLED = "1";
+    const tv = new MemoryTvStore();
+    const store = new MemoryWifiStore();
+    const { app } = await buildTestApp((a) => {
+      a.decorate("wifi", store);
+      a.decorate("tv", tv);
+      a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined } as unknown as WifiReconciler);
+      registerWifiRoutes(a);
+      registerTvRoutes(a);
+    });
+    try {
+      expect(await runSite(app, { action: "portal.save", changes: { headline: "Welcome to Harbour", brandColor: "#123456" } }, "desk"))
+        .toMatchObject({ state: "completed", data: { headline: "Welcome to Harbour", brandColor: "#123456" } });
+      expect((await runSite(app, { action: "portal.get" }, "desk")).data).toMatchObject({ headline: "Welcome to Harbour" });
+
+      const t = await tv.createTheme("Classic", theme, theme);
+      const tiles = [{ id: "a", type: "cast" as const, label: "Cast", icon: "cast", items: "all" as const }];
+      const k = await tv.createClass("Room", { themeId: t.id, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: false, liveTv: "off", tiles },
+        { themeId: t.id, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: false, liveTv: "off", tiles });
+      expect((await runSite(app, { action: "tv.get" }, "desk")).data).toMatchObject({ classes: [{ id: k.id, tiles: [{ id: "a", icon: "cast" }] }] });
+
+      expect(await runSite(app, { action: "tv.theme", theme: t.id, logoUrl: "https://example.com/logo.png", backgroundImageUrl: null }, "desk"))
+        .toMatchObject({ state: "completed", outcome: "TV images updated." });
+      expect((await tv.theme(t.id))?.published?.logoUrl).toBe("https://example.com/logo.png");
+      expect(await runSite(app, { action: "tv.icons", class: k.id, icons: { a: "tv" } }, "desk")).toMatchObject({ state: "completed" });
+      expect((await tv.cls(k.id))?.published?.tiles[0].icon).toBe("tv");
+      expect(await runSite(app, { action: "tv.icons", class: k.id, icons: { gone: "tv" } }, "desk")).toMatchObject({ state: "failed" });
+
+      const now = (await tv.theme(t.id))!;
+      await tv.updateTheme(t.id, now.version, { draft: { ...now.draft, font: "classic" } });
+      expect(await runSite(app, { action: "tv.theme", theme: t.id, logoUrl: null, backgroundImageUrl: null }, "desk")).toMatchObject({ state: "failed" });
+      expect((await tv.theme(t.id))?.published?.font).toBe("modern");
+    } finally { await app.close(); }
+  });
+
+  it("accepts only https or same-server image links and known fields", () => {
+    const ok = (logoUrl: string) => siteAction.safeParse({ action: "cast.save", changes: { logoUrl } }).success;
+    expect(ok("https://cdn.example.com/a.png")).toBe(true);
+    expect(ok("/media/a.png")).toBe(true);
+    expect(ok("javascript:alert(1)")).toBe(false);
+    expect(ok("//evil.example/a.png")).toBe(false);
+    expect(ok("http://plain.example/a.png")).toBe(false);
+    expect(siteAction.safeParse({ action: "cast.save", changes: { guestName: "x" } }).success).toBe(false);
+    expect(siteAction.safeParse({ action: "portal.save", changes: { termsText: "x" } }).success).toBe(false);
+  });
+});
 
 describe("actions relayed to the hotel", () => {
   it("does nothing until the hotel opts in", async () => {

@@ -13,7 +13,7 @@ const when = (t: string | null) => t ? new Date(t).toLocaleString() : "—";
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** Sends one action through the hub and waits for the hotel's answer (it checks in every few seconds). */
-function useRelay(token: string, hotel: string) {
+export function useRelay(token: string, hotel: string) {
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState<{ ok: boolean; text: string }>();
   async function run(label: string, request: object): Promise<Result | undefined> {
