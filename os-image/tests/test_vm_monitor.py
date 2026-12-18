@@ -41,6 +41,26 @@ class MonitorReadinessTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "backend"):
             active_monitor(api, {"backend"})
 
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.sleep")
+    def test_wait_for_previous_episode_to_clear_before_fault_injection(self, sleep, exists):
+        def sample(service):
+            return dict(stale=False, recovery="active", services=[dict(id="proxy", name="Cast", state="up")],
+                        open=[dict(title=service + " needs attention")])
+
+        api = Mock(side_effect=[sample("Cast"), sample("Other")])
+        self.assertEqual(active_monitor(api, {"proxy"}, wait_for_clear=True), sample("Other"))
+        sleep.assert_called_once()
+
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.monotonic", side_effect=[0, 240])
+    def test_existing_incident_blocks_fault_injection(self, clock, exists):
+        api = Mock(return_value=dict(stale=False, recovery="active",
+                                     services=[dict(id="proxy", name="Cast", state="up")],
+                                     open=[dict(title="Cast needs attention")]))
+        with self.assertRaisesRegex(AssertionError, "proxy"):
+            active_monitor(api, {"proxy"}, wait_for_clear=True)
+
     def test_explicit_maintenance_stops_checks(self):
         for folder in ("/etc", "/run"):
             with self.subTest(folder=folder), patch.object(Path, "exists", lambda p: str(p.parent) == folder):

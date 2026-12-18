@@ -125,7 +125,7 @@ def authenticated_api():
     return api
 
 
-def active_monitor(api, required=()):
+def active_monitor(api, required=(), *, wait_for_clear=False):
     # The watchdog and API can still show the unconfirmed boot for one cycle each.
     deadline = time.monotonic() + (240 if required else 90)
     while True:
@@ -133,6 +133,12 @@ def active_monitor(api, required=()):
             raise AssertionError("Maintenance hold is active")
         monitor = api("GET", "ops/monitor")
         missing = set(required) - {item["id"] for item in monitor.get("services", []) if item["state"] == "up"}
+        # After reboot the API can report "up" one sample before a persisted
+        # incident clears. Never count that old incident as a new fault.
+        if wait_for_clear and not missing:
+            open_titles = {a["title"] for a in monitor["open"]}
+            missing.update(s["id"] for s in monitor["services"] if s["id"] in required
+                           and s["name"] + " needs attention" in open_titles)
         if not monitor["stale"] and monitor["recovery"] == "active" and not missing:
             return monitor
         if time.monotonic() >= deadline:
@@ -174,7 +180,7 @@ def recover(name):
                 test "$found" = 1
             """, "sh", sig)
 
-    snapshot = active_monitor(api)
+    snapshot = active_monitor(api, {name}, wait_for_clear=True)
     data = report()
     assert all(row["ok"] and not row.get("incident") for row in data["services"].values())
     assert not data["services"][name]["attempts"], "Use a fresh copy with no attempts in the last hour"
