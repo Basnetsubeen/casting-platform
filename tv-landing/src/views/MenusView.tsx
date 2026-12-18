@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import type { LandingPageData } from "../types/landing";
 import type { HomeTile, ThemeJson } from "../types/tvHome";
 import { themeVars } from "../utils/theme";
+import { imageSrc } from "../utils/mediaUrl";
 
 type MenuItem = {
   id: string;
@@ -37,7 +38,7 @@ export function MenusView({ landing, roomNumber, tile, theme, tv }: Props) {
         <div className="mv-header-inner">
           <div className="mv-brand">
             {landing.logoUrl ? (
-              <img src={landing.logoUrl} alt="" className="mv-logo" />
+              <img src={imageSrc(landing.logoUrl)} alt="" className="mv-logo" />
             ) : (
               <span className="mv-hotel">{landing.hotelName}</span>
             )}

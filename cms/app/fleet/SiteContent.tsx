@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ICONS } from "../components/tv/types";
+import { prepareImage } from "../components/wifi/prepareImage";
 import type { SiteRight } from "../lib/permissions";
 import { useRelay } from "./SiteWifi";
 
@@ -20,8 +21,29 @@ const PORTAL: typeof CAST = [
   ["helpText", "Help text", "long"], ["brandColor", "Brand colour", "color"],
 ];
 
+type Upload = (file: File, kind: "photo" | "logo") => Promise<string | undefined>;
+
+/** Picks an image and, once the hotel has it, puts its link in the image field next to it. */
+function UploadButton({ busy, kind, upload }: { busy: boolean; kind: "photo" | "logo"; upload: Upload }) {
+  return <label className={"fl-btn" + (busy ? " fs-disabled" : "")}>Upload
+    <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={async (e) => {
+      const field = e.target.closest(".fs-image")?.querySelector<HTMLInputElement>("input:not([type=file])");
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      const url = file && (await upload(file, kind));
+      if (url && field) field.value = url;
+    }} /></label>;
+}
+
+function ImageField({ name, value, busy, kind, upload }: { name: string; value: string | null; busy: boolean; kind: "photo" | "logo"; upload: Upload }) {
+  return <span className="fs-image">
+    <input name={name} defaultValue={value ?? ""} placeholder="https://… or upload" />
+    <UploadButton busy={busy} kind={kind} upload={upload} />
+  </span>;
+}
+
 /** Edits only the listed fields and sends only the ones that changed. */
-function PageForm({ fields, values, busy, onSave }: { fields: typeof CAST; values: Fields; busy: boolean; onSave: (changes: Fields) => void }) {
+function PageForm({ fields, values, busy, onSave, upload }: { fields: typeof CAST; values: Fields; busy: boolean; onSave: (changes: Fields) => void; upload?: Upload }) {
   return <form className="fl-editor" onSubmit={(e) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -36,6 +58,7 @@ function PageForm({ fields, values, busy, onSave }: { fields: typeof CAST; value
     {fields.map(([key, label, kind]) => <label key={key}>{label}
       {kind === "long" ? <textarea name={key} rows={3} defaultValue={values[key] ?? ""} />
         : kind === "color" ? <input name={key} type="color" defaultValue={values[key] ?? "#000000"} />
+        : kind === "image" && upload ? <ImageField name={key} value={values[key]} busy={busy} kind={key === "logoUrl" ? "logo" : "photo"} upload={upload} />
         : <input name={key} defaultValue={values[key] ?? ""} placeholder={kind === "image" ? "https://…" : undefined} />}
     </label>)}
     <button className="fl-btn fl-primary" disabled={busy}>Save</button>
@@ -54,6 +77,26 @@ export function SiteContent({ token, hotel, rights }: { token: string; hotel: st
     const r = await relay.run(label, request);
     if (r?.state === "completed" && r.data) set(r.data as T);
   };
+  const [imageError, setImageError] = useState<string>();
+  const prepared = async (file: File, kind: "photo" | "logo") => {
+    setImageError(undefined);
+    try {
+      return await prepareImage(file, kind, kind === "logo" ? 800 : 1920);
+    } catch (e) {
+      setImageError((e as Error).message);
+    }
+  };
+  const upload: Upload = async (file, kind) => {
+    const img = await prepared(file, kind);
+    if (!img) return;
+    const r = await relay.run("upload", { action: "media.upload", name: file.name.slice(0, 120) || "Image", mime: img.mime, dataBase64: img.dataBase64 });
+    return r?.state === "completed" ? (r.data as { url: string }).url : undefined;
+  };
+  const portalImage = (slot: "logo" | "background") => async (file: File, kind: "photo" | "logo") => {
+    const img = await prepared(file, kind);
+    if (img) await load("portal", { action: "portal.image", slot, mime: img.mime, dataBase64: img.dataBase64 }, setPortal);
+    return undefined;
+  };
   const save = (label: string, action: string, set: (v: Fields) => void) => (changes: Fields) =>
     Object.keys(changes).length ? load(label, { action, changes }, set) : undefined;
 
@@ -67,11 +110,16 @@ export function SiteContent({ token, hotel, rights }: { token: string; hotel: st
       {busy && <span className="fl-note">Waiting for the hotel…</span>}
     </div>
     {relay.note && <p className={relay.note.ok ? "fl-note" : "fl-warning"} role="status">{relay.note.text}</p>}
+    {imageError && <p className="fl-warning" role="alert">{imageError}</p>}
 
     {cast && <><h3>Casting page</h3>
-      <PageForm key={JSON.stringify(cast)} fields={CAST} values={cast} busy={busy} onSave={save("cast", "cast.save", setCast)} /></>}
+      <PageForm key={JSON.stringify(cast)} fields={CAST} values={cast} busy={busy} onSave={save("cast", "cast.save", setCast)} upload={upload} /></>}
     {portal && <><h3>Guest Wi-Fi page</h3>
-      <PageForm key={JSON.stringify(portal)} fields={PORTAL} values={portal} busy={busy} onSave={save("portal", "portal.save", setPortal)} /></>}
+      <PageForm key={JSON.stringify(portal)} fields={PORTAL} values={portal} busy={busy} onSave={save("portal", "portal.save", setPortal)} />
+      <div className="fl-flex fs-row">
+        <span className="fs-image">Logo <UploadButton busy={busy} kind="logo" upload={portalImage("logo")} /></span>
+        <span className="fs-image">Background photo <UploadButton busy={busy} kind="photo" upload={portalImage("background")} /></span>
+      </div></>}
 
     {tv && <>
       <h3>TV images</h3>
@@ -83,8 +131,8 @@ export function SiteContent({ token, hotel, rights }: { token: string; hotel: st
       }}>
         <strong>{t.name}</strong>
         {t.pending && <p className="fl-warning">Head office has unpublished changes to this theme, so it can't be edited here yet.</p>}
-        <label>Logo image link <input name="logo" defaultValue={t.logoUrl ?? ""} placeholder="https://…" /></label>
-        <label>Background image link <input name="background" defaultValue={t.backgroundImageUrl ?? ""} placeholder="https://…" /></label>
+        <label>Logo <ImageField name="logo" value={t.logoUrl} busy={busy || t.pending} kind="logo" upload={upload} /></label>
+        <label>Background image <ImageField name="background" value={t.backgroundImageUrl} busy={busy || t.pending} kind="photo" upload={upload} /></label>
         <button className="fl-btn fl-primary" disabled={busy || t.pending}>Save and publish</button>
       </form>)}
       <h3>TV icons</h3>

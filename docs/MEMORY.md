@@ -6,7 +6,7 @@ Last updated: 2026-12-18
 
 ## Current state
 
-- PRs #1 to #15 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. Image uploads from the hub come next.
+- PRs #1 to #16 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. Branch `hub-image-uploads` lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 41 emulator boot checks at `6792339` (main with allowed devices).

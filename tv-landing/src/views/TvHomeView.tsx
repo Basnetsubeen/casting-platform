@@ -10,7 +10,7 @@ import { OnAir } from "./OnAir";
 import { Horizon } from "./Horizon";
 import { useTvShowcase } from "./useTvShowcase";
 import "./tvScene.css";
-import { mediaUrl } from "../utils/mediaUrl";
+import { imageSrc, mediaUrl } from "../utils/mediaUrl";
 
 type Props = {
   home: TvHome;
@@ -85,8 +85,8 @@ export function TvHomeView({
     return () => window.removeEventListener("keydown", move);
   }, []);
 
-  const imageUrl =
-    theme.backgroundImageUrl?.trim() || data.tvBackgroundImageUrl?.trim() || data.backgroundImageUrl?.trim();
+  const imageUrl = imageSrc(
+    theme.backgroundImageUrl?.trim() || data.tvBackgroundImageUrl?.trim() || data.backgroundImageUrl?.trim());
   const image = home.landing?.art !== "skyline" && imageUrl !== badImage ? imageUrl : null;
 
   const clock = new Date(now);
@@ -123,7 +123,7 @@ export function TvHomeView({
     guestExperience?.personalizedWelcome ||
     (guestName ? `Welcome, ${guestName}` : data.hotelName || "Welcome");
   const menusTile = home.tiles.find((t) => t.type === "menus");
-  const logo = theme.logoUrl?.trim() || data.logoUrl;
+  const logo = imageSrc(theme.logoUrl?.trim() || data.logoUrl);
   const showBrand = logo || !home.showWelcome || headline.trim() !== data.hotelName?.trim();
   const alerted = home.announcements.length > 0;
   const media = video ? "film:" + video : image ? "photo:" + image : null;
