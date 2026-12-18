@@ -43,6 +43,7 @@ function Console() {
     <Dashboard
       call={call}
       admin={user.role === "ADMINISTRATOR"}
+      engineer={user.role === "IT_TECHNICIAN" || user.role === "ADMINISTRATOR"}
       account={<AccountMenu />}
       users={<UsersPanel fleet />}
       audit={<AuditPanel />}

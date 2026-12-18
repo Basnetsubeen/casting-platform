@@ -99,6 +99,7 @@ export function SiteAccess({ call }: { call: Client }) {
             <option value="expired">Expired</option>
             <option value="due">Due in 30 days</option>
             <option value="pending">Awaiting activation</option>
+            <option value="unconfirmed">Awaiting acknowledgement</option>
             <option value="legacy">Legacy sites</option>
           </select>
           {error ? (
@@ -129,7 +130,7 @@ export function SiteAccess({ call }: { call: Client }) {
             <button disabled={page === 1} className="fl-btn" onClick={() => go(page - 1)}>
               Previous
             </button>
-            {total} hotels
+            {total} {total === 1 ? "hotel" : "hotels"}
             <button disabled={page * 12 >= total} className="fl-btn" onClick={() => go(page + 1)}>
               Next
             </button>
@@ -195,7 +196,9 @@ function Settings({
       await call(path, body);
       form?.reset();
       changed();
-      say("Saved to the fleet. Check the status below.");
+      say("action" in body && body.action === "reissue"
+        ? "License reissued with the original expiry. Waiting for the appliance to report."
+        : "Saved to the fleet. Check the status below.");
     } catch (e) {
       fail(errorText(e));
     } finally {
@@ -249,6 +252,16 @@ function Settings({
           >
             {title}
           </button>
+          {!!l?.revision && !info.expired && (
+            <button
+              disabled={busy || !info.enabled}
+              className="fl-btn"
+              onClick={() => submit({ action: "reissue", revision: l.revision },
+                "Resend the signed license without changing its expiry")}
+            >
+              Resend license
+            </button>
+          )}
           {!l?.revision && (
             <button
               disabled={busy || !info.enabled}
@@ -394,5 +407,121 @@ function Settings({
         )}
       </article>
     </div>
+  );
+}
+
+type Grant = {
+  serial: number;
+  id: string;
+  name: string;
+  region: string;
+  port: 22 | 443;
+  expires: string;
+  deviceKey: string;
+  target: string;
+  profile: string | null;
+};
+type Grants = { now: number; relayConfigured: boolean; grants: Grant[] };
+
+export function MyVpn({ call }: { call: Client }) {
+  const path = "/portfolio/my-access";
+  const [data, setData] = useState<Grants>();
+  const [now, setNow] = useState(0);
+  const [version, refresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const [message, say] = useState("");
+  useEffect(() => {
+    const ac = new AbortController();
+    let poll: ReturnType<typeof setTimeout>;
+    let clock: ReturnType<typeof setInterval>;
+    async function fetchGrants() {
+      try {
+        const result = await call(path, undefined, ac.signal) as unknown as Grants;
+        if (ac.signal.aborted) return;
+        const start = performance.now();
+        clearInterval(clock);
+        setNow(result.now);
+        clock = setInterval(() => setNow(result.now + performance.now() - start), 1000);
+        setData(result);
+        fail("");
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        setData(undefined);
+        fail(errorText(e));
+      }
+      poll = setTimeout(fetchGrants, 10000);
+    }
+    void fetchGrants();
+    return () => {
+      ac.abort();
+      clearTimeout(poll);
+      clearInterval(clock);
+    };
+  }, [call, version]);
+  async function end(g: Grant) {
+    if (busy || !window.confirm("End your VPN grant for " + g.name + " (" + g.id + ")?")) return;
+    setBusy(true);
+    say("");
+    try {
+      await call(path, { serial: g.serial });
+      setData(undefined);
+      say("Grant revoked. Disconnect WireGuard now. Relay rules may take up to one minute to expire.");
+      refresh(v => v + 1);
+    } catch (e) {
+      say(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const active = data?.grants.filter(g => Date.parse(g.expires) > now);
+  return (
+    <section className="sa sa-vpn">
+      <div className="fl-flex">
+        <h1>My VPN</h1>
+        <button className="fl-btn" onClick={() => refresh(v => v + 1)}><RefreshCw size={16}/> Refresh</button>
+      </div>
+      <p>These are your approved connections. Each requires a separate sign-in at the site.</p>
+      {message && <p role="status">{message}</p>}
+      {error ? <p role="alert">{error}</p> : !data ? <p>Checking grants…</p> : (
+        <>
+          {!data.relayConfigured && <p role="alert">Relay unavailable. Contact your fleet administrator.</p>}
+          {!active?.length && (
+            <article className="fl-panel sa-empty">
+              <ShieldCheck size={32}/>
+              <h2>No current grants</h2>
+              <p>Send a new WireGuard public key and the site ticket to your fleet administrator.
+                Keep the private key on this device.</p>
+            </article>
+          )}
+          {active?.map(g => (
+            <article className="fl-panel" key={g.serial}>
+              <div className="fl-flex">
+                <div>
+                  <small>{g.region} · {g.id}</small>
+                  <h2>{g.name}</h2>
+                </div>
+                <strong>{Math.ceil((Date.parse(g.expires) - now) / 60000)} min left · Ends {date(g.expires)}</strong>
+              </div>
+              <h3><ShieldCheck size={20}/>{g.port === 22 ? "SSH" : "HTTPS"} · {g.target} · TCP {g.port}</h3>
+              {g.profile && (
+                <details>
+                  <summary>WireGuard connection details</summary>
+                  <p>Match the public key on your device to <code>{g.deviceKey}</code>.
+                    Insert its private key in a local copy of this template and connect with WireGuard.</p>
+                  <pre>{g.profile}</pre>
+                  {g.port === 443 ? (
+                    <p>After connecting, open <a href={"https://" + g.target + "/"} target="_blank" rel="noopener noreferrer">the site console</a>. Verify its certificate before signing in.</p>
+                  ) : (
+                    <p>Connect with your site account using <code>ssh username@{g.target}</code>. Verify the host key with the site first.</p>
+                  )}
+                </details>
+              )}
+              <button className="fl-btn" disabled={busy} onClick={() => end(g)}>End access</button>
+            </article>
+          ))}
+        </>
+      )}
+    </section>
   );
 }

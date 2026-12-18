@@ -1,6 +1,6 @@
 import { Directory, type Branch } from "./Directory";
 import { FleetQuality } from "../components/Quality";
-import { SiteAccess } from "./SiteAccess";
+import { SiteAccess, MyVpn } from "./SiteAccess";
 import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
@@ -91,6 +91,7 @@ export type Client = (
 type Props = {
   call: Client;
   admin?: boolean;
+  engineer?: boolean;
   account?: ReactNode;
   audit?: ReactNode;
   users?: ReactNode;
@@ -494,19 +495,20 @@ function Enrollment({
   );
 }
 
-export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
+export function Dashboard({ call, admin, engineer, account, users, audit, demo }: Props) {
   const [drill, drillDown] = useState<Drill>({ section: "Rooms", filter: "" });
   const [area, setArea] = useState("Hotels");
   useEffect(() => {
     const route = () => {
       if (!demo && location.hash === "#quality") setArea("Service quality");
+      else if (engineer && location.hash === "#vpn") setArea("My VPN");
       else if (admin) setArea(location.hash === "#access" ? "Site access" : location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
       else setArea("Hotels");
     };
     route();
     window.addEventListener("hashchange",route);
     return () => window.removeEventListener("hashchange",route);
-  },[admin,demo]);
+  },[admin,demo,engineer]);
   const [q, search] = useState(""),
     [filter, choose] = useState("all"),
     [brand, setBrand] = useState(""),
@@ -603,13 +605,13 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
           </button>
           <nav>
             {(admin
-              ? ["Hotels", "Service quality", "Automation", "Guest Wi-Fi", "Bulk publish", "Site access", "Users", "Audit log"]
+              ? ["Hotels", "Service quality", "Automation", "Guest Wi-Fi", "Bulk publish", "Site access", "My VPN", "Users", "Audit log"]
               : demo
                 ? ["Hotels", "Bulk publish"]
-                : ["Hotels","Service quality"]
+                : engineer ? ["Hotels","Service quality","My VPN"] : ["Hotels","Service quality"]
             ).map((t) => (
               <button key={t} aria-pressed={t === area} onClick={() => {
-                  const hash = t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
+                  const hash = t === "My VPN" ? "#vpn" : t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
                   window.history.replaceState(window.history.state, "", location.pathname + hash);
                   if (t === "Hotels") home(); else setArea(t);
                 }}>
@@ -623,7 +625,7 @@ export function Dashboard({ call, admin, account, users, audit, demo }: Props) {
       <main className="fl-wrap">
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+        {area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">

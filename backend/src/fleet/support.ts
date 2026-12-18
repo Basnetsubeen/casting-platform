@@ -20,7 +20,7 @@ const reason = z
   .max(100)
   .regex(/^[^\x00-\x1f]+$/);
 const change = z.discriminatedUnion("action", [
-  z.object({ action: z.enum(["temporary", "renew"]), revision: z.number().int().nonnegative() }).strict(),
+  z.object({ action: z.enum(["temporary", "renew", "reissue"]), revision: z.number().int().nonnegative() }).strict(),
   z.object({ action: z.literal("enroll"), key: wgKey, reason }).strict(),
   z
     .object({
@@ -106,7 +106,7 @@ export async function manifest(app: FastifyInstance, db: PrismaClient) {
 }
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: Check) {
+export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: Check, read: Check) {
   const path = "/api/fleet/hotels/:id/access";
   const site = (req: FastifyRequest) => (req.params as { id: string }).id;
   app.get("/api/fleet/support/relay", async (req, reply) => {
@@ -115,14 +115,62 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
     const expected = Buffer.from("Bearer " + configured?.token);
     if (!configured || auth.length !== expected.length || !timingSafeEqual(auth, expected))
       return reply.unauthorized();
+    reply.header("Cache-Control", "no-store");
     return manifest(app, db);
+  });
+  const mine = "/api/fleet/hotels/portfolio/my-access";
+  app.get(mine, { preHandler: read }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const user = req.account!;
+    if (user.role !== "ADMINISTRATOR" && user.role !== "IT_TECHNICIAN") return reply.forbidden();
+    // One snapshot prevents attaching an old grant to a newly re-enrolled appliance.
+    const grants = await db.$transaction(async (tx) => {
+      const rows = await tx.supportPeer.findMany({
+        where: { engineer: user.id, revoked: false, expires: { gt: new Date() } },
+        orderBy: { expires: "asc" },
+      });
+      if (!rows.length) return [];
+      const ids = rows.map((p) => p.hotelId);
+      const hotels = await tx.fleetHotel.findMany({
+        where: { keyHash: { not: null }, id: { in: ids } },
+        select: { id: true, name: true, region: true, brand: true, siteGroup: true },
+      });
+      const appliances = await tx.supportPeer.findMany({ where: { site: { in: ids }, revoked: false } });
+      const locations = new Map(hotels.map((h) => [h.id, h]));
+      const targets = new Map(appliances.map((p) => [p.site, p]));
+      return rows.flatMap((p) => {
+        const h = locations.get(p.hotelId), target = targets.get(p.hotelId);
+        if (!h || !target || !eligible(user, h, p.port) || !p.expires || +p.expires <= Date.now()) return [];
+        return [{ ...h, serial: p.serial, port: p.port, expires: p.expires,
+          target: ip(target), deviceKey: p.key, profile: profile(p, target) }];
+      });
+    }, { isolationLevel: "RepeatableRead" });
+    return { grants, now: Date.now(), relayConfigured: !!relay() };
+  });
+  app.post(mine, { preHandler: read }, async (req, reply) => {
+    const user = req.account!;
+    if (user.role !== "ADMINISTRATOR" && user.role !== "IT_TECHNICIAN") return reply.forbidden();
+    const result = z.object({ serial: z.number().int().positive() }).strict().safeParse(req.body);
+    if (!result.success) return reply.badRequest();
+    const serial = result.data.serial;
+    const ended = await db.$transaction(async (tx) => {
+      const where = { serial, engineer: user.id, site: null, revoked: false, expires: { gt: new Date() } };
+      const peer = await tx.supportPeer.findFirst({ where });
+      if (!peer || !(await tx.supportPeer.updateMany({ where, data: { revoked: true } })).count) return false;
+      await tx.auditEvent.create({
+        data: { method: "CHANGE", route: "/fleet/access/end", username: user.username,
+          target: peer.hotelId + " · end · peer " + serial, status: 200 },
+      });
+      return true;
+    });
+    return ended ? { serial } : reply.notFound("Grant unavailable.");
   });
   app.get("/api/fleet/hotels/portfolio/licenses", { preHandler: admin }, async (req, reply) => {
     const parsed = z
       .object({
         q: z.string().trim().max(100),
         page: z.coerce.number().int().min(1).max(100000),
-        status: z.enum(["all", "expired", "due", "pending", "legacy"]),
+        status: z.enum(["all", "expired", "due", "pending", "legacy", "unconfirmed"]),
       })
       .strict()
       .safeParse(req.query);
@@ -135,6 +183,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       expired: Prisma.sql`revision>0 AND expires<=${now}`,
       due: Prisma.sql`expires>${now} AND expires<=${soon}`,
       pending: Prisma.sql`revision=0`,
+      unconfirmed: Prisma.sql`revision>0 AND acknowledged<>revision`,
       legacy: Prisma.sql`revision IS NULL`,
     }[status];
     return db.$queryRaw`SELECT id,name,region,revision,term,expires,count(*) over()::int AS total
@@ -143,6 +192,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       ORDER BY expires ASC NULLS LAST,name,id LIMIT 12 OFFSET ${(page - 1) * 12}`;
   });
   app.get(path, { preHandler: admin }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
     const id = site(req);
     if (!hotelId.safeParse(id).success) return reply.badRequest();
     const h = await db.fleetHotel.findUnique({ where: { id }, select: { keyHash: true, name: true } });
@@ -200,7 +250,11 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
           return "Temporary licenses are for first activation only.";
         const now = new Date(),
           base = prev && prev.expires > now ? prev.expires : now;
-        const data = {
+        if (c.action === "reissue" && (!prev?.revision || prev.expires <= now))
+          return "An active license is required. Renew an expired site first.";
+        const data = c.action === "reissue" && prev ? {
+          actor, term: prev.term, revision: c.revision + 1, expires: prev.expires,
+        } : {
           term: c.action === "temporary" ? "temporary" : "annual",
           actor,
           revision: c.revision + 1,
@@ -219,6 +273,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
         });
         detail = "peer " + peer.serial + (peer.site ? " and dependent grants" : "");
       } else {
+        if (!relay()) return "Configure the VPN relay before enrolling or granting access.";
         const isSite = c.action === "enroll";
         const registered = await tx.supportPeer.findUnique({ where: { site: id } });
         if (isSite === !!registered)

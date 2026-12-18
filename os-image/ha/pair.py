@@ -45,7 +45,7 @@ def supervise(args):
     state = json.loads(path.read_text()) if path.exists() else dict(node='a', failures=[])
     domains = None
     if args.libvirt:
-        from domains import Domains
+        from domains import Domains, ManagementUnavailable
         domains = Domains(args.launch)
     while not stopping:
         node = state['node']
@@ -55,16 +55,36 @@ def supervise(args):
             event('maintenance-required', node=node)
             return 2
         save(path, state)
-        event('boot', node=node)
         if domains:
-            proc = domains.start(node)
+            # A failed read is not a guest crash. Stay with the recorded owner,
+            # even beyond the health timeout. Never replay a power command on
+            # an uncertain outcome without first observing both domains.
+            try:
+                proc = domains.start(node)
+                event('supervising', node=node)
+            except ManagementUnavailable as exc:
+                event('management-unavailable', node=str(exc))
+                time.sleep(args.interval)
+                continue
         else:
+            event('boot', node=node)
             proc = subprocess.Popen([args.launch, node], pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL)
         started = time.monotonic()
         ready = False
         missed = 0
         try:
-            while not stopping and proc.poll() is None:
+            while not stopping:
+                if domains:
+                    try:
+                        if proc.poll() is not None:
+                            break
+                    except ManagementUnavailable as exc:
+                        event('management-unavailable', node=str(exc))
+                        missed = 0
+                        time.sleep(args.interval)
+                        continue
+                elif proc.poll() is not None:
+                    break
                 try:
                     ok = subprocess.run([args.probe, node], timeout=args.timeout,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -80,6 +100,11 @@ def supervise(args):
                     event('missed', node=node, attempts=missed)
                     if missed >= args.attempts:
                         break
+                if stopping:
+                    break
+                if domains:
+                    time.sleep(args.interval)
+                    continue
                 try:
                     proc.wait(timeout=args.interval)
                 except subprocess.TimeoutExpired:
@@ -90,7 +115,9 @@ def supervise(args):
                 # fence after a positive guest failure and a reachable host.
                 if stopping or (missed < args.attempts and proc.returncode is None):
                     event('management-stopped', node=node)
-                else:
+                elif proc.returncode is None:
+                    # A power transition is never retried. If either host
+                    # cannot verify it, stop for operator reconciliation.
                     proc.fence()
             elif proc.poll() is None:
                 proc.terminate()

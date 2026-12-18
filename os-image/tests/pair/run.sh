@@ -2,10 +2,22 @@
 # Run from a private scratch directory. Expects a clone of a four-port acceptance
 # fixture with signed-rollback data. Never takes a real block device.
 set -euo pipefail
-test "$#" = 1 && test "$1" = --disposable || exit 2
+[[ ${1:-} == --disposable && $# -le 2 ]] || exit 2
+export PAIR_STORAGE=shared
+if [[ $# == 2 ]]; then
+  [[ $2 == --mirror ]] || exit 2
+  PAIR_STORAGE=mirror
+fi
 test -f vm/disk.img && test ! -L vm/disk.img && test -f vm/key && test -f vm/known_hosts
 test ! -e pair.json && test ! -e vm/serial-a && test ! -e vm/serial-b
 umask 077
+if [[ $PAIR_STORAGE == mirror ]]; then
+  for name in b.img seeded promoted; do
+    [[ ! -e vm/$name && ! -L vm/$name ]] || exit 2
+  done
+  cp --reflink=auto --sparse=always vm/disk.img vm/b.img
+  [[ ! vm/disk.img -ef vm/b.img ]]
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 guest() {
   COPYFILE_DISABLE=1 tar -C "$here/.." -cf - full-appliance.py pair-guest.py |
@@ -21,11 +33,14 @@ ready() {
   done
   return 1
 }
-python3 "$here/../../ha/pair.py" pair.json "$here/launch.sh" "$here/probe.sh" >pair.log &
+python3 "$here/../../ha/pair.py" pair.json "$here/launch.sh" "$here/probe.sh" --limit 2 >pair.log &
 owner=$!
 trap 'kill -TERM "$owner" 2>/dev/null || true; wait "$owner" || true' EXIT
 ready a
 guest seed
+if [[ $PAIR_STORAGE == mirror ]]; then
+  (set -C; : >vm/seeded)
+fi
 # Only a direct child of this test's supervisor in this directory.
 python3 - "$owner" <<'PY'
 from pathlib import Path
@@ -39,5 +54,9 @@ if len(matches)!=1:
 os.kill(int(matches[0]),signal.SIGKILL)
 PY
 ready b
+if [[ $PAIR_STORAGE == mirror ]]; then
+  test -f vm/promoted
+  echo "Standby using only vm/b.img. Primary is stale and must stay offline."
+fi
 guest verify
 cat pair.log

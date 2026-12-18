@@ -35,14 +35,75 @@ class TestPair(unittest.TestCase):
                 cluster.start('b')
             cluster.command.assert_called_once_with('a','domstate')
         cluster.command = Mock(side_effect=TimeoutError())
-        with self.assertRaises(TimeoutError):
+        with self.assertRaisesRegex(RuntimeError,'b'):
             cluster.start('a')
         cluster.command.assert_called_once_with('b','domstate')
-        cluster.command = Mock(side_effect=['shut off','running','running','ok','running'])
+        cluster.command = Mock(side_effect=['shut off','running','shut off','running','ok','running'])
         domain = cluster.start('b')
         with self.assertRaises(RuntimeError):
             domain.fence()
         self.assertIsNone(domain.returncode)
+
+    def test_transient_hypervisor_outage_does_not_promote_or_spend_budget(self):
+        config = self.root / 'domains.json'
+        ids = {n: str(uuid.uuid4()) for n in 'ab'}
+        config.write_text(json.dumps({n: dict(uuid=uid, uri="qemu:///system") for n,uid in ids.items()}))
+        # Read-only fake virsh. Fail the first standby and first active poll.
+        virsh = self.root / 'virsh'
+        virsh.write_text(f"""#!/bin/sh
+echo "$3 $4" >> commands
+test "$3" = domstate || exit 2
+if test "$4" = {ids['b']}; then
+  if ! test -f first; then touch first; exit 1; fi
+  echo 'shut off'
+else
+  if test -f running && ! test -f second; then touch second; exit 1; fi
+  touch running
+  echo running
+fi
+""")
+        virsh.chmod(0o700)
+        cmd = [sys.executable, str(PAIR), '--libvirt', str(self.state), str(config),
+               '/usr/bin/true', '--interval', '1', '--attempts', '1', '--limit', '1']
+        log = self.root / 'events'
+        with log.open('w') as out:
+            proc = subprocess.Popen(cmd, cwd=self.root, stdout=out,
+                                    env={**os.environ, 'PATH': str(self.root)+os.pathsep+os.environ['PATH']})
+            try:
+                for _ in range(100):
+                    if '"ready", "node": "a"' in log.read_text():
+                        break
+                    time.sleep(.1)
+                self.assertIn('"ready", "node": "a"', log.read_text())
+                self.assertEqual(log.read_text().count('management-unavailable'), 2)
+                self.assertEqual(json.loads(self.state.read_text()), dict(node="a", failures=[]))
+                self.assertTrue(all(c.startswith('domstate ') for c in (self.root/'commands').read_text().splitlines()))
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+
+    def test_mirror_profile_will_not_reopen_stale_primary(self):
+        vm = self.root/'vm'
+        vm.mkdir()
+        qemu = self.root/'qemu-system-x86_64'
+        qemu.write_text('#!/bin/sh\necho "$@"\n')
+        qemu.chmod(0o700)
+        def launch(node):
+            return subprocess.run(['bash', str(ROOT/'tests/pair/launch.sh'), node], cwd=self.root,
+                                  env={**os.environ, 'PAIR_STORAGE':'mirror',
+                                       'PATH':str(self.root)+os.pathsep+os.environ['PATH']},
+                                  text=True,capture_output=True)
+        self.assertNotEqual(launch('b').returncode,0)
+        a = launch('a')
+        self.assertIn('vote-threshold=2',a.stdout)
+        self.assertIn('vm/disk.img',a.stdout)
+        self.assertIn('vm/b.img',a.stdout)
+        (vm/'seeded').touch()
+        b = launch('b')
+        self.assertIn('vm/b.img',b.stdout)
+        self.assertNotIn('vm/disk.img',b.stdout)
+        self.assertNotEqual(launch('a').returncode,0)
+        self.assertNotEqual(launch('b').returncode,0)
 
     def test_exit_budget_persists(self):
         cmd=[sys.executable,str(PAIR),str(self.state),'/usr/bin/false','/usr/bin/true','--limit','2']

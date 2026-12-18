@@ -102,3 +102,21 @@
     overflow-y: auto;
   }
 }
+.sa-vpn {
+  max-width: 960px;
+  margin: 0 auto;
+}
+.sa-vpn article {
+  margin: 16px 0;
+  border-left: 4px solid var(--accent);
+}
+.sa-vpn details {
+  margin-bottom: 18px;
+}
+.sa-vpn pre {
+  padding: 16px;
+  border-radius: 8px;
+  color: #fff;
+  background: #172338;
+  user-select: all;
+}

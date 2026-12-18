@@ -168,7 +168,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if(!filters.success) return reply.badRequest("Invalid service quality filters.");
     return readQuality(db,req.account!,filters.data);
   });
-  registerSupport(app,db,guard(true));
+  registerSupport(app,db,guard(true),guard(false));
   registerAutomation(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
@@ -196,19 +196,25 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const recent=sample && sample.at<=+received+10000 && +received-sample.at<=90000;
       const healthReport=recent ? {...scores.healthReport,quality:{...sample,
         ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:scores.healthReport;
-      return tx.fleetHotel.updateMany({
+      const license = await tx.siteLicense.findUnique({ where: { hotelId: id } });
+      if (license?.revision) {
+        // A recovered appliance may have an older store. Receipt represents
+        // the latest accepted inventory, never a historical high-water mark.
+        const acknowledged = req.headers["x-license-revision"] === String(license.revision)
+          ? license.revision : 0;
+        if (license.acknowledged !== acknowledged)
+          await tx.siteLicense.update({ where: { hotelId: id }, data: { acknowledged } });
+      }
+      const result = await tx.fleetHotel.updateMany({
         where: { id, keyHash },
         data: { ...counts, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
+      return { count: result.count, license };
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
-    const license=await db.siteLicense.findUnique({where:{hotelId:id}});
-    if(license && license.revision>0) {
-      reply.header("x-fleet-license",issue(license));
-      if(req.headers["x-license-revision"]===String(license.revision) && license.acknowledged!==license.revision)
-        await db.siteLicense.updateMany({where:{hotelId:id,revision:license.revision},data:{acknowledged:license.revision}});
-    }
+    if ("license" in updated && updated.license?.revision)
+      reply.header("x-fleet-license", issue(updated.license));
     return reply.header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 

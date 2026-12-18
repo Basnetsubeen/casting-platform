@@ -3,8 +3,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import time
 import uuid
+
+
+class ManagementUnavailable(RuntimeError):
+    """An observation failed. Do not infer that either guest is off."""
 
 
 class Domains:
@@ -28,15 +31,21 @@ class Domains:
                               stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
 
     def status(self, node):
-        state = self.command(node, 'domstate')
+        try:
+            state = self.command(node, 'domstate')
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
+            raise ManagementUnavailable(node) from exc
         if state not in ('running', 'shut off'):
             raise RuntimeError('ambiguous domain state, manual fencing required')
         return state
 
-    def start(self, node):
+    def check_standby(self, node):
         other = 'b' if node == 'a' else 'a'
         if self.status(other) != 'shut off':
             raise RuntimeError('standby not fenced')
+
+    def start(self, node):
+        self.check_standby(node)
         if self.status(node) == 'shut off':
             self.command(node, 'start')
         return Domain(self, node)
@@ -52,13 +61,10 @@ class Domain:
         self.returncode = 0 if self.owner.status(self.node) == 'shut off' else None
         return self.returncode
 
-    def wait(self, timeout):
-        time.sleep(timeout)
-        if self.poll() is None:
-            raise subprocess.TimeoutExpired('domain still running', timeout)
-        return self.returncode
-
     def fence(self):
+        # Avoid cutting power to the only known live guest if we cannot
+        # confirm the standby is reachable and shut off.
+        self.owner.check_standby(self.node)
         if self.poll() is None:
             self.owner.command(self.node, 'destroy')
         if self.poll() is None:

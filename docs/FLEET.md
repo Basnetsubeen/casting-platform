@@ -191,3 +191,5 @@ Exercise different hotels with identical room labels, delayed reports, revoked c
 ## Site access
 
 Use the administrator-only [Site access](http://localhost:3080/fleet#access) tab for license expiry, remote renewal, first-month activation and time-limited support grants. IT technicians can also see scoped site users and audit activity and may receive explicit site HTTPS grants. Viewers cannot receive VPN grants. See [Site continuity and engineer access](SITE_CONTINUITY.md) for the enforcement boundary, trust keys, private relay installation and failover drill.
+
+For recovered sites, filter **Awaiting acknowledgement** and check the last report. **Resend license** preserves the current term. Use **Restore for one year** after expiry. Engineers can view their own device templates and revoke their own grants under [My VPN](http://localhost:3080/fleet#vpn).

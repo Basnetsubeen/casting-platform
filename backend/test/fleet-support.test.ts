@@ -50,6 +50,8 @@ it.skipIf(!url)(
       });
       expect(site.statusCode).toBe(201);
       expect((await read()).license.term).toBe("pending");
+      const resend = (revision: number) => post({ action: "reissue", revision });
+      expect((await resend(0)).statusCode).toBe(409);
       const trial = { action: "temporary", revision: 0 };
       expect((await post(trial, bearer(viewer.token))).statusCode).toBe(403);
       expect((await Promise.all([post(trial), post(trial)])).map((r) => r.statusCode).sort()).toEqual([
@@ -78,6 +80,7 @@ it.skipIf(!url)(
       expect((await read()).license.acknowledged).toBe(1);
       const where = { hotelId: id };
       await db.siteLicense.update({ where, data: { expires: new Date(Date.now() - 60000), revision: 2 } });
+      expect((await resend(2)).statusCode).toBe(409);
       await storeGrant(db, id, await report(1), pin());
       expect(await localPermission(db, id)).toBe(false);
       const list = await app.inject({
@@ -127,6 +130,24 @@ it.skipIf(!url)(
       expect(await localPermission(db, id)).toBe(true);
       await expect(storeGrant(db, id, initial, pin())).rejects.toThrow();
       expect((await read()).expired).toBe(false);
+      const prior = (await read()).license;
+      expect((await resend(3)).statusCode).toBe(200);
+      expect((await resend(3)).statusCode).toBe(409);
+      expect((await read()).license).toMatchObject({
+        expires: prior.expires, term: prior.term, revision: 4, acknowledged: 3,
+      });
+      const missing = () => app.inject({
+        url: hotels + "/portfolio/licenses?page=1&q=" + id + "&status=unconfirmed", headers,
+      });
+      expect((await missing()).json()[0].id).toBe(id);
+      expect(await storeGrant(db, id, await report(3), pin())).toBe(4);
+      await report(4);
+      expect((await missing()).json()).toEqual([]);
+      const restored = await report(0);
+      expect((await read()).license.acknowledged).toBe(0);
+      expect(await storeGrant(db, id, restored, pin())).toBe(4);
+      await report(4);
+      expect((await read()).license.acknowledged).toBe(4);
       expect((await app.inject({ url: relay, headers })).statusCode).toBe(401);
       const reason = "TEST-123",
         enroll = { action: "enroll", reason, key: key() };
@@ -150,9 +171,32 @@ it.skipIf(!url)(
       await store.update(tech.user.id, { fleetRegions: ["North"] });
       expect((await post(grant)).statusCode).toBe(200);
       expect((await feed()).grants).toHaveLength(1);
+      const myPath = hotels + "/portfolio/my-access";
+      const mine = (jwt: string) => app.inject({ url: myPath, headers: bearer(jwt) });
+      const end = (jwt: string, serial: number) => app.inject({
+        url: myPath, headers: bearer(jwt), method: "POST", payload: { serial },
+      });
+      expect((await mine(viewer.token)).statusCode).toBe(403);
+      expect((await mine(admin.token)).json().grants).toHaveLength(0);
+      const response = await mine(tech.token);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.body).not.toContain(token);
+      expect(response.body).not.toContain(enroll.key);
+      const [own] = response.json().grants;
+      expect(own).toMatchObject({ id, port: 443, deviceKey: grant.key });
+      expect(own.profile).toContain("AllowedIPs = " + own.target + "/32");
+      expect((await end(admin.token, own.serial)).statusCode).toBe(404);
+      await store.update(tech.user.id, { fleetBrands: ["Not assigned"] });
+      expect((await mine(tech.token)).json().grants).toHaveLength(0);
+      expect((await feed()).grants).toHaveLength(0);
+      await store.update(tech.user.id, { fleetBrands: [] });
+      expect((await end(tech.token, own.serial)).statusCode).toBe(200);
+      expect((await end(tech.token, own.serial)).statusCode).toBe(404);
+      expect((await feed()).grants).toHaveLength(0);
+      expect((await post({ ...grant, key: key() })).statusCode).toBe(200);
       await store.update(tech.user.id, { active: false });
       expect((await feed()).grants).toHaveLength(0);
-      const oldAddress = (await read()).peers[1].address;
+      const oldAddress = own.profile.split("Address = ")[1].split("/")[0];
       await db.supportPeer.updateMany({
         where: { hotelId: id, engineer: tech.user.id },
         data: { expires: new Date(Date.now() - 180000) },
@@ -163,10 +207,11 @@ it.skipIf(!url)(
       expect((await read()).peers[1].address).toBe(oldAddress);
       expect((await feed()).grants[0].port).toBe(22);
       const peers = (await read()).peers;
+      expect((await mine(admin.token)).json().grants[0].port).toBe(22);
       expect(peers[1].profile).toContain(peers[0].address + "/32");
       expect((await post({ action: "revoke", serial: peers[0].serial })).statusCode).toBe(200);
       expect((await feed()).grants).toHaveLength(0);
-      expect(await db.auditEvent.count({ where: { target: { startsWith: id } } })).toBe(6);
+      expect(await db.auditEvent.count({ where: { target: { startsWith: id } } })).toBe(9);
     } finally {
       await db.auditEvent.deleteMany({ where: { target: { startsWith: id } } });
       await db.supportPeer.deleteMany({ where: { hotelId: id } });
