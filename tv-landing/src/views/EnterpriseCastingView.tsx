@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { isBack } from "../utils/mediaUrl";
+import { imageSrc, isBack } from "../utils/mediaUrl";
 import { QRCodeSVG } from "qrcode.react";
 import type { LandingPageData } from "../types/landing";
 import { RichDescription } from "../components/RichDescription";
@@ -45,7 +45,7 @@ export function EnterpriseCastingView({
   const seconds = Math.ceil((expiry - Math.max(now, Date.now())) / 1000);
   const valid = !preview && hasQr && !pairingLoading && !pairingFailed && pairingUrl && seconds > 0;
   const zoomed = !!valid && large;
-  const hero = data.heroImageUrl?.trim() || data.backgroundImageUrl?.trim();
+  const hero = imageSrc(data.heroImageUrl?.trim() || data.backgroundImageUrl?.trim());
   const auto = count > 1 && !paused && !reduced && !zoomed;
   useEffect(() => {
     const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -119,7 +119,7 @@ export function EnterpriseCastingView({
       <main>
         <header>
           {homeHref ? <a href={homeHref}>‹ &nbsp; TV home</a> : preview && <span>Draft preview</span>}
-          {data.logoUrl ? <img src={data.logoUrl} alt={data.hotelName} /> : <strong>{data.hotelName}</strong>}
+          {data.logoUrl ? <img src={imageSrc(data.logoUrl)} alt={data.hotelName} /> : <strong>{data.hotelName}</strong>}
         </header>
         <div className="cast-copy">
           <div className="cast-intro">

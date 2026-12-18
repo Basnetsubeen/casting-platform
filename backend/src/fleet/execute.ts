@@ -106,7 +106,8 @@ export async function execute(
         actorId: "central",
         batchId: "batchId" in c ? c.batchId : null,
         target: "device" in c ? c.device : hotelId,
-        payload: "art" in c ? { ...c, art: undefined } : c,
+        // Images are applied, not archived: the history keeps the action without the picture.
+        payload: "art" in c ? { ...c, art: undefined } : c.kind === "site" && "dataBase64" in c.request ? { ...c, request: { ...c.request, dataBase64: "" } } : c,
         kind: c.kind,
         state: "claimed",
         claimed: new Date(),

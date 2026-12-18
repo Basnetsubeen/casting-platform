@@ -8,6 +8,8 @@ const text = (max: number) => z.string().trim().max(max);
 // Images are links, as in the hotel's own editors: https or a path on the hotel's own server.
 const image = z.string().trim().max(500).regex(/^(https:\/\/|\/(?!\/))\S*$/, "Use an https:// link or a path starting with /").nullable();
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+// Up to 4 MB once decoded, the same limit as the hotel's own image upload.
+const picture = { mime: z.enum(["image/png", "image/jpeg", "image/webp"]), dataBase64: z.string().min(1).max(5_600_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, "Invalid image data") };
 export const castFields = z.object({
   hotelName: text(80).min(1), subtitle: text(120), welcomeTitle: text(120).min(1), welcomeMessage: text(600).nullable(),
   logoUrl: image, backgroundImageUrl: image, heroImageUrl: image, tvBackgroundImageUrl: image,
@@ -32,6 +34,8 @@ export const siteAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("devices.list") }).strict(),
   z.object({ action: z.literal("devices.add"), device: allowedDeviceBody }).strict(),
   z.object({ action: z.literal("devices.remove"), device: ref }).strict(),
+  z.object({ action: z.literal("media.upload"), name: text(120).min(1), ...picture }).strict(),
+  z.object({ action: z.literal("portal.image"), slot: z.enum(["logo", "background"]), ...picture }).strict(),
   z.object({ action: z.literal("cast.get") }).strict(),
   z.object({ action: z.literal("cast.save"), changes: castFields }).strict(),
   z.object({ action: z.literal("portal.get") }).strict(),
@@ -43,7 +47,10 @@ export const siteAction = z.discriminatedUnion("action", [
 export type SiteAction = z.infer<typeof siteAction>;
 export const siteTask = z.object({ kind: z.literal("site"), request: siteAction }).strict();
 
-export const actionRight: Record<SiteAction["action"], SiteRight> = {
+/** Any one of the listed rights allows the action. */
+export const actionRight: Record<SiteAction["action"], SiteRight | SiteRight[]> = {
+  "media.upload": ["site.content.tv", "site.content.cast"],
+  "portal.image": "site.content.portal",
   "guests.list": "site.guests.view",
   "guests.speed": "site.wifi.bandwidth",
   "codes.list": "site.wifi.codes",
@@ -69,6 +76,8 @@ export const actionLabel: Record<SiteAction["action"], string> = {
   "devices.list": "Allowed devices",
   "devices.add": "Add allowed device",
   "devices.remove": "Remove allowed device",
+  "media.upload": "Image upload",
+  "portal.image": "Guest page image",
   "cast.get": "Casting page",
   "cast.save": "Casting page change",
   "portal.get": "Guest page",
@@ -90,3 +99,19 @@ export function takeResult(task: string, account: string) {
   const hit = kept.get(task);
   return hit && hit.account === account && hit.until > Date.now() ? hit.data : undefined;
 }
+
+export const mayRun = (rights: readonly string[], action: SiteAction["action"]) => [actionRight[action]].flat().some((r) => rights.includes(r));
+
+// Hub only. An uploaded image waits here, never in the task table, until the hotel collects it.
+const images = new Map<string, { data: string; until: number }>();
+export function holdImage(task: string, data: string) {
+  const now = Date.now();
+  for (const [k, v] of images) if (v.until <= now) images.delete(k);
+  images.set(task, { data, until: now + 180_000 });
+}
+export function takeImage(task: string) {
+  const hit = images.get(task);
+  images.delete(task);
+  return hit && hit.until > Date.now() ? hit.data : undefined;
+}
+export const dropImage = (task: string) => void images.delete(task);

@@ -5,13 +5,19 @@ import { registerAudit } from "../src/audit.js";
 import { runSite } from "../src/fleet/delegate.js";
 import { execute } from "../src/fleet/execute.js";
 import { registerFleet } from "../src/fleet/routes.js";
-import { keepResult, siteAction, takeResult } from "../src/fleet/site-actions.js";
+import { holdImage, keepResult, siteAction, takeResult } from "../src/fleet/site-actions.js";
 import { registerSite } from "../src/fleet/site.js";
 import type { WifiReconciler } from "../src/wifi-reconcile.js";
 import { registerWifiRoutes } from "../src/wifi-routes.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
 import { registerTvRoutes } from "../src/tv/routes.js";
 import { MemoryTvStore } from "../src/tv/store.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { registerMediaRoutes } from "../src/media/routes.js";
+import { MemoryMediaStore } from "../src/media/store.js";
+import { Uploads } from "../src/media/uploads.js";
 import type { ThemeJson } from "../src/tv/schema.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -77,6 +83,94 @@ describe("page and TV changes relayed to the hotel", () => {
     expect(ok("http://plain.example/a.png")).toBe(false);
     expect(siteAction.safeParse({ action: "cast.save", changes: { guestName: "x" } }).success).toBe(false);
     expect(siteAction.safeParse({ action: "portal.save", changes: { termsText: "x" } }).success).toBe(false);
+  });
+});
+
+describe("images uploaded from the hub", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64");
+
+  it("stores them in the hotel's media library or as the guest page logo, and never in task history", async () => {
+    process.env.FLEET_DELEGATION_ENABLED = "1";
+    const dir = await mkdtemp(join(tmpdir(), "hub-images-"));
+    const wifi = new MemoryWifiStore();
+    const { app } = await buildTestApp((a) => {
+      a.decorate("media", new MemoryMediaStore());
+      a.decorate("uploads", new Uploads(dir, { freeBytes: async () => 100 * 1024 ** 3 }));
+      a.decorate("tv", new MemoryTvStore());
+      a.decorate("wifi", wifi);
+      a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined } as unknown as WifiReconciler);
+      registerAudit(a);
+      registerMediaRoutes(a, { dir });
+      registerWifiRoutes(a);
+    });
+    try {
+      const up = await runSite(app, { action: "media.upload", name: "Lobby", mime: "image/png", dataBase64: PNG }, "desk");
+      expect(up).toMatchObject({ state: "completed", data: { url: expect.stringMatching(/^\/media\/files\/[\w-]+$/) } });
+      const file = await app.inject({ url: (up.data as { url: string }).url });
+      expect(file.statusCode).toBe(200);
+      expect(file.rawPayload.toString("base64")).toBe(PNG);
+      expect(await runSite(app, { action: "media.upload", name: "Not an image", mime: "image/png", dataBase64: Buffer.from("hello").toString("base64") }, "desk"))
+        .toMatchObject({ state: "failed" });
+
+      expect(await runSite(app, { action: "portal.image", slot: "logo", mime: "image/png", dataBase64: PNG }, "desk")).toMatchObject({ state: "completed" });
+      const logo = (await wifi.getPortalSettings()).logoAssetId;
+      expect(logo && (await wifi.getAsset(logo))?.data.toString("base64")).toBe(PNG);
+
+      const createMany = vi.fn().mockResolvedValue({ count: 1 });
+      const local = { fleetTask: { createMany, update: vi.fn() } } as unknown as PrismaClient;
+      const job = { id: randomUUID(), hotelId: "au-1", actor: "desk", expires: new Date(Date.now() + 60_000).toISOString(),
+        payload: { kind: "site", request: { action: "portal.image", slot: "background", mime: "image/png", dataBase64: PNG } } };
+      expect(await execute(local, "au-1", job, async () => ({}), (r, a) => runSite(app, r, a))).toMatchObject({ state: "completed" });
+      expect(JSON.stringify(createMany.mock.calls)).not.toContain(PNG);
+    } finally { await app.close(); await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("holds the image at the hub, outside the task row, and hands it to the hotel once", async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
+    const hotelRow = { id: "au-1", keyHash: "k", received: new Date(), inventory: { configuration: {} }, staffRights: ["site.content.tv"] };
+    const sendTx = { $queryRaw: vi.fn(), fleetHotel: { findUnique: vi.fn().mockResolvedValue(hotelRow) }, fleetTask: { createMany, updateMany: vi.fn() } };
+    const hubDb = { $transaction: (run: (v: typeof sendTx) => Promise<unknown>) => run(sendTx) } as unknown as PrismaClient;
+    const hub = await buildTestApp((a) => registerSite(a, hubDb));
+    const id = randomUUID();
+    const request = { action: "media.upload", name: "Lobby", mime: "image/png", dataBase64: PNG };
+    try {
+      const me = await hub.tokenFor("SITE_STAFF");
+      await hub.store.update(me.user.id, { fleetHotels: ["au-1"], siteRights: ["site.content.tv"] });
+      const sent = await hub.app.inject({ method: "POST", url: "/api/site/hotels/au-1/actions", headers: bearer(me.token), payload: { id, request } });
+      expect(sent.statusCode).toBe(202);
+      expect(createMany.mock.calls[0][0].data[0].payload).toEqual({ kind: "site", request: { ...request, dataBase64: "" } });
+    } finally { await hub.app.close(); }
+
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: "au-1" }]),
+      user: { findUnique: vi.fn().mockResolvedValue({ active: true, role: "SITE_STAFF", fleetHotels: ["au-1"], siteRights: ["site.content.tv"] }) },
+      fleetHotel: { findUnique: vi.fn().mockResolvedValue({ staffRights: ["site.content.tv"] }) },
+      fleetTask: { updateMany },
+    };
+    const candidate = { id, state: "queued", kind: "site", actorId: "u", actor: "desk", expires: new Date(), payload: { kind: "site", request: { ...request, dataBase64: "" } } };
+    const db = {
+      fleetHotel: { findFirst: vi.fn().mockResolvedValue({ id: "au-1" }) },
+      fleetTask: { findUnique: vi.fn().mockResolvedValue(candidate), updateMany },
+      $transaction: (run: (v: typeof tx) => Promise<unknown>) => run(tx),
+    } as unknown as PrismaClient;
+    const { app } = await buildTestApp((a) => registerFleet(a, db));
+    try {
+      const next = () => app.inject({ url: "/api/fleet/report/au-1/next", method: "POST", headers: bearer("a".repeat(64)), payload: {} });
+      const first = await next();
+      expect(first.json().payload.request.dataBase64).toBe(PNG);
+      expect((await next()).statusCode).toBe(204);
+      expect(updateMany).toHaveBeenLastCalledWith({ where: { id, state: "claimed" }, data: expect.objectContaining({ state: "failed" }) });
+    } finally { await app.close(); }
+  });
+
+  it("limits uploads to images under 4 MB", () => {
+    const ok = (mime: string, dataBase64: string) => siteAction.safeParse({ action: "portal.image", slot: "logo", mime, dataBase64 }).success;
+    expect(ok("image/png", PNG)).toBe(true);
+    expect(ok("image/svg+xml", PNG)).toBe(false);
+    expect(ok("image/png", "not base64!")).toBe(false);
+    expect(ok("image/png", "A".repeat(5_600_004))).toBe(false);
+    holdImage("unused", PNG);
   });
 });
 

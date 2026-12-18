@@ -90,6 +90,9 @@ Hotel staff can sign in to the hub and see only their own hotels.
   - Edit the casting page: names, welcome text, image links and colours.
   - Edit the guest Wi-Fi page: hotel name, headline, welcome and help text, and brand colour.
   - Change TV theme logo and background images, and TV tile icons.
+- **Uploading images.** Next to each image link there is an **Upload** button. The image is resized in the browser, then kept in the hub's memory until the hotel collects it. If the hotel doesn't collect it within 3 minutes, upload it again. It is never stored in either action history.
+  - Casting and TV images go into the hotel's media library, which checks that the file really is a JPEG, PNG or WebP. The link fills in, and **Save** puts it to use.
+  - Guest Wi-Fi page logo and background images are saved to the page straight away. This needs the guest page right.
 - **How TV changes publish.** Image links must be `https://` or a path on the hotel's own server. TV changes are saved and published straight away. A theme or layout with unpublished changes from central operations is refused rather than published.
 - **Printers, phones and scanners.** With the allowed devices right, staff can list, add and remove devices that go online on the guest network without the sign-in page. Each needs a name, a type, a MAC address and a speed, and can have a fixed IP address.
 - **Allowed devices at the hotel.** Hotel IT manage the same list in the hotel console under Configuration, Guest Wi-Fi, Allowed devices. It holds up to 200 devices.

@@ -6,7 +6,7 @@ import type { UserRecord } from "../users.js";
 import { hotelId } from "./report.js";
 import { health } from "./routes.js";
 import { z } from "zod";
-import { actionLabel, actionRight, siteAction, takeResult } from "./site-actions.js";
+import { actionLabel, dropImage, holdImage, mayRun, siteAction, takeResult } from "./site-actions.js";
 import { expire } from "./tasks.js";
 
 const send = z.object({ id: z.guid(), request: siteAction }).strict();
@@ -65,18 +65,21 @@ export function registerSite(app: FastifyInstance, db: PrismaClient) {
   });
 
   // One relayed action. Same queue, expiry and one-at-a-time rule as central operations' actions.
-  app.post("/api/site/hotels/:id/actions", staff, async (req, reply) => {
+  app.post("/api/site/hotels/:id/actions", { ...staff, bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {
     const me = req.account!;
     const hotelId = (req.params as { id: string }).id;
     if (!ownHotel(hotelId, me)) return reply.notFound("Hotel not found.");
     const parsed = send.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
     const { id, request } = parsed.data;
+    // The image itself stays in hub memory until the hotel collects it; the task row keeps the rest.
+    const stored = "dataBase64" in request ? { ...request, dataBase64: "" } : request;
+    if ("dataBase64" in request) holdImage(id, request.dataBase64);
     const problem = await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE`;
       const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
       if (!hotel) return 404;
-      if (!effectiveRights(me, hotel).includes(actionRight[request.action])) return "Your access to this hotel doesn't include this.";
+      if (!mayRun(effectiveRights(me, hotel), request.action)) return "Your access to this hotel doesn't include this.";
       if (!hotel.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000) return "The hotel isn't reporting right now.";
       const inv = hotel.inventory as { configuration?: unknown } | null;
       if (!inv?.configuration) return "Actions from the hub are turned off at this hotel.";
@@ -84,12 +87,13 @@ export function registerSite(app: FastifyInstance, db: PrismaClient) {
       const queued = await tx.fleetTask.createMany({
         data: [{
           id, hotelId, actorId: me.id, actor: me.username, kind: "site", target: actionLabel[request.action],
-          payload: { kind: "site", request }, slot: hotelId, state: "queued", expires: new Date(Date.now() + 90000),
+          payload: { kind: "site", request: stored }, slot: hotelId, state: "queued", expires: new Date(Date.now() + 90000),
         }],
         skipDuplicates: true,
       });
       return queued.count ? null : "Another change is in progress at this hotel. Try again in a moment.";
     });
+    if (problem) dropImage(id);
     if (problem === 404) return reply.notFound("Hotel not found.");
     if (problem === "Your access to this hotel doesn't include this.") return reply.forbidden(problem);
     if (problem) return reply.conflict(problem);

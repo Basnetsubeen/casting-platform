@@ -16,12 +16,13 @@ const mbps = (kbps: number) => Math.round(kbps / 100) / 10;
  */
 export async function runSite(app: FastifyInstance, c: SiteAction, actor: string): Promise<SiteOutcome> {
   if (process.env.FLEET_DELEGATION_ENABLED !== "1") return failed("This hotel has not turned on actions from the hub.");
-  const call = async (role: Role, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object) => {
+  const call = async (role: Role, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object | Buffer) => {
     const jti = randomUUID();
     relayTokens.add(jti);
     try {
       const token = app.jwt.sign({ sub: "fleet-relay", username: ("hub:" + actor).slice(0, 80), role, relay: jti }, { expiresIn: 60 });
-      const res = await app.inject({ method, url, payload, headers: { authorization: "Bearer " + token } });
+      const type = Buffer.isBuffer(payload) ? { "content-type": "application/octet-stream" } : {};
+      const res = await app.inject({ method, url, payload, headers: { authorization: "Bearer " + token, ...type } });
       return { status: res.statusCode, body: res.statusCode < 300 && res.body ? res.json() : null };
     } finally {
       relayTokens.delete(jti);
@@ -84,6 +85,24 @@ export async function runSite(app: FastifyInstance, c: SiteAction, actor: string
       if (r.status !== 204) return failed("Remove rejected.");
       const list = await call("IT_TECHNICIAN", "GET", "/api/wifi/allowed-devices");
       return done("Device removed.", devicesOut(list.body));
+    }
+    case "media.upload": {
+      // Goes into the hotel's media library, which checks the file really is an image.
+      const bytes = Buffer.from(c.dataBase64, "base64");
+      const start = await call("CONTENT_EDITOR", "POST", "/api/library/uploads", { name: c.name, size: bytes.length });
+      if (start.status !== 201) return failed("The hotel refused this image.");
+      const upload = "/api/library/uploads/" + id((start.body as { id: string }).id);
+      if ((await call("CONTENT_EDITOR", "PUT", upload + "?offset=0", bytes)).status !== 200) return failed("The image did not reach the hotel. Try again.");
+      const end = await call("CONTENT_EDITOR", "POST", upload + "/finish", { title: c.name });
+      if (end.status !== 201) return failed("The hotel could not read this image. Use a JPEG, PNG or WebP.");
+      return done("Image uploaded. Save to use it.", { url: (end.body as { item: { url: string } }).item.url });
+    }
+    case "portal.image": {
+      const asset = await call("IT_TECHNICIAN", "POST", "/api/wifi/assets", { mime: c.mime, dataBase64: c.dataBase64 });
+      if (asset.status !== 201) return failed("The hotel refused this image.");
+      const key = c.slot === "logo" ? "logoAssetId" : "backgroundAssetId";
+      const r = await call("IT_TECHNICIAN", "PUT", "/api/wifi/portal", { [key]: (asset.body as { id: string }).id });
+      return r.status === 200 ? done(c.slot === "logo" ? "Guest page logo updated." : "Guest page background updated.", pick(r.body, portalKeys)) : failed("The hotel rejected this image.");
     }
     case "cast.get": {
       const r = await call("CONTENT_EDITOR", "GET", "/api/landing-page");

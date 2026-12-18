@@ -645,3 +645,7 @@ main.fl-wrap {
 .fs-row { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
 .fs-speed { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .fs-speed input { width: 76px; padding: 6px; border: 1px solid #c2d4da; border-radius: 6px; margin-left: 4px; }
+.fs-image { display: flex; gap: 6px; align-items: center; }
+.fs-image input:not([type=file]) { flex: 1; min-width: 0; }
+.fs-image .fl-btn { cursor: pointer; white-space: nowrap; }
+.fs-disabled { opacity: .5; pointer-events: none; }

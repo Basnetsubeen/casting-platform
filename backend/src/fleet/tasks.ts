@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { historyFields, operation, result } from "./commands.js";
 import type { inventory } from "./report.js";
-import { actionRight, keepResult, type SiteAction } from "./site-actions.js";
+import { keepResult, mayRun, takeImage, type SiteAction } from "./site-actions.js";
 import { effectiveRights } from "./site.js";
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -156,7 +156,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       const hotel = request && (await tx.fleetHotel.findUnique({ where: { id: hotelId }, select: { staffRights: true } }));
       const allowed = !!user?.active && (request
         ? user.role === "SITE_STAFF" && user.fleetHotels.includes(hotelId) && !!hotel &&
-          effectiveRights(user, hotel).includes(actionRight[request.action])
+          mayRun(effectiveRights(user, hotel), request.action)
         : user.role === "ADMINISTRATOR");
       if (!allowed) {
         await tx.fleetTask.updateMany({
@@ -177,6 +177,18 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       return { id, hotelId, actor, payload, expires };
     });
     if (!job) return reply.code(204).send();
+    const held = (job.payload as { request?: SiteAction }).request;
+    if (held && "dataBase64" in held) {
+      const data = takeImage(job.id);
+      if (!data) {
+        await db.fleetTask.updateMany({
+          where: { id: job.id, state: "claimed" },
+          data: { state: "failed", outcome: "The image is no longer at the hub. Upload it again.", finished: now(), slot: null },
+        });
+        return reply.code(204).send();
+      }
+      return { ...job, payload: { kind: "site", request: { ...held, dataBase64: data } } };
+    }
     // Artwork is stored once at the hub, never duplicated in a task or audit log.
     const payload = job.payload as { changes?: { wifi?: Wireless }; restore?: string };
     if (!payload.restore && payload.changes?.wifi) {
