@@ -13,7 +13,7 @@ export const PERMISSIONS = [
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
-export const ROLES = ["ADMINISTRATOR", "IT_TECHNICIAN", "FRONT_DESK", "CONTENT_EDITOR", "VIEWER"] as const;
+export const ROLES = ["ADMINISTRATOR", "IT_TECHNICIAN", "FRONT_DESK", "CONTENT_EDITOR", "VIEWER", "SITE_STAFF"] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
@@ -22,6 +22,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   FRONT_DESK: ["system.view", "guests.manage", "devices.view", "devices.control"],
   CONTENT_EDITOR: ["content.manage"],
   VIEWER: ["system.view", "devices.view"],
+  // Hub only. Site staff use the /api/site routes, checked against SITE_RIGHTS, never these permissions.
+  SITE_STAFF: [],
 };
 
 export const ROLE_LABEL: Record<Role, string> = {
@@ -30,7 +32,21 @@ export const ROLE_LABEL: Record<Role, string> = {
   FRONT_DESK: "Front desk",
   CONTENT_EDITOR: "Content editor",
   VIEWER: "Viewer",
+  SITE_STAFF: "Site staff",
 };
+
+/** What hub site staff can do at their hotels. Each hotel allows a subset; each account holds a subset. */
+export const SITE_RIGHTS = [
+  "site.devices.view",
+  "site.guests.view",
+  "site.wifi.bandwidth",
+  "site.wifi.codes",
+  "site.network.allowlist",
+  "site.content.tv",
+  "site.content.cast",
+  "site.content.portal",
+] as const;
+export type SiteRight = (typeof SITE_RIGHTS)[number];
 
 export function permissionsFor(role: Role): Permission[] {
   return [...ROLE_PERMISSIONS[role]];

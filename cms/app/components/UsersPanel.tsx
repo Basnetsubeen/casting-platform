@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { accessBody, accessLabel, initialChoice, ViewerAccess } from "../fleet/ViewerAccess";
+import { initialSite, SiteAccess, siteBody } from "../fleet/SiteAccess";
 import { api } from "../lib/api";
 import { ROLE_DESCRIPTION, ROLE_LABEL, type PublicUser, type Role } from "../lib/permissions";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -118,11 +119,11 @@ function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; o
     <label className="field">
       <span>Role</span>
       <select className="input" value={value} onChange={(e) => onChange(e.target.value as Role)}>
-        {ROLES.filter(r => !fleet || r === "ADMINISTRATOR" || r === "VIEWER").map((r) => (
+        {ROLES.filter(r => fleet ? ["ADMINISTRATOR", "VIEWER", "SITE_STAFF"].includes(r) : r !== "SITE_STAFF").map((r) => (
           <option key={r} value={r}>{ROLE_LABEL[r]}</option>
         ))}
       </select>
-      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "VIEWER" ? "Monitor assigned hotels with read-only access" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
+      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "VIEWER" ? "Monitor assigned hotels with read-only access" : value === "SITE_STAFF" ? "Hotel staff: their own hotels only" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
     </label>
   );
 }
@@ -154,12 +155,14 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<Role>(fleet ? "VIEWER" : "FRONT_DESK");
   const [access, setAccess] = useState(() => initialChoice());
+  const [site, setSite] = useState(() => initialSite());
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
   const [passwordLogin, setPasswordLogin] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
+  const incomplete = fleet && ((role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length) ||
+    (role === "SITE_STAFF" && !site.hotels.length));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -169,7 +172,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
       const signIn = fleet ? { passwordLogin, ...(email.trim() ? { email: email.trim() } : {}) } : {};
       await api(token, "/api/users", {
         method: "POST",
-        body: { displayName, username, role, ...signIn, ...(passwordLogin ? { password } : {}), ...(fleet && role === "VIEWER" ? accessBody(access) : {}) },
+        body: { displayName, username, role, ...signIn, ...(passwordLogin ? { password } : {}), ...(fleet && role === "VIEWER" ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) },
       });
       onSaved();
     } catch (err) {
@@ -193,6 +196,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
         {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && role === "SITE_STAFF" && <SiteAccess token={token} value={site} change={setSite} />}
         {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
         {passwordLogin && (
           <label className="field">
@@ -228,12 +232,14 @@ function EditUserDrawer({
   const [displayName, setDisplayName] = useState(user.displayName);
   const [role, setRole] = useState<Role>(user.role);
   const [access, setAccess] = useState(() => initialChoice(user));
+  const [site, setSite] = useState(() => initialSite(user));
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState(user.email ?? "");
   const [passwordLogin, setPasswordLogin] = useState(user.passwordLogin ?? true);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length;
+  const incomplete = fleet && ((role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length) ||
+    (role === "SITE_STAFF" && !site.hotels.length));
 
   async function run(label: string, fn: () => Promise<PublicUser | void>) {
     setBusy(true);
@@ -276,7 +282,7 @@ function EditUserDrawer({
         onSubmit={(e) => {
           e.preventDefault();
           const signIn = fleet ? { email: email.trim() || null, passwordLogin } : {};
-          run("Saved.", () => patch({ displayName, role, ...signIn, ...(fleet && role === "VIEWER" ? accessBody(access) : {}) }));
+          run("Saved.", () => patch({ displayName, role, ...signIn, ...(fleet && role === "VIEWER" ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) }));
         }}
       >
         <label className="field">
@@ -285,6 +291,7 @@ function EditUserDrawer({
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
         {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && role === "SITE_STAFF" && <SiteAccess token={token} value={site} change={setSite} />}
         {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
         <div>
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>Save changes</button>

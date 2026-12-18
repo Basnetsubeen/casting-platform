@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { SITE_RIGHTS } from "../permissions.js";
 import type { UserRecord } from "../users.js";
+import { hotelId } from "./report.js";
 
 const names = (length: number) => z.array(z.string().min(1).max(length)
   .refine(v => v === v.trim() && !v.includes("\0"))).max(100)
@@ -12,14 +14,27 @@ export const fleetAccess = z.union([
     .refine(v => v.brands.length + v.regions.length > 0),
 ]);
 
-// A viewer role assignment must always carry an explicit choice. A password,
+const unique = <T,>(values: T[]) => new Set(values).size === values.length;
+/** Site staff: the hotels they work at, and the rights they hold there (each hotel can narrow them). */
+export const siteAccess = z.object({
+  hotels: z.array(hotelId).min(1).max(20).refine(unique),
+  rights: z.array(z.enum(SITE_RIGHTS)).max(SITE_RIGHTS.length).refine(unique),
+}).strict();
+
+// A viewer or site staff role assignment must always carry an explicit choice. A password,
 // status or display-name change on its own must never reset hotel access.
-export function assignment(fleet: boolean, role?: UserRecord["role"], access?: z.infer<typeof fleetAccess>) {
-  if (!fleet || !role) return access ? null : {};
-  if (role === "VIEWER" ? !access : role !== "ADMINISTRATOR" || access) return null;
-  return access?.mode === "limited"
-    ? { fleetBrands: access.brands, fleetRegions: access.regions }
-    : { fleetBrands: [], fleetRegions: [] };
+export function assignment(
+  fleet: boolean,
+  role?: UserRecord["role"],
+  access?: z.infer<typeof fleetAccess>,
+  site?: z.infer<typeof siteAccess>,
+) {
+  if (!fleet) return access || site || role === "SITE_STAFF" ? null : {};
+  if (!role) return access || site ? null : {};
+  const none = { fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [] };
+  if (role === "SITE_STAFF") return site && !access ? { ...none, fleetHotels: site.hotels, siteRights: site.rights } : null;
+  if (site || (role === "VIEWER" ? !access : role !== "ADMINISTRATOR" || access)) return null;
+  return access?.mode === "limited" ? { ...none, fleetBrands: access.brands, fleetRegions: access.regions } : none;
 }
 
 // Keep the authorization predicate separate from the optional user-selected brand.

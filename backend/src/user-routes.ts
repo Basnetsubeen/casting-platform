@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requirePermission, requireSignedIn, type MfaTicket, type SessionJwtPayload } from "./auth.js";
 import { base32, hashRecovery, newRecoveryCodes, newSecret, otpauthUri, seal, unseal, verifyTotp } from "./mfa.js";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords.js";
-import { assignment, fleetAccess } from "./fleet/access.js";
+import { assignment, fleetAccess, siteAccess } from "./fleet/access.js";
 import { ROLES } from "./permissions.js";
 import { DuplicateUsernameError, normalizeUsername, toPublicUser, type UserPatch, type UserRecord } from "./users.js";
 import { zodMessage } from "./zod-message.js";
@@ -17,6 +17,7 @@ const passwordChangeBody = z.object({ currentPassword: z.string(), newPassword: 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const createBody = z.object({
   fleetAccess: fleetAccess.optional(),
+  siteAccess: siteAccess.optional(),
   email: email.optional(),
   passwordLogin: z.boolean().optional(),
   username: z
@@ -35,6 +36,7 @@ const patchBody = z
     role: z.enum(ROLES),
     active: z.boolean(),
     fleetAccess: fleetAccess.optional(),
+    siteAccess: siteAccess.optional(),
     email: email.nullable(),
     passwordLogin: z.boolean(),
   })
@@ -217,7 +219,7 @@ export function registerUserRoutes(
     const password = passwordLogin ? parsed.data.password ?? "" : randomBytes(24).toString("base64url");
     const problem = passwordProblem(password);
     if (problem) return reply.badRequest(problem);
-    const scope = assignment(fleet, parsed.data.role, parsed.data.fleetAccess);
+    const scope = assignment(fleet, parsed.data.role, parsed.data.fleetAccess, parsed.data.siteAccess);
     if (!scope) return reply.badRequest("Choose a valid role and hotel access.");
     try {
       const user = await users().create({
@@ -255,8 +257,8 @@ export function registerUserRoutes(
     const target = await findTarget((req.params as { id: string }).id, reply);
     if (!target) return;
 
-    const { fleetAccess: access, ...changes } = parsed.data;
-    const scope = assignment(fleet, changes.role, access);
+    const { fleetAccess: access, siteAccess: site, ...changes } = parsed.data;
+    const scope = assignment(fleet, changes.role, access, site);
     if (!scope) return reply.badRequest("Choose a valid role and hotel access.");
     if (changes.email !== undefined || changes.passwordLogin !== undefined) {
       const signInProblem = signInRules(

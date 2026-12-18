@@ -14,6 +14,7 @@ export function initialChoice(user?: PublicUser): Choice {
 
 export function accessLabel(user: PublicUser) {
   if (user.role === "ADMINISTRATOR") return "All hotels";
+  if (user.role === "SITE_STAFF") return (user.fleetHotels?.length ?? 0) + " assigned · Site staff";
   if (user.role !== "VIEWER") return "No fleet access";
   const { brands, regions } = initialChoice(user);
   return [brands.length ? "Brand · " + brands.join(", ") : "", regions.length ? "Region · " + regions.join(", ") : ""]
@@ -24,23 +25,24 @@ export function accessBody(value: Choice) {
   return { fleetAccess: value.mode === "all" ? { mode: "all" } : value };
 }
 
-function Picker({ label, options, selected, change }: {
+export function Picker({ label, options, selected, change, max = 100, name = (v: string) => v }: {
   label: string; options: string[]; selected: string[]; change: (next: string[]) => void;
+  max?: number; name?: (value: string) => string;
 }) {
   const choices = options.filter(name => !selected.includes(name));
   return <div>
     <label className="field">
       <span>{label}s</span>
-      <select className="input" value="" disabled={!choices.length || selected.length >= 100}
+      <select className="input" value="" disabled={!choices.length || selected.length >= max}
         onChange={e => change([...selected, e.target.value])}>
         <option value="" disabled>{!options.length ? "None registered" : "Add " + label.toLowerCase()}</option>
-        {choices.map(name => <option key={name}>{name}</option>)}
+        {choices.map(v => <option key={v} value={v}>{name(v)}</option>)}
       </select>
     </label>
-    <div className="fa-tags">{selected.map(name =>
-      <button type="button" key={name} aria-label={"Remove " + label.toLowerCase() + " " + name}
-        onClick={() => change(selected.filter(v => v !== name))}>
-        {name}<X size={14} aria-hidden />
+    <div className="fa-tags">{selected.map(v =>
+      <button type="button" key={v} aria-label={"Remove " + label.toLowerCase() + " " + name(v)}
+        onClick={() => change(selected.filter(x => x !== v))}>
+        {name(v)}<X size={14} aria-hidden />
       </button>
     )}</div>
   </div>;

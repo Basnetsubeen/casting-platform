@@ -6,7 +6,7 @@ Last updated: 2026-12-18
 
 ## Current state
 
-- PRs #1 to #11 are merged. [Hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md) has four stages. Stage 1 (authenticator codes) is merged. Stage 2 (Microsoft and Google sign-in) is on branch `hub-sso`.
+- PRs #1 to #12 are merged. [Hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md) has four stages. Stages 1 (authenticator codes) and 2 (Microsoft and Google sign-in) are merged. Stage 3 (site staff) is on branch `hub-site-staff`. Stage 4 (relayed hotel actions) is next.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 40 emulator boot checks at `221ee1d`.
