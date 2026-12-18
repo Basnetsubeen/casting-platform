@@ -1,3 +1,4 @@
+import { security } from "../alerts/security.js";
 import { directory } from "./directory.js";
 import { quality } from "../alerts/quality.js";
 import { signals } from "../alerts/signals.js";
@@ -53,6 +54,7 @@ export const report = z
   .object({
     version: z.literal(1),
     directory: directory.optional(),
+    security: security.optional(),
     quality: quality.optional(),
     signals: signals.optional(),
     recovery: recovery.optional(),

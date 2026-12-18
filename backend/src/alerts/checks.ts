@@ -1,3 +1,4 @@
+import { securitySample, securityFindings } from "./security.js";
 import { resources, type Resources } from "./quality.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -182,7 +183,7 @@ export function tvDrop(seen: Date[], now: number, since = now): number {
 
 export async function collect(db: PrismaClient, health: ChannelHealth, endpoints: Endpoint[], now: number, uptime = process.uptime()): Promise<Snapshot> {
   const required = process.env.CASTING_MONITOR_REQUIRED === "1";
-  const [host, services, channels, quiet, paired, unseen, tvs, tvAlert, backups] = await Promise.all([
+  const [host, services, channels, quiet, paired, unseen, tvs, tvAlert, backups, security] = await Promise.all([
     required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, required))),
     db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
@@ -191,9 +192,13 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true } }),
     db.alert.findFirst({ where: { key: "service:room-tvs", clearedAt: null }, select: { openedAt: true } }),
     readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
+    securitySample(db, now),
   ]);
   const signal = channelChecks(channels, health);
   const { conditions, skipped } = signal;
+  const activity = securityFindings(security);
+  conditions.push(...activity.conditions);
+  skipped.push(...activity.skipped);
   if (host) {
     const delivery = webhookReading(host.webhook);
     if (delivery) services.push(delivery);

@@ -86,3 +86,17 @@ Before production, test a real TLS login and per-person SSH authorization on a s
 ### Local VPN evidence
 
 The [disposable network test](../os-image/support/test_tunnel.py) ran in four isolated Linux network namespaces inside the appliance. It used temporary WireGuard peers, a private test certificate and pinned SSH host key. HTTPS worked while SSH was blocked. After switching the grant, key-authenticated SSH ran a fixed diagnostic command while HTTPS was blocked. Kernel expiry without relay refresh and explicit revocation both blocked SSH. No real hotel keys, management console login, public endpoint or site routing were used.
+
+## Live database standby experiment
+
+The [isolated drill](../os-image/tests/hot-db.sh) exercises a separate recovery layer. On a local Docker engine with postgres:16 and a locally built application backend image, set HOT_TEST_BACKEND to that image tag. From the repository root run the following command.
+
+```sh
+bash os-image/tests/hot-db.sh --disposable
+```
+
+This starts two temporary PostgreSQL 16 nodes on a private replication network and a Prisma client on an internal application network. The script applies the platform schema, clones the database, requires synchronous remote application of committed writes and checks replay against the primary's flush position. The client commits room, casting, guest Wi-Fi, IPTV and settings data. The drill kills its own primary process. The [local witness](../os-image/ha/hot_db.py) verifies the container exited, checks cluster identity and replay position, promotes the live standby once and connects its db alias to the application network. The original client verifies replicated rows and writes on the promoted node. No test volumes are retained.
+
+Three local runs measured 1.353, 1.343 and 1.342 seconds from the last successful query to the first completed write on the new owner. Each run missed eleven polls. These measurements exclude whole-VM boot, DHCP, active playback, receiver handoff, physical networks and returning to redundant operation.
+
+This is a local failover test profile. Keep it separate from the shared-disk supervisor and the normal Compose database, which has an automatic restart policy. It depends on exclusive control of a single Docker engine, a dedicated private network, immutable container IDs, no restarts and a single witness. Never restart the old writer after promotion. Loss of the synchronous standby can stall writes. A lost management connection, insufficient evidence or uncertain promotion requires operator intervention. The witness cannot fence a failed physical host. Before multi-host deployment, provide independent power fencing, authenticated encrypted replication, a highly available application endpoint, a durable witness and a tested standby rebuild plan. Review [PostgreSQL synchronous replication](https://www.postgresql.org/docs/16/warm-standby.html#SYNCHRONOUS-REPLICATION) and [failover procedures](https://www.postgresql.org/docs/16/warm-standby-failover.html).

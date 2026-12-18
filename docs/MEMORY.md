@@ -6,6 +6,8 @@ Last updated: 2026-12-18
 
 ## Current state
 
+- [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
+
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
 
 - Active branch `staff-alerts` has local changes beyond the previously checked PR #7 revision.

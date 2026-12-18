@@ -43,7 +43,7 @@ main.fl-wrap {
 .fl-top nav {
   flex: 1;
   align-self: stretch;
-  gap: 28px;
+  gap: 0 18px;
 }
 .fl-top nav button,
 .fl-brand,
@@ -70,7 +70,7 @@ main.fl-wrap {
 }
 .fl-top nav button {
   color: #bdd0d4;
-  height: 100%;
+  min-height: 44px;
   border-bottom: 3px solid transparent;
   padding-top: 3px;
 }

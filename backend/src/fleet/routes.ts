@@ -1,3 +1,4 @@
+import { registerSecurity } from "./security.js";
 import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
 import { readQuality, searchQuality } from "./quality.js";
@@ -169,6 +170,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     return readQuality(db,req.account!,filters.data);
   });
   registerSupport(app,db,guard(true),guard(false));
+  registerSecurity(app, db, guard(false));
   registerAutomation(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
@@ -194,8 +196,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const scores = assess(parsed.data.signals, counts, last.healthWindow, received.getTime());
       const sample=parsed.data.quality;
       const recent=sample && sample.at<=+received+10000 && +received-sample.at<=90000;
-      const healthReport=recent ? {...scores.healthReport,quality:{...sample,
-        ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:scores.healthReport;
+      const sec = parsed.data.security;
+      const current = sec && +received-sec.at <= 90000 && sec.at <= +received+10000;
+      const reportBase = current ? { ...scores.healthReport, security: sec } : scores.healthReport;
+      const healthReport=recent ? {...reportBase,quality:{...sample,
+        ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
       const license = await tx.siteLicense.findUnique({ where: { hotelId: id } });
       if (license?.revision) {
         // A recovered appliance may have an older store. Receipt represents
@@ -215,7 +220,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license));
-    return reply.header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-security","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
@@ -335,6 +340,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!hotel) return reply.notFound("Hotel not found.");
     const { keyHash, ...row } = hotel;
+    // Only the scoped security endpoint serves these observations.
+    if (row.healthReport && typeof row.healthReport === "object" && !Array.isArray(row.healthReport))
+      delete row.healthReport.security;
     if (
       req.account?.role !== "ADMINISTRATOR" &&
       row.inventory &&

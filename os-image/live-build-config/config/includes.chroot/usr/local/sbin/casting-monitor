@@ -232,6 +232,30 @@ def resources(cmdline, confirmed, root=ROOT, base=Path("/")):
     return result
 
 
+def security_sample():
+    # Only aggregate signals leave the host. Limit journal work even in a flood.
+    result = {"ssh": None, "firewall": "unknown"}
+    try:
+        raw = run("journalctl", "--no-pager", "-q", "-u", "ssh.service", "--since=-5min",
+                  "-n", "500", "-o", "json", "--output-fields=MESSAGE", timeout=2)
+        lines = [json.loads(x).get("MESSAGE") for x in raw.splitlines()]
+        result["ssh"] = sum(isinstance(line, str) and line.startswith(
+            ("Failed password for ", "Failed publickey for ", "Invalid user ",
+             "Failed keyboard-interactive/")) for line in lines)
+    except (ValueError, AttributeError, OSError, subprocess.SubprocessError):
+        pass
+    try:
+        rules = json.loads(run("nft", "-j", "list", "chains", timeout=2))["nftables"]
+        chains = [r["chain"] for r in rules if "chain" in r]
+        protected = {c.get("hook") for c in chains if c.get("family") == "inet"
+                     and c.get("table") == "hotelgw" and c.get("type") == "filter"
+                     and c.get("policy") == "drop"}
+        result["firewall"] = "drop" if {"input", "forward"} <= protected else "changed"
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+        pass
+    return result
+
+
 def main():
     with (ROOT / "monitor.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -241,6 +265,7 @@ def main():
             checks = dict(zip(TARGETS, pool.map(probe, TARGETS)))
         cmdline = Path("/proc/cmdline").read_text()
         confirmed = Path("/run/casting-slot-confirmed").exists()
+        data["security"] = security_sample()
         data["resources"] = resources(cmdline, confirmed)
         trial = "rauc.slot=" in cmdline and not confirmed
         hold = trial or Path("/etc/casting-monitor.pause").exists() or Path("/run/casting-monitor.pause").exists()
