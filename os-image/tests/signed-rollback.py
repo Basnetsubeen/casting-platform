@@ -95,8 +95,8 @@ def compare_logs(paths):
 
 
 def main(phase):
-    if not __debug__ or phase not in ("baseline", "candidate", "restored", "fallback"):
-        raise SystemExit("Run with assertions enabled and specify baseline, candidate, restored or fallback")
+    if not __debug__ or phase not in ("baseline", "candidate", "restored", "fallback", "upgrade"):
+        raise SystemExit("Run with assertions enabled and specify baseline, candidate, restored, fallback or upgrade")
     assert Path("/home").is_mount() and Path("/home").samefile("/srv/casting/home")
     assert vm["installed_slot"]() and Path("/run/casting-slot-confirmed").is_file()
     assert not Path("/etc/casting-monitor-webhook.json").exists(), "Use an isolated test property"
@@ -106,6 +106,11 @@ def main(phase):
         baseline = json.loads((HOME / "baseline.json").read_bytes())["identity"]
         if phase == "candidate":
             assert all(baseline[k] != identity[k] for k in ("version", "slot", "worker", "images"))
+        elif phase == "upgrade":
+            # A root-only maintenance release preserves all pinned application images.
+            assert identity["slot"] != baseline["slot"]
+            run("dpkg", "--compare-versions", identity["version"], "gt", baseline["version"])
+            assert identity["images"] == baseline["images"] and identity["worker"] == baseline["worker"]
         else:
             assert baseline == identity
     api = vm["authenticated_api"]()
@@ -132,7 +137,7 @@ def main(phase):
         if phase != suffix:
             assert record["boot"] != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         print("EVIDENCE", suffix, digest(path.read_bytes()), flush=True)
-        if phase in ("baseline", "fallback"):
+        if phase in ("baseline", "fallback", "upgrade"):
             break
     print("PASS", phase, "confirmed gateway, VLAN, route, DHCP, firewall and shared home", flush=True)
 

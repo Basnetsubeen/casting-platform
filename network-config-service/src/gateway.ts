@@ -2,7 +2,6 @@ import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { get } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
@@ -63,30 +62,55 @@ async function write(path: string, data: unknown) {
   await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600, flush: true });
   await fs.rename(path + ".tmp", path);
 }
-async function portalReady(expected: string) {
-  for (let i = 0; i < 32; i++) {
-    const ok = await new Promise<boolean>((resolve) => {
-      const req = get(
-        { socketPath: "/run/portal-service/portal.sock", path: "/ready", agent: false },
-        (res) => {
-          let data = "";
-          res.on("data", (c) => (data += c));
-          res.on("error", () => resolve(false));
-          res.on("end", () => {
-            try {
-              const value = JSON.parse(data);
-              resolve(value.ready === true && value.subnet === expected);
-            } catch {
-              resolve(false);
-            }
-          });
-        },
-      );
-      req.setTimeout(500, () => req.destroy());
-      req.on("error", () => resolve(false));
+// A cold portal loads Node, DHCP and the traffic shaper before opening its
+// socket. Restarting it every 13s can prevent a busy appliance from ever
+// recovering. Hold the switch firewall until the exact policy is ready.
+export async function probePortal(expected: string, socketPath: string, timeoutMs: number) {
+  return new Promise<boolean>((resolve) => {
+    const req = get({ socketPath, path: "/ready", agent: false }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4096) {
+          finish(false);
+          req.destroy();
+        }
+      });
+      res.on("error", () => finish(false));
+      res.on("end", () => {
+        try {
+          const value = JSON.parse(data);
+          finish(res.statusCode === 200 && value.ready === true && value.subnet === expected);
+        } catch {
+          finish(false);
+        }
+      });
     });
-    if (ok) return;
-    await delay(400);
+    const timer = setTimeout(() => {
+      req.destroy();
+      finish(false);
+    }, timeoutMs);
+    function finish(ok: boolean) {
+      clearTimeout(timer);
+      resolve(ok);
+    }
+    req.on("error", () => finish(false));
+  });
+}
+
+export async function portalReady(expected: string, probe = probePortal) {
+  const deadline = performance.now() + 90_000;
+  let pause = 250;
+  while (performance.now() < deadline) {
+    const timeout = Math.min(2500, deadline - performance.now());
+    if (await probe(expected, "/run/portal-service/portal.sock", timeout)) {
+      if (performance.now() <= deadline) return;
+      break;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(pause, remaining)));
+    pause = Math.min(2000, pause * 2);
   }
   throw Error("Portal did not confirm the guest policy");
 }

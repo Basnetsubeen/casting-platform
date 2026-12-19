@@ -1,6 +1,19 @@
 # Installed A/B appliance
 
-For a fresh server with encrypted state, follow the [LUKS2 provisioning steps](../../docs/APPLIANCE_SECURITY.md) before creating either image. The default commands below build unencrypted state.
+## New encrypted appliances
+
+Use the [LUKS2 provisioning steps](../../docs/APPLIANCE_SECURITY.md) to generate and escrow a unique disk key, provision recovery authentication and prepare a trusted builder. Use a root-owned key file on tmpfs, the public ML-DSA pin and a new output directory. For the hybrid HTTPS console also set CASTING_CONSOLE_CERT_DIR. Build the live input with the required service catalogue and console flags first.
+
+```sh
+export CASTING_STATE_KEY_FILE CASTING_RELEASE_PQ_PIN
+./build-encrypted.sh "$LIVE" "$TRUST" "$VERSION" "$ENV_FILE" "$KEYS" recovery.scrypt "$NEW_DIRECTORY"
+```
+
+This entry point fails closed when the keys or encrypted profile are absent. Each new server needs its own factory build. Only the shared state partition is encrypted. Keep the offline key separate from the disk, software TPM, operator credentials and private release keys. Enrol the TPM after first console unlock. Test unattended boot and recovery before enabling automatic updates. For every subsequent root build use `CASTING_STATE_MODE=luks2` and the matching public release pin. Distribute signed updates only. The factory disk and state image are for first installation.
+
+## Existing plaintext profile
+
+The following commands produce unencrypted state for a separate legacy profile. They cannot convert a deployed appliance.
 
 Build on a dedicated amd64 Debian 12 Linux builder. Use a clean checkout and the
 usual os-image/build.sh workflow with unique commissioning credentials. Its live

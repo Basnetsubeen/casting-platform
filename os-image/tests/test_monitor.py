@@ -158,12 +158,101 @@ class TestMonitor(unittest.TestCase):
             self.assertEqual(lookup.call_count, 1)
 
     def test_malformed_or_missing_service(self):
-        with patch.object(watch, "run", return_value="{}"):
+        with patch.object(watch, "fetch", return_value="{}"):
             self.assertFalse(watch.probe("casting-proxy"))
-        with patch.object(watch, "run", side_effect=OSError()):
+        with patch.object(watch, "fetch", side_effect=OSError()):
             self.assertFalse(watch.probe("iptv-hls"))
-        with patch.object(watch, "run", return_value='{"running":0}'):
+        with patch.object(watch, "fetch", return_value='{"running":0}'):
             self.assertTrue(watch.probe("iptv-hls"))
+
+    def test_scheduler_pressure_budget(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            psi = Path(folder) / "cpu"
+            self.assertEqual(watch.probe_budget(psi), 7)
+            for value, budget in [("0.00", 7), ("9.99", 7), ("10.00", 22), ("98.01", 22), ("..", 7)]:
+                psi.write_text(f"some avg10={value} avg60=25.00 avg300=12.3 total=1000\nfull avg10=90.00")
+                self.assertEqual(watch.probe_budget(psi), budget)
+
+    def test_pressure_applies_to_every_container(self):
+        with patch.object(watch, "probe_budget", return_value=22), patch.object(
+                watch, "probe", return_value=True) as probe, patch.object(watch, "infrastructure", return_value={}):
+            self.assertTrue(all(watch.sample().values()))
+            self.assertEqual({c.args for c in probe.call_args_list},
+                             {(n, 22) for n in watch.WEB} | {(n, 12) for n in watch.SOCKETS})
+
+    def test_no_retry_on_unresponsive_backend(self):
+        with patch.object(watch.socket, "socket") as create:
+            sock = create.return_value.__enter__.return_value
+            sock.connect.side_effect = TimeoutError()
+            self.assertFalse(watch.probe("backend", 22))
+            sock.settimeout.assert_called_once_with(22)
+            sock.connect.assert_called_once_with(("127.0.0.1", 4000))
+
+    def test_batched_unit_states_and_fail_closed(self):
+        with patch.object(watch, "run", return_value="active\ninactive\nactive") as systemctl:
+            self.assertEqual(watch.infrastructure(), dict(zip(watch.OBSERVE, (True, False, True))))
+            systemctl.assert_called_once_with("systemctl", "is-active",
+                                              *(unit + ".service" for unit in watch.OBSERVE), timeout=7)
+        with patch.object(watch, "run", return_value="active"):
+            self.assertFalse(any(watch.infrastructure().values()))
+        with patch.object(watch, "run", side_effect=subprocess.TimeoutExpired("systemctl", 7)):
+            self.assertFalse(any(watch.infrastructure().values()))
+
+    def test_loopback_probes_are_bounded_and_do_not_follow_redirects(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(code)
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server, patch.object(watch, "run") as run:
+            with patch.dict(watch.WEB, {"backend": (server.server_port, "/health")}):
+                data = b'{"ok":true}'
+                for code, body, size, valid in [(200, data, len(data), True), (302, data, len(data), False),
+                                                (200, data, len(data) + 3, False),
+                                                (200, data + b" " * 2097152, len(data) + 2097152, False)]:
+                    server.timeout = 3
+                    worker = Thread(target=server.handle_request)
+                    worker.start()
+                    self.assertEqual(watch.probe("backend"), valid)
+                    worker.join(timeout=4)
+                    self.assertFalse(worker.is_alive())
+            run.assert_not_called()
+
+    def test_chunked_local_socket_without_child_processes(self):
+        import socket
+        import tempfile
+        from threading import Thread
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, socket.socket(socket.AF_UNIX) as server:
+            path = str(Path(folder) / "s")
+            server.bind(path)
+            server.listen()
+            server.settimeout(4)
+
+            def respond():
+                conn, _ = server.accept()
+                with conn:
+                    conn.recv(4096)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                 b"d\r\n{\"running\":0}\r\n0\r\n\r\n")
+
+            worker = Thread(target=respond)
+            worker.start()
+            real_connect = socket.socket.connect
+            with patch.object(socket.socket, "connect", lambda s, addr: real_connect(s, path)), patch.object(watch, "run") as run:
+                self.assertTrue(watch.probe("iptv-hls"))
+                run.assert_not_called()
+            worker.join(timeout=4)
+            self.assertFalse(worker.is_alive())
 
     def test_notifications_deduplicate_retry_and_resolve(self):
         out = []

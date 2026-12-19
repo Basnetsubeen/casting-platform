@@ -118,13 +118,13 @@ function configure() {
             "-S",
             "/state/radius.key",
             "-r",
-            "1",
-            "-t",
             "2",
+            "-t",
+            "3",
             "127.0.0.1:1812",
             "status",
           ],
-          { timeout: 3500 },
+          { timeout: 9000, killSignal: "SIGKILL" },
         );
         if (!stdout.includes("Access-Accept")) throw Error("Status");
         return "Status-Server accepted";
@@ -162,8 +162,8 @@ function configure() {
       probe: async () => {
         const { stdout } = await run(
           "snmpget",
-          ["-Oqv", "-r", "1", "-t", "1", "127.0.0.1:1161", ".1.3.6.1.2.1.1.3.0"],
-          { timeout: 3500 },
+          ["-Oqv", "-r", "1", "-t", "2", "127.0.0.1:1161", ".1.3.6.1.2.1.1.3.0"],
+          { timeout: 7500, killSignal: "SIGKILL" },
         );
         if (!stdout.trim() || stdout.includes("No Such")) throw Error("Uptime");
         return "SNMPv3 uptime received";
@@ -195,6 +195,10 @@ function log(event) {
 }
 async function check() {
   if (!proc || checking || busy) return;
+  // RADIUS and SNMPv3 each launch a separate client. Skip one tick only
+  // after success. Keep the normal retry cadence for degraded services.
+  if ((service === "snmp" || service === "radius") && state === "healthy" && checked &&
+      Date.now() - Date.parse(checked) < 12000) return;
   checking = true;
   const target = proc;
   try {

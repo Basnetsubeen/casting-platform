@@ -5,7 +5,14 @@ set -euo pipefail
 [[ $EUID == 0 && $(cat /sys/class/dmi/id/sys_vendor) == QEMU ]]
 [[ -f /run/casting-slot-confirmed && -f /home/rollback-evidence/baseline.json ]]
 [[ ! -e /etc/casting-monitor-webhook.json ]]
-[[ $(findmnt -n -o SOURCE /srv/casting) == /dev/vda4 ]]
+case $(findmnt -n -o SOURCE /srv/casting) in
+  /dev/vda4) ;;
+  /dev/mapper/casting-state)
+    cryptsetup isLuks --type luks2 /dev/vda4
+    [[ -e /sys/dev/block/$(findmnt -nro MAJ:MIN /srv/casting)/slaves/vda4 ]]
+    ;;
+  *) exit 1 ;;
+esac
 grep -qw rauc.slot=A /proc/cmdline
 state=$(grub-editenv /boot/efi/EFI/BOOT/grubenv list)
 grep -qx 'ORDER=A B' <<<"$state"

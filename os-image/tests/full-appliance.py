@@ -49,6 +49,18 @@ def health():
         assert Path(root).samefile("/dev/disk/by-partlabel/casting-root-" + installed_slot().lower())
         assert run("findmnt", "-no", "FSTYPE", "/") == "ext4"
         assert "boot=live" not in Path("/proc/cmdline").read_text()
+        if "compatible=casting-gateway-amd64-luks2-" in Path("/etc/rauc/system.conf").read_text():
+            mapping = Path("/dev/mapper/casting-state")
+            assert mapping.samefile(run("findmnt", "-nro", "SOURCE", "--mountpoint", "/srv/casting"))
+            backing = Path("/dev/disk/by-partlabel/casting-state").resolve(strict=True)
+            run("cryptsetup", "isLuks", "--type", "luks2", str(backing))
+            device = run("findmnt", "-nro", "MAJ:MIN", "--mountpoint", "/srv/casting")
+            assert (Path("/sys/dev/block") / device / "slaves" / backing.name).exists()
+            for folder in ("/home", "/var/lib/docker", "/etc/network-config-service", "/srv/casting/commission",
+                           "/var/lib/portal-service", "/var/lib/pms-service", "/var/lib/device-manager",
+                           "/var/lib/casting-monitor", "/var/lib/casting-backup"):
+                assert Path(folder).stat().st_dev == mapping.stat().st_rdev, folder
+            print("PASS LUKS2 backing and persistent mounts", flush=True)
     else:
         assert "noeject" in Path("/proc/cmdline").read_text().split()
     for name in units:
@@ -511,6 +523,8 @@ def main(phase):
         assert "tcp dport 9002 drop" in run("nft", "list", "table", "inet", "hotelgw")
         print("PASS unconfirmed change is active. Reboot now.", flush=True)
     else:
+        assert state["pending"] is None, "Gateway rollback is still pending"
+        assert "table inet hotelgw_switch" not in run("nft", "list", "tables"), "Traffic still on hold"
         history = state["history"]
         assert history[0]["actor"] == "system" and history[0]["event"] == "Confirmation timed out"
         assert history[1]["event"] == "Apply requested" and history[2]["event"] == "Confirmed"
