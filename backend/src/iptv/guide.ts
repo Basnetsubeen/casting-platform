@@ -7,7 +7,7 @@ import { decodeXmltv, parseXmltv, XmltvError } from "./xmltv.js";
 
 const hour = 60 * 60 * 1000;
 const maxProgrammes = 10_000;
-const bodyLimit = 8 * 1024 * 1024;
+export const bodyLimit = 8 * 1024 * 1024;
 const fields = { guideId: true, startsAt: true, endsAt: true, title: true, description: true } as const;
 type Programme = Prisma.IptvGuideProgrammeGetPayload<{ select: typeof fields }>;
 
@@ -56,7 +56,35 @@ export async function spotlight(db: PrismaClient, channels: {
   return { channelId: channel.id, number: channel.number, name: channel.name, startsAt, endsAt, title, next: next?.title ?? null };
 }
 
-export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock = Date.now) {
+export async function publishGuide(tx: Prisma.TransactionClient, parsed: ReturnType<typeof parseXmltv>, now: number, scheduled: boolean) {
+  const channels = await tx.iptvChannel.findMany({ where: { guideId: { not: null } }, select: { guideId: true } });
+  const mapped = new Set(channels.map((row) => row.guideId));
+  const bad = parsed.invalid.filter((row) => mapped.has(row.guideId));
+  const skipped = bad.length;
+  const eligible = parsed.rows.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
+  if (!eligible.length) return bad.length ? `${bad[0].reason} (${skipped} ${skipped === 1 ? "programme" : "programmes"} skipped.)` : null;
+  // Over the cap, keep the earliest programmes.
+  const rows = [...new Map(eligible.map((row) => [JSON.stringify([row.guideId, row.startsAt]), row])).values()]
+    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()).slice(0, maxProgrammes);
+  if (scheduled) {
+    if (skipped) throw new XmltvError("Invalid listings for mapped channels. Check the provider file.");
+    // Do not erase a channel or create a new on-air gap on a partial download.
+    const previous = await tx.iptvGuideProgramme.findMany({
+      where: { endsAt: { gt: new Date(now) } }, select: { guideId: true, startsAt: true },
+    });
+    const available = new Set(rows.map(r => r.guideId));
+    const playing = new Set(rows.filter(r => r.startsAt.getTime() <= now).map(r => r.guideId));
+    if (previous.some(r => mapped.has(r.guideId) &&
+      (!available.has(r.guideId) || (r.startsAt.getTime() <= now && !playing.has(r.guideId)))))
+      throw new XmltvError("The new file would remove existing channel coverage.");
+  }
+  await tx.iptvGuideProgramme.deleteMany();
+  for (let start = 0; start < rows.length; start += 1000) await tx.iptvGuideProgramme.createMany({ data: rows.slice(start, start + 1000) });
+  return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size, skipped };
+}
+
+export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock = Date.now,
+  manual?: (tx: Prisma.TransactionClient, now: number) => Promise<void>) {
   // Own plugin scope so the XML parsers don't leak into other routes.
   void app.register(async (scope) => {
     scope.addContentTypeParser(["application/xml", "text/xml"], { parseAs: "buffer", bodyLimit }, (_req, body, done) => done(null, body));
@@ -86,18 +114,9 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
       const now = clock();
       try {
         const result = await db.$transaction(async (tx) => {
-          const channels = await tx.iptvChannel.findMany({ where: { guideId: { not: null } }, select: { guideId: true } });
-          const mapped = new Set(channels.map((row) => row.guideId));
-          const bad = parsed.invalid.filter((row) => mapped.has(row.guideId));
-          const skipped = bad.length;
-          const eligible = parsed.rows.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
-          if (!eligible.length) return bad.length ? `${bad[0].reason} (${skipped} ${skipped === 1 ? "programme" : "programmes"} skipped.)` : null;
-          // Over the cap, keep the earliest programmes.
-          const rows = [...new Map(eligible.map((row) => [JSON.stringify([row.guideId, row.startsAt]), row])).values()]
-            .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()).slice(0, maxProgrammes);
-          await tx.iptvGuideProgramme.deleteMany();
-          for (let start = 0; start < rows.length; start += 1000) await tx.iptvGuideProgramme.createMany({ data: rows.slice(start, start + 1000) });
-          return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size, skipped };
+          const result = await publishGuide(tx, parsed, now, false);
+          if (result && typeof result !== "string") await manual?.(tx, now);
+          return result;
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         if (typeof result === "string") return reply.badRequest(result);
         return result ?? reply.badRequest("No current or upcoming programmes match the configured guide IDs");

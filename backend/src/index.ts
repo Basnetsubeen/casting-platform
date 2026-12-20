@@ -1,3 +1,5 @@
+import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
+import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
 import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
 import { registerTablets } from "./tablets.js";
@@ -55,7 +57,7 @@ import { HlsClient } from "./iptv/hls-client.js";
 import { registerIptvRoutes } from "./iptv/routes.js";
 import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
-import { registerIptvPlayback } from "./iptv/playback.js";
+import { registerIptvPlayback, IptvPlaybackDiagnostics } from "./iptv/playback.js";
 import { registerIptvHls } from "./iptv/hls-routes.js";
 
 const app = Fastify({ logger: true });
@@ -132,6 +134,9 @@ wirePms(app, {
 registerAudit(app);
 const journeys = new JourneyMeter();
 observe(app,journeys);
+const pageMeter = new JourneyMeter();
+const sessionMeter = new JourneyMeter();
+observePages(app, pageMeter, sessionMeter);
 registerUserRoutes(app);
 registerControllerRecovery(app, prisma);
 
@@ -374,6 +379,7 @@ const hlsClient = new HlsClient({
   url: process.env.IPTV_HLS_URL || undefined,
 });
 const alertEmail = registerAlertEmail(app, prisma);
+const playerReports = new IptvPlaybackDiagnostics();
 const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
@@ -382,7 +388,10 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), alertEmail.run, journeys);
+], now), alertEmail.run, journeys, async (snapshot,now) => ({
+  pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
+  channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
+}));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 startReporter(
@@ -400,9 +409,10 @@ startReporter(
   } },
   monitor.quality,
 );
-registerIptvPlayback(app, prisma, iptvHealth);
+registerIptvPlayback(app, prisma, iptvHealth, playerReports);
 registerIptvSettings(app, prisma, iptvHealth);
-registerIptvGuide(app, prisma);
+registerIptvGuide(app, prisma, Date.now, manualGuide);
+const guideSync = registerGuideSync(app, prisma);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();
@@ -985,6 +995,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
     void app.reconciler.runOnce();
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {
+      guideSync.start();
       iptvHealth.start();
       monitor.start();
       void app.pmsSync.runOnce();

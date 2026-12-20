@@ -55,3 +55,21 @@ For separate credentials use one scrape job per appliance with a unique job_name
 Metrics include the last committed sample time, watchdog mode, service state and aggregate signal counts. The service labels come from a fixed list. No incident details, room numbers, guest information or stream addresses are exported. Scraping performs no device requests or database queries.
 
 Run `sh verify.sh` from `deployment/monitoring` to exercise the rules locally with Docker. The rules use elapsed time independently of the console's observation counts. Configure notification routing and deduplication in your own Alertmanager before enabling paging. Installing the platform alone does not provision an external collector or send these alerts.
+
+## Automatic programme guides
+
+1. In **Operations → IPTV and radio**, give each TV and radio channel the matching XMLTV guide ID.
+2. An administrator with both `content.manage` and `config.manage` can save a direct HTTPS URL under **Programme guide**. For the first import, keep **Manual only**, save the feed and select **Sync now**. Check listings in Live TV. A successful import replaces the property guide.
+3. Choose an interval from 15 minutes to one day and save. The scheduler checks every minute and on startup. **Manual only** pauses automatic requests and leaves listings in place. An accepted manual upload supersedes an in-flight fetch and postpones the next scheduled run by one interval.
+
+The public URL field accepts a DNS name resolving to public IPv4 addresses on port 443. Use a credential-free path. For a private headend or a query token, supply `IPTV_XMLTV_URL` in the backend service environment and select **Use provisioned site feed**. The console only receives a marker for that source. The feed must use trusted HTTPS, respond directly without redirects and return XMLTV or gzip within 12 seconds. The download and expanded file are each limited to 8 MB. Include UTC offsets. The importer keeps up to 10,000 upcoming or current listings within seven days. Guests can browse up to 24 entries per channel over the next 12 hours.
+
+The scheduler stores status and a time-limited work claim in PostgreSQL. Network requests run outside the publication transaction. Invalid XML, missing matches and provider updates that would remove a mapped channel's existing or currently airing coverage leave the last saved guide in place. Retries start at five minutes and double up to the shorter of the schedule interval and 160 minutes. Check the last attempt and last success after any error. The audit log records operator requests and completed scheduler attempts.
+
+## Guest experience and channel quality
+
+In **Operations → Service monitor**, expand Casting, Guest Wi-Fi or TV home. Compare page requests with pairing, sign-in, room actions, proxy authorisation, Wi-Fi status and channel lists. These are API measurements. A slow request took at least two seconds. Refusals are tracked separately from server errors. Low traffic and missing readings limit what can be inferred.
+
+Channel quality compares the latest 15 minutes with the preceding 15. Starts and unavailable events count as attempts. Failover events are shown separately. Open **Needs review** to inspect signal checks, success rates, fallback frequency and listing expiry. Three or more failures or fallbacks affecting at least 20% of attempts warrant review. A five percentage point increase in failures also qualifies with at least ten attempts in both windows and two current failures. Signal trouble points to the headend or probe. A healthy signal with poor starts warrants checking conversion capacity, codecs and the TV network.
+
+Aggregate request windows and bounded playback history reset on process restart. The incident history persists. Repeated polling of the same guest observation does not confirm a fault. The service monitor also checks for overdue refreshes, repeated guide failures and mapped channels with under two hours of listings left. Alerts follow the existing local incident and configured notification paths. These diagnostics do not restart equipment or change a guest's channel.
