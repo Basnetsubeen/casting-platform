@@ -148,3 +148,24 @@ describe("dgramJoin", () => {
     again.close();
   });
 });
+
+it("rechecks only watched sources and prioritizes confirmation within the socket budget",async()=>{
+  const sources=Array.from({length:8},(_,i)=>"udp://239.1.1."+(i+1)+":5000");
+  const seen:string[]=[];
+  let active=0;
+  const probe=new Prober({concurrency:1,join:async group=>{
+    seen.push(group);
+    expect(++active).toBe(1);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+  }});
+  probe.setTargets({interfaceName:iface,sources});
+  probe.recheck([sources[6],sources[6],"udp://239.1.1.88:5000"]);
+  await probe.idle();
+  expect(seen[1]).toBe("239.1.1.7");
+  expect(new Set(seen).size).toBe(8);
+  expect(seen).toHaveLength(8);
+  probe.recheck([sources[0],sources[6]]);
+  await probe.idle();
+  expect(seen).toHaveLength(10);
+});

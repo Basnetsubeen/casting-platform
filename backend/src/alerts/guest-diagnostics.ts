@@ -105,6 +105,28 @@ export async function diagnoseChannels(snapshot: Snapshot, db: PrismaClient, hea
     const signal = health.view(channel);
     const primary = stale ? "unchecked" : signal.primary.status;
     const backup = !channel.backupSource ? null : stale ? "unchecked" : signal.backup?.status ?? "unchecked";
+    const inspect = (role:"primary"|"backup") => {
+      const feed = signal[role];
+      const key = "stream:"+id+":"+role;
+      const q = feed?.quality;
+      if (stale || !feed?.checkedAt || feed.status!=="healthy" || !q) {
+        if (role==="primary" || channel.backupSource) snapshot.skipped.push(key);
+        return null;
+      }
+      const reading = feed.checkedAt;
+      if (!q.faults.length && (q.lossPct===null || q.sound==="unchecked" || (kind==="TV" && q.picture==="unchecked"))) {
+        snapshot.skipped.push(key);
+      } else readings.set(key,reading);
+      if (q.faults.length) snapshot.conditions.push({
+        key,kind:"iptv",page:"iptv",severity:"warning",reading,
+        title:"Channel "+number+" · "+role+" · "+q.faults.join(", "),
+        detail:(q.faults.some(f=>f==="Packet loss" || f==="High jitter")
+          ? "Check multicast delivery and the headend uplink." : "Check the encoder and incoming programme.")+
+          (signal.qualitySwitch ? " Preferred feed is "+signal.qualitySwitch+"." : " Verify both feeds before switching."),
+      });
+      return {...q,checkedAt:reading};
+    };
+    const quality = {primary:inspect("primary"),backup:inspect("backup")};
     const sample = windows.get(id) ?? playerWindow();
     const player = assessPlayer(sample);
     const key = "player:"+id;
@@ -112,13 +134,15 @@ export async function diagnoseChannels(snapshot: Snapshot, db: PrismaClient, hea
     const advice = primary==="unhealthy" ? "Check the primary headend feed and interface."
       : primary==="unchecked" ? "Verify the probe and multicast interface before diagnosing playback."
       : backup==="unhealthy" ? "Restore the standby feed."
+      : quality.primary?.faults.length || quality.backup?.faults.length
+        ? "Check multicast delivery for loss or jitter. Check the encoder for picture and audio faults."
       : player.issue ? "Signal present. Check receiver codecs, conversion capacity and the TV network." : "";
     if (!sample.current.at) snapshot.skipped.push(key);
     else readings.set(key,reading);
     if (player.issue) snapshot.conditions.push({ key,kind:"iptv",page:"iptv",reading,
       severity:player.failed>=3 && !player.starts ? "critical":"warning",title:"Channel "+number+" · "+player.issue,
       detail:player.failed+" failures in "+player.attempts+" attempts and "+player.fallback+" failovers. "+advice });
-    return {number,name,kind,primary,backup,advice,...player,
+    return {number,name,kind,primary,backup,quality,qualitySwitch:stale ? undefined : signal.qualitySwitch,advice,...player,
       until:guideId ? horizon.get(guideId) ?? 0 : null};
   });
   const short = rows.filter(r=>r.until!==null && r.until < now + 2*3600000);

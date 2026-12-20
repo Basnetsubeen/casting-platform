@@ -42,6 +42,9 @@ type Channel = {
   first?: NodeJS.Timeout;
   retiring?: Promise<void>;
   pair?: Standby;
+  change?: (target: number) => void;
+  resume?: number;
+  retryAfter?: number;
   idle?: NodeJS.Timeout;
   log: { since: number; lines: number };
 };
@@ -115,6 +118,20 @@ export class Runner {
       this.launchPair(ch);
     } else this.launch(ch);
     return "started";
+  }
+
+  prefer(id: string, from: string, to: string): boolean {
+    const ch = this.channels.get(id);
+    if (!ch || ch.state !== "ready" || ch.retiring || ch.req.sources.length !== 2 ||
+        ch.req.sources[ch.index]?.url !== from || from === to) return false;
+    const target = 1 - ch.index;
+    if (ch.req.sources[target]?.url !== to) return false;
+    if (ch.pair) return ch.pair.prefer(target, this.now());
+    if (!ch.change || !ch.proc || this.now() < (ch.retryAfter ?? 0)) return false;
+    if (converts(ch.req, target) && !converts(ch.req, ch.index) && this.converting() >= this.resolvedMaxConversions()) return false;
+    ch.retryAfter = this.now() + 60000;
+    ch.change(target);
+    return true;
   }
 
   touch(id: string): void {
@@ -269,7 +286,9 @@ export class Runner {
     const next = () => {
       this.clearTimers(ch);
       ch.proc = null;
-      ch.index++;
+      // Give the previous working source one attempt if a cold handoff fails.
+      ch.index = ch.resume ?? ch.index + 1;
+      ch.resume = undefined;
       this.launch(ch);
     };
     // A hardware fault line can trail "exit" (ffmpeg dies within a second of a VAAPI init failure), so a hardware
@@ -295,16 +314,21 @@ export class Runner {
       if (hardware && !produced && HW_FAULT.test(line)) hwFault = true;
       this.logLine(ch, line);
     }).on("close", () => { stderrEnded = true; settle(); });
-    const advance = () => {
+    const advance = (target?: number) => {
       if (!current()) return;
       this.clearTimers(ch);
       ch.proc = null;
       ch.retiring = kill(proc);
       void ch.retiring.then(() => {
         ch.retiring = undefined;
-        if (this.channels.get(ch.id) === ch) next();
+        if (this.channels.get(ch.id) !== ch) return;
+        if (target === undefined) return next();
+        ch.resume = ch.index;
+        ch.index = target;
+        this.launch(ch);
       });
     };
+    ch.change = advance;
     let last = (startNumber ?? 0) - 1;
     const inspect = () => {
       if (!current()) return;
@@ -323,6 +347,7 @@ export class Runner {
       if (!produced) {
         ch.state = "ready";
         produced = true;
+        ch.resume = undefined;
         clearInterval(ch.poll);
         ch.poll = setInterval(inspect, 1000);
       }

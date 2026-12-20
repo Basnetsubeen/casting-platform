@@ -41,7 +41,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
       let report: Diagnostics | undefined;
       try { report = await diagnose?.(snapshot, now.valueOf()); }
       catch {
-        snapshot.skipped.push("experience:", "player:", "guide:");
+        snapshot.skipped.push("experience:", "player:", "stream:", "guide:");
         app.log.warn("Guest diagnostics unavailable");
       }
       if (telemetry.stale(now.valueOf())) engine = new AlertEngine();

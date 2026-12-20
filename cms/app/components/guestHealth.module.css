@@ -34,3 +34,8 @@
 .rows details[open] summary b:after {content:" −"}
 .rows details[open] summary {margin-bottom:14px}
 @media(max-width:850px){.times,.cards {grid-template-columns:1fr}.rows summary{grid-template-columns:1fr 1fr}}
+.signals {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:10px}
+.signals>div {padding:14px;background:#edf5f7;color:#183746;border-radius:10px;font-variant-numeric:tabular-nums}
+.signals small {float:right}
+.signals [data-warning=true] {background:#fff2e3;color:#833800}
+.signals strong {display:block;font-size:14px}

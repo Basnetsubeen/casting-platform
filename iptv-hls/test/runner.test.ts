@@ -54,6 +54,65 @@ describe("Runner", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("joins on fresh media in both directions and refuses unknown sources or stale standbys", async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ a.segment(100+i);b.segment(50+i);await vi.advanceTimersByTimeAsync(2000); }
+    expect(r.prefer("tv",A,A)).toBe(false);
+    expect(r.prefer("tv",A,"udp://239.1.1.8:1234")).toBe(false);
+    expect(r.prefer("tv",B,A)).toBe(false);
+    expect(r.prefer("tv",A,B)).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(r.status().channels[0].source).toBe(A);
+    a.segment(102);b.segment(52);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0].source).toBe(B);
+    expect(readFileSync(r.file("tv","seg2.ts")!,"utf8")).toContain(":52");
+    expect(r.prefer("tv",B,A)).toBe(true);
+    a.segment(103);b.segment(53);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0].source).toBe(A);
+    const list=readFileSync(r.file("tv","index.m3u8")!,"utf8");
+    expect(list.match(/#EXT-X-DISCONTINUITY\n/g)).toHaveLength(2);
+    expect(list.match(/seg\d+.ts/g)).toEqual(["seg0.ts","seg1.ts","seg2.ts","seg3.ts"]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(r.prefer("tv",A,B)).toBe(false);
+    await r.stopAll();
+  });
+
+  it("waits for fresh primary media if the preferred alternate exits between segments",async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ a.segment(i);b.segment(i);await vi.advanceTimersByTimeAsync(1000); }
+    expect(r.prefer("tv",A,B)).toBe(true);
+    b.segment(2);
+    await vi.advanceTimersByTimeAsync(500);
+    b.exit();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.state("tv")).toBe("ready");
+    a.segment(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0].source).toBe(A);
+    expect(readFileSync(r.file("tv","seg3.ts")!,"utf8")).toContain(":3");
+    await r.stopAll();
+  });
+
+  it("retains numbering on a cold switch and resumes if the replacement cannot start",async()=>{
+    const r=make();
+    r.start("tv",tv(A,B));
+    procs[0].produce(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.prefer("tv",A,B)).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(procs[1].startNumber).toBe(4);
+    procs[1].exit(1);
+    expect(r.status().channels[0].source).toBe(A);
+    expect(r.prefer("tv",A,B)).toBe(false);
+    await r.stopAll();
+  });
+
   it("publishes the advancing backup with one join, bounded old segments and no private paths", async () => {
     const r = make({ maxStandbys: 1 });
     r.start("tv", tv(A, B));

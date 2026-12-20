@@ -17,6 +17,12 @@ export function buildApp(prober: Prober) {
     prober.setTargets(parsed.data);
     return reply.code(204).send();
   });
+  app.post("/recheck", async (req, reply) => {
+    const sources = body.shape.sources.max(128).safeParse(req.body);
+    if (!sources.success) return reply.badRequest("invalid sources");
+    prober.recheck(sources.data);
+    return reply.code(204).send();
+  });
   app.get("/results", async () => ({ results: prober.results(), ...prober.info() }));
   return app;
 }

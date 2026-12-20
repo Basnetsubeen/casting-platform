@@ -13,7 +13,7 @@ class Feed {
   readonly proc: Proc;
   ended = false;
   segments: Segment[] = [];
-  private retiring?: Promise<void>;
+  retiring?: Promise<void>;
 
   constructor(readonly dir: string, spawn: SpawnFn, args: string[]) {
     mkdirSync(dir, { recursive: true });
@@ -60,6 +60,18 @@ export class Standby {
   private lastProgress: number;
   private onBackup = false;
   private ready = false;
+  private pending?: { index: number; number: number; until: number };
+
+  prefer(index: number, now: number) {
+    const feed = this.feeds[index];
+    const latest = feed?.latest;
+    if (!this.ready || index === Number(this.onBackup) || !latest || feed.ended || feed.retiring ||
+        feed.segments.length < 2 || now - latest.at >= Math.max(2600, latest.duration * 1300)) return false;
+    if (!this.pending || now >= this.pending.until) {
+      this.pending = { index, number: latest.number, until: now + Math.max(6000, latest.duration * 2000) };
+    }
+    return true;
+  }
 
   constructor(private dir: string, now: number, spawn: SpawnFn,
               args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>) {
@@ -81,6 +93,26 @@ export class Standby {
     const [primary, backup] = this.feeds;
     for (const feed of this.feeds) feed.sample(now);
     let join = false;
+    // A quality preference is advisory. Keep publishing until a new segment
+    // proves the alternate is advancing. Keep both workers for the return path.
+    if (this.pending) {
+      const { index, number, until } = this.pending;
+      const feed = this.feeds[index];
+      if (now >= until || feed.ended || feed.retiring || index === Number(this.onBackup)) this.pending = undefined;
+      else if (feed.latest && feed.latest.number > number) {
+        this.onBackup = Boolean(index);
+        this.cursor = feed.latest.number - 1;
+        join = true;
+        this.pending = undefined;
+      }
+    }
+    if (this.onBackup && !primary.ended && !primary.retiring && primary.latest?.at === now &&
+        (backup.ended || now - this.lastProgress >= Math.max(3200, (backup.latest?.duration ?? 2) * 1600))) {
+      this.onBackup = false;
+      this.cursor = primary.latest.number - 1;
+      this.pending = undefined;
+      join = true;
+    }
     if (!this.onBackup) {
       const a = primary.latest;
       const b = backup.latest;
@@ -99,6 +131,10 @@ export class Standby {
       }
     }
     const current = this.onBackup ? backup : primary;
+    // A quality handoff leaves the other worker running. An exit between
+    // primary segments must not tear down a recoverable playlist.
+    if (this.onBackup && backup.ended && !primary.ended && !primary.retiring &&
+        now - this.lastProgress < STALL_MS) return "backup";
     if (current.ended) return this.onBackup ? "failed" : this.ready ? "primary" : "starting";
     const fresh = current.segments.filter(s => s.number > this.cursor);
     if (fresh.length) {

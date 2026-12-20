@@ -1,3 +1,4 @@
+import type { StreamQuality } from "./quality.js";
 import {channelScope} from "../fleet/editions.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -10,9 +11,9 @@ import { getIptvSettings } from "./settings.js";
 import type { PlaysOn } from "./plays.js";
 import { parseSource } from "./source.js";
 
-export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
+export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null; quality?: StreamQuality };
 export type ChannelHealth = {
-  view(c: { id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
+  view(c: { kind?:string; id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup"; qualitySwitch?: "primary" | "backup" };
   outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean; convert: (src: string) => boolean };
   probeStale(): boolean;
   refreshTargets?(): Promise<void>;
@@ -67,9 +68,10 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
       return age >= 0 && age <= 7 * 60_000;
     };
     return rows.map(row => {
-      const { primary, backup, preferred } = health.view(row);
+      const { primary, backup, preferred, qualitySwitch } = health.view(row);
       let switchTo: "primary" | "backup" | undefined;
       if (canSwitch && row.backupSource && backup && recent(primary) && recent(backup)) {
+        switchTo = qualitySwitch;
         if (primary.status === "unhealthy" && backup.status === "healthy") switchTo = "backup";
         if (backup.status === "unhealthy" && primary.status === "healthy") switchTo = "primary";
       }

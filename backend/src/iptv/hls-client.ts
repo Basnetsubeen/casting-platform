@@ -50,6 +50,14 @@ export class HlsClient {
     return { status: res.status, headers, body: res.body ? Readable.fromWeb(res.body as never) : null };
   }
 
+  async prefer(id: string, from: string, to: string): Promise<boolean> {
+    try {
+      const res = await this.req("/channels/" + encodeURIComponent(id) + "/prefer", { method: "POST", body: { from, to } });
+      if (!res.ok) { await res.body?.cancel(); return false; }
+      return (await res.json() as { accepted?: boolean }).accepted === true;
+    } catch { return false; }
+  }
+
   async stop(id: string) {
     try { await (await this.req(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" })).body?.cancel(); } catch { /* best effort */ }
   }

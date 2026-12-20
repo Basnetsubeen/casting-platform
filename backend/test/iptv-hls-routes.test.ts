@@ -39,6 +39,7 @@ const db = {
   },
 };
 const hls = {
+  prefer: vi.fn(async () => true),
   status: vi.fn(async () => ({channels:[{id:"c1",state:"failed"}]})),
   start: vi.fn(async () => "started"),
   stop: vi.fn(async () => {}),
@@ -364,4 +365,24 @@ it("turning a channel's conversion off ends its playlist", async () => {
 it("the lineup query selects convert", async () => {
   await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: TV_IP });
   expect(db.iptvChannel.findMany.mock.calls[0][0]).toMatchObject({ select: { convert: true } });
+});
+
+it("coalesces concurrent viewers on an existing channel and keeps feed names private",async()=>{
+  const source=rows[0].source;
+  const backupSource="udp://239.1.1.2:1234";
+  const prior=health.view;
+  Object.assign(rows[0],{backupSource});
+  try {
+    const {url}=(await watch(TV_IP)).json();
+    health.view=c=>({...prior(c),qualitySwitch:"backup"});
+    plansOverride=()=>({playsOn:"all",order:[backupSource,source],aac:()=>true,convert:()=>false});
+    const responses=await Promise.all(Array.from({length:100},()=>live(url,TV_IP)));
+    expect(responses.every(r=>r.statusCode===200 && !r.body.includes("239."))).toBe(true);
+    expect(hls.prefer).toHaveBeenCalledTimes(1);
+    expect(hls.prefer).toHaveBeenCalledWith("c1",source,backupSource);
+    t+=11000;
+    plansOverride=()=>({playsOn:"all",order:[source],aac:()=>true,convert:()=>false});
+    await live(url,TV_IP);
+    expect(hls.prefer).toHaveBeenCalledTimes(1);
+  } finally {health.view=prior;rows[0].backupSource=null;}
 });

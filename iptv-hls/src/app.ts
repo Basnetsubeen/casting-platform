@@ -32,6 +32,12 @@ export function buildApp(runner: Runner) {
     runner.setMaxConversions(maxConversions);
     return { result: runner.start(req.params.id, start) };
   });
+  const source = z.string().refine(s => parseSource(s) !== null);
+  app.post<{ Params: { id: string } }>("/channels/:id/prefer", async (req, reply) => {
+    const input = z.object({ from: source, to: source }).strict().safeParse(req.body);
+    if (!input.success) return reply.badRequest("invalid preference");
+    return { accepted: runner.prefer(req.params.id, input.data.from, input.data.to) };
+  });
   app.get<{ Params: { id: string; file: string } }>("/channels/:id/:file", async (req, reply) => {
     const { id, file } = req.params;
     const state = runner.state(id);

@@ -22,6 +22,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   const now = opts.now ?? Date.now;
   // A channel nobody holds a ticket for is stopped at once, so zapping can't hoard iptv-hls slots.
   const tickets = new Tickets(now, (id) => { if (!tickets.hasChannel(id)) void hls.stop(id); });
+  const preferences = new Map<string, { to: string; until: number }>();
   const outsideLg = (c: Parameters<NonNullable<ChannelHealth["outsideLg"]>>[0], s: IptvSettings) => { const q = { ...c, convert: c.convert && s.maxConversions !== 0 }; return health.outsideLg?.(q) ?? noHealth.outsideLg!(q); };
   const refuse = async (req: FastifyRequest, reply: FastifyReply) => {
     const access = await guestAccess(app, db, req.ip);
@@ -115,6 +116,19 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       if (!channel || !plan || !playsOutsideLg(plan.playsOn)) {
         tickets.drop(ticket);
         return reply.notFound();
+      }
+      // Coalesce playlist refreshes from all viewers. The worker checks both
+      // endpoints against its original configuration before taking any action.
+      const target = health.view(channel).qualitySwitch;
+      if (target && channel.backupSource && plan.order.length === 2) {
+        const to = target === "backup" ? channel.backupSource : channel.source;
+        const from = target === "backup" ? channel.source : channel.backupSource;
+        const previous = preferences.get(channel.id);
+        if (plan.order[0] === to && (previous?.to !== to || previous.until <= now())) {
+          if (preferences.size >= 512) preferences.delete(preferences.keys().next().value!);
+          preferences.set(channel.id, { to, until: now() + 10000 });
+          void hls.prefer(channel.id, from, to);
+        }
       }
     }
     let upstream;

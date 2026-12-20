@@ -477,7 +477,7 @@ Provision the local verifier on the appliance before the first drill.
 
 ## IPTV on site
 
-The gateway runs `iptv-probe` (a host service, like `pms-service`). Every 5 minutes it joins each channel's multicast group for about 3 seconds and reports whether MPEG-TS packets arrived. The console shows this as channel health, and the TV uses it to pick the primary or backup source.
+The gateway runs `iptv-probe` on the host. It samples primary and backup multicast feeds in six-second windows and checks transport, decoded video and audio. Install FFmpeg with the filters listed in [Service monitoring](MONITORING.md#stream-quality-and-automatic-switching). Verify both feeds carry the same programme before enabling a channel. A backup can be selected during playback.
 
 Checklist for an install:
 

@@ -114,6 +114,21 @@ it.skipIf(!url)("runs timed XMLTV imports, retries failed feeds and protects man
     expect(rows[0].advice).toContain("codecs");
     expect(JSON.stringify(rows)).not.toContain("private-url");
     expect(snapshot.conditions[0].severity).toBe("critical");
+    const alerts=new AlertEngine();
+    const checkStream=async(at:number)=>{
+      const state=sample();
+      const result=await diagnoseChannels(state,db,{...noHealth,view:c=>({
+        primary:{status:"healthy",checkedAt:new Date(at).toISOString(),quality:{
+          method:"RTP",packets:500,missing:0,jitterMs:2,lossPct:0,picture:"black",sound:"present",
+          faults:c.id==="a"?["Black screen"]:[],confirmed:[]}},
+        backup:null,preferred:"primary"}),probeStale:()=>false},new IptvPlaybackDiagnostics(clock),at);
+      expect(JSON.stringify([state,result])).not.toContain("private-url");
+      expect(result[0].quality.primary?.picture).toBe("black");
+      return alerts.step(state,[],new Date(at));
+    };
+    expect(await checkStream(now)).toHaveLength(0);
+    expect(await checkStream(now)).toHaveLength(0);
+    expect(await checkStream(now+30000)).toMatchObject([{type:"open",condition:{key:"stream:a:primary"}}]);
     now+=15*60000;
     feed.mockResolvedValueOnce(xml("Partial",true));
     expect((await runner.run())?.failures).toBe(1);
