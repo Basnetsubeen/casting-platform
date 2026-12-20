@@ -1,5 +1,6 @@
 """Exercise a dedicated HLS process on the disposable four-port QA guest only."""
 from concurrent.futures import ThreadPoolExecutor
+import argparse
 import http.client
 import json
 import os
@@ -7,7 +8,6 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -38,22 +38,16 @@ def exercise(dist, target, independent=False):
         children.append(child)
         return child
 
-    # A worker thread represents one persistent player. The original
-    # sequential mode remains available to compare with previous releases.
-    client = threading.local()
-
     def query(path, body=None):
-        conn = getattr(client, "connection", None) or Local(sock, timeout=5)
-        if independent:
-            client.connection = conn
+        # Keep transport behaviour identical for both sampling modes.
+        conn = Local(sock, timeout=5)
         try:
             conn.request("PUT" if body else "GET", path, json.dumps(body) if body else None,
                          {"Content-Type": "application/json", "Connection": "close"})
             response = conn.getresponse()
             return response.status, response.read()
         finally:
-            if not independent:
-                conn.close()
+            conn.close()
 
     def relay():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
@@ -142,19 +136,15 @@ def exercise(dist, target, independent=False):
         def player(name):
             # Open each connection and read the healthy programme before
             # the cut, as a real TV or radio would do.
-            try:
-                assert segments(playlist(name))
-                barrier.wait(15)
-                assert cut.wait(15)
-                while time.monotonic() - fault < 40:
-                    result = read_backup(name)
-                    if result:
-                        return result
-                    time.sleep(.12)
-                raise AssertionError(name + " did not switch")
-            finally:
-                if getattr(client, "connection", None):
-                    client.connection.close()
+            assert segments(playlist(name))
+            barrier.wait(15)
+            assert cut.wait(15)
+            while time.monotonic() - fault < 40:
+                result = read_backup(name)
+                if result:
+                    return result
+                time.sleep(.12)
+            raise AssertionError(name + " did not switch")
 
         ready, samples, switched = {}, {}, {}
         def record(name, result):
@@ -196,8 +186,6 @@ def exercise(dist, target, independent=False):
         assert thread.is_alive() and tx.poll() is None
         print("RESULT", json.dumps(dict(cpuBusy=busy, primarySeconds=seen, backupSeconds=ready)), flush=True)
     finally:
-        if getattr(client, "connection", None):
-            client.connection.close()
         stopped.set()
         for child in reversed(children):
             child.terminate()
@@ -221,6 +209,10 @@ if __name__ == "__main__":
     assert not Path("/etc/casting-monitor-webhook.json").exists()
     for i in range(1, 5):
         assert Path(f"/sys/class/net/port{i}/address").read_text().strip() == f"52:54:00:00:11:0{i}"
-    dist = Path(sys.argv[1] if len(sys.argv) > 1 else "/opt/iptv-hls/dist")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dist", type=Path, nargs="?", default=Path("/opt/iptv-hls/dist"))
+    parser.add_argument("--independent", action="store_true",
+                        help="Poll TV and radio concurrently while tuning the silent channel")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="/run") as work:
-        exercise(dist, work, independent="--independent" in sys.argv[2:])
+        exercise(args.dist, work, independent=args.independent)

@@ -138,6 +138,18 @@ NICs, wait for slot confirmation and run the following from the checkout.
 vm_ssh 'python3 -u -' < os-image/tests/iptv-load.py
 ```
 
+For independent TV and radio measurements, use the following command.
+
+```sh
+vm_ssh 'python3 -u - --independent' < os-image/tests/iptv-load.py
+```
+
+In this mode each player reads a healthy playlist before the cut and polls
+on its own thread while a third channel starts. The default mode polls all
+three sequentially after the new tune request. Compare like modes across
+builds. Times include retrieving an actual media segment from the worker.
+They exclude player buffering, screen rendering and the hotel LAN.
+
 The test launches a separate worker on a private Unix socket in a temporary
 directory. It uses the installed runtime and distribution by default. To
 compare a build before packaging, copy its compiled `dist`, package.json and

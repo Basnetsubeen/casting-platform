@@ -541,10 +541,20 @@ Wait for the first probe cycle. Open [live TV and radio](http://localhost:5173/?
 | TV 3 | `udp://239.1.1.3:1234` |
 | Radio 10 | `udp://239.1.2.10:1234` |
 
-For a local failover drill, tune TV 1 and wait for both sources to be healthy. Run the commands below with the same project and file options used at startup. This pauses only synthetic primary delivery for ten seconds. The backup label should appear and playback should continue. A healthy backup remains selected until the session ends.
+### Check playback and automatic switching
+
+On the local development machine with Python 3, FFmpeg and FFprobe, close other localhost viewers and wait for existing streams to expire (about a minute). Use the local Docker context and run the command below from the checkout. Supply `--project NAME` if your Compose project is not named `castingplatform`.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.iptv-local.yml exec -T iptv-local sh -c 'touch /tmp/pause-330 && sleep 10 && unlink /tmp/pause-330'
+python3 deployment/iptv-local/check.py
+```
+
+The check verifies the isolated worker mounts and local API mapping. It tunes all four channels through the guest API and checks their codecs and decoded tones. It pauses only the synthetic TV 1 primary for ten seconds and checks for a discontinuity followed by the 550 Hz backup tone on the original ticket. The pause expires inside the simulator even if the host check is interrupted. These measurements end when the guest proxy delivers the segment. A player may continue showing buffered video during the switch.
+
+For a visual drill, tune TV 1 and wait for the primary label. Run this command with the same project and file options used at startup. Watch for the backup label. A healthy backup remains selected until the session ends.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.iptv-local.yml exec -T iptv-local sh -ec "mkdir /tmp/pause-330; trap 'rmdir /tmp/pause-330' EXIT; sleep 10"
 ```
 
 To remove the simulation, stop just `iptv-local` with the overlay included. Recreate only the backend with the original Compose files and without the IPTV overlay. The backend returns to its previous socket mounts. Keep the database and media volumes.
