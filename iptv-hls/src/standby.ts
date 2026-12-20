@@ -1,5 +1,6 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Arrival } from "./arrival.js";
 import type { Proc, SpawnFn } from "./runner.js";
 
 type Segment = { number: number; duration: number; at: number };
@@ -82,7 +83,8 @@ export class Standby {
   }
 
   constructor(private dir: string, now: number, spawn: SpawnFn,
-              args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>) {
+              args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>,
+              private arrival?: Arrival) {
     this.lastProgress = now;
     try {
       for (let i = 0; i < 2; i++) {
@@ -95,7 +97,15 @@ export class Standby {
     }
   }
 
-  async stop() { await Promise.all(this.feeds.map(feed => feed.stop(this.kill))); }
+  private closeArrival() {
+    this.arrival?.close();
+    this.arrival = undefined;
+  }
+
+  async stop() {
+    this.closeArrival();
+    await Promise.all(this.feeds.map(feed => feed.stop(this.kill)));
+  }
 
   sample(now: number): "starting" | "primary" | "backup" | "cold" | "failed" {
     const [primary, backup] = this.feeds;
@@ -124,18 +134,21 @@ export class Standby {
     if (!this.onBackup) {
       const a = primary.latest;
       const b = backup.latest;
+      if (a || primary.ended) this.closeArrival();
       // Require advancing standby media. Give slower GOPs more time to finish.
       const margin = this.stallLimit(primary);
       // Under CPU pressure two healthy workers can finish startup seconds
       // apart. Allow that skew until the primary cadence is established.
       const behind = a ? now - a.at >= (primary.segments.length < 3 ? Math.max(3200, margin) : margin)
-        : b && now - backup.segments[0].at >= 2200;
+        : b && (now - backup.segments[0].at >= 2200 ||
+          (this.arrival?.silent() && now - b.at < 500));
       if (b && backup.segments.length >= 2 && !backup.ended && now - b.at < Math.max(2600, b.duration * 1300) &&
           (!a || b.at > a.at + 400) && (primary.ended || behind)) {
         this.onBackup = true;
         join = this.sequence > 0;
         // Start at the first standby segment completed after the last primary.
         this.cursor = join && a ? (backup.segments.filter(s => s.at <= a.at + 400).at(-1)?.number ?? -1) : -1;
+        this.closeArrival();
         void primary.stop(this.kill);
       } else if ((primary.ended && backup.ended) || now - this.lastProgress >= (a ? STALL_MS : START_MS)) {
         return "cold";

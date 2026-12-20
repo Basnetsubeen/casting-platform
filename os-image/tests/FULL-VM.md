@@ -144,6 +144,11 @@ For independent TV and radio measurements, use the following command.
 vm_ssh 'python3 -u - --independent' < os-image/tests/iptv-load.py
 ```
 
+The default cold tune is radio. Repeat with
+`python3 -u - --independent --silent-kind TV` to check video startup as
+well. The test checks the downloaded backup segment for H.264 and AAC
+on TV and AAC alone on radio. Compare the same `silentKind` across runs.
+
 In this mode each player reads a healthy playlist before the cut and polls
 on its own thread while a third channel starts. The default mode polls all
 three sequentially after the new tune request. Compare like modes across
@@ -161,7 +166,7 @@ external streams or guests.
 The fixture encodes a 160 × 96, 12 fps test clip before applying pressure.
 Three bounded CPU loops run alongside a loopback multicast sender. TV and
 radio start on the primary. With both playing, the test cuts that group and
-tunes an additional radio channel with a silent primary. It verifies the
+tunes an additional channel with a silent primary. It verifies the
 backup media codecs, stream status, discontinuity and continued progress.
 A CPU busy fraction below 70% invalidates the run. Each RESULT contains
 the measured busy fraction and elapsed seconds to retrieve media. Times

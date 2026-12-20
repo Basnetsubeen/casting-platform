@@ -40,8 +40,8 @@ describe("Runner", () => {
   let root: string;
   let stubborn: boolean;
   let withStderr: boolean;
-  const make = (o: { maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
-    root, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { arrival?: ConstructorParameters<typeof Runner>[0]["arrival"]; maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
+    root, arrival: o.arrival, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); if (withStderr) p.stderr = new PassThrough(); procs.push(p); return p; },
   });
 
@@ -53,6 +53,63 @@ describe("Runner", () => {
     root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-"));
   });
   afterEach(() => vi.useRealTimers());
+
+  it.each(["TV", "RADIO"] as const)("starts %s from the second fresh segment on observed silence", async kind => {
+    const close = vi.fn();
+    const arrival = vi.fn(() => ({ silent: () => true, close }));
+    const runner = make({ arrival, maxStandbys: 1 });
+    runner.start("live", { ...tv(A, B), kind });
+    expect(arrival).toHaveBeenCalledWith(A, "10.0.0.2");
+    const [primary, backup] = procs;
+    await vi.advanceTimersByTimeAsync(2000);
+    backup.segment(0, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runner.state("live")).toBe("starting");
+    backup.segment(1, 1);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(runner.state("live")).toBe("ready");
+    expect(runner.status().channels[0].source).toBe(B);
+    expect(primary.signals).toContain("SIGTERM");
+    expect(close).toHaveBeenCalledOnce();
+    await runner.stopAll();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("keeps primary startup grace on traffic and closes the observer on primary output", async () => {
+    const close = vi.fn();
+    const runner = make({ arrival: () => ({ silent: () => false, close }), maxStandbys: 1 });
+    runner.start("live", tv(A, B));
+    const [primary, backup] = procs;
+    await vi.advanceTimersByTimeAsync(3000);
+    backup.segment(0, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    backup.segment(1, 1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runner.state("live")).toBe("starting");
+    primary.segment(0, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    primary.segment(1, 1);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(runner.status().channels[0].source).toBe(A);
+    expect(close).toHaveBeenCalledOnce();
+    await runner.stopAll();
+  });
+
+  it("does not use a stale alternate or leak an observer on a cancelled tune", async () => {
+    const close = vi.fn();
+    let silent = false;
+    const runner = make({ arrival: () => ({ silent: () => silent, close }), maxStandbys: 1 });
+    runner.start("live", tv(A, B));
+    procs[1].segment(0, 1);
+    await vi.advanceTimersByTimeAsync(750);
+    procs[1].segment(1, 1);
+    await vi.advanceTimersByTimeAsync(750);
+    silent = true;
+    await vi.advanceTimersByTimeAsync(125);
+    expect(runner.state("live")).toBe("starting");
+    await runner.stopAll();
+    expect(close).toHaveBeenCalledOnce();
+  });
 
   it("allows startup skew, then switches a stalled one-second feed in under two seconds",async()=>{
     const r=make({maxStandbys:1});

@@ -25,7 +25,7 @@ def counters():
     return sum(values), values[3] + values[4]
 
 
-def exercise(dist, target, independent=False):
+def exercise(dist, target, independent=False, silent_kind="RADIO"):
     root = Path(target)
     sock = str(root / "worker.sock")
     children = []
@@ -83,7 +83,8 @@ def exercise(dist, target, independent=False):
             raw = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
                                            "-of", "json", "pipe:0"], input=data, timeout=20)
             codecs = {s["codec_name"] for s in json.loads(raw)["streams"]}
-            assert codecs == ({"aac", "h264"} if name == "tv" else {"aac"}), (name, codecs)
+            video = name == "tv" or (name == "silent" and silent_kind == "TV")
+            assert codecs == ({"aac", "h264"} if video else {"aac"}), (name, codecs)
 
     try:
         worker = spawn("/usr/local/bin/node", str(dist / "index.js"), start_new_session=True,
@@ -158,7 +159,7 @@ def exercise(dist, target, independent=False):
                 barrier.wait(15)
             fault = time.monotonic()
             cut.set()
-            start("silent", "RADIO")
+            start("silent", silent_kind)
             while len(ready) < 3:
                 for name in names + ["silent"]:
                     if name in ready:
@@ -184,7 +185,7 @@ def exercise(dist, target, independent=False):
         busy = round(100 * (1 - (after[1] - before[1]) / (after[0] - before[0])), 1)
         assert all(p.poll() is None for p in load) and busy >= 70, busy
         assert thread.is_alive() and tx.poll() is None
-        print("RESULT", json.dumps(dict(cpuBusy=busy, primarySeconds=seen, backupSeconds=ready)), flush=True)
+        print("RESULT", json.dumps(dict(cpuBusy=busy, silentKind=silent_kind, primarySeconds=seen, backupSeconds=ready)), flush=True)
     finally:
         stopped.set()
         for child in reversed(children):
@@ -213,6 +214,8 @@ if __name__ == "__main__":
     parser.add_argument("dist", type=Path, nargs="?", default=Path("/opt/iptv-hls/dist"))
     parser.add_argument("--independent", action="store_true",
                         help="Poll TV and radio concurrently while tuning the silent channel")
+    parser.add_argument("--silent-kind", choices=("TV", "RADIO"), default="RADIO",
+                        help="Type of channel tuned after the primary is cut")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="/run") as work:
-        exercise(args.dist, work, independent=args.independent)
+        exercise(args.dist, work, independent=args.independent, silent_kind=args.silent_kind)

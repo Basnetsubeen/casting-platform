@@ -6,6 +6,7 @@ import path from "node:path";
 import readline from "node:readline";
 import type { Readable } from "node:stream";
 import type { Encoder } from "./encoder.js";
+import { watchArrival } from "./arrival.js";
 import { Standby } from "./standby.js";
 import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
 
@@ -51,6 +52,7 @@ type Channel = {
 
 export class Runner {
   private spawn: SpawnFn;
+  private arrival?: typeof watchArrival;
   private root: string;
   private now: () => number;
   private max: number;
@@ -67,10 +69,11 @@ export class Runner {
   private channels = new Map<string, Channel>();
   private stopping = new Map<string, Promise<void>>();
 
-  constructor(opts: { spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
+  constructor(opts: { arrival?: typeof watchArrival; spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
     ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number;
     encoder?: Encoder; maxStandbys?: number; cores?: number }) {
     this.spawn = opts.spawn ?? realSpawn;
+    this.arrival = opts.arrival ?? (!opts.spawn && !opts.testInput && process.platform === "linux" ? watchArrival : undefined);
     this.root = opts.root;
     this.now = opts.now ?? Date.now;
     this.max = opts.maxChannels;
@@ -231,7 +234,7 @@ export class Runner {
     rmSync(dir, { recursive: true, force: true });
     const pair = ch.pair = new Standby(dir, this.now(), this.spawn, (i, outDir) =>
       ffmpegArgs({ source: ch.req.sources[i].url, ifaceAddress: ch.addr, kind: ch.req.kind,
-        audioIsAac: ch.req.sources[i].audioIsAac, testInput: this.testInput, standby: true, outDir }), kill);
+        audioIsAac: ch.req.sources[i].audioIsAac, testInput: this.testInput, standby: true, outDir }), kill, this.arrival?.(ch.req.sources[0].url, ch.addr));
     ch.poll = setInterval(() => {
       let result: ReturnType<Standby["sample"]>;
       try {
