@@ -21,7 +21,11 @@ mv "$dest/catalog-base.tmp" "$dest/docker-compose.yml"
   echo 'version: "2.4"'
   # Keep at most two cold starts in flight. Compose v1 shares a semaphore
   # across nested workers, so a small COMPOSE_PARALLEL_LIMIT can deadlock.
-  sed -E -e '/^services:$/a\
+  # Weight the API above background containers under CPU contention.
+  # Relative shares leave unused CPU available to the rest of the appliance.
+  sed -E -e '/^  backend:$/a\
+    cpu_shares: 8192' \
+    -e '/^services:$/a\
   casting-proxy:\
     depends_on: [tv-landing]' \
     -e '/^  service-radius:$/a\
@@ -34,6 +38,7 @@ mv "$dest/catalog-base.tmp" "$dest/docker-compose.yml"
     -e 's@image: casting-services-([a-z]+):local@image: casting-platform/catalog-\1:appliance@' \
     "$root/docker-compose.services.yml"
 } > "$dest/docker-compose.override.yml"
+test "$(grep -c '^    cpu_shares: 8192$' "$dest/docker-compose.override.yml")" = 1
 test "$(grep -c 'image: casting-platform/catalog-' "$dest/docker-compose.override.yml")" = 3
 if grep -q 'build:' "$dest/docker-compose.override.yml"; then exit 1; fi
 if [[ ${OS_CONSOLE_TLS:-0} == 1 ]]; then

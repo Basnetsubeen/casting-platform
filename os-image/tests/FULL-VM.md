@@ -259,3 +259,17 @@ For a signed maintenance release that changes the root version and keeps the sam
 Keep a host copy of the baseline digest, serial boot sequence, per-sweep timings and catalogue start counters. Treat any missed service, automatic restart during steady-state stress, stale watchdog or missing final service as a failed run. The normal web deadline is seven seconds. Under Linux CPU pressure of at least 10 percent over ten seconds, a local web probe may take up to 22 seconds and a Unix socket probe up to 12. A slow response still needs a valid body. Infrastructure checks share one systemctl call. The 85-second service limit allows time for a single recovery command after a delayed sweep.
 
 For the failed trial, apply the unconfirmed firewall change immediately before reboot. Check the previous confirmed rule and absence of the temporary rule after fallback. A rollback is incomplete while the portal is restarting or the switch firewall is holding traffic. The gateway allows up to 90 seconds for an HTTP 200 readiness response with the expected guest subnet before retrying the transaction. Check that an unavailable or mismatched policy leaves the hold in place. After both upgrade and fallback, verify the saved operator stop before restarting FreeRADIUS. Repeat the load drill after the service inventory is healthy again.
+
+### Backend under scheduler contention
+
+The appliance catalogue overlay gives the backend 8192 relative CPU shares. This changes CPU scheduling under contention without reserving a CPU or changing watchdog deadlines. On a new installation and after an update, confirm the effective setting before the load drill. Run these commands only on the disposable guest.
+
+```bash
+set -eu
+id=$(docker ps -q --filter label=com.docker.compose.project=casting-platform --filter label=com.docker.compose.service=backend)
+test "${#id}" -eq 12
+test "$(docker inspect --format '{{.HostConfig.CpuShares}}' "$id")" = 8192
+python3 -u monitor-load.py
+```
+
+When testing per-device commissioning, keep the bootstrap password outside the image. In the disposable QEMU guest only, pipe it into a root-owned mode 0600 file at /run/qa/admin.secret on tmpfs through the authenticated test harness. Recreate the fixture after each reboot. Verify the commission record, console certificate, SSH host identity, application settings and LUKS UUID against the initial host-side evidence. Never include the password in test reports or command arguments.
