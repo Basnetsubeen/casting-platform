@@ -102,7 +102,13 @@ export default function PortalDesignPanel() {
     const {networkDesigns,...base}=form;
     const variant=networkDesigns?.[designIndex];
     const config = { ...base, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", ...variant, freePlan };
-    frame.current?.contentWindow?.postMessage({ type: "portal-preview", config, connected, method: previewMethod || form.primaryMethod }, origin);
+    if(variant?.access){
+      config.primaryMethod=variant.access;
+      config.methodTerms &&= variant.access==="terms";
+      config.methodCode &&= variant.access==="code";
+      config.methodRoom &&= variant.access==="room";
+    }
+    frame.current?.contentWindow?.postMessage({ type: "portal-preview", config, connected, method: variant?.access || previewMethod || form.primaryMethod }, origin);
   }, [form, freePlan, connected, origin, previewMethod,designIndex]);
 
   useEffect(send, [send]);
@@ -216,6 +222,12 @@ export default function PortalDesignPanel() {
                       onChange={e=>edit({[key]:e.target.value})}/></label>)}
                 <label>Theme<select className="input" value={row.theme} onChange={e=>edit({theme:e.target.value as PortalTheme})}>
                   <option value="light">Light</option><option value="dark">Dark</option></select></label>
+                <label>Network sign-in<select className="input" value={row.access??""} onChange={e=>edit({access:(e.target.value||undefined) as typeof row.access})}>
+                  <option value="">All hotel options</option>
+                  <option value="code" disabled={!form.methodCode}>Access code only</option>
+                  <option value="room" disabled={!form.methodRoom}>Room only</option>
+                  <option value="terms" disabled={!form.methodTerms||!freePlan}>Free Wi-Fi only</option>
+                </select></label>
                 <label>Layout<select className="input" value={row.layout} onChange={e=>edit({layout:e.target.value as PortalLayout})}>
                   {["cover","split","card"].map(l=><option key={l}>{l}</option>)}</select></label>
                 <button className="btn" type="button" onClick={()=>{set("networkDesigns",form.networkDesigns!.filter((_,j)=>i!==j));selectNetwork(-1)}}>Remove page</button>

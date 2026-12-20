@@ -25,6 +25,23 @@ const schema = z
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
             subnet: net.optional(),
+            uplink: z
+              .object({
+                target: ip,
+                port: z.number().int().min(1).max(65535),
+                weight: z.number().int().min(1).max(100),
+                tier: z.number().int().min(1).max(4),
+              })
+              .strict()
+              .optional(),
+            qos: z
+              .object({
+                downKbps: z.number().int().min(1000).max(10000000),
+                upKbps: z.number().int().min(1000).max(10000000),
+                priorityKbps: z.number().int().min(100).max(10000000),
+              })
+              .strict()
+              .optional(),
             preAuthHttps: z.array(ip).max(32).optional(),
             tags: z
               .array(z.object({ id: vid, subnet: net, pool }).strict())
@@ -144,11 +161,11 @@ export function checkPlan(c: PortsConfig): string[] {
     if (seen.has(key)) errors.push("Duplicate " + key);
     seen.add(key);
   }
-  for (const role of ["WAN", "HOTSPOT", "CORPORATE"])
-    if (ports.filter((p) => p.role === role).length !== 1)
-      errors.push(
-        "Assign exactly one " + ({ HOTSPOT: "guest", CORPORATE: "management" }[role] || role) + " port",
-      );
+  const wans = ports.filter((p) => p.role === "WAN");
+  if (!wans.length) errors.push("Assign at least one WAN port");
+  if (!ports.some((p) => p.role === "HOTSPOT")) errors.push("Assign at least one guest port");
+  if (ports.filter((p) => p.role === "CORPORATE").length !== 1)
+    errors.push("Assign exactly one management port");
   if (ports.filter((p) => p.role === "PMS").length > 1)
     errors.push("Only one dedicated PMS link is supported");
   const segments: { start: number; end: number; label: string }[] = [];
@@ -158,6 +175,10 @@ export function checkPlan(c: PortsConfig): string[] {
     once(name);
     const reject = (msg: string) => errors.push(name + " · " + msg);
     if (p.interfaceName !== name) reject("Invalid interface");
+    if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
+    if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
+    if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
+      reject("Set static addressing and a TCP health target for each WAN");
     const trunk = role === "VLAN_TRUNK";
     const access = !trunk && role !== "SPARE" && role !== "WAN";
     if (
@@ -208,22 +229,39 @@ export function checkPlan(c: PortsConfig): string[] {
       segments.push({ ...r, label: name + " " + cidr });
     }
   }
-  for (const addr of ports.find((p) => p.role === "HOTSPOT")?.preAuthHttps ?? []) {
-    once("HTTPS exception " + addr);
-    const n = numberOf(addr);
+  for (const wan of wans) {
+    if (!wan.uplink || !wan.staticWan) continue;
+    const { target } = wan.uplink;
+    const addr = range(target + "/32");
     if (
-      !range(addr + "/32").valid ||
-      /^(10\.|100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.|192\.(0\.|168\.|88\.99\.)|198\.(1[89]\.|51\.100\.)|203\.0\.113\.)/.test(
-        addr,
-      ) ||
-      segments.some((s) => n >= s.start && n <= s.end) ||
-      routes.some((r) => {
-        const d = range(r.destination);
-        return n >= d.start && n <= d.end;
-      })
+      !addr.valid ||
+      segments.some(
+        (s) =>
+          addr.value >= s.start &&
+          addr.value <= s.end &&
+          (!s.label.startsWith(wan.portId + " ") ||
+            [s.start, s.end, numberOf(wan.staticWan!.address.split("/")[0])].includes(addr.value)),
+      )
     )
-      errors.push("Pre-login HTTPS requires a public, non-site IPv4 address");
+      errors.push(wan.portId + " · Use a unicast probe on this WAN or beyond its gateway");
   }
+  for (const guest of ports.filter((p) => p.role === "HOTSPOT"))
+    for (const addr of guest.preAuthHttps ?? []) {
+      once(guest.portId + " HTTPS exception " + addr);
+      const n = numberOf(addr);
+      if (
+        !range(addr + "/32").valid ||
+        /^(10\.|100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.|192\.(0\.|168\.|88\.99\.)|198\.(1[89]\.|51\.100\.)|203\.0\.113\.)/.test(
+          addr,
+        ) ||
+        segments.some((s) => n >= s.start && n <= s.end) ||
+        routes.some((r) => {
+          const d = range(r.destination);
+          return n >= d.start && n <= d.end;
+        })
+      )
+        errors.push("Pre-login HTTPS requires a public, non-site IPv4 address");
+    }
   for (const [i, route] of routes.entries()) {
     const p = ports.find((p) => p.portId === route.portId);
     const link = p?.subnet ?? p?.staticWan?.address;

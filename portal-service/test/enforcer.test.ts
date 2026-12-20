@@ -175,3 +175,24 @@ describe("Enforcer.counters and lookup", () => {
     expect(await enforcer.lookup("10.10.40.20")).toBeNull();
   });
 });
+
+it("gates admissions on QoS and separates matching host numbers across guest ports",async()=>{
+  const extra={interfaceName:"port4",role:"HOTSPOT",subnet:"172.20.0.0/24",qos:{downKbps:8000,upKbps:2500,priorityKbps:5000}}
+  ports.push({interfaceName:"port3",role:"WAN"},extra)
+  await enforcer.start()
+  expect(enforcer.portalUrl("172.20.0.37")).toContain("172.20.0.1:")
+  const guest={...B,ip:"172.20.0.37"}
+  runner.failOn=c=>c.startsWith("tc class add dev ifb-port4")
+  await expect(enforcer.apply([A,guest])).rejects.toThrow(/shaping/)
+  const nft=()=>readFileSync(path.join(dir,"portal.nft"),"utf8")
+  expect(nft()).toContain(A.mac)
+  expect(nft()).not.toContain(guest.mac)
+  expect(nft()).toContain('iifname "port4" oifname "port3" ether saddr . ip saddr != @allowed_1 drop')
+  runner.failOn=null
+  runner.take()
+  await enforcer.apply([A,guest])
+  expect(nft()).toContain(guest.mac)
+  const commands=runner.take().join("\n")
+  expect(commands).toContain("dev ifb-port4 parent 1:ffff classid 1:25 htb rate 1kbit ceil 2500kbit prio 0")
+  expect(commands).toContain("dev port4 parent 1:ffff classid 1:25 htb rate 1kbit ceil 8000kbit prio 0")
+})

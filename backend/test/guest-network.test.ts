@@ -31,7 +31,8 @@ it("keeps both guest segments private during changes, admits only current leases
       JSON.stringify({
         headends: ["port1", "vlan403"],
         active: "10.0.0.0/22",
-        protected: ["10.0.0.0/22", "10.10.20.0/24"],
+        subnets:["10.0.0.0/22","172.20.0.0/24"],
+        protected: ["10.0.0.0/22","172.20.0.0/24", "10.10.20.0/24"],
       }),
     );
     expect(fromGuestWifi("::ffff:10.0.3.8")).toBe(true);
@@ -39,6 +40,8 @@ it("keeps both guest segments private during changes, admits only current leases
     expect(fromGuestWifi("10.10.20.4")).toBe(true);
     expect(inGuestSubnet("10.10.20.4")).toBe(false);
     expect(inGuestSubnet("10.0.1.8")).toBe(true);
+    expect(inGuestSubnet("172.20.0.12")).toBe(true);
+    expect(fromGuestWifi("172.20.0.12")).toBe(true);
     expect(allowedHeadend("port2")).toBe(false);
     expect(allowedHeadend("vlan403")).toBe(true);
   } finally {

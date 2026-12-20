@@ -51,10 +51,13 @@ beforeEach(setup);
 describe("GET /api/portal/config", () => {
   it("uses longest source prefix and never discloses other network designs",async()=>{
     const a={networkName:"Guest",subnet:"10.10.20.0/24",headline:"Lobby",welcomeText:"Hello",brandColor:"#442233",theme:"dark" as const,layout:"card" as const};
-    const b={...a,subnet:"10.10.20.32/28",headline:"Club"};
+    const b={...a,subnet:"10.10.20.32/28",headline:"Club",access:"code" as const};
     for(const bad of [[a,a],[{...a,subnet:"10.10.20.1/24"}],[{...a,methodTerms:true}]])
       expect(portalBody.safeParse({networkDesigns:bad}).success).toBe(false);
     await store.savePortalSettings({headline:"Default",networkDesigns:[b,a]});
+    expect((await signin({method:"terms"})).statusCode).toBe(403);
+    const club=await app.inject({url:"/api/portal/config",remoteAddress:GUEST_IP});
+    expect(club.json()).toMatchObject({methodCode:true,methodTerms:false,methodRoom:false,primaryMethod:"code"});
     for(const [remoteAddress,headline] of [[GUEST_IP,"Club"],["::ffff:10.10.20.37","Club"],["10.10.20.48","Lobby"],["10.11.1.1","Default"],["::1","Default"]]){
       const res=await app.inject({url:"/api/portal/config",remoteAddress,headers:{"x-forwarded-for":GUEST_IP}});
       expect(res.json().headline).toBe(headline);

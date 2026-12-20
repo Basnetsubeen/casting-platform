@@ -89,11 +89,29 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         if (port.staticWan)
           lines.push(
             "Address=" + port.staticWan.address,
-            "Gateway=" + port.staticWan.gateway,
+            ...(port.uplink ? [] : ["Gateway=" + port.staticWan.gateway]),
             ...port.staticWan.dns.map((v) => "DNS=" + v),
           );
         else lines.push("DHCP=ipv4");
         lines.push("IPForward=ipv4");
+        // Bind each health check to its provider even when the main default has failed over.
+        if (port.uplink && port.staticWan) {
+          const table = 12400 + Number(name.slice(4));
+          lines.push(
+            "",
+            "[Route]",
+            "Destination=0.0.0.0/0",
+            "Gateway=" + port.staticWan.gateway,
+            "GatewayOnLink=yes",
+            "Table=" + table,
+            "",
+            "[RoutingPolicyRule]",
+            "From=" + port.staticWan.address.split("/")[0] + "/32",
+            "To=" + port.uplink.target + "/32",
+            "Priority=" + table,
+            "Table=" + table,
+          );
+        }
       }
       const dhcp = (subnet: string, pool?: PortConfig["pool"]) => {
         if (!pool) return [];

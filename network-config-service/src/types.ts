@@ -19,6 +19,8 @@ export interface PortConfig {
   role: PortRole;
   mode: PortMode;
   vlanIds: number[];
+  uplink?: { target: string; port: number; weight: number; tier: number };
+  qos?: { downKbps: number; upKbps: number; priorityKbps: number };
   preAuthHttps?: string[];
   subnet?: string;
   tags?: { id: number; subnet: string; pool?: { start: string; end: string; lease: number } }[];

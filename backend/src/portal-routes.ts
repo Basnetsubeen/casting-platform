@@ -93,7 +93,14 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
   app.get("/api/portal/config", async (req,reply) => {
     reply.header("Cache-Control","private, no-store");
     const {networkDesigns,...base} = await portalSettings(app);
-    const settings = {...base,...selectDesign(networkDesigns ?? [],req.ip)};
+    const {access,...style}=selectDesign(networkDesigns ?? [],req.ip)??{};
+    const settings = {...base,...style};
+    if(access){
+      settings.primaryMethod=access;
+      settings.methodTerms &&= access==="terms";
+      settings.methodRoom &&= access==="room";
+      settings.methodCode &&= access==="code";
+    }
     const free = await app.wifi.freePlan();
     return {
       ...settings,
@@ -128,6 +135,8 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     const parsed = signinBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const settings = await portalSettings(app);
+    const access=selectDesign(settings.networkDesigns??[],req.ip)?.access;
+    if(access && parsed.data.method!==access)return reply.forbidden("This sign-in option is unavailable on this network.");
     const now = new Date();
 
     if (parsed.data.method === "terms") {

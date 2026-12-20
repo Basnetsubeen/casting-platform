@@ -239,3 +239,13 @@ describe("guest portal editor", () => {
     expect((await as("IT_TECHNICIAN", "GET", url)).json()).toMatchObject(changes);
   });
 });
+
+it("keeps sign-in available for a free-only guest segment", async () => {
+  const design = { networkName: "Lounge", subnet: "10.10.22.0/24", headline: "Welcome", welcomeText: "", brandColor: "#442233", theme: "dark", layout: "card", access: "terms" };
+  const save = (payload: unknown) => as("IT_TECHNICIAN", "PUT", "/api/wifi/portal", payload);
+  expect((await save({ networkDesigns: [design] })).statusCode).toBe(400);
+  const free = await plan({ isFreePlan: true });
+  expect((await save({ networkDesigns: [design] })).statusCode).toBe(200);
+  expect((await save({ methodTerms: false })).statusCode).toBe(400);
+  expect((await as("IT_TECHNICIAN", "PATCH", "/api/wifi/plans/" + free.id, { active: false })).statusCode).toBe(400);
+});

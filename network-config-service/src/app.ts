@@ -55,7 +55,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       timer = setInterval(() => {
         if (checking) return;
         checking = true;
-        void serial(() => gateway.recover())
+        void serial(async () => {
+          await gateway.recover();
+          await gateway.monitor();
+        })
           .catch((e) => app.log.error(e))
           .finally(() => {
             checking = false;

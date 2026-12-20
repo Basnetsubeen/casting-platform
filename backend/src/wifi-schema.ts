@@ -24,6 +24,7 @@ export const networkDesigns = z
             const [ip, prefix] = cidr.split("/");
             return z.ipv4().safeParse(ip).success && ipv4Number(ip) % 2 ** (32 - Number(prefix)) === 0;
           }, "Use an aligned IPv4 network with a prefix from /8 to /32"),
+        access: z.enum(["terms", "room", "code"]).optional(),
         headline: z.string().trim().min(1).max(64),
         welcomeText: z.string().trim().max(300),
         networkName: z.string().trim().min(1).max(32),
@@ -51,6 +52,24 @@ export function selectDesign(rows: z.infer<typeof networkDesigns>, source: strin
     }
   }
   return best;
+}
+
+export function unavailableNetwork(
+  settings: {
+    networkDesigns?: z.infer<typeof networkDesigns>;
+    methodRoom: boolean;
+    methodTerms: boolean;
+    methodCode: boolean;
+  },
+  free: boolean,
+) {
+  return settings.networkDesigns?.find(({ access }) =>
+    access === "terms"
+      ? !settings.methodTerms || !free
+      : access === "room"
+        ? !settings.methodRoom
+        : access === "code" && !settings.methodCode,
+  );
 }
 
 export const portalBody = z
