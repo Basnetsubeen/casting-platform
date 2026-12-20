@@ -347,9 +347,9 @@ export class Gateway {
           ]
         : [],
     );
-    for (const key of ["routes", "rules"] as const)
+    for (const key of ["routes", "rules", "addressLists"] as const)
       if (JSON.stringify(next[key]) !== JSON.stringify(current.config[key]))
-        changes.push(key + " · " + next[key]!.length);
+        changes.push(key + " · " + (next[key]?.length ?? 0));
     if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
     if (!changes.length) return error("There are no changes to apply.", 400);
     if (action === "saveDraft") {

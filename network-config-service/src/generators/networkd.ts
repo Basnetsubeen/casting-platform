@@ -95,6 +95,19 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         else lines.push("DHCP=ipv4");
         lines.push("IPForward=ipv4");
       }
+      const dhcp = (subnet: string, pool?: PortConfig["pool"]) => {
+        if (!pool) return [];
+        const start = numberOf(pool.start);
+        return [
+          "DHCPServer=yes",
+          "",
+          "[DHCPServer]",
+          "PoolOffset=" + (start - range(subnet).start),
+          "PoolSize=" + (numberOf(pool.end) - start + 1),
+          "DefaultLeaseTimeSec=" + pool.lease,
+          "MaxLeaseTimeSec=" + pool.lease,
+        ];
+      };
       if (port.subnet) lines.push(...lan(port.subnet));
       for (const tag of port.tags ?? []) {
         const vlan = "vlan" + tag.id;
@@ -113,29 +126,21 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "LinkLocalAddressing=no",
             "IPv6AcceptRA=no",
             ...lan(tag.subnet),
+            ...dhcp(tag.subnet, tag.pool),
             "",
           ].join("\n"),
         });
       }
-      if (port.pool && port.subnet) {
-        const start = numberOf(port.pool.start);
-        lines.push(
-          "DHCPServer=yes",
-          "",
-          "[DHCPServer]",
-          "PoolOffset=" + (start - range(port.subnet).start),
-          "PoolSize=" + (numberOf(port.pool.end) - start + 1),
-          "DefaultLeaseTimeSec=" + port.pool.lease,
-          "MaxLeaseTimeSec=" + port.pool.lease,
-        );
-      }
+      if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcp(port.subnet, port.pool));
       for (const route of config.routes ?? [])
         if (route.portId === name)
           lines.push(
             "",
             "[Route]",
             "Destination=" + route.destination,
-            "Gateway=" + route.gateway,
+            ...(route.alternate
+              ? [route.gateway, route.alternate].map((hop) => "MultiPathRoute=" + hop + "@" + name + " 1")
+              : ["Gateway=" + route.gateway]),
             "Metric=" + route.metric,
           );
       return [{ filename: "10-" + name + ".network", content: [...lines, ""].join("\n") }, ...files];

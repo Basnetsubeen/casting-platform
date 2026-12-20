@@ -4,6 +4,7 @@ import { QRCodeSVG } from "qrcode.react";
 import type { LandingPageData } from "../types/landing";
 import { RichDescription } from "../components/RichDescription";
 import { CastBrandIcon } from "../components/NavIcons";
+import { CastReel } from "./CastReel";
 import "./casting.css";
 
 type Props = {
@@ -48,6 +49,17 @@ export function EnterpriseCastingView({
   const valid = !preview && hasQr && !pairingLoading && !pairingFailed && pairingUrl && seconds > 0;
   const zoomed = !!valid && large;
   const hero = data.heroImageUrl?.trim() || data.backgroundImageUrl?.trim();
+  const program = data.castProgram;
+  const cinema = program?.format === "cinema" && program.slides.length > 0;
+  const reel = program?.slides.length ? (
+    <CastReel
+      key={JSON.stringify(program)}
+      program={program}
+      paused={paused || zoomed}
+      reduced={reduced}
+      fallback={cinema ? undefined : hero}
+    />
+  ) : null;
   const auto = count > 1 && !paused && !reduced && !zoomed;
   useEffect(() => {
     const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -128,10 +140,10 @@ export function EnterpriseCastingView({
             {[guestBanner || data.welcomeTitle, data.subtitle].filter(Boolean).join("  /  ")}
           </div>
           <h1>
-            Cast to this TV
+            {program?.heading || "Cast to this TV"}
             <CastBrandIcon />
           </h1>
-          {hero && <img className="cast-photo" src={hero} alt="" />}
+          {!cinema && (reel ?? (hero && <img className="cast-photo" src={hero} alt="" />))}
           <div className="cast-list">
             {sorted.map((step, i) => (
               <button
@@ -166,13 +178,14 @@ export function EnterpriseCastingView({
           )}
         </div>
         <footer>
-          {count > 1 && !reduced && (
+          {(count > 1 || !!reel) && !reduced && (
             <button onClick={() => pause(!paused)}>{paused ? "▶  Resume guide" : "Ⅱ  Pause guide"}</button>
           )}
           <span>{data.footerCredit ?? "Hotel Cast"}</span>
         </footer>
       </main>
       <aside>
+        {cinema && reel}
         <svg aria-hidden="true" className="cast-ripple" viewBox="-300 -300 600 600">
           {Array.from({ length: 22 }, (_, i) => (
             <circle key={i} cx={i * 1.7} cy={-i * 2.5} r={149 + i * 13} />
@@ -212,7 +225,9 @@ export function EnterpriseCastingView({
           <div className="cast-scan">
             <strong>{zoomed ? "Press OK to return" : "Scan with your phone"}</strong>
             {!zoomed && pairingCode && /^\d{4}$/.test(pairingCode) && (
-              <div className="cast-manual">Pairing code <b>{pairingCode}</b></div>
+              <div className="cast-manual">
+                Pairing code <b>{pairingCode}</b>
+              </div>
             )}
             <span>
               {!zoomed && "OK to enlarge  ·  "}New code in {Math.floor(seconds / 60)}:

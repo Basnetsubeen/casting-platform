@@ -55,6 +55,7 @@ export type PortalTheme = "light" | "dark";
 export type LogoAlign = "left" | "center" | "right";
 
 export type PortalSettings = {
+  networkDesigns?: { subnet:string; headline:string; welcomeText:string; networkName:string; brandColor:string; theme:PortalTheme; layout:PortalLayout }[];
   termsIntro: string;
   termsTitle: string;
   termsAccept: string;

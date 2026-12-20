@@ -22,7 +22,8 @@ type Port = {
   role: Role;
   mode: "ACCESS" | "TRUNK";
   vlanIds: number[];
-  tags?: { id: number; subnet: string }[];
+  tags?: { id: number; subnet: string; pool?: { start: string; end: string; lease: number } }[];
+  preAuthHttps?: string[];
   subnet?: string;
   internet?: boolean;
   staticWan?: { address: string; gateway: string; dns: string[] };
@@ -31,8 +32,16 @@ type Port = {
 type Plan = {
   version: 2;
   ports: Port[];
-  routes: { destination: string; gateway: string; metric: number; portId: string }[];
-  rules: { action: "accept" | "drop"; from: string; to: string; port: number; protocol: "tcp" | "udp" }[];
+  addressLists?: { name: string; entries: string[] }[];
+  routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
+  rules: {
+    destinationList?: string;
+    action: "accept" | "drop";
+    from: string;
+    to: string;
+    port: number;
+    protocol: "tcp" | "udp";
+  }[];
 };
 type State = {
   draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };
@@ -475,7 +484,10 @@ export default function GatewayPanel({
               <p>
                 Gateway <b>{address(p.subnet, 1)}</b>
                 {p.role === "HOTSPOT" &&
-                  " · Portal DHCP " + address(p.subnet, 10) + " – " + address(p.subnet, -6)}
+                  " · Portal DHCP " +
+                    (p.pool?.start ?? address(p.subnet, 10)) +
+                    " – " +
+                    (p.pool?.end ?? address(p.subnet, -6))}
               </p>
             )}
             {p.role === "PMS" && (
@@ -503,6 +515,40 @@ export default function GatewayPanel({
                       value={tag.subnet}
                       change={(x) => update((d, v) => (v.tags![i].subnet = x))}
                     />
+                    <label className={s.check}>
+                      <input
+                        type="checkbox"
+                        checked={!!tag.pool}
+                        onChange={(e) =>
+                          update((_, v) => {
+                            const t = v.tags![i];
+                            if (e.target.checked)
+                              t.pool = {
+                                start: address(t.subnet, 2),
+                                end: address(t.subnet, -2),
+                                lease: 86400,
+                              };
+                            else delete t.pool;
+                          })
+                        }
+                      />
+                      Serve DHCP on VLAN {tag.id}
+                    </label>
+                    {tag.pool &&
+                      (["start", "end", "lease"] as const).map((k) => (
+                        <Field
+                          key={k}
+                          title={k === "lease" ? "Lease (seconds)" : "Pool " + k}
+                          value={tag.pool![k]}
+                          change={(x) =>
+                            update((_, v) => {
+                              const pool = v.tags![i].pool!;
+                              if (k === "lease") pool.lease = Number(x);
+                              else pool[k] = x;
+                            })
+                          }
+                        />
+                      ))}
                     <button
                       disabled={p.tags!.length === 1}
                       onClick={() =>
@@ -530,7 +576,26 @@ export default function GatewayPanel({
                 </button>
               </>
             )}
-            {["LAN", "IPTV", "CORPORATE"].includes(p.role) && (
+            {p.role === "HOTSPOT" && (
+              <>
+                <Field
+                  title="Pre-login HTTPS passthrough"
+                  hint="Public IPv4 hosts, comma separated"
+                  value={p.preAuthHttps?.join(",") ?? ""}
+                  change={(x) =>
+                    update((_, v) => {
+                      if (x.trim()) v.preAuthHttps = x.split(",").map((a) => a.trim());
+                      else delete v.preAuthHttps;
+                    })
+                  }
+                />
+                <p>
+                  Optional. Guests can reach TCP 443 on these dedicated public IPs before sign-in without plan
+                  limits. Avoid shared hosting. WAN firewall blocks still apply.
+                </p>
+              </>
+            )}
+            {["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(p.role) && (
               <>
                 <label className={s.check}>
                   <input
@@ -548,7 +613,9 @@ export default function GatewayPanel({
                       })
                     }
                   />
-                  Serve DHCP on this network
+                  {p.role === "HOTSPOT"
+                    ? "Customise portal DHCP range and lease"
+                    : "Serve DHCP on this network"}
                 </label>
                 {p.pool && (
                   <div className={s.grid}>
@@ -578,6 +645,10 @@ export default function GatewayPanel({
         {tab === 1 && (
           <>
             <h2>Static routes</h2>
+            <p>
+              For equal-cost load balancing, add a second router on the same link. Both routers must be
+              reachable. This does not monitor router health.
+            </p>
             <p>WAN supplies the default route. Choose a directly connected next hop for remote networks.</p>
             {plan.routes.map((r, i) => (
               <div key={i} className={s.row}>
@@ -606,6 +677,16 @@ export default function GatewayPanel({
                   title="Next hop"
                   value={r.gateway}
                   change={(x) => update((d) => (d.routes[i].gateway = x))}
+                />
+                <Field
+                  title="Second next hop (optional)"
+                  value={r.alternate ?? ""}
+                  change={(x) =>
+                    update((d) => {
+                      if (x) d.routes[i].alternate = x;
+                      else delete d.routes[i].alternate;
+                    })
+                  }
                 />
                 <Field
                   title="Metric"
@@ -653,6 +734,53 @@ export default function GatewayPanel({
                   </label>
                 ))}
             </div>
+            <h3>Destination address lists</h3>
+            <p>
+              Group IPv4 hosts and subnets for reuse. Separate them with commas. Allow rules can only target
+              addresses on the selected network.
+            </p>
+            {plan.addressLists?.map((list, i) => (
+              <div key={i} className={s.row}>
+                <Field
+                  title="List name"
+                  hint="PMS_servers"
+                  value={list.name}
+                  change={(x) =>
+                    update((d) => {
+                      if (list.name)
+                        for (const rule of d.rules)
+                          if (rule.destinationList === list.name) rule.destinationList = x;
+                      d.addressLists![i].name = x;
+                    })
+                  }
+                />
+                <Field
+                  title="Addresses or networks"
+                  hint="10.15.0.2,10.15.0.8/30"
+                  value={list.entries.join(",")}
+                  change={(x) =>
+                    update((d) => {
+                      d.addressLists![i].entries = x.split(",").map((v) => v.trim());
+                    })
+                  }
+                />
+                <button
+                  disabled={plan.rules.some((r) => r.destinationList === list.name)}
+                  onClick={() => update((d) => d.addressLists!.splice(i, 1))}
+                >
+                  Remove list
+                </button>
+              </div>
+            ))}
+            <button
+              onClick={() =>
+                update((d) => {
+                  (d.addressLists ??= []).push({ name: "", entries: [] });
+                })
+              }
+            >
+              Add address list
+            </button>
             <h3>Service exceptions</h3>
             <p>
               Open a destination service from management, or block a service on an internet link. Established
@@ -703,6 +831,55 @@ export default function GatewayPanel({
                     value={r.port}
                     change={(x) => update((d) => (d.rules[i].port = Number(x)))}
                   />
+                  <label>
+                    Destinations
+                    <select
+                      value={r.destinationList ?? ""}
+                      onChange={(e) =>
+                        update((d) => {
+                          if (e.target.value) d.rules[i].destinationList = e.target.value;
+                          else delete d.rules[i].destinationList;
+                        })
+                      }
+                    >
+                      <option value="">Entire target network</option>
+                      {plan.addressLists?.map(
+                        (l, j) =>
+                          l.name && (
+                            <option key={j} value={l.name}>
+                              {l.name}
+                            </option>
+                          ),
+                      )}
+                    </select>
+                  </label>
+                  <label>
+                    Service preset
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const [protocol, port] = e.target.value.split("/");
+                        update((d) => Object.assign(d.rules[i], { protocol, port: Number(port) }));
+                      }}
+                    >
+                      <option value="">Choose service…</option>
+                      {Object.entries({
+                        HTTPS: "tcp/443",
+                        HTTP: "tcp/80",
+                        DNS: "udp/53",
+                        NTP: "udp/123",
+                        SNMP: "udp/161",
+                        RADIUS: "udp/1812",
+                        RTSP: "tcp/554",
+                        SSH: "tcp/22",
+                      }).map(([name, v]) => (
+                        <option key={name} value={v}>
+                          {name} · {v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button onClick={() => update((d) => d.rules.splice(i, 1))}>Remove rule</button>
                 </div>
               );

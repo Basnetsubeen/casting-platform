@@ -93,7 +93,7 @@ export class Enforcer implements EnforcerLike {
   private async enforce(entries: AllowEntry[], confirmed: boolean): Promise<void> {
     const net = guestNetFrom(await this.readPorts());
     if(entries.some(e=>!inSubnet(e.ip,net.subnet)))throw Error("Device outside current guest subnet");
-    if (!this.net || this.net.subnet!==net.subnet || this.net.guestIf !== net.guestIf || this.net.wanIf !== net.wanIf) await this.setup(net);
+    if (JSON.stringify(this.net)!==JSON.stringify(net)) await this.setup(net);
     await this.loadNft(net, entries);
 
     const next = new Map(entries.map((e) => [e.ip, e]));

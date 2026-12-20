@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {ArrowUpRight,Cast,Radio,MonitorPlay} from "lucide-react";
 import { useEffect, useState } from "react";
+import CastingInsights from "./CastingInsights";
 import LandingEditor from "../LandingEditor";
 import RoomTablets from "./RoomTablets";
 import WakeUpCallsPanel from "./guest/WakeUpCallsPanel";
@@ -127,8 +128,9 @@ function CastControllerPanel({ token }: { token: string }) {
         <p>{error?"Status unavailable":sessions.length+" active sessions"}</p>
         <Link className="btn" href="/devices?section=casting">Inspect receivers <ArrowUpRight size={16}/></Link>
       </div>
+      <CastingInsights token={token}/>
       <p style={{ color: "var(--muted)" }}>
-        Every active Chromecast session on the property, live.
+        Active casting sessions
       </p>
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       <div style={{ overflowX: "auto", background: "white", borderRadius: "8px", marginTop: "12px" }}>

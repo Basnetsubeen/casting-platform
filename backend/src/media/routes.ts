@@ -54,7 +54,7 @@ export function parseRange(header: string | undefined, size: number): { start: n
   return { start, end: Math.min(end, size - 1) };
 }
 
-export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string }) {
+export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; castSlides?:()=>Promise<{url:string}[]> }) {
   // Own plugin scope, so the octet-stream parser and error handler don't reach other routes.
   app.register(async (app) => {
     const { dir } = opts;
@@ -62,7 +62,10 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string })
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const usage = async (target: { kind: "item" | "playlist"; id: string }) => {
       const [items, playlists, classes, themes] = await Promise.all([app.media.items(), app.media.playlists(), app.tv.classes(), app.tv.themes()]);
-      return mediaUsage(target, { items, playlists, classes, themes });
+      const lines=mediaUsage(target, { items, playlists, classes, themes });
+      if(target.kind==="item" && opts.castSlides && (await opts.castSlides()).some(s=>s.url==="/media/files/"+target.id))
+        lines.push("Casting page");
+      return lines;
     };
     const inUse = (reply: FastifyReply, lines: string[]) => reply.code(409).send({ message: "Still in use: " + lines.join("; "), usedBy: lines });
     const playlistError = async (kind: Playlist["kind"], ids: string[]) => {

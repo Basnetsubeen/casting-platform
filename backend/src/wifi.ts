@@ -166,6 +166,7 @@ export type PortalTheme = (typeof PORTAL_THEMES)[number];
 
 /** The guest portal's look and sign-in options (Configuration → Guest Wi-Fi → Portal design). */
 export type PortalSettings = {
+  networkDesigns?: { subnet:string; headline:string; welcomeText:string; networkName:string; brandColor:string; theme:PortalTheme; layout:PortalLayout }[];
   termsIntro: string;
   termsTitle: string;
   termsAccept: string;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  inSubnet,
   classMinor,
   dnsmasqConf,
   guestNetFrom,
@@ -20,6 +21,23 @@ const net = guestNetFrom(ports);
 const A = { mac: "aa:bb:cc:dd:ee:01", ip: "10.10.20.37", downKbps: 10000, upKbps: 5000 };
 
 describe("guestNetFrom", () => {
+  it("compares unsigned IPv4 addresses on high-bit hotel subnets",()=>{
+    for (const prefix of ["172.20.1.","192.168.55."]) {
+      const subnet=prefix+"0/24";
+      const n=guestNetFrom([ports[0],{...ports[1],subnet,pool:{start:prefix+"20",end:prefix+"50",lease:600}}]);
+      expect(inSubnet(n.poolStart,subnet)).toBe(true);
+      expect(inSubnet("10.0.0.1",subnet)).toBe(false);
+    }
+  });
+  it("serves the selected scope and passes only listed WAN HTTPS before login",()=>{
+    const guest={...ports[1],pool:{start:"10.10.20.50",end:"10.10.20.80",lease:1800},preAuthHttps:["8.8.8.8"]};
+    const customized=guestNetFrom([ports[0],guest]);
+    expect(dnsmasqConf(customized)).toContain("dhcp-range=10.10.20.50,10.10.20.80,255.255.255.0,1800s");
+    expect(nftRuleset(customized,[])).toContain('iifname "port2" oifname "port1" ip saddr 10.10.20.0/24 ip daddr { 8.8.8.8 } tcp dport 443 accept');
+    expect(nftRuleset(net,[])).not.toContain("tcp dport 443 accept");
+    guest.pool.end="10.10.21.1";
+    expect(()=>guestNetFrom([ports[0],guest])).toThrow();
+  });
   it("derives the guest network from the port roles", () => {
     expect(net).toEqual({
       guestIf: "port2",

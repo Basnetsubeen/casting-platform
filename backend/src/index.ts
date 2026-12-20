@@ -15,6 +15,8 @@ import { collect } from "./alerts/checks.js";
 import { registerAlertEmail } from "./alerts/email.js";
 import { registerCastPairing } from "./cast-pairing.js";
 import os from "node:os";
+import {castProgram,castProgramKey,readCastProgram} from "./cast-program.js";
+import {registerCastingInsights} from "./casting-insights.js";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
 import { requirePermission } from "./auth.js";
@@ -226,6 +228,7 @@ app.put(
   },
 );
 
+registerCastingInsights(app,prisma);
 registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber });
 
 app.post(
@@ -368,7 +371,7 @@ const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
-registerMediaRoutes(app, { dir: MEDIA_DIR });
+registerMediaRoutes(app, { dir: MEDIA_DIR, castSlides: async ()=>(await readCastProgram(prisma)).slides });
 const iptvHealth = new ProbeHealth({
   socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
   url: process.env.IPTV_PROBE_URL || undefined,
@@ -419,6 +422,7 @@ setInterval(() => {
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({
+  castProgram:castProgram.optional(),
   hotelName: z.string().optional(),
   subtitle: z.string().optional(),
   welcomeTitle: z.string().optional(),
@@ -500,7 +504,7 @@ app.get("/api/landing-page", async () => {
     });
   }
 
-  return landingPage;
+  return {...landingPage,castProgram:await readCastProgram(prisma)};
 });
 
 app.put(
@@ -521,13 +525,25 @@ app.put(
       });
     }
 
-    const updated = await prisma.hotelLandingPage.update({
-      where: { id: landingPage.id },
-      data: { ...parsed.data, tvNavItems: jsonOrNull(parsed.data.tvNavItems) },
-      include: { instructions: { orderBy: { sortOrder: "asc" } } },
+    const {castProgram:program,...fields}=parsed.data;
+    const pageId=landingPage.id;
+    return prisma.$transaction(async tx=>{
+      if(program){
+        const local=program.slides.filter(s=>s.url.startsWith("/media/files/"));
+        if(local.length){
+          const files=await tx.mediaGallery.findMany({where:{uploaded:true,isActive:true,url:{in:local.map(s=>s.url)}},select:{url:true,type:true}});
+          if(local.some(s=>!files.some(f=>f.url===s.url && f.type===s.type)))
+            throw app.httpErrors.badRequest("Select active uploads with the correct media type.");
+        }
+        await tx.siteConfig.upsert({where:{id:castProgramKey},create:{id:castProgramKey,payload:program},update:{payload:program}});
+      }
+      const updated = await tx.hotelLandingPage.update({
+        where: { id: pageId },
+        data: { ...fields, tvNavItems: jsonOrNull(fields.tvNavItems) },
+        include: { instructions: { orderBy: { sortOrder: "asc" } } },
+      });
+      return {...updated,castProgram:program ?? await readCastProgram(tx)};
     });
-
-    return updated;
   },
 );
 

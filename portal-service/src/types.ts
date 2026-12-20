@@ -4,6 +4,8 @@ export interface GuestNet {
   wanIf: string;
   gatewayIp: string;
   subnet: string;
+  preAuthHttps?: string[];
+  lease?:number;
   poolStart: string;
   poolEnd: string;
   portalUrl: string;
@@ -19,6 +21,8 @@ export interface AllowEntry {
 
 export interface PortRoleEntry {
   role: string;
+  preAuthHttps?: string[];
+  pool?: {start:string;end:string;lease:number};
   subnet?: string;
   interfaceName: string;
 }

@@ -19,7 +19,7 @@ const template = planBody
 export const wireless = z
   .object({
     design: portalBody
-      .omit({ roomPlanId: true, networkName: true, hotelName: true })
+      .omit({ networkDesigns: true, roomPlanId: true, networkName: true, hotelName: true })
       .extend({
         logoAssetId: assetId.nullable().optional(),
         backgroundAssetId: assetId.nullable().optional(),
@@ -43,7 +43,7 @@ const savedPlan = planBody
   .strict();
 export const snapshot = z
   .object({
-    portal: portalBody.required().strict(),
+    portal: portalBody.required().partial({networkDesigns:true}).strict(),
     plans: z.array(savedPlan).max(500),
     revision: z.number().int().nonnegative(),
   })

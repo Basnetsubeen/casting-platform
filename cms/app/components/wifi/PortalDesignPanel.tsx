@@ -56,6 +56,7 @@ export default function PortalDesignPanel() {
   const [photoMax, setPhotoMax] = useState(1920);
   const frame = useRef<HTMLIFrameElement>(null);
   const [saved, setSaved] = useState<PortalSettings | null>(null);
+  const [designIndex,selectNetwork]=useState(-1);
   const [tab, setTab] = useState("Style");
   const [connected, setConnected] = useState(false);
   const [previewMethod, setPreviewMethod] = useState<PortalSettings["primaryMethod"] | "">("");
@@ -98,9 +99,11 @@ export default function PortalDesignPanel() {
 
   const send = useCallback(() => {
     if (!form) return;
-    const config = { ...form, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", freePlan };
+    const {networkDesigns,...base}=form;
+    const variant=networkDesigns?.[designIndex];
+    const config = { ...base, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", ...variant, freePlan };
     frame.current?.contentWindow?.postMessage({ type: "portal-preview", config, connected, method: previewMethod || form.primaryMethod }, origin);
-  }, [form, freePlan, connected, origin, previewMethod]);
+  }, [form, freePlan, connected, origin, previewMethod,designIndex]);
 
   useEffect(send, [send]);
   useEffect(() => {
@@ -191,6 +194,40 @@ export default function PortalDesignPanel() {
         </div>
         <fieldset disabled={busy} className="ps-options">
         <section hidden={tab !== "Style"} data-tab="Style">
+          <details>
+            <summary>Network-specific pages · {form.networkDesigns?.length ?? 0}</summary>
+            <p>Match the guest’s source IPv4 address. The most specific subnet wins. Other guests see the default page. Sign-in rules, plans and rates stay the same.</p>
+            <label>Live preview
+              <select className="input" value={designIndex} onChange={e=>selectNetwork(Number(e.target.value))}>
+                <option value={-1}>Default design</option>
+                {form.networkDesigns?.map((d,i)=><option key={i} value={i}>{d.networkName} · {d.subnet}</option>)}
+              </select>
+            </label>
+            {form.networkDesigns?.map((row,i)=>{
+              const edit=(patch:Partial<typeof row>)=>{
+                set("networkDesigns",form.networkDesigns!.map((r,j)=>j===i?{...r,...patch}:r)); selectNetwork(i);
+              };
+              return <fieldset key={i} style={{display:"grid",gap:10,margin:"16px 0",borderLeft:"4px solid "+row.brandColor,padding:12}}>
+                <legend>Network {i+1}</legend>
+                {(["subnet","networkName","headline","welcomeText","brandColor"] as const).map((key,j)=>
+                  <label key={key}>{["Source subnet","Network name","Headline","Welcome message","Brand colour"][j]}
+                    <input className="input" value={row[key]} type={key==="brandColor"?"color":"text"}
+                      maxLength={[18,32,64,300,7][j]} placeholder={j===0?"10.10.20.128/25":undefined}
+                      onChange={e=>edit({[key]:e.target.value})}/></label>)}
+                <label>Theme<select className="input" value={row.theme} onChange={e=>edit({theme:e.target.value as PortalTheme})}>
+                  <option value="light">Light</option><option value="dark">Dark</option></select></label>
+                <label>Layout<select className="input" value={row.layout} onChange={e=>edit({layout:e.target.value as PortalLayout})}>
+                  {["cover","split","card"].map(l=><option key={l}>{l}</option>)}</select></label>
+                <button className="btn" type="button" onClick={()=>{set("networkDesigns",form.networkDesigns!.filter((_,j)=>i!==j));selectNetwork(-1)}}>Remove page</button>
+              </fieldset>;
+            })}
+            <button className="btn" type="button" disabled={(form.networkDesigns?.length ?? 0)>=32}
+              onClick={()=>{
+                const {networkName,headline,welcomeText,brandColor,theme,layout}=form;
+                selectNetwork(form.networkDesigns?.length ?? 0);
+                set("networkDesigns",[...(form.networkDesigns ?? []),{subnet:"",networkName,headline,welcomeText,brandColor,theme,layout}]);
+              }}>Add network page</button>
+          </details>
           <h2>Choose a look</h2>
           <div className="ps-looks">
             {([

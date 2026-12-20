@@ -1,3 +1,4 @@
+import {portalBody} from "../src/wifi-schema.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -48,6 +49,19 @@ const signin = (payload: unknown, ip = GUEST_IP) =>
 beforeEach(setup);
 
 describe("GET /api/portal/config", () => {
+  it("uses longest source prefix and never discloses other network designs",async()=>{
+    const a={networkName:"Guest",subnet:"10.10.20.0/24",headline:"Lobby",welcomeText:"Hello",brandColor:"#442233",theme:"dark" as const,layout:"card" as const};
+    const b={...a,subnet:"10.10.20.32/28",headline:"Club"};
+    for(const bad of [[a,a],[{...a,subnet:"10.10.20.1/24"}],[{...a,methodTerms:true}]])
+      expect(portalBody.safeParse({networkDesigns:bad}).success).toBe(false);
+    await store.savePortalSettings({headline:"Default",networkDesigns:[b,a]});
+    for(const [remoteAddress,headline] of [[GUEST_IP,"Club"],["::ffff:10.10.20.37","Club"],["10.10.20.48","Lobby"],["10.11.1.1","Default"],["::1","Default"]]){
+      const res=await app.inject({url:"/api/portal/config",remoteAddress,headers:{"x-forwarded-for":GUEST_IP}});
+      expect(res.json().headline).toBe(headline);
+      expect(res.json()).not.toHaveProperty("networkDesigns");
+      expect(res.headers["cache-control"]).toContain("no-store");
+    }
+  });
   it("returns defaults merged with saved settings and the free plan", async () => {
     await store.savePortalSettings({ hotelName: "Hotel Lumen", brandColor: "#123456" });
     await store.createPlan({ name: "Free", downKbps: 2000, upKbps: 1000, maxDevices: 1, durationMinutes: 60, isFreePlan: true });

@@ -16,7 +16,7 @@ function parseSubnet(subnet: string): { base: number; bits: number; mask: number
   const [ip, bitsText] = subnet.split("/");
   const bits = Number(bitsText);
   const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-  return { base: ipToInt(ip) & mask, bits, mask };
+  return { base: (ipToInt(ip) & mask) >>> 0, bits, mask };
 }
 
 export function inSubnet(ip: string, subnet: string): boolean {
@@ -31,14 +31,21 @@ export function guestNetFrom(ports: PortRoleEntry[], subnet = ports.find(p=>p.ro
   if (!wan) throw new Error("No port has the WAN role");
   const { base, bits } = parseSubnet(subnet);
   const size = 2 ** (32 - bits);
+  const {pool,preAuthHttps}=guest;
+  if (pool && (![pool.start,pool.end].every(ip=>intToIp(ipToInt(ip))===ip) ||
+    ipToInt(pool.start)<=base+1 || ipToInt(pool.end)>=base+size-1 || ipToInt(pool.start)>ipToInt(pool.end) ||
+    !Number.isInteger(pool.lease) || pool.lease<60 || pool.lease>604800)) throw Error("Invalid guest DHCP scope");
+  if(preAuthHttps?.some(ip=>intToIp(ipToInt(ip))!==ip)) throw Error("Invalid pre-login host");
   const gatewayIp = intToIp(base + 1);
   return {
     guestIf: guest.interfaceName,
     wanIf: wan.interfaceName,
     gatewayIp,
     subnet,
-    poolStart: intToIp(base + 10),
-    poolEnd: intToIp(base + size - 6),
+    poolStart: pool?.start ?? intToIp(base + 10),
+    poolEnd: pool?.end ?? intToIp(base + size - 6),
+    ...(pool ? {lease:pool.lease} : {}),
+    ...(preAuthHttps?.length ? {preAuthHttps} : {}),
     portalUrl: `http://${gatewayIp}:5173/?view=portal`,
   };
 }
@@ -77,6 +84,7 @@ export function nftRuleset(net: GuestNet, allow: AllowEntry[]): string {
     "",
     "  chain forward {",
     "    type filter hook forward priority -10; policy accept;",
+    ...(net.preAuthHttps?.length ? [`    ${g} oifname "${net.wanIf}" ip saddr ${net.subnet} ip daddr { ${net.preAuthHttps.join(", ")} } tcp dport 443 accept`] : []),
     `    ${g} oifname "${net.wanIf}" ether saddr . ip saddr != @allowed drop`,
     "  }",
     "",
@@ -100,7 +108,7 @@ export function dnsmasqConf(net: GuestNet, stateDir = STATE_DIR_DEFAULT): string
     "except-interface=lo",
     "domain-needed",
     "bogus-priv",
-    `dhcp-range=${net.poolStart},${net.poolEnd},${netmask(net.subnet)},4h`,
+    `dhcp-range=${net.poolStart},${net.poolEnd},${netmask(net.subnet)},${net.lease ? net.lease+"s" : "4h"}`,
     `dhcp-option=option:router,${net.gatewayIp}`,
     `dhcp-option=option:dns-server,${net.gatewayIp}`,
     // RFC 8910: tells modern phones where the portal is without waiting for a probe.

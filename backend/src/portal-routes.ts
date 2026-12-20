@@ -1,3 +1,4 @@
+import {selectDesign} from "./wifi-schema.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { activeGuestSession } from "./iptv/guest-access.js";
@@ -89,8 +90,10 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     return mac;
   };
 
-  app.get("/api/portal/config", async () => {
-    const settings = await portalSettings(app);
+  app.get("/api/portal/config", async (req,reply) => {
+    reply.header("Cache-Control","private, no-store");
+    const {networkDesigns,...base} = await portalSettings(app);
+    const settings = {...base,...selectDesign(networkDesigns ?? [],req.ip)};
     const free = await app.wifi.freePlan();
     return {
       ...settings,

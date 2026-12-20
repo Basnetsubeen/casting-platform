@@ -1,3 +1,5 @@
+import {getToken} from "../guest/roomTv";
+import {API_BASE} from "../utils/apiBase";
 import { mediaProgress } from "../utils/mediaProgress";
 import { useEffect, useRef, useState } from "react";
 import type { GuestExperience } from "../types/guest";
@@ -12,6 +14,15 @@ import { useTvShowcase } from "./useTvShowcase";
 import "./tvScene.css";
 import { mediaUrl } from "../utils/mediaUrl";
 
+function recordSelection(feature:string){
+  try {
+    if(new URLSearchParams(location.search).get("preview")==="1")return;
+    const token=getToken();
+    if(!token)return;
+    void fetch(API_BASE+"/api/tv/launch",{method:"POST",keepalive:true,redirect:"error",
+      headers:{"X-Room-Tv":token,"Content-Type":"application/json"},body:JSON.stringify({feature})}).catch(()=>{});
+  } catch { /* Navigation still works if storage or reporting is unavailable. */ }
+}
 type Props = {
   home: TvHome;
   previewHour?: number;
@@ -228,7 +239,7 @@ export function TvHomeView({
                   </button>
                 )}
                 {menusTile && (
-                  <a href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
+                  <a onClick={()=>recordSelection("menus")} href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
                     <NavIcon name="menus" /> Dining &amp; menus
                   </a>
                 )}
@@ -262,6 +273,7 @@ export function TvHomeView({
                 href={tileHref(tile, roomNumber, tv)}
                 className={current.id === tile.id ? "tv-nav-item tv-nav-item--active" : "tv-nav-item"}
                 style={{ animationDelay: i * 45 + "ms" }}
+                onClick={()=>recordSelection(tile.type)}
                 onFocus={() => select(tile.id)}
                 onMouseEnter={() => {
                   if (!document.activeElement?.closest(".tv-shell")) select(tile.id);

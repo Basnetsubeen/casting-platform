@@ -21,6 +21,7 @@ type LandingPayload = {
   guestName?: string | null;
   logoUrl?: string | null;
   backgroundImageUrl?: string | null;
+  castProgram?: {heading:string;format:"banner"|"cinema"; slides:{type:"IMAGE"|"VIDEO";url:string;seconds:number}[]};
   heroImageUrl?: string | null;
   primaryColor: string;
   secondaryColor: string;
@@ -103,6 +104,15 @@ function CastingPreview({ draft }: { draft: LandingPayload }) {
 }
 
 export default function LandingEditor({ backendUrl, token }: Props) {
+  type Program=NonNullable<LandingPayload["castProgram"]>;
+  const [library,assets]=useState<{title:string;url:string;type:"VIDEO"|"IMAGE"}[]>([]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch(backendUrl+"/api/library",{headers:{Authorization:"Bearer "+token},signal:controller.signal})
+      .then(r=>r.ok?r.json():null).then(data=>assets((data?.items??[]).filter((a:any)=>a.uploaded && a.isActive && ["IMAGE","VIDEO"].includes(a.type))))
+      .catch(()=>assets([]));
+    return ()=>controller.abort();
+  },[backendUrl,token]);
   const [landing, setLanding] = useState<LandingPayload | null>(null);
   const [instrEdits, setInstrEdits] = useState<Record<string, Instruction>>({});
   const [loading, setLoading] = useState(true);
@@ -146,6 +156,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         guestName: landing.guestName || null,
         logoUrl: landing.logoUrl || null,
         backgroundImageUrl: landing.backgroundImageUrl || null,
+        castProgram:landing.castProgram,
         heroImageUrl: landing.heroImageUrl || null,
         primaryColor: landing.primaryColor,
         secondaryColor: landing.secondaryColor,
@@ -169,7 +180,11 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         },
         body: JSON.stringify(body),
       });
-      if (!putRes.ok) throw new Error("Save failed");
+      if (!putRes.ok) {
+        const error=await putRes.json().catch(()=>null);
+        setMessage("Save failed. "+(error?.message ?? "Check the selected files, URLs and durations."));
+        return;
+      }
 
       for (const inst of landing.instructions) {
         const edited = instrEdits[inst.id];
@@ -211,6 +226,11 @@ export default function LandingEditor({ backendUrl, token }: Props) {
     );
   }
 
+  const program:Program=landing.castProgram ?? {heading:"Cast to this TV",format:"cinema",slides:[]};
+  const changeProgram=(patch:Partial<Program>)=>setLanding(old=>old && {...old,castProgram:{...program,...patch}});
+  const editSlides=(fn:(rows:Program["slides"])=>void)=>{
+    const slides=program.slides.map(s=>({...s}));fn(slides);changeProgram({slides});
+  };
   const update = (field: keyof LandingPayload, value: string | boolean) => {
     setLanding((L) => (L ? { ...L, [field]: value } : L));
   };
@@ -224,6 +244,35 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           return { ...row, sortOrder: row.stepNumber };
         }),
       }} />
+
+      <section style={{border:"1px solid var(--line)",padding:20,background:"var(--surface,white)",borderRadius:14,display:"grid",gap:14}}>
+        <h3 style={{margin:0}}>Casting screen</h3>
+        <label>Screen title<input style={inputStyle} maxLength={36} value={program.heading} onChange={e=>changeProgram({heading:e.target.value})}/></label>
+        <label>Media placement<select style={inputStyle} value={program.format} onChange={e=>changeProgram({format:e.target.value as Program["format"]})}>
+          <option value="cinema">Full height behind the pairing code</option>
+          <option value="banner">Wide banner above the steps</option>
+        </select></label>
+        <p style={{margin:0}}>Photos and silent videos play in order. Set a time limit for each clip. Leave the list empty to use the hero image.</p>
+        {program.slides.map((slide,i)=><div key={i} style={{display:"grid",gap:10,padding:14,borderLeft:"3px solid var(--accent,#007470)",background:"var(--canvas)"}}>
+          <strong>{i+1} · {library.find(file=>file.url===slide.url)?.title ?? (slide.type==="VIDEO"?"Video":"Photo")}</strong>
+          <label>Upload or HTTPS URL<input style={inputStyle} value={slide.url} onChange={e=>editSlides(rows=>rows[i].url=e.target.value)} placeholder="https://…"/></label>
+          <div style={{display:"flex",alignItems:"end",flexWrap:"wrap",gap:10}}>
+            <label>Seconds<input style={{...inputStyle,maxWidth:96,display:"block"}} type="number" min={4} max={180} value={slide.seconds} onChange={e=>editSlides(rows=>rows[i].seconds=Number(e.target.value))}/></label>
+            {([-1,1] as const).map(dir=><button type="button" className="btn" key={dir} disabled={!program.slides[i+dir]} onClick={()=>editSlides(rows=>{rows.splice(i+dir,0,...rows.splice(i,1))})}>{dir<0?"Move up":"Move down"}</button>)}
+            <button type="button" className="btn" onClick={()=>editSlides(rows=>rows.splice(i,1))}>Remove</button>
+          </div>
+        </div>)}
+        <select aria-label="Add from media library" style={inputStyle} disabled={!library.length || program.slides.length>=16} value="" onChange={e=>{
+          const file=library[Number(e.target.value)];if(file) editSlides(rows=>rows.push({type:file.type,url:file.url,seconds:file.type==="VIDEO"?30:10}));
+        }}>
+          <option value="">{library.length?"Add from media library…":"Upload photos or video in the media library to pick them here"}</option>
+          {library.map((a,i)=><option key={a.url} value={i}>{a.title} · {a.type}</option>)}
+        </select>
+        <div style={{display:"flex",gap:10}}>
+          {(["IMAGE","VIDEO"] as const).map(type=><button className="btn" type="button" key={type} disabled={program.slides.length>=16} onClick={()=>editSlides(rows=>rows.push({type,url:"",seconds:type==="VIDEO"?30:10}))}>
+            {type==="IMAGE"?"Add photo URL":"Add video URL"}</button>)}
+        </div>
+      </section>
 
       {message ? (
         <div
@@ -312,7 +361,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
             />
           </label>
           <label>
-            Hero image (casting page, right column)
+            Hero image (casting fallback)
             <input
               style={inputStyle}
               value={landing.heroImageUrl ?? ""}

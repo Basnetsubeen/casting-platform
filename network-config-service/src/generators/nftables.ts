@@ -94,7 +94,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const rule of config.rules ?? []) {
       const source = config.ports.find((p) => p.portId === rule.from)!;
       const dest = config.ports.find((p) => p.portId === rule.to)!;
-      const target = dest.subnet ? " ip daddr " + dest.subnet : "";
+      const target = rule.destinationList
+        ? " ip daddr { " + config.addressLists!.find(l => l.name === rule.destinationList)!.entries.join(", ") + " }"
+        : dest.subnet ? " ip daddr " + dest.subnet : "";
       lines.push(
         `    iifname "${rule.from}" oifname "${rule.to}" ip saddr ${source.subnet}${target} ${rule.protocol} dport ${rule.port} ${rule.action};`,
       );
