@@ -338,3 +338,19 @@
     max-width: 100%;
   }
 }
+
+.cast-manual {
+  display: flex;
+  gap: 0.8em;
+  justify-content: center;
+  align-items: center;
+  color: #fff9ed;
+}
+.cast-manual b {
+  font: 500 clamp(20px, 3vw, 5vh)/1.1 "DM Sans", sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .18em;
+  padding: .08em .26em .08em .44em;
+  background: #46181080;
+  border-radius: .22em;
+}

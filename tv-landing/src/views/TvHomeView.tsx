@@ -64,13 +64,13 @@ export function TvHomeView({
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       const row = (name: string) => Array.from(document.querySelectorAll<HTMLElement>(".tv-shell " + name));
       const tiles = row(".tv-nav-item");
-      const actions = row(".tv-cta");
+      const actions = row(".vista-tune").concat(row(".tv-cta"));
       const tile = tiles.find((t) => t.classList.contains("tv-nav-item--active"));
       const onAction = actions.includes(document.activeElement as HTMLElement);
       const items = onAction || !tiles.length ? actions : tiles;
       if (!items.length) return;
       const index = items.indexOf(document.activeElement as HTMLElement);
-      if (event.key === "ArrowUp" && actions.length) actions[0].focus();
+      if (event.key === "ArrowUp" && actions.length) actions[onAction ? Math.min(index + 1, actions.length - 1) : 0].focus();
       else if (event.key === "ArrowDown" && tile) tile.focus();
       else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const delta = event.key === "ArrowLeft" ? -1 : 1;
@@ -248,7 +248,7 @@ export function TvHomeView({
             <span key={current.type}>
               {current.type === "iptv" && home.liveTv !== "off" && !show.active &&
                 new URLSearchParams(window.location.search).get("preview") !== "1"
-                ? <OnAir room={roomNumber} hls={home.liveTv === "appliance-hls"} now={now.getTime()} fallback={descriptions.iptv} />
+                ? <OnAir href={tileHref(current, roomNumber, tv)} room={roomNumber} hls={home.liveTv === "appliance-hls"} now={now.getTime()} fallback={descriptions.iptv} />
                 : descriptions[current.type]}
             </span>
             <span aria-hidden="true">

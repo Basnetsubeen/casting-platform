@@ -35,7 +35,7 @@ export async function guideFor(db: PrismaClient, channels: { id: string; guideId
 
 /** A small home-screen response, selected only from this room's playable TV stations. */
 export async function spotlight(db: PrismaClient, channels: {
-  number: number; name: string; kind: string; guideId: string | null;
+  id: string; number: number; name: string; kind: string; guideId: string | null;
 }[], now: number) {
   const stations = channels.filter(c => c.kind === "TV" && c.guideId);
   if (!stations.length) return null;
@@ -53,7 +53,7 @@ export async function spotlight(db: PrismaClient, channels: {
     where: { guideId, startsAt: { gte: endsAt, lt: new Date(now + 12 * hour) } },
     select: { title: true }, orderBy: { startsAt: "asc" },
   });
-  return { number: channel.number, name: channel.name, startsAt, endsAt, title, next: next?.title ?? null };
+  return { channelId: channel.id, number: channel.number, name: channel.name, startsAt, endsAt, title, next: next?.title ?? null };
 }
 
 export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock = Date.now) {
@@ -68,7 +68,7 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
       const where = { isActive: true, ...await channelScope(db, req.query), guideId: { not: null } };
       if ((req.query as { spotlight?: string }).spotlight === "1") {
         const stations = await db.iptvChannel.findMany({ where, orderBy: { number: "asc" },
-          select: { number: true, name: true, kind: true, guideId: true } });
+          select: { id: true, number: true, name: true, kind: true, guideId: true } });
         return spotlight(db, stations, clock());
       }
       const channels = await db.iptvChannel.findMany({ where, select: { id: true, guideId: true } });

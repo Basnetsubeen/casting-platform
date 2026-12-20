@@ -11,6 +11,7 @@ type Props = {
   data: LandingPageData;
   roomNumber: string;
   pairingUrl: string;
+  pairingCode?: string | null;
   preview?: boolean;
   pairingLoading: boolean;
   expiresAt?: string;
@@ -25,6 +26,7 @@ export function EnterpriseCastingView({
   data,
   roomNumber,
   pairingUrl,
+  pairingCode,
   preview,
   pairingLoading,
   expiresAt,
@@ -209,6 +211,9 @@ export function EnterpriseCastingView({
         {valid && (
           <div className="cast-scan">
             <strong>{zoomed ? "Press OK to return" : "Scan with your phone"}</strong>
+            {!zoomed && pairingCode && /^\d{4}$/.test(pairingCode) && (
+              <div className="cast-manual">Pairing code <b>{pairingCode}</b></div>
+            )}
             <span>
               {!zoomed && "OK to enlarge  ·  "}New code in {Math.floor(seconds / 60)}:
               {String(seconds % 60).padStart(2, "0")}

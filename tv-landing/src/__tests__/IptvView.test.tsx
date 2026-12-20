@@ -356,3 +356,74 @@ it("changes a playing feed on confirmed loss, never on preference alone, and avo
   expect(f.tuner.tune).toHaveBeenCalledTimes(4);
   expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).backupSource);
 });
+
+describe("programme schedule", () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  function listings() {
+    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const guide = { c1: [
+      { startsAt: iso(-60000), endsAt: iso(5000), title: "Morning news", description: "Headlines" },
+      { startsAt: iso(5000), endsAt: iso(90000), title: "Early sport", description: "Match highlights" },
+      { startsAt: iso(90000), endsAt: iso(3600000), title: "Coastal walks", description: "Local trails" },
+    ] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      new Response(JSON.stringify(url.includes("/guide") ? guide : lineup))));
+    return guide;
+  }
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  it("browses the full schedule by remote and asks before switching away from another programme", async () => {
+    listings();
+    const f = await open();
+    key("ArrowRight");
+    expect(screen.getByText("Coastal walks")).toBeTruthy();
+    key("ArrowDown");
+    expect(screen.getByText("Match highlights")).toBeTruthy();
+    key("OK");
+    expect(screen.getByText(/Reminder set/)).toBeTruthy();
+    key("Back");
+    key("ChannelUp");
+    expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+    f.emit({ type: "playing", source: ch(2).source });
+    await tick(5000);
+    expect(screen.getByRole("dialog", { name: "Programme reminder" })).toBeTruthy();
+    expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+    key("OK");
+    expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).source);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("cancels a reminder when a revised listing replaces that programme", async () => {
+    const data = listings();
+    const f = await open();
+    fireEvent.click(screen.getByText("Schedule"));
+    key("ArrowDown"); key("ArrowDown"); key("OK"); key("Back");
+    data.c1[2].title = "Replacement";
+    await tick(91000);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(f.tuner.tune).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Reminder ·/)).toBeNull();
+  });
+
+  it("only tunes a fresh, room-listed home selection once and clears the shortcut", async () => {
+    const data = listings();
+    window.history.replaceState({}, "", "/?room=101&watch=c1&starts=" + encodeURIComponent(data.c1[0].startsAt));
+    const f = await open();
+    expect(f.tuner.tune).toHaveBeenCalledWith(ch(1).source);
+    expect(window.location.search).toBe("?room=101");
+    key("Back");
+    await tick(31000);
+    expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a stale shortcut and requests the appliance-specific guide for HLS", async () => {
+    listings();
+    window.history.replaceState({}, "", "/?watch=c1&starts=old");
+    const f = fakeTuner();
+    render(<IptvView hls tile={tile} theme={theme} roomNumber="101" tv={null} tuner={f.tuner} />);
+    await tick(0);
+    expect(vi.mocked(fetch).mock.calls.some(([path]) => String(path).endsWith("/api/iptv/hls/guide?room=101"))).toBe(true);
+    expect(screen.getByText(/programme has changed/)).toBeTruthy();
+    expect(f.tuner.tune).not.toHaveBeenCalled();
+  });
+});

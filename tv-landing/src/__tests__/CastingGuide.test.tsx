@@ -80,3 +80,16 @@ it("keeps room codes out of the console preview", () => {
   expect(screen.getByText("Room code hidden in preview")).toBeTruthy();
   expect(document.querySelector(".cast-square")).toBeNull();
 });
+
+it("shows manual digits with a current QR and conceals both on expiry, preview or outage", () => {
+  const initial = { ...props(), pairingCode: "0147" };
+  const view = render(<EnterpriseCastingView {...initial} />);
+  expect(screen.getByText("0147")).toBeTruthy();
+  view.rerender(<EnterpriseCastingView {...initial} preview />);
+  expect(screen.queryByText("0147")).toBeNull();
+  view.rerender(<EnterpriseCastingView {...initial} pairingFailed />);
+  expect(screen.queryByText("0147")).toBeNull();
+  view.rerender(<EnterpriseCastingView {...initial} />);
+  tick(60000);
+  expect(screen.queryByText("0147")).toBeNull();
+});

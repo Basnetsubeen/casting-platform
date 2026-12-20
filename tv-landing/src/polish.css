@@ -33,3 +33,9 @@
 @media (max-width: 760px) {
   .tv-sub { padding: 24px; }
 }
+
+.pair-access { margin-top: 24px; padding-top: 18px; border-top: 1px solid #18243930; font-size: .94rem; line-height:1.45; }
+.pair-access p { margin: 0; }
+.pair-access button { font: inherit; font-weight: 600; min-height: 48px; }
+.pair-access [role=alert] { color: #9a2f1c; }
+.pair-ended { padding: .9em; border-radius: 6px; background: #e0f4e6; color: #185439; }

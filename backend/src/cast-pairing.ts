@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
@@ -19,22 +19,40 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
   sessionTtlMinutes: number; castingProxyUrl: string; proxySharedSecret: string;
   rotateCodeByRoomNumber: (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
 }) {
-  // Both entry points require the same proof. A session id alone grants no access.
+  type SessionRequest = FastifyRequest<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string } }>;
+  function proof(req: SessionRequest) {
+    const { guestSessionId } = req.params;
+    const device = req.query.guestDeviceId ?? req.headers["x-guest-device-id"];
+    const auth = req.headers.authorization;
+    if (!auth?.startsWith("Bearer ") || typeof device !== "string")
+      throw app.httpErrors.unauthorized("Missing discovery credentials");
+    let claim: GuestProxyJwtPayload;
+    try {
+      claim = app.jwt.verify<GuestProxyJwtPayload>(auth.slice(7));
+    } catch {
+      throw app.httpErrors.unauthorized("Invalid proxy token");
+    }
+    if (claim.scope !== "cast:proxy" || claim.sid !== guestSessionId || claim.gdid !== device)
+      throw app.httpErrors.forbidden("Proxy token/session mismatch");
+    return { guestSessionId, device, claim };
+  }
+
+  // A retry after a lost response is safe. Never terminate another phone or a subsequent stay.
+  app.post("/api/sessions/:guestSessionId/end", async (req: SessionRequest, reply) => {
+    reply.header("cache-control", "no-store");
+    const { guestSessionId, device, claim } = proof(req);
+    await db.castSession.updateMany({
+      where: { guestSessionId, guestDeviceId: device, status: "ACTIVE",
+        room: { roomNumber: claim.roomNumber, stayId: claim.stay, chromecastIp: claim.receiver } },
+      data: { status: "TERMINATED", endedAt: new Date() },
+    });
+    return reply.code(204).send();
+  });
+
   for (const path of ["/api/sessions/:guestSessionId", "/api/sessions/:guestSessionId/authorize-proxy"]) {
-    app.get<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string } }>(path, async (req, reply) => {
+    app.get(path, async (req: SessionRequest, reply) => {
       reply.header("cache-control", "no-store");
-      const { guestSessionId } = req.params;
-      const device = req.query.guestDeviceId ?? req.headers["x-guest-device-id"];
-      const auth = req.headers.authorization;
-      if (!auth?.startsWith("Bearer ") || typeof device !== "string") return reply.unauthorized("Missing discovery credentials");
-      let claim: GuestProxyJwtPayload;
-      try {
-        claim = app.jwt.verify<GuestProxyJwtPayload>(auth.slice(7));
-      } catch {
-        return reply.unauthorized("Invalid proxy token");
-      }
-      if (claim.scope !== "cast:proxy" || claim.sid !== guestSessionId || claim.gdid !== device)
-        return reply.forbidden("Proxy token/session mismatch");
+      const { guestSessionId, device, claim } = proof(req);
       const session = await db.castSession.findUnique({
         where: { guestSessionId },
         select: { expiresAt: true, guestDeviceId: true, status: true,

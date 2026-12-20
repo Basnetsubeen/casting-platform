@@ -430,3 +430,13 @@
 .vista-live > i { flex: 0 0 5vw; height: 0.17em; border-radius: 1em; background: #fff5; overflow: hidden; }
 .vista-live > i i { display: block; height: 100%; background: #ffe0a2; }
 @media (max-aspect-ratio: 4/3) { .vista-live small, .vista-live > i { display: none; } }
+.vista-live .vista-tune {
+  flex: none;
+  padding: .38em .75em;
+  background: #11182aca;
+  color: #fff1cf;
+  border: 1px solid #ffdf9e90;
+  border-radius: .35em;
+  text-decoration: none;
+}
+.vista-live .vista-tune:is(:hover,:focus) { background: #ffedc8; color: #172131; outline: 2px solid white; outline-offset: 3px; }
