@@ -251,7 +251,7 @@ export class Runner {
         ch.index = result === "cold" ? 1 : ch.req.sources.length;
         this.launch(ch);
       });
-    }, POLL_MS);
+    }, 125);
   }
 
   private launch(ch: Channel): void {

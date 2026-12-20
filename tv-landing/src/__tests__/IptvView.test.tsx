@@ -357,6 +357,23 @@ it("changes a playing feed on confirmed loss, never on preference alone, and avo
   expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).backupSource);
 });
 
+it("reacts to a single-channel signal before the lineup poll and ignores duplicate decisions",async()=>{
+  lineup=[ch(1,{signalId:"test"})];
+  const f=await open();
+  const original=globalThis.fetch;
+  vi.stubGlobal("fetch",vi.fn(async (url:string,init?:RequestInit)=>url.endsWith("/api/iptv/signal/test")
+    ? new Response(JSON.stringify({switchTo:"backup"})) : original(url,init)));
+  key("Enter");
+  await f.emit({type:"playing"});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(100);});
+  expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).backupSource);
+  await f.emit({type:"failed",reason:"no_signal"});
+  await f.emit({type:"playing"});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(6000);});
+  expect(f.tuner.tune).toHaveBeenCalledTimes(3);
+  expect(f.tuner.tune).toHaveBeenLastCalledWith(ch(1).source);
+});
+
 describe("programme schedule", () => {
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   function listings() {

@@ -78,14 +78,17 @@ Aggregate request windows and bounded playback history reset on process restart.
 
 Open **Operations → Service monitor → Channel quality**. Select **Needs review**, then expand a channel. Compare sample times, loss, jitter, picture and sound for both feeds. **Preferred** identifies the recommended source. Check streaming status for the source actually serving HLS. The player may still be buffering or using a different source.
 
-Deploy the backend, CMS and both host services (`iptv-probe`, `iptv-hls`) together. The probe needs FFmpeg on PATH with MPEG-TS decoding and the blackdetect, freezedetect, silencedetect, showinfo and ashowinfo filters. Configure the headend interface, active channel type and a distinct backup carrying the same programme. Without a live interface or running probe, the console cannot establish media quality.
+Deploy the backend, TV landing app, CMS and both host services (`iptv-probe`, `iptv-hls`) together. The probe needs FFmpeg on PATH with MPEG-TS decoding and the blackdetect, freezedetect, silencedetect, showinfo and ashowinfo filters. Configure the headend interface, active channel type and a distinct backup carrying the same programme. Without a live interface or running probe, the console cannot establish media quality.
 
-- The probe samples for six seconds per feed, up to eight at a time. A timer starts an idle sweep every 30 seconds. Big lineups take multiple ticks. Two FFmpeg processes can inspect up to 8 MiB each from a pool of up to eight captures. The service keeps samples in memory and sends measurements to the backend. A failed decoder reports unchecked media.
+- Background scans sample for six seconds per feed, up to eight at a time. A timer starts an idle sweep every 30 seconds. Big lineups take multiple ticks. Two FFmpeg processes can inspect up to 8 MiB each from a pool of up to eight captures. The service keeps samples in memory and sends measurements to the backend. A failed decoder reports unchecked media.
 - RTP loss uses sequence gaps with a 128-position reorder window. UDP loss estimates missing MPEG-TS payload packets from per-PID continuity counters. Counter wrap, bursts and reordering limit its accuracy. Jitter averages smoothed arrival variation against RTP timestamps or the first observed programme clock. Missing timing data is unavailable. At least 32 payload packets and 12 timing intervals are needed for the respective metrics.
-- A sample flags at least 1% loss with three or more missing packets, jitter of at least 40 ms, a missing track, or three seconds of black, frozen or silent content. The decoder checks the first video and audio tracks. Radio ignores picture faults. Intentional static scenes and long quiet passages can trigger warnings. Short interruptions between samples and faults downstream of the appliance can go undetected.
-- The backend polls every ten seconds. A new suspect reading prioritises another check of both feeds within the same worker budget, rate limited to once per minute per source and 128 queued sources. Staff alerts require two distinct bad observations. Quality switching requires the same fault in two distinct samples no more than seven minutes apart, a working probe connection and two signal-present readings no older than 90 seconds and within 45 seconds of each other.
+- A sample flags at least 1% loss with three or more missing packets, jitter of at least 40 ms, a missing track, or three seconds of black, frozen or silent content. Watched pairs normally use a 3.6-second window and a 1.75-second media threshold. If decoder work takes more than 2.5 seconds after capture, the probe uses 5.1-second windows for one minute to collect more evidence per decoder start. When a late keyframe leaves too little video, the probe requests a full sample before reporting a missing picture. The decoder checks the first video and audio tracks. Radio ignores picture faults. Intentional static scenes and long quiet passages can trigger warnings. Short interruptions between samples and faults downstream of the appliance can go undetected.
+- The backend checks the full lineup about every ten seconds. A suspect background result prioritises a second check of the pair within the existing worker budget, at most once per minute per source and 128 queued sources. Watched channels refresh a 12-second lease, capped at 64 pairs per backend. Every 750 ms one compact request covers all watched sources. The normal sweep continues under load. These are polling intervals, not detection guarantees.
+- Media faults need two distinct observations of the same fault within seven minutes. A simultaneous blackout and silence lasting at least 3.5 continuous seconds can supply both 1.75-second intervals in a single watched sample. Separate short events never add together. Watched transport faults can also be confirmed when both non-overlapping halves and the full sample independently exceed the threshold. Repeated polling of a single reading never counts as another observation. Quality switching requires a working connection to the probe and two signal-present readings no older than 90 seconds and within 45 seconds of each other.
 - A replacement needs sound, motion for TV, no suspected faults, loss below 0.5% and jitter below 25 ms when measurable. Switching for jitter requires a measured replacement jitter value. Without a verified alternative the quality monitor leaves playback alone. Complete signal loss and stalled workers retain their separate recovery paths.
-- Native TVs receive a switch request on lineup refresh. Active HLS playlists coalesce requests across viewers. A warm pair waits for a new segment and inserts a discontinuity while keeping the public sequence and old segments. Cold or converted channels can take longer to start and respect conversion capacity. An active healthy alternate stays selected until it develops a fault or the session ends. Detection, polling, keyframe spacing and player buffering add to handoff time.
+- Native TVs poll a scoped channel handle every 1.5 seconds while playing. The handle expires 75 seconds after its last lineup renewal. HLS viewers share a single decision per channel. An active pair can switch on a probe update without waiting for a playlist request. Warm copy workers target one-second segments and check for progress every 125 ms. A switch requires a fresh alternate segment and preserves numbering with a discontinuity. Longer keyframes increase the stall timeout. The first segments get extra startup tolerance. Cold or converted channels can take longer to start and respect conversion capacity. An active healthy alternate stays selected until it develops a fault or the session ends. Detection, polling, keyframe spacing and player buffering add to handoff time.
+
+On macOS, install Python 3 for the fallback multicast listener when FFmpeg already holds a UDP port. Aurora uses the native socket listener. Both bind the requested group so other channels sharing a port cannot supply the reading.
 
 ### Local verification
 
@@ -100,3 +103,48 @@ node iptv-probe/test/quality-load.mjs --realtime
 ```
 
 The default workload runs two 98-feed sweeps, pacing the live TV and radio pairs and bursting background samples. The real-time workload paces all 28 feeds across two sweeps. Both inject RTP sequence gaps and timing variation, check generated media faults, and decode the two resulting playlists. The reported handoff starts at the switch request and ends when both HLS workers report the alternate. It excludes detection time and player buffering.
+
+### Aurora VM fault timing
+
+Use a disposable, network-isolated four-port Aurora QA clone with a confirmed boot, four vCPUs, no alert webhook and the QA MAC addresses in `os-image/tests/iptv-load.py`. The scripts generate multicast on loopback with TTL zero. Stage the compiled services separately so appliance services can continue running.
+
+After building the three packages as above, prepare a new staging directory on the host. The comparison requires the previous HLS build in `old/dist`. Omit the comparison when no baseline is available.
+
+```sh
+stage=$(mktemp -d)
+mkdir "$stage/candidate"
+cp -R iptv-hls/dist "$stage/candidate/hls"
+cp -R iptv-probe/dist "$stage/candidate/probe"
+cp os-image/tests/iptv-live-load.mjs os-image/tests/iptv-live-fixtures.sh "$stage/candidate/"
+cp os-image/tests/iptv-load.py "$stage/"
+printf '%s\n' '{"type":"module"}' > "$stage/package.json"
+backend/node_modules/.bin/esbuild backend/dist/iptv/health.js --bundle --platform=node --format=cjs --outfile="$stage/candidate/health.cjs"
+(cd "$stage/candidate" && sh iptv-live-fixtures.sh)
+```
+
+Transfer the staging directory contents into a new `/run/speed` on that clone. Run the tests separately inside the guest.
+
+```sh
+cd /run/speed
+ln -s /opt/iptv-hls/node_modules node_modules
+python3 iptv-load.py /run/speed/candidate/hls
+cd candidate
+timeout 155 node iptv-live-load.mjs
+timeout 130 node iptv-live-load.mjs --compare
+```
+
+The Python test verifies media delivery through the worker API and includes sequential HTTP requests and a simultaneous cold tune. The live test drives the backend health client and probe over a private socket and forwards the decision directly to the runner. It checks normal reception, black video and silence at a nominal 35 seconds, then decodes the replacement TV and radio media. Its timestamps include sampling and decoding. The comparison sends both builds the same programme and cuts primary packets at 35 seconds. It times the first readable backup segment after the discontinuity and requires both playlists to advance again. Repeat with the same CPU and memory allocation. These measurements exclude receiver buffering, the guest proxy and hardware tuner delay.
+
+#### Reference measurements
+
+Aurora 1.3.3, QEMU software emulation, four virtual CPUs, 1,792 MiB RAM, three CPU load processes and the normal appliance services. Baseline HLS sources came from `37e134a`. Each row covers a single simultaneous cut. Times are milliseconds from the nominal cut to observed backup playlist media.
+
+| CPU busy | Previous TV | Updated TV | Previous radio | Updated radio |
+| --- | ---: | ---: | ---: | ---: |
+| 99.1% | 3569 | 1716 | 3138 | 1718 |
+| 97.8% | 3079 | 1839 | 3572 | 1848 |
+| 99.4% | 2890 | 1974 | 2900 | 2000 |
+
+The final blackout test at 99.3% busy reported the first fault at 16.86 s, accepted the switch at 16.95 s and observed replacement media at 18.09 s for TV and 18.15 s for radio. A previous run requiring another decoder pass took 24.90 s. Sample alignment and decoder scheduling affect that comparison.
+
+Separately, the sequential HTTP test under load observed TV and radio backup media after 7.02 s and 3.74 s, compared with 6.49 s and 2.78 s on the baseline. Tuning a silent channel took 8.88 s compared with 9.29 s. These single runs include concurrent startup and sequential client work. The paired test establishes faster publication. The HTTP runs do not establish a faster end-to-end viewing experience.

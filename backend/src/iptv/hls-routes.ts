@@ -92,6 +92,23 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       ...(plan.order.length > 1 ? { hasFallback: true } : {}) };
   });
 
+  function prefer(channel:NonNullable<Awaited<ReturnType<typeof db.iptvChannel.findUnique>>>,plan:ReturnType<typeof outsideLg>) {
+    const target = health.view(channel).qualitySwitch;
+    if (target && channel.backupSource && plan.order.length === 2) {
+      const to = target === "backup" ? channel.backupSource : channel.source;
+      const from = target === "backup" ? channel.source : channel.backupSource;
+      const previous = preferences.get(channel.id);
+      if (plan.order[0] === to && (previous?.to !== to || previous.until <= now())) {
+        if (preferences.size >= 512) preferences.delete(preferences.keys().next().value!);
+        preferences.set(channel.id, { to, until: now() + 3000 });
+        const request=preferences.get(channel.id);
+        void hls.prefer(channel.id,from,to).then(accepted=>{
+          if (accepted && request && preferences.get(channel.id)===request) request.until=now()+10000;
+        });
+      }
+    }
+  }
+
   app.get("/live/:ticket/:file", async (req, reply) => {
     const { ticket, file } = req.params as { ticket: string; file: string };
     if (!FILE.test(file)) return reply.notFound();
@@ -117,19 +134,14 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
         tickets.drop(ticket);
         return reply.notFound();
       }
-      // Coalesce playlist refreshes from all viewers. The worker checks both
-      // endpoints against its original configuration before taking any action.
-      const target = health.view(channel).qualitySwitch;
-      if (target && channel.backupSource && plan.order.length === 2) {
-        const to = target === "backup" ? channel.backupSource : channel.source;
-        const from = target === "backup" ? channel.source : channel.backupSource;
-        const previous = preferences.get(channel.id);
-        if (plan.order[0] === to && (previous?.to !== to || previous.until <= now())) {
-          if (preferences.size >= 512) preferences.delete(preferences.keys().next().value!);
-          preferences.set(channel.id, { to, until: now() + 10000 });
-          void hls.prefer(channel.id, from, to);
-        }
-      }
+      // Push health changes directly to a watched worker. Retain playlist
+      // checks for older probes and failed or not-yet-ready handoffs.
+      const watched=channel, config=settings;
+      health.focus?.(watched,()=>{
+        if (tickets.hasRecentViewer(watched.id) && health.view(watched).qualitySwitch)
+          prefer(watched,outsideLg(watched,config));
+      });
+      prefer(channel,plan);
     }
     let upstream;
     try {

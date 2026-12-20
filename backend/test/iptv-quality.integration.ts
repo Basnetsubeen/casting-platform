@@ -87,11 +87,11 @@ test("black video with intact TS switches a running ticket and native TV to a de
     assert.doesNotMatch(response.body,/239\.|udp:/);
     const fresh=response.body.split("#EXT-X-DISCONTINUITY\n")[1];
     segments=fresh?.match(/seg\d+\.ts/g)??[];
-    if(segments.length>=2)break;
+    if(segments.length>=4)break;
     await delay(250);
   }
   assert.equal(runner.status().channels[0].source,backupSource);
-  assert.ok(segments.length>=2);
+  assert.ok(segments.length>=4);
   const media=await Promise.all(segments.map(async file=>(await get(url.replace("index.m3u8",file))).rawPayload));
   assert.deepEqual(await inspectMedia(Buffer.concat(media)),{picture:"moving",sound:"present"});
 });

@@ -286,3 +286,58 @@ it("requests one priority check for the pair without confusing an audio-only cha
   await h.poll();await h.poll();
   expect(recheck.mock.calls).toEqual([[[P,B]]]);
 });
+
+it("uses two independently degraded transport intervals, never a single short spike",async()=>{
+  const half={lossPct:2,missing:6,jitterMs:45};
+  const feed=(quality:object)=>({...reading("healthy",0),quality});
+  const h=async(halves:object[])=>{
+    const probe=new ProbeHealth({socketPath:"",now:()=>T0,fetchResults:async()=>({interfaceFound:true,results:{
+      [P]:feed({...clear,...half,halves}),[B]:feed(clear),
+    }})});
+    await probe.poll();
+    return probe.view(channel);
+  };
+  expect((await h([half,half])).primary.quality?.confirmed).toEqual(["Packet loss","High jitter"]);
+  expect((await h([half,half])).qualitySwitch).toBe("backup");
+  expect((await h([half,clear])).qualitySwitch).toBeUndefined();
+  expect((await h([half])).qualitySwitch).toBeUndefined();
+});
+
+it("binds compact signal lookups to the published pair, with expiry and guest isolation",async()=>{
+  let now=Date.now();
+  const row={...channel,id:"c1",name:"QA",number:1};
+  const channels={findMany:vi.fn(async()=>[row])};
+  const h=new ProbeHealth({socketPath:"",now:()=>now,fetchResults:async()=>({
+    interfaceFound:true,results:{[P]:{status:"unhealthy",checkedAt:new Date(now).toISOString()},[B]:{status:"healthy",checkedAt:new Date(now).toISOString()}}})});
+  const {app}=await buildTestApp(a=>registerIptvRoutes(a,{iptvChannel:channels} as unknown as PrismaClient,h));
+  try {
+    await h.poll();
+    const ref=async()=>"/api/iptv/signal/"+(await app.inject("/api/iptv/channels")).json()[0].signalId;
+    const first=await ref();
+    expect(first).toBe(await ref());
+    expect((await app.inject(first)).json()).toEqual({switchTo:"backup"});
+    expect((await app.inject({url:first,remoteAddress:"10.10.20.8"})).statusCode).toBe(403);
+    expect(channels.findMany).toHaveBeenCalledTimes(2);
+    row.source="udp://239.1.1.100:1234";
+    const next=await ref();
+    expect((await app.inject(first)).statusCode).toBe(404);
+    vi.spyOn(Date,"now").mockReturnValue(now+80000);
+    expect((await app.inject(next)).statusCode).toBe(404);
+  } finally {vi.restoreAllMocks();await app.close();}
+});
+
+it("accepts two full intervals of simultaneous black and silence only with a healthy replacement",async()=>{
+  const decision=async (blackoutMs:number,picture="black",sound="silent",alternate=clear)=>{
+    const probe=new ProbeHealth({socketPath:"",now:()=>T0,fetchResults:async()=>({interfaceFound:true,results:{
+      [P]:{...reading("healthy",0),quality:{...clear,picture,sound,blackoutMs}},
+      [B]:{...reading("healthy",0),quality:alternate},
+    }})});
+    await probe.poll();
+    return probe.view(channel).qualitySwitch;
+  };
+  expect(await decision(3500)).toBe("backup");
+  expect(await decision(3499)).toBeUndefined();
+  expect(await decision(3700,"moving")).toBeUndefined();
+  expect(await decision(3900,"black","present")).toBeUndefined();
+  expect(await decision(4000,"black","silent",{...clear,lossPct:3,missing:15})).toBeUndefined();
+});

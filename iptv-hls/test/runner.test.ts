@@ -54,6 +54,34 @@ describe("Runner", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("allows startup skew, then switches a stalled one-second feed in under two seconds",async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ b.segment(i,1); await vi.advanceTimersByTimeAsync(900); }
+    expect(r.status().channels[0].source).toBe(A);
+    for(let i=0;i<3;i++){ a.segment(i,1); b.segment(i+2,1); await vi.advanceTimersByTimeAsync(1000); }
+    expect(r.status().channels[0].source).toBe(A);
+    b.segment(5,1);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(r.status().channels[0].source).toBe(B);
+    await r.stopAll();
+  });
+
+  it("splices a just-completed newer alternate on the next check",async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ a.segment(i,1); b.segment(i,1); await vi.advanceTimersByTimeAsync(1000); }
+    b.segment(2,1);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(r.prefer("tv",A,B)).toBe(true);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(r.status().channels[0].source).toBe(B);
+    expect(readFileSync(r.file("tv","seg2.ts")!,"utf8")).toBe(b.outDir+":2");
+    await r.stopAll();
+  });
+
   it("joins on fresh media in both directions and refuses unknown sources or stale standbys", async()=>{
     const r=make({maxStandbys:1});
     r.start("tv",tv(A,B));

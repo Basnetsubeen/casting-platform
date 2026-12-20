@@ -55,7 +55,7 @@ export class Standby {
   private window: Published[] = [];
   private sequence = 0;
   private discontinuities = 0;
-  private target = 2;
+  private target = 1;
   private cursor = -1;
   private lastProgress: number;
   private onBackup = false;
@@ -67,8 +67,10 @@ export class Standby {
     const latest = feed?.latest;
     if (!this.ready || index === Number(this.onBackup) || !latest || feed.ended || feed.retiring ||
         feed.segments.length < 2 || now - latest.at >= Math.max(2600, latest.duration * 1300)) return false;
+    // An alternate completed after the last published segment can be
+    // spliced immediately. Otherwise wait for the next fresh boundary.
     if (!this.pending || now >= this.pending.until) {
-      this.pending = { index, number: latest.number, until: now + Math.max(6000, latest.duration * 2000) };
+      this.pending = { index, number: latest.number - (latest.at > this.lastProgress && now - latest.at < 500 ? 1 : 0), until: now + Math.max(6000, latest.duration * 2000) };
     }
     return true;
   }
@@ -107,7 +109,7 @@ export class Standby {
       }
     }
     if (this.onBackup && !primary.ended && !primary.retiring && primary.latest?.at === now &&
-        (backup.ended || now - this.lastProgress >= Math.max(3200, (backup.latest?.duration ?? 2) * 1600))) {
+        (backup.ended || now - this.lastProgress >= this.stallLimit(backup))) {
       this.onBackup = false;
       this.cursor = primary.latest.number - 1;
       this.pending = undefined;
@@ -117,8 +119,11 @@ export class Standby {
       const a = primary.latest;
       const b = backup.latest;
       // Require advancing standby media. Give slower GOPs more time to finish.
-      const margin = Math.max(3200, (a?.duration ?? 2) * 1600);
-      const behind = a ? now - a.at >= margin : b && now - backup.segments[0].at >= 1500;
+      const margin = this.stallLimit(primary);
+      // Under CPU pressure two healthy workers can finish startup seconds
+      // apart. Allow that skew until the primary cadence is established.
+      const behind = a ? now - a.at >= (primary.segments.length < 3 ? Math.max(3200, margin) : margin)
+        : b && now - backup.segments[0].at >= 2200;
       if (b && backup.segments.length >= 2 && !backup.ended && now - b.at < Math.max(2600, b.duration * 1300) &&
           (!a || b.at > a.at + 400) && (primary.ended || behind)) {
         this.onBackup = true;
@@ -145,15 +150,24 @@ export class Standby {
         this.target = Math.max(this.target, Math.round(segment.duration));
         this.window.push({ number, duration: segment.duration, join: join || gap });
         join = false;
-        if (this.window.length > WINDOW && this.window.shift()!.join) this.discontinuities++;
+        // Keep the same time budget when the headend supplies 1 s GOPs.
+        while (this.window.length > (this.target === 1 ? 2 * WINDOW : WINDOW)) {
+          if (this.window.shift()!.join) this.discontinuities++;
+        }
         this.cursor = segment.number;
         this.lastProgress = now;
       }
       this.publish();
     } else if (this.onBackup && now - this.lastProgress >= STALL_MS) return "failed";
-    // Two short segments give a new player a cushion while keeping the usual four-second startup.
+    // Two short segments give a new player a cushion while keeping startup short.
     if (this.window.length >= 2 || (this.window[0]?.duration ?? 0) >= 3.5) this.ready = true;
     return !this.ready ? "starting" : this.onBackup ? "backup" : "primary";
+  }
+
+  private stallLimit(feed: Feed) {
+    // Respect sparse keyframes and recent GOP variation, including after
+    // a single short segment. One-second feeds get a shorter grace period.
+    return Math.max(1800, ...feed.segments.slice(-3).map(s => s.duration * 1600));
   }
 
   private publish() {

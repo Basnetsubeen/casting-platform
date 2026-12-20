@@ -45,6 +45,17 @@ try {
       "-g","50","-sc_threshold","0","-c:a","aac","-f","mpegts",files[i]]);
     return readFileSync(files[i]);
   });
+  // Both clips contain black and silence. Only one has continuous
+  // overlap for two complete detection intervals.
+  for(const seconds of [2,4]){
+    const clip=execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","color=c=black:size=160x96:rate=12",
+      "-f","lavfi","-i",sine,"-af","volume=0:enable='gte(t,"+(5-seconds)+")'","-t","5",
+      "-threads","1","-c:v","libx264","-c:a","aac","-f","mpegts","pipe:1"]);
+    const evidence=await inspectMedia(clip,true);
+    assert.equal(evidence.picture,"black");
+    assert.equal(evidence.sound,"silent");
+    assert.equal((evidence.blackoutMs??0)>=3500,seconds===4);
+  }
   const probe=new Prober({join:async(group,port,addr,ms,packet)=>{
     const clip=clips[(Number(group.split(".").pop())-1)%clips.length];
     // Pace the two live pairs at their real MPEG programme clock. Replay
@@ -117,7 +128,7 @@ try {
   for(const c of channels){
     const playlist=()=>readFileSync(runner.file(c.id,"index.m3u8"),"utf8");
     const segments=()=>playlist().split("#EXT-X-DISCONTINUITY\n")[1]?.match(/seg\d+\.ts/g)??[];
-    await waitFor(()=>segments().length>=2);
+    await waitFor(()=>segments().length>=4);
     const numbers=playlist().match(/seg\d+\.ts/g).map(s=>Number(s.slice(3,-3)));
     assert(numbers.every((n,i)=>!i||n===numbers[i-1]+1));
     const decoded=await inspectMedia(Buffer.concat(segments().map(f=>readFileSync(runner.file(c.id,f)))));

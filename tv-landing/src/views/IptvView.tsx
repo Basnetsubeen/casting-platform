@@ -391,6 +391,44 @@ export function IptvView({
     }
   }, [lineup.data]);
 
+  // A native tuner only needs its own feed decision between full lineup
+  // refreshes. Discard late replies after channel changes or a failed tune.
+  useEffect(() => {
+    const id=current?.signalId;
+    if (!id || hls || tuner.preview || phase!=="playing" || !current.backupSource) return;
+    let cancelled=false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const active=attempt.current;
+      if (!active || active.channel.signalId!==id) return;
+      try {
+        const res=await fetchWithTimeout(API_BASE+"/api/iptv/signal/"+encodeURIComponent(id),undefined,2500);
+        if (res.status===404) {
+          // The same handle can become valid again after a lineup refresh.
+          if (!cancelled) timer=setTimeout(poll,10000);
+          return;
+        }
+        if (res.ok) {
+          const {switchTo}=await res.json() as {switchTo?:Source};
+          if (cancelled || active!==attempt.current || phaseRef.current!=="playing" || active.channel.signalId!==id) return;
+          if (switchTo!==undefined && switchTo!=="primary" && switchTo!=="backup") return;
+          const source=active.order[active.i];
+          const old=active.channel.switchTo;
+          active.channel={...active.channel,switchTo};
+          if (switchTo && switchTo!==old && switchTo!==source) {
+            reportEvent({event:"source_error",channelId:active.channel.id,source,reason:"no_signal"});
+            reportEvent({event:"fallback",channelId:active.channel.id,source:switchTo,reason:"no_signal"});
+            start(active.channel,switchTo);
+            return;
+          }
+        }
+      } catch { /* keep playing through a monitoring outage */ }
+      if (!cancelled) timer=setTimeout(poll,1500);
+    };
+    void poll();
+    return ()=>{ cancelled=true;clearTimeout(timer); };
+  },[current?.signalId,phase,hls,tuner]);
+
   // The tuner paints below the page while a channel is on.
   useEffect(() => {
     document.body.classList.toggle("iptv-live", phase === "tuning" || phase === "playing");

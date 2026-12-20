@@ -44,6 +44,10 @@ export class ProbeHealth implements ChannelHealth {
   private targetCount = 0;
   private network = headendRevision();
   private timer: NodeJS.Timeout | null = null;
+  private live = new Map<string,{sources:string[];expires:number; notify?:()=>void}>();
+  private busy = false;
+  private fullDue = 0;
+  private fastRetry = 0;
   private agent: Agent | null = null;
   private readonly now: () => number;
   private readonly base: string;
@@ -69,31 +73,64 @@ export class ProbeHealth implements ChannelHealth {
       dispatcher: this.opts.url ? undefined : this.agent!,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (res.status >= 400) throw new Error(`probe error ${res.status}`);
+    if (res.status >= 400) { await res.body?.cancel(); throw new Error(`probe error ${res.status}`); }
     return res.status === 204 ? null : res.json();
+  }
+
+  // One short lease per watched pair, regardless of room count. Never
+  // promote a viewer-provided URL or keep a join alive after playback ends.
+  focus(c:{id?:string;source:string;backupSource:string|null}, notify?:()=>void) {
+    if (!c.backupSource || !this.watched?.has(c.source) || !this.watched.has(c.backupSource)) return;
+    const sources=[c.source,c.backupSource];
+    const key=JSON.stringify([c.id,...sources]);
+    const old=this.live.get(key);
+    if (!old && this.live.size>=64) return;
+    this.live.set(key,{sources,expires:this.now()+12000, notify:notify ?? old?.notify});
+  }
+
+  private async tick() {
+    if (this.busy) return;
+    const now=this.now();
+    for (const [key,lease] of this.live) if (lease.expires<=now) this.live.delete(key);
+    this.busy=true;
+    try {
+      if (now>=this.fullDue) {
+        this.fullDue=now+10000;
+        await this.poll();
+      }
+      if (this.live.size && now>=this.fastRetry) {
+        const sources=[...new Set([...this.live.values()].flatMap(lease=>lease.sources))];
+        await this.poll(sources);
+      }
+    } finally { this.busy=false; }
   }
 
   start() {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.poll(), 10_000);
+    this.timer = setInterval(() => void this.tick(), 750);
     this.timer.unref();
-    void this.refreshTargets().then(() => this.poll());
+    void this.refreshTargets().then(() => this.tick());
   }
 
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.live.clear();
   }
 
-  async poll() {
+  async poll(focused?:string[]) {
     try {
       const revision=this.revision;
-      const raw = (await withTimeout((this.opts.fetchResults ?? (() => this.call("/results") as Promise<ProbeResults>))())) as ProbeResults | null;
+      const raw = focused
+        ? await this.call("/focus",{method:"POST",body:focused}) as ProbeResults
+        : (await withTimeout((this.opts.fetchResults ?? (() => this.call("/results") as Promise<ProbeResults>))())) as ProbeResults | null;
       if (revision!==this.revision) return;
       if (!raw || typeof raw.results !== "object" || raw.results === null) throw new Error("bad probe answer");
       const suspects = new Set<string>();
-      const next = new Map<string, Health>();
       if (raw.interfaceFound===false) this.readings.clear();
+      // A compact live response is not a replacement for the full lineup.
+      const next = focused ? this.readings : new Map<string, Health>();
+      if (focused) for (const s of focused) if (!Object.hasOwn(raw.results,s)) next.delete(s);
       for (const [source, r] of Object.entries(raw.results)) {
         if (this.watched && !this.watched.has(source)) continue;
         if (r && (r.status === "healthy" || r.status === "unhealthy") && typeof r.checkedAt === "string" && !Number.isNaN(Date.parse(r.checkedAt))) {
@@ -111,7 +148,10 @@ export class ProbeHealth implements ChannelHealth {
       this.readings = next;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
       this.lastSuccess = this.now();
-      if (suspects.size && this.found && this.pairs.length) {
+      if (this.found) for (const lease of this.live.values()) {
+        if (lease.expires>this.now()) lease.notify?.();
+      }
+      if (!focused && suspects.size && this.found && this.pairs.length) {
         const requests = new Set<string>();
         for (const [p,b,kind] of this.pairs) {
           if (requests.size >= 127) break;
@@ -131,9 +171,12 @@ export class ProbeHealth implements ChannelHealth {
       }
       // The probe keeps targets in memory only: a restart leaves it empty, so push again (at most once per poll).
       // Empty results alone could just be a first sweep still running; an older probe without targetCount falls back to that.
-      const lost = typeof raw.targetCount === "number" ? raw.targetCount === 0 : next.size === 0;
+      const lost = typeof raw.targetCount === "number" ? raw.targetCount === 0 : !focused && next.size === 0;
       if (!this.pushed || this.network !== headendRevision() || (this.targetCount > 0 && lost)) await this.refreshTargets();
-    } catch { /* probe down, slow or garbled: keep serving "unchecked" */ }
+    } catch {
+      // A previous-generation probe still supports the ordinary sweep.
+      if (focused) this.fastRetry=this.now()+10000;
+    }
   }
 
   private chain: Promise<void> = Promise.resolve();
@@ -159,6 +202,7 @@ export class ProbeHealth implements ChannelHealth {
         this.readings.clear();
         this.formats.clear();
       }
+      this.live.clear();
       this.pairs=targets.pairs ?? [];
       this.scheduled.clear();
       this.iface=targets.interfaceName;

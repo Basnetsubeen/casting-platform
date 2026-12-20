@@ -477,7 +477,7 @@ Provision the local verifier on the appliance before the first drill.
 
 ## IPTV on site
 
-The gateway runs `iptv-probe` on the host. It samples primary and backup multicast feeds in six-second windows and checks transport, decoded video and audio. Install FFmpeg with the filters listed in [Service monitoring](MONITORING.md#stream-quality-and-automatic-switching). Verify both feeds carry the same programme before enabling a channel. A backup can be selected during playback.
+The gateway runs `iptv-probe` on the host. It checks transport, video and audio in six-second background samples and prioritises watched pairs with shorter 3.6-second samples. Install FFmpeg with the filters listed in [Service monitoring](MONITORING.md#stream-quality-and-automatic-switching). Verify both feeds carry the same programme before enabling a channel. A backup can be selected during playback.
 
 Checklist for an install:
 

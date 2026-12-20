@@ -48,8 +48,8 @@ export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV"
   // Radio has no keyframe boundary. Use short segments to leave startup time for
   // demuxing after a cold boot, even when other services are warming up.
   const shortSegments = o.standby || o.kind === "RADIO";
-  return ["-hide_banner", "-loglevel", "warning", ...hwInit, ...(shortSegments && !o.testInput ? ["-analyzeduration", "2000000"] : []), ...input, ...video, ...audio,
-    "-f", "hls", "-hls_time", shortSegments ? "2" : "4", "-hls_list_size", "6",
+  return ["-hide_banner", "-loglevel", "warning", ...hwInit, ...(shortSegments && !o.testInput ? ["-analyzeduration", o.standby ? "850000" : "2000000"] : []), ...input, ...video, ...audio,
+    "-f", "hls", "-hls_time", o.standby ? "1" : shortSegments ? "2" : "4", "-hls_list_size", "6",
     // A mid-stream source switch continues the numbering and marks the join for players.
     ...(o.startNumber === undefined ? ["-hls_flags", "delete_segments+omit_endlist"]
       : ["-start_number", String(o.startNumber), "-hls_flags", "delete_segments+omit_endlist+discont_start"]),
