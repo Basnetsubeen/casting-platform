@@ -50,14 +50,6 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       ? spotlight(db, stations, now()) : guideFor(db, stations, now());
   });
 
-  /** Asks iptv-hls to run the channel; on busy/down answers the 503 for the guest and returns the reply. */
-  const startOrRefuse = async (channel: { id: string; kind: "TV" | "RADIO" }, plan: ReturnType<typeof outsideLg>, settings: IptvSettings, reply: FastifyReply) => {
-    const result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
-    if (result === "busy") return reply.code(503).send({ message: BUSY });
-    if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
-    return null;
-  };
-
   let minute = -1;
   const watchers = new Map<string, number>(); // cleared every minute, so it cannot outgrow 1024 entries
   app.post("/api/iptv/watch", { bodyLimit: 1024 }, async (req, reply) => {
@@ -109,6 +101,56 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     }
   }
 
+  type Playlist = { status: number; headers?: Record<string, string>; bytes?: Buffer; error?: string };
+  const pending = new Map<string, Promise<Playlist | null>>();
+
+  // Share work only while a refresh is outstanding. There is no time-based
+  // cache, so a completed switch or an unpublished channel is visible on
+  // the very next refresh. Room authorization always runs before this.
+  function playlist(id: string) {
+    const existing = pending.get(id);
+    if (existing) return existing;
+    const task = loadPlaylist(id).finally(() => pending.delete(id));
+    pending.set(id, task);
+    return task;
+  }
+
+  async function loadPlaylist(id: string): Promise<Playlist | null> {
+    const [channel, settings] = await Promise.all([
+      db.iptvChannel.findUnique({ where: { id } }), getIptvSettings(db),
+    ]);
+    const plan = channel?.isActive ? outsideLg(channel, settings) : undefined;
+    if (!channel || !plan || !playsOutsideLg(plan.playsOn)) return null;
+    health.focus?.(channel, () => {
+      if (tickets.hasRecentViewer(id) && health.view(channel).qualitySwitch)
+        prefer(channel, outsideLg(channel, settings));
+    });
+    prefer(channel, plan);
+    const { status, headers, body } = await hls.fetchFile(id, "index.m3u8");
+    if (status !== 200 || !body) {
+      body?.destroy();
+      if (status !== 404) return { status, headers };
+      // An idle worker can disappear between polls. Restart once per group.
+      const result = await hls.start({ id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
+      if (result === "started" || result === "running") return { status: 503, headers: { "retry-after": "1" } };
+      return { status: 503, error: result === "busy" ? BUSY : UNAVAILABLE };
+    }
+    // Only playlists are buffered. Limit both bytes and the wait after
+    // headers so a broken worker cannot hold all of a channel's viewers.
+    const timer = setTimeout(() => body.destroy(new Error("Playlist timed out")), 2000);
+    try {
+      const chunks: Buffer[] = [];
+      let length = 0;
+      for await (const chunk of body) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        length += bytes.length;
+        if (length > 65536) throw new Error("Oversized playlist");
+        chunks.push(bytes);
+      }
+      return { status, headers, bytes: Buffer.concat(chunks, length) };
+    } finally { clearTimeout(timer); }
+  }
+
   app.get("/live/:ticket/:file", async (req, reply) => {
     const { ticket, file } = req.params as { ticket: string; file: string };
     if (!FILE.test(file)) return reply.notFound();
@@ -122,26 +164,19 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       }
       tickets.verified(ticket);
     }
-    let channel: Awaited<ReturnType<typeof db.iptvChannel.findUnique>> = null;
-    let settings: IptvSettings | undefined;
-    let plan: ReturnType<typeof outsideLg> | undefined;
     if (file === "index.m3u8") {
-      // Only the playlist (every few seconds), not each segment: a channel switched off or no longer playable ends here.
-      channel = await db.iptvChannel.findUnique({ where: { id: held.channelId } });
-      settings = await getIptvSettings(db);
-      plan = channel?.isActive ? outsideLg(channel, settings) : undefined;
-      if (!channel || !plan || !playsOutsideLg(plan.playsOn)) {
+      let result;
+      try { result = await playlist(held.channelId); }
+      catch { return reply.code(503).send({ message: UNAVAILABLE }); }
+      if (!result) {
         tickets.drop(ticket);
         return reply.notFound();
       }
-      // Push health changes directly to a watched worker. Retain playlist
-      // checks for older probes and failed or not-yet-ready handoffs.
-      const watched=channel, config=settings;
-      health.focus?.(watched,()=>{
-        if (tickets.hasRecentViewer(watched.id) && health.view(watched).qualitySwitch)
-          prefer(watched,outsideLg(watched,config));
-      });
-      prefer(channel,plan);
+      reply.header("Cache-Control", "no-cache");
+      if (result.headers?.["retry-after"]) reply.header("Retry-After", result.headers["retry-after"]);
+      if (result.error) return reply.code(result.status).send({ message: result.error });
+      if (result.bytes) reply.type("application/vnd.apple.mpegurl");
+      return reply.code(result.status).send(result.bytes);
     }
     let upstream;
     try {
@@ -150,11 +185,6 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       return reply.code(503).send({ message: UNAVAILABLE });
     }
     const { status, headers, body } = upstream;
-    if (status === 404 && channel) {
-      // iptv-hls restarted or stopped the channel when idle: start it again and let the player poll, so playback heals.
-      body?.destroy();
-      return (await startOrRefuse(channel, plan!, settings!, reply)) ?? reply.code(503).header("Retry-After", "1").send();
-    }
     reply.code(status);
     if (headers["content-type"]) reply.type(headers["content-type"]);
     if (headers["retry-after"]) reply.header("Retry-After", headers["retry-after"]);
@@ -162,7 +192,6 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       body?.destroy();
       return reply.send();
     }
-    if (file === "index.m3u8") reply.header("Cache-Control", "no-cache");
     reply.raw.once("close", () => body.destroy()); // viewer left mid-segment: stop reading from iptv-hls
     return reply.send(body);
   });

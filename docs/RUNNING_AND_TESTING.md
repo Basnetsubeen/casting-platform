@@ -521,3 +521,30 @@ Where staff find things (Operations):
 - Survey: Guest survey (one active survey; each stay can answer it once).
 
 The TV itself rings the wake-up call (on the TV home or any tile screen), so it must be left on overnight; the guest screen says so next to the wake-up call. If nobody answers, the call counts as missed and the console banner appears.
+
+## Local IPTV headend on Docker Desktop
+
+Use the optional simulator for a development stack with the sample channels. The real probe, FFmpeg encoders and HLS runner share a container with networking disabled. The backend connects over two Docker volumes. Only the simulator maps tuning to its own loopback interface. No database changes, saved port edits, TV class changes or real headend access are needed. Do not include this development overlay in an appliance release.
+
+Append `-f docker-compose.iptv-local.yml` to your existing local Compose files, keeping the same project name. For a basic stack with only the base file, use the following commands from the project root.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.iptv-local.yml up -d --build iptv-local backend tv-landing
+```
+
+Wait for the first probe cycle. Open [live TV and radio](http://localhost:5173/?view=live) and choose a channel. The generated picture carries a LOCAL TEST label. The radio plays a quiet tone. The management IPTV panel shows the local simulator under streaming. The saved network selector still describes the hotel configuration. An empty lineup can also mean these sample addresses are absent or inactive.
+
+| Sample | Input |
+| --- | --- |
+| TV 1 | `udp://239.1.1.1:1234` with alternate `udp://239.1.9.1:1234` |
+| TV 2 | `rtp://239.1.1.2:5000` |
+| TV 3 | `udp://239.1.1.3:1234` |
+| Radio 10 | `udp://239.1.2.10:1234` |
+
+For a local failover drill, tune TV 1 and wait for both sources to be healthy. Run the commands below with the same project and file options used at startup. This pauses only synthetic primary delivery for ten seconds. The backup label should appear and playback should continue. A healthy backup remains selected until the session ends.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.iptv-local.yml exec -T iptv-local sh -c 'touch /tmp/pause-330 && sleep 10 && unlink /tmp/pause-330'
+```
+
+To remove the simulation, stop just `iptv-local` with the overlay included. Recreate only the backend with the original Compose files and without the IPTV overlay. The backend returns to its previous socket mounts. Keep the database and media volumes.

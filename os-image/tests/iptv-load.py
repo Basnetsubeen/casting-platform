@@ -1,4 +1,5 @@
 """Exercise a dedicated HLS process on the disposable four-port QA guest only."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import os
@@ -24,7 +25,7 @@ def counters():
     return sum(values), values[3] + values[4]
 
 
-def exercise(dist, target):
+def exercise(dist, target, independent=False):
     root = Path(target)
     sock = str(root / "worker.sock")
     children = []
@@ -37,15 +38,22 @@ def exercise(dist, target):
         children.append(child)
         return child
 
+    # A worker thread represents one persistent player. The original
+    # sequential mode remains available to compare with previous releases.
+    client = threading.local()
+
     def query(path, body=None):
-        conn = Local(sock, timeout=5)
+        conn = getattr(client, "connection", None) or Local(sock, timeout=5)
+        if independent:
+            client.connection = conn
         try:
             conn.request("PUT" if body else "GET", path, json.dumps(body) if body else None,
                          {"Content-Type": "application/json", "Connection": "close"})
             response = conn.getresponse()
             return response.status, response.read()
         finally:
-            conn.close()
+            if not independent:
+                conn.close()
 
     def relay():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
@@ -123,24 +131,57 @@ def exercise(dist, target):
         verify({n: media(n, lists[n][-1]) for n in names})
         last = {n: segments(playlist(n))[-1] for n in names}
         print("Primary ready", seen, "cut after", last, flush=True)
-        fault = time.monotonic()
-        cut.set()
-        start("silent", "RADIO")
+        def read_backup(name):
+            text = playlist(name)
+            nums = segments(text)
+            if not nums or (name in last and (nums[-1] <= last[name] or b"#EXT-X-DISCONTINUITY\n" not in text)):
+                return None
+            data = media(name, nums[-1])
+            return data, nums[-1], round(time.monotonic() - fault, 3)
+
+        def player(name):
+            # Open each connection and read the healthy programme before
+            # the cut, as a real TV or radio would do.
+            try:
+                assert segments(playlist(name))
+                barrier.wait(15)
+                assert cut.wait(15)
+                while time.monotonic() - fault < 40:
+                    result = read_backup(name)
+                    if result:
+                        return result
+                    time.sleep(.12)
+                raise AssertionError(name + " did not switch")
+            finally:
+                if getattr(client, "connection", None):
+                    client.connection.close()
+
         ready, samples, switched = {}, {}, {}
-        while len(ready) < 3:
-            for name in names + ["silent"]:
-                if name in ready:
-                    continue
-                text = playlist(name)
-                nums = segments(text)
-                if not nums or (name in last and (nums[-1] <= last[name] or b"#EXT-X-DISCONTINUITY\n" not in text)):
-                    continue
-                samples[name] = media(name, nums[-1])
-                switched[name] = nums[-1]
-                ready[name] = round(time.monotonic() - fault, 3)
-                print("Backup media", name, ready[name], "seconds", flush=True)
-            assert time.monotonic() - fault < 40, ready
-            time.sleep(.12)
+        def record(name, result):
+            samples[name], switched[name], ready[name] = result
+            print("Backup media", name, ready[name], "seconds", flush=True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            if independent:
+                barrier = threading.Barrier(3)
+                players = {name: pool.submit(player, name) for name in names}
+                barrier.wait(15)
+            fault = time.monotonic()
+            cut.set()
+            start("silent", "RADIO")
+            while len(ready) < 3:
+                for name in names + ["silent"]:
+                    if name in ready:
+                        continue
+                    if independent and name in players:
+                        if players[name].done():
+                            record(name, players[name].result())
+                        continue
+                    result = read_backup(name)
+                    if result:
+                        record(name, result)
+                assert time.monotonic() - fault < 40, ready
+                time.sleep(.12)
         verify(samples)
         rows = json.loads(query("/status")[1])["channels"]
         assert len(rows) == 3 and all(r.get("failover") and r["state"] == "ready" for r in rows), rows
@@ -155,6 +196,8 @@ def exercise(dist, target):
         assert thread.is_alive() and tx.poll() is None
         print("RESULT", json.dumps(dict(cpuBusy=busy, primarySeconds=seen, backupSeconds=ready)), flush=True)
     finally:
+        if getattr(client, "connection", None):
+            client.connection.close()
         stopped.set()
         for child in reversed(children):
             child.terminate()
@@ -180,4 +223,4 @@ if __name__ == "__main__":
         assert Path(f"/sys/class/net/port{i}/address").read_text().strip() == f"52:54:00:00:11:0{i}"
     dist = Path(sys.argv[1] if len(sys.argv) > 1 else "/opt/iptv-hls/dist")
     with tempfile.TemporaryDirectory(dir="/run") as work:
-        exercise(dist, work)
+        exercise(dist, work, independent="--independent" in sys.argv[2:])

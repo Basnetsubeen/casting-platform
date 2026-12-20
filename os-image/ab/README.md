@@ -251,11 +251,12 @@ in the report directory.
 
 Use Python 3 on the builder. During live staging, `os-image/build.sh` records
 the IPTV sources, dependency metadata, compiled modules, systemd unit and
-bundled Node binary in `/opt/iptv-hls/build-hashes.json`. Keep the staging
+bundled Node binary in `/opt/iptv-hls/build-hashes.json` and
+`/opt/iptv-probe/build-hashes.json`. Keep the staging
 checkout and the slot builder at the same revision. Before creating the slot,
 `prepare-root.sh` checks the extracted files against the build hashes and the
 current sources and checks for FFmpeg and ffprobe. If an older live image lacks
-this file or the inputs differ, rebuild the live image from a clean checkout.
+either file or the inputs differ, rebuild the live image from a clean checkout.
 The hashes detect packaging mistakes. RAUC authenticates the signed update.
 
 Run `python3 os-image/tests/test_iptv_payload.py` from the project root for

@@ -145,6 +145,11 @@ export class Runner {
     return this.channels.get(id)?.state ?? "stopped";
   }
 
+  playlist(id: string) {
+    const ch = this.channels.get(id);
+    return ch?.state === "ready" ? ch.pair?.playlist : undefined;
+  }
+
   file(id: string, name: string): string | null {
     if (!FILE.test(name) || !this.channels.has(id)) return null;
     const p = path.join(this.dir(id), name);

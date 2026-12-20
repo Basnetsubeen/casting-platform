@@ -53,6 +53,12 @@ class Feed {
 export class Standby {
   private feeds: Feed[] = [];
   private window: Published[] = [];
+  private published?: Buffer;
+
+  // Viewers all read the same small playlist. Swap the snapshot only
+  // after the atomic rename succeeds, including the discontinuity tag.
+  get playlist() { return this.published; }
+
   private sequence = 0;
   private discontinuities = 0;
   private target = 1;
@@ -179,8 +185,10 @@ export class Standby {
       lines.push(`#EXTINF:${item.duration},`, `seg${item.number}.ts`);
     }
     const playlist = path.join(this.dir, "index.m3u8");
-    writeFileSync(playlist + ".tmp", lines.join("\n") + "\n");
+    const bytes = Buffer.from(lines.join("\n") + "\n");
+    writeFileSync(playlist + ".tmp", bytes);
     renameSync(playlist + ".tmp", playlist);
+    this.published = bytes;
     // Keep two extra segments for requests in flight when a playlist rolls.
     for (let n = first - 3; n >= 0 && existsSync(path.join(this.dir, `seg${n}.ts`)); n--) {
       rmSync(path.join(this.dir, `seg${n}.ts`), { force: true });

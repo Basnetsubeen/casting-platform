@@ -45,6 +45,10 @@ export function buildApp(runner: Runner) {
     runner.touch(id); // any fetch, including a 503 while starting, keeps the channel alive
     if (state === "failed") return reply.code(410).send();
     if (state === "starting") return reply.code(503).header("Retry-After", "1").send();
+    if (file === "index.m3u8") {
+      const snapshot = runner.playlist(id);
+      if (snapshot) return reply.type("application/vnd.apple.mpegurl").header("Cache-Control", "no-cache").send(snapshot);
+    }
     const p = runner.file(id, file);
     if (!p) return reply.notFound();
     return reply.type(file.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t").send(createReadStream(p));

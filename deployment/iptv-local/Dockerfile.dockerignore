@@ -1,0 +1,8 @@
+**
+!iptv-hls/package*.json
+!iptv-hls/tsconfig.json
+!iptv-hls/src/**
+!iptv-probe/package*.json
+!iptv-probe/tsconfig.json
+!iptv-probe/src/**
+!deployment/iptv-local/run.mjs

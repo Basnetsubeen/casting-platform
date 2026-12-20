@@ -386,3 +386,34 @@ it("coalesces concurrent viewers on an existing channel and keeps feed names pri
     expect(hls.prefer).toHaveBeenCalledTimes(1);
   } finally {health.view=prior;rows[0].backupSource=null;}
 });
+
+it("shares only the outstanding playlist request across authorised rooms", async () => {
+  const viewers = await Promise.all(Array.from({ length: 64 }, async (_, i) => {
+    const ip = "10.20.1." + (i + 1);
+    return { ip, url: (await watch(ip)).json().url };
+  }));
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  hls.fetchFile.mockImplementationOnce(async () => {
+    await wait;
+    return { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\nseg1.ts\n"]) };
+  });
+  db.iptvChannel.findUnique.mockClear();
+  const pending = viewers.map(v => live(v.url, v.ip).then(res => res));
+  try {
+    expect((await live(viewers[0].url, viewers[1].ip)).statusCode).toBe(403);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(hls.fetchFile).toHaveBeenCalledTimes(1);
+    expect(db.iptvChannel.findUnique).toHaveBeenCalledTimes(1);
+  } finally { release(); }
+  for (const res of await Promise.all(pending)) expect(res.body).toBe("#EXTM3U\nseg1.ts\n");
+  expect((await live(viewers[0].url, viewers[0].ip)).body).toBe("#EXTM3U\n");
+  expect(hls.fetchFile).toHaveBeenCalledTimes(2);
+});
+
+it("drops oversized playlist responses without poisoning the next request", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  hls.fetchFile.mockResolvedValueOnce({ status: 200, headers: {}, body: Readable.from([Buffer.alloc(65536), "x"]) });
+  expect((await live(url, TV_IP)).statusCode).toBe(503);
+  expect((await live(url, TV_IP)).body).toBe("#EXTM3U\n");
+});
