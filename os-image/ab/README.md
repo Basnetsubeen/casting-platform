@@ -1,6 +1,75 @@
 # Installed A/B appliance
 
-## New encrypted appliances
+## Make one signed release and provision each server separately
+
+Use a clean source checkout for each release. Keep three roles separate. The build host produces a credential-free OS. The offline signer signs the release. The provisioning host creates a different encrypted state volume for every appliance. A site with two servers needs two device IDs. See [appliance security](../../docs/APPLIANCE_SECURITY.md) for the hardware and recovery requirements.
+
+### 1. Build the reusable root
+
+Start in the repository root on a disposable amd64 Linux builder with Bash, Docker BuildKit, Node/npm, Debian packaging tools, e2fsprogs, Python 3 and the prerequisites in this guide. Use absolute paths and a new private workspace outside the checkout. Use the approved public RAUC CA and ML-DSA-65 key. Never put custody identities, signing keys, service secrets or site credentials into a build context. The release stage enables the service catalogue and hybrid console automatically.
+
+```bash
+set -euo pipefail
+umask 077
+version=1.3.0
+docker build --no-cache --platform linux/amd64 -f os-image/ab/debian.Dockerfile \
+  -t aurora-base:"$version" os-image/live-build-config/config/package-lists
+container=$(docker create aurora-base:"$version")
+docker export "$container" > "$WORK/debian.tar"
+docker rm "$container"
+bash os-image/build.sh --release-stage
+sudo bash os-image/ab/build-staged-root.sh "$WORK/debian.tar" \
+  "$PINS/trust.pem" "$PINS/pq.pem" "$version" "$WORK/root.ext4"
+```
+
+The root builder uses chroot. Run it only on trusted build inputs. It checks the package database, systemd units, application inventory, encrypted profile and filesystem. Record the source revision, dependency versions, image IDs and checksums for release approval. Rebuild from approved dependencies for a new release. The Debian and application base tags can change over time.
+
+### 2. Sign and verify
+
+Use a trusted Node runtime with ML-DSA-65 support, RAUC and squashfs-tools. Transfer only the release and required public materials to the provisioning host. Deliver authenticated trust pins independently. Keep the detached signature next to the bundle.
+
+```bash
+CASTING_RELEASE_PQ_KEY="$SIGNER/pq.key" bash os-image/ab/sign-bundle.sh \
+  "$WORK/root.ext4" "$version" "$SIGNER/cert.pem" "$SIGNER/sign.key" \
+  "$PINS/trust.pem" "$WORK/release.raucb"
+bash os-image/ab/verify-root.sh "$WORK/root.ext4" "$WORK/release.raucb" "$PINS"
+```
+
+On the trusted Linux provisioning host use root, a private tmpfs at /run, disabled swap or encrypted swap, a private local staging filesystem with hard links, loop and device mapper support, age, cryptsetup, OpenSSL, Node, RAUC and the factory disk tools below. Disable core dumps and command tracing. Use an existing authoritative root-owned inventory directory with mode 0700, backed up separately. Keep it outside the output and RAM staging directories. Use one consistent inventory across stations. Separate copies cannot enforce uniqueness.
+
+### 3. Issue one device
+
+Prepare a trusted read-only directory named by PUBLIC with trust.pem and pq.pem, one approved Ed25519 operator public key in operator.pub, and one native age public recipient each in admin.pub and recovery.pub. Check fingerprints with both custodians. Use distinct recipients and restrict the operator key to this device. Use lowercase ASCII letters, digits and hyphens for site and device identifiers, starting with a letter or digit, up to 48 characters. Supply a new absolute destination that does not exist, under a private parent.
+
+```bash
+ulimit -c 0
+bash os-image/ab/provision-site.sh "$SITE" "$DEVICE" "$PUBLIC" "$INVENTORY" \
+  "$WORK/root.ext4" "$WORK/release.raucb" "$NEW"
+cmp "$NEW/SHA256SUMS" "$INVENTORY/$DEVICE/complete.sha256"
+(cd "$NEW" && sha256sum -c SHA256SUMS)
+```
+
+Provisioning verifies the private root copy against both signatures and the manifest before reserving the device. The encrypted state holds unique database and application secrets, salted administrator and maintenance verifiers, the operator public key, site metadata and a per-device localhost TLS identity. The inventory holds public metadata, a certificate and two encrypted handoffs. Each custodian independently checks their handoff on a protected system. Validate the site, device and issuance against issued.json. The admin envelope contains the bootstrap username and password. The recovery envelope contains the offline disk passphrase and maintenance password. Keep decrypted values out of logs, arguments, persistent files and tickets. Do not release a disk until both handoffs are recoverable. If issuance fails, quarantine partial output and reconcile the reservation with the custodians before assigning a new device ID. Never reuse an issued image.
+
+On each custodian host, use that role’s own identity, envelope and the authenticated site.json. Set ROLE to admin or recovery. This checks the record and required fields without printing credentials. Confirm the actual unlock and login separately on the intended device.
+
+```bash
+set -o pipefail
+age -d -i "$IDENTITY" "$ROLE.age" | python3 os-image/ab/check-handoff.py "$ROLE" "$SITE" "$DEVICE" site.json
+```
+
+### 4. Commission and update
+
+Compare the disk and receipt to the trusted inventory immediately before imaging an empty server. The receipt must travel through an authenticated channel. It covers the factory disk, site record and LUKS UUID. The release signatures cover the OS payload. Check UEFI and TPM policy independently. Only the shared state partition is encrypted. Commission on an isolated network. Unlock once at the console, compare the LUKS UUID and site record, verify SSH host keys out of band, then use the following commands on the new primary.
+
+```bash
+casting-enroll-state-tpm --enroll
+casting-enroll-state-tpm --verify-primary
+```
+
+Cold boot and verify unattended unlock, slot health, management login and recovery access. Use the inventory console.pem as a per-device trust pin over the authenticated localhost management tunnel. Track certificate expiry and rotate before the one-year lifetime ends. Change the bootstrap password, restrict management access, enrol the separate fleet identity and confirm backups. Test hardware recovery before enabling unattended maintenance. Use only newer signed bundles and their detached signatures for updates. Never replace the state partition, restore a factory image over a hotel, or clone a commissioned VM to create a second site.
+
+## Alternative encrypted build from live media
 
 Use the [LUKS2 provisioning steps](../../docs/APPLIANCE_SECURITY.md) to generate and escrow a unique disk key, provision recovery authentication and prepare a trusted builder. Use a root-owned key file on tmpfs, the public ML-DSA pin and a new output directory. For the hybrid HTTPS console also set CASTING_CONSOLE_CERT_DIR. Build the live input with the required service catalogue and console flags first.
 

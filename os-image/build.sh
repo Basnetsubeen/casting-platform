@@ -4,10 +4,15 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LB_DIR="$REPO_ROOT/os-image/live-build-config"
 
+RELEASE_STAGE=0
 AUTHORIZED_KEYS=""
 ENV_FILE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --release-stage)
+      RELEASE_STAGE=1
+      shift
+      ;;
     --authorized-keys)
       AUTHORIZED_KEYS="$2"
       shift 2
@@ -23,37 +28,51 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$AUTHORIZED_KEYS" ]]; then
-  echo "error: --authorized-keys <path> is required (no default SSH key is ever baked in)" >&2
-  exit 1
-fi
-if [[ ! -f "$AUTHORIZED_KEYS" ]]; then
-  echo "error: authorized_keys file not found at: $AUTHORIZED_KEYS" >&2
-  exit 1
-fi
-if [[ -z "$ENV_FILE" ]]; then
-  # NOTE: .env.example's values (JWT_SECRET, ADMIN_PASSWORD,
-  # PROXY_SHARED_SECRET, POSTGRES_PASSWORD, ...) are development defaults,
-  # not real secrets — baking them into every appliance image built from
-  # this script would put the same hardcoded application credentials on
-  # every unit, the exact class of problem --authorized-keys already
-  # guards against for SSH. Same policy here: no default, fail loudly.
-  echo "error: --env-file <path> is required (no default app secrets are ever baked in — .env.example's values are dev-only defaults, not real secrets)" >&2
-  exit 1
-fi
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "error: env file not found at: $ENV_FILE" >&2
-  exit 1
-fi
+# A reusable A/B release never takes installation credentials. Refuse a
+# dirty staging area rather than packaging a previous site's configuration.
+if [[ $RELEASE_STAGE == 1 ]]; then
+  if [[ -n $AUTHORIZED_KEYS || -n $ENV_FILE ]]; then
+    echo "Release staging takes no site credentials" >&2
+    exit 2
+  fi
+  for file in root/.ssh/authorized_keys opt/casting-platform/.env srv/casting/commission; do
+    path="$LB_DIR/config/includes.chroot/$file"
+    [[ ! -e $path && ! -L $path ]] || { echo "Use a clean checkout for a release" >&2; exit 1; }
+  done
+  export OS_STAGE_ONLY=1 OS_SERVICE_CATALOG=1 OS_CONSOLE_TLS=1
+else
+  if [[ -z "$AUTHORIZED_KEYS" ]]; then
+    echo "error: --authorized-keys <path> is required (no default SSH key is ever baked in)" >&2
+    exit 1
+  fi
+  if [[ ! -f "$AUTHORIZED_KEYS" ]]; then
+    echo "error: authorized_keys file not found at: $AUTHORIZED_KEYS" >&2
+    exit 1
+  fi
+  if [[ -z "$ENV_FILE" ]]; then
+    # NOTE: .env.example's values (JWT_SECRET, ADMIN_PASSWORD,
+    # PROXY_SHARED_SECRET, POSTGRES_PASSWORD, ...) are development defaults,
+    # not real secrets — baking them into every appliance image built from
+    # this script would put the same hardcoded application credentials on
+    # every unit, the exact class of problem --authorized-keys already
+    # guards against for SSH. Same policy here: no default, fail loudly.
+    echo "error: --env-file <path> is required (no default app secrets are ever baked in — .env.example's values are dev-only defaults, not real secrets)" >&2
+    exit 1
+  fi
+  if [[ ! -f "$ENV_FILE" ]]; then
+    echo "error: env file not found at: $ENV_FILE" >&2
+    exit 1
+  fi
 
-if grep -Eq 'FLEET_((RECOVERY|LICENSE)_MLDSA_PRIVATE_KEY|RECOVERY_(PRIVATE_KEY|ADMIN_ID)|ADMIN_TOTP|REVIEWER_(ID|TOTP))' "$ENV_FILE"; then
-  echo 'Fleet recovery authority belongs on the fleet server only.' >&2
-  exit 1
+  if grep -Eq 'FLEET_((RECOVERY|LICENSE)_MLDSA_PRIVATE_KEY|RECOVERY_(PRIVATE_KEY|ADMIN_ID)|ADMIN_TOTP|REVIEWER_(ID|TOTP))' "$ENV_FILE"; then
+    echo 'Fleet recovery authority belongs on the fleet server only.' >&2
+    exit 1
+  fi
+  echo "==> Staging SSH key"
+  mkdir -p "$LB_DIR/config/includes.chroot/root/.ssh"
+  cp "$AUTHORIZED_KEYS" "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"
+  chmod 600 "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"
 fi
-echo "==> Staging SSH key"
-mkdir -p "$LB_DIR/config/includes.chroot/root/.ssh"
-cp "$AUTHORIZED_KEYS" "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"
-chmod 600 "$LB_DIR/config/includes.chroot/root/.ssh/authorized_keys"
 
 echo "==> Checking Docker is available"
 if ! docker info > /dev/null 2>&1; then
@@ -67,10 +86,14 @@ fi
 # misleading "At least one invalid signature was encountered" (or the container dies
 # with "unexpected EOF") an hour or more into the build — this actually happened,
 # three times, with ~32GB of stale stopped build containers filling the VM disk.
-MIN_FREE_KB=$((20 * 1024 * 1024))
+# Staging alone writes the image archives to the checkout and does not
+# create a live-build chroot, squashfs or live disk in Docker.
+minimum=20
+if [[ $RELEASE_STAGE == 1 ]]; then minimum=8; fi
+MIN_FREE_KB=$((minimum * 1024 * 1024))
 FREE_KB=$(docker run --rm debian:12 df -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)
 if [[ -z "$FREE_KB" || "$FREE_KB" -lt "$MIN_FREE_KB" ]]; then
-  echo "error: Docker's VM has only $((${FREE_KB:-0} / 1024 / 1024))GB free; this build needs at least 20GB. Free space first (e.g. remove stopped containers: docker ps -a --size; docker system df) and re-run." >&2
+  echo "error: Docker's VM has only $((${FREE_KB:-0} / 1024 / 1024))GB free; this build needs at least ${minimum}GB. Free space first (e.g. remove stopped containers: docker ps -a --size; docker system df) and re-run." >&2
   exit 1
 fi
 
@@ -331,18 +354,20 @@ if ! grep -qF -- '- /var/lib/casting-backup-status:/run/casting-backup-status:ro
   exit 1
 fi
 
-echo "==> Staging appliance .env"
-# The repo's docker-compose.yml reads several vars (DATABASE_URL, JWT_SECRET,
-# PROXY_SHARED_SECRET, ADMIN_PASSWORD, ...) with no compose-level default for
-# some of them (e.g. DATABASE_URL). Without a .env file next to
-# docker-compose.yml on the appliance, `docker-compose up -d` would pass an
-# empty DATABASE_URL to the backend container, and Prisma throws at client
-# construction ("environment variable not found: DATABASE_URL"), crash-looping
-# the backend and failing the /health check. The caller-supplied --env-file
-# (real per-deployment secrets, required — see the argument check above) is
-# staged here, never .env.example's dev-only placeholder values.
-cp "$ENV_FILE" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
-chmod 600 "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
+if [[ $RELEASE_STAGE == 0 ]]; then
+  echo "==> Staging appliance .env"
+  # The repo's docker-compose.yml reads several vars (DATABASE_URL, JWT_SECRET,
+  # PROXY_SHARED_SECRET, ADMIN_PASSWORD, ...) with no compose-level default for
+  # some of them (e.g. DATABASE_URL). Without a .env file next to
+  # docker-compose.yml on the appliance, `docker-compose up -d` would pass an
+  # empty DATABASE_URL to the backend container, and Prisma throws at client
+  # construction ("environment variable not found: DATABASE_URL"), crash-looping
+  # the backend and failing the /health check. The caller-supplied --env-file
+  # (real per-deployment secrets, required — see the argument check above) is
+  # staged here, never .env.example's dev-only placeholder values.
+  cp "$ENV_FILE" "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
+  chmod 600 "$LB_DIR/config/includes.chroot/opt/casting-platform/.env"
+fi
 
 # These files are tracked in includes.chroot. Keep one copy of the slot
 # transition logic so staging cannot overwrite it with an older startup policy.

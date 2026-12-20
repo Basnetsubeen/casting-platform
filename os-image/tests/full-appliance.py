@@ -131,8 +131,18 @@ def authenticated_api():
         with build_opener(ProxyHandler({})).open(req, timeout=120) as response:
             return None if response.status == 204 else json.load(response)
 
+    password = env.get("ADMIN_PASSWORD")
+    if not password and env.get("ADMIN_SCRYPT"):
+        # Only an isolated QA guest receives this temporary test fixture.
+        if Path("/sys/class/dmi/id/sys_vendor").read_text().strip() != "QEMU":
+            raise RuntimeError("Disposable QEMU guest required")
+        credential = Path("/run/qa/admin.secret")
+        if (credential.is_symlink() or credential.stat().st_uid != 0 or credential.stat().st_mode & 0o077
+                or run("findmnt", "-nro", "FSTYPE", "-T", str(credential)) != "tmpfs"):
+            raise RuntimeError("Missing private QA credential in tmpfs")
+        password = credential.read_text().strip()
     login = api("POST", "auth/login", {"username": env.get("ADMIN_USERNAME", "admin"),
-                                         "password": env["ADMIN_PASSWORD"]})
+                                         "password": password})
     headers["Authorization"] = "Bearer " + login["token"]
     return api
 

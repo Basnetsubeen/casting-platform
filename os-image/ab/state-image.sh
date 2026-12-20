@@ -16,7 +16,7 @@ if [[ $3 = *.luks ]]; then
   [[ ! -L $key && -f $key && $(stat -c %u:%a "$key") = 0:600 &&
      $(stat -c %s "$key") = 64 && $(stat -f -c %T "${TMPDIR:-/tmp}") = tmpfs ]]
   LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$key"
-elif [[ -n ${CASTING_STATE_KEY_FILE:-} || ${CASTING_STATE_MODE:-plain} != plain ]]; then
+elif [[ -n ${CASTING_SITE_RECORD:-} || -n ${CASTING_STATE_KEY_FILE:-} || ${CASTING_STATE_MODE:-plain} != plain ]]; then
   echo 'Refusing plaintext output with encryption configured.' >&2
   exit 1
 fi
@@ -29,24 +29,7 @@ cleanup() {
   rm -f "$out"
 }
 trap cleanup EXIT
-mkdir -p "$root"/{identity/etc/ssh,commission,home,network,rauc,docker,device-manager,pms-service,portal-service,casting-backup,casting-backup-status,casting-monitor}
-chmod 0755 "$root/home"
-install -m 0600 "$1" "$root/commission/platform.env"
-install -m 0600 "$2" "$root/commission/authorized_keys"
-if [[ $# = 4 ]]; then
-  [[ $(cat "$4") =~ ^[0-9a-f]{32}:[0-9a-f]{128}$ ]]
-  install -m 0600 "$4" "$root/commission/recovery.scrypt"
-fi
-if [[ -n ${CASTING_CONSOLE_CERT_DIR:-} ]]; then
-  dir="$CASTING_CONSOLE_CERT_DIR"
-  for name in fullchain.pem key.pem ca.pem; do
-    [[ -s $dir/$name && ! -L $dir/$name ]]
-  done
-  openssl verify -CAfile "$dir/ca.pem" -untrusted "$dir/fullchain.pem" -verify_hostname localhost "$dir/fullchain.pem"
-  cmp <(openssl x509 -in "$dir/fullchain.pem" -noout -pubkey) <(openssl pkey -in "$dir/key.pem" -passin pass: -pubout)
-  install -d -m 0750 -g 33 "$root/commission/console"
-  install -m 0640 -g 33 "$dir"/{key,fullchain,ca}.pem "$root/commission/console/"
-fi
+bash "$(dirname "$0")/stage-state.sh" "$root" "$@"
 truncate -s 16G "$out"
 target=$out
 if [[ $3 = *.luks ]]; then
