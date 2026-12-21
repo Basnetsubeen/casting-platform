@@ -1,3 +1,4 @@
+import { Experience } from "../src/alerts/experience.js";
 import { Readable } from "node:stream";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -5,6 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
 import type { HlsClient } from "../src/iptv/hls-client.js";
+import { registerIptvPlayback } from "../src/iptv/playback.js";
 import { registerIptvHls } from "../src/iptv/hls-routes.js";
 import { noHealth, type ChannelHealth } from "../src/iptv/routes.js";
 import { buildTestApp } from "./helpers.js";
@@ -65,6 +67,7 @@ beforeEach(async () => {
   ({ app } = await buildTestApp((a) => {
     a.decorate("wifi", store);
     a.decorate("portal", new FakePortal());
+    registerIptvPlayback(a,db as unknown as PrismaClient,health);
     routes = registerIptvHls(a, db as unknown as PrismaClient, health, hls as unknown as HlsClient, { now: () => t });
   }));
 });
@@ -72,6 +75,27 @@ const session = (method: "TERMS" | "CODE") => store.startSession({
   mac: MAC, ip: GUEST_IP, method, planId: "p", codeId: null, downKbps: 1, upKbps: 1, startedAt: new Date(), expiresAt: new Date(Date.now() + 3600_000),
 });
 const watch = (remoteAddress: string, channelId = "c1") => app.inject({ method: "POST", url: "/api/iptv/watch", payload: { channelId }, remoteAddress });
+it("confirms a recovered tune only on one matching player receipt, bound to address and channel",async()=>{
+  const x=app.experience=new Experience();
+  const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="iptv");
+  hls.start.mockResolvedValueOnce("down");
+  const watch=()=>app.inject({method:"POST",url:"/api/iptv/watch?measure=1",remoteAddress:TV_IP,payload:{channelId:"c1"}});
+  const {traceId}= (await watch()).json();
+  expect(traceId).toBeTruthy();
+  expect(stats()).toMatchObject({pending:1,confirmed:0,restored:1});
+  const play=(remoteAddress=TV_IP,channelId="c1",id=traceId)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
+    payload:{event:"started",channelId,source:"primary",traceId:id}});
+  await play("10.20.0.6");
+  await play(TV_IP,"c2");
+  expect((await play(TV_IP,"c1","invalid")).statusCode).toBe(400);
+  expect(stats()?.confirmed).toBe(0);
+  expect((await play()).statusCode).toBe(204);
+  await play();
+  expect(stats()).toMatchObject({pending:0,confirmed:1});
+  hls.start.mockResolvedValueOnce("no-interface");
+  expect((await watch()).statusCode).toBe(503);
+  expect(stats()).toMatchObject({failed:1,retried:1});
+});
 const live = (url: string, remoteAddress: string) => app.inject({ url, remoteAddress });
 
 it("lists hide source and non-playable channels; the guide is limited to them", async () => {

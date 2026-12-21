@@ -6,6 +6,27 @@ The property API checks every 30 seconds. Each bar records the worst observation
 
 Viewing requires `system.view`. Acknowledging requires `devices.control` or `config.manage`. Acknowledgment records the operator and leaves the incident open until recovery. If a fault reopens or changes severity before you click, review it again. Update the backend and CMS together and refresh old tabs. API clients sending `POST /api/ops/monitor/:id/acknowledge` must include the displayed `reopenCount` and `severity` as JSON. On HTTP 409, fetch the incident again.
 
+## Guest journeys
+
+On the [local service monitor](http://localhost:3000/management?section=monitor), expand a journey under **Guest experience**. Staff with `system.view` can see aggregate results in `GET /api/ops/monitor` under `diagnostics.journeys`. Review the time of the last check before acting. Stale reports hide journey results.
+
+| Journey | Confirmation | Limits |
+|---|---|---|
+| Guest Wi-Fi | The gateway accepts the access list containing the new sign-in within two minutes. | Confirms enforcement, without testing an external website. Only the winning session per address qualifies. |
+| Casting | The paired phone authorises discovery using its active session within five minutes. | When broker reporting is configured, a separate row tracks an authenticated app launch within five minutes of pairing. Guests can choose to stop after pairing. |
+| IPTV | The TV or phone HLS player reports playback started within 90 seconds of the watch request. | Updated clients request a single-use measurement ID with `?measure=1`. It is bound to the address and channel and grants no access. Native tuners and older players still contribute to channel diagnostics. Player feedback is client-reported. |
+| Room devices | A later controller read matches the requested light, shade position, thermostat, fan, mute or TV power state within one minute. | Uses existing room reads. A matching state cannot prove a physical change. Scenes, toggles and relative commands have no definitive target. Coverage counts readings from the last five minutes. |
+
+The rolling window keeps up to 12,000 outcomes and retry results per path over 15 minutes, with up to 4,096 pending operations per path. Process-local identifiers are keyed digests. Restarting clears this memory. Missing, replaced or evicted measurements remain unconfirmed. The 95th percentile measures confirmed journeys only. Elapsed time includes any guest delay before discovery.
+
+Review repeated failures when at least three failures affect 10% or more of measured outcomes. Slow confirmations require at least ten confirmations, with at least a quarter taking five seconds for Wi-Fi, ten for HLS or thirty for device readback. The alert engine requires distinct observations to open and clear an incident. Check WAN, feed and local service evidence alongside the counts. A dependency warning alone does not establish the cause. Existing fleet signals reflect degraded portal, discovery or HLS service status without exporting guest traces.
+
+### Automatic retries
+
+A transient failure can trigger one extra attempt per path every 30 seconds per property API process. Operations never overlap on the same retry path. Wi-Fi reloads current sessions and revocations before pushing the list. An idle, disconnected portal consumes no retries. Casting repeats the proxy readiness check against the same session and revalidates the stay. IPTV retries the same channel startup. Room control retries only a transport failure on a state read, never a physical command.
+
+On appliances the watchdog must be fresh and active. Local development can retry without a watchdog. Set `GUEST_RETRY_DISABLED=1` on the backend to disable these extra attempts. Normal reconciliation and existing failover continue independently. The **Recovery log** shows recent retry outcomes separately from appliance recovery. Audit entries use `aurora-monitor`, method `AUTO` and route `guest-retry/<path>`. An accepted retry confirms a service response. Check the journey separately for guest confirmation.
+
 ## Reading gateway and guest service health
 
 The property monitor, fleet and metrics share the same service states. Only the service ID and state enter the fleet service list. These checks add no probes or restart actions.

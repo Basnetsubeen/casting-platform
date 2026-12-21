@@ -91,6 +91,7 @@ export function registerCastingInsights(
       select: { id: true },
     });
     if (!active) return reply.conflict("Session unavailable");
+    app.experience?.finish("launch",input.data.guestSessionId);
     await recordLaunch(db, "app/" + input.data.application);
     return reply.code(204).send();
   });

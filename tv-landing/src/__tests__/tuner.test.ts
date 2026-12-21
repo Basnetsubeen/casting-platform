@@ -129,6 +129,19 @@ describe("hls tuner", () => {
   };
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = ""; });
 
+  it("returns each playback receipt only on the corresponding first terminal event", async () => {
+    const { t, seen } = setup(async id => ({url:"http://b/live/x/index.m3u8",traceId:id+"-receipt"}));
+    t.tune("old");
+    t.tune("current");
+    await vi.advanceTimersByTimeAsync(0);
+    document.querySelector("video")!.dispatchEvent(new Event("playing"));
+    expect(seen).toEqual([{type:"playing",source:"current",traceId:"current-receipt"}]);
+    t.tune("failed");
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(seen.at(-1)).toMatchObject({type:"failed",source:"failed",traceId:"failed-receipt"});
+    t.stop();
+  });
+
   it("plays the ticket URL and emits playing with the channel id", async () => {
     const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
     t.tune("c1");

@@ -4,6 +4,7 @@ import { fetchWithTimeout } from "./fetchWithTimeout";
 export function report(body: {
   event: "started" | "source_error" | "fallback" | "unavailable";
   channelId: string;
+  traceId?: string;
   source: "primary" | "backup";
   reason?: "tune_failed" | "no_signal";
 }) {

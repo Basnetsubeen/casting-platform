@@ -146,7 +146,8 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       const plan = await app.wifi.freePlan();
       if (!plan?.active) return reply.serviceUnavailable("Free Wi-Fi isn't available right now. Ask the front desk.");
       const expiresAt = termsExpiry(plan, now);
-      await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, ...resolveRate(plan), startedAt: now, expiresAt });
+      const session = await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, ...resolveRate(plan), startedAt: now, expiresAt });
+      app.experience?.begin("wifi",session.id);
       app.reconciler.kick();
       return { online: true, planName: plan.name, expiresAt, downKbps: plan.downKbps };
     }
@@ -197,7 +198,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     const list = failures.get(req.ip) ?? [];
     if (list.includes(attempt)) list.splice(list.indexOf(attempt), 1);
     if (code.kind === "GUEST" && !code.firstUsedAt) await app.wifi.updateCode(code.id, { firstUsedAt: now });
-    await app.wifi.startSession({
+    const session = await app.wifi.startSession({
       mac,
       ip: req.ip,
       method: "CODE",
@@ -207,6 +208,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       startedAt: now,
       expiresAt: check.expiresAt,
     });
+    app.experience?.begin("wifi",session.id);
     app.reconciler.kick();
     return {
       online: true, planName: plan.name, expiresAt: check.expiresAt,

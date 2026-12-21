@@ -10,22 +10,21 @@ const FALLBACK_TIMEOUT_MS = 32_000;
 const APPLIANCE_TIMEOUT_MS = 20 * 60_000;
 const HEALTHY_TICKS = 60; // one minute of actual playback earns another recovery
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; converted?: boolean; hasFallback?: boolean };
-async function watchTicket(channelId: string): Promise<Ticket> {
+type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean };
+async function watchTicket(channelId: string, measure: boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
-  const res = await fetch(`${API_BASE}/api/iptv/watch`, { method: "POST", headers: { "Content-Type": "application/json" },
+  const res = await fetch(`${API_BASE}/api/iptv/watch${measure ? "?measure=1" : ""}`, { method: "POST", headers: { "Content-Type": "application/json" },
     signal: controller.signal, body: JSON.stringify({ channelId }) }).finally(() => clearTimeout(timeout));
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, converted, hasFallback } = await res.json();
-  return { url: API_BASE + url, converted, hasFallback: hasFallback === true };
+  const { url, traceId, converted, hasFallback } = await res.json();
+  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true };
 }
 
 export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean } = {}): Tuner & { lastMessage: string | null } {
-  const fetchTicket = opts.fetchTicket ?? watchTicket;
   const listeners = new Set<(e: TunerEvent) => void>();
   const emit = (e: TunerEvent) => listeners.forEach((cb) => cb(e));
   let generation = 0; // a late answer for an abandoned tune must not reach the screen
@@ -47,6 +46,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       self.lastMessage = null;
       // tuning -> playing <-> recovering; "done" once failed. One `playing` and at most one `failed` per tune.
       let state: "tuning" | "playing" | "recovering" | "done" = "tuning";
+      let traceId: string | undefined;
       let failReason: "tune_failed" | "no_signal" = "no_signal";
       const alive = () => mine === generation && state !== "done";
       const failNow = () => {
@@ -54,7 +54,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         const reason = state === "tuning" && failReason === "tune_failed" ? "tune_failed" : "no_signal";
         state = "done";
         clearTimers();
-        emit({ type: "failed", reason, source: channelId });
+        emit({ type: "failed", reason, traceId, source: channelId });
       };
       let deadline = TUNE_TIMEOUT_MS;
       timer = setTimeout(failNow, deadline);
@@ -81,7 +81,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
             if (++healthy >= HEALTHY_TICKS) refreshed = false;
           } else healthy = 0;
         }, 1000);
-        if (initial) emit({ type: "playing", source: channelId });
+        if (initial) emit({ type: "playing", traceId, source: channelId });
+        traceId = undefined;
       });
       (opts.mount ?? document.body).appendChild(v);
 
@@ -116,7 +117,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       const load = async (): Promise<void> => {
         let url: string;
         try {
-          const ticket = await fetchTicket(channelId);
+          const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId));
+          if (typeof ticket !== "string") traceId ??= ticket.traceId;
           url = typeof ticket === "string" ? ticket : ticket.url;
           if (!alive()) return;
           const budget = typeof ticket === "string" ? TUNE_TIMEOUT_MS

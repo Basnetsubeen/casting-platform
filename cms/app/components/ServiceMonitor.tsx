@@ -12,8 +12,8 @@ import styles from "./monitor.module.css";
 type Incident = { id: string; title: string; detail: string; openedAt: string; severity: string;
   ackBy: string | null; ackAt: string | null; clearedAt: string | null; reopenCount: number };
 const states = { up: "Online", down: "Failed", unknown: "Unverified", warning: "Degraded" };
-const modes = { active: "Automatic recovery enabled", paused: "Recovery paused", unavailable: "Watchdog unavailable", observe: "Monitoring only" };
-const actions = { requested: "Recovery requested", submitted: "Waiting for verification", rejected: "Recovery request failed", failed: "Failure confirmed", restored: "Health restored" };
+const modes = { active: "Automatic recovery enabled", paused: "Recovery paused", unavailable: "Watchdog unavailable", observe: "No appliance watchdog" };
+const actions = { retryOK:"Retry succeeded", retryFailed:"Retry failed", requested: "Recovery requested", submitted: "Waiting for verification", rejected: "Recovery request failed", failed: "Failure confirmed", restored: "Health restored" };
 type Report = { diagnostics?: Diagnostics; quality?: Quality; checkedAt: number | null; stale: boolean; recovery: keyof typeof modes;
   trends?: { start: number; series: Record<string, (keyof typeof states | null)[]> };
   feeds?: Record<"primary" | "backup" | "standbyLost" | "unchecked" | "down", number>;
@@ -222,7 +222,7 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
         {section==="Resolved" && <small>Latest 40 resolutions</small>}
       </div>}
       {section === "Recovery log" ? <div className={styles.log}>
-        {!report.events.length && <p>No appliance recovery events reported.</p>}
+        {!report.events.length && <p>No recovery events reported.</p>}
         {report.events.map((e,i) => <article key={i}><strong>{e.name}</strong><span>{actions[e.action]}</span><time>{format(e.at * 1000)}</time></article>)}
       </div> : <div className={styles.log}>
         {!incidents.length && <p>{search || critical ? "No matches for these filters." : section === "Open" ? "No open incidents recorded." : "No recent resolutions."}</p>}

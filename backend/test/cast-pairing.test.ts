@@ -1,3 +1,4 @@
+import { Experience } from "../src/alerts/experience.js";
 import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
@@ -20,6 +21,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     castingProxyUrl: "http://127.0.0.1:1", proxySharedSecret: "test", sessionTtlMinutes: 10,
     rotateCodeByRoomNumber: async () => { throw Error("unexpected code rotation"); },
   }));
+  app.experience = new Experience();
   const post = (roomNumber?: string, pairingCode = "1234", guestDeviceId = prefix) => app.inject({ url: "/api/pair", method: "POST",
     payload: { roomNumber, pairingCode, guestDeviceId } });
   try {
@@ -42,7 +44,9 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect((await app.inject({ url: session })).statusCode).toBe(401);
     expect((await resolve("not-this-phone")).statusCode).toBe(403);
     expect((await resolve()).json()).toMatchObject({ authorized: true, roomNumber: b, chromecastIp: "192.0.2.2" });
-    proxy.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const stats=()=>app.experience!.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="cast");
+    expect(stats()).toMatchObject({confirmed:1,pending:0});
+    proxy.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(new Response(null,{status:503}));
     expect((await post(a)).statusCode).toBe(503);
     proxy.mockRejectedValueOnce(new Error("offline"));
     expect((await post(a)).statusCode).toBe(503);
@@ -65,6 +69,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     const lookup = () => app.inject({ url: mine + "/authorize-proxy",
       headers: { authorization: "Bearer " + other.proxyToken, "x-guest-device-id": secondPhone } });
     expect((await lookup()).statusCode).toBe(200);
+    expect(stats()).toMatchObject({confirmed:2,pending:0,retried:1,restored:0});
     expect((await end(other.guestSessionId)).statusCode).toBe(204);
     expect((await end(other.guestSessionId)).statusCode).toBe(204);
     expect((await lookup()).statusCode).toBe(401);
@@ -76,7 +81,10 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect((await post(b)).statusCode).toBe(401);
     expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(0);
     await db.room.update({ where: { roomNumber: b }, data: { pairingCode: "5678", pairingCodeUntil: new Date(Date.now()+60000) } });
+    app.experience = new Experience();
+    proxy.mockRejectedValueOnce(new TypeError("temporary connection failure"));
     expect((await post(b, "5678")).statusCode).toBe(201);
+    expect(stats()).toMatchObject({pending:1,retried:1,restored:1,confirmed:0});
     await db.room.update({ where: { roomNumber: b }, data: { chromecastIp: "192.0.2.3" } });
     expect((await post(b, "5678")).statusCode).toBe(401);
     expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(0);

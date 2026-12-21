@@ -3,7 +3,7 @@ import { Agent, fetch } from "undici";
 import type { IptvSettings } from "./settings.js";
 
 const TIMEOUT_MS = 2000;
-export type StartResult = "started" | "running" | "busy" | "no-interface" | "down";
+export type StartResult = "started" | "running" | "busy" | "no-interface" | "down" | "rejected";
 
 /** Talks to the host iptv-hls service. Control calls time out after 2 s; file streams never do. */
 export class HlsClient {
@@ -31,10 +31,13 @@ export class HlsClient {
         method: "PUT",
         body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions },
       });
-      if (res.status < 200 || res.status > 299) { await res.body?.cancel(); return "down"; }
+      if (res.status < 200 || res.status > 299) {
+        await res.body?.cancel();
+        return [502, 503, 504].includes(res.status) ? "down" : "rejected";
+      }
       const { result } = (await res.json()) as { result?: string };
-      return result === "started" || result === "running" || result === "busy" || result === "no-interface" ? result : "down";
-    } catch { return "down"; }
+      return result === "started" || result === "running" || result === "busy" || result === "no-interface" ? result : "rejected";
+    } catch (error) { return error instanceof SyntaxError ? "rejected" : "down"; }
   }
 
   /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */

@@ -1,3 +1,4 @@
+import type { Experience } from "./experience.js";
 import type { FastifyInstance } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { readSync } from "../iptv/guide-sync.js";
@@ -163,4 +164,4 @@ export async function diagnoseChannels(snapshot: Snapshot, db: PrismaClient, hea
       title:"Programme guide refresh needs attention",detail:"Check the provider and guide mappings. Last saved listings retained."});
   return rows;
 }
-export type Diagnostics = { pages:ReturnType<typeof diagnosePages>; channels:Awaited<ReturnType<typeof diagnoseChannels>> };
+export type Diagnostics = { journeys?: ReturnType<Experience["report"]>; pages:ReturnType<typeof diagnosePages>; channels:Awaited<ReturnType<typeof diagnoseChannels>> };

@@ -1,4 +1,5 @@
-import type { PortalClient } from "./portal-client.js";
+import type { Experience } from "./alerts/experience.js";
+import { TemporaryPortalError, type PortalClient } from "./portal-client.js";
 import type { WifiStore } from "./wifi-store.js";
 import { localDay, type WifiSession } from "./wifi.js";
 
@@ -19,12 +20,14 @@ export class WifiReconciler {
   private running: Promise<boolean> | null = null;
   private again = false;
   private purgedDay = "";
+  private mayHaveGrants = false;
 
   constructor(
     private readonly store: WifiStore,
     private readonly client: PortalClient,
     private readonly log: Log,
     private readonly now: () => Date = () => new Date(),
+    private readonly experience?: Experience,
   ) {}
 
   /** Runs one pass; overlapping calls queue one follow-up pass instead of running in parallel. */
@@ -79,18 +82,37 @@ export class WifiReconciler {
       return false;
     }
 
-    try {
+    const byIp = new Map<string, WifiSession>();
+    const apply = async () => {
+      byIp.clear();
       // Newest session wins an IP: two sign-ins at once can both commit, and one repeated IP
       // would make portal-service refuse the whole list.
-      const byIp = new Map<string, WifiSession>();
       for (const s of active) {
         const held = byIp.get(s.ip);
         if (inGuestSubnet(s.ip) && (!held || s.startedAt > held.startedAt)) byIp.set(s.ip, s);
       }
+      if (byIp.size) this.mayHaveGrants = true;
       await this.client.putAllowlist([...byIp.values()].map(({ mac, ip, downKbps, upKbps }) => ({ mac, ip, downKbps, upKbps })));
+      this.mayHaveGrants = byIp.size > 0;
+      for (const s of byIp.values()) this.experience?.finish("wifi", s.id);
+    };
+    try {
+      await apply();
     } catch (error) {
-      ok = false;
-      this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
+      // Re-read expiry and revocations before retrying. Keep usage accounting
+      // outside the retry so each counter is processed once per pass.
+      const transient = error instanceof TypeError || error instanceof TemporaryPortalError ||
+        (error instanceof Error && error.name === "TimeoutError");
+      const restored = transient && this.mayHaveGrants && await this.experience?.retry("wifi", async () => {
+        active = await this.endFinished(this.now());
+        await apply();
+        return true;
+      });
+      if (!restored) {
+        for (const s of byIp.values()) this.experience?.finish("wifi", s.id, false);
+        ok = false;
+        this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
+      }
     }
 
     try {

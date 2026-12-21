@@ -1,13 +1,14 @@
 "use client";
 import { useState } from "react";
 import { Cast, Tv, Wifi } from "lucide-react";
+import { JourneyPanel, type JourneyReport } from "./JourneyPanel";
 import css from "./guestHealth.module.css";
 
 type Page={name:string;dependency:string;advice:string;stages:{name:string;issue?:string;failed:number;slow:number;refused:number;total:number;previous:number}[]};
 type Sample={method:string;checkedAt:string;lossPct:number|null;jitterMs:number|null;picture:string;sound:string;faults:string[];confirmed:string[]};
 type Channel={quality?:{primary:Sample|null;backup:Sample|null};qualitySwitch?:string;name:string;number:number;kind:string;primary:string;backup:string|null;success:number|null;previous:number|null;attempts:number;
   failed:number;fallback:number;issue:string|null;until:number|null;advice:string};
-export type Diagnostics={pages:Page[];channels:Channel[]};
+export type Diagnostics={journeys?:JourneyReport;pages:Page[];channels:Channel[]};
 const rate=(n:number|null)=>n===null?"No reports":n+"%";
 function fault(c:Channel) {
   for(const role of ["primary","backup"] as const) {
@@ -37,6 +38,8 @@ export function GuestDiagnostics({data,at}:{data:Diagnostics;at:number}){
     && (c.number+" "+c.name).toLowerCase().includes(query.toLowerCase().trim()));
   return <section className={css.diagnostics}>
     <h2>Guest experience</h2>
+    {data.journeys && <JourneyPanel report={data.journeys}/>}
+    <h3>Request diagnostics</h3>
     <p>Last 15 minutes compared with the previous 15. Slow responses took at least two seconds.</p>
     <div className={css.cards}>{data.pages.map((page,i)=>{
       const Icon=icons[i]??Tv;

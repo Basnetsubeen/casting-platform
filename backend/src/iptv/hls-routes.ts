@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -70,17 +71,31 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const settings = await getIptvSettings(db);
     const plan = channel?.isActive ? outsideLg(channel, settings) : null;
     if (!channel || !plan || !playsOutsideLg(plan.playsOn)) return reply.notFound("Channel is unavailable");
-    let result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
+    const traceId = app.experience && (req.query as { measure?:string }).measure === "1" ? randomUUID() : undefined;
+    const trace = JSON.stringify([channel.id,req.ip,traceId]);
+    if (traceId) app.experience!.begin("iptv",trace);
+    const start = () => hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
+    let result = await start();
+    // Idempotent PUT, same channel. Never evict another viewer during recovery.
+    if (result === "down") {
+      await app.experience?.retry("iptv",async () => {
+        const retried = await start();
+        if (retried !== "started" && retried !== "running") return false;
+        result = retried;
+        return true;
+      });
+    }
     if (result === "busy") {
       // The guest's own previous channel may be holding the last slot: free it and try once more.
       // Wait for the stop, so the retry finds the slot free (onLeave's own stop is not awaited).
       await Promise.all(tickets.dropOthers(req.ip, channel.id).map((id) => hls.stop(id)));
       result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
     }
+    if (traceId && result !== "started" && result !== "running") app.experience!.finish("iptv",trace,false);
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
-    return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]),
+    return { traceId, url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]),
       ...(plan.order.length > 1 ? { hasFallback: true } : {}) };
   });
 

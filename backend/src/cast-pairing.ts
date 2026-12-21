@@ -63,6 +63,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
           session.room.roomNumber !== claim.roomNumber || session.room.chromecastIp !== claim.receiver)
         return reply.unauthorized("Session expired or invalid");
       const mapping = { roomNumber: session.room.roomNumber, chromecastIp: session.room.chromecastIp };
+      if (path.endsWith("/authorize-proxy")) app.experience?.finish("cast",guestSessionId);
       return path.endsWith("/authorize-proxy") ? { authorized: true, ...mapping, expiresAt: session.expiresAt }
         : { guestSessionId, guestDeviceId: device, ...mapping };
     });
@@ -99,22 +100,44 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     const guestSessionId = nanoid(16);
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
     await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, expiresAt } });
+    app.experience?.begin("cast",guestSessionId);
     try {
-      const res = await fetch(options.castingProxyUrl + "/api/proxy/register", {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
-        headers: { "Content-Type": "application/json", "x-proxy-secret": options.proxySharedSecret },
-        body: JSON.stringify({ guestSessionId, roomNumber, chromecastIp: room.chromecastIp }),
+      // The proxy registration is a stateless readiness check. The two
+      // attempts share one deadline and the same session and stay checks.
+      const signal = AbortSignal.timeout(5000);
+      const register = async () => {
+        const res = await fetch(options.castingProxyUrl + "/api/proxy/register", {
+          method: "POST", redirect: "error", signal,
+          headers: { "Content-Type": "application/json", "x-proxy-secret": options.proxySharedSecret },
+          body: JSON.stringify({ guestSessionId, roomNumber, chromecastIp: room.chromecastIp }),
+        });
+        await res.body?.cancel();
+        return res.status;
+      };
+      const status = await register().catch(error => {
+        if (error instanceof TypeError && !signal.aborted) return 502;
+        throw error;
       });
-      await res.body?.cancel();
-      if (!res.ok) throw Error("Registration rejected");
+      if (status < 200 || status >= 300) {
+        const retried = [502,503,504].includes(status) && !signal.aborted &&
+          await app.experience?.retry("cast", async () => {
+            const next = await register();
+            return next >= 200 && next < 300;
+          });
+        if (!retried) throw Error("Registration rejected");
+      }
       // A checkout, reset or receiver change may have completed during registration.
       const active = await db.castSession.findFirst({
         where: { guestSessionId, status: "ACTIVE", expiresAt: { gt: new Date() },
           room: { isActive: true, roomNumber, stayId: room.stayId, pairingCode, chromecastIp: room.chromecastIp } },
         select: { id: true },
       });
-      if (!active) throw Error("Room changed");
+      if (!active) {
+        app.experience?.cancel("cast",guestSessionId);
+        throw Error("Room changed");
+      }
     } catch {
+      app.experience?.finish("cast",guestSessionId,false);
       await db.castSession.updateMany({ where: { guestSessionId, status: "ACTIVE" },
         data: { status: "TERMINATED", endedAt: new Date() } });
       req.log.warn("Cast registration unavailable or room changed");
@@ -123,6 +146,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     const proxyToken = app.jwt.sign({
       sid: guestSessionId, gdid: guestDeviceId, roomNumber, scope: "cast:proxy", stay: room.stayId, receiver: room.chromecastIp,
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
+    app.experience?.begin("launch",guestSessionId);
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
       proxyToken, roomNumber, chromecastIp: room.chromecastIp, expiresAt });
   });

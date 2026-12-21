@@ -10,6 +10,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
+import { Experience } from "./alerts/experience.js";
 import { registerMonitor } from "./alerts/monitor.js";
 import { collect } from "./alerts/checks.js";
 import { registerAlertEmail } from "./alerts/email.js";
@@ -127,7 +128,16 @@ app.decorate("users", new PrismaUserStore(prisma));
 app.decorate("wifi", new PrismaWifiStore(prisma));
 app.decorate("tv", new PrismaTvStore(prisma));
 app.decorate("portal", new HttpPortalClient({ socketPath: portalServiceSocketPath, url: portalServiceUrl }));
-app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log));
+const experience = new Experience(Date.now,
+  () => process.env.GUEST_RETRY_DISABLED !== "1" && (!appliance || monitor.repairsAllowed()),
+  (path, result) => {
+    app.log.info({ path, result }, "Guest service retry");
+    void prisma.auditEvent.create({ data: { username: "aurora-monitor", method: "AUTO",
+      route: "guest-retry/" + path, target: result, status: result === "attempt" ? 202 : result === "restored" ? 200 : 503 } })
+      .catch(() => app.log.warn("Could not persist guest retry audit"));
+  }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32);
+app.decorate("experience", experience);
+app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log, undefined, experience));
 wirePms(app, {
   client: new HttpPmsClient({ socketPath: pmsServiceSocketPath, url: pmsServiceUrl }),
   store: new PrismaPmsStore(prisma),
@@ -394,6 +404,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
 ], now), alertEmail.run, journeys, async (snapshot,now) => ({
   pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
   channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
+  journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
 }));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });

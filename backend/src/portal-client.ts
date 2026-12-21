@@ -4,6 +4,8 @@ import { Agent, fetch } from "undici";
 export type AllowEntry = { mac: string; ip: string; downKbps: number; upKbps: number };
 export type DeviceCounters = { mac: string; ip: string; down: number; up: number };
 
+export class TemporaryPortalError extends Error {}
+
 export interface PortalClient {
   putAllowlist(entries: AllowEntry[]): Promise<void>;
   /** Cumulative bytes per shaped device since its class was created. */
@@ -45,6 +47,7 @@ export class HttpPortalClient implements PortalClient {
 
   async putAllowlist(entries: AllowEntry[]) {
     const { status, body } = await this.call("/allowlist", { method: "PUT", body: { entries } });
+    if ([502,503,504].includes(status)) throw new TemporaryPortalError("Portal temporarily unavailable");
     if (status !== 204) throw new Error(`portal-service refused the allowlist (${status}): ${String(body.message ?? "")}`);
   }
 

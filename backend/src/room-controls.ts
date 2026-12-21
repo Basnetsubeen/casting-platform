@@ -1,3 +1,4 @@
+import type { Experience } from "./alerts/experience.js";
 import type { Observation } from "./fleet/report.js";
 import { z } from "zod";
 
@@ -54,7 +55,21 @@ function service(m: Mapping, command: Command) {
 }
 
 /** The tablet never supplies a controller URL, entity ID, service name or stream URL. */
-export function roomControls(env: NodeJS.ProcessEnv) {
+
+function expected(command: Command) {
+  switch (command.type) {
+    case "light": return (s:string) => s === (command.on ? "on" : "off");
+    case "shade": return command.action === "stop" ? undefined :
+      (s:string) => s === (command.action === "open" ? "open" : "closed");
+    case "mode": return (s:string) => s === command.value;
+    case "temperature": return (_:string,a:Record<string,unknown>) => a.temperature === command.value;
+    case "fan": return (_:string,a:Record<string,unknown>) => a.fan_mode === command.value;
+    case "mute": return (_:string,a:Record<string,unknown>) => a.is_volume_muted === command.value;
+    case "tv": return command.action === "turn_off" ? (s:string) => s === "off" :
+      command.action === "turn_on" ? (s:string) => ["on","idle","playing","paused"].includes(s) : undefined;
+  }
+}
+export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
   const mappings = new Map<string, Mapping>();
   const url = env.ROOM_CONTROL_URL ? new URL(env.ROOM_CONTROL_URL) : null;
   if (url) {
@@ -111,9 +126,19 @@ export function roomControls(env: NodeJS.ProcessEnv) {
     } else active++;
     try {
       if (signal.aborted || Date.now() < retryAt) return;
-      const data = await call("states/" + id, undefined, signal);
+      const verify = experience?.readback(id);
+      const get = async () => telemetry.parse(await call("states/" + id, undefined, signal));
+      let data;
+      try { data = await get(); }
+      catch (error) {
+        if (!(error instanceof TypeError) || signal.aborted || !await experience?.retry("room",async () => {
+          data = await get();
+          return data.state !== "unavailable" && data.state !== "unknown";
+        })) throw error;
+      }
       failures = 0;
-      return telemetry.parse(data);
+      if (data) verify?.(data.state,data.attributes);
+      return data;
     } catch (error) {
       // A missing entity or malformed reading must not trip a property outage.
       if ((error instanceof ControllerBusy || error instanceof TypeError || signal.aborted) && ++failures >= 6) {
@@ -128,6 +153,16 @@ export function roomControls(env: NodeJS.ProcessEnv) {
   // Reuse tablet readings. Central monitoring must never poll physical equipment.
   const observed = new Map<string, Pick<Observation, "status" | "checked">>();
   return {
+    coverage(now:number) {
+      let recent=0, unavailable=0;
+      for (const row of observed.values()) {
+        const age=now-Date.parse(row.checked ?? "");
+        if (!(age>=0 && age<=300000)) continue;
+        recent++;
+        if (row.status==="unavailable") unavailable++;
+      }
+      return {configured:mappings.size>0,recent,unavailable};
+    },
     observations(): Observation[] {
       const rows: Observation[] = [];
       for (const [room, m] of mappings) {
@@ -160,7 +195,7 @@ export function roomControls(env: NodeJS.ProcessEnv) {
         }
       }
       await Promise.all(Array.from({ length: 4 }, poll));
-      if (env.FLEET_URL) {
+      if (env.FLEET_URL || experience) {
         const checked = new Date().toISOString();
         for (const id of [m.climate, m.tv, ...Object.values(m.lights), ...Object.values(m.shades)]) {
           if (id) observed.set(id, { status: readings.has(id) ? "online" : "unavailable", checked });
@@ -195,7 +230,17 @@ export function roomControls(env: NodeJS.ProcessEnv) {
       if (!m) return false;
       const [id, action, data] = service(m, command);
       if (!id) return false;
-      await call("services/" + id.split(".")[0] + "/" + action, { entity_id: id, ...data });
+      const matches = expected(command);
+      try {
+        await call("services/" + id.split(".")[0] + "/" + action, { entity_id: id, ...data });
+      } catch (error) {
+        if (matches) {
+          experience?.begin("room",id,matches);
+          experience?.finish("room",id,false);
+        }
+        throw error;
+      }
+      if (matches) experience?.begin("room",id,matches);
       return true;
     },
   };

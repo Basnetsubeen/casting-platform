@@ -295,7 +295,7 @@ export function IptvView({
         if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source))
           return;
         if (e.type === "playing") {
-          reportEvent({ event: "started", channelId: a.channel.id, source });
+          reportEvent({ event: "started", traceId: e.traceId, channelId: a.channel.id, source });
           flashBanner();
           return setPhaseBoth("playing");
         }
@@ -306,7 +306,7 @@ export function IptvView({
           setPhaseBoth("tuning");
           tuneCurrent();
         } else {
-          reportEvent({ event: "unavailable", channelId: a.channel.id, source, reason: e.reason });
+          reportEvent({ event: "unavailable", traceId: e.traceId, channelId: a.channel.id, source, reason: e.reason });
           tuner.stop();
           clearTimeout(bannerTimer.current);
           setPhaseBoth("unavailable");

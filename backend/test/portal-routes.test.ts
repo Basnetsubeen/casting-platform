@@ -1,3 +1,4 @@
+import { Experience } from "../src/alerts/experience.js";
 import {portalBody} from "../src/wifi-schema.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -5,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
 import { endRoomStay, registerPortalRoutes } from "../src/portal-routes.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
-import type { WifiReconciler } from "../src/wifi-reconcile.js";
+import { WifiReconciler } from "../src/wifi-reconcile.js";
 import { buildTestApp } from "./helpers.js";
 
 const GUEST_IP = "10.10.20.37";
@@ -47,6 +48,43 @@ const signin = (payload: unknown, ip = GUEST_IP) =>
   app.inject({ method: "POST", url: "/api/portal/signin", payload: payload as object, remoteAddress: ip });
 
 beforeEach(setup);
+
+it("follows real sign-in through a transient portal outage and reloads sessions before retry", async()=>{
+  const x=app.experience=new Experience();
+  await store.createPlan({name:"Free",downKbps:1000,upKbps:500,maxDevices:1,durationMinutes:60,isFreePlan:true});
+  const pushes:AllowEntry[][]=[];
+  app.portal.putAllowlist=async entries=>{
+    pushes.push(entries);
+    if(pushes.length===1) throw new TypeError("disconnected");
+  };
+  const run=new WifiReconciler(store,app.portal,app.log,undefined,x);
+  const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths[0];
+  expect((await signin({method:"terms"})).statusCode).toBe(200);
+  expect(stats()).toMatchObject({pending:1,confirmed:0});
+  expect(await run.runChecked()).toBe(true);
+  expect(pushes).toHaveLength(2);
+  expect(stats()).toMatchObject({pending:0,confirmed:1,retried:1,restored:1});
+  await run.runChecked();
+  expect(stats().confirmed).toBe(1);
+});
+
+it("never replays access for a session that ended during a failed push",async()=>{
+  const x=app.experience=new Experience();
+  await store.createPlan({name:"Free",downKbps:1000,upKbps:500,maxDevices:1,durationMinutes:60,isFreePlan:true});
+  const pushes:AllowEntry[][]=[];
+  app.portal.putAllowlist=async entries=>{
+    pushes.push(entries);
+    if(pushes.length===1) {
+      await store.endSession((await store.activeSessions())[0].id,"EXPIRED",new Date());
+      throw new TypeError("disconnected");
+    }
+  };
+  await signin({method:"terms"});
+  await new WifiReconciler(store,app.portal,app.log,undefined,x).runOnce();
+  expect(pushes).toHaveLength(2);
+  expect(pushes[1]).toEqual([]);
+  expect(x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths[0].confirmed).toBe(0);
+});
 
 describe("GET /api/portal/config", () => {
   it("uses longest source prefix and never discloses other network designs",async()=>{

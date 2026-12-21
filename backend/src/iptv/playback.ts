@@ -5,7 +5,7 @@ import { requireAnyPermission } from "../auth.js";
 import { guestAccess } from "./guest-access.js";
 import type { ChannelHealth } from "./routes.js";
 
-const target = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
+const target = z.object({ traceId: z.string().uuid().optional(), channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
 const reason = z.enum(["tune_failed", "no_signal"]);
 const schema = z.discriminatedUnion("event", [
   target.extend({ event: z.literal("started") }).strict(),
@@ -109,7 +109,11 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     if (!channel?.isActive || (parsed.data.source === "backup" && !channel.backupSource)) {
       return reply.notFound("Channel is unavailable");
     }
-    diagnostics.record(parsed.data);
+    const {traceId,...report}=parsed.data;
+    if (traceId && (report.event==="started" || report.event==="unavailable")) {
+      app.experience?.finish("iptv",JSON.stringify([report.channelId,req.ip,traceId]),report.event==="started");
+    }
+    diagnostics.record(report);
     return reply.code(204).send();
   });
 

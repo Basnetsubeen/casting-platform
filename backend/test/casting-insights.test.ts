@@ -1,5 +1,6 @@
 import { it, expect, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import { Experience } from "../src/alerts/experience.js";
 import { registerCastingInsights } from "../src/casting-insights.js";
 import { castProgram } from "../src/cast-program.js";
 import { buildTestApp, bearer } from "./helpers.js";
@@ -42,10 +43,15 @@ it("accepts only paired TV events and broker reports for active sessions", async
     url: "/api/casting/app-start",
     payload: { application: "YouTube", guestSessionId: "b".repeat(16) },
   };
+  const x=app.experience=new Experience(Date.now,()=>true,undefined,true);
+  x.begin("launch",report.payload.guestSessionId);
+  const launches=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="launch");
   expect((await app.inject(report)).statusCode).toBe(401);
   const send = () => app.inject({ ...report, headers: bearer(secret) });
   expect((await send()).statusCode).toBe(409);
+  expect(launches()?.confirmed).toBe(0);
   expect((await send()).statusCode).toBe(204);
+  expect(launches()?.confirmed).toBe(1);
   expect(inc).toHaveBeenCalledTimes(2);
   const url = "/api/ops/casting-insights";
   expect((await app.inject({ url })).statusCode).toBe(401);
