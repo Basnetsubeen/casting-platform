@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import type { JourneyEvent, JourneyReport } from "../fleet/journeys.js";
 import type { Snapshot } from "./checks.js";
 
 const paths = {
@@ -40,8 +41,16 @@ const paths = {
 } as const;
 type Path = keyof typeof paths;
 type Operation = Exclude<Path, "launch">;
-type Point = { at: number; result: "ok" | "failed" | "missing" | "restored" | "retryFailed"; ms: number };
-type Pending = { at: number; matches?: (state: string, attributes: Record<string, unknown>) => boolean };
+type Evidence = { room?: string; retried?: boolean };
+type Point = Evidence & {
+  at: number;
+  result: "ok" | "failed" | "missing" | "restored" | "retryFailed";
+  ms: number;
+};
+type Pending = Evidence & {
+  at: number;
+  matches?: (state: string, attributes: Record<string, unknown>) => boolean;
+};
 const windowMs = 900_000;
 class Track {
   pending = new Map<string, Pending>();
@@ -50,14 +59,14 @@ class Track {
   reading = 0;
   retryAfter = 0;
   busy = false;
-  record(at: number, result: Point["result"], ms = 0) {
-    this.points[this.cursor] = { at, result, ms };
+  record(at: number, result: Point["result"], ms = 0, evidence?: Evidence) {
+    this.points[this.cursor] = { at, result, ms, room: evidence?.room, retried: evidence?.retried };
     this.cursor = (this.cursor + 1) % 12000;
     if (result === "ok" || result === "failed") this.reading++;
   }
 }
 
-// Process-local, isolated per path. Neither credentials nor identifiers go to
+// Process-local, isolated per path. Credentials and correlation keys never go to
 // logs, alerts or fleet. A lost report cannot confirm success or failure.
 export class Experience {
   private salt = randomBytes(32);
@@ -76,7 +85,21 @@ export class Experience {
   private key(key: string) {
     return createHmac("sha256", this.salt).update(key).digest("base64url");
   }
-  begin(id: Path, key: string, matches?: Pending["matches"]) {
+  private last?: JourneyReport;
+  fleet(rooms: { number: string; active: boolean }[]): JourneyReport | undefined {
+    const sample = this.last;
+    if (!sample || this.clock() - sample.at > 90000 || this.clock() < sample.at) return;
+    const labels = new Map(rooms.filter((r) => r.active).map((r) => [this.key(r.number), r.number]));
+    return {
+      ...sample,
+      events: sample.events.map((e) => ({ ...e, room: e.room ? (labels.get(e.room) ?? null) : null })),
+    };
+  }
+  markRetried(id: Operation, key: string) {
+    const entry = this.tracks.get(id)?.pending.get(this.key(key));
+    if (entry) entry.retried = true;
+  }
+  begin(id: Path, key: string, matches?: Pending["matches"], room?: string | null) {
     const track = this.tracks.get(id);
     if (!track) return;
     const digest = this.key(key),
@@ -87,10 +110,10 @@ export class Experience {
         ? track.pending.keys().next().value
         : undefined;
     if (prior) {
+      track.record(at, "missing", 0, track.pending.get(prior));
       track.pending.delete(prior);
-      track.record(at, "missing");
     }
-    track.pending.set(digest, { at, matches });
+    track.pending.set(digest, { at, matches, room: room ? this.key(room) : undefined });
   }
   finish(id: Path, key: string, ok = true) {
     const track = this.tracks.get(id);
@@ -101,7 +124,7 @@ export class Experience {
     track.pending.delete(digest);
     const at = this.clock(),
       ms = at - point.at;
-    track.record(at, ms < 0 || ms > paths[id][2] * 1000 ? "missing" : ok ? "ok" : "failed", ms);
+    track.record(at, ms < 0 || ms > paths[id][2] * 1000 ? "missing" : ok ? "ok" : "failed", ms, point);
   }
   cancel(id: Path, key: string) {
     this.tracks.get(id)?.pending.delete(this.key(key));
@@ -114,8 +137,10 @@ export class Experience {
     const digest = this.key(key),
       before = pending.get(digest);
     if (!before?.matches) return;
-    return (state: string, attributes: Record<string, unknown>) => {
-      if (pending.get(digest) === before && before.matches!(state, attributes)) this.finish("room", key);
+    return (state: string, attributes: Record<string, unknown>, retried = false) => {
+      if (pending.get(digest) !== before) return;
+      if (retried) before.retried = true;
+      if (before.matches!(state, attributes)) this.finish("room", key);
     };
   }
   async retry(id: Operation, work: () => Promise<boolean>) {
@@ -149,23 +174,35 @@ export class Experience {
       snapshot.events = [...this.events, ...snapshot.events].sort((a, b) => b.at - a.at).slice(0, 100);
     const dependency = (key: string) => snapshot.services.find((s) => s.id === key);
     const gateway = dependency("network-config-service");
+    const evidence: JourneyEvent[] = [];
     const rows = Array.from(this.tracks, ([id, t]) => {
       const [name, stage, seconds, service, guide] = paths[id];
       for (const [key, point] of t.pending) {
         const expires = point.at + seconds * 1000;
         if (now <= expires && point.at <= now) continue;
         t.pending.delete(key);
-        t.record(Math.min(now, expires), "missing");
+        t.record(Math.min(now, expires), "missing", 0, point);
       }
       const times: number[] = [];
+      let recovered = 0;
       let failed = 0,
         unconfirmed = 0,
         retried = 0,
         restored = 0;
+      const slowLimit = id === "wifi" ? 5000 : id === "room" ? 30000 : id === "iptv" ? 10000 : Infinity;
       for (const p of t.points) {
         if (p.at <= now - windowMs || p.at > now) continue;
-        if (p.result === "ok") times.push(p.ms);
-        else if (p.result === "failed") failed++;
+        const event = { at: p.at, room: p.room ?? null, path: id };
+        if (p.result === "failed" || p.result === "missing")
+          evidence.push({ ...event, result: p.result === "failed" ? "failed" : "unconfirmed" });
+        if (p.result === "ok") {
+          times.push(p.ms);
+          if (p.retried) {
+            recovered++;
+            evidence.push({ ...event, result: "recovered" });
+          }
+          if (p.ms >= slowLimit) evidence.push({ ...event, result: "slow" });
+        } else if (p.result === "failed") failed++;
         else if (p.result === "missing") unconfirmed++;
         else {
           retried++;
@@ -178,8 +215,7 @@ export class Experience {
       const p95 = confirmed ? times[Math.ceil(confirmed * 0.95) - 1] : null;
       // Discovery and app launches include time spent choosing content.
       // Only flag latency on the three machine-controlled paths.
-      const limit = id === "wifi" ? 5000 : id === "room" ? 30000 : id === "iptv" ? 10000 : Infinity;
-      const slow = times.filter((ms) => ms >= limit).length;
+      const slow = times.filter((ms) => ms >= slowLimit).length;
       const issue =
         failed >= 3 && failed >= total * 0.1
           ? "Repeated failures"
@@ -246,6 +282,7 @@ export class Experience {
         name,
         stage,
         confirmed,
+        recovered,
         failed,
         slow,
         pending: t.pending.size,
@@ -257,10 +294,28 @@ export class Experience {
         status,
       };
     });
-    return {
-      paths: rows,
-      retryEnabled: this.allowed() && (snapshot.recovery === "observe" || snapshot.recovery === "active"),
+    const retryEnabled =
+      this.allowed() && (snapshot.recovery === "observe" || snapshot.recovery === "active");
+    this.last = {
+      at: now,
+      retryEnabled,
+      paths: rows.map(
+        ({ id, confirmed, failed, pending, unconfirmed, slow, recovered, retried, restored, p95 }) => ({
+          id,
+          confirmed,
+          failed,
+          pending,
+          unconfirmed,
+          slow,
+          recovered,
+          retried,
+          restored,
+          p95,
+        }),
+      ),
+      events: evidence.sort((a, b) => b.at - a.at).slice(0, 250),
     };
+    return { paths: rows, retryEnabled };
   }
 }
 declare module "fastify" {

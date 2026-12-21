@@ -83,7 +83,7 @@ export class WifiReconciler {
     }
 
     const byIp = new Map<string, WifiSession>();
-    const apply = async () => {
+    const apply = async (retryOf?: Set<string>) => {
       byIp.clear();
       // Newest session wins an IP: two sign-ins at once can both commit, and one repeated IP
       // would make portal-service refuse the whole list.
@@ -94,7 +94,10 @@ export class WifiReconciler {
       if (byIp.size) this.mayHaveGrants = true;
       await this.client.putAllowlist([...byIp.values()].map(({ mac, ip, downKbps, upKbps }) => ({ mac, ip, downKbps, upKbps })));
       this.mayHaveGrants = byIp.size > 0;
-      for (const s of byIp.values()) this.experience?.finish("wifi", s.id);
+      for (const s of byIp.values()) {
+        if (retryOf?.has(s.id)) this.experience?.markRetried("wifi",s.id);
+        this.experience?.finish("wifi", s.id);
+      }
     };
     try {
       await apply();
@@ -105,7 +108,7 @@ export class WifiReconciler {
         (error instanceof Error && error.name === "TimeoutError");
       const restored = transient && this.mayHaveGrants && await this.experience?.retry("wifi", async () => {
         active = await this.endFinished(this.now());
-        await apply();
+        await apply(new Set(Array.from(byIp.values(),s=>s.id)));
         return true;
       });
       if (!restored) {

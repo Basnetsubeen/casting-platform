@@ -42,6 +42,7 @@ describe("room controls", () => {
     await expect(ctl.send("201",cmd)).rejects.toThrow();
     expect(writes).toBe(2);
     expect(stats()?.failed).toBe(1);
+    expect(x.fleet([{number:"201",active:true}])?.events).toContainEqual(expect.objectContaining({path:"room",room:"201",result:"failed"}));
   });
 
   it("rejects invalid targets and duplicate entity assignments", () => {

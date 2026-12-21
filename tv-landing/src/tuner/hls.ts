@@ -1,4 +1,5 @@
 // Samsung / Android TV: the appliance repackages multicast into HLS; this plays it in a full-screen <video>.
+import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import type { Tuner, TunerEvent } from "./types";
@@ -11,10 +12,14 @@ const APPLIANCE_TIMEOUT_MS = 20 * 60_000;
 const HEALTHY_TICKS = 60; // one minute of actual playback earns another recovery
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
 type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean };
-async function watchTicket(channelId: string, measure: boolean): Promise<Ticket> {
+async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
-  const res = await fetch(`${API_BASE}/api/iptv/watch${measure ? "?measure=1" : ""}`, { method: "POST", headers: { "Content-Type": "application/json" },
+  const headers:Record<string,string>={"Content-Type":"application/json"};
+  if (roomTv && measure) {
+    try { const token=getToken(); if(token) headers["X-Room-TV"]=token; } catch { /* Storage disabled. */ }
+  }
+  const res = await fetch(`${API_BASE}/api/iptv/watch${measure ? "?measure=1" : ""}`, { method: "POST", headers, redirect:"error",
     signal: controller.signal, body: JSON.stringify({ channelId }) }).finally(() => clearTimeout(timeout));
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
@@ -24,7 +29,7 @@ async function watchTicket(channelId: string, measure: boolean): Promise<Ticket>
   return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true };
 }
 
-export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean } = {}): Tuner & { lastMessage: string | null } {
+export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
   const listeners = new Set<(e: TunerEvent) => void>();
   const emit = (e: TunerEvent) => listeners.forEach((cb) => cb(e));
   let generation = 0; // a late answer for an abandoned tune must not reach the screen
@@ -117,7 +122,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       const load = async (): Promise<void> => {
         let url: string;
         try {
-          const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId));
+          const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
           if (typeof ticket !== "string") traceId ??= ticket.traceId;
           url = typeof ticket === "string" ? ticket : ticket.url;
           if (!alive()) return;
@@ -228,4 +233,4 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
 }
 
 let shared: ReturnType<typeof createHlsTuner> | undefined;
-export const getHlsTuner = () => (shared ??= createHlsTuner());
+export const getHlsTuner = () => (shared ??= createHlsTuner({roomTv:true}));

@@ -85,6 +85,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     proxy.mockRejectedValueOnce(new TypeError("temporary connection failure"));
     expect((await post(b, "5678")).statusCode).toBe(201);
     expect(stats()).toMatchObject({pending:1,retried:1,restored:1,confirmed:0});
+    expect(app.experience.fleet([{number:b,active:true}])?.events).toHaveLength(0);
     await db.room.update({ where: { roomNumber: b }, data: { chromecastIp: "192.0.2.3" } });
     expect((await post(b, "5678")).statusCode).toBe(401);
     expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(0);

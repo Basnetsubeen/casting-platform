@@ -208,7 +208,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       startedAt: now,
       expiresAt: check.expiresAt,
     });
-    app.experience?.begin("wifi",session.id);
+    app.experience?.begin("wifi",session.id,undefined,code.roomNumber);
     app.reconciler.kick();
     return {
       online: true, planName: plan.name, expiresAt: check.expiresAt,

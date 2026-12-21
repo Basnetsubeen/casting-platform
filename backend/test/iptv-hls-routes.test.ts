@@ -91,10 +91,22 @@ it("confirms a recovered tune only on one matching player receipt, bound to addr
   expect(stats()?.confirmed).toBe(0);
   expect((await play()).statusCode).toBe(204);
   await play();
-  expect(stats()).toMatchObject({pending:0,confirmed:1});
+  expect(stats()).toMatchObject({pending:0,confirmed:1,recovered:1});
   hls.start.mockResolvedValueOnce("no-interface");
   expect((await watch()).statusCode).toBe(503);
   expect(stats()).toMatchObject({failed:1,retried:1});
+});
+it("attributes HLS trouble only via an enrolled TV token",async()=>{
+  const x=app.experience=new Experience();
+  const role={findUnique:vi.fn(async()=>({id:"tv",lastSeen:new Date(),room:{roomNumber:"201",isActive:true}}))};
+  Object.assign(db,{roomTv:role});
+  for(const headers of [{},{"x-room-tv":"a".repeat(64)}]){
+    hls.start.mockResolvedValueOnce("no-interface");
+    expect((await app.inject({method:"POST",url:"/api/iptv/watch?measure=1&room=999",payload:{channelId:"c1"},remoteAddress:TV_IP,headers})).statusCode).toBe(503);
+  }
+  x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"});
+  expect(x.fleet([{number:"201",active:true},{number:"999",active:true}])?.events.map(e=>e.room)).toEqual(expect.arrayContaining(["201",null]));
+  expect(role.findUnique).toHaveBeenCalledTimes(1);
 });
 const live = (url: string, remoteAddress: string) => app.inject({ url, remoteAddress });
 

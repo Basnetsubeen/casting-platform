@@ -27,6 +27,16 @@ A transient failure can trigger one extra attempt per path every 30 seconds per 
 
 On appliances the watchdog must be fresh and active. Local development can retry without a watchdog. Set `GUEST_RETRY_DISABLED=1` on the backend to disable these extra attempts. Normal reconciliation and existing failover continue independently. The **Recovery log** shows recent retry outcomes separately from appliance recovery. Audit entries use `aurora-monitor`, method `AUTO` and route `guest-retry/<path>`. An accepted retry confirms a service response. Check the journey separately for guest confirmation.
 
+## Fleet guest experience
+
+Open [Fleet → Guest experience](http://localhost:3080/fleet#journeys) to compare hotels in your assigned scope. Search by name, region, brand or hotel ID. Use **Source** to separate simulated hotels from live reports. Choose a service to compare like journeys. Receiver app launch is a separate optional measurement. The confirmation rate divides confirmations by confirmations plus failures. Pending and unconfirmed operations are shown separately. Counts measure operations, so one guest can contribute more than once.
+
+Select a hotel to see service latency, retry results and the latest 250 issue and recovery observations from the 15-minute window. Search for a room or filter by **Auto-recovered**. A successful service retry counts as a recovered journey only once the same operation is confirmed. A slow confirmation can also be a recovery. **Devices** opens the hotel's device inventory filtered to the verified room. Events without an active, verified room stay at hotel level. The report excludes guest names, addresses, session keys and diagnostic text.
+
+The dashboard refreshes every 30 seconds. The property sends its latest sample on the regular fleet heartbeat after the hub advertises support. Set `FLEET_SHARE_JOURNEYS=0` on the property backend to opt out. Samples older than 90 seconds at ingestion are omitted. Missing, revoked or expired reports (over three minutes old) have no current results. Only the latest report is retained for this view. Use the property recovery log for audit history.
+
+Authenticated fleet readers can use `GET /api/fleet/journeys` with `q`, `source`, `service`, `filter` and `page` (25 hotels per page) and `GET /api/fleet/journeys/:id` for room evidence. Both enforce the reader's current hotel grants.
+
 ## Reading gateway and guest service health
 
 The property monitor, fleet and metrics share the same service states. Only the service ID and state enter the fleet service list. These checks add no probes or restart actions.

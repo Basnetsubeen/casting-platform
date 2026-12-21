@@ -15,12 +15,18 @@ it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 38000
  const brand="health-scale-"+start;
  const meter=new JourneyMeter();
  for(let i=0;i<10;i++) meter.record("pair",i?201:503);
- const report={quality:meter.snapshot(),services:serviceIds.map(id=>({id,state:id==="feeds"?"warning":"up"})),
+ const journeys={at:start,retryEnabled:true,paths:[{id:"wifi",confirmed:9,failed:1,pending:0,unconfirmed:0,slow:1,retried:2,restored:2,recovered:2,p95:5100}]};
+ const report={journeys,quality:meter.snapshot(),services:serviceIds.map(id=>({id,state:id==="feeds"?"warning":"up"})),
  timeline:Array.from({length:60},(_,i)=>({at:start-i*60000,score:92}))};
  const rows=Array.from({length:2000},(_,i)=>({id:brand+i,name:"Test "+i,rooms:200,region:"Test",brand,keyHash:"fixture",received:new Date(),flagged:["feeds"],forecastKeys:["feeds"],healthScore:92,serviceChecks:report.services.map(s=>s.id+":"+s.state),healthReport:report}));
  try {
   for(let i=0;i<2000;i+=100)await db.fleetHotel.createMany({data:rows.slice(i,i+100)});
   const began=performance.now();
+  const comparison=await app.inject({url:"/api/fleet/journeys?service=wifi&q="+brand,headers});
+  expect(comparison.json()).toMatchObject({total:2000,reporting:2000,failed:2000,confirmed:18000,recovered:4000});
+  expect(comparison.json().rows).toHaveLength(25);
+  expect(comparison.body.length).toBeLessThan(20000);
+  console.log("Journeys across 2000 hotels in ms",Math.round(performance.now()-began));
   const quality=await app.inject({url:"/api/fleet/quality?service=pair&q="+brand,headers});
   expect(quality.json()).toMatchObject({total:2000,risk:2000,rates:{pair:{ok:18000,failed:2000}}});
   expect(quality.json().rows).toHaveLength(25);

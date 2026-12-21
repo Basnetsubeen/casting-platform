@@ -100,7 +100,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     const guestSessionId = nanoid(16);
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
     await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, expiresAt } });
-    app.experience?.begin("cast",guestSessionId);
+    app.experience?.begin("cast",guestSessionId,undefined,roomNumber);
     try {
       // The proxy registration is a stateless readiness check. The two
       // attempts share one deadline and the same session and stay checks.
@@ -125,6 +125,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
             return next >= 200 && next < 300;
           });
         if (!retried) throw Error("Registration rejected");
+        app.experience?.markRetried("cast",guestSessionId);
       }
       // A checkout, reset or receiver change may have completed during registration.
       const active = await db.castSession.findFirst({
@@ -146,7 +147,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     const proxyToken = app.jwt.sign({
       sid: guestSessionId, gdid: guestDeviceId, roomNumber, scope: "cast:proxy", stay: room.stayId, receiver: room.chromecastIp,
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
-    app.experience?.begin("launch",guestSessionId);
+    app.experience?.begin("launch",guestSessionId,undefined,roomNumber);
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
       proxyToken, roomNumber, chromecastIp: room.chromecastIp, expiresAt });
   });

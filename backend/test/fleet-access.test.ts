@@ -79,6 +79,11 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
     const get = (url: string) => app.inject({ url, headers });
     const list = async (query = "") => (await get(hotels + "?" + query)).json();
     await assign([brand], [east]);
+    const visible=(await get("/api/fleet/journeys")).json();
+    expect(visible.rows.map((r:{id:string})=>r.id)).toEqual([ids[0]]);
+    expect((await get("/api/fleet/journeys?q=West")).json().total).toBe(0);
+    expect((await get("/api/fleet/journeys/"+ids[0])).statusCode).toBe(200);
+    expect((await get("/api/fleet/journeys/"+ids[1])).statusCode).toBe(404);
     const scoped=(await get("/api/fleet/quality")).json();
     expect(scoped.total).toBe(1);
     expect(scoped.rows.map((r:{id:string})=>r.id)).toEqual([ids[0]]);
@@ -101,6 +106,7 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
     expect((await list("brand=")).total).toBe(1);
     expect((await list()).total).toBe(4);
     await assign([brand], [west]);
+    expect((await get("/api/fleet/journeys/"+ids[0])).statusCode).toBe(404);
     expect((await get(hotels + "/" + ids[0])).statusCode).toBe(404);
     expect((await get(hotels + "/" + ids[1])).statusCode).toBe(200);
     await db.fleetHotel.update({ where: { id: ids[1] }, data: { brand: "Changed" } });

@@ -1,3 +1,4 @@
+import { journeyReport } from "./journeys.js";
 import { security } from "../alerts/security.js";
 import { directory } from "./directory.js";
 import { quality } from "../alerts/quality.js";
@@ -56,6 +57,7 @@ export const report = z
     directory: directory.optional(),
     security: security.optional(),
     quality: quality.optional(),
+    journeys: journeyReport.optional(),
     signals: signals.optional(),
     recovery: recovery.optional(),
     configuration: configuration.optional(),
@@ -85,6 +87,11 @@ export const report = z
       !unique(data.controls.map((c) => JSON.stringify([c.room, c.kind, c.label])))
     ) {
       ctx.addIssue({ code: "custom", message: "Duplicate inventory entry" });
+    }
+    if(data.journeys){
+      const active = new Set(data.rooms.filter(r=>r.active).map(r=>r.number));
+      if(data.journeys.events.some(e=>e.room!==null && !active.has(e.room)))
+        ctx.addIssue({code:"custom",message:"Journey outside active inventory"});
     }
     const max = Date.parse(data.captured) + 30000;
     const future = (time: string | null) => time && Date.parse(time) > max;

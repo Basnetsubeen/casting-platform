@@ -128,16 +128,17 @@ export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
       if (signal.aborted || Date.now() < retryAt) return;
       const verify = experience?.readback(id);
       const get = async () => telemetry.parse(await call("states/" + id, undefined, signal));
-      let data;
+      let data, retried=false;
       try { data = await get(); }
       catch (error) {
         if (!(error instanceof TypeError) || signal.aborted || !await experience?.retry("room",async () => {
           data = await get();
           return data.state !== "unavailable" && data.state !== "unknown";
         })) throw error;
+        retried=true;
       }
       failures = 0;
-      if (data) verify?.(data.state,data.attributes);
+      if (data) verify?.(data.state,data.attributes,retried);
       return data;
     } catch (error) {
       // A missing entity or malformed reading must not trip a property outage.
@@ -235,12 +236,12 @@ export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
         await call("services/" + id.split(".")[0] + "/" + action, { entity_id: id, ...data });
       } catch (error) {
         if (matches) {
-          experience?.begin("room",id,matches);
+          experience?.begin("room",id,matches,room);
           experience?.finish("room",id,false);
         }
         throw error;
       }
-      if (matches) experience?.begin("room",id,matches);
+      if (matches) experience?.begin("room",id,matches,room);
       return true;
     },
   };

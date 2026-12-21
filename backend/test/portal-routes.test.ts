@@ -63,7 +63,7 @@ it("follows real sign-in through a transient portal outage and reloads sessions 
   expect(stats()).toMatchObject({pending:1,confirmed:0});
   expect(await run.runChecked()).toBe(true);
   expect(pushes).toHaveLength(2);
-  expect(stats()).toMatchObject({pending:0,confirmed:1,retried:1,restored:1});
+  expect(stats()).toMatchObject({pending:0,confirmed:1,retried:1,restored:1,recovered:1});
   await run.runChecked();
   expect(stats().confirmed).toBe(1);
 });

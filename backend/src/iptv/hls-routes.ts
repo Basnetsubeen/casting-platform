@@ -1,3 +1,4 @@
+import { roomTvFor } from "../guest-services/token.js";
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -73,7 +74,11 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (!channel || !plan || !playsOutsideLg(plan.playsOn)) return reply.notFound("Channel is unavailable");
     const traceId = app.experience && (req.query as { measure?:string }).measure === "1" ? randomUUID() : undefined;
     const trace = JSON.stringify([channel.id,req.ip,traceId]);
-    if (traceId) app.experience!.begin("iptv",trace);
+    if (traceId) {
+      // Never take a room from the request body, query or network address.
+      const tv = access.phone ? null : await roomTvFor(db,req).catch(()=>null);
+      app.experience!.begin("iptv",trace,undefined,tv?.room.isActive ? tv.room.roomNumber : null);
+    }
     const start = () => hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
     let result = await start();
     // Idempotent PUT, same channel. Never evict another viewer during recovery.
@@ -81,6 +86,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       await app.experience?.retry("iptv",async () => {
         const retried = await start();
         if (retried !== "started" && retried !== "running") return false;
+        if (traceId) app.experience?.markRetried("iptv",trace);
         result = retried;
         return true;
       });
