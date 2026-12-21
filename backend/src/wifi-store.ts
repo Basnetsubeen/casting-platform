@@ -322,6 +322,7 @@ export class PrismaWifiStore implements WifiStore {
     return (await this.db.wifiSession.findMany({ where: { codeId, endedAt: null } })).map(fromDb);
   }
   async startSession(data: SessionStart) {
+    // Keep replacement and counter handoff atomic when a busy appliance delays the insert.
     const created = await this.db.$transaction(async (tx) => {
       // One session per device and per IP: portal-service refuses a list that repeats an IP.
       const where = { endedAt: null, OR: [{ mac: data.mac }, { ip: data.ip }] };
@@ -335,7 +336,7 @@ export class PrismaWifiStore implements WifiStore {
           lastUpCounter: sameIp?.lastUpCounter ?? BigInt(0),
         },
       });
-    });
+    }, { timeout: 15_000 });
     return fromDb(created);
   }
   async getSession(id: string) {

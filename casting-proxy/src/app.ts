@@ -34,7 +34,7 @@ export function createProxy(options: {
     const url = new URL("/api/sessions/" + proof.session + "/authorize-proxy", options.backendUrl);
     url.searchParams.set("guestDeviceId", proof.device);
     const res = await (options.request ?? fetch)(url, {
-      headers: { Authorization: proof.authorization }, redirect: "error", signal: AbortSignal.timeout(3500),
+      headers: { Authorization: proof.authorization }, redirect: "error", signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
       await res.body?.cancel();

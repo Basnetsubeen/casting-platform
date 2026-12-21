@@ -88,11 +88,11 @@ const manager = new Gateway({ portsConfigPath: "test-ports.json" }, z, new Syste
   simulation: false,
   guestPath: "guest.json",
 });
-async function probe(expected) {
+async function probe(expected, upCount = 4) {
   await manager.monitor();
   const snapshot = await manager.state();
   const links = snapshot.uplinks.links;
-  assert.equal(snapshot.ports.filter((p) => p.present && p.state === "up" && p.counters).length, 4);
+  assert.equal(snapshot.ports.filter((p) => p.present && p.state === "up" && p.counters).length, upCount);
   console.log(
     "probe",
     links.map((p) => [p.id, p.latency, p.active]),
@@ -232,17 +232,17 @@ try {
   serverA.kill();
   await wait(300);
   // A broken provider rule cannot borrow the other provider's working listener.
-  run("ip", "route", "replace", "default", "via", "198.51.100.1", "dev", "port3", "table", "12401");
+  run("ip", "route", "replace", "default", "via", "198.51.100.1", "dev", "port3", "onlink", "table", "12401");
   await probe(both);
   await probe(backup);
-  run("ip", "route", "replace", "default", "via", "192.0.2.1", "dev", "port1", "table", "12401");
+  run("ip", "route", "replace", "default", "via", "192.0.2.1", "dev", "port1", "onlink", "table", "12401");
   const restarted = http(a, "A");
   await ready(a, "A");
   await probe(backup);
   await probe(backup);
   await probe(both);
   run("nsenter", ...ns(a), "ip", "link", "set", "test0", "down");
-  await probe(backup);
+  await probe(backup, 3);
   assert.equal((await manager.state()).uplinks.links[0].failures, 1);
   run("nsenter", ...ns(a), "ip", "link", "set", "test0", "up");
   await probe(backup);

@@ -116,3 +116,17 @@ it("keeps the current session for retry if revocation is not confirmed", async (
   expect(screen.getByText(/access ended/)).toBeTruthy();
   expect(api.mock.calls.filter(([url]) => url.endsWith("/api/pair"))).toHaveLength(1);
 });
+
+it("waits for a slow discovery check without repeating the pairing request", async () => {
+  let finish!: (r: Response) => void;
+  const api = vi.fn().mockResolvedValueOnce(json(packet))
+    .mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  await advance(15000);
+  expect(api.mock.calls[1][1].signal.aborted).toBe(false);
+  finish(json(packet));
+  await advance();
+  expect(screen.getByText("Ready to cast")).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(2);
+});

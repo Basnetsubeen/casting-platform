@@ -108,7 +108,7 @@ export function PairDeviceView() {
     async function discover() {
       if (ended || pending || document.hidden) return;
       const request = pending = new AbortController();
-      const timeout = window.setTimeout(() => request.abort(), 5000);
+      const timeout = window.setTimeout(() => request.abort(), PAIR_TIMEOUT_MS);
       try {
         const res = await fetch(
           CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId),

@@ -61,3 +61,14 @@ directories under `/opt`. Copy this test directory under
 This isolates route, firewall and traffic-control changes from the installed
 configuration. It tests both providers carrying traffic, automatic recovery,
 total outage, standby priority, per-device accounting and a metered transfer.
+
+When running QEMU under Docker with short-lived guest forwarding commands,
+use `docker run --init` and check that defunct processes do not accumulate
+during sustained probes. A guest network namespace can stand in for a
+second client VM on memory-constrained hosts.
+
+For the delayed session regression, point `WAN_SESSION_TEST_URL` at a
+disposable PostgreSQL database named `wan_delay_test` on `127.0.0.1` with
+the backend schema installed. Run `npm test -- test/wifi-store.test.ts`
+in backend. The test replaces a synthetic guest session and checks that
+both accounting counters survive a delay longer than five seconds.
