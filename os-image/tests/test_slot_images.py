@@ -1,5 +1,6 @@
 """Exercise the actual slot loader with an isolated image store and no Docker daemon."""
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -108,9 +109,15 @@ esac
         script = Path(__file__).resolve().parents[1] / "stage-catalog.sh"
         subprocess.run(["/bin/bash", str(script), str(dest)], env=env, check=True)
         overlay = (dest / "docker-compose.override.yml").read_text()
+        # Check the generated service blocks, independently of property order.
+        services = overlay.split("\nservices:\n", 1)[1].split("\nvolumes:", 1)[0]
+        blocks = {name: body.splitlines() for name, body in re.findall(
+            r"^  ([\w-]+):\n((?:    .*\n?)*)", services, re.MULTILINE)}
+        for service in ("db", "backend", "casting-proxy"):
+            self.assertIn("    cpu_shares: 8192", blocks[service])
         for service, dep in [("casting-proxy", "tv-landing"), ("service-radius", "casting-proxy"),
                              ("service-snmp", "service-radius"), ("service-pms", "service-snmp")]:
-            self.assertIn(f"  {service}:\n    depends_on: [{dep}]", overlay)
+            self.assertIn(f"    depends_on: [{dep}]", blocks[service])
         self.assertIn("  console-tls:", overlay)
         self.assertNotIn("docker.sock", overlay)
         self.assertNotIn("build:", overlay)

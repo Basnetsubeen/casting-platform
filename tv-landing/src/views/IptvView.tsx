@@ -12,7 +12,7 @@ import { CastBrandIcon } from "../components/NavIcons";
 import "./guide.css";
 import { useProgramme } from "./useProgramme";
 import { formatTime } from "./ProgrammeSchedule";
-import type { TileViewProps } from "./TileListView";
+import type { TileViewProps } from "../components/TileFrame";
 
 const DIGIT_WINDOW_MS = 1500;
 const BANNER_MS = 5000;
