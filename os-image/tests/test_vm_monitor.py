@@ -9,6 +9,20 @@ active_monitor = runner["active_monitor"]
 
 
 class MonitorReadinessTest(unittest.TestCase):
+    @patch("time.sleep")
+    def test_catalog_transient_timeout(self, sleep):
+        rows = [dict(service=s, state="healthy", enabled=True) for s in ("snmp", "radius", "pms")]
+        unavailable = [dict(service="snmp", state="unavailable"), *rows[1:]]
+        api = Mock(side_effect=[unavailable, rows])
+        self.assertEqual(runner["catalog_rows"](api), rows)
+        sleep.assert_called_once_with(4)
+
+    @patch("time.monotonic", side_effect=[0, 101])
+    def test_catalog_persistent_timeout(self, clock):
+        rows = [dict(service=s, state="unavailable") for s in ("snmp", "radius", "pms")]
+        with self.assertRaisesRegex(AssertionError, "radius"):
+            runner["catalog_rows"](Mock(return_value=rows))
+
     @patch.object(Path, "exists", return_value=False)
     @patch("time.sleep")
     def test_wait_for_active_fresh_reading(self, sleep, exists):

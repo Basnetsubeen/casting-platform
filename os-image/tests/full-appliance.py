@@ -1,6 +1,7 @@
-"""Run only inside a disposable four-port appliance. See FULL-VM.md."""
+"""Run only inside a disposable QA appliance. See FULL-VM.md."""
 import copy
 import json
+import os
 import re
 import subprocess
 import sys
@@ -48,6 +49,26 @@ def check_images(services, directory=Path("/opt/casting-platform/images")):
     actual = run("docker", "container", "inspect", "--format", "{{.Config.Image}} {{.Image}}", *ids).splitlines()
     assert sorted(actual) == sorted(expected), (actual, expected)
     print("PASS", len(services), "running images match slot pins", flush=True)
+
+
+def catalog_rows(api):
+    # Under emulation the API can time out before the individual daemons reply.
+    # Retry transient states only. Never infer the configured state of a missing row.
+    deadline = time.monotonic() + 100
+    while True:
+        rows = api("GET", "ops/services")
+        assert len(rows) == 3 and {r["service"] for r in rows} == {"radius", "snmp", "pms"}, rows
+        pending = [r["service"] for r in rows if r["state"] in ("unavailable", "starting", "degraded")]
+        if not pending:
+            return rows
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Catalogue did not become ready for {pending}")
+        print("Waiting for catalogue", pending, flush=True)
+        time.sleep(4)
+
+
+def six_port():
+    return os.environ.get("AURORA_QA_SIX_PORT") == "1"
 
 
 def health():
@@ -114,9 +135,7 @@ def health():
         services.extend(f"catalog-{name}" for name in ("radius", "snmp", "pms"))
         if "  console-tls:" in overlay.read_text().splitlines():
             services.append("console-tls")
-        rows = authenticated_api()("GET", "ops/services")
-        assert {r["service"] for r in rows} == {"radius", "snmp", "pms"}
-        for row in rows:
+        for row in catalog_rows(authenticated_api()):
             assert row["state"] == ("healthy" if row["enabled"] else "stopped"), row
             print("PASS", row["service"], row["detail"], flush=True)
     check_images(services)
@@ -491,10 +510,13 @@ def main(phase):
     assert int(run("blockdev", "--getsize64", data)) > 15 * 1024**3
     state = gateway()
     assert not state["simulation"] and not state["pending"]
+    roles = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"]
+    if six_port():
+        assert phase in ("health", "interrupt"), "Use the six-port gateway fixture for setup and verification"
+        roles = ["WAN", "HOTSPOT", "VLAN_TRUNK", "WAN", "CORPORATE", "HOTSPOT"]
     assert [p["mac"].lower() for p in state["ports"] if p["present"]] == [
-        f"52:54:00:00:11:0{i}" for i in range(1, 5)]
-    assert [p["role"] for p in state["config"]["ports"]] == [
-        "WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"]
+        f"52:54:00:00:11:0{i}" for i in range(1, len(roles) + 1)]
+    assert [p["role"] for p in state["config"]["ports"]] == roles
     if phase != "interrupt":
         health()
     if phase == "verify-playback":

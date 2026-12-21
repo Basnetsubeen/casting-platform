@@ -43,6 +43,7 @@ export async function applyPortsConfig(
   zones: ZoneConfig,
   runner: CommandRunner,
   paths: ApplyPaths,
+  scope: "full" | "firewall" = "full",
 ): Promise<void> {
   validatePortsConfig(config);
   validateZoneCompatibility(config, zones);
@@ -61,21 +62,23 @@ export async function applyPortsConfig(
     throw new Error(`nftables ruleset failed validation: ${(error as Error).message}`);
   }
 
-  await fs.mkdir(paths.networkdDir, { recursive: true });
-  const existing = await fs.readdir(paths.networkdDir).catch(() => [] as string[]);
-  for (const file of existing) {
-    if (isOwnedNetworkdFile(file)) {
-      await fs.unlink(path.join(paths.networkdDir, file));
+  if (scope === "full") {
+    await fs.mkdir(paths.networkdDir, { recursive: true });
+    const existing = await fs.readdir(paths.networkdDir).catch(() => [] as string[]);
+    for (const file of existing) {
+      if (isOwnedNetworkdFile(file)) {
+        await fs.unlink(path.join(paths.networkdDir, file));
+      }
     }
-  }
-  for (const file of networkdFiles) {
-    await fs.writeFile(path.join(paths.networkdDir, file.filename), file.content, "utf8");
+    for (const file of networkdFiles) {
+      await fs.writeFile(path.join(paths.networkdDir, file.filename), file.content, "utf8");
+    }
   }
 
   await fs.rename(stagedNftPath, paths.nftablesConfPath);
 
   await savePortsConfig(config, paths.portsConfigPath);
 
-  await runner.run("networkctl", ["reload"]);
+  if (scope === "full") await runner.run("networkctl", ["reload"]);
   await runner.run("nft", ["-f", paths.nftablesConfPath]);
 }

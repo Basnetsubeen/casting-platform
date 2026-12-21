@@ -2,6 +2,7 @@ import { Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
@@ -13,7 +14,7 @@ import { defaultPortsConfig, PHYSICAL_PORTS, type PortsConfig, type ZoneConfig }
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
-type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string };
+type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean };
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
@@ -241,7 +242,13 @@ export class Gateway {
         protected: [...new Set([...this.guests(c), ...(previous ? this.guests(previous) : [])])],
       });
   }
-  private async install(next: PortsConfig, old: PortsConfig) {
+  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false) {
+    // nft replaces our tables in one transaction. A rule change has no reason
+    // to interrupt guest DHCP, rebuild shapers or restart the portal.
+    if (firewallOnly) {
+      await applyPortsConfig(next, this.zones, this.runner, this.paths, "firewall");
+      return;
+    }
     await this.protect(next, old);
     // During reassignment never carry an old portal ACL over to a new set of interfaces.
     if (!this.options.simulation) {
@@ -323,7 +330,7 @@ export class Gateway {
   }
   private async revert(p: Pending, actor: string, reason: string) {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
-    await this.install(p.previous, current);
+    await this.install(p.previous, current, p.firewallOnly);
     await this.protect(p.previous);
     await this.record(actor, reason, [p.id]);
     await fs.unlink(this.marker);
@@ -426,7 +433,11 @@ export class Gateway {
       return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };
     }
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
+    // Record the scope before any side effects. A full installation may fail
+    // before the new ports file is written, so never infer scope during recovery.
     const marker = {
+      firewallOnly: previous.version === 2 && next.version === 2 &&
+        isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.routes, next.routes),
       id: randomUUID(),
       actor,
       previous,
@@ -435,7 +446,7 @@ export class Gateway {
     await this.record(actor, "Apply requested", [marker.id, ...changes]);
     await write(this.marker, marker);
     try {
-      await this.install(next, previous);
+      await this.install(next, previous, marker.firewallOnly);
       marker.deadline = Date.now() + (this.options.timeoutMs ?? 120000);
       await write(this.marker, marker);
       return { status: 200, body: await this.state() };

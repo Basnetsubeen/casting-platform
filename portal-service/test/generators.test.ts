@@ -123,7 +123,7 @@ describe("tc commands", () => {
     expect(cmds[0]).toEqual(["ip", "link", "add", "ifb-guest", "type", "ifb"]);
     const joined = cmds.map((c) => c.join(" "));
     expect(joined).toContain("tc qdisc add dev port2 root handle 1: htb default 1");
-    expect(joined).toContain("tc class add dev port2 parent 1: classid 1:1 htb rate 10gbit");
+    expect(joined).toContain("tc class add dev port2 parent 1: classid 1:1 htb rate 10gbit quantum 65536");
     expect(joined).toContain("tc qdisc add dev ifb-guest root handle 1: htb default 1");
     expect(joined).toContain("tc qdisc add dev port2 handle ffff: ingress");
     expect(joined.some((c) => c.includes("redirect dev ifb-guest"))).toBe(true);

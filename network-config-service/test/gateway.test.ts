@@ -152,6 +152,37 @@ describe("Gateway", () => {
       expect(!!(await g.state()).draft).toBe(action === "revert");
     }
   });
+  it("applies and reverts firewall policy without interrupting portal or networkd", async () => {
+    const g = service();
+    const actor = "admin";
+    const initial = plan();
+    await g.run({ action: "apply", actor, base: (await g.state()).base, plan: initial });
+    const saved = await g.state();
+    await g.run({ action: "confirm", actor, base: saved.base, changeId: saved.pending!.id });
+    const next = structuredClone(saved.config);
+    next.rules![1].port = 8080;
+    next.addressLists = [{ name: "PMS", entries: ["10.15.0.7"] }];
+    next.rules![0].destinationList = "PMS";
+    run.mockClear();
+    const change = () => g.run({ action: "apply", actor, base: saved.base, plan: next });
+    expect((await change()).status).toBe(200);
+    const trial = await g.state();
+    expect(trial.config).toEqual(next);
+    await service().run({ action: "revert", actor, base: trial.base, changeId: trial.pending!.id });
+    expect((await g.state()).config).toEqual(saved.config);
+    const nft = join(dir, "gateway.nft");
+    const pair = [["nft", ["-c", "-f", nft + ".staged"]], ["nft", ["-f", nft]]];
+    expect(run.mock.calls).toEqual([...pair, ...pair]);
+    run.mockClear();
+    run.mockResolvedValueOnce({ stdout: "", stderr: "" }).mockRejectedValueOnce(Error("commit failed"));
+    expect((await change()).status).toBe(500);
+    expect(run.mock.calls).toEqual([...pair, ...pair]);
+    expect((await g.state()).config).toEqual(saved.config);
+    expect((await g.state()).pending).toBeNull();
+    next.routes![0].metric = 31;
+    expect((await change()).status).toBe(200);
+    expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
+  });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();
     expect(checkPlan(c)).toEqual([]);

@@ -66,7 +66,8 @@ export function buildApp({ enforcer }: { enforcer: EnforcerLike }): FastifyInsta
  * Every OS's connectivity probe gets a redirect, which makes the phone open its sign-in sheet.
  */
 export function buildResponder(portalUrl: (ip: string) => string): FastifyInstance {
-  const app = Fastify({ logger: false });
+  // Redirects are stateless. A half-open guest request must not block a port change.
+  const app = Fastify({ logger: false, forceCloseConnections: true });
   app.get("/api/captive", async (_req, reply) =>
     reply
       .type("application/captive+json")

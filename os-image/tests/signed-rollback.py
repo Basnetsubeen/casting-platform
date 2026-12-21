@@ -1,4 +1,4 @@
-"""Inside the isolated four-port acceptance VM only. Requires a fresh test property."""
+"""Inside the isolated acceptance VM only. Requires a fresh test property."""
 import base64
 import hashlib
 import json
@@ -72,8 +72,9 @@ def verify_stay(api, stay):
 def network():
     config = vm["gateway"]()["config"]
     assert "10.34.0.1/24" in run("ip", "-4", "addr", "show", "vlan340")
-    assert "10.99.0.0/24 via 10.10.40.2 dev port4" in run("ip", "route")
-    assert "PoolSize=16" in Path("/etc/systemd/network/10-port4.network").read_text()
+    management = "port5" if vm["six_port"]() else "port4"
+    assert f"10.99.0.0/24 via 10.10.40.2 dev {management}" in run("ip", "route")
+    assert "PoolSize=16" in Path(f"/etc/systemd/network/10-{management}.network").read_text()
     assert "tcp dport 9001 drop" in run("nft", "list", "table", "inet", "hotelgw")
     return digest(json.dumps(config, sort_keys=True).encode())
 

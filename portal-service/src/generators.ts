@@ -181,7 +181,8 @@ export function tcSetupCommands(net: GuestNet): string[][] {
         ]
       : []),
     // Unshaped class for anything without a device class (portal pages, DHCP, the gateway itself).
-    tc("class", "add", "dev", dev, "parent", "1:", "classid", "1:1", "htb", "rate", "10gbit"),
+    // Bound the scheduler turn even at the high unmetered rate.
+    tc("class", "add", "dev", dev, "parent", "1:", "classid", "1:1", "htb", "rate", "10gbit", "quantum", "65536"),
   ];
   // Hotel TV (backend :4000 on the appliance) isn't plan-limited. prio 1 beats device filters (prio = host part >= 2).
   const hotelTv = tc(

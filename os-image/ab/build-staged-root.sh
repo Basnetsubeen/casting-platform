@@ -19,7 +19,13 @@ tar --numeric-owner --anchored --exclude=dev --exclude=proc --exclude=sys -xf "$
 mkdir -p "$r"/{dev,proc,sys}
 [[ -s $r/etc/debian_version && ! -s $r/etc/machine-id && ! -e $r/etc/casting-release && ! -e $r/srv/casting ]]
 ! compgen -G "$r/etc/ssh/ssh_host_*" >/dev/null || exit 1
-tar -C "$stage" --exclude=.DS_Store --exclude='._*' -cf - . |tar --no-same-owner --no-same-permissions -C "$r" -xf -
+# Shared build mounts may update a directory timestamp just by listing it.
+# Keep pipefail so any source modification aborts before hooks or signing.
+if [[ ${AURORA_SHARED_STAGE:-0} == 1 ]]; then
+  python3 "$here/snapshot-stage.py" "$stage"
+else
+  tar -C "$stage" --exclude=.DS_Store --exclude='._*' -cf - .
+fi | tar --no-same-owner --no-same-permissions -C "$r" -xf -
 chmod 0755 "$r" "$r"/{etc,usr,opt,usr/local,usr/local/bin,usr/local/sbin}
 chmod 1777 "$r/tmp" "$r/var/tmp"
 touch "$r/dev/null"

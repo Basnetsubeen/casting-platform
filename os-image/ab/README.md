@@ -22,6 +22,11 @@ sudo bash os-image/ab/build-staged-root.sh "$WORK/debian.tar" \
   "$PINS/trust.pem" "$PINS/pq.pem" "$version" "$WORK/root.ext4"
 ```
 
+On a shared filesystem that changes directory timestamps during reads, use
+`sudo env AURORA_SHARED_STAGE=1 bash os-image/ab/build-staged-root.sh` with the same arguments.
+This streams the trusted stage through Python and compares the file inventory before
+and after the copy. Stop writers first. Any detected file changes abort assembly.
+
 The root builder uses chroot. Run it only on trusted build inputs. It checks the package database, systemd units, application inventory, encrypted profile and filesystem. Record the source revision, dependency versions, image IDs and checksums for release approval. Rebuild from approved dependencies for a new release. The Debian and application base tags can change over time.
 
 ### 2. Sign and verify
