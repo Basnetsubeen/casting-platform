@@ -1,3 +1,4 @@
+import { gateway, gatewayStatus } from "./gateway.js";
 import { securitySample, securityFindings } from "./security.js";
 import { resources, type Resources } from "./quality.js";
 import { existsSync } from "node:fs";
@@ -53,14 +54,10 @@ async function hostReport(now: number): Promise<Host | null> {
 }
 
 type Endpoint = { name: string; socket?: string; url?: string; path: string };
-const gateway = z.object({
-  simulation: z.boolean(), pending: z.object({ deadline: z.number() }).nullable(),
-  ports: z.array(z.object({ portId: z.string(), state: z.string() })),
-  config: z.object({ ports: z.array(z.object({ portId: z.string(), role: z.string() })) }),
-});
 const streaming = z.object({
   running: z.number(), encoderReason: z.string().optional(),
-  channels: z.array(z.object({ state: z.string(), failover: z.boolean().optional() })).optional(),
+  channels: z.array(z.object({ id: z.string().optional(), source: z.string().optional(),
+    state: z.string(), failover: z.boolean().optional() })).optional(),
 });
 const checks: Record<string, z.ZodTypeAny> = {
   "network-config-service": gateway,
@@ -72,7 +69,9 @@ const checks: Record<string, z.ZodTypeAny> = {
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
 };
 
-async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
+type Poll = { required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };
+async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll): Promise<Reading> {
+  const started = performance.now();
   const row = (state: Reading["state"], detail: string): Reading => ({ id: e.name, name: labels[e.name], state, detail });
   if (!required && !e.url && (!e.socket || !existsSync(e.socket))) return row("unknown", "No local service connected");
   const agent = !e.url && e.socket ? new Agent({ connect: { socketPath: e.socket } }) : undefined;
@@ -81,17 +80,13 @@ async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
       { dispatcher: agent, signal: AbortSignal.timeout(3000), redirect: "error" });
     if (!res.ok) { await res.body?.cancel(); return row("down", "Service returned an error"); }
     const data = await res.json();
-    if (!checks[e.name].safeParse(data).success) return row("down", "Invalid service response");
+    const parsed = checks[e.name].safeParse(data);
+    if (!parsed.success) return row("down", "Invalid service response");
     if (e.name === "network-config-service") {
-      const g = gateway.parse(data);
-      if (g.pending) return g.pending.deadline < Date.now() - 30000
-        ? row("down", "Rollback overdue. Check the gateway journal.")
-        : row("up", "Network change awaiting confirmation");
-      const wan = g.config.ports.filter(p => p.role === "WAN");
-      if (!g.simulation && wan.length && wan.every(p => ["down","lowerlayerdown","missing"].includes(
-        g.ports.find(l => l.portId === p.portId)?.state ?? "missing")))
-        return row("down", "WAN links down. Check cabling and upstream equipment.");
-      if (g.simulation) return row("up", "Gateway simulator connected");
+      const received = now + Math.ceil(performance.now() - started);
+      const status = gatewayStatus(parsed.data as z.infer<typeof gateway>, received);
+      if (status.observation) observations.set("service:" + e.name, status.observation);
+      return row(status.state, status.detail);
     }
     const fields = data as Record<string, unknown>;
     if (e.name === "portal-service" && !fields.ready) return row("down", "Guest portal is not ready. Check gateway policies.");
@@ -102,15 +97,26 @@ async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
     }
     if (e.name === "iptv-hls") {
       // The channel list is internal. Report counts only, never multicast URLs.
-      const { channels = [], encoderReason } = streaming.parse(data);
+      const { channels = [], encoderReason } = parsed.data as z.infer<typeof streaming>;
       const failed = channels.filter(c => c.state === "failed").length;
-      const switched = channels.filter(c => c.state !== "failed" && c.failover).length;
+      // The runner's index is relative to the ranked start order. A backup
+      // can start first, and a later switch can return to the primary.
+      const configured = new Map((await lineup).map(c => [c.id, c]));
+      const switched = channels.filter(c => {
+        if (c.state === "failed") return false;
+        const station = c.id && configured.get(c.id);
+        if (station && c.source) {
+          if (c.source === station.source) return false;
+          if (c.source === station.backupSource) return true;
+        }
+        return c.failover;
+      }).length;
       const details = [];
       if (failed) details.push(`${failed} ${failed === 1 ? "stream has" : "streams have"} no playable source.`);
       if (switched) details.push(`${switched} ${switched === 1 ? "stream is" : "streams are"} using an alternate feed.`);
       if (failed || switched) details.push("Check IPTV channel diagnostics.");
       if (encoderReason?.startsWith("The hardware encoder failed")) details.push("Hardware encoder failed. Using software.");
-      if (details.length) return row("warning", details.join(" "));
+      if (details.length) return row(failed > 0 && failed === channels.length ? "down" : "warning", details.join(" "));
     }
     return row("up", "Responding");
   } catch { return row("down", "No valid response within three seconds"); }
@@ -118,9 +124,8 @@ async function inspect(e: Endpoint, required: boolean): Promise<Reading> {
 }
 
 type Channel = { id: string; number: number; source: string; backupSource: string | null };
-export function channelChecks(channels: Channel[], health: ChannelHealth): CheckResult & { feeds: FeedCounts } {
+export function channelChecks(channels: Channel[], health: ChannelHealth, readings = new Map<string,string>()): CheckResult & { feeds: FeedCounts } {
   const conditions: Condition[] = [], skipped: string[] = [];
-  const readings = new Map<string,string>();
   const stale = health.probeStale() || health.interfaceFound?.() === false;
   const feeds = { primary: 0, standbyLost: 0, backup: 0, down: 0, unchecked: 0 };
   for (const c of channels) {
@@ -183,9 +188,12 @@ export function tvDrop(seen: Date[], now: number, since = now): number {
 
 export async function collect(db: PrismaClient, health: ChannelHealth, endpoints: Endpoint[], now: number, uptime = process.uptime()): Promise<Snapshot> {
   const required = process.env.CASTING_MONITOR_REQUIRED === "1";
+  const observations = new Map<string,string>();
+  // Materialise the Prisma promise once for both streaming and signal checks.
+  const lineup = Promise.resolve(db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }));
+  const poll = { required, now, observations, lineup };
   const [host, services, channels, quiet, paired, unseen, tvs, tvAlert, backups, security] = await Promise.all([
-    required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, required))),
-    db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }),
+    required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, poll))), lineup,
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: null } }),
@@ -194,7 +202,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
     securitySample(db, now),
   ]);
-  const signal = channelChecks(channels, health);
+  const signal = channelChecks(channels, health, observations);
   const { conditions, skipped } = signal;
   const activity = securityFindings(security);
   conditions.push(...activity.conditions);
@@ -238,6 +246,11 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     const key = "service:" + s.id;
     if (s.state === "unknown") {
       if (s.detail === "No local service connected" || s.detail === "Status unavailable") skipped.push(key);
+      else if (s.id === "network-config-service") {
+        skipped.push(key);
+        conditions.push({key:"coverage:wan", kind:"service", severity:"warning", page:"system-status",
+          title:"WAN health unverified", detail:s.detail});
+      }
       continue;
     }
     if (s.state === "up") continue;

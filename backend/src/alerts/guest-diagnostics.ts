@@ -37,11 +37,12 @@ export function observePages(app: FastifyInstance, meter: JourneyMeter, followUp
 }
 
 type Bin = Quality["current"]["wifi"];
+const repeatedFailures = "Repeated failures";
 function concern(b: Bin, before: Bin) {
   // A rejected login or stale code isn't a server fault.
   const n = b.ok + b.failed;
   const prev = before.ok + before.failed;
-  if (b.failed >= 3 && b.failed >= n * .1) return "Repeated failures";
+  if (b.failed >= 3 && b.failed >= n * .1) return repeatedFailures;
   if (volume(b) >= 8 && b.slow >= volume(b) * .25) return "Slow responses";
   if (prev >= 20 && n >= 10 && b.failed >= 2 && b.failed/n >= before.failed/prev + .05)
     return "Rising errors";
@@ -72,6 +73,15 @@ export function diagnosePages(snapshot: Snapshot, pages: JourneyMeter, actions: 
       }
       return { name:stage, issue, total:volume(b), failed:b.failed, slow:b.slow, refused:b.refused, previous:volume(before) };
     });
+    // /health confirms process liveness only. Surface server-side errors in
+    // the same fleet signal without opening a second incident for the stage.
+    if (id === "pair" && dependency?.state === "up") {
+      const failure = stages.find(s => s.issue === repeatedFailures);
+      if (failure) {
+        dependency.state = "warning";
+        dependency.detail = failure.name + " has repeated server errors. Check casting diagnostics.";
+      }
+    }
     return {name, stages, dependency:dependency?.state ?? "unknown", advice:
       dependency?.state === "down" || dependency?.state === "warning" ? dependency.detail+" "+advice : advice};
   });

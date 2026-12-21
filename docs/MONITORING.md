@@ -6,6 +6,18 @@ The property API checks every 30 seconds. Each bar records the worst observation
 
 Viewing requires `system.view`. Acknowledging requires `devices.control` or `config.manage`. Acknowledgment records the operator and leaves the incident open until recovery. If a fault reopens or changes severity before you click, review it again. Update the backend and CMS together and refresh old tabs. API clients sending `POST /api/ops/monitor/:id/acknowledge` must include the displayed `reopenCount` and `severity` as JSON. On HTTP 409, fetch the incident again.
 
+## Reading gateway and guest service health
+
+The property monitor, fleet and metrics share the same service states. Only the service ID and state enter the fleet service list. These checks add no probes or restart actions.
+
+| Service | What staff should do |
+|---|---|
+| Gateway degraded | Check each provider in Gateway & ports. One healthy active route can keep guests online. A healthy standby may be inactive. Check the journal if route installation failed. |
+| Gateway failed | Check for overdue rollback, disconnected cables or no healthy active route. Test the configured targets and actual guest internet access. An unconfirmed network edit does not suppress a failure. |
+| Gateway unverified | Incomplete, duplicated or stale multi-WAN readings hold the existing incident and raise a separate coverage warning if repeated. The oldest observation can be at most 15 seconds old. Checks must precede both the gateway snapshot and receipt by the monitor. A single unmonitored WAN has only a link check. |
+| Casting degraded | Review page, pairing and discovery authorisation diagnostics. At least three server errors affecting at least 10% of successful and failed requests in one stage during the current 15-minute window can degrade a responsive proxy. Refused requests such as expired codes are excluded. No receiver playback is inferred. |
+| TV streaming failed | If all reported HLS streams have failed, check source availability and conversion capacity. A partial outage or working alternate raises a warning, including a backup selected at startup. An idle service reports whether it responds. Check TV and radio feeds separately for the full lineup. |
+
 ## Reading TV and radio health
 
 Each active channel contributes to one category. These are headend observations. The streaming service separately reports what players are using.

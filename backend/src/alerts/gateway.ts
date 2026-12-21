@@ -1,0 +1,60 @@
+import { z } from "zod";
+import type { Signals } from "./signals.js";
+
+// Ignore addresses, probe targets, drafts, history and operator details.
+export const gateway = z.object({
+  sampledAt: z.number().int().optional(),
+  simulation: z.boolean(), pending: z.object({ deadline: z.number() }).nullable(),
+  ports: z.array(z.object({ portId: z.string(), state: z.string() })),
+  config: z.object({ ports: z.array(z.object({
+    portId: z.string(), role: z.string(), uplink: z.object({}).nullish(),
+  })) }),
+  uplinks: z.object({
+    links: z.array(z.object({
+      id: z.string(), healthy: z.boolean(), active: z.boolean(), checked: z.number().int(),
+    })),
+    error: z.string().nullable().optional(),
+  }).optional().catch(undefined),
+});
+
+type Status = { state: Signals["services"][number]["state"]; detail: string; observation?: string };
+
+export function gatewayStatus(g: z.infer<typeof gateway>, now: number): Status {
+  if (g.pending && g.pending.deadline < now - 30_000)
+    return {state:"down", detail:"Rollback overdue. Check the gateway journal."};
+  if (g.simulation) return {state:"up", detail:"Gateway simulator connected"};
+
+  const wan = g.config.ports.filter(p => p.role === "WAN");
+  const disconnected = (id: string) => ["down","lowerlayerdown","missing"].includes(
+    g.ports.find(p => p.portId === id)?.state ?? "missing");
+  if (!wan.length || wan.every(p => disconnected(p.portId)))
+    return {state:"down", detail:"No WAN link available. Check port assignments and cabling."};
+
+  const routingError = "WAN routing update failed. Inspect the gateway journal.";
+  const pending = g.pending ? " Network change awaiting confirmation." : "";
+  if (wan.length === 1 && !wan[0].uplink) {
+    if (g.uplinks?.error) return {state:"warning", detail:routingError};
+    return {state:"up", detail:"WAN link present. Upstream reachability is unmonitored." + pending};
+  }
+
+  // The sampler already debounces link changes. A cold, incomplete or stalled
+  // sampler cannot confirm recovery. Probes precede the snapshot and receipt.
+  const links = g.uplinks?.links ?? [];
+  const byId = new Set(links.map(l => l.id));
+  const latest = Math.min(now, g.sampledAt ?? now);
+  if (links.length !== wan.length || byId.size !== wan.length ||
+      new Set(wan.map(p => p.portId)).size !== wan.length || wan.some(p => !byId.has(p.portId)) ||
+      links.some(l => l.checked < now - 15_000 || l.checked > latest))
+    return {state:"unknown", detail:"WAN checks are incomplete or stale. " +
+      (g.uplinks?.error ? routingError : "Check the gateway sampler and port assignments.")};
+
+  const healthy = links.filter(l => l.healthy && !disconnected(l.id));
+  const observation = String(Math.min(...links.map(l => l.checked)));
+  if (!healthy.some(l => l.active))
+    return {state:"down", observation, detail:"No healthy active WAN route. Check providers, probe targets and routing."};
+  if (g.uplinks?.error)
+    return {state:"warning", detail:routingError};
+  if (healthy.length < wan.length || wan.length === 1)
+    return {state:"warning", observation, detail:"WAN redundancy reduced. Healthy links remaining " + healthy.length + ". Check each provider and cable."};
+  return {state:"up", observation, detail:healthy.length + " WAN links healthy." + pending};
+}
