@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { Uplinks, tcpProbe } from "../src/uplinks.js";
+import { Uplinks } from "../src/uplinks.js";
 import { checkPlan, upgrade } from "../src/plan.js";
 import { defaultPortsConfig, DEFAULT_ZONE_CONFIG as z } from "../src/types.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
@@ -63,10 +63,6 @@ it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () =
   c.ports[5].qos!.upKbps = 0;
   expect(checkPlan(c).length).toBeGreaterThan(0);
 });
-it("never tests an uplink over the other provider", async () => {
-  const probe = tcpProbe({ run: async () => ({ stdout: '[{"dev":"port4"}]', stderr: "" }) });
-  await expect(probe(dual().ports[0] as Parameters<typeof probe>[0])).resolves.toBeNull();
-});
 function fixture() {
   let table = "";
   const writes: string[] = [];
@@ -81,7 +77,11 @@ function fixture() {
       return { stdout: table, stderr: "" };
     },
   };
-  const manager = new Uplinks(runner, async (p) => (failures.has(p.portId) ? null : 15));
+  const manager = new Uplinks(
+    runner,
+    async (ports) => ports.map((p) => (failures.has(p.portId) ? null : 15)),
+    0,
+  );
   const c = dual();
   const tick = async () => {
     await manager.refresh(c);
@@ -173,4 +173,73 @@ it("persists confirmed multi-WAN and guest budgets and rolls back an interrupted
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("withdraws on carrier loss in one sample and preserves the route on sampler failure", async () => {
+  const writes: string[] = [];
+  let lost = false,
+    broken = false;
+  const manager = new Uplinks(
+    {
+      run: async (_, args) => {
+        writes.push(args.join(" "));
+        return { stdout: "", stderr: "" };
+      },
+    },
+    async () => {
+      if (broken) throw Error("sampler offline");
+      return [lost ? "down" : 5, 8];
+    },
+  );
+  const plan = dual();
+  await manager.refresh(plan);
+  lost = true;
+  await manager.refresh(plan);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toContain("dev port4");
+  expect(writes[1]).not.toContain("dev port1");
+  expect(manager.snapshot().links[0]).toMatchObject({ failures: 1, active: false });
+  const previous = manager.snapshot().links;
+  broken = true;
+  await expect(manager.refresh(plan)).rejects.toThrow("sampler offline");
+  expect(manager.snapshot().links).toEqual(previous);
+  expect(manager.snapshot().error).toBeTruthy();
+  broken = lost = false;
+  for (let i = 0; i < 2; i++) await manager.refresh(plan);
+  expect(writes).toHaveLength(2);
+  expect(manager.snapshot().error).toBeNull();
+  await manager.refresh(plan);
+  expect(writes[2]).toContain("dev port1");
+});
+
+it("retries a failed atomic switch without reporting an uninstalled route", async () => {
+  let fail = false,
+    lost = false;
+  const manager = new Uplinks(
+    {
+      run: async () => {
+        if (fail) throw Error("route unavailable");
+        return { stdout: "", stderr: "" };
+      },
+    },
+    async () => [5, lost ? "down" : 6],
+  );
+  const plan = dual();
+  await manager.refresh(plan);
+  fail = lost = true;
+  await expect(manager.refresh(plan)).rejects.toThrow("route unavailable");
+  expect(manager.snapshot().links.map((l) => l.active)).toEqual([true, true]);
+  fail = false;
+  await manager.refresh(plan);
+  expect(manager.snapshot().links.map((l) => l.active)).toEqual([true, false]);
+  expect(manager.snapshot().error).toBeNull();
+});
+
+it("revalidates changes outside the WAN ports before sampling", async () => {
+  const { c, tick, writes, manager } = fixture();
+  await tick();
+  c.ports[5].qos!.upKbps = 0;
+  await expect(tick()).rejects.toThrow("Invalid multi-WAN configuration");
+  expect(manager.snapshot().links.every((r) => r.active)).toBe(true);
+  expect(writes).toHaveLength(1);
 });

@@ -231,6 +231,26 @@ try {
   console.log("PASS inter-guest isolation");
   serverA.kill();
   await wait(300);
+  // A broken provider rule cannot borrow the other provider's working listener.
+  run("ip", "route", "replace", "default", "via", "198.51.100.1", "dev", "port3", "table", "12401");
+  await probe(both);
+  await probe(backup);
+  run("ip", "route", "replace", "default", "via", "192.0.2.1", "dev", "port1", "table", "12401");
+  const restarted = http(a, "A");
+  await ready(a, "A");
+  await probe(backup);
+  await probe(backup);
+  await probe(both);
+  run("nsenter", ...ns(a), "ip", "link", "set", "test0", "down");
+  await probe(backup);
+  assert.equal((await manager.state()).uplinks.links[0].failures, 1);
+  run("nsenter", ...ns(a), "ip", "link", "set", "test0", "up");
+  await probe(backup);
+  await probe(backup);
+  await probe(both);
+  console.log("PASS provider pinning and first-sample link loss");
+  restarted.kill();
+  await wait(300);
   await probe(both);
   await probe(backup);
   for (const pid of [x, y]) assert.equal(fetch(pid, 35), "B");
@@ -264,6 +284,7 @@ try {
   assert.ok((await manager.state()).history.filter((row) => row.event === "WAN paths changed").length >= 4);
   console.log("PASS topology, failover, failback and complete outage");
 } finally {
+  manager.close();
   for (const child of children) child.kill();
   await responder.close();
 }

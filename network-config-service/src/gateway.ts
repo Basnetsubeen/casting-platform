@@ -159,6 +159,12 @@ export class Gateway {
     this.uplinks = new Uplinks(runner);
   }
   private uplinks: Uplinks;
+  close() {
+    this.uplinks.close();
+  }
+  monitorPeriod() {
+    return this.uplinks.snapshot().links.length ? 250 : 2000;
+  }
   async monitor() {
     if (this.options.simulation) return;
     const previous = this.uplinks.snapshot().lastChange;

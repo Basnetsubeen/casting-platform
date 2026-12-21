@@ -1,9 +1,8 @@
-import { createConnection } from "node:net";
+import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
-import type { PortsConfig, PortConfig } from "./types.js";
+import type { PortsConfig } from "./types.js";
 import { checkPlan } from "./plan.js";
 
-type Link = PortConfig & Required<Pick<PortConfig, "uplink" | "staticWan">>;
 type Reading = {
   id: string;
   healthy: boolean;
@@ -13,44 +12,27 @@ type Reading = {
   active: boolean;
   checked: number;
 };
-type Probe = (port: Link) => Promise<number | null>;
 const protocol = "196",
   metric = "42";
-export function tcpProbe(runner: CommandRunner): Probe {
-  return async (port) => {
-    const { target, port: service } = port.uplink;
-    const localAddress = port.staticWan.address.split("/")[0];
-    // A missing policy route must never let a failed provider borrow its neighbour's path.
-    const route = JSON.parse(
-      (await runner.run("ip", ["-j", "-4", "route", "get", target, "from", localAddress])).stdout,
-    )[0];
-    if (route.dev !== port.interfaceName) return null;
-    return new Promise((resolve) => {
-      const start = performance.now();
-      const socket = createConnection({ host: target, port: service, localAddress, family: 4 });
-      const finish = (value: number | null) => {
-        socket.destroy();
-        resolve(value);
-      };
-      socket.setTimeout(1200, () => finish(null));
-      socket.once("error", () => finish(null));
-      socket.once("connect", () => finish(Math.round(performance.now() - start)));
-    });
-  };
-}
-
 // Called inside the same serialization boundary as gateway changes and rollback.
 export class Uplinks {
   private fingerprint = "";
+  private validated = "";
   private applied = "";
   private state: Reading[] = [];
   private error: string | null = null;
   private lastChange = 0;
   private cleaned = false;
+  private sampler = new Sampler();
+  private auditAt = 0;
   constructor(
     private runner: CommandRunner,
-    private probe: Probe = tcpProbe(runner),
+    private probe: Probe = this.sampler.sample,
+    private auditInterval = 2000,
   ) {}
+  close() {
+    this.sampler.close();
+  }
   snapshot() {
     return { links: this.state, error: this.error, lastChange: this.lastChange };
   }
@@ -74,25 +56,29 @@ export class Uplinks {
     }
     const ip = (...args: string[]) => this.runner.run("ip", ["-4", "route", ...args]);
     if (!ports.length) {
+      this.close();
       if (!this.cleaned && (await ip("show", "default", "proto", protocol)).stdout.trim())
         await ip("flush", "exact", "default", "proto", protocol);
       this.cleaned = true;
       return;
     }
-    if (c.version !== 2 || checkPlan(c).length) throw Error("Invalid multi-WAN configuration");
-    const measured = await Promise.all(
-      ports.map(async (p) => {
-        const old = this.state.find((x) => x.id === p.portId);
-        const latency = await this.probe(p).catch(() => null);
-        const successes = latency === null ? 0 : (old?.successes ?? 0) + 1;
-        const failures = latency === null ? (old?.failures ?? 0) + 1 : 0;
-        // Start immediately on the first good sample. Require three consecutive
-        // successes to rejoin after a fault, and two misses to leave.
-        const healthy = !old ? latency !== null : old.healthy ? failures < 2 : successes >= 3;
-        return { id: p.portId, healthy, successes, failures, latency, checked: Date.now(), active: false };
-      }),
-    );
-    this.state = measured;
+    // Validate the entire plan again whenever any input changes.
+    const plan = JSON.stringify(c);
+    if (this.validated !== plan) {
+      if (c.version !== 2 || checkPlan(c).length) throw Error("Invalid multi-WAN configuration");
+      this.validated = plan;
+    }
+    const samples = await this.probe(ports);
+    const measured = ports.map((p, i) => {
+      const old = this.state.find((x) => x.id === p.portId);
+      const latency = typeof samples[i] === "number" ? samples[i] : null;
+      const successes = latency === null ? 0 : (old?.successes ?? 0) + 1;
+      const failures = latency === null ? (old?.failures ?? 0) + 1 : 0;
+      // Carrier loss is definitive. Debounce silent or refusing targets.
+      const healthy =
+        samples[i] !== "down" && (!old ? latency !== null : old.healthy ? failures < 2 : successes >= 3);
+      return { id: p.portId, healthy, successes, failures, latency, checked: Date.now(), active: false };
+    });
     const healthy = ports.filter((_, i) => measured[i].healthy);
     const tier = Math.min(...healthy.map((p) => p.uplink.tier));
     const active = healthy.filter((p) => p.uplink.tier === tier);
@@ -106,15 +92,29 @@ export class Uplinks {
       String(p.uplink.weight),
     ]);
     const key = JSON.stringify(hops);
-    const current = (await ip("show", "default", "proto", protocol)).stdout;
-    const present =
-      current.includes("metric " + metric) && active.every((p) => current.includes("dev " + p.interfaceName));
-    if (key !== this.applied || (active.length ? !present : !!current.trim())) {
+    const changed = key !== this.applied;
+    let repair = false;
+    // Do not queue an ip process between consecutive confirmation probes.
+    const settling = measured.some((r) => (r.healthy ? r.failures === 1 : r.successes > 0));
+    if (!changed && !settling && performance.now() >= this.auditAt) {
+      const current = (await ip("show", "default", "proto", protocol)).stdout.trim();
+      const devices: string[] = current.match(/\bdev \S+/g) ?? [];
+      repair =
+        active.length === 0
+          ? !!current
+          : !/\bmetric 42\b/.test(current) ||
+            devices.length !== active.length ||
+            !active.every((p) => devices.includes("dev " + p.interfaceName));
+      if (!repair) this.auditAt = performance.now() + this.auditInterval;
+    }
+    if (changed || repair) {
       if (active.length) await ip("replace", "default", "proto", protocol, "metric", metric, ...hops);
       else await ip("flush", "exact", "default", "proto", protocol);
-      if (key !== this.applied) this.lastChange = Date.now();
+      this.auditAt = performance.now() + this.auditInterval;
+      if (changed) this.lastChange = Date.now();
       this.applied = key;
     }
+    this.state = measured;
     for (const r of measured) r.active = active.some((p) => p.portId === r.id);
   }
 }

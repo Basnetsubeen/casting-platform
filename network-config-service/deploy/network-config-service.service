@@ -4,6 +4,9 @@ After=network.target
 
 [Service]
 Type=simple
+# Keep failover and rollback responsive when guest workloads saturate the appliance.
+Nice=-5
+CPUWeight=300
 RuntimeDirectory=network-config-service
 RuntimeDirectoryPreserve=yes
 Environment=NETWORK_CONFIG_SOCKET_PATH=/run/network-config-service/network-config.sock
