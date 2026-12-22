@@ -9,13 +9,14 @@ Last updated: 2026-12-23
 - PRs #1 to #17 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
-- Branch `staged-rollout` (on top of `combine-staff-alerts`) adds [staged publishing](FLEET.md#send-to-a-few-hotels-first), [casting across hotels](FLEET.md#casting-across-hotels), [website names before sign-in and hotel DNS](PROPERTY_NETWORK_AND_CASTING.md) and sandboxed host services. Neither branch has a pull request yet.
+- Branch `staged-rollout` (on top of `combine-staff-alerts`) adds [staged publishing](FLEET.md#send-to-a-few-hotels-first), [casting across hotels](FLEET.md#casting-across-hotels), [website names before sign-in and hotel DNS](PROPERTY_NETWORK_AND_CASTING.md) sandboxed host services, container log limits, weak Wi-Fi status, gateway settings export and import, and a gateway connection test. Neither branch has a pull request yet.
 - [Site continuity](SITE_CONTINUITY.md) adds cold VM takeover with an external owner, signed management licenses and per-hotel WireGuard support grants. My VPN lists personal grants. Resend preserves the term. The optional --mirror drill checks recovery on a second disk on one host. Apply both database migrations before upgrades. No relay or production credentials are provisioned by default.
 - [Service quality](SERVICE_QUALITY.md) compares guest outcomes and reported OS releases. Metrics are per-process, rolling and anonymous. Updated appliance readings need a new image.
 - [Fleet automation](FLEET.md#automated-incident-response) defaults to dashboard alerts. SMTP delivery and four bounded repair actions are opt-in. Upgrade the hub and migrate databases first.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
-- The appliance image passed all 41 emulator boot checks at `6792339` (main with allowed devices).
+- The appliance image passed all 41 emulator boot checks at `3b4a6e0` (`combine-staff-alerts`). The same image with the `staged-rollout` host services and Docker log limits installed by hand passed 42. No image has been built from `staged-rollout` itself.
+- One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -41,6 +42,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
 - macOS cannot bind-mount host service sockets. Use the `*_URL` settings.
+- An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
+- `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - dnsmasq applies only the closest matching `nftset` line to a name. List every set on each name's line, including the sets of its parent names.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).

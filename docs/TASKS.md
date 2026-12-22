@@ -7,7 +7,7 @@ Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 PRs #1 to #17 are merged. Two pushed branches have no pull request yet:
 
 - `combine-staff-alerts`: main plus the 42 later `staff-alerts` commits
-- `staged-rollout`: the branch above plus staged publishing, website names before sign-in, hotel DNS, sandboxed host services and casting across hotels
+- `staged-rollout`: the branch above plus staged publishing, website names before sign-in, hotel DNS, sandboxed host services, casting across hotels, weak Wi-Fi status, gateway settings export and import, a gateway connection test and container log limits
 
 ## Before deploying
 
@@ -33,6 +33,8 @@ PRs #1 to #17 are merged. Two pushed branches have no pull request yet:
 
 - [ ] Real room TVs and iPads
 - [ ] Real appliance hardware
+- [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
+- [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
 - [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
 - [ ] Authenticator setup with a real phone app
