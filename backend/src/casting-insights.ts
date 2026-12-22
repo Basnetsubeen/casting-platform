@@ -24,19 +24,20 @@ const tiles = z
     ]),
   })
   .strict();
+export const applications = [
+  "YouTube",
+  "Netflix",
+  "Prime Video",
+  "Disney+",
+  "Spotify",
+  "Apple TV",
+  "Mirroring",
+  "Other",
+] as const;
 const playback = z
   .object({
     guestSessionId: z.string().regex(/^[\w-]{16}$/),
-    application: z.enum([
-      "YouTube",
-      "Netflix",
-      "Prime Video",
-      "Disney+",
-      "Spotify",
-      "Apple TV",
-      "Mirroring",
-      "Other",
-    ]),
+    application: z.enum(applications),
   })
   .strict();
 const day = 86400000;
@@ -57,6 +58,25 @@ export async function recordLaunch(db: PrismaClient, feature: string, now = Date
         THEN "SiteConfig"."payload" || jsonb_build_object(${feature}::text,coalesce(("SiteConfig"."payload"->>${feature}::text)::bigint,0)+1)
         ELSE excluded."payload" END
       WHERE "SiteConfig"."payload"->>'day'<=${date}`;
+}
+/** Casting sessions and usage counters for the last `days` UTC days, today included. */
+export async function castUsage(db: PrismaClient, days: number, now: number) {
+  const start = Math.floor(now / day) * day - (days - 1) * day;
+  const stamps = Array.from({ length: days }, (_, i) => start + i * day);
+  const [buckets, casts] = await Promise.all([
+    db.siteConfig.findMany({ where: { id: { in: stamps.map(key) } }, select: { payload: true } }),
+    db.$queryRaw<{ date: string; starts: number; rooms: number }[]>`
+        SELECT to_char("createdAt",'YYYY-MM-DD') AS date, count(*)::int AS starts, count(distinct "roomId")::int AS rooms
+        FROM "CastSession" WHERE "createdAt">=${new Date(start)} AND "createdAt"<=${new Date(now)}
+        GROUP BY 1`,
+  ]);
+  const counts = buckets.map((b) => b.payload as Record<string, string | number>);
+  return stamps.map((ms) => {
+    const date = dateOf(ms);
+    const { day: _, ...features } = counts.find((b) => b.day === date) ?? {};
+    const row = casts.find((c) => c.date === date);
+    return { date, starts: row?.starts ?? 0, rooms: row?.rooms ?? 0, features };
+  });
 }
 export function registerCastingInsights(
   app: FastifyInstance,
@@ -101,29 +121,15 @@ export function registerCastingInsights(
     async (req, reply) => {
       const q = z.object({ days: z.enum(["7", "14", "30"]).default("7") }).safeParse(req.query);
       if (!q.success) return reply.badRequest("Choose 7, 14 or 30 days");
-      const now = Date.now(),
-        days = Number(q.data.days);
-      const start = Math.floor(now / day) * day - (days - 1) * day;
-      const stamps = Array.from({ length: days }, (_, i) => start + i * day);
-      const [buckets, casts, devices] = await Promise.all([
-        db.siteConfig.findMany({ where: { id: { in: stamps.map(key) } }, select: { payload: true } }),
-        db.$queryRaw<{ date: string; starts: number; rooms: number }[]>`
-        SELECT to_char("createdAt",'YYYY-MM-DD') AS date, count(*)::int AS starts, count(distinct "roomId")::int AS rooms
-        FROM "CastSession" WHERE "createdAt">=${new Date(start)} AND "createdAt"<=${new Date(now)}
-        GROUP BY 1`,
+      const now = Date.now();
+      const [series, devices] = await Promise.all([
+        castUsage(db, Number(q.data.days), now),
         db.roomTv.findMany({
           where: { room: { isActive: true }, tokenHash: { not: null } },
           select: { label: true, lastSeen: true, room: { select: { roomNumber: true } } },
           orderBy: [{ room: { roomNumber: "asc" } }, { label: "asc" }],
         }),
       ]);
-      const counts = buckets.map((b) => b.payload as Record<string, string | number>);
-      const series = stamps.map((ms) => {
-        const date = dateOf(ms);
-        const { day: _, ...features } = counts.find((b) => b.day === date) ?? {};
-        const row = casts.find((c) => c.date === date);
-        return { date, starts: row?.starts ?? 0, rooms: row?.rooms ?? 0, features };
-      });
       reply.header("Cache-Control", "private, no-store");
       return {
         series,

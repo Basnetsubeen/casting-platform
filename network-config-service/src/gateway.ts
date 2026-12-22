@@ -433,7 +433,7 @@ export class Gateway {
           (next.guestDns?.servers?.join(", ") || "internet line's servers") +
           " · " +
           (next.guestDns?.names?.length ?? 0) +
-          " hotel names",
+          (next.guestDns?.names?.length === 1 ? " hotel name" : " hotel names"),
       );
     if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
     if (!changes.length) return error("There are no changes to apply.", 400);

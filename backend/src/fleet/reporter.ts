@@ -1,3 +1,4 @@
+import { castingSample, type Casting } from "./casting.js";
 import { fleetAgent } from "./transport.js";
 import { securitySample } from "../alerts/security.js";
 import { projectDirectory } from "./directory.js";
@@ -206,12 +207,22 @@ export function startReporter(
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
-    includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, allowRepair = false,
+    includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
     includeSecurity = false, includeDirectory = false, includeAlerts = false;
+  // Two weeks of counts barely move within a minute, so they are read every ten.
+  let cast: Casting | undefined;
+  async function casts() {
+    if (!cast || Date.now() - cast.at > 600000)
+      cast = await castingSample(db).catch(() => {
+        app.log.warn("Casting use unavailable for this report.");
+        return undefined;
+      });
+    return cast;
+  }
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -230,6 +241,7 @@ export function startReporter(
           return undefined;
         }) : undefined,
         includeSecurity ? securitySample(db, Date.now()) : undefined,
+        includeCasting ? casts() : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
@@ -239,6 +251,7 @@ export function startReporter(
         devices: managed,
         security,
         directory,
+        casting,
         journeys,
         history: includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined,
         quality: includeQuality ? outcomes?.() : undefined,
@@ -291,7 +304,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeJourneys = includeSecurity = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = false;
+      if (res.status === 400) includeJourneys = includeSecurity = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
@@ -299,6 +312,7 @@ export function startReporter(
       includeSecurity = res.headers.get("x-fleet-security") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
       includeHistory = res.headers.get("x-fleet-history") === "1";
+      includeCasting = res.headers.get("x-fleet-casting") === "1";
       includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";

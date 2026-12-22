@@ -64,6 +64,17 @@ Apply both fleet health migrations and `20261217200000_fleet_automation`, upgrad
 
 Reports with a monitor sample older than 90 seconds or more than ten seconds ahead of the hub clock do not receive a score. No usable report, key rotation, revocation, backward timestamps, a switch between simulated and real data or a gap longer than three minutes breaks the prediction history. On a reporter restart, allow one handshake and three independent checks for fresh warnings. The normal report interval is about a minute. The console refreshes every 30 seconds.
 
+## Casting across hotels
+
+**Fleet → Casting** compares the last seven complete UTC days with the seven before, for the hotels your account can see. It shows casts per day, the most used apps, and how many current stays have cast. Hotels are flagged when casting falls by more than 30%, or stops, after a week with at least 20 casts.
+
+- A cast is one phone pairing with a room TV. Viewing hours are not measured.
+- App names come only from hotels with a receiver that reports app starts (`CAST_APP_REPORT_TOKEN`).
+- Current stays need guest names or reservations from the booking system. Without them the figure is unknown, not zero.
+- Late or missing reports are left out of every total and listed under **No report**.
+
+Hotels send daily counts only, never rooms, guests, devices or titles. Upgrade the hub first; reporters add the section once the hub accepts it. Each hotel needs migration `20261223120000_cast_stay`. Sessions from before it are not counted as casting stays.
+
 ## Launch a hub
 
 1. Use a separate database, origin, signing key and admin account for the hub. The standalone Compose project provides a dedicated PostgreSQL volume. Back it up independently of the hotel appliances. Supply these values through your deployment secret store or a restricted environment file outside version control.
@@ -235,6 +246,17 @@ Upgrade the hub API and console first, then the reporters, property APIs and TV 
 3. Choose **Preview changes**, expand room assignments and check totals. The creating administrator can confirm once within ten minutes. The hub checks the frozen assignments and channel versions again and queues all targets together. A busy hotel blocks submission. Once queued, each appliance independently rechecks the changes and applies its rooms in a single database transaction. A successful result confirms appliance persistence. Guest screens refresh from the appliance, and physical display or playback still needs separate verification.
 4. Open **Publication history** to see the actor, time, content, targets and per-hotel outcomes. The **Audit log** records signed-in preview, submission and rollback requests with their HTTP status. Each hotel also records its task. An expired or cancelled request did not reach execution. For an unconfirmed outcome inspect the hotel before taking further action. A batch can succeed at some hotels and fail at others.
 5. Open the original publication and select completed hotels. Choose **Preview rollback**, review the previous assignments, then **Confirm rollback**. The selected properties restore all targeted rooms in that publication. The server refuses to overwrite a newer room revision, even if the settings look identical again. A rollback restores prior overrides or inheritance of current hotel defaults. It does not undo independent changes to the channel catalog, local artwork or TV classes. Keep publication, task and room edition records together in database backups.
+
+### Send to a few hotels first
+
+Choose **A few hotels first** in the preview and tick up to all but one hotel. The others wait. You can send the rest once every first hotel has:
+
+- confirmed the change at least 10 minutes ago
+- reported within the last three minutes, with a health score
+- dropped no more than 5 health points since sending
+- raised no new incident, and has not been rolled back
+
+The page names the hotel and reason while it waits. Sending the rest is always a staff decision. Apply migration `20261223090000_staged_publish` to the hub first.
 
 ## Publish guest Wi-Fi
 

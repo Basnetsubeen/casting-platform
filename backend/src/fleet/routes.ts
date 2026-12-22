@@ -3,6 +3,7 @@ import { registerGuestSettings } from "./guest-settings.js";
 import { registerSecurity } from "./security.js";
 import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
+import { readCasting, searchCasting } from "./casting.js";
 import { detailJourneys, journeySearch, listJourneys } from "./journeys.js";
 import { readQuality, searchQuality } from "./quality.js";
 import { history,historySearch,saveHours } from "./history.js";
@@ -208,6 +209,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if(!filters.success) return reply.badRequest("Invalid service quality filters.");
     return readQuality(db,req.account!,filters.data);
   });
+  app.get("/api/fleet/casting",read,async(req,reply)=>{
+    const filters=searchCasting.safeParse(req.query);
+    if(!filters.success) return reply.badRequest("Invalid casting filters.");
+    return readCasting(db,req.account!,filters.data);
+  });
   registerSupport(app,db,guard(true),guard(false));
   registerSecurity(app, db, guard(false));
   registerAutomation(app,db,guard(true));
@@ -238,7 +244,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const recent=sample && sample.at<=+received+10000 && +received-sample.at<=90000;
       const sec = parsed.data.security;
       const current = sec && +received-sec.at <= 90000 && sec.at <= +received+10000;
-      const reportBase = current ? { ...scores.healthReport, security: sec } : scores.healthReport;
+      const scored = parsed.data.casting ? { ...scores.healthReport, casting: { ...parsed.data.casting,
+        ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scores.healthReport;
+      const reportBase = current ? { ...scored, security: sec } : scored;
       const baseHealth=recent ? {...reportBase,quality:{...sample,
         ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
       // Replace the whole window. Polling twice cannot increment totals.
@@ -273,7 +281,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
@@ -398,6 +406,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       {
         delete row.healthReport.security;
         delete row.healthReport.journeys;
+        delete row.healthReport.casting;
       }
     if(row.inventory && typeof row.inventory==="object" && !Array.isArray(row.inventory))
       delete row.inventory.journeyEvents;

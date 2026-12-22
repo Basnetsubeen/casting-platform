@@ -63,6 +63,11 @@ describe("Gateway", () => {
     }
     c.ports[1].preAuthSites = ["a.example.com", "a.example.com"];
     expect(checkPlan(c).length).toBeGreaterThan(0);
+    // Staff read these messages, so they name the field on screen.
+    c.ports[1].preAuthSites = ["a.example.com", "https://b.example.com/x"];
+    c.guestDns = { names: [{ name: "tv.hotel.example", address: "10.10.40.300" }] };
+    expect(checkPlan(c).map((m) => m.split(" · ")[0])).toEqual(["Port 2 website 2", "Guest DNS hotel name 1 address"]);
+    delete c.guestDns;
     delete c.ports[1].preAuthSites;
     c.ports[5].preAuthSites = ["a.example.com"];
     expect(checkPlan(c).length).toBeGreaterThan(0);

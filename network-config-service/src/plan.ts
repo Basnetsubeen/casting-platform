@@ -165,9 +165,15 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
     }),
   };
 }
+const labels: Record<string, string> = {
+  ports: "Port", routes: "Route", rules: "Firewall rule", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
+};
+/** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
+const where = (path: PropertyKey[]) =>
+  path.map((p) => (typeof p === "number" ? p + 1 : (labels[String(p)] ?? String(p).replace(/[A-Z]/g, (c) => " " + c.toLowerCase())))).join(" ");
 export function checkPlan(c: PortsConfig): string[] {
   const parsed = schema.safeParse(c);
-  if (!parsed.success) return parsed.error.issues.map((i) => i.path.join(".") + " · " + i.message);
+  if (!parsed.success) return parsed.error.issues.map((i) => where(i.path) + " · " + i.message);
   const { ports, routes, rules } = parsed.data;
   const errors: string[] = [];
   const seen = new Set<string>();

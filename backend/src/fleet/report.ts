@@ -1,4 +1,5 @@
 import { hotelId } from "./access.js";
+import { casting } from "./casting.js";
 import { hourly } from "./history.js";
 import { journeyReport } from "./journeys.js";
 import { security } from "../alerts/security.js";
@@ -59,6 +60,7 @@ export const report = z
     directory: directory.optional(),
     security: security.optional(),
     quality: quality.optional(),
+    casting: casting.optional(),
     journeys: journeyReport.optional(),
     history: hourly.optional(),
     signals: signals.optional(),

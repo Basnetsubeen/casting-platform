@@ -99,7 +99,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     }
     const guestSessionId = nanoid(16);
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
-    await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, expiresAt } });
+    await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, stayId: room.stayId, expiresAt } });
     app.experience?.begin("cast",guestSessionId,undefined,roomNumber);
     try {
       // The proxy registration is a stateless readiness check. The two

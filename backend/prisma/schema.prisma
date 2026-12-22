@@ -80,6 +80,8 @@ model CastSession {
   id             String        @id @default(cuid())
   guestDeviceId  String
   guestSessionId String        @unique
+  /// The stay that paired. Null on sessions from before this was recorded.
+  stayId         String?
   roomId         String
   room           Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
   status         SessionStatus @default(ACTIVE)
@@ -89,6 +91,8 @@ model CastSession {
 
   @@index([guestDeviceId, status])
   @@index([roomId, status])
+  @@index([stayId])
+  @@index([createdAt])
 }
 
 model MenuItem {

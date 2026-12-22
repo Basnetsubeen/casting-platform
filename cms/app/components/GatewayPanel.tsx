@@ -849,7 +849,7 @@ export default function GatewayPanel({
               <Plus size={15} />
               Add route
             </button>
-            <h2>Guest DNS</h2>
+            <h2 style={{ marginTop: 28 }}>Guest DNS</h2>
             <p>
               Guests look up websites through this gateway. Leave the servers empty to use the internet line’s
               own. Changing DNS restarts the guest network for a few seconds.

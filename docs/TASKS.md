@@ -4,7 +4,10 @@ Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #17 are merged. Branch `combine-staff-alerts` holds main plus the 42 later `staff-alerts` commits. It has no pull request yet.
+PRs #1 to #17 are merged. Two pushed branches have no pull request yet:
+
+- `combine-staff-alerts`: main plus the 42 later `staff-alerts` commits
+- `staged-rollout`: the branch above plus staged publishing, website names before sign-in, hotel DNS, sandboxed host services and casting across hotels
 
 ## Before deploying
 
@@ -23,7 +26,8 @@ PRs #1 to #17 are merged. Branch `combine-staff-alerts` holds main plus the 42 l
 - [ ] Exercise independent hypervisors and exclusive storage fencing, including loss of the management network. Record physical recovery time.
 - [ ] Run [two-node gateway failover and receiver isolation tests](SERVICE_QUALITY.md#market-comparison-and-remaining-tests) before a multi-property rollout
 - [ ] Validate disk and memory pressure and boot reporting in the next signed appliance build
-- [ ] Measure real TV first frame and display revision receipts, then introduce canary publishing gates
+- [x] Hold bulk publishing until the first hotels confirm and stay healthy (`staged-rollout`)
+- [ ] Measure real TV first frame and display revision receipts, then add them to the staged publishing check
 
 ## Not tested yet
 
@@ -33,6 +37,20 @@ PRs #1 to #17 are merged. Branch `combine-staff-alerts` holds main plus the 42 l
 - [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
 - [ ] Authenticator setup with a real phone app
 - [ ] End-to-end integration against a hotel PMS
+
+## Feature gaps against other platforms
+
+Found on 2026-12-23 by comparing public product pages and recordings of other hotel systems. Most useful first.
+
+- [ ] Weak Wi-Fi signal status for casting devices
+- [ ] Ping and traceroute from the gateway screen
+- [ ] Export and import of gateway settings
+- [ ] Operating system updates to a few hotels first
+- [ ] Port forwarding and one-to-one address mapping set by staff
+- [ ] Log export to a hotel's own log server
+- [ ] Bonded network ports
+- [ ] Passpoint sign-in
+- [ ] Secure Boot on certified hardware
 
 ## Not started
 
