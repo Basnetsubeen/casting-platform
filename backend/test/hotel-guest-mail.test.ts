@@ -209,6 +209,7 @@ it.skipIf(!url)(
         "lead@example.test",
       ]);
       expect(sent[3].message).toContain("42 confirmed");
+      expect(sent[3].message).toContain("1/24 hours with measurements");
       expect(JSON.stringify(sent)).not.toMatch(/999 confirmed|Different property/);
       expect((await hotelPlan(db, id)).nextReport!.getTime()).toBeGreaterThan(due);
       const status = (await app.inject({ url: path + other, headers: admin })).json();

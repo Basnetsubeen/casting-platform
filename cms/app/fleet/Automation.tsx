@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { BellRing, ArrowRight, SlidersHorizontal, ShieldCheck, RefreshCw } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { api } from "../lib/api";
+import { HotelGuestSettings } from "./HotelGuestSettings";
 import { names } from "./Health";
 import "./automation.css";
 
@@ -21,7 +22,7 @@ type Incident = {
   id:string; hotelId:string; name:string; service:string; reason:string; status:string; simulated:boolean;
   opened:string; escalated:string|null; closed:string|null; ackBy:string|null; attempts:number; score:number;
 };
-type Response = Draft & {actor:string;mailReady:boolean;open:number;urgent:number;total:number;rows:Incident[]};
+type Response = Draft & {actor:string;mailReady:boolean;open:number;urgent:number;reporting:number;total:number;rows:Incident[]};
 const when = (t:string) => new Date(t).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const message = (e:unknown) => e instanceof Error ? e.message : "Check the fleet service.";
 const fields = [
@@ -32,6 +33,8 @@ const fields = [
 
 export function Automation({active,open,showHotel}:{active:boolean;open:()=>void;showHotel:(id:string)=>void}) {
   const {token} = useCmsAuth();
+  const [editing,configure] = useState<string|null>(null);
+  useEffect(()=>{if(!active) configure(null);},[active]);
   const [view,filter] = useState("open"), [page,go] = useState(1), [key,reload] = useState(0);
   const [result,set] = useState<{data:Response;query:string;at:Date}>();
   const [draft,edit] = useState<Draft>(), [error,fail] = useState(""), [note,say] = useState("");
@@ -86,9 +89,11 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
     void send("",{version:draft.version,settings},"Fleet rules saved.");
   }
   const settings=data?.settings;
-  return <section className="fa">
+  return <>
+    {editing!==null && <HotelGuestSettings initial={editing} close={()=>configure(null)} onSave={refresh}/>}
+    <section className="fa">
     <div className="fl-flex">
-      <div><h1>Incident response</h1><p>Predicted faults across all hotels {result && " · Updated "+result.at.toLocaleTimeString()}</p></div>
+      <div><h1>Incident response</h1><p>Service forecasts, guest alerts and reporting gaps {result && " · Updated "+result.at.toLocaleTimeString()}</p></div>
       <div className="fl-actions">
         <button type="button" className="fl-btn" onClick={refresh} aria-label="Refresh incidents"><RefreshCw size={16}/></button>
         <button className="fl-btn fl-primary" disabled={!data || !!draft || busy}
@@ -100,7 +105,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
     {settings && data && <div className="fa-mode"><ShieldCheck size={18}/>
       {settings.enabled ? settings.services.length ? "Recovery enabled for "+settings.services.length+(settings.services.length===1?" service":" services") : "Alerts only" : "Automation paused"}
       <span>Rule v{data.version} · {data.actor}</span>
-      <span>{settings.enabled && "Score ≤ "+settings.threshold+" · Escalate at ≤ "+settings.urgent+" or after "+settings.delay+" min"}</span>
+      <span>{settings.enabled && (view==="reporting" ? "Reporting gaps · Alerts only" : "Forecast score ≤ "+settings.threshold+" · Escalate at ≤ "+settings.urgent+" or after "+settings.delay+" min")}</span>
     </div>}
     {draft && <form className="fl-panel" onSubmit={save}>
       <div className="fl-flex"><h2>Fleet rules</h2>
@@ -129,18 +134,24 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
     </form>}
     <div role="status">{note}</div>
     <div className="fl-panel">
-      <div className="fa-tabs">{["open","urgent","closed"].map((v,n)=>
+      <div className="fa-tabs">{["open","urgent","reporting","closed"].map((v,n)=>
         <button key={v} aria-pressed={view===v} onClick={()=>{filter(v);go(1);say("");}}>
-          {["Open","Urgent","History"][n]} {n===0?data?.open:n===1?data?.urgent:""}</button>)}</div>
+          {["Open","Urgent","Reporting gaps","History"][n]} {[data?.open,data?.urgent,data?.reporting,""][n]}</button>)}</div>
+      {view==="reporting" && <div className="fa-reporting">
+        <p>Check site connectivity and the reporting service. Two fresh reports confirm recovery.</p>
+        <button type="button" className="fl-btn" onClick={()=>configure("")}>Hotel alert settings</button>
+      </div>}
       {result?.query!==query ? <p>{error?"Incident data unavailable.":"Checking incidents…"}</p> :
-        !data?.total ? <p>No incidents in this view.</p> :
+        !data?.total ? <p>{view==="reporting"?"No open reporting gaps.":"No incidents in this view."}</p> :
         data.rows.map(i=><article key={i.id}>
           <div><b className="fa-tag" data-urgent={!!i.escalated && !i.closed && !i.ackBy}>
             {i.closed?"Closed":i.ackBy?"Acknowledged":i.escalated?"Urgent":"Open"}</b>
-            <small>{i.simulated?"Simulation · ":""}Score {i.score}/100</small></div>
+            <small>{i.simulated?"Simulation · ":""}{i.service==="fleet-reporting"?"No score":"Score "+i.score+"/100"}</small></div>
           <div><button className="fl-name" onClick={()=>showHotel(i.hotelId)}>{i.name} <ArrowRight size={15}/></button>
-            <small>{names(i.service)} · {i.reason}</small></div>
-          <div><strong>{i.status}</strong><small>{i.attempts} repair {i.attempts===1?"attempt":"attempts"} {i.ackBy && " · Seen by "+i.ackBy}</small></div>
+            <small>{names(i.service)} · {i.reason}</small>
+            {!i.closed && (i.service==="fleet-reporting" || i.service.startsWith("guest-")) &&
+              <button type="button" className="fl-link" aria-label={"Alert settings for "+i.name} onClick={()=>configure(i.hotelId)}>Alert settings</button>}</div>
+          <div><strong>{i.status}</strong><small>{i.service==="fleet-reporting"?"Alert only":i.attempts+" repair "+(i.attempts===1?"attempt":"attempts")} {i.ackBy && " · Seen by "+i.ackBy}</small></div>
           <div><small>Opened {when(i.opened)}</small>
             {i.escalated && <small>Urgent {when(i.escalated)}</small>}{i.closed && <small>Closed {when(i.closed)}</small>}</div>
           {!i.closed && !i.ackBy && <button className="fl-btn" disabled={busy} onClick={()=>{
@@ -153,5 +164,5 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
         Page {page} of {Math.ceil(data.total/25)}
         <button className="fl-btn" disabled={page*25>=data.total} onClick={()=>go(page+1)}>Next</button></div>}
     </div>
-  </section>;
+  </section></>;
 }

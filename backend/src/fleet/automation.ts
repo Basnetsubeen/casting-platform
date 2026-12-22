@@ -1,4 +1,4 @@
-import { hotelPlan,type HotelRules } from "./guest-policy.js";
+import { hotelPlan,reportingService,reportLifetime,defaultSilence,overdue,simulationOnly,type HotelRules } from "./guest-policy.js";
 import { notifyGuest,runGuestMail } from "./guest-mail.js";
 import {problem,pruneHours} from "./history.js";
 import {summary} from "./journeys.js";
@@ -271,7 +271,57 @@ async function update(tx:Tx,h:Hotel,i:FleetIncident,rule:Rule,at:Date) {
   if (Object.keys(patch).length) await tx.fleetIncident.update({where:{id:i.id},data:patch});
 }
 
-export async function review(tx:Tx, hotelId:string, at:Date) {
+// Triggered by the hub clock, independently of guest traffic and service scores.
+// Only accepted reports can confirm recovery. A sweep is never a heartbeat.
+async function checkReporting(tx:Tx,h:Hotel,i:FleetIncident|undefined,rule:Rule,at:Date) {
+  // A concurrent heartbeat can commit after the sweep took its timestamp.
+  if (h.received && h.received>at) return;
+  if (!i && (!rule.settings.enabled || !h.keyHash || !h.received || +at-+h.received<=reportLifetime)) return;
+  const plan=await hotelPlan(tx,h.id);
+  const s=plan.settings;
+  const enabled=rule.settings.enabled && s.enabled && s.silenceMinutes>0;
+  const late=overdue(h.received,at,s.silenceMinutes);
+  if (!i) {
+    if (!enabled || !late || !h.received) return;
+    const report=h.healthReport as {journeys?:{simulated?:boolean};quality?:{simulated?:boolean}} | null;
+    const simulated=h.healthSimulated || !!report?.journeys?.simulated || !!report?.quality?.simulated ||
+      await simulationOnly(tx,h.id,at);
+    const incident=await tx.fleetIncident.create({data:{
+      hotelId:h.id,service:reportingService,slot:h.id+":"+reportingService,opened:at,
+      reason:"Last report before interruption: "+h.received.toISOString()+" (timeout "+s.silenceMinutes+" min)",
+      status:"Reporting interrupted",score:0,simulated,
+    }});
+    await record(tx,"Alert opened",label(incident)+" · "+incident.reason);
+    await notifyGuest(tx,plan,incident,false,rule.settings.email,at);
+    return;
+  }
+  const fresh=h.received && +at-+h.received<=reportLifetime ? h.received : null;
+  const span=fresh && i.goodAt ? +fresh-+i.goodAt : null;
+  const close=!h.keyHash || !h.received ? "Enrollment changed" :
+    !s.enabled || !s.silenceMinutes ? "Reporting alerts disabled" :
+    span!==null && span>=30000 && span<=reportLifetime ? "Reporting restored" : null;
+  const status=close ?? (fresh ? "Confirming recovery" : "Reporting interrupted");
+  const patch:Prisma.FleetIncidentUpdateInput={};
+  if (close) {
+    patch.slot=null;
+    patch.closed=at;
+  } else {
+    if (fresh && (span===null || span<0 || span>reportLifetime)) patch.goodAt=fresh;
+    if (!fresh && i.goodAt) patch.goodAt=null;
+    if (enabled && late && !i.ackAt && !i.escalated && +at-+i.opened >= (s.delay??rule.settings.delay)*minute) {
+      patch.escalated=at;
+      await notifyGuest(tx,plan,i,true,rule.settings.email,at);
+      await record(tx,"Escalated",label(i));
+    }
+  }
+  if (i.status!==status) {
+    patch.status=status;
+    await record(tx,status,label(i));
+  }
+  if (Object.keys(patch).length) await tx.fleetIncident.update({where:{id:i.id},data:patch});
+}
+
+export async function review(tx:Tx, hotelId:string, at:Date, monitorSilence=true) {
   const locked=await tx.$queryRaw<{id:string}[]>`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE SKIP LOCKED`;
   if (!locked.length) return;
   const h=await tx.fleetHotel.findUniqueOrThrow({where:{id:hotelId},select});
@@ -290,21 +340,45 @@ export async function review(tx:Tx, hotelId:string, at:Date) {
       incidents.push(i);
     }
   }
+  const gap=incidents.find(i=>i.service===reportingService);
+  if (monitorSilence || gap) await checkReporting(tx,h,gap,rule,at);
   for (const i of incidents) {
+    if(i.service===reportingService) continue;
     if(i.service.startsWith("guest-"))await updateGuest(tx,h,i,rule,at);
     else await update(tx,h,i,rule,at);
   }
 }
 
-export async function sweep(db:PrismaClient, at=new Date()) {
+export async function sweep(db:PrismaClient, at=new Date(), monitorSilence=true) {
+  // Only revisit a quiet site when its state can change. Recheck the policy and
+  // receipt under the hotel lock before opening, escalating or closing anything.
+  const cfg=(await rules(db)).settings;
+  const cutoff=new Date(+at-reportLifetime);
   const rows=await db.$queryRaw<{id:string}[]>`
-    SELECT id FROM "FleetHotel" WHERE cardinality("forecastKeys")>0 AND received>=${new Date(+at-180000)}
-    UNION SELECT "hotelId" FROM "FleetIncident" WHERE closed IS NULL`;
+    WITH reporting AS (
+      SELECT h.id,h.received,h."keyHash" IS NOT NULL AS enrolled,
+        COALESCE((p.settings->>'enabled')::boolean,true) AS enabled,
+        COALESCE((p.settings->>'silenceMinutes')::int,${defaultSilence}::int) AS timeout,
+        COALESCE((p.settings->>'delay')::int,${cfg.delay}::int) AS delay,
+        i.opened,i."goodAt",i."ackAt",i.escalated
+      FROM "FleetHotel" h LEFT JOIN "HotelGuestPolicy" p ON p."hotelId"=h.id
+      LEFT JOIN "FleetIncident" i ON i."hotelId"=h.id AND i.service=${reportingService} AND i.closed IS NULL
+      WHERE h.received<${cutoff} OR i.id IS NOT NULL
+    )
+    SELECT id FROM "FleetHotel" WHERE cardinality("forecastKeys")>0 AND received>=${cutoff}
+    UNION SELECT "hotelId" FROM "FleetIncident" WHERE closed IS NULL AND service<>${reportingService}
+    UNION SELECT id FROM reporting WHERE
+      (opened IS NOT NULL AND (NOT enrolled OR NOT enabled OR timeout=0 OR received IS NULL
+        OR "goodAt" IS NOT NULL OR received>=${cutoff}))
+      OR (${cfg.enabled} AND enabled AND enrolled AND timeout>0 AND received<${cutoff}
+        AND received<=${at}::timestamp-make_interval(mins=>timeout)
+        AND ((opened IS NULL AND ${monitorSilence}) OR ("ackAt" IS NULL AND escalated IS NULL
+          AND opened<=${at}::timestamp-make_interval(mins=>delay))))`;
   let errors=0;
   async function worker() {
     for(let row=rows.pop();row;row=rows.pop()) {
       const key=row.id;
-      try {await db.$transaction(tx=>review(tx,key,at));} catch {errors++;}
+      try {await db.$transaction(tx=>review(tx,key,at,monitorSilence));} catch {errors++;}
     }
   }
   await Promise.all(Array.from({length:4},worker));
@@ -312,11 +386,13 @@ export async function sweep(db:PrismaClient, at=new Date()) {
 }
 
 export function startAutomation(app:FastifyInstance, db:PrismaClient) {
+  // Let reporters reconnect after a hub restart before declaring new outages.
+  const readyAt=Date.now()+90000;
   let running=false;
   const run=async()=>{
     if (running) return;
     running=true;
-    try {await sweep(db);await pruneHours(db,Date.now());} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
+    try {await sweep(db,new Date(),Date.now()>=readyAt);await pruneHours(db,Date.now());} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
     finally {running=false;}
   };
   let mailing=false;
@@ -347,19 +423,20 @@ export function registerAutomation(app:FastifyInstance,db:PrismaClient,admin:Gua
   const path="/api/fleet/automation";
   app.get(path,{preHandler:admin},async(req,reply)=>{
     const params=z.strictObject({page:z.coerce.number().int().min(1).max(100000).default(1),
-      view:z.enum(["open","urgent","closed"]).default("open")}).safeParse(req.query);
+      view:z.enum(["open","urgent","reporting","closed"]).default("open")}).safeParse(req.query);
     if (!params.success) return reply.badRequest("Invalid incident search.");
     const {view,page}=params.data;
-    const where={closed:view==="closed"?{not:null}:null,...(view==="urgent"?{escalated:{not:null},ackAt:null}:{})};
-    const [rule,open,urgent,total,rows]=await Promise.all([rules(db),
+    const where={closed:view==="closed"?{not:null}:null,...(view==="reporting"?{service:reportingService}:{}),...(view==="urgent"?{escalated:{not:null},ackAt:null}:{})};
+    const [rule,open,urgent,reporting,total,rows]=await Promise.all([rules(db),
       db.fleetIncident.count({where:{closed:null}}),
       db.fleetIncident.count({where:{closed:null,escalated:{not:null},ackAt:null}}),
+      db.fleetIncident.count({where:{closed:null,service:reportingService}}),
       db.fleetIncident.count({where}),
       db.fleetIncident.findMany({where,take:25,skip:(page-1)*25,orderBy:view==="closed"?[{closed:"desc"},{id:"asc"}]:
         [{escalated:{sort:"desc",nulls:"last"}},{opened:"desc"},{id:"asc"}]})]);
     const names=new Map((await db.fleetHotel.findMany({where:{id:{in:rows.map(i=>i.hotelId)}},
       select:{id:true,name:true}})).map(h=>[h.id,h.name]));
-    return {mailReady:mailReady(),version:rule.version,settings:rule.settings,actor:rule.actor,open,urgent,total,
+    return {mailReady:mailReady(),version:rule.version,settings:rule.settings,actor:rule.actor,open,urgent,reporting,total,
       rows:rows.map(i=>({...i,name:names.get(i.hotelId)??i.hotelId}))};
   });
   app.post(path,{preHandler:admin},async(req,reply)=>{

@@ -2,6 +2,21 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { services } from "./journeys.js";
 
+export const reportingService = "fleet-reporting";
+export const reportLifetime = 180000;
+export const defaultSilence = 5;
+
+export function overdue(received: Date | null, at: Date, minutes: number) {
+  return !!received && minutes > 0 && +at - +received > reportLifetime && +at - +received >= minutes * 60000;
+}
+
+export async function simulationOnly(tx: Prisma.TransactionClient, id: string, at: Date) {
+  const [row] = await tx.$queryRaw<{ sim: boolean | null }[]>`
+    SELECT bool_or(simulated) AND NOT bool_or(NOT simulated) AS sim FROM "JourneyHour"
+    WHERE "hotelId"=${id} AND hour>=${new Date(+at - 8 * 86400000)}`;
+  return !!row.sim;
+}
+
 const addresses = z
   .array(z.string().trim().max(254).pipe(z.email()))
   .max(10)
@@ -22,6 +37,7 @@ const zone = z
 export const hotelRules = z
   .strictObject({
     enabled: z.boolean(),
+    silenceMinutes: z.union([z.literal(0), z.number().int().min(3).max(1440)]).default(defaultSilence),
     failurePercent: pct,
     minimumFailures: z.number().int().min(1).max(1000),
     slowPercent: pct,
@@ -33,7 +49,7 @@ export const hotelRules = z
     delivery: z.enum(["inherit", "off", "hotel"]),
     primary: addresses,
     escalation: addresses,
-    teams: z.partialRecord(z.enum(services), addresses),
+    teams: z.partialRecord(z.enum([...services, "reporting"] as const), addresses),
     report: z.strictObject({
       frequency: z.enum(["off", "daily", "weekly"]),
       zone,
@@ -51,6 +67,7 @@ export const hotelRules = z
 export type HotelRules = z.infer<typeof hotelRules>;
 export const defaultRules: HotelRules = {
   enabled: true,
+  silenceMinutes: defaultSilence,
   failurePercent: 5,
   minimumFailures: 3,
   slowPercent: 25,
@@ -74,9 +91,8 @@ export type Plan = {
 };
 export async function hotelPlan(tx: Prisma.TransactionClient, id: string): Promise<Plan> {
   const [row] = await tx.$queryRaw<Plan[]>`SELECT * FROM "HotelGuestPolicy" WHERE "hotelId"=${id}`;
-  return (
-    row ?? { hotelId: id, version: 0, settings: defaultRules, actor: "Fleet defaults", nextReport: null }
-  );
+  if (row) return { ...row, settings: { ...defaultRules, ...row.settings } };
+  return { hotelId: id, version: 0, settings: defaultRules, actor: "Fleet defaults", nextReport: null };
 }
 
 // Evaluate wall-clock dates in the hotel's time zone. Never add 24 hours
@@ -100,6 +116,7 @@ export const serviceNames: Record<string, string> = {
   launch: "Receiver app",
   iptv: "IPTV",
   room: "Room controls",
+  reporting: "Hotel reporting",
 };
 export async function reportContent(
   tx: Prisma.TransactionClient,
@@ -112,10 +129,20 @@ export async function reportContent(
     hour = 3600000;
   const end = Math.floor(+at / hour) * hour,
     start = end - span * hour;
+  const gaps = await tx.fleetIncident.count({
+    where: {
+      hotelId: id,
+      service: reportingService,
+      simulated,
+      opened: { lt: new Date(end) },
+      OR: [{ closed: null }, { closed: { gt: new Date(start) } }],
+    },
+  });
   const rows = await tx.$queryRaw<
     {
       service: string;
       prior: boolean;
+      hours: number;
       confirmed: number;
       failed: number;
       slow: number;
@@ -123,7 +150,7 @@ export async function reportContent(
       unconfirmed: number;
     }[]
   >`
-  SELECT service,hour<${new Date(start)} AS prior,sum(confirmed)::float8 AS confirmed,
+  SELECT service,hour<${new Date(start)} AS prior,count(DISTINCT hour)::int AS hours,sum(confirmed)::float8 AS confirmed,
   sum(failed)::float8 AS failed,sum(slow)::float8 AS slow,sum(recovered)::float8 AS recovered,
   sum(unconfirmed)::float8 AS unconfirmed
   FROM "JourneyHour" WHERE "hotelId"=${id} AND simulated=${simulated}
@@ -156,7 +183,11 @@ export async function reportContent(
       current.recovered +
       " auto-recovered, " +
       current.unconfirmed +
-      " unconfirmed"
+      " unconfirmed\n" +
+      current.hours +
+      "/" +
+      span +
+      " hours with measurements"
     );
   });
   return [
@@ -164,6 +195,9 @@ export async function reportContent(
       " – " +
       new Date(end).toISOString().slice(0, 16).replace("T", " ") +
       " UTC",
+    "Reporting gaps during this period · " +
+      gaps +
+      " recorded. A gap means the hub stopped receiving reports. Guest impact is unknown.",
     "Change compares completed journeys with the preceding " + span + " hours. Missing data is excluded.",
     ...lines,
   ].join("\n\n");

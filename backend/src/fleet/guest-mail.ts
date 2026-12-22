@@ -1,7 +1,16 @@
 import { Prisma, type PrismaClient, type FleetIncident } from "@prisma/client";
 import { smtp, type Send } from "../alerts/email.js";
 import { smtpTransport, enqueue } from "./notifications.js";
-import { hotelPlan, nextReport, reportContent, serviceNames, type Plan } from "./guest-policy.js";
+import {
+  simulationOnly,
+  reportingService,
+  overdue,
+  hotelPlan,
+  nextReport,
+  reportContent,
+  serviceNames,
+  type Plan,
+} from "./guest-policy.js";
 
 type Tx = Prisma.TransactionClient;
 type Kind = "opening" | "escalation" | "report";
@@ -81,10 +90,7 @@ export async function scheduleReports(db: PrismaClient, at = new Date()) {
       const next = await nextReport(tx, p.settings.report, at);
       if (p.active && p.settings.report.frequency !== "off") {
         // Don't turn an expired simulation flag into a live email.
-        const [source] = await tx.$queryRaw<{ sim: boolean }[]>`
-        SELECT (bool_or(simulated) AND NOT bool_or(NOT simulated)) AS sim FROM "JourneyHour"
-        WHERE "hotelId"=${p.hotelId} AND hour>=${new Date(+at - 8 * 86400000)}`;
-        await queue(tx, p, "report", due, p.simulation || !!source.sim);
+        await queue(tx, p, "report", due, p.simulation || (await simulationOnly(tx, p.hotelId, at)));
       }
       await tx.$executeRaw`UPDATE "HotelGuestPolicy" SET "nextReport"=${next} WHERE "hotelId"=${p.hotelId}`;
     }
@@ -97,7 +103,7 @@ async function prepare(db: PrismaClient, j: Job, enabled: boolean, at: Date) {
   if (plan.version !== j.version) return;
   const hotel = await db.fleetHotel.findUnique({
     where: { id: j.hotelId },
-    select: { name: true, keyHash: true, healthSimulated: true, healthReport: true },
+    select: { name: true, received: true, keyHash: true, healthSimulated: true, healthReport: true },
   });
   if (
     !hotel?.keyHash ||
@@ -125,10 +131,18 @@ async function prepare(db: PrismaClient, j: Job, enabled: boolean, at: Date) {
       !!i.escalated !== (j.kind === "escalation")
     )
       return;
-    const sample = (hotel.healthReport as { journeys?: { at: number } } | null)?.journeys;
-    if (!sample || +at - sample.at > 180000 || sample.at > +at + 10000 || i.goodAt) return;
+    if (i.goodAt) return;
+    if (i.service === reportingService) {
+      if (!overdue(hotel.received, at, s.silenceMinutes)) return;
+    } else {
+      const sample = (hotel.healthReport as { journeys?: { at: number } } | null)?.journeys;
+      if (!sample || +at - sample.at > 180000 || sample.at > +at + 10000) return;
+    }
     recipient = targets(plan, j.kind, i)[j.recipient];
-    title = (i.escalated ? "Escalation" : "Guest alert") + " · " + serviceNames[i.service.slice(6)];
+    title =
+      (i.escalated ? "Escalation" : i.service === reportingService ? "Fleet alert" : "Guest alert") +
+      " · " +
+      serviceNames[i.service.slice(6)];
     body =
       i.reason + "\nOpened " + i.opened.toISOString() + "\n\nReview this incident in Fleet → Automation.";
   }

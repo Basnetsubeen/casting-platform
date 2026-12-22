@@ -55,7 +55,7 @@ it.skipIf(!url)("deduplicates alerts, enforces authorization at claim, escalates
     const signal=(at:number,state="warning",repair=true)=>db.fleetHotel.update({where:{id:hotelId},data:{
       received:new Date(at),healthScore:state==="up"?100:80,forecastKeys:state==="warning"?["feeds"]:[],
       serviceChecks:["feeds:"+state],healthReport:{at,repair,predictions:[{id:"feeds",reason:"Sustained degradation"}]}}});
-    const current=()=>db.fleetIncident.findFirstOrThrow({where:{hotelId},orderBy:{opened:"desc"}});
+    const current=()=>db.fleetIncident.findFirstOrThrow({where:{hotelId,service:'feeds'},orderBy:{opened:"desc"}});
     const run=(t=timestamp)=>sweep(db,new Date(t));
     await signal(timestamp);
     expect((await save(0,{threshold:70})).statusCode).toBe(200);
@@ -123,6 +123,8 @@ it.skipIf(!url)("deduplicates alerts, enforces authorization at claim, escalates
     await db.user.update({where:{id:user.user.id},data:{active:false}});
     expect((await command("/next")).statusCode).toBe(204);
     await run(later+1100000);
+    // Lost reporting is an independent alert, and must not displace the failing feed.
+    expect(await db.fleetIncident.count({where:{hotelId,service:"fleet-reporting",closed:null}})).toBe(1);
     expect((await current()).closed).toBeNull();
     expect((await current()).escalated).toBeTruthy();
     expect(await db.auditEvent.count({where:{method:"AUTO",target:{contains:hotelId}}})).toBeGreaterThan(8);

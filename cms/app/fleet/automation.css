@@ -16,6 +16,8 @@
 .fa .fl-name {color:var(--accent);font-size:16px;text-align:left}
 .fa-tag {display:inline-block;font-size:12px;letter-spacing:.04em;border-radius:5px;background:#eaf2f3;padding:3px 9px}
 .fa-tag[data-urgent=true] {color:#a12b19;background:#ffedea}
+.fa-reporting {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:14px 16px;background:#f4f8f7;border-radius:10px;margin-bottom:18px}
+.fa-reporting p {flex:1 1 260px;line-height:1.5}
 .fa-tabs {margin-bottom:18px}
 .fa-tabs button {border:0;background:transparent;cursor:pointer;color:var(--muted);border-radius:8px;font-weight:600;padding:10px 14px}
 .fa-tabs button[aria-pressed=true] {background:#daf5ea;color:#075c50}

@@ -5,7 +5,14 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import css from "./hotelGuest.module.css";
 
 const endpoint = "/api/fleet/guest-settings/";
-const teams = { wifi: "Wi-Fi", cast: "Casting", launch: "Receiver app", iptv: "IPTV", room: "Room controls" };
+const teams = {
+  wifi: "Wi-Fi",
+  cast: "Casting",
+  launch: "Receiver app",
+  iptv: "IPTV",
+  room: "Room controls",
+  reporting: "Hotel reporting",
+};
 const thresholds = [
   ["minimumFailures", "Minimum failures", 1, 1000],
   ["failurePercent", "Failure rate (%)", 1, 100],
@@ -16,6 +23,7 @@ const thresholds = [
 ] as const;
 type Limits = Record<(typeof thresholds)[number][0], number>;
 type Policy = Limits & {
+  silenceMinutes: number;
   enabled: boolean;
   delay: number | null;
   urgent: number | null;
@@ -100,8 +108,15 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
         .split(",")
         .map((v) => v.trim())
         .filter(Boolean);
+    const silenceMinutes = Number(read("silenceMinutes"));
+    if (silenceMinutes > 0 && silenceMinutes < 3) {
+      select(0);
+      fail("Choose 3 to 1,440 minutes, or 0 to disable missing report alerts.");
+      return;
+    }
     const settings = {
       ...s,
+      silenceMinutes,
       ...Object.fromEntries(thresholds.map(([k]) => [k, Number(read(k))])),
       enabled: f.has("enabled"),
       delay: read("delay") ? Number(read("delay")) : null,
@@ -199,7 +214,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
       <fieldset hidden={tab !== 0} data-step="0">
         <label className={css.toggle}>
           <input type="checkbox" name="enabled" defaultChecked={s.enabled} />
-          Enable guest alerts and escalation
+          Enable guest and hotel reporting alerts
         </label>
         <p>
           Open one incident after the same threshold is crossed in two fresh readings. Each pair below works
@@ -217,6 +232,24 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
           The drop rule uses the minimum failure count and compares confirmation rates with the preceding 24
           full hours.
         </p>
+        <h3>Hotel reporting</h3>
+        <div className={css.fields}>
+          <label>
+            No report for (minutes)
+            <input
+              name="silenceMinutes"
+              type="number"
+              min={0}
+              max={1440}
+              required
+              defaultValue={s.silenceMinutes}
+            />
+          </label>
+          <p>
+            Choose 3–1,440 minutes or 0 to turn this alert off. Monitoring starts after the first report. Two
+            fresh reports confirm recovery.
+          </p>
+        </div>
       </fieldset>
       <fieldset hidden={tab !== 1} data-step="1">
         <h3>Escalate an unacknowledged issue</h3>

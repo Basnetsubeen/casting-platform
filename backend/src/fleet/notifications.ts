@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { defaultSilence,reportingService } from "./guest-policy.js";
 import { z } from "zod";
 import { smtp, type Send } from "../alerts/email.js";
 
@@ -34,9 +35,14 @@ export async function dispatch(db:PrismaClient,send:Send=smtp,env:NodeJS.Process
   for(const urgent of [true,false]){
     const batch=await db.$transaction(async tx=>{
       const rows=await tx.$queryRaw<{id:string; attempts:number; skip:boolean}[]>`
-        SELECT n.id,n.attempts,(i.closed IS NOT NULL OR i."ackAt" IS NOT NULL OR i.simulated OR
+        SELECT n.id,n.attempts,(i.closed IS NOT NULL OR i."ackAt" IS NOT NULL OR i.simulated OR i."goodAt" IS NOT NULL OR
+          (i.service=${reportingService} AND (h."keyHash" IS NULL OR h.received IS NULL OR
+            COALESCE((p.settings->>'silenceMinutes')::int,${defaultSilence}::int)=0 OR
+            h.received>${now}::timestamp-make_interval(mins=>COALESCE((p.settings->>'silenceMinutes')::int,${defaultSilence}::int)))) OR
           (NOT n.urgent AND i.escalated IS NOT NULL)) AS skip
         FROM "FleetNotice" n JOIN "FleetIncident" i ON i.id=n."incidentId"
+        LEFT JOIN "FleetHotel" h ON h.id=i."hotelId"
+        LEFT JOIN "HotelGuestPolicy" p ON p."hotelId"=i."hotelId"
         WHERE n.state='pending' AND n.due<=${now} AND n.urgent=${urgent}
         ORDER BY n.due LIMIT 100 FOR UPDATE OF n SKIP LOCKED`;
       const skipped=rows.filter(r=>r.skip || r.attempts>=4).map(r=>r.id);

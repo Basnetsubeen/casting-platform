@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hotelId } from "./report.js";
-import { hotelPlan, hotelRules, nextReport, reportContent } from "./guest-policy.js";
+import { simulationOnly, hotelPlan, hotelRules, nextReport, reportContent } from "./guest-policy.js";
 import { smtpTransport } from "./notifications.js";
 
 type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -19,14 +19,11 @@ export function registerGuestSettings(app: FastifyInstance, db: PrismaClient, ad
       select: { name: true, keyHash: true, healthSimulated: true, healthReport: true },
     });
     if (!hotel?.keyHash) return reply.notFound("Hotel unavailable or revoked.");
-    const [plan, recent, fleet, [source]] = await Promise.all([
+    const [plan, recent, fleet, simulatedHistory] = await Promise.all([
       hotelPlan(db, id),
       db.$queryRaw`SELECT kind,state,updated,attempts,scheduled FROM "GuestDelivery" WHERE "hotelId"=${id} ORDER BY updated DESC LIMIT 12`,
       db.fleetPolicy.findUnique({ where: { id: "predictions" } }),
-      db.$queryRaw<
-        { sim: boolean }[]
-      >`SELECT (bool_or(simulated) AND NOT bool_or(NOT simulated)) AS sim FROM "JourneyHour"
-        WHERE "hotelId"=${id} AND hour>=${new Date(Date.now() - 8 * 86400000)}`,
+      simulationOnly(db, id, new Date()),
     ]);
     const global = fleet?.settings as
       { enabled: boolean; email: string; delay: number; urgent: number } | undefined;
@@ -35,7 +32,7 @@ export function registerGuestSettings(app: FastifyInstance, db: PrismaClient, ad
       name: hotel.name,
       simulated:
         hotel.healthSimulated ||
-        !!source.sim ||
+        simulatedHistory ||
         !!(hotel.healthReport as { journeys?: { simulated?: boolean } } | null)?.journeys?.simulated,
       smtpReady: smtpTransport.safeParse(process.env).success,
       recent,
@@ -91,7 +88,7 @@ export function registerGuestSettings(app: FastifyInstance, db: PrismaClient, ad
        WHERE "hotelId"=${id} AND state='pending'`;
       if (settings.delivery !== "inherit" || !settings.enabled)
         await tx.$executeRaw`UPDATE "FleetNotice" SET state='closed' WHERE state='pending' AND "incidentId" IN
-         (SELECT id FROM "FleetIncident" WHERE "hotelId"=${id} AND service LIKE 'guest-%')`;
+         (SELECT id FROM "FleetIncident" WHERE "hotelId"=${id} AND (service LIKE 'guest-%' OR service='fleet-reporting'))`;
       const changed = Object.keys(settings).filter(
         (k) =>
           JSON.stringify(settings[k as keyof typeof settings]) !==
