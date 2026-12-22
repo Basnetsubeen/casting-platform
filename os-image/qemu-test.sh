@@ -426,6 +426,11 @@ done
 echo "==> Checking the real backend client reaches network-config-service over the bind-mounted socket (fetchPorts inside the backend container)"
 check_backend_to_daemon "initial"
 
+echo "==> Checking container logs are rotated"
+LOGS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker inspect -f '{{index .HostConfig.LogConfig.Config \"max-size\"}}' \$(docker ps -q) | sort -u" 2>/dev/null || true)
+[[ "$LOGS" == 10m ]] && echo "PASS: every container log is limited to 10 MB a file" \
+  || { echo "FAIL: container log limits are '$LOGS'" >&2; exit 1; }
+
 echo "==> Checking the media volume exists (compose prefixes the project name)"
 VOLS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker volume ls --format '{{.Name}}'" 2>/dev/null || true)
 if grep -qE '(^|_)media$' <<<"$VOLS"; then
