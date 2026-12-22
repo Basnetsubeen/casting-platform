@@ -4,7 +4,7 @@ import { buildApp, buildResponder } from "./app.js";
 import { Enforcer } from "./enforcer.js";
 import { guestNetFrom } from "./generators.js";
 import { SystemCommandRunner, type CommandRunner, type RunResult } from "./runner.js";
-import { DEFAULT_PORTS, RESPONDER_PORT, STATE_DIR_DEFAULT, type PortRoleEntry } from "./types.js";
+import { DEFAULT_PORTS, RESPONDER_PORT, STATE_DIR_DEFAULT, type GuestDns, type PortRoleEntry } from "./types.js";
 
 const socketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/tmp/portal-service/portal.sock";
 const portsPath = process.env.PORTS_CONFIG_PATH ?? "/etc/network-config-service/ports.json";
@@ -18,8 +18,12 @@ const tcpHost = process.env.PORTAL_SERVICE_TCP_HOST ?? "127.0.0.1";
 
 async function readPorts(): Promise<PortRoleEntry[]> {
   try {
-    const config = JSON.parse(await fs.readFile(portsPath, "utf8")) as { ports?: PortRoleEntry[] };
-    return config.ports ?? DEFAULT_PORTS;
+    const config = JSON.parse(await fs.readFile(portsPath, "utf8")) as {
+      ports?: PortRoleEntry[];
+      guestDns?: GuestDns;
+    };
+    const { ports = DEFAULT_PORTS, guestDns } = config;
+    return guestDns ? ports.map((p) => (p.role === "HOTSPOT" ? { ...p, dns: guestDns } : p)) : ports;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_PORTS;
     throw error;

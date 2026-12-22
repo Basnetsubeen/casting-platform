@@ -1,5 +1,10 @@
 /** The guest network as portal-service sees it, derived from network-config-service's port roles. */
 export type QoS = { downKbps: number; upKbps: number; priorityKbps: number };
+/** Hotel DNS for guests: upstream servers to use instead of the internet line's, and names only this hotel knows. */
+export interface GuestDns {
+  servers?: string[];
+  names?: { name: string; address: string }[];
+}
 export interface GuestNet {
   ifb?: string;
   wanIfs?: string[];
@@ -9,6 +14,8 @@ export interface GuestNet {
   gatewayIp: string;
   subnet: string;
   preAuthHttps?: string[];
+  preAuthSites?: string[];
+  dns?: GuestDns;
   lease?: number;
   poolStart: string;
   poolEnd: string;
@@ -27,6 +34,8 @@ export interface PortRoleEntry {
   qos?: QoS;
   role: string;
   preAuthHttps?: string[];
+  preAuthSites?: string[];
+  dns?: GuestDns;
   pool?: { start: string; end: string; lease: number };
   subnet?: string;
   interfaceName: string;

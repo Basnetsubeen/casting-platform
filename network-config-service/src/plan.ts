@@ -9,6 +9,12 @@ const pool = z
   .object({ start: ip, end: ip, lease: z.number().int().min(60).max(604800) })
   .strict()
   .optional();
+const host = z
+  .string()
+  .regex(
+    /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/,
+    "Use a full lower-case name such as login.example.com",
+  );
 const listName = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, "Use a name beginning with a letter, up to 32 characters");
@@ -43,6 +49,7 @@ const schema = z
               .strict()
               .optional(),
             preAuthHttps: z.array(ip).max(32).optional(),
+            preAuthSites: z.array(host).max(64).optional(),
             tags: z
               .array(z.object({ id: vid, subnet: net, pool }).strict())
               .max(64)
@@ -58,6 +65,13 @@ const schema = z
       )
       .min(3)
       .max(PHYSICAL_PORTS.length),
+    guestDns: z
+      .object({
+        servers: z.array(ip).max(3).optional(),
+        names: z.array(z.object({ name: host, address: ip }).strict()).max(64).optional(),
+      })
+      .strict()
+      .optional(),
     addressLists: z
       .array(
         z
@@ -191,7 +205,7 @@ export function checkPlan(c: PortsConfig): string[] {
     if (
       !!p.subnet !== access ||
       (role !== "WAN" && p.staticWan) ||
-      (p.preAuthHttps && role !== "HOTSPOT") ||
+      ((p.preAuthHttps || p.preAuthSites) && role !== "HOTSPOT") ||
       (p.pool && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role))
     )
@@ -245,6 +259,13 @@ export function checkPlan(c: PortsConfig): string[] {
     )
       errors.push(wan.portId + " · Use a unicast probe on this WAN or beyond its gateway");
   }
+  for (const guest of ports.filter((p) => p.role === "HOTSPOT"))
+    for (const site of guest.preAuthSites ?? []) once(guest.portId + " website " + site);
+  const { servers = [], names = [] } = parsed.data.guestDns ?? {};
+  for (const { name } of names) once("DNS name " + name);
+  for (const addr of servers) once("DNS server " + addr);
+  for (const addr of [...servers, ...names.map((n) => n.address)])
+    if (!range(addr + "/32").valid) errors.push("Guest DNS · " + addr + " is not a usable address");
   for (const guest of ports.filter((p) => p.role === "HOTSPOT"))
     for (const addr of guest.preAuthHttps ?? []) {
       once(guest.portId + " HTTPS exception " + addr);

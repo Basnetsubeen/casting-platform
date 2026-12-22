@@ -52,7 +52,7 @@ export function guestNetFrom(
   if (!wan) throw new Error("No port has the WAN role");
   const { base, bits } = parseSubnet(subnet);
   const size = 2 ** (32 - bits);
-  const { pool, preAuthHttps } = guest;
+  const { pool, preAuthHttps, preAuthSites, dns } = guest;
   if (
     pool &&
     (![pool.start, pool.end].every((ip) => intToIp(ipToInt(ip)) === ip) ||
@@ -65,6 +65,10 @@ export function guestNetFrom(
   )
     throw Error("Invalid guest DHCP scope");
   if (preAuthHttps?.some((ip) => intToIp(ipToInt(ip)) !== ip)) throw Error("Invalid pre-login host");
+  if ([...(preAuthSites ?? []), ...(dns?.names ?? []).map((n) => n.name)].some((name) => !hostname.test(name)))
+    throw Error("Invalid website name");
+  if ([...(dns?.servers ?? []), ...(dns?.names ?? []).map((n) => n.address)].some((ip) => intToIp(ipToInt(ip)) !== ip))
+    throw Error("Invalid DNS address");
   const gatewayIp = intToIp(base + 1);
   return {
     guestIf: guest.interfaceName,
@@ -76,6 +80,8 @@ export function guestNetFrom(
     poolEnd: pool?.end ?? intToIp(base + size - 6),
     ...(pool ? { lease: pool.lease } : {}),
     ...(preAuthHttps?.length ? { preAuthHttps } : {}),
+    ...(preAuthSites?.length ? { preAuthSites } : {}),
+    ...(dns ? { dns } : {}),
     portalUrl: `http://${gatewayIp}:5173/?view=portal`,
   };
 }
@@ -87,6 +93,37 @@ export function classMinor(ip: string, subnet: string): number {
   const host = (ipToInt(ip) & ~mask) >>> 0;
   if (host < 2 || host > 0xfffe) throw new Error(`${ip} can't be a guest address`);
   return host;
+}
+
+/** These names are written into dnsmasq's config, so nothing but a plain lower-case host name may pass. */
+const hostname = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+/** "SITE". Marks a packet to a listed website for the sign-in table, which must not own the learned addresses. */
+const SITE_MARK = "0x53495445";
+const siteSet = (index: number) => (index ? "sites_" + index : "sites");
+
+/**
+ * Addresses dnsmasq learned for websites guests may open before signing in. A table of its own,
+ * because the sign-in table is replaced whenever a guest comes or goes.
+ */
+export function sitesRuleset(nets: GuestNet | GuestNet[]): string {
+  const listed = [nets].flat().map((net, i) => ({ net, set: siteSet(i) })).filter(({ net }) => net.preAuthSites);
+  const reset = "table inet hotelgw_sites {}\ndelete table inet hotelgw_sites;\n";
+  if (!listed.length) return reset;
+  return [
+    reset + "table inet hotelgw_sites {",
+    ...listed.map(({ set }) => `  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 16384; }`),
+    "  chain forward {",
+    "    type filter hook forward priority -11; policy accept;",
+    ...listed.flatMap(({ net, set }) =>
+      (net.wanIfs ?? [net.wanIf]).map(
+        (wan) =>
+          `    iifname "${net.guestIf}" oifname "${wan}" ip saddr ${net.subnet} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } ip daddr @${set} tcp dport 443 meta mark set ${SITE_MARK}`,
+      ),
+    ),
+    "  }",
+    "}",
+    "",
+  ].join("\n");
 }
 
 function netmask(subnet: string): string {
@@ -122,6 +159,7 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[]): s
         forward.push(
           `    ${path} ip saddr ${net.subnet} ip daddr { ${net.preAuthHttps.join(", ")} } tcp dport 443 accept`,
         );
+      if (net.preAuthSites) forward.push(`    ${path} meta mark ${SITE_MARK} accept`);
       forward.push(`    ${path} ether saddr . ip saddr != @${name} drop`);
     }
     redirect.push(
@@ -151,6 +189,19 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
       `dhcp-option=${match}114,"${net.portalUrl}"`,
     );
   }
+  const dns = nets[0].dns;
+  if (dns?.servers?.length) lines.push("no-resolv", ...dns.servers.map((ip) => "server=" + ip));
+  for (const { name, address } of dns?.names ?? []) lines.push(`host-record=${name},${address}`);
+  const sites = [...new Set(nets.flatMap((n) => n.preAuthSites ?? []))];
+  // dnsmasq uses only the closest match for a name, so each line carries every network that allows it.
+  for (const site of sites) {
+    const sets = nets.flatMap((n, i) =>
+      n.preAuthSites?.some((s) => s === site || site.endsWith("." + s)) ? ["4#inet#hotelgw_sites#" + siteSet(i)] : [],
+    );
+    lines.push(`nftset=/${site}/${sets.join(",")}`);
+  }
+  // Answers from its cache don't renew an address in the firewall, so they must be short-lived.
+  if (sites.length) lines.push("max-cache-ttl=300");
   return [...lines, `dhcp-leasefile=${stateDir}/dnsmasq.leases`, ""].join("\n");
 }
 

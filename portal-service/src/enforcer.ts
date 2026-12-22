@@ -8,6 +8,7 @@ import {
   guestNetworks,
   isBestEffort,
   nftRuleset,
+  sitesRuleset,
   tcAddDevice,
   tcChangeDevice,
   tcDelDevice,
@@ -219,6 +220,7 @@ export class Enforcer implements EnforcerLike {
       recursive: true,
     });
     await fs.writeFile(this.paths.dnsmasqConfPath, dnsmasqConf(net, this.paths.stateDir), "utf8");
+    await this.nft(this.paths.nftPath + ".sites", sitesRuleset(net));
     const restart = await this.runner.run("systemctl", ["restart", "dnsmasq"], {
       timeoutMs: 20_000,
     });
@@ -233,11 +235,15 @@ export class Enforcer implements EnforcerLike {
     this.shaped.clear();
   }
 
-  private async loadNft(net: GuestNet[], entries: AllowEntry[]): Promise<void> {
-    await fs.mkdir(path.dirname(this.paths.nftPath), { recursive: true });
-    await fs.writeFile(this.paths.nftPath, nftRuleset(net, entries), "utf8");
+  private loadNft(net: GuestNet[], entries: AllowEntry[]): Promise<void> {
+    return this.nft(this.paths.nftPath, nftRuleset(net, entries));
+  }
+
+  private async nft(file: string, rules: string): Promise<void> {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, rules, "utf8");
     // nft -f is one transaction: on failure the previously loaded rules stay in force.
-    const res = await this.runner.run("nft", ["-f", this.paths.nftPath]);
+    const res = await this.runner.run("nft", ["-f", file]);
     if (res.code !== 0) throw new Error(`nft refused the portal ruleset: ${res.stderr.trim()}`);
   }
 

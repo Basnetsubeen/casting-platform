@@ -26,6 +26,7 @@ type Port = {
   uplink?: { target: string; port: number; weight: number; tier: number };
   qos?: { downKbps: number; upKbps: number; priorityKbps: number };
   preAuthHttps?: string[];
+  preAuthSites?: string[];
   subnet?: string;
   internet?: boolean;
   staticWan?: { address: string; gateway: string; dns: string[] };
@@ -34,6 +35,7 @@ type Port = {
 type Plan = {
   version: 2;
   ports: Port[];
+  guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
   rules: {
@@ -144,6 +146,16 @@ function assign(d: Plan, p: Port, role: Role) {
       w.uplink ??= { target: "", port: 443, tier: 1, weight: 1 };
     }
   }
+}
+// People paste addresses from the browser bar or write *.example.com. The name alone already covers its subdomains.
+const site = (x: string) => x.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "");
+function setDns(d: Plan, change: (dns: NonNullable<Plan["guestDns"]>) => void) {
+  const dns = d.guestDns ?? {};
+  change(dns);
+  if (!dns.servers?.length) delete dns.servers;
+  if (!dns.names?.length) delete dns.names;
+  if (Object.keys(dns).length) d.guestDns = dns;
+  else delete d.guestDns;
 }
 function Field({
   title,
@@ -693,6 +705,22 @@ export default function GatewayPanel({
                   </>
                 )}
                 <Field
+                  title="Websites guests can open before sign-in"
+                  hint="login.example.com, pay.example.com"
+                  value={p.preAuthSites?.join(", ") ?? ""}
+                  change={(x) =>
+                    update((_, v) => {
+                      if (x.trim()) v.preAuthSites = x.split(",").map(site);
+                      else delete v.preAuthSites;
+                    })
+                  }
+                />
+                <p>
+                  Optional. For a payment page, an app sign-in or the hotel’s own site. Each name includes its
+                  subdomains, and only secure pages (HTTPS) open. Other sites on the same shared server also
+                  become reachable, so list exact names.
+                </p>
+                <Field
                   title="Pre-login HTTPS passthrough"
                   hint="Public IPv4 hosts, comma separated"
                   value={p.preAuthHttps?.join(",") ?? ""}
@@ -820,6 +848,50 @@ export default function GatewayPanel({
             >
               <Plus size={15} />
               Add route
+            </button>
+            <h2>Guest DNS</h2>
+            <p>
+              Guests look up websites through this gateway. Leave the servers empty to use the internet line’s
+              own. Changing DNS restarts the guest network for a few seconds.
+            </p>
+            <Field
+              title="DNS servers (up to 3)"
+              hint="9.9.9.9, 149.112.112.112"
+              value={plan.guestDns?.servers?.join(", ") ?? ""}
+              change={(x) =>
+                update((d) =>
+                  setDns(d, (dns) => (dns.servers = x.trim() ? x.split(",").map((a) => a.trim()) : [])),
+                )
+              }
+            />
+            <h3>Hotel names</h3>
+            <p>Point a name at a server inside the hotel, such as a TV or booking system.</p>
+            {plan.guestDns?.names?.map((n, i) => (
+              <div key={i} className={s.row}>
+                <Field
+                  title="Name"
+                  hint="tv.hotel.example"
+                  value={n.name}
+                  change={(x) => update((d) => (d.guestDns!.names![i].name = site(x)))}
+                />
+                <Field
+                  title="Address"
+                  hint="10.50.0.5"
+                  value={n.address}
+                  change={(x) => update((d) => (d.guestDns!.names![i].address = x.trim()))}
+                />
+                <button onClick={() => update((d) => setDns(d, (dns) => dns.names!.splice(i, 1)))}>
+                  Remove name
+                </button>
+              </div>
+            ))}
+            <button
+              onClick={() =>
+                update((d) => setDns(d, (dns) => (dns.names ??= []).push({ name: "", address: "" })))
+              }
+            >
+              <Plus size={15} />
+              Add hotel name
             </button>
           </>
         )}

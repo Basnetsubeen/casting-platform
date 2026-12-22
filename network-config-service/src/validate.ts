@@ -49,6 +49,7 @@ export function validatePortsConfig(config: PortsConfig): void {
   if (
     config.version !== undefined ||
     config.addressLists ||
+    config.guestDns ||
     config.routes ||
     config.rules ||
     config.ports.some(
@@ -56,6 +57,7 @@ export function validatePortsConfig(config: PortsConfig): void {
         p.uplink ||
         p.qos ||
         p.preAuthHttps ||
+        p.preAuthSites ||
         p.subnet ||
         p.tags ||
         p.pool ||

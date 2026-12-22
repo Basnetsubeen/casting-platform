@@ -419,13 +419,22 @@ export class Gateway {
                   p.qos.upKbps +
                   " kbps · priority from " +
                   p.qos.priorityKbps
-                : ""),
+                : "") +
+              (p.preAuthSites?.length ? " · before sign-in: " + p.preAuthSites.join(", ") : ""),
           ]
         : [],
     );
     for (const key of ["routes", "rules", "addressLists"] as const)
       if (JSON.stringify(next[key]) !== JSON.stringify(current.config[key]))
         changes.push(key + " · " + (next[key]?.length ?? 0));
+    if (!isDeepStrictEqual(next.guestDns, current.config.guestDns))
+      changes.push(
+        "Guest DNS · " +
+          (next.guestDns?.servers?.join(", ") || "internet line's servers") +
+          " · " +
+          (next.guestDns?.names?.length ?? 0) +
+          " hotel names",
+      );
     if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
     if (!changes.length) return error("There are no changes to apply.", 400);
     if (action === "saveDraft") {
@@ -443,7 +452,8 @@ export class Gateway {
     // before the new ports file is written, so never infer scope during recovery.
     const marker = {
       firewallOnly: previous.version === 2 && next.version === 2 &&
-        isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.routes, next.routes),
+        isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.routes, next.routes) &&
+        isDeepStrictEqual(previous.guestDns, next.guestDns),
       id: randomUUID(),
       actor,
       previous,

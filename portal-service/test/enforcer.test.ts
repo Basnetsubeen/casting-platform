@@ -223,3 +223,23 @@ it("finds a fixed device on any guest network, by lease or neighbour table",asyn
   // An address from another guest network is not believed on this port.
   expect(await enforcer.ipOf("aa:bb:cc:dd:ee:32")).toBeNull()
 })
+
+it("keeps website addresses it has learned when guests come and go",async()=>{
+  const guest=ports.find(p=>p.role==="HOTSPOT") as (typeof ports)[number] & {preAuthSites?:string[]}
+  guest.preAuthSites=["login.example.com"]
+  await enforcer.start()
+  const sites="nft -f "+path.join(dir,"portal.nft.sites")
+  const calls=runner.take()
+  // The list must exist before the DNS server starts adding to it.
+  expect(calls.indexOf(sites)).toBeGreaterThan(-1)
+  expect(calls.indexOf(sites)).toBeLessThan(calls.indexOf("systemctl restart dnsmasq"))
+  await enforcer.apply([A])
+  await enforcer.apply([A,B])
+  expect(runner.take()).not.toContain(sites)
+  // Removing the last website closes the list again.
+  delete guest.preAuthSites
+  await enforcer.apply([A,B])
+  expect(runner.take()).toContain(sites)
+  expect(readFileSync(path.join(dir,"portal.nft.sites"),"utf8")).not.toContain("accept")
+  expect(readFileSync(path.join(dir,"portal.nft.sites"),"utf8")).not.toContain("set sites")
+})

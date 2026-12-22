@@ -52,6 +52,26 @@ describe("Gateway", () => {
       expect(checkPlan(c).length).toBeGreaterThan(0);
     }
   });
+  it("accepts websites by name and hotel DNS on guest networks only", () => {
+    const c = plan();
+    c.ports[1].preAuthSites = ["login.example.com"];
+    c.guestDns = { servers: ["9.9.9.9"], names: [{ name: "tv.hotel.example", address: "10.50.0.5" }] };
+    expect(checkPlan(c)).toEqual([]);
+    for (const bad of ["example", "*.example.com", "a.example.com/x", "a.example.com\nserver=1.1.1.1", "A.example.com", ""]) {
+      c.ports[1].preAuthSites = [bad];
+      expect(checkPlan(c).length).toBeGreaterThan(0);
+    }
+    c.ports[1].preAuthSites = ["a.example.com", "a.example.com"];
+    expect(checkPlan(c).length).toBeGreaterThan(0);
+    delete c.ports[1].preAuthSites;
+    c.ports[5].preAuthSites = ["a.example.com"];
+    expect(checkPlan(c).length).toBeGreaterThan(0);
+    delete c.ports[5].preAuthSites;
+    c.guestDns = { names: [{ name: "a.example.com", address: "10.0.0.5" }, { name: "a.example.com", address: "10.0.0.6" }] };
+    expect(checkPlan(c).length).toBeGreaterThan(0);
+    c.guestDns = { servers: ["127.0.0.1"] };
+    expect(checkPlan(c).length).toBeGreaterThan(0);
+  });
   it("keeps VLAN scopes independent and confines list-based exceptions", () => {
     const c = plan(),
       trunk = c.ports[2];
@@ -182,6 +202,14 @@ describe("Gateway", () => {
     next.routes![0].metric = 31;
     expect((await change()).status).toBe(200);
     expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
+    // Guest DNS is served by the portal, so it needs the full install.
+    const routed = await g.state();
+    await g.run({ action: "confirm", actor, base: routed.base, changeId: routed.pending!.id });
+    run.mockClear();
+    const dns = { ...structuredClone(routed.config), guestDns: { servers: ["9.9.9.9"] } };
+    expect((await g.run({ action: "apply", actor, base: routed.base, plan: dns })).status).toBe(200);
+    expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
+    expect((await g.state()).history.some((h) => h.changes.includes("Guest DNS · 9.9.9.9 · 0 hotel names"))).toBe(true);
   });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();

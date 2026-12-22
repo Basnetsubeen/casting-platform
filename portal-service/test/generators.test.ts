@@ -4,7 +4,9 @@ import {
   classMinor,
   dnsmasqConf,
   guestNetFrom,
+  guestNetworks,
   nftRuleset,
+  sitesRuleset,
   isBestEffort,
   tcAddDevice,
   tcChangeDevice,
@@ -37,6 +39,56 @@ describe("guestNetFrom", () => {
     expect(nftRuleset(net,[])).not.toContain("tcp dport 443 accept");
     guest.pool.end="10.10.21.1";
     expect(()=>guestNetFrom([ports[0],guest])).toThrow();
+  });
+  it("lets unsigned guests reach named websites without rebuilding what was learned",()=>{
+    const named=guestNetFrom([ports[0],{...ports[1],preAuthSites:["login.example.com","pay.example.net"]}]);
+    const conf=dnsmasqConf(named).split("\n");
+    expect(conf).toContain("nftset=/login.example.com/4#inet#hotelgw_sites#sites");
+    expect(conf).toContain("nftset=/pay.example.net/4#inet#hotelgw_sites#sites");
+    // An address is only learned when a name is looked up upstream, so answers must not outlive it.
+    expect(conf).toContain("max-cache-ttl=300");
+    const learned=sitesRuleset(named);
+    expect(learned.startsWith("table inet hotelgw_sites {}\ndelete table inet hotelgw_sites;")).toBe(true);
+    expect(learned).toContain("set sites {");
+    expect(learned).toContain("flags timeout; timeout 1d;");
+    // A name answering with a private address must not open the hotel's own network.
+    expect(learned).toContain('iifname "port2" oifname "port1" ip saddr 10.10.20.0/24 ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } ip daddr @sites tcp dport 443 meta mark set 0x53495445');
+    const rules=nftRuleset(named,[A]);
+    expect(rules.indexOf("meta mark 0x53495445 accept")).toBeGreaterThan(0);
+    expect(rules.indexOf("meta mark 0x53495445 accept")).toBeLessThan(rules.indexOf("!= @allowed drop"));
+    expect(rules).not.toContain("hotelgw_sites");
+  });
+  it("opens nothing by name when no website is listed",()=>{
+    expect(dnsmasqConf(net)).not.toContain("nftset");
+    expect(dnsmasqConf(net)).not.toContain("max-cache-ttl");
+    expect(nftRuleset(net,[])).not.toContain("meta mark");
+    expect(sitesRuleset(net)).toBe("table inet hotelgw_sites {}\ndelete table inet hotelgw_sites;\n");
+  });
+  it("keeps each guest network's websites apart",()=>{
+    const nets=guestNetworks([ports[0],{...ports[1],preAuthSites:["a.example.com"]},
+      {role:"HOTSPOT",interfaceName:"port4",subnet:"10.20.0.0/24",preAuthSites:["b.example.com"]}]);
+    expect(dnsmasqConf(nets)).toContain("nftset=/b.example.com/4#inet#hotelgw_sites#sites_1");
+    expect(sitesRuleset(nets)).toMatch(/iifname "port4".*@sites_1 /);
+    expect(sitesRuleset(nets)).not.toMatch(/iifname "port4".*@sites /);
+  });
+  it("opens a website for every guest network that lists it or its parent",()=>{
+    // dnsmasq uses only the closest match for a name, so every set goes on that line.
+    const nets=guestNetworks([ports[0],{...ports[1],preAuthSites:["example.com"]},
+      {role:"HOTSPOT",interfaceName:"port4",subnet:"10.20.0.0/24",preAuthSites:["a.example.com"]}]);
+    expect(dnsmasqConf(nets)).toContain("nftset=/a.example.com/4#inet#hotelgw_sites#sites,4#inet#hotelgw_sites#sites_1");
+    expect(dnsmasqConf(nets).split("\n")).toContain("nftset=/example.com/4#inet#hotelgw_sites#sites");
+  });
+  it("uses the hotel's DNS servers and local names",()=>{
+    const conf=dnsmasqConf(guestNetFrom([ports[0],{...ports[1],dns:{servers:["9.9.9.9"],names:[{name:"tv.hotel.example",address:"10.50.0.5"}]}}])).split("\n");
+    expect(conf).toEqual(expect.arrayContaining(["no-resolv","server=9.9.9.9","host-record=tv.hotel.example,10.50.0.5"]));
+    expect(dnsmasqConf(net)).not.toContain("no-resolv");
+  });
+  it("refuses a name that could write its own DNS settings",()=>{
+    for(const bad of ["a.example.com/evil","a.example.com\nserver=1.1.1.1","example","*.example.com"]){
+      expect(()=>guestNetFrom([ports[0],{...ports[1],preAuthSites:[bad]}])).toThrow();
+      expect(()=>guestNetFrom([ports[0],{...ports[1],dns:{names:[{name:bad,address:"10.50.0.5"}]}}])).toThrow();
+    }
+    expect(()=>guestNetFrom([ports[0],{...ports[1],dns:{servers:["9.9.9.9\nx"]}}])).toThrow();
   });
   it("derives the guest network from the port roles", () => {
     expect(net).toEqual({
