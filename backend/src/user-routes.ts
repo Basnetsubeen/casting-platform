@@ -1,5 +1,5 @@
 import { factorVersion, protectedAccount, verifyFactor } from "./fleet/authority.js";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { credentialVersion, requirePermission, requireSignedIn, type MfaTicket, type SessionJwtPayload } from "./auth.js";
@@ -9,6 +9,8 @@ import { assignment, fleetAccess, siteAccess } from "./fleet/access.js";
 import { ROLES } from "./permissions.js";
 import { DuplicateUsernameError, normalizeUsername, toPublicUser, type UserPatch, type UserRecord } from "./users.js";
 import { zodMessage } from "./zod-message.js";
+import { AttemptLimiter } from "./attempt-limiter.js";
+import { clientAddress } from "./shield.js";
 
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
@@ -65,13 +67,24 @@ export function registerUserRoutes(
       .addAudit({ username, method: "POST", route, target: null, status })
       .catch((error) => app.log.error({ error }, "could not write audit event"));
 
+  // One account locks after five misses. This stops one device trying a few passwords on every account.
+  const sources = new AttemptLimiter(20, 10 * 60_000);
+  const tooMany = (req: FastifyRequest) => {
+    const from = clientAddress(req);
+    return from !== null && sources.blocked(from);
+  };
+  const WAIT = "Too many failed sign-ins from this device. Try again in 10 minutes.";
+
   const fail = async (reply: FastifyReply, username: string, status: number, message: string, route?: string) => {
+    const from = clientAddress(reply.request);
+    if (status === 401 && from) sources.fail(from);
     await audit(username, status, route);
     const error = { 401: "Unauthorized", 403: "Forbidden", 423: "Locked" }[status] ?? "Error";
     return reply.code(status).send({ statusCode: status, error, message });
   };
 
   app.post("/api/auth/login", async (req, reply) => {
+    if (tooMany(req)) return reply.tooManyRequests(WAIT);
     const parsed = loginBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const username = normalizeUsername(parsed.data.username);
@@ -142,6 +155,7 @@ export function registerUserRoutes(
   });
 
   if (mfaKey) app.post("/api/auth/mfa", async (req, reply) => {
+    if (tooMany(req)) return reply.tooManyRequests(WAIT);
     const parsed = mfaBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const ticket = readTicket(parsed.data.ticket);

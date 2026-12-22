@@ -1,6 +1,11 @@
+# Every container gives up the root powers it does not use, so a break-in stays inside it.
 services:
   db:
     image: postgres:16
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-casting}
@@ -11,6 +16,9 @@ services:
 
   backend:
     build: ./backend
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     depends_on:
       - db
     environment:
@@ -23,6 +31,7 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_SCRYPT: ${ADMIN_SCRYPT:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       CASTING_PROXY_URL: ${CASTING_PROXY_URL:-http://casting-proxy:4100}
       PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET}
       MONITOR_SCRAPE_SHA256: ${MONITOR_SCRAPE_SHA256:-}
@@ -76,6 +85,9 @@ services:
 
   cms:
     build: ./cms
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     depends_on:
       - backend
     environment:
@@ -86,6 +98,12 @@ services:
 
   tv-landing:
     build: ./tv-landing
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    read_only: true
+    tmpfs: ["/var/cache/nginx", "/var/run", "/tmp"]
     depends_on:
       - backend
     # No VITE_BACKEND_URL/VITE_CASTING_PROXY_URL here on purpose: a hardcoded
@@ -98,10 +116,16 @@ services:
 
   casting-proxy:
     build: ./casting-proxy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    read_only: true
+    tmpfs: ["/tmp"]
     depends_on:
       - backend
     environment:
       BACKEND_URL: http://backend:4000
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET}
     ports:
       - "4100:4100"

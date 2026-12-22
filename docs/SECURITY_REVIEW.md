@@ -2,6 +2,41 @@
 
 Open [Security](http://localhost:3080/fleet#security) with a fleet administrator or IT technician account. The hub applies hotel, region, group and brand permissions. Viewers cannot use this page or request a review. Site names and counts are visible to authorized operators. The review records the operator, site, decision source and checklist identifiers in the hub audit log.
 
+## Protection layers
+
+No system is impossible to break into. These layers make an attack harder, limit how far it gets and tell staff early. Open **Operations → Service monitor → Protection** in the hotel console to see blocked devices, the reasons and an **Unblock** button. It needs the network permission.
+
+| Layer | What it does | Where |
+| --- | --- | --- |
+| Staff controls closed to guests | The API refuses every staff route from guest Wi-Fi. On the appliance it accepts them only through the staff console. New routes start closed | `backend/src/shield.ts` |
+| Device blocking | Asking for files only scanners want (such as `/.env`), probing staff routes or flooding blocks that address for 15 minutes. Other devices are not affected | `backend/src/shield.ts` |
+| Request limit | 1,200 requests a minute per address | `backend/src/shield.ts` |
+| Sign-in limit | 20 wrong passwords or codes in 10 minutes per device, on top of the account lock after five | `backend/src/user-routes.ts` |
+| Browser rules | Other websites cannot read the API or show the console in a frame | `cors-origin.ts`, `cms/next.config.js` |
+| Session key | A missing or example `JWT_SECRET` is replaced by a random one. Staff then sign in again after each restart, and Protection shows a warning | `backend/src/signing-key.ts` |
+| Containers | No spare root powers and no way to gain more. The TV page and casting proxy are read-only | `docker-compose.yml` |
+| Firewall | Limits new connections per guest (200 a second) and per SSH source (60 a minute) | `network-config-service` |
+| Operating system | Keys-only SSH with fewer tries, and safer kernel settings | `sshd_config.d`, `sysctl.d` |
+| Break-in signs | Alerts when accounts, SSH keys, scheduled jobs or services change, when a program runs from a temporary folder or memory, or when a command shell is connected to the network | `casting-monitor` |
+| Dependencies | CI fails on known high or critical holes in anything that ships | `checks.yml` |
+
+When **System files changed** appears, run `journalctl -u casting-monitor | grep security:` on the appliance to see which files. If the change was planned, approve it with `sudo python3 /usr/local/sbin/casting-monitor accept`. A signed update or a maintenance pause approves changes by itself.
+
+### Settings
+
+- `CORS_ORIGINS`: other websites allowed to read the API, comma separated. Usually empty.
+- `TRUST_PROXY=1` on the console: only when it can be reached solely through your own HTTPS proxy, which must set `X-Forwarded-For`. The hub's Compose file sets it. Without that header, per-device limits on the hub do nothing and only the account lock applies.
+- Scripts that call staff routes on port 4000 of an appliance must go through the console at `/casting-api` instead.
+
+### Known limits
+
+- A flood that fills the hotel's internet line must be stopped by the internet provider. For the hub, put a service such as Cloudflare in front.
+- Blocks and counters are kept in memory and clear when the API restarts.
+- An attacker with many addresses gets a separate allowance for each one.
+- Break-in signs come from simple rules. Someone with full control of the machine can switch them off, and quieter methods can go unseen. This does not replace a managed detection service or an outside penetration test.
+- The backend and console containers are not read-only.
+- Docker Desktop hides visitors' addresses, so blocking works fully only on Linux.
+
 ## What the signals mean
 
 The property backend counts failed console sign-ins (401, 403 or 423) and other forbidden actions recorded in the staff audit log over five minutes. It uses aggregate counts even if directory sharing is disabled. The appliance monitor separately counts selected SSH authentication failure messages from up to 500 recent ssh.service journal records and checks whether the live inet hotelgw input and forward hooks have drop policies. This check does not inspect individual exceptions or establish reachability. Busy logs can undercount SSH events. Failed attempts may also be legitimate mistakes.
@@ -11,9 +46,12 @@ The property backend counts failed console sign-ins (401, 403 or 423) and other 
 | Failed sign-ins | 8 | 24 |
 | Other forbidden staff actions | 5 | 15 |
 | SSH failure messages | 8 | 24 |
+| Devices blocked for hostile requests | 1 | Never |
+| System files changed | 1 | Never |
+| Suspicious program running | Never | 1 |
 | Expected firewall policies missing | Immediate dashboard flag | Critical site alert |
 
-The site alert engine requires two observations for opening and clearing an alert. Missing measurements hold existing alerts. Existing staff notification settings apply. The fleet page shows the latest snapshot, refreshes every 30 seconds and treats reports older than three minutes as incomplete. Review and incomplete counts may overlap. Check the site alert history for earlier episodes. The central review covers reported property activity. It does not inspect traffic payloads, detect arbitrary malware, or monitor every login to the hub itself.
+The site alert engine requires two observations for opening and clearing an alert. Missing measurements hold existing alerts. Existing staff notification settings apply. The fleet page shows the latest snapshot, refreshes every 30 seconds and treats reports older than three minutes as incomplete. Review and incomplete counts may overlap. Check the site alert history for earlier episodes. The central review covers reported property activity. Hubs from before these counts were added keep receiving the older report. It does not inspect traffic payloads, detect arbitrary malware, or monitor every login to the hub itself.
 
 ## Deployment
 

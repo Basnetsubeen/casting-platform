@@ -54,3 +54,13 @@ test("isolated responder requires current authorization and forgets revoked proo
   assert.equal(await address(name), undefined);
   assert.equal(calls, 3);
 });
+
+test("only pages served by this machine can read the proxy", async t => {
+  const { app } = createProxy({ backendUrl: "http://backend:4000", sharedSecret: "test" });
+  t.after(() => app.close());
+  const allowed = async (origin: string) =>
+    (await app.inject({ url: "/health", headers: { origin, host: "10.0.0.5:4100" } })).headers["access-control-allow-origin"];
+  assert.equal(await allowed("http://10.0.0.5:5173"), "http://10.0.0.5:5173");
+  assert.equal(await allowed("https://evil.example"), undefined);
+  assert.equal(await allowed("null"), undefined);
+});

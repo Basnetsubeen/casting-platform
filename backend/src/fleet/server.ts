@@ -13,6 +13,7 @@ import { registerSsoRoutes } from "../sso-routes.js";
 import { registerAudit } from "../audit.js";
 import { registerFleet } from "./routes.js";
 import { registerSite } from "./site.js";
+import { registerShield } from "../shield.js";
 
 // A separate process and database. No hotel routes, discovery or controllers.
 const { FLEET_JWT_SECRET: secret, FLEET_ADMIN_PASSWORD: password } = process.env;
@@ -23,6 +24,7 @@ const app = Fastify({ logger: { redact: ["req.headers.authorization"] } });
 app.register(sensible);
 app.register(jwt, { secret });
 app.decorate("users", new PrismaUserStore(prisma));
+registerShield(app);
 registerAudit(app);
 const key = mfaKey(process.env.FLEET_MFA_KEY);
 const providers = providersFromEnv(process.env);

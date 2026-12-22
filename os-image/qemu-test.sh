@@ -431,6 +431,27 @@ LOGS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker inspect -f '{{index .HostConf
 [[ "$LOGS" == 10m ]] && echo "PASS: every container log is limited to 10 MB a file" \
   || { echo "FAIL: container log limits are '$LOGS'" >&2; exit 1; }
 
+echo "==> Checking break-in protections (SSH policy, kernel settings, containers, firewall limits, staff routes)"
+SSHD=$(ssh "${SSH_OPTS[@]}" root@localhost "sshd -T" 2>/dev/null || true)
+KERNEL=$(ssh "${SSH_OPTS[@]}" root@localhost "sysctl -n net.ipv4.tcp_syncookies net.ipv4.conf.all.accept_redirects kernel.kptr_restrict kernel.unprivileged_bpf_disabled | tr '\n' ' '" 2>/dev/null || true)
+CAPS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' \$(docker ps -q) | sort -u" 2>/dev/null || true)
+LIMITS=$(ssh "${SSH_OPTS[@]}" root@localhost "nft list table inet hotelgw | grep -c 'limit rate over'" 2>/dev/null || true)
+if grep -qx "maxauthtries 4" <<<"$SSHD" && grep -qx "passwordauthentication no" <<<"$SSHD" \
+  && [[ "$KERNEL" == "1 0 2 1 " && "$CAPS" == "[ALL] [no-new-privileges:true]" && "$LIMITS" -ge 2 ]]; then
+  echo "PASS: SSH, kernel, container and firewall protections are active"
+else
+  echo "FAIL: protections missing. kernel='$KERNEL' containers='$CAPS' limits='$LIMITS'" >&2
+  exit 1
+fi
+SIGNS=""
+for _ in $(seq 1 24); do
+  SIGNS=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 -c 'import json; s=json.load(open(\"/var/lib/casting-monitor/status.json\"))[\"security\"]; print(s[\"changed\"], s[\"suspicious\"])'" 2>/dev/null || true)
+  [[ "$SIGNS" =~ ^(0|None)\ 0$ ]] && break
+  sleep 5
+done
+[[ "$SIGNS" =~ ^(0|None)\ 0$ ]] && echo "PASS: no false break-in signs on a clean system" \
+  || { echo "FAIL: break-in check reports '$SIGNS' on a clean system" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u casting-monitor --no-pager | grep security: | tail -20" >&2 || true; exit 1; }
+
 echo "==> Checking the media volume exists (compose prefixes the project name)"
 VOLS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker volume ls --format '{{.Name}}'" 2>/dev/null || true)
 if grep -qE '(^|_)media$' <<<"$VOLS"; then

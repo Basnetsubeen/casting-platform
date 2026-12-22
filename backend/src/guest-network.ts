@@ -55,6 +55,10 @@ export function fromGuestWifi(ip: string): boolean {
   const policy = current();
   return !policy || policy.protected.some((c) => inSubnet(ip, c));
 }
+/** Like fromGuestWifi, but false when the network settings can't be read, so a fault there can't lock staff out. */
+export function knownGuest(ip: string): boolean {
+  return !!current()?.protected.some((c) => inSubnet(ip, c));
+}
 export function inGuestSubnet(ip: string): boolean {
   const policy = current();
   return !!policy && isIPv4(ip) && (policy.subnets ?? [policy.active]).some((c) => inSubnet(ip, c));

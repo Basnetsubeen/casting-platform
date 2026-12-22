@@ -20,6 +20,7 @@ import IptvPanel from "./iptv/IptvPanel";
 import ServiceMonitor from "./ServiceMonitor";
 import ServiceCatalog from "./ServiceCatalog";
 import AlertEmail from "./AlertEmail";
+import ProtectionPanel from "./ProtectionPanel";
 import ManagementOverview from "./ManagementOverview";
 
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
@@ -187,6 +188,7 @@ export default function ManagementApp() {
           {secondary === "wifi-usage" && <UsagePanel />}
           {secondary === "monitor" && token && <ServiceMonitor token={token} visit={setSecondary} />}
           {secondary === "service-containers" && <ServiceCatalog />}
+          {secondary === "monitor" && token && can("network.manage") && <ProtectionPanel token={token} />}
           {secondary === "monitor" && token && can("config.manage") && <AlertEmail token={token} />}
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} go={setSecondary} />

@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { isIP, isIPv4 } from "node:net";
 
@@ -15,7 +15,13 @@ export function createProxy(options: {
   request?: typeof fetch;
 }) {
   const app = Fastify({ logger: { level: "warn" } });
-  app.register(cors, { origin: true });
+  // Same rule as the API (backend/src/cors-origin.ts): only pages served by this machine, on any port.
+  app.register(cors, () => (req: FastifyRequest, done: (error: Error | null, options: { origin: boolean }) => void) => {
+    const { origin, host } = req.headers;
+    const name = (url: string) => URL.canParse(url) ? new URL(url).hostname : null;
+    const known = (process.env.CORS_ORIGINS ?? "").split(",").some((o) => o.trim().replace(/\/$/, "") === origin);
+    done(null, { origin: !!origin && (known || (name(origin) !== null && name(origin) === name("http://" + host))) });
+  });
   app.get("/", async () => ({ service: "casting-proxy", health: "/health" }));
   app.get("/health", async () => ({ ok: true }));
 

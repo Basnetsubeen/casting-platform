@@ -3,6 +3,10 @@ name: casting-fleet
 services:
   fleet-db:
     image: postgres:16
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     restart: unless-stopped
     environment:
       POSTGRES_USER: fleet
@@ -16,6 +20,9 @@ services:
       retries: 20
   fleet-api:
     build: ./backend
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     restart: unless-stopped
     depends_on:
       fleet-db:
@@ -61,11 +68,16 @@ services:
       - "127.0.0.1:4080:4000"
   fleet-console:
     build: ./cms
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     depends_on: [fleet-api]
     restart: unless-stopped
     environment:
       BACKEND_URL: http://fleet-api:4000
       FLEET_CONSOLE: "1"
+      # Only reachable through your HTTPS proxy, which must set X-Forwarded-For.
+      TRUST_PROXY: "1"
       NEXT_TELEMETRY_DISABLED: "1"
       NODE_ENV: production
     command: sh -c "npm run build && npm start"

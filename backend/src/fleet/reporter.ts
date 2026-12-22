@@ -208,7 +208,7 @@ export function startReporter(
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeDirectory = false, includeAlerts = false;
+    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -240,7 +240,8 @@ export function startReporter(
           app.log.warn("Site directory unavailable for this report.");
           return undefined;
         }) : undefined,
-        includeSecurity ? securitySample(db, Date.now()) : undefined,
+        includeSecurity ? securitySample(db, Date.now()).then(s => includeProtection ? s
+          : { ...s, blocked: undefined, changed: undefined, suspicious: undefined }) : undefined,
         includeCasting ? casts() : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
@@ -304,12 +305,13 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeJourneys = includeSecurity = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = false;
+      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
+      includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
       includeHistory = res.headers.get("x-fleet-history") === "1";
       includeCasting = res.headers.get("x-fleet-casting") === "1";
