@@ -80,3 +80,38 @@ it("keeps room codes out of the console preview", () => {
   expect(screen.getByText("Room code hidden in preview")).toBeTruthy();
   expect(document.querySelector(".cast-square")).toBeNull();
 });
+
+it("shows manual digits with a current QR and conceals both on expiry, preview or outage", () => {
+  const initial = { ...props(), pairingCode: "0147" };
+  const view = render(<EnterpriseCastingView {...initial} />);
+  expect(screen.getByText("0147")).toBeTruthy();
+  view.rerender(<EnterpriseCastingView {...initial} preview />);
+  expect(screen.queryByText("0147")).toBeNull();
+  view.rerender(<EnterpriseCastingView {...initial} pairingFailed />);
+  expect(screen.queryByText("0147")).toBeNull();
+  view.rerender(<EnterpriseCastingView {...initial} />);
+  tick(60000);
+  expect(screen.queryByText("0147")).toBeNull();
+});
+
+it("rotates uploaded art and video, skips failed clips and keeps pairing available",()=>{
+  const play=vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue();
+  const config = {...data,castProgram:{heading:"Your screen",format:"cinema" as const,slides:[
+    {url:"/media/files/photo1",type:"IMAGE" as const,seconds:4},
+    {url:"/media/files/movie2",type:"VIDEO" as const,seconds:10}]}};
+  const {container,rerender}=render(<EnterpriseCastingView {...props()} data={config}/>);
+  expect(screen.getByText("Your screen")).toBeTruthy();
+  expect(container.querySelector(".cast-reel img")?.getAttribute("src")).toContain("photo1");
+  tick(4000);
+  const clip=container.querySelector("video")!;
+  expect(clip.muted).toBe(true);
+  expect(play).toHaveBeenCalled();
+  fireEvent.error(clip);
+  expect(container.querySelector(".cast-reel img")).toBeTruthy();
+  fireEvent.error(container.querySelector(".cast-reel img")!);
+  expect(container.querySelector(".cast-reel")).toBeNull();
+  expect(screen.getByLabelText("Enlarge pairing code")).toBeTruthy();
+  rerender(<EnterpriseCastingView {...props()} data={{...config,castProgram:{...config.castProgram,format:"banner"}}}/>);
+  expect(container.querySelector(".cast-reel.banner")).toBeTruthy();
+  play.mockRestore();
+});

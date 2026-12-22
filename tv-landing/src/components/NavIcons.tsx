@@ -41,6 +41,7 @@ export function NavIcon({ name }: { name: string }) {
           <path d="M9 13h6M9 17h4" />
         </svg>
       );
+    case "iptv":
     case "tv":
       return (
         <svg viewBox="0 0 24 24" style={iconStyle} aria-hidden>

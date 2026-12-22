@@ -5,6 +5,7 @@ import { providersFromEnv, publicOrigin, type Provider } from "../src/oidc.js";
 import { hashPassword } from "../src/passwords.js";
 import { registerSsoRoutes } from "../src/sso-routes.js";
 import { registerUserRoutes } from "../src/user-routes.js";
+import { credentialVersion } from "../src/auth.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const HUB = "https://hub.example";
@@ -70,9 +71,9 @@ async function hub() {
   }
   // A hub session must have passed an authenticator code.
   async function adminSession() {
-    const u = await ctx.store.create({ username: "admin2", displayName: "Admin", passwordHash: "x", role: "ADMINISTRATOR" });
+    const u = await ctx.store.create({ username: "admin2", displayName: "Admin", passwordHash: "scrypt$00$00", role: "ADMINISTRATOR" });
     await ctx.store.update(u.id, { mfaSecret: "sealed" });
-    return ctx.app.jwt.sign({ sub: u.id, username: u.username, role: u.role, mfa: true });
+    return ctx.app.jwt.sign({ sub: u.id, username: u.username, role: u.role, version: credentialVersion(u), mfa: true });
   }
   return { ...ctx, boss, signIn, msClaims, gClaims, tokenRequests, adminSession };
 }
@@ -178,7 +179,7 @@ describe("accounts without password sign-in", () => {
     for (const opts of [{ fleet: true, mfaKey: key }, {}]) {
       const { app, tokenFor } = await buildTestApp((a) => registerUserRoutes(a, opts));
       const { token, user } = await tokenFor("ADMINISTRATOR");
-      const session = opts.mfaKey ? app.jwt.sign({ sub: user.id, username: user.username, role: user.role, mfa: true }) : token;
+      const session = opts.mfaKey ? app.jwt.sign({ sub: user.id, username: user.username, role: user.role, version: credentialVersion(user), mfa: true }) : token;
       if (opts.mfaKey) await app.users.update(user.id, { mfaSecret: "sealed" });
       const res = await app.inject({
         method: "POST", url: "/api/users", headers: bearer(session),

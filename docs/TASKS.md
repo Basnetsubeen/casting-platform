@@ -1,14 +1,10 @@
 # Tasks
 
-Updated 2026-12-18. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-PRs #1 to #13 are merged.
-
-| PR | Work |
-|---|---|
-| Next | Guest Wi-Fi actions for site staff (stage 4 of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md)) |
+PRs #1 to #17 are merged. Branch `combine-staff-alerts` holds main plus the 42 later `staff-alerts` commits. It has no pull request yet.
 
 ## Before deploying
 
@@ -17,9 +13,17 @@ PRs #1 to #13 are merged.
 - [ ] Add `FLEET_MFA_KEY` to the hub's secret store and warn hub staff they will set up an authenticator at their next sign-in
 - [ ] Confirm room iPads run iPadOS 16.4 or later
 - [ ] Add any custom console hostname to `allowedDevOrigins` in `cms/next.config.js`
-- [x] Let site staff upload images from the hub, including guest Wi-Fi page images, instead of pasting links
 - [ ] Test a real printer and VoIP phone on the guest network with the new appliance image
+- [ ] Test fleet email against a controlled relay and verify each opt-in repair on pilot equipment before enabling it across hotels
 - [ ] Calibrate fleet health deductions and warning thresholds against recorded hotel incidents before using them for dispatch
+
+## Service quality follow-up
+
+- [ ] Commission a private relay, verify signed license delivery on deployed hardware and test HTTPS and SSH identities across two authorized properties. See [Site continuity](SITE_CONTINUITY.md).
+- [ ] Exercise independent hypervisors and exclusive storage fencing, including loss of the management network. Record physical recovery time.
+- [ ] Run [two-node gateway failover and receiver isolation tests](SERVICE_QUALITY.md#market-comparison-and-remaining-tests) before a multi-property rollout
+- [ ] Validate disk and memory pressure and boot reporting in the next signed appliance build
+- [ ] Measure real TV first frame and display revision receipts, then introduce canary publishing gates
 
 ## Not tested yet
 
@@ -32,8 +36,6 @@ PRs #1 to #13 are merged.
 
 ## Not started
 
-- [ ] Hub site access stage 3: site staff accounts and per-hotel rights
-- [ ] Hub site access stage 4: actions relayed to hotels
 - [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console

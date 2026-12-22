@@ -48,12 +48,12 @@ it("probe failures never block", async () => {
 
 it("refreshTargets sends active sources, backups and the saved interface", async () => {
   const pushTargets = vi.fn(async () => {});
-  const findMany = vi.fn(async () => [{ source: P, backupSource: B }, { source: "udp://239.1.1.7:1", backupSource: null }]);
+  const findMany = vi.fn(async () => [{ source: P, backupSource: B, kind:"TV" }, { source: "udp://239.1.1.7:1", backupSource: null }]);
   const { dbTargets } = await import("../src/iptv/health.js");
   const db = { iptvChannel: { findMany }, siteConfig: { findUnique: async () => ({ payload: { interfaceName: "eth1" } }) } } as unknown as PrismaClient;
   await new ProbeHealth({ socketPath: "/x", loadTargets: dbTargets(db), pushTargets }).refreshTargets();
   expect(findMany.mock.calls[0][0].where).toEqual({ isActive: true });
-  expect(pushTargets).toHaveBeenCalledWith({ interfaceName: "eth1", sources: [P, B, "udp://239.1.1.7:1"] });
+  expect(pushTargets).toHaveBeenCalledWith({ interfaceName: "eth1", pairs:[[P,B,"TV"]], sources: [P, B, "udp://239.1.1.7:1"] });
 });
 
 it("poll re-pushes targets when the probe came back empty", async () => {
@@ -219,4 +219,125 @@ describe("conversion", () => {
 it("does not route viewers using future-dated signal reports", async () => {
   const probe = await health({ [P]: reading("unhealthy", -30), [B]: reading("healthy") });
   expect(probe.view({ source:P, backupSource:B }).primary.status).toBe("unchecked");
+});
+
+const clear={method:"RTP",packets:200,missing:0,lossPct:0,jitterMs:2,picture:"moving",sound:"present"};
+const channel={kind:"TV" as const,source:P,backupSource:B,convert:true};
+it.each([
+  [{picture:"black"},"Black screen"],
+  [{picture:"frozen"},"Frozen video"],
+  [{sound:"silent"},"Audio silence"],
+  [{sound:"absent"},"Missing audio"],
+  [{missing:5,lossPct:2.44},"Packet loss"],
+  [{jitterMs:45},"High jitter"],
+] as const)("requires independent evidence and a verified alternate for %s",async(fault,label)=>{
+  let now=T0;
+  let checked=T0;
+  let other:object=clear;
+  let found=true;
+  const sample=(quality:object,video:"h264"|"mpeg2")=>({quality,checkedAt:new Date(checked).toISOString(),status:"healthy" as const,video,audio:"aac" as const});
+  const h=new ProbeHealth({socketPath:"",now:()=>now,fetchResults:async()=>({interfaceFound:found,results:{
+    [P]:sample({...clear,...fault},"h264"),[B]:sample(other,"mpeg2"),
+  }})});
+  await h.poll();await h.poll();
+  expect(h.view(channel).qualitySwitch).toBeUndefined();
+  expect(h.view(channel).primary.quality?.faults).toEqual([label]);
+  now=checked+=30000;
+  await h.poll();
+  expect(h.view(channel).qualitySwitch).toBe("backup");
+  expect(h.outsideLg(channel).order).toEqual([B,P]);
+  expect(h.outsideLg({...channel,convert:false}).order).toEqual([P]);
+  now+=31000;
+  expect(h.view(channel).qualitySwitch).toBeUndefined();
+  now+=61000;
+  await h.poll();
+  expect(h.view(channel).qualitySwitch).toBeUndefined();
+  for(other of [{...clear,picture:"unchecked"},{...clear,sound:"silent"},{...clear,lossPct:0.6},{}]){
+    now=checked=now+30000;await h.poll();
+    expect(h.view(channel).qualitySwitch).toBeUndefined();
+  }
+  found=false;other=clear;now=checked=now+30000;await h.poll();
+  expect(h.view(channel).qualitySwitch).toBeUndefined();
+});
+
+it("ignores absent pictures for radio, switches away from a silent standby and resets on recovery",async()=>{
+  let now=T0;
+  let sound="silent";
+  const feed=(sound:string)=>({quality:{...clear,picture:"absent",sound},checkedAt:new Date(now).toISOString(),status:"healthy" as const});
+  const h=new ProbeHealth({socketPath:"",now:()=>now,fetchResults:async()=>({interfaceFound:true,results:{[P]:feed("present"),[B]:feed(sound)}})});
+  const radio={...channel,kind:"RADIO"};
+  await h.poll();now+=30000;await h.poll();
+  expect(h.view(radio).qualitySwitch).toBe("primary");
+  expect(h.view(radio).primary.quality?.faults).toEqual([]);
+  expect(h.view(channel).qualitySwitch).toBeUndefined();
+  sound="present";now+=30000;await h.poll();
+  expect(h.view(radio).qualitySwitch).toBeUndefined();
+});
+
+it("requests one priority check for the pair without confusing an audio-only channel with broken TV",async()=>{
+  const recheck=vi.fn(async (_sources:string[])=>{});
+  const feed=(picture:string)=>({...reading("healthy",0),quality:{...clear,picture}});
+  const h=new ProbeHealth({socketPath:"",now:()=>T0,recheck,
+    loadTargets:async()=>({interfaceName:"eth1",sources:[P,B,"radio","other"],pairs:[[P,B,"TV"],["radio","other","RADIO"]]}),
+    pushTargets:async()=>{},fetchResults:async()=>({interfaceFound:true,results:{
+      [P]:feed("frozen"),[B]:feed("moving"),radio:feed("absent"),other:feed("absent"),
+    }})});
+  await h.refreshTargets();
+  await h.poll();await h.poll();
+  expect(recheck.mock.calls).toEqual([[[P,B]]]);
+});
+
+it("uses two independently degraded transport intervals, never a single short spike",async()=>{
+  const half={lossPct:2,missing:6,jitterMs:45};
+  const feed=(quality:object)=>({...reading("healthy",0),quality});
+  const h=async(halves:object[])=>{
+    const probe=new ProbeHealth({socketPath:"",now:()=>T0,fetchResults:async()=>({interfaceFound:true,results:{
+      [P]:feed({...clear,...half,halves}),[B]:feed(clear),
+    }})});
+    await probe.poll();
+    return probe.view(channel);
+  };
+  expect((await h([half,half])).primary.quality?.confirmed).toEqual(["Packet loss","High jitter"]);
+  expect((await h([half,half])).qualitySwitch).toBe("backup");
+  expect((await h([half,clear])).qualitySwitch).toBeUndefined();
+  expect((await h([half])).qualitySwitch).toBeUndefined();
+});
+
+it("binds compact signal lookups to the published pair, with expiry and guest isolation",async()=>{
+  let now=Date.now();
+  const row={...channel,id:"c1",name:"QA",number:1};
+  const channels={findMany:vi.fn(async()=>[row])};
+  const h=new ProbeHealth({socketPath:"",now:()=>now,fetchResults:async()=>({
+    interfaceFound:true,results:{[P]:{status:"unhealthy",checkedAt:new Date(now).toISOString()},[B]:{status:"healthy",checkedAt:new Date(now).toISOString()}}})});
+  const {app}=await buildTestApp(a=>registerIptvRoutes(a,{iptvChannel:channels} as unknown as PrismaClient,h));
+  try {
+    await h.poll();
+    const ref=async()=>"/api/iptv/signal/"+(await app.inject("/api/iptv/channels")).json()[0].signalId;
+    const first=await ref();
+    expect(first).toBe(await ref());
+    expect((await app.inject(first)).json()).toEqual({switchTo:"backup"});
+    expect((await app.inject({url:first,remoteAddress:"10.10.20.8"})).statusCode).toBe(403);
+    expect(channels.findMany).toHaveBeenCalledTimes(2);
+    row.source="udp://239.1.1.100:1234";
+    const next=await ref();
+    expect((await app.inject(first)).statusCode).toBe(404);
+    vi.spyOn(Date,"now").mockReturnValue(now+80000);
+    expect((await app.inject(next)).statusCode).toBe(404);
+  } finally {vi.restoreAllMocks();await app.close();}
+});
+
+it("accepts two full intervals of simultaneous black and silence only with a healthy replacement",async()=>{
+  const decision=async (blackoutMs:number,picture="black",sound="silent",alternate=clear)=>{
+    const probe=new ProbeHealth({socketPath:"",now:()=>T0,fetchResults:async()=>({interfaceFound:true,results:{
+      [P]:{...reading("healthy",0),quality:{...clear,picture,sound,blackoutMs}},
+      [B]:{...reading("healthy",0),quality:alternate},
+    }})});
+    await probe.poll();
+    return probe.view(channel).qualitySwitch;
+  };
+  expect(await decision(3500)).toBe("backup");
+  expect(await decision(3499)).toBeUndefined();
+  expect(await decision(3700,"moving")).toBeUndefined();
+  expect(await decision(3900,"black","present")).toBeUndefined();
+  expect(await decision(4000,"black","silent",{...clear,lossPct:3,missing:15})).toBeUndefined();
 });

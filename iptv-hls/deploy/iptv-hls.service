@@ -20,8 +20,8 @@ KillMode=control-group
 # software, 1080i MPEG-2 at 8 Mbps: ~287 MB private memory, ~42% of one core.
 # Worst case, 16 copy channels (~60 MB) + the console maximum of 32 conversions (~287 MB): 960 + 9184 = ~10.1 GB, rounded up to 10 GB.
 MemoryMax=10G
-# Lower than the default weight of 100: the backend and network services win under load, idle CPU stays usable.
-CPUWeight=50
+# Keep cold demuxers and active playlists responsive below the gateway recovery weight.
+CPUWeight=200
 # node plus up to 64 ffmpegs, several threads each.
 TasksMax=1024
 User=root

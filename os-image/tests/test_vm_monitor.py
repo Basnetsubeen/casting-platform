@@ -4,10 +4,25 @@ import runpy
 import unittest
 from unittest.mock import Mock, patch
 
-active_monitor = runpy.run_path(str(Path(__file__).with_name("full-appliance.py")))["active_monitor"]
+runner = runpy.run_path(str(Path(__file__).with_name("full-appliance.py")))
+active_monitor = runner["active_monitor"]
 
 
 class MonitorReadinessTest(unittest.TestCase):
+    @patch("time.sleep")
+    def test_catalog_transient_timeout(self, sleep):
+        rows = [dict(service=s, state="healthy", enabled=True) for s in ("snmp", "radius", "pms")]
+        unavailable = [dict(service="snmp", state="unavailable"), *rows[1:]]
+        api = Mock(side_effect=[unavailable, rows])
+        self.assertEqual(runner["catalog_rows"](api), rows)
+        sleep.assert_called_once_with(4)
+
+    @patch("time.monotonic", side_effect=[0, 101])
+    def test_catalog_persistent_timeout(self, clock):
+        rows = [dict(service=s, state="unavailable") for s in ("snmp", "radius", "pms")]
+        with self.assertRaisesRegex(AssertionError, "radius"):
+            runner["catalog_rows"](Mock(return_value=rows))
+
     @patch.object(Path, "exists", return_value=False)
     @patch("time.sleep")
     def test_wait_for_active_fresh_reading(self, sleep, exists):
@@ -40,6 +55,62 @@ class MonitorReadinessTest(unittest.TestCase):
         api = Mock(return_value=dict(stale=False, recovery="active", services=[]))
         with self.assertRaisesRegex(AssertionError, "backend"):
             active_monitor(api, {"backend"})
+
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.sleep")
+    def test_wait_for_previous_episode_to_clear_before_fault_injection(self, sleep, exists):
+        def sample(service):
+            return dict(stale=False, recovery="active", services=[dict(id="proxy", name="Cast", state="up")],
+                        open=[dict(title=service + " needs attention")])
+
+        api = Mock(side_effect=[sample("Cast"), sample("Other")])
+        self.assertEqual(active_monitor(api, {"proxy"}, wait_for_clear=True), sample("Other"))
+        sleep.assert_called_once()
+
+    @patch.object(Path, "exists", return_value=False)
+    @patch("time.monotonic", side_effect=[0, 240])
+    def test_existing_incident_blocks_fault_injection(self, clock, exists):
+        api = Mock(return_value=dict(stale=False, recovery="active",
+                                     services=[dict(id="proxy", name="Cast", state="up")],
+                                     open=[dict(title="Cast needs attention")]))
+        with self.assertRaisesRegex(AssertionError, "proxy"):
+            active_monitor(api, {"proxy"}, wait_for_clear=True)
+
+    def test_freeze_and_resume_the_actual_proxy_worker(self):
+        signal = runner["signal_proxy"]
+        for sig in ("STOP", "CONT"):
+            with patch.dict(signal.__globals__, run=Mock()) as helper:
+                signal("fixture", sig, True)
+                helper["run"].assert_called_once_with("docker", "kill", "--signal", sig, "fixture")
+                helper["run"].reset_mock()
+                signal("fixture", sig, False)
+                args = helper["run"].call_args.args
+                self.assertEqual(args[:3], ("docker", "exec", "fixture"))
+                self.assertEqual(args[-1], sig)
+
+    def test_late_docker_recovery_needs_independent_evidence(self):
+        verified = runner["verified_restart"]
+        late = ["failed", "requested", "restored"]
+        self.assertTrue(verified("casting-proxy", late, 1, True))
+        self.assertFalse(verified("casting-proxy", late, 1, False))
+        self.assertFalse(verified("casting-proxy", late, 2, True))
+        self.assertFalse(verified("iptv-probe", late, 1, True))
+        self.assertFalse(verified("casting-proxy", ["failed", "requested", "rejected", "restored"], 1, True))
+
+    @patch("time.sleep")
+    def test_wait_for_other_services_before_suspension(self, sleep):
+        def sample(successes, incident=None):
+            return {"services": {"backend": {"ok": True, "successes": 5},
+                                 "iptv-hls": {"ok": True, "successes": successes, "incident": incident}}}
+        report = Mock(side_effect=[sample(1), sample(2, 123), sample(3)])
+        self.assertEqual(runner["settled_watchdog"](report), sample(3))
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("time.monotonic", side_effect=[0, 320])
+    def test_persistent_failure_blocks_vm_drill(self, clock):
+        report = Mock(return_value={"services": {"backend": {"ok": False}}})
+        with self.assertRaisesRegex(AssertionError, "backend"):
+            runner["settled_watchdog"](report)
 
     def test_explicit_maintenance_stops_checks(self):
         for folder in ("/etc", "/run"):

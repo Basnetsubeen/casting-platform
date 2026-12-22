@@ -29,7 +29,7 @@ function Console() {
     [token, backendUrl, signOut],
   );
   if (user?.role === "SITE_STAFF" && token) return <SiteConsole token={token} account={<AccountMenu />} />;
-  if (!user || !["ADMINISTRATOR", "VIEWER"].includes(user.role)) {
+  if (!user || !["ADMINISTRATOR", "IT_TECHNICIAN", "VIEWER"].includes(user.role)) {
     return (
       <main className="auth-screen">
         <div className="auth-card">
@@ -45,6 +45,7 @@ function Console() {
     <Dashboard
       call={call}
       admin={user.role === "ADMINISTRATOR"}
+      engineer={user.role === "IT_TECHNICIAN" || user.role === "ADMINISTRATOR"}
       account={<AccountMenu />}
       users={<UsersPanel fleet />}
       audit={<AuditPanel />}

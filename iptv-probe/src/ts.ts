@@ -1,5 +1,5 @@
 // Byte range of the TS packets inside a datagram, skipping the RTP header (CSRCs, extension) and padding; null if malformed.
-function tsRange(buf: Buffer, rtp: boolean): [number, number] | null {
+export function tsRange(buf: Buffer, rtp: boolean): [number, number] | null {
   let off = 0;
   let end = buf.length;
   if (rtp) {
@@ -15,7 +15,7 @@ function tsRange(buf: Buffer, rtp: boolean): [number, number] | null {
       end -= pad;
     }
   }
-  if (end - off < 188) return null;
+  if (end - off < 188 || (end - off) % 188 !== 0) return null;
   for (let i = off; i < end; i += 188) if (buf[i] !== 0x47) return null;
   return [off, end];
 }

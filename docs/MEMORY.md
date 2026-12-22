@@ -2,11 +2,17 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-18
+Last updated: 2026-12-23
 
 ## Current state
 
-- PRs #1 to #16 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. Branch `hub-image-uploads` lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- PRs #1 to #17 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
+- [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
+- Branch `combine-staff-alerts` joins `staff-alerts` with main. Git needed `daf5804` as the merge base, because main holds the first three commits under other IDs.
+- [Site continuity](SITE_CONTINUITY.md) adds cold VM takeover with an external owner, signed management licenses and per-hotel WireGuard support grants. My VPN lists personal grants. Resend preserves the term. The optional --mirror drill checks recovery on a second disk on one host. Apply both database migrations before upgrades. No relay or production credentials are provisioned by default.
+- [Service quality](SERVICE_QUALITY.md) compares guest outcomes and reported OS releases. Metrics are per-process, rolling and anonymous. Updated appliance readings need a new image.
+- [Fleet automation](FLEET.md#automated-incident-response) defaults to dashboard alerts. SMTP delivery and four bounded repair actions are opt-in. Upgrade the hub and migrate databases first.
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 41 emulator boot checks at `6792339` (main with allowed devices).
@@ -28,7 +34,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 ## Gotchas
 
 - Hub actions for site staff run through the hotel's own routes using single-use in-process relay tokens (`relayTokens` in `auth.ts`). Add a new action in `fleet/site-actions.ts` and `fleet/delegate.ts`.
-- Hub sessions must carry `mfa: true`. Tests that sign a hub token directly also set `mfaSecret` on the user, or get 401.
+- Every session carries `version` (from the password hash). Hub sessions also need `mfa: true`, and recovery operators need `factor`. Tests that sign a hub token directly also set `mfaSecret` on the user, or get 401.
+- `visibility()` does not limit site staff. Every fleet route must use the shared `guard` in `fleet/routes.ts`, which refuses them.
+- `hotelId` lives in `fleet/access.ts`. Importing it from `report.ts` there causes a load-time import loop.
 - Build the appliance from a clean `git archive HEAD` export. Stray ` 2` files get compiled and break the build.
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
@@ -38,5 +46,6 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-23: Combined `staff-alerts` with main, with one code screen for all hub accounts.
 - 2026-12-17 Added casting, IPTV, temporary database, monitoring rule and appliance script checks to CI.
 - 2026-12-17: Added PRD, ARCHITECTURE, RULES, DESIGN, TASKS and MEMORY.

@@ -1,7 +1,8 @@
+import { factorVersion, protectedAccount, verifyFactor } from "./fleet/authority.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { requirePermission, requireSignedIn, type MfaTicket, type SessionJwtPayload } from "./auth.js";
+import { credentialVersion, requirePermission, requireSignedIn, type MfaTicket, type SessionJwtPayload } from "./auth.js";
 import { base32, hashRecovery, newRecoveryCodes, newSecret, otpauthUri, seal, unseal, verifyTotp } from "./mfa.js";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords.js";
 import { assignment, fleetAccess, siteAccess } from "./fleet/access.js";
@@ -102,15 +103,16 @@ export function registerUserRoutes(
     const updated = await users().update(user.id, { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
     await audit(username, 200);
     const token = app.jwt.sign(
-      { sub: user.id, username: user.username, role: user.role } satisfies SessionJwtPayload,
+      { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user) } satisfies SessionJwtPayload,
       { expiresIn: "12h" },
     );
     return { token, user: toPublicUser(updated) };
   });
 
   // The next step after a password or Microsoft/Google sign-in: a code, or first-time setup.
+  // Recovery operators never set one up here: their secret lives on the fleet host.
   function challenge(user: UserRecord) {
-    const secret = user.mfaSecret ? undefined : newSecret();
+    const secret = user.mfaSecret || protectedAccount(user.id) ? undefined : newSecret();
     const ticket = app.jwt.sign(
       { sub: user.id, purpose: "mfa", ...(secret ? { setup: secret.toString("base64url") } : {}) } satisfies MfaTicket,
       { expiresIn: "5m" },
@@ -156,7 +158,10 @@ export function registerUserRoutes(
     const code = parsed.data.code;
     let patch: UserPatch | null = null;
     let recoveryCodes: string[] | undefined;
-    if (user.mfaSecret) {
+    const operator = protectedAccount(user.id);
+    if (operator) {
+      if (await verifyFactor(app, user, code)) patch = {};
+    } else if (user.mfaSecret) {
       const step = verifyTotp(unseal(mfaKey, user.id, user.mfaSecret), code, Date.now(), user.mfaLastStep);
       const hash = hashRecovery(code);
       if (step !== null) patch = { mfaLastStep: step };
@@ -182,7 +187,7 @@ export function registerUserRoutes(
     const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
     await audit(user.username, 200, route);
     const token = app.jwt.sign(
-      { sub: user.id, username: user.username, role: user.role, mfa: true } satisfies SessionJwtPayload,
+      { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user), mfa: true, ...(operator && { factor: factorVersion(user.id) }) } satisfies SessionJwtPayload,
       { expiresIn: "12h" },
     );
     return { token, user: toPublicUser(updated), ...(recoveryCodes ? { recoveryCodes } : {}) };
@@ -246,6 +251,10 @@ export function registerUserRoutes(
   }
 
   const findTarget = async (id: string, reply: FastifyReply): Promise<UserRecord | null> => {
+    if (fleet && protectedAccount(id)) {
+      reply.forbidden("This account is protected. Use your own password settings or the fleet host console.");
+      return null;
+    }
     const user = await users().findById(id);
     if (!user) reply.notFound("User not found");
     return user;

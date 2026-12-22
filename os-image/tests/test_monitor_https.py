@@ -41,7 +41,7 @@ subjectAltName=IP:127.0.0.1
 basicConstraints=critical,CA:TRUE
 """)
         key, cert = root / "key.pem", root / "cert.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
                         "-config", str(config), "-keyout", str(key), "-out", str(cert)],
                        check=True, capture_output=True)
         cls.cert = str(cert)

@@ -43,6 +43,20 @@ class IptvPayloadTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "compiler output"):
             validate(self.source, self.root, record=True)
 
+    def test_probe_uses_its_own_manifest_and_rejects_stale_code(self):
+        from shutil import copytree
+        probe = self.root / "opt/iptv-probe"
+        copytree(self.output, probe)
+        (self.source / "deploy/iptv-probe.service").write_text("probe")
+        self.unit.with_name("iptv-probe.service").write_text("ExecStart=/usr/local/bin/node /opt/iptv-probe/dist/index.js\n")
+        validate(self.source, self.root, record=True)
+        validate(self.source, self.root, record=True, service="iptv-probe")
+        validate(self.source, self.root, service="iptv-probe")
+        (probe / "dist/index.js").write_text("stale")
+        validate(self.source, self.root)
+        with self.assertRaisesRegex(ValueError, "build hashes"):
+            validate(self.source, self.root, service="iptv-probe")
+
     def test_wrong_runtime(self):
         self.unit.write_text("ExecStart=/usr/bin/node /opt/iptv-hls/dist/index.js\n")
         with self.assertRaisesRegex(ValueError, "bundled Node"):

@@ -79,6 +79,19 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
     const get = (url: string) => app.inject({ url, headers });
     const list = async (query = "") => (await get(hotels + "?" + query)).json();
     await assign([brand], [east]);
+    await db.$executeRaw`INSERT INTO "JourneyHour" ("hotelId",simulated,service,hour,run,confirmed,failed,slow,recovered,unconfirmed)
+      SELECT id,false,'wifi',date_trunc('hour',now() AT TIME ZONE 'UTC'),gen_random_uuid(),5,2,0,0,0 FROM "FleetHotel" WHERE id IN (${ids[0]},${ids[1]})`;
+    const past=async()=> (await get("/api/fleet/guest-history?q="+prefix)).json();
+    expect((await past()).rows.map((r:{id:string})=>r.id)).toEqual([ids[0]]);
+    const visible=(await get("/api/fleet/journeys")).json();
+    expect(visible.rows.map((r:{id:string})=>r.id)).toEqual([ids[0]]);
+    expect((await get("/api/fleet/journeys?q=West")).json().total).toBe(0);
+    expect((await get("/api/fleet/journeys/"+ids[0])).statusCode).toBe(200);
+    expect((await get("/api/fleet/journeys/"+ids[1])).statusCode).toBe(404);
+    const scoped=(await get("/api/fleet/quality")).json();
+    expect(scoped.total).toBe(1);
+    expect(scoped.rows.map((r:{id:string})=>r.id)).toEqual([ids[0]]);
+    expect((await get("/api/fleet/quality?q=West")).json().total).toBe(0);
     const start = await list();
     expect(start.summary).toMatchObject({ hotels: 1, rooms: 100, averageScore:93, impacts:[], coverage:[], simulated:0, forecast:0, verified: 1, incident: 0 });
     expect(start.brands).toEqual([{ brand, count: 1 }]);
@@ -97,6 +110,8 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
     expect((await list("brand=")).total).toBe(1);
     expect((await list()).total).toBe(4);
     await assign([brand], [west]);
+    expect((await get("/api/fleet/journeys/"+ids[0])).statusCode).toBe(404);
+    expect((await past()).rows.some((r:{id:string})=>r.id===ids[0])).toBe(false);
     expect((await get(hotels + "/" + ids[0])).statusCode).toBe(404);
     expect((await get(hotels + "/" + ids[1])).statusCode).toBe(200);
     await db.fleetHotel.update({ where: { id: ids[1] }, data: { brand: "Changed" } });

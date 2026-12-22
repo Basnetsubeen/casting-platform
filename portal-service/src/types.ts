@@ -1,9 +1,15 @@
 /** The guest network as portal-service sees it, derived from network-config-service's port roles. */
+export type QoS = { downKbps: number; upKbps: number; priorityKbps: number };
 export interface GuestNet {
+  ifb?: string;
+  wanIfs?: string[];
+  qos?: QoS;
   guestIf: string;
   wanIf: string;
   gatewayIp: string;
   subnet: string;
+  preAuthHttps?: string[];
+  lease?: number;
   poolStart: string;
   poolEnd: string;
   portalUrl: string;
@@ -18,7 +24,10 @@ export interface AllowEntry {
 }
 
 export interface PortRoleEntry {
+  qos?: QoS;
   role: string;
+  preAuthHttps?: string[];
+  pool?: { start: string; end: string; lease: number };
   subnet?: string;
   interfaceName: string;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Flight, LocalInfo } from "../types/localInfo";
 import { fresh, unitMark } from "../types/localInfo";
-import { TileFrame, type TileViewProps } from "./TileListView";
+import { TileFrame, type TileViewProps } from "../components/TileFrame";
 
 const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long" });

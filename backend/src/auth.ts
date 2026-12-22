@@ -1,3 +1,4 @@
+import { protectedAccount, factorVersion } from "./fleet/authority.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { permissionsFor, type Permission, type Role } from "./permissions.js";
 import type { UserRecord, UserStore } from "./users.js";
@@ -14,11 +15,15 @@ declare module "fastify" {
   }
 }
 
-export type SessionJwtPayload = { sub: string; username: string; role: Role; mfa?: true; relay?: string };
+/** `factor` binds a recovery operator's session to the secret on the fleet host (fleet/authority.ts). */
+export type SessionJwtPayload = { sub: string; username: string; role: Role; version: string; mfa?: true; factor?: string; relay?: string };
 /** Live single-request tokens for actions relayed from the hub (fleet/delegate.ts). Never leave this process. */
 export const relayTokens = new Set<string>();
 /** Only completes the authenticator step. `setup` carries a new secret for first-time setup. */
 export type MfaTicket = { sub: string; purpose: "mfa"; setup?: string };
+
+// Every password write generates a fresh, public scrypt salt. Never include the derived key.
+export const credentialVersion = (user: UserRecord) => user.passwordHash.split("$")[1] ?? "";
 
 /**
  * Verifies the token and reloads the user, so disabling an account or changing its role takes
@@ -38,14 +43,18 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
       id: "fleet-relay", username: payload.username, displayName: payload.username, passwordHash: "", role: payload.role,
       active: true, failedLogins: 0, lockedUntil: null, lastLoginAt: null, createdAt: new Date(0),
       mfaSecret: null, mfaLastStep: null, mfaRecovery: [], email: null, passwordLogin: false, ssoProvider: null, ssoSubject: null,
-      fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
+      fleetGroups: [], fleetSites: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
     };
     return;
   }
   const user = typeof payload.sub === "string" ? await req.server.users.findById(payload.sub) : null;
-  if (!user || !user.active) return reply.unauthorized("Invalid or missing token");
+  if (!user || !user.active || !payload.version || payload.version !== credentialVersion(user)) return reply.unauthorized("Invalid or missing token");
+  const operator = !!req.server.fleetDb && protectedAccount(user.id);
   // Sessions from before MFA, or from before an administrator reset it, stop working.
-  if (req.server.mfaRequired && (payload.mfa !== true || !user.mfaSecret)) return reply.unauthorized("Invalid or missing token");
+  if (req.server.mfaRequired && (payload.mfa !== true || !(user.mfaSecret || operator))) return reply.unauthorized("Invalid or missing token");
+  if (req.server.fleetDb && (operator || payload.factor) &&
+    (!payload.factor || payload.factor !== factorVersion(user.id) || user.role !== "ADMINISTRATOR" ||
+     (user.lockedUntil && +user.lockedUntil > Date.now()))) return reply.unauthorized("Sign in again with your authenticator.");
   req.account = user;
 }
 

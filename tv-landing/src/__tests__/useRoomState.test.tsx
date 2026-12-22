@@ -35,3 +35,26 @@ it("two screens share one poll, and an action on one updates the other at once",
   expect(screen.getByText("a: 0")).toBeTruthy();
   expect(screen.getByText("b: 0")).toBeTruthy();
 });
+
+it("resets the guest screen on checkout and a new stay, never on a transient poll failure", async () => {
+  function Version() {
+    return <span>v{useRoomState().generation}</span>;
+  }
+  render(<Version />);
+  const poll = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await poll(0);
+  expect(screen.getByText("v0")).toBeTruthy();
+  vi.mocked(fetch).mockRejectedValueOnce(Error()).mockResolvedValueOnce(new Response(JSON.stringify({
+    room: "204", now: new Date().toISOString(), occupied: false, stay: null,
+  })));
+  await poll(20000);
+  expect(screen.getByText("v0")).toBeTruthy();
+  await poll(20000);
+  expect(screen.getByText("v1")).toBeTruthy();
+  await poll(20000);
+  expect(screen.getByText("v2")).toBeTruthy();
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await poll(40000);
+  expect(screen.getByText("v3")).toBeTruthy();
+});

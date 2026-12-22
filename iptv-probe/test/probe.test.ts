@@ -148,3 +148,64 @@ describe("dgramJoin", () => {
     again.close();
   });
 });
+
+it("rechecks only watched sources and prioritizes confirmation within the socket budget",async()=>{
+  const sources=Array.from({length:8},(_,i)=>"udp://239.1.1."+(i+1)+":5000");
+  const seen:string[]=[];
+  let active=0;
+  const probe=new Prober({concurrency:1,join:async group=>{
+    seen.push(group);
+    expect(++active).toBe(1);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+  }});
+  probe.setTargets({interfaceName:iface,sources});
+  probe.recheck([sources[6],sources[6],"udp://239.1.1.88:5000"]);
+  await probe.idle();
+  expect(seen[1]).toBe("239.1.1.7");
+  expect(new Set(seen).size).toBe(8);
+  expect(seen).toHaveLength(8);
+  probe.recheck([sources[0],sources[6]]);
+  await probe.idle();
+  expect(seen).toHaveLength(10);
+});
+
+it("returns only focused results, coalesces requests, and rejects unconfigured inputs",async()=>{
+  const watched=["udp://239.1.1.1:5000","udp://239.1.1.2:5000"];
+  const calls:number[]=[];
+  const p=new Prober({join:async(_g,_p,_a,ms,emit)=>{calls.push(ms);emit(ts);}});
+  p.setTargets({sources:watched,interfaceName:iface});
+  await p.idle();
+  for(let i=0;i<100;i++){
+    const rows=p.focus([watched[0],"udp://239.1.1.99:5000"]);
+    expect(Object.keys(rows)).toEqual([watched[0]]);
+  }
+  await p.idle();
+  expect(calls).toEqual([6000,6000,3600]);
+  expect(Object.keys(p.results())).toHaveLength(2);
+});
+
+it("still scans background channels while watched sources keep requeueing",async()=>{
+  vi.useFakeTimers();
+  const sources=[1,2,3].map(i=>"udp://239.1.1."+i+":5000");
+  const seen:string[]=[];
+  const p=new Prober({concurrency:1,intervalMs:100,windowMs:20,join:async group=>{
+    seen.push(group);
+    await new Promise(resolve=>setTimeout(resolve,20));
+  }});
+  try {
+    p.start();
+    await p.idle();
+    p.setTargets({interfaceName:iface,sources});
+    for(let i=0;i<35;i++){
+      p.focus(sources.slice(0,2));
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(seen.filter(g=>g==="239.1.1.3").length).toBeGreaterThan(1);
+  } finally {
+    p.stop();
+    await vi.advanceTimersByTimeAsync(500);
+    await p.idle();
+    vi.useRealTimers();
+  }
+});

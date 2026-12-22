@@ -1,0 +1,63 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+export PATH=/bin:/usr/bin:/usr/sbin:/sbin
+mkdir /sys /proc /tmp /run
+mount -t devtmpfs dev /dev
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+trap 'poweroff -f' EXIT
+set -eu
+while read -r mod;do insmod "$mod";done </modules
+ip link set lo up
+ip link set eth0 up
+cat >/lease <<'LEASE'
+#!/bin/sh
+case $1 in
+bound|renew)
+ ip addr add "$ip/24" dev eth0
+ ip route add default via "$router"
+ echo "$router" >/router
+ ;;
+esac
+LEASE
+chmod +x /lease
+udhcpc -f -n -q -i eth0 -s /lease -t 7 -T 3
+gw=$(cat /router)
+case "$gw" in
+10.10.20.1) name=Lobby;;
+10.88.0.1) name=Lounge;;
+*) echo 'FAIL wrong DHCP network';exit 1;;
+esac
+echo "PASS DHCP $name $gw"
+python3 -SBu - "$gw" "$name" <<'PY'
+import sys, socket, time, json
+gw, name=sys.argv[1:]
+def request(port,path,status,host=gw,body=None):
+    with socket.create_connection((host,port),timeout=30) as sock:
+        cmd="GET" if body is None else "POST"
+        raw=f"{cmd} {path} HTTP/1.0\r\nHost: {host}:{port}\r\nConnection: close\r\n"
+        if body is not None:
+            raw+=f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+        sock.sendall((raw+"\r\n"+(body or "")).encode())
+        head,content=sock.makefile("rb").read().split(b"\r\n\r\n",1)
+        assert int(head.split()[1]) in status, head.splitlines()[0]
+        return head.decode(),content
+cfg=json.loads(request(4000,"/api/portal/config",[200])[1])
+assert cfg["headline"]=="Summit "+name and "networkDesigns" not in cfg
+assert b"<html" in request(5173,"/?view=portal",[200])[1].lower()
+print("PASS",name,"public HTML and scoped portal")
+head,_=request(80,"/test",[302,307],"203.0.113.9")
+assert f"{gw}:5173/?view=portal" in head
+print("PASS",name,"HTTP interception")
+terms=name=="Lobby"
+assert cfg["methodTerms"]==terms and cfg["methodCode"]!=terms
+_,data=request(4000,"/api/portal/signin",[200 if terms else 403],body='{"method":"terms"}')
+if terms:
+    assert json.loads(data)["online"]
+    time.sleep(3)
+    assert json.loads(request(4000,"/api/portal/status",[200])[1])["online"]
+    print("PASS Lobby signed in")
+else:
+    print("PASS Lounge code-only rejects free sign-in")
+print("COMPLETE",name)
+PY

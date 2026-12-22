@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { StreamQuality } from "./quality.js";
 import {channelScope} from "../fleet/editions.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -10,10 +12,11 @@ import { getIptvSettings } from "./settings.js";
 import type { PlaysOn } from "./plays.js";
 import { parseSource } from "./source.js";
 
-export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
+export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null; quality?: StreamQuality };
 export type ChannelHealth = {
-  view(c: { id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
+  view(c: { kind?:string; id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup"; qualitySwitch?: "primary" | "backup" };
   outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean; convert: (src: string) => boolean };
+  focus?(c:{source:string;backupSource:string|null}, notify?:()=>void): void;
   probeStale(): boolean;
   refreshTargets?(): Promise<void>;
   interfaceFound?(): boolean | null;
@@ -54,6 +57,44 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
   const write = { onRequest: canManage, preHandler: canManage };
   const guard = (req: FastifyRequest, reply: FastifyReply) => (fromGuestWifi(req.ip) ? reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." }) : undefined);
 
+  // Only a channel already returned by the scoped lineup gets a short-lived
+  // status handle. No DB fan-out, channel list or source addresses on refresh.
+  type Signal = {id:string; source:string; backupSource:string|null; kind:string};
+  const signals = new Map<string,{row:Signal; expires:number}>();
+  const handles = new Map<string,string>();
+  function signalFor(row:Signal) {
+    if (!health.focus || !row.backupSource) return undefined;
+    const existing=handles.get(row.id);
+    const entry=existing && signals.get(existing);
+    if (existing && entry && entry.row.source===row.source && entry.row.backupSource===row.backupSource && entry.row.kind===row.kind) {
+      entry.expires=Date.now()+75000;
+      return existing;
+    }
+    if (existing) signals.delete(existing);
+    if (signals.size>=2000) {
+      const first=signals.keys().next().value!;
+      handles.delete(signals.get(first)!.row.id);
+      signals.delete(first);
+    }
+    const id=randomUUID();
+    handles.set(row.id,id);
+    signals.set(id,{row:{...row},expires:Date.now()+75000});
+    return id;
+  }
+  app.get("/api/iptv/signal/:id",async(req,reply)=>{
+    if (guard(req,reply)) return reply;
+    reply.header("Cache-Control","no-store");
+    const entry=signals.get((req.params as {id:string}).id);
+    if (!entry || entry.expires<Date.now()) return reply.notFound();
+    health.focus?.(entry.row);
+    const {primary,backup,qualitySwitch}=health.view(entry.row);
+    const fresh=(s:Health)=>{ const age=Date.now()-Date.parse(s.checkedAt??"");return age>=0 && age<=90000; };
+    if (!backup || !fresh(primary) || !fresh(backup) || health.probeStale() || health.interfaceFound?.()!==true) return {};
+    if (primary.status==="unhealthy" && backup.status==="healthy") return {switchTo:"backup"};
+    if (backup.status==="unhealthy" && primary.status==="healthy") return {switchTo:"primary"};
+    return {switchTo:qualitySwitch};
+  });
+
   app.get("/api/iptv/channels", async (req, reply) => {
     if (guard(req, reply)) return reply;
     reply.header("Cache-Control", "no-store");
@@ -67,13 +108,14 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
       return age >= 0 && age <= 7 * 60_000;
     };
     return rows.map(row => {
-      const { primary, backup, preferred } = health.view(row);
+      const { primary, backup, preferred, qualitySwitch } = health.view(row);
       let switchTo: "primary" | "backup" | undefined;
       if (canSwitch && row.backupSource && backup && recent(primary) && recent(backup)) {
+        switchTo = qualitySwitch;
         if (primary.status === "unhealthy" && backup.status === "healthy") switchTo = "backup";
         if (backup.status === "unhealthy" && primary.status === "healthy") switchTo = "primary";
       }
-      return { ...row, preferred, switchTo };
+      return { ...row, preferred, switchTo, signalId:signalFor(row) };
     });
   });
 

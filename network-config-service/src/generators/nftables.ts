@@ -13,6 +13,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const tvInterfaces = config.ports.flatMap((p) =>
     p.role === "IPTV" ? [p.interfaceName] : p.role === "VLAN_TRUNK" ? p.vlanIds.map((id) => "vlan" + id) : [],
   );
+  const guests = config.ports.filter((p) => p.role === "HOTSPOT");
+  const wans = config.ports.filter((p) => p.role === "WAN");
   const managed = config.version === 2;
 
   const lines: string[] = [];
@@ -30,25 +32,36 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("table inet hotelgw {");
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
+  if (managed)
+    for (const guest of guests) {
+      lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
+      lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop`);
+    }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
+  // Dedicated overlay only. The relay also enforces engineer, site, port and expiry.
+  lines.push(
+    '    iifname "wg-support" ip saddr 10.253.0.0/16 ip daddr 10.252.0.0/16 tcp dport { 22, 443 } accept;',
+  );
   lines.push(`    iifname "${corporatePort.interfaceName}" accept;`);
-  lines.push(
-    `    iifname "${hotspotPort.interfaceName}" udp dport 5353 accept comment "mDNS to Avahi reflector"`,
-  );
-  lines.push(`    iifname "${hotspotPort.interfaceName}" udp dport 67 accept comment "DHCP"`);
-  // dnsmasq (run by portal-service) and the portal's port-80 redirect target.
-  lines.push(`    iifname "${hotspotPort.interfaceName}" udp dport 53 accept comment "DNS (dnsmasq)"`);
-  lines.push(`    iifname "${hotspotPort.interfaceName}" tcp dport 53 accept comment "DNS (dnsmasq)"`);
-  lines.push(
-    `    iifname "${hotspotPort.interfaceName}" tcp dport 8080 accept comment "Captive portal responder"`,
-  );
+  for (const guest of guests) {
+    lines.push(
+      `    iifname "${guest.interfaceName}" udp dport 5353 accept comment "mDNS to Avahi reflector"`,
+    );
+    lines.push(`    iifname "${guest.interfaceName}" udp dport 67 accept comment "DHCP"`);
+    // dnsmasq (run by portal-service) and the portal's port-80 redirect target.
+    lines.push(`    iifname "${guest.interfaceName}" udp dport 53 accept comment "DNS (dnsmasq)"`);
+    lines.push(`    iifname "${guest.interfaceName}" tcp dport 53 accept comment "DNS (dnsmasq)"`);
+    lines.push(
+      `    iifname "${guest.interfaceName}" tcp dport 8080 accept comment "Captive portal responder"`,
+    );
+  }
   for (const tvIf of tvInterfaces) {
     lines.push(`    iifname "${tvIf}" udp dport 5353 accept comment "mDNS to Avahi reflector"`);
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
   }
   // The iptv-probe joins channel groups on the headend-facing port (WAN or a TV VLAN). Never on the guest interface.
-  for (const iif of [wanPort.interfaceName, ...tvInterfaces]) {
+  for (const iif of [...wans.map((w) => w.interfaceName), ...tvInterfaces]) {
     lines.push(
       `    iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`,
     );
@@ -68,9 +81,15 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("");
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
-  if(managed){
-    lines.push(`    iifname "${hotspotPort.interfaceName}" meta nfproto ipv6 drop;`);
-    lines.push(`    iifname "${hotspotPort.interfaceName}" ip saddr != ${hotspotPort.subnet} drop;`);
+  lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
+  if (managed) {
+    for (const guest of guests) {
+      lines.push(`    iifname "${guest.interfaceName}" meta nfproto ipv6 drop;`);
+      lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop;`);
+      for (const other of guests)
+        if (other !== guest)
+          lines.push(`    iifname "${guest.interfaceName}" oifname "${other.interfaceName}" drop;`);
+    }
   }
   lines.push("    ct state established,related accept;");
   // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
@@ -82,7 +101,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(
       `    iifname "${iif}" meta l4proto tcp ct status dnat ct original proto-dst { ${ports.join(", ")} } accept comment "${comment}"`,
     );
-  published(hotspotPort.interfaceName, [5173, 4000, 4100], "Guest -> pairing page, pair API, casting proxy");
+  for (const guest of guests)
+    published(guest.interfaceName, [5173, 4000, 4100], "Guest -> pairing page, pair API, casting proxy");
   for (const tvIf of tvInterfaces) {
     published(tvIf, [5173, 4000], "TV -> landing page + backend API");
   }
@@ -91,16 +111,25 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const rule of config.rules ?? []) {
       const source = config.ports.find((p) => p.portId === rule.from)!;
       const dest = config.ports.find((p) => p.portId === rule.to)!;
-      const target = dest.subnet ? " ip daddr " + dest.subnet : "";
-      lines.push(
-        `    iifname "${rule.from}" oifname "${rule.to}" ip saddr ${source.subnet}${target} ${rule.protocol} dport ${rule.port} ${rule.action};`,
-      );
+      const target = rule.destinationList
+        ? " ip daddr { " +
+          config.addressLists!.find((l) => l.name === rule.destinationList)!.entries.join(", ") +
+          " }"
+        : dest.subnet
+          ? " ip daddr " + dest.subnet
+          : "";
+      // Internet blocks follow the service across all providers.
+      for (const out of dest.role === "WAN" ? wans : [dest])
+        lines.push(
+          `    iifname "${rule.from}" oifname "${out.interfaceName}" ip saddr ${source.subnet}${target} ${rule.protocol} dport ${rule.port} ${rule.action};`,
+        );
     }
     for (const p of config.ports)
       if (p.internet)
-        lines.push(
-          `    iifname "${p.interfaceName}" oifname "${wanPort.interfaceName}" ip saddr ${p.subnet} accept;`,
-        );
+        for (const wanPort of wans)
+          lines.push(
+            `    iifname "${p.interfaceName}" oifname "${wanPort.interfaceName}" ip saddr ${p.subnet} accept;`,
+          );
   } else {
     lines.push(
       `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
@@ -122,7 +151,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("table ip hotelgw_nat {");
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
-  lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);
+  for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);
   lines.push("  }");
   lines.push("}");
   lines.push("");

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PublicPlaylist } from "../types/tvHome";
 import { mediaUrl, stopMedia } from "../utils/mediaUrl";
-import { TileFrame, type TileViewProps } from "./TileListView";
+import { TileFrame, type TileViewProps } from "../components/TileFrame";
 
 export function MusicView(p: TileViewProps) {
   const lists = (p.tile.items as PublicPlaylist[]).filter((l) => l.items.length > 0);

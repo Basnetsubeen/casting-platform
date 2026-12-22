@@ -5,10 +5,11 @@ const POLL_MS = 20_000;
 
 // One store for the whole page: every screen sees the same state, one poll loop runs while any screen listens,
 // and an action reloads it for all of them at once.
-type Snapshot = { token: string | null; state: RoomState | null; clockOffsetMs: number };
-let snap: Snapshot = { token: getToken(), state: null, clockOffsetMs: 0 };
+type Snapshot = { generation: number; token: string | null; state: RoomState | null; clockOffsetMs: number };
+let snap: Snapshot = { generation: 0, token: getToken(), state: null, clockOffsetMs: 0 };
 const listeners = new Set<() => void>();
 let seq = 0;
+let lastRoom: Pick<RoomState, "room" | "stay"> | null = null;
 let timer: number | undefined;
 let offPairing: (() => void) | undefined;
 
@@ -18,11 +19,19 @@ async function load() {
   const mine = ++seq;
   try {
     const res = await roomFetch("/api/tv/room");
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (mine === seq && [401, 403, 404].includes(res.status)) {
+        set({ generation: snap.generation + (lastRoom ? 1 : 0), state: null, clockOffsetMs: 0 });
+        lastRoom = null;
+      }
+      return;
+    }
     const next = (await res.json()) as RoomState;
     // A newer request started meanwhile (or the TV was forgotten): this answer is stale.
     if (mine !== seq || !getToken()) return;
-    set({ state: next, clockOffsetMs: Date.parse(next.now) - Date.now() });
+    const changed = lastRoom && (lastRoom.room !== next.room || lastRoom.stay !== next.stay);
+    lastRoom = { room: next.room, stay: next.stay };
+    set({ generation: snap.generation + (changed ? 1 : 0), state: next, clockOffsetMs: Date.parse(next.now) - Date.now() });
   } catch {
     // Keep the last state through network blips.
   }
@@ -35,7 +44,8 @@ function sync() {
   window.clearInterval(timer);
   timer = undefined;
   seq++;
-  set({ token, state: null });
+  lastRoom = null;
+  set({ generation: snap.generation + (token !== snap.token ? 1 : 0), token, state: null, clockOffsetMs: 0 });
   if (!token) return;
   void load();
   timer = window.setInterval(load, POLL_MS);
@@ -64,13 +74,14 @@ function subscribe(listener: () => void) {
     window.clearInterval(timer);
     timer = undefined;
     seq++;
-    snap = { token: getToken(), state: null, clockOffsetMs: 0 };
+    lastRoom = null;
+    snap = { generation: 0, token: getToken(), state: null, clockOffsetMs: 0 };
   };
 }
 
 // Before anyone subscribes, follow the stored token so the first render already knows whether the TV is paired.
 const getSnapshot = () => {
-  if (!listeners.size && snap.token !== getToken()) snap = { token: getToken(), state: null, clockOffsetMs: 0 };
+  if (!listeners.size && snap.token !== getToken()) snap = { generation: 0, token: getToken(), state: null, clockOffsetMs: 0 };
   return snap;
 };
 
@@ -97,6 +108,6 @@ async function act(command: RoomCommand): Promise<{ ok: true } | { error: string
 
 /** The paired room's state, polled every 20 s and shared by every screen that uses it. */
 export function useRoomState() {
-  const { token, state, clockOffsetMs } = useSyncExternalStore(subscribe, getSnapshot);
-  return { state, paired: token !== null, clockOffsetMs, act };
+  const { generation, token, state, clockOffsetMs } = useSyncExternalStore(subscribe, getSnapshot);
+  return { generation, state, paired: token !== null, clockOffsetMs, act };
 }

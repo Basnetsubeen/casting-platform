@@ -1,0 +1,55 @@
+# Isolated until an operator assigns a dedicated service network.
+x-limits: &limits
+  network_mode: none
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp:mode=1777,size=32m"]
+  mem_limit: 192m
+  cpus: 0.50
+  pids_limit: 64
+  init: true
+services:
+  backend:
+    volumes:
+      - radius-control:/run/catalog/radius:ro
+      - snmp-control:/run/catalog/snmp:ro
+      - pms-control:/run/catalog/pms:ro
+  service-radius:
+    <<: *limits
+    build:
+      context: .
+      dockerfile: deployment/services/Dockerfile
+      target: radius
+    image: casting-services-radius:local
+    volumes:
+      - radius-control:/control
+      - radius-state:/state
+  service-snmp:
+    <<: *limits
+    build:
+      context: .
+      dockerfile: deployment/services/Dockerfile
+      target: snmp
+    image: casting-services-snmp:local
+    volumes:
+      - snmp-control:/control
+      - snmp-state:/state
+  service-pms:
+    <<: *limits
+    build:
+      context: .
+      dockerfile: deployment/services/Dockerfile
+      target: pms
+    image: casting-services-pms:local
+    volumes:
+      - pms-control:/control
+      - pms-state:/state
+volumes:
+  radius-control:
+  radius-state:
+  snmp-control:
+  snmp-state:
+  pms-control:
+  pms-state:

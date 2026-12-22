@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { dirname, join } from "node:path";
 
-type Policy = { headends?: string[]; active: string; protected: string[] };
+type Policy = { subnets?: string[]; headends?: string[]; active: string; protected: string[] };
 const legacy = { active: "10.10.20.0/24", protected: ["10.10.20.0/24"] };
 let cached: { key: string; policy: Policy } | undefined;
 
@@ -21,6 +21,10 @@ function current(): Policy | null {
     if (
       !Array.isArray(policy.protected) ||
       !policy.protected.includes(policy.active) ||
+      (policy.subnets !== undefined &&
+        (!Array.isArray(policy.subnets) ||
+          !policy.subnets.includes(policy.active) ||
+          !policy.subnets.every((s) => policy.protected.includes(s)))) ||
       !policy.protected.every((c) => {
         const [ip, prefix, ...extra] = c.split("/");
         return (
@@ -53,7 +57,7 @@ export function fromGuestWifi(ip: string): boolean {
 }
 export function inGuestSubnet(ip: string): boolean {
   const policy = current();
-  return !!policy && isIPv4(ip) && inSubnet(ip, policy.active);
+  return !!policy && isIPv4(ip) && (policy.subnets ?? [policy.active]).some((c) => inSubnet(ip, c));
 }
 
 // Prevent a previously selected headend port from following a reassignment to guest or PMS.

@@ -856,3 +856,4 @@ body.iptv-live { background: transparent; }
   .pair-progress::after { animation: search-room 1.4s ease-in-out infinite alternate; }
 }
 @keyframes search-room { to { transform: translateX(150%); } }
+.iptv-reconnecting { position: fixed; bottom: 8vh; left: 50%; transform: translateX(-50%); z-index: 4; color: white; background: #0b1724eb; border-radius: .5em; padding: .7em 1em; font-size: clamp(16px, 1.5vw, 32px); pointer-events: none; }

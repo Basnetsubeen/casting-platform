@@ -23,6 +23,17 @@ describe("generateNftablesRuleset", () => {
     expect(ruleset).not.toContain("table ip nat {");
   });
 
+  it("limits the support interface to management listeners and prevents routed access", () => {
+    const rules = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
+    const [input, forward] = rules.split("chain forward {");
+    expect(input).toContain('iifname "wg-support" ip saddr 10.253.0.0/16 ip daddr 10.252.0.0/16 tcp dport { 22, 443 } accept;');
+    for (const direction of ["iifname","oifname"]) {
+      const drop = forward.indexOf(direction + ' "wg-support" drop;');
+      expect(drop).toBeGreaterThan(0);
+      expect(drop).toBeLessThan(forward.indexOf("ct state established"));
+    }
+  });
+
   it("defaults forward and input chains to drop", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain("type filter hook input priority 0; policy drop;");

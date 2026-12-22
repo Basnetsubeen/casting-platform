@@ -338,3 +338,88 @@
     max-width: 100%;
   }
 }
+
+.cast-manual {
+  display: flex;
+  gap: 0.8em;
+  justify-content: center;
+  align-items: center;
+  color: #fff9ed;
+}
+.cast-manual b {
+  font:
+    500 clamp(20px, 3vw, 5vh)/1.1 "DM Sans",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.18em;
+  padding: 0.08em 0.26em 0.08em 0.44em;
+  background: #46181080;
+  border-radius: 0.22em;
+}
+
+.cast-reel {
+  position: relative;
+  overflow: hidden;
+  background: #16181e;
+}
+.cast-reel.banner {
+  height: 14vh;
+  border-radius: 0.6vw;
+  margin-bottom: 1.5vh;
+}
+.cast-reel.cinema {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.cast-reel.cinema::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#04101bc9, #04101b30 50%, #04101bdb);
+}
+.cast-reel :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cast-reel span {
+  position: absolute;
+  bottom: 1vh;
+  right: 1vw;
+  padding: 0.15em 0.65em;
+  border-radius: 2em;
+  background: #10131bc4;
+  color: white;
+  font:
+    500 1vw "DM Sans",
+    sans-serif;
+  z-index: 1;
+}
+.cast-sheet:has(.cast-reel.banner) main {
+  padding-top: 2.5vh;
+  padding-bottom: 2.5vh;
+}
+.cast-sheet:has(.cast-reel.banner) .cast-list button {
+  padding-block: 1.25vh;
+}
+.cast-sheet h1 {
+  overflow-wrap: anywhere;
+}
+.cast-sheet h1 svg {
+  flex-shrink: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cast-reel :is(img, video) {
+    animation: reel-in 0.45s ease-out;
+  }
+  @keyframes reel-in {
+    from {
+      opacity: 0.4;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

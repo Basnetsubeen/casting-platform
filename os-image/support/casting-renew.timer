@@ -1,0 +1,10 @@
+[Unit]
+Description=Check support HTTPS renewal twice daily
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=12h
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

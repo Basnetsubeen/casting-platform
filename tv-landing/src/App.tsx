@@ -18,6 +18,8 @@ import { API_BASE } from "./utils/apiBase";
 import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
+import { useRoomState } from "./guest/useRoomState";
+import { entryFor } from "./utils/entry";
 import { RoomOverlay } from "./guest/RoomOverlay";
 import { GuestServicesView } from "./guest/GuestServicesView";
 // Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
@@ -42,6 +44,18 @@ function getSearchParams() {
 }
 
 export function App() {
+  if (entryFor(window.location.search).phoneViewport || getSearchParams().get("preview") === "1") return <Screen />;
+  return <EnrolledScreen />;
+}
+
+// Remount all guest content only on a confirmed change of stay or TV binding.
+// The shared room poll stays subscribed, including while the child remounts.
+function EnrolledScreen() {
+  const { generation } = useRoomState();
+  return <Screen key={generation} />;
+}
+
+function Screen() {
   const params = getSearchParams();
   const view = params.get("view");
   const customPageSlug = params.get("slug")?.trim() ?? "";
@@ -157,7 +171,8 @@ export function App() {
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;
 
   // No placeholder code: a QR with a made-up code would send guests to a pairing that can't work.
-  const code = pairing.data?.pairingCode ?? null;
+  const code = pairing.data?.pairingCode && /^\d{4}$/.test(pairing.data.pairingCode)
+    ? pairing.data.pairingCode : null;
   const pairUrl = code ? buildPairingUrl(landingPageData, roomFromUrl, code) : "";
 
   return withRoom(
@@ -166,6 +181,7 @@ export function App() {
       data={landingPageData}
       roomNumber={roomFromUrl}
       pairingUrl={pairUrl}
+      pairingCode={code}
       expiresAt={pairing.data?.expiresAt}
       pairingFailed={pairing.failing}
       preview={preview}

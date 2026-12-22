@@ -2,6 +2,7 @@
 
 import { Building2, Globe2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import { ControllerRecovery } from "./ControllerRecovery";
 import { useEffect, useState } from "react";
 import { backendUrl, propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -31,12 +32,21 @@ export default function AuthGate({ children, fleet = false }: { children: React.
       .catch(() => setProviders([]));
   }, [fleet, authState, continueSso]);
 
+  const [recovery, recover] = useState(false);
+  const [changed, success] = useState(false);
+
   if (authState === "ready") return <>{children}</>;
   const Crest = fleet ? Globe2 : Building2;
   if (authState === "loading") return <div className="auth-screen" aria-busy="true" />;
 
+  if (recovery && !fleet) return <ControllerRecovery initial={username} close={name => {
+    recover(false);
+    if (name) { setUsername(name); success(true); }
+  }} />;
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    success(false);
     setBusy(true);
     setError(await signIn(username, password));
     setPassword("");
@@ -140,6 +150,7 @@ export default function AuthGate({ children, fleet = false }: { children: React.
             autoFocus
           />
         </label>
+        {changed && <span role="status">Password changed. Sign in again.</span>}
         {error && (
           <p className="auth-error" role="alert">
             {error}
@@ -158,6 +169,9 @@ export default function AuthGate({ children, fleet = false }: { children: React.
             ))}
           </>
         )}
+        {!fleet && <button className="btn" type="button" disabled={busy} onClick={()=>{
+          setPassword(""); setError(null); success(false); recover(true);
+        }}>Recover controller password</button>}
       </form>
     </main>
   );

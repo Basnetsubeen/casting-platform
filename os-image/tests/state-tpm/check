@@ -1,0 +1,17 @@
+#!/bin/bash
+# No host devices, host networking, or persistent state. The guest only sees a new disposable disk.
+set -euo pipefail
+[[ $# = 1 && $1 = --disposable ]]
+cd "$(dirname "$0")"
+arch=$(docker info --format '{{.Architecture}}')
+case "$arch" in
+  arm64|aarch64) platform=linux/arm64 ;;
+  amd64|x86_64) platform=linux/amd64 ;;
+  *) exit 1 ;;
+esac
+docker build --platform linux/amd64 -t casting-tpm-test:local -f Fast .
+docker build --platform "$platform" -t casting-tpm-native:local -f Native .
+docker run --rm --network none --platform linux/amd64 --memory=1g -v "$PWD:/lab:ro" \
+  -v "$PWD/../../ab/state-image.sh:/ab/state-image.sh:ro" -v "$PWD/../../ab/enroll-state-tpm:/ab/enroll-state-tpm:ro" \
+  -v "$PWD/../../ab/unlock-state:/ab/unlock-state:ro" casting-tpm-test:local bash /lab/make |
+  docker run -i --rm --network none --platform "$platform" --memory=2g -v "$PWD:/lab:ro" -v "$PWD/../../ha/pair.py:/pair.py:ro" casting-tpm-native:local bash /lab/boot

@@ -296,6 +296,10 @@ export function registerBatches(
           const plan = planOf(batch.plan);
           const ids = plan.hotels.map((h) => h.id);
           const find = await catalog(tx, ids, true, !!plan.changes.wifi);
+          if(!batch.rollbackOf){
+            const expired=await tx.siteLicense.findFirst({where:{hotelId:{in:ids},expires:{lte:new Date()}}});
+            if(expired) throw new Conflict(expired.hotelId+" has an expired license. Renew in Site access.");
+          }
           const busy = await tx.fleetTask.findMany({
             where: { slot: { in: ids } },
             select: { hotelId: true, expires: true },

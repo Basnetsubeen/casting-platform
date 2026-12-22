@@ -1,0 +1,29 @@
+# Local development only. No LAN access, published ports or changes to site records.
+services:
+  iptv-local:
+    image: casting-iptv-local:dev
+    build:
+      context: .
+      dockerfile: deployment/iptv-local/Dockerfile
+    network_mode: none
+    init: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=320m,mode=1777
+    volumes:
+      - local-probe:/run/iptv-probe
+      - local-hls:/run/iptv-hls
+    restart: unless-stopped
+  backend:
+    environment:
+      IPTV_HLS_URL: ""
+      IPTV_PROBE_URL: ""
+    volumes:
+      - local-probe:/run/iptv-probe:ro
+      - local-hls:/run/iptv-hls:ro
+volumes:
+  local-probe:
+  local-hls:

@@ -41,7 +41,7 @@ const tokenFor = (req: FastifyRequest) => {
 };
 
 export function registerTablets(app: FastifyInstance, db: PrismaClient) {
-  const controls = roomControls(process.env);
+  const controls = roomControls(process.env, app.experience);
   const attempts = new AttemptLimiter(12, 60_000);
   const commands = new AttemptLimiter(60, 60_000);
   const readHotel = sharedRead(async () => db.hotelLandingPage.findFirst({ select: { hotelName: true, heroImageUrl: true,

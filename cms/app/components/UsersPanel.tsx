@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { accessBody, accessLabel, initialChoice, ViewerAccess } from "../fleet/ViewerAccess";
-import { initialSite, SiteAccess, siteBody } from "../fleet/SiteAccess";
+import { initialSite, SiteStaffAccess, siteBody } from "../fleet/SiteStaffAccess";
 import { api } from "../lib/api";
 import { ROLE_DESCRIPTION, ROLE_LABEL, type PublicUser, type Role } from "../lib/permissions";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -119,11 +119,11 @@ function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; o
     <label className="field">
       <span>Role</span>
       <select className="input" value={value} onChange={(e) => onChange(e.target.value as Role)}>
-        {ROLES.filter(r => fleet ? ["ADMINISTRATOR", "VIEWER", "SITE_STAFF"].includes(r) : r !== "SITE_STAFF").map((r) => (
-          <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+        {ROLES.filter(r => fleet ? ["ADMINISTRATOR", "VIEWER", "IT_TECHNICIAN", "SITE_STAFF"].includes(r) : r !== "SITE_STAFF").map((r) => (
+          <option key={r} value={r}>{fleet && r==="IT_TECHNICIAN"?"IT manager / technician":ROLE_LABEL[r]}</option>
         ))}
       </select>
-      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "VIEWER" ? "Monitor assigned hotels with read-only access" : value === "SITE_STAFF" ? "Hotel staff: their own hotels only" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
+      <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>{fleet ? (value === "IT_TECHNICIAN" ? "View assigned sites, local accounts and audit activity. Eligible for time-limited HTTPS grants." : value === "VIEWER" ? "Monitor assigned hotels with read-only access" : value === "SITE_STAFF" ? "Hotel staff: their own hotels only" : "Manage all hotels, reporting keys and accounts") : ROLE_DESCRIPTION[value]}</span>
     </label>
   );
 }
@@ -161,7 +161,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
   const [passwordLogin, setPasswordLogin] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && ((role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length) ||
+  const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length && !access.groups.length && !access.sites.length) ||
     (role === "SITE_STAFF" && !site.hotels.length));
 
   async function submit(e: React.FormEvent) {
@@ -172,7 +172,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
       const signIn = fleet ? { passwordLogin, ...(email.trim() ? { email: email.trim() } : {}) } : {};
       await api(token, "/api/users", {
         method: "POST",
-        body: { displayName, username, role, ...signIn, ...(passwordLogin ? { password } : {}), ...(fleet && role === "VIEWER" ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) },
+        body: { displayName, username, role, ...signIn, ...(passwordLogin ? { password } : {}), ...(fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) },
       });
       onSaved();
     } catch (err) {
@@ -195,8 +195,8 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
           <input className="input mono" required autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="frontdesk1" />
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
-        {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
-        {fleet && role === "SITE_STAFF" && <SiteAccess token={token} value={site} change={setSite} />}
+        {fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && role === "SITE_STAFF" && <SiteStaffAccess token={token} value={site} change={setSite} />}
         {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
         {passwordLogin && (
           <label className="field">
@@ -238,7 +238,7 @@ function EditUserDrawer({
   const [passwordLogin, setPasswordLogin] = useState(user.passwordLogin ?? true);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && ((role === "VIEWER" && access.mode === "limited" && !access.brands.length && !access.regions.length) ||
+  const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length && !access.groups.length && !access.sites.length) ||
     (role === "SITE_STAFF" && !site.hotels.length));
 
   async function run(label: string, fn: () => Promise<PublicUser | void>) {
@@ -265,6 +265,10 @@ function EditUserDrawer({
       <dl className="facts" style={{ marginBottom: 24 }}>
         <dt>Username</dt>
         <dd className="mono">{user.username}</dd>
+        {fleet && user.role === "ADMINISTRATOR" && <>
+          <dt>Fleet account ID</dt>
+          <dd className="mono" style={{ overflowWrap: "anywhere" }}>{user.id}</dd>
+        </>}
         <dt>Status</dt>
         <dd>{statusOf(user).label}</dd>
         <dt>Last sign-in</dt>
@@ -282,7 +286,7 @@ function EditUserDrawer({
         onSubmit={(e) => {
           e.preventDefault();
           const signIn = fleet ? { email: email.trim() || null, passwordLogin } : {};
-          run("Saved.", () => patch({ displayName, role, ...signIn, ...(fleet && role === "VIEWER" ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) }));
+          run("Saved.", () => patch({ displayName, role, ...signIn, ...(fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) }));
         }}
       >
         <label className="field">
@@ -290,8 +294,8 @@ function EditUserDrawer({
           <input className="input" required value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
         <RoleSelect fleet={fleet} value={role} onChange={setRole} />
-        {fleet && role === "VIEWER" && <ViewerAccess token={token} value={access} change={setAccess} />}
-        {fleet && role === "SITE_STAFF" && <SiteAccess token={token} value={site} change={setSite} />}
+        {fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && <ViewerAccess token={token} value={access} change={setAccess} />}
+        {fleet && role === "SITE_STAFF" && <SiteStaffAccess token={token} value={site} change={setSite} />}
         {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
         <div>
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>Save changes</button>

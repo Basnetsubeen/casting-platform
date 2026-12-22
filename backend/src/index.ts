@@ -1,3 +1,6 @@
+import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
+import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
+import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
 import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
@@ -7,15 +10,19 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
+import { Experience } from "./alerts/experience.js";
 import { registerMonitor } from "./alerts/monitor.js";
 import { collect } from "./alerts/checks.js";
 import { registerAlertEmail } from "./alerts/email.js";
 import { registerCastPairing } from "./cast-pairing.js";
 import os from "node:os";
+import {castProgram,castProgramKey,readCastProgram} from "./cast-program.js";
+import {registerCastingInsights} from "./casting-insights.js";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
 import { requirePermission } from "./auth.js";
 import { registerBackupStatus } from "./backup-status.js";
+import { observe, JourneyMeter } from "./alerts/quality.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
@@ -23,6 +30,8 @@ import { registerNetworkRoutes } from "./network-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
+import { registerConnectivity } from "./connectivity.js";
+import { registerServices } from "./services.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
@@ -51,7 +60,7 @@ import { HlsClient } from "./iptv/hls-client.js";
 import { registerIptvRoutes } from "./iptv/routes.js";
 import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
-import { registerIptvPlayback } from "./iptv/playback.js";
+import { registerIptvPlayback, IptvPlaybackDiagnostics } from "./iptv/playback.js";
 import { registerIptvHls } from "./iptv/hls-routes.js";
 
 const app = Fastify({ logger: true });
@@ -63,7 +72,12 @@ const sessionTtlMinutes = Number(process.env.SESSION_TTL_MINUTES ?? 720);
 const jwtSecret = process.env.JWT_SECRET ?? "change-me-in-production";
 // Only used to create the first Administrator when there are no accounts yet.
 const adminUsername = process.env.ADMIN_USERNAME ?? "admin";
-const adminPassword = process.env.ADMIN_PASSWORD ?? "admin123";
+const adminPassword = process.env.ADMIN_PASSWORD ?? "";
+const commissioningHash = process.env.ADMIN_SCRYPT ?? "";
+const appliance = process.env.CASTING_MONITOR_REQUIRED === "1";
+if ((commissioningHash || process.env.FLEET_RECOVERY_PUBLIC_KEY) && jwtSecret.length < 32) {
+  throw Error("Commissioning and controller recovery require a unique JWT_SECRET of at least 32 characters.");
+}
 const cleanupIntervalSeconds = Number(
   process.env.SESSION_CLEANUP_INTERVAL_SECONDS ?? 60,
 );
@@ -114,14 +128,29 @@ app.decorate("users", new PrismaUserStore(prisma));
 app.decorate("wifi", new PrismaWifiStore(prisma));
 app.decorate("tv", new PrismaTvStore(prisma));
 app.decorate("portal", new HttpPortalClient({ socketPath: portalServiceSocketPath, url: portalServiceUrl }));
-app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log));
+const experience = new Experience(Date.now,
+  () => process.env.GUEST_RETRY_DISABLED !== "1" && (!appliance || monitor.repairsAllowed()),
+  (path, result) => {
+    app.log.info({ path, result }, "Guest service retry");
+    void prisma.auditEvent.create({ data: { username: "aurora-monitor", method: "AUTO",
+      route: "guest-retry/" + path, target: result, status: result === "attempt" ? 202 : result === "restored" ? 200 : 503 } })
+      .catch(() => app.log.warn("Could not persist guest retry audit"));
+  }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32);
+app.decorate("experience", experience);
+app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log, undefined, experience));
 wirePms(app, {
   client: new HttpPmsClient({ socketPath: pmsServiceSocketPath, url: pmsServiceUrl }),
   store: new PrismaPmsStore(prisma),
   rotatePairing: async (room) => void (await rotateCodeByRoomNumber(room)),
 });
 registerAudit(app);
+const journeys = new JourneyMeter();
+observe(app,journeys);
+const pageMeter = new JourneyMeter();
+const sessionMeter = new JourneyMeter();
+observePages(app, pageMeter, sessionMeter);
 registerUserRoutes(app);
+registerControllerRecovery(app, prisma);
 
 app.get("/", async () => ({
   name: "casting-platform-api",
@@ -209,6 +238,7 @@ app.put(
   },
 );
 
+registerCastingInsights(app,prisma);
 registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber });
 
 app.post(
@@ -337,6 +367,8 @@ registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app);
+registerConnectivity(app, prisma);
+registerServices(app);
 registerTvRoutes(app, prisma);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
@@ -349,7 +381,7 @@ const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
-registerMediaRoutes(app, { dir: MEDIA_DIR });
+registerMediaRoutes(app, { dir: MEDIA_DIR, castSlides: async ()=>(await readCastProgram(prisma)).slides });
 const iptvHealth = new ProbeHealth({
   socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
   url: process.env.IPTV_PROBE_URL || undefined,
@@ -360,6 +392,7 @@ const hlsClient = new HlsClient({
   url: process.env.IPTV_HLS_URL || undefined,
 });
 const alertEmail = registerAlertEmail(app, prisma);
+const playerReports = new IptvPlaybackDiagnostics();
 const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
@@ -368,7 +401,11 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), alertEmail.run);
+], now), alertEmail.run, journeys, async (snapshot,now) => ({
+  pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
+  channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
+  journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
+}));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 startReporter(
@@ -377,16 +414,26 @@ startReporter(
   roomDevices.observations,
   () => iptvHealth.refreshTargets(),
   monitor.signals,
+  { allowed: monitor.repairsAllowed, run: async service => {
+    switch (service) {
+      case "feeds": case "iptv-probe": return iptvHealth.restoreTargets();
+      case "iptv-hls": return hlsRoutes.recover();
+      case "portal-service": return app.reconciler.runChecked();
+    }
+  } },
+  monitor.quality,
 );
-registerIptvPlayback(app, prisma, iptvHealth);
+registerIptvPlayback(app, prisma, iptvHealth, playerReports);
 registerIptvSettings(app, prisma, iptvHealth);
-registerIptvGuide(app, prisma);
+registerIptvGuide(app, prisma, Date.now, manualGuide);
+const guideSync = registerGuideSync(app, prisma);
 setInterval(() => {
   app.uploads.sweep().catch((err) => app.log.error(err, "Could not sweep unfinished media uploads"));
 }, 3600_000).unref();
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({
+  castProgram:castProgram.optional(),
   hotelName: z.string().optional(),
   subtitle: z.string().optional(),
   welcomeTitle: z.string().optional(),
@@ -468,7 +515,7 @@ app.get("/api/landing-page", async () => {
     });
   }
 
-  return landingPage;
+  return {...landingPage,castProgram:await readCastProgram(prisma)};
 });
 
 app.put(
@@ -489,13 +536,25 @@ app.put(
       });
     }
 
-    const updated = await prisma.hotelLandingPage.update({
-      where: { id: landingPage.id },
-      data: { ...parsed.data, tvNavItems: jsonOrNull(parsed.data.tvNavItems) },
-      include: { instructions: { orderBy: { sortOrder: "asc" } } },
+    const {castProgram:program,...fields}=parsed.data;
+    const pageId=landingPage.id;
+    return prisma.$transaction(async tx=>{
+      if(program){
+        const local=program.slides.filter(s=>s.url.startsWith("/media/files/"));
+        if(local.length){
+          const files=await tx.mediaGallery.findMany({where:{uploaded:true,isActive:true,url:{in:local.map(s=>s.url)}},select:{url:true,type:true}});
+          if(local.some(s=>!files.some(f=>f.url===s.url && f.type===s.type)))
+            throw app.httpErrors.badRequest("Select active uploads with the correct media type.");
+        }
+        await tx.siteConfig.upsert({where:{id:castProgramKey},create:{id:castProgramKey,payload:program},update:{payload:program}});
+      }
+      const updated = await tx.hotelLandingPage.update({
+        where: { id: pageId },
+        data: { ...fields, tvNavItems: jsonOrNull(fields.tvNavItems) },
+        include: { instructions: { orderBy: { sortOrder: "asc" } } },
+      });
+      return {...updated,castProgram:program ?? await readCastProgram(tx)};
     });
-
-    return updated;
   },
 );
 
@@ -951,7 +1010,7 @@ setInterval(async () => {
   });
 }, cleanupIntervalSeconds * 1000);
 
-ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
+ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash, appliance || !!process.env.FLEET_RECOVERY_PUBLIC_KEY)
   .then((created) => {
     if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
   })
@@ -963,6 +1022,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword)
     void app.reconciler.runOnce();
     app.reconciler.start();
     if (process.env.NODE_ENV !== "test") {
+      guideSync.start();
       iptvHealth.start();
       monitor.start();
       void app.pmsSync.runOnce();

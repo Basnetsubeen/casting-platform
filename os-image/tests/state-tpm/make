@@ -1,0 +1,33 @@
+#!/bin/bash
+set -eu
+work=$(mktemp -d)
+cd "$work"
+k=$(basename /lib/modules/*)
+mkdir -p root/{dev,proc,sys,tmp,run,bin,sbin,usr/bin,usr/sbin,etc,lib/modules}
+cp /bin/busybox root/bin
+for bin in /bin/bash /usr/bin/{install,stat,truncate,python3,lsblk,findmnt} /usr/sbin/{cryptsetup,mkfs.ext4,e2fsck} /usr/bin/systemd-cryptenroll /lib/systemd/systemd-cryptsetup /usr/lib/x86_64-linux-gnu/{libtss2-*.so.*,libcrypto.so.3,libargon2.so.*,libdevmapper.so.*,libcryptsetup.so.*,libssl.so.*} /usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so; do
+  [ -e "$bin" ] || continue
+  cp -L --parents "$bin" root
+  ldd "$bin" | awk '/=> \//{print $3}/^\s*\//{print $1}' | xargs -r cp -L --parents -t root
+done
+cp -r root/usr/lib/x86_64-linux-gnu/cryptsetup root/lib/x86_64-linux-gnu/
+cp -L --parents /lib64/ld-linux-x86-64.so.2 root
+cp -L /usr/lib/x86_64-linux-gnu/libtss*so.* root/lib/
+cp /etc/mke2fs.conf root/etc/
+for mod in loop virtio_pci virtio_blk tpm_tis dm_crypt xts aes_generic aesni_intel crc32c_generic crc32c_intel ext4;do
+ modprobe -S "$k" --show-depends "$mod" |awk '/insmod/{print $2}' >>mods
+done
+awk '!a[$0]++' mods |xargs -r cp --parents -t root
+awk '!a[$0]++' mods >root/modules
+# Only reduce the fixture size. The encryption and state population code is unchanged.
+sed 's/truncate -s 16G/truncate -s 128M/' /ab/state-image.sh >root/state-image.sh
+grep -q 'truncate -s 128M' root/state-image.sh
+cp /lab/init root/init
+cp -a /usr/lib/python3.11 root/usr/lib/
+cp /ab/unlock-state root/
+# Inject only the disposable disk key in place of the enrollment console prompt.
+sed 's@^systemd-cryptenroll @systemd-cryptenroll --unlock-key-file=/run/key @' /ab/enroll-state-tpm >root/enroll-state-tpm
+chmod +x root/init
+(cd root && find . |cpio -o -H newc > ../ramfs)
+cp /boot/vmlinuz-"$k" kernel
+tar cf - ramfs kernel

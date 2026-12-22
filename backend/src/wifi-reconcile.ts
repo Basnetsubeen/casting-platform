@@ -1,4 +1,5 @@
-import type { AllowEntry, PortalClient } from "./portal-client.js";
+import type { Experience } from "./alerts/experience.js";
+import { TemporaryPortalError, type AllowEntry, type PortalClient } from "./portal-client.js";
 import type { WifiStore } from "./wifi-store.js";
 import { localDay, type WifiSession } from "./wifi.js";
 
@@ -16,19 +17,26 @@ const USAGE_DAYS = 90;
 export class WifiReconciler {
   private timer: NodeJS.Timeout | null = null;
   private kickTimer: NodeJS.Timeout | null = null;
-  private running: Promise<void> | null = null;
+  private running: Promise<boolean> | null = null;
   private again = false;
   private purgedDay = "";
+  private mayHaveGrants = false;
 
   constructor(
     private readonly store: WifiStore,
     private readonly client: PortalClient,
     private readonly log: Log,
     private readonly now: () => Date = () => new Date(),
+    private readonly experience?: Experience,
   ) {}
 
   /** Runs one pass; overlapping calls queue one follow-up pass instead of running in parallel. */
   async runOnce(): Promise<void> {
+    await this.runChecked();
+  }
+
+  /** Surface portal and store failures to the recovery worker. */
+  async runChecked(): Promise<boolean> {
     if (this.running) {
       this.again = true;
       return this.running;
@@ -36,11 +44,12 @@ export class WifiReconciler {
     this.running = this.pass().finally(() => {
       this.running = null;
     });
-    await this.running;
+    const ok = await this.running;
     if (this.again) {
       this.again = false;
-      await this.runOnce();
+      return this.runChecked();
     }
+    return ok;
   }
 
   /** Debounced runOnce, for right after a sign-in or staff change. */
@@ -62,20 +71,22 @@ export class WifiReconciler {
     this.timer = this.kickTimer = null;
   }
 
-  private async pass(): Promise<void> {
+  private async pass(): Promise<boolean> {
+    let ok = true;
     const now = this.now();
     let active: WifiSession[] = [];
     try {
       active = await this.endFinished(now);
     } catch (error) {
       this.log.error({ error }, "Wi-Fi reconcile: could not read sessions");
-      return;
+      return false;
     }
 
-    try {
+    const byIp = new Map<string, WifiSession>();
+    const apply = async (retryOf?: Set<string>) => {
+      byIp.clear();
       // Newest session wins an IP: two sign-ins at once can both commit, and one repeated IP
       // would make portal-service refuse the whole list.
-      const byIp = new Map<string, WifiSession>();
       for (const s of active) {
         const held = byIp.get(s.ip);
         if (inGuestSubnet(s.ip) && (!held || s.startedAt > held.startedAt)) byIp.set(s.ip, s);
@@ -83,14 +94,37 @@ export class WifiReconciler {
       const entries = new Map<string, AllowEntry>([...byIp].map(([ip, { mac, downKbps, upKbps }]) => [ip, { mac, ip, downKbps, upKbps }]));
       // A listed printer or phone keeps its address even if a guest session claims the same one.
       for (const d of await this.fixedDevices()) entries.set(d.ip, d);
+      if (entries.size) this.mayHaveGrants = true;
       await this.client.putAllowlist([...entries.values()]);
+      this.mayHaveGrants = entries.size > 0;
+      for (const s of byIp.values()) {
+        if (retryOf?.has(s.id)) this.experience?.markRetried("wifi",s.id);
+        this.experience?.finish("wifi", s.id);
+      }
+    };
+    try {
+      await apply();
     } catch (error) {
-      this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
+      // Re-read expiry and revocations before retrying. Keep usage accounting
+      // outside the retry so each counter is processed once per pass.
+      const transient = error instanceof TypeError || error instanceof TemporaryPortalError ||
+        (error instanceof Error && error.name === "TimeoutError");
+      const restored = transient && this.mayHaveGrants && await this.experience?.retry("wifi", async () => {
+        active = await this.endFinished(this.now());
+        await apply(new Set(Array.from(byIp.values(),s=>s.id)));
+        return true;
+      });
+      if (!restored) {
+        for (const s of byIp.values()) this.experience?.finish("wifi", s.id, false);
+        ok = false;
+        this.log.error({ error }, "Wi-Fi reconcile: could not push the allowlist to portal-service");
+      }
     }
 
     try {
       await this.collectUsage(active, now);
     } catch (error) {
+      ok = false;
       this.log.error({ error }, "Wi-Fi reconcile: could not read usage counters");
     }
 
@@ -103,6 +137,7 @@ export class WifiReconciler {
         this.log.error({ error }, "Wi-Fi reconcile: could not purge old usage");
       }
     }
+    return ok;
   }
 
   /** Listed devices at their fixed address, or the one they lease now; devices not on the network are skipped. */

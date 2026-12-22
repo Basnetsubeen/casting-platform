@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { registerAudit } from "../src/audit.js";
 import { base32, mfaKey, seal, stepAt, totp, unseal, verifyTotp } from "../src/mfa.js";
 import { hashPassword } from "../src/passwords.js";
+import { credentialVersion } from "../src/auth.js";
 import { registerUserRoutes } from "../src/user-routes.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -107,7 +108,7 @@ describe("hub sign-in with authenticator", () => {
 
   it("refuses sessions that skipped the code", async () => {
     const { app, admin, me } = await hub();
-    const legacy = app.jwt.sign({ sub: admin.id, username: admin.username, role: admin.role });
+    const legacy = app.jwt.sign({ sub: admin.id, username: admin.username, role: admin.role, version: credentialVersion(admin) });
     expect((await me(legacy)).statusCode).toBe(401);
   });
 

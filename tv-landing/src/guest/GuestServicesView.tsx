@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { isBack } from "../utils/mediaUrl";
-import { TileFrame, type TileViewProps } from "../views/TileListView";
+import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import type { RoomCommand, RoomState } from "./roomTv";
 import { SetupTvView } from "./SetupTvView";
 import { useRoomState } from "./useRoomState";

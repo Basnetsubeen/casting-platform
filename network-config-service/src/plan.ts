@@ -5,6 +5,13 @@ const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
 const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 const vid = z.number().int().min(1).max(4094);
+const pool = z
+  .object({ start: ip, end: ip, lease: z.number().int().min(60).max(604800) })
+  .strict()
+  .optional();
+const listName = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, "Use a name beginning with a letter, up to 32 characters");
 const schema = z
   .object({
     version: z.literal(2),
@@ -18,28 +25,63 @@ const schema = z
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
             subnet: net.optional(),
+            uplink: z
+              .object({
+                target: ip,
+                port: z.number().int().min(1).max(65535),
+                weight: z.number().int().min(1).max(100),
+                tier: z.number().int().min(1).max(4),
+              })
+              .strict()
+              .optional(),
+            qos: z
+              .object({
+                downKbps: z.number().int().min(1000).max(10000000),
+                upKbps: z.number().int().min(1000).max(10000000),
+                priorityKbps: z.number().int().min(100).max(10000000),
+              })
+              .strict()
+              .optional(),
+            preAuthHttps: z.array(ip).max(32).optional(),
             tags: z
-              .array(z.object({ id: vid, subnet: net }).strict())
+              .array(z.object({ id: vid, subnet: net, pool }).strict())
               .max(64)
               .optional(),
             staticWan: z
               .object({ address: net, gateway: ip, dns: z.array(ip).min(1).max(3) })
               .strict()
               .optional(),
-            pool: z
-              .object({ start: ip, end: ip, lease: z.number().int().min(60).max(604800) })
-              .strict()
-              .optional(),
+            pool,
             internet: z.boolean().optional(),
           })
           .strict(),
       )
       .min(3)
       .max(PHYSICAL_PORTS.length),
+    addressLists: z
+      .array(
+        z
+          .object({
+            name: listName,
+            entries: z
+              .array(z.union([ip, net]))
+              .min(1)
+              .max(64),
+          })
+          .strict(),
+      )
+      .max(32)
+      .optional(),
     routes: z
       .array(
         z
-          .object({ portId: id, destination: net, gateway: ip, metric: z.number().int().min(1).max(65535) })
+          .object({
+            portId: id,
+            destination: net,
+            alternate: ip.optional(),
+            gateway: ip,
+            metric: z.number().int().min(1).max(65535),
+          })
           .strict(),
       )
       .max(64),
@@ -48,6 +90,7 @@ const schema = z
         z
           .object({
             from: id,
+            destinationList: listName.optional(),
             to: id,
             protocol: z.enum(["tcp", "udp"]),
             port: z.number().int().min(1).max(65535),
@@ -118,11 +161,11 @@ export function checkPlan(c: PortsConfig): string[] {
     if (seen.has(key)) errors.push("Duplicate " + key);
     seen.add(key);
   }
-  for (const role of ["WAN", "HOTSPOT", "CORPORATE"])
-    if (ports.filter((p) => p.role === role).length !== 1)
-      errors.push(
-        "Assign exactly one " + ({ HOTSPOT: "guest", CORPORATE: "management" }[role] || role) + " port",
-      );
+  const wans = ports.filter((p) => p.role === "WAN");
+  if (!wans.length) errors.push("Assign at least one WAN port");
+  if (!ports.some((p) => p.role === "HOTSPOT")) errors.push("Assign at least one guest port");
+  if (ports.filter((p) => p.role === "CORPORATE").length !== 1)
+    errors.push("Assign exactly one management port");
   if (ports.filter((p) => p.role === "PMS").length > 1)
     errors.push("Only one dedicated PMS link is supported");
   const segments: { start: number; end: number; label: string }[] = [];
@@ -132,6 +175,10 @@ export function checkPlan(c: PortsConfig): string[] {
     once(name);
     const reject = (msg: string) => errors.push(name + " · " + msg);
     if (p.interfaceName !== name) reject("Invalid interface");
+    if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
+    if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
+    if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
+      reject("Set static addressing and a TCP health target for each WAN");
     const trunk = role === "VLAN_TRUNK";
     const access = !trunk && role !== "SPARE" && role !== "WAN";
     if (
@@ -144,7 +191,8 @@ export function checkPlan(c: PortsConfig): string[] {
     if (
       !!p.subnet !== access ||
       (role !== "WAN" && p.staticWan) ||
-      (p.pool && !["LAN", "IPTV", "CORPORATE"].includes(role)) ||
+      (p.preAuthHttps && role !== "HOTSPOT") ||
+      (p.pool && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role))
     )
       reject("Incompatible settings for " + role);
@@ -169,9 +217,10 @@ export function checkPlan(c: PortsConfig): string[] {
         );
       if (p.staticWan && (!host(numberOf(p.staticWan.gateway)) || numberOf(p.staticWan.gateway) === r.value))
         reject("Choose a different gateway on the WAN subnet");
-      if (p.pool) {
-        const start = numberOf(p.pool.start),
-          end = numberOf(p.pool.end);
+      const scope = p.pool ?? p.tags?.find((t) => t.subnet === cidr)?.pool;
+      if (scope) {
+        const start = numberOf(scope.start),
+          end = numberOf(scope.end);
         if (!host(start) || !host(end) || start > end || start <= r.start + 1)
           reject("DHCP range must be ordered, within the subnet and exclude its gateway");
       }
@@ -180,6 +229,39 @@ export function checkPlan(c: PortsConfig): string[] {
       segments.push({ ...r, label: name + " " + cidr });
     }
   }
+  for (const wan of wans) {
+    if (!wan.uplink || !wan.staticWan) continue;
+    const { target } = wan.uplink;
+    const addr = range(target + "/32");
+    if (
+      !addr.valid ||
+      segments.some(
+        (s) =>
+          addr.value >= s.start &&
+          addr.value <= s.end &&
+          (!s.label.startsWith(wan.portId + " ") ||
+            [s.start, s.end, numberOf(wan.staticWan!.address.split("/")[0])].includes(addr.value)),
+      )
+    )
+      errors.push(wan.portId + " · Use a unicast probe on this WAN or beyond its gateway");
+  }
+  for (const guest of ports.filter((p) => p.role === "HOTSPOT"))
+    for (const addr of guest.preAuthHttps ?? []) {
+      once(guest.portId + " HTTPS exception " + addr);
+      const n = numberOf(addr);
+      if (
+        !range(addr + "/32").valid ||
+        /^(10\.|100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.|192\.(0\.|168\.|88\.99\.)|198\.(1[89]\.|51\.100\.)|203\.0\.113\.)/.test(
+          addr,
+        ) ||
+        segments.some((s) => n >= s.start && n <= s.end) ||
+        routes.some((r) => {
+          const d = range(r.destination);
+          return n >= d.start && n <= d.end;
+        })
+      )
+        errors.push("Pre-login HTTPS requires a public, non-site IPv4 address");
+    }
   for (const [i, route] of routes.entries()) {
     const p = ports.find((p) => p.portId === route.portId);
     const link = p?.subnet ?? p?.staticWan?.address;
@@ -187,16 +269,35 @@ export function checkPlan(c: PortsConfig): string[] {
     const fail = (msg: string) => errors.push("Route " + (i + 1) + " · " + msg);
     if (!link || p?.role === "HOTSPOT") fail("Choose a static non-guest access port");
     else {
-      const r = range(link),
-        hop = numberOf(route.gateway);
-      if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : r.start + 1))
-        fail("Next hop must be another host on the selected link");
+      const r = range(link);
+      if (route.alternate === route.gateway) fail("Choose two distinct next hops");
+      for (const addr of [route.gateway, route.alternate]) {
+        if (!addr) continue;
+        const hop = numberOf(addr);
+        if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : r.start + 1))
+          fail("Next hop must be another host on the selected link");
+        if (p?.pool && hop >= numberOf(p.pool.start) && hop <= numberOf(p.pool.end))
+          fail("Next hop overlaps the DHCP pool");
+      }
     }
     if (!dest.valid || dest.start !== dest.value || dest.bits < 8)
       fail("Enter a destination network /8 to /32");
     if (segments.some((r) => dest.start <= r.end && dest.end >= r.start))
       fail("Destination overlaps a connected network");
     once("route " + route.destination + " metric " + route.metric);
+  }
+  const lists = new Map<string, ReturnType<typeof range>[]>();
+  for (const list of parsed.data.addressLists ?? []) {
+    once("address list " + list.name.toLowerCase());
+    const blocks = list.entries.map((entry) => range(entry.includes("/") ? entry : entry + "/32"));
+    blocks.sort((a, b) => a.start - b.start);
+    if (
+      blocks.some(
+        (b, i) => !b.valid || b.bits < 8 || b.value !== b.start || (i && blocks[i - 1].end >= b.start),
+      )
+    )
+      errors.push(list.name + " · Use distinct hosts or non-overlapping aligned /8 to /32 networks");
+    lists.set(list.name, blocks);
   }
   for (const [i, rule] of rules.entries()) {
     const from = ports.find((p) => p.portId === rule.from),
@@ -212,7 +313,13 @@ export function checkPlan(c: PortsConfig): string[] {
       errors.push(
         "Rule " + (i + 1) + " · Allow management to PMS, IPTV or LAN, or block an enabled internet service",
       );
-    once([rule.from, rule.to, rule.protocol, rule.port].join(" "));
+    if (rule.destinationList) {
+      const blocks = lists.get(rule.destinationList);
+      const target = to?.subnet && range(to.subnet);
+      if (!blocks || (target && blocks.some((b) => b.start < target.start || b.end > target.end)))
+        errors.push("Rule " + (i + 1) + " · Choose a valid list within the destination network");
+    }
+    once([rule.from, rule.to, rule.protocol, rule.port, rule.destinationList ?? "*"].join(" "));
   }
   return errors;
 }

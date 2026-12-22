@@ -5,7 +5,7 @@ import { requireAnyPermission } from "../auth.js";
 import { guestAccess } from "./guest-access.js";
 import type { ChannelHealth } from "./routes.js";
 
-const target = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
+const target = z.object({ traceId: z.string().uuid().optional(), channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
 const reason = z.enum(["tune_failed", "no_signal"]);
 const schema = z.discriminatedUnion("event", [
   target.extend({ event: z.literal("started") }).strict(),
@@ -22,6 +22,8 @@ type Summary = {
   unavailable: number;
   lastSourceError: { source: Report["source"]; reason: z.infer<typeof reason>; at: string } | null;
 };
+const playerBin = () => ({ started:0, unavailable:0, fallback:0, at:0 });
+export const playerWindow = () => ({ current:playerBin(), previous:playerBin() });
 const windowMs = 60 * 60_000;
 const capacity = 12_000;
 const empty = (): Summary => ({ starts: 0, backupStarts: 0, fallbackSwitches: 0, unavailable: 0, lastSourceError: null });
@@ -36,6 +38,21 @@ export class IptvPlaybackDiagnostics {
   record(report: Report) {
     this.samples[this.cursor] = { at: this.now(), report };
     this.cursor = (this.cursor + 1) % capacity;
+  }
+
+  windows(allowed: Set<string>, now: number) {
+    const rows = new Map<string, ReturnType<typeof playerWindow>>();
+    for (const sample of this.samples) {
+      if (!sample || sample.at > now || sample.at <= now - 30*60_000) continue;
+      const { channelId, event } = sample.report;
+      if (!allowed.has(channelId) || event === "source_error") continue;
+      const row = rows.get(channelId) ?? playerWindow();
+      const bin = sample.at > now - 15*60_000 ? row.current : row.previous;
+      bin[event]++;
+      bin.at = Math.max(bin.at, sample.at);
+      rows.set(channelId, row);
+    }
+    return rows;
   }
 
   view(allowed: Set<string>) {
@@ -92,7 +109,11 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     if (!channel?.isActive || (parsed.data.source === "backup" && !channel.backupSource)) {
       return reply.notFound("Channel is unavailable");
     }
-    diagnostics.record(parsed.data);
+    const {traceId,...report}=parsed.data;
+    if (traceId && (report.event==="started" || report.event==="unavailable")) {
+      app.experience?.finish("iptv",JSON.stringify([report.channelId,req.ip,traceId]),report.event==="started");
+    }
+    diagnostics.record(report);
     return reply.code(204).send();
   });
 

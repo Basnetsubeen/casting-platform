@@ -15,10 +15,12 @@ def digest(file):
     return checksum.hexdigest()
 
 
-def validate(source, root, record=False):
-    staged = root / "opt/iptv-hls"
-    unit = Path("etc/systemd/system/iptv-hls.service")
-    command = "ExecStart=/usr/local/bin/node /opt/iptv-hls/dist/index.js"
+def validate(source, root, record=False, *, service="iptv-hls"):
+    if service not in ("iptv-hls", "iptv-probe"):
+        raise ValueError("Unknown IPTV service")
+    staged = root / "opt" / service
+    unit = Path("etc/systemd/system") / f"{service}.service"
+    command = f"ExecStart=/usr/local/bin/node /opt/{service}/dist/index.js"
     if command not in (root / unit).read_text().splitlines():
         raise ValueError("IPTV worker must use the bundled Node runtime")
     for name in ("package.json", "package-lock.json"):
@@ -32,7 +34,7 @@ def validate(source, root, record=False):
     if Path("index.js") not in expected or expected != actual:
         raise ValueError(f"IPTV module mismatch, missing {sorted(expected-actual)}, unexpected {sorted(actual-expected)}")
     inputs = sources + [source / name for name in ("tsconfig.json", "package.json", "package-lock.json",
-                                                   "deploy/iptv-hls.service")]
+                                                   f"deploy/{service}.service")]
     files = [root / unit, root / "usr/local/bin/node"] + [output / name for name in sorted(actual)]
     manifest = {
         "inputs": {str(p.relative_to(source)): digest(p) for p in inputs},
@@ -54,6 +56,8 @@ if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] not in ("record", "check"):
         raise SystemExit("Usage: iptv_payload.py record|check STAGING_ROOT")
     try:
-        validate(Path(__file__).resolve().parents[2] / "iptv-hls", Path(sys.argv[2]), sys.argv[1] == "record")
+        for name in ("iptv-hls", "iptv-probe"):
+            validate(Path(__file__).resolve().parents[2] / name, Path(sys.argv[2]),
+                     sys.argv[1] == "record", service=name)
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc))

@@ -1,0 +1,5 @@
+**
+!deployment/services/agent.mjs
+!pms-service/package*.json
+!pms-service/tsconfig.json
+!pms-service/src/**

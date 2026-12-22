@@ -1,4 +1,6 @@
 """Exercise a dedicated HLS process on the disposable four-port QA guest only."""
+from concurrent.futures import ThreadPoolExecutor
+import argparse
 import http.client
 import json
 import os
@@ -6,7 +8,6 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -24,7 +25,7 @@ def counters():
     return sum(values), values[3] + values[4]
 
 
-def exercise(dist, target):
+def exercise(dist, target, independent=False, silent_kind="RADIO"):
     root = Path(target)
     sock = str(root / "worker.sock")
     children = []
@@ -38,6 +39,7 @@ def exercise(dist, target):
         return child
 
     def query(path, body=None):
+        # Keep transport behaviour identical for both sampling modes.
         conn = Local(sock, timeout=5)
         try:
             conn.request("PUT" if body else "GET", path, json.dumps(body) if body else None,
@@ -81,7 +83,8 @@ def exercise(dist, target):
             raw = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
                                            "-of", "json", "pipe:0"], input=data, timeout=20)
             codecs = {s["codec_name"] for s in json.loads(raw)["streams"]}
-            assert codecs == ({"aac", "h264"} if name == "tv" else {"aac"}), (name, codecs)
+            video = name == "tv" or (name == "silent" and silent_kind == "TV")
+            assert codecs == ({"aac", "h264"} if video else {"aac"}), (name, codecs)
 
     try:
         worker = spawn("/usr/local/bin/node", str(dist / "index.js"), start_new_session=True,
@@ -123,24 +126,53 @@ def exercise(dist, target):
         verify({n: media(n, lists[n][-1]) for n in names})
         last = {n: segments(playlist(n))[-1] for n in names}
         print("Primary ready", seen, "cut after", last, flush=True)
-        fault = time.monotonic()
-        cut.set()
-        start("silent", "RADIO")
+        def read_backup(name):
+            text = playlist(name)
+            nums = segments(text)
+            if not nums or (name in last and (nums[-1] <= last[name] or b"#EXT-X-DISCONTINUITY\n" not in text)):
+                return None
+            data = media(name, nums[-1])
+            return data, nums[-1], round(time.monotonic() - fault, 3)
+
+        def player(name):
+            # Open each connection and read the healthy programme before
+            # the cut, as a real TV or radio would do.
+            assert segments(playlist(name))
+            barrier.wait(15)
+            assert cut.wait(15)
+            while time.monotonic() - fault < 40:
+                result = read_backup(name)
+                if result:
+                    return result
+                time.sleep(.12)
+            raise AssertionError(name + " did not switch")
+
         ready, samples, switched = {}, {}, {}
-        while len(ready) < 3:
-            for name in names + ["silent"]:
-                if name in ready:
-                    continue
-                text = playlist(name)
-                nums = segments(text)
-                if not nums or (name in last and (nums[-1] <= last[name] or b"#EXT-X-DISCONTINUITY\n" not in text)):
-                    continue
-                samples[name] = media(name, nums[-1])
-                switched[name] = nums[-1]
-                ready[name] = round(time.monotonic() - fault, 3)
-                print("Backup media", name, ready[name], "seconds", flush=True)
-            assert time.monotonic() - fault < 40, ready
-            time.sleep(.12)
+        def record(name, result):
+            samples[name], switched[name], ready[name] = result
+            print("Backup media", name, ready[name], "seconds", flush=True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            if independent:
+                barrier = threading.Barrier(3)
+                players = {name: pool.submit(player, name) for name in names}
+                barrier.wait(15)
+            fault = time.monotonic()
+            cut.set()
+            start("silent", silent_kind)
+            while len(ready) < 3:
+                for name in names + ["silent"]:
+                    if name in ready:
+                        continue
+                    if independent and name in players:
+                        if players[name].done():
+                            record(name, players[name].result())
+                        continue
+                    result = read_backup(name)
+                    if result:
+                        record(name, result)
+                assert time.monotonic() - fault < 40, ready
+                time.sleep(.12)
         verify(samples)
         rows = json.loads(query("/status")[1])["channels"]
         assert len(rows) == 3 and all(r.get("failover") and r["state"] == "ready" for r in rows), rows
@@ -153,7 +185,7 @@ def exercise(dist, target):
         busy = round(100 * (1 - (after[1] - before[1]) / (after[0] - before[0])), 1)
         assert all(p.poll() is None for p in load) and busy >= 70, busy
         assert thread.is_alive() and tx.poll() is None
-        print("RESULT", json.dumps(dict(cpuBusy=busy, primarySeconds=seen, backupSeconds=ready)), flush=True)
+        print("RESULT", json.dumps(dict(cpuBusy=busy, silentKind=silent_kind, primarySeconds=seen, backupSeconds=ready)), flush=True)
     finally:
         stopped.set()
         for child in reversed(children):
@@ -178,6 +210,12 @@ if __name__ == "__main__":
     assert not Path("/etc/casting-monitor-webhook.json").exists()
     for i in range(1, 5):
         assert Path(f"/sys/class/net/port{i}/address").read_text().strip() == f"52:54:00:00:11:0{i}"
-    dist = Path(sys.argv[1] if len(sys.argv) > 1 else "/opt/iptv-hls/dist")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dist", type=Path, nargs="?", default=Path("/opt/iptv-hls/dist"))
+    parser.add_argument("--independent", action="store_true",
+                        help="Poll TV and radio concurrently while tuning the silent channel")
+    parser.add_argument("--silent-kind", choices=("TV", "RADIO"), default="RADIO",
+                        help="Type of channel tuned after the primary is cut")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="/run") as work:
-        exercise(dist, work)
+        exercise(args.dist, work, independent=args.independent, silent_kind=args.silent_kind)

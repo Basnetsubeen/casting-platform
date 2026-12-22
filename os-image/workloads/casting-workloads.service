@@ -1,0 +1,29 @@
+[Unit]
+Description=Approved site container manager
+After=docker.service
+Wants=docker.service
+Before=casting-platform.service
+RequiresMountsFor=/srv/casting
+
+[Service]
+ExecStart=/usr/local/sbin/casting-workloads serve
+RuntimeDirectory=casting-workloads
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/srv/casting
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

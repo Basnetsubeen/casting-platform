@@ -57,13 +57,20 @@ export const operation = z
       ctx.addIssue({ code: "custom", message: "The backup must differ from the primary source." });
   });
 export type Operation = z.infer<typeof operation>;
+// Internal only. Deliberately excluded from the public operation schema.
+export const repairService = z.enum(["feeds","iptv-probe","iptv-hls","portal-service"]);
+export const repair = z.strictObject({
+  kind: z.literal("repair"), service: repairService, simulated: z.boolean(),
+  version: z.number().int().positive(), incident: z.string().min(1).max(80),
+});
+export type Repair = z.infer<typeof repair>;
 export const delivery = z
   .object({
     id: z.guid(),
     hotelId: z.string(),
     actor: z.string().min(1).max(80),
     expires: z.string().datetime(),
-    payload: z.union([operation, action, siteTask]),
+    payload: z.union([operation, action, repair, siteTask]),
   })
   .strict();
 export const result = z

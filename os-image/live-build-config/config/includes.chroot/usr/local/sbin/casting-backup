@@ -32,6 +32,7 @@ MEDIA_TYPES = {
 }
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 MEDIA_NAME = re.compile(UUID + r"\.(mp4|m4a|aac|mp3|jpg|png|webp|pdf)")
+AGE = "/usr/local/bin/age" if Path("/usr/local/bin/age").is_file() else "age"
 BACKUP_NAME = re.compile(r"casting-\d{8}T\d{6}Z-[0-9a-f]{12}\.tar\.age")
 MEDIA_SQL = (
     """SELECT COALESCE(json_agg(json_build_array(id,mime,bytes) ORDER BY id),'[]')"""
@@ -332,7 +333,7 @@ def encrypted_backup(compose, destination, recipients, database, gateway, media,
     total = database.stat().st_size + len(gateway) + sum(media.values())
     free_space(destination, total + (len(media) + 3) * 1024 + total // 500 + MIB)
     try:
-        encrypt = ["age"]
+        encrypt = [AGE]
         for recipient in recipients:
             encrypt.extend(["-r", recipient])
         with partial.open("xb") as out, pipe(encrypt, stdin=subprocess.PIPE, stdout=out) as enc:
@@ -359,6 +360,18 @@ def gateway_defaults(args, data):
     return json.loads(capture(["node", "--input-type=module", "-e", GATEWAY_VALIDATE, str(args.gateway_tools)], input=data))
 
 
+def check_recipients(recipients, required):
+    # Every recipient can recover the entire archive. Never add a classical fallback to PQ backups.
+    def matches(pattern):
+        return bool(recipients) and all(isinstance(r, str) and re.fullmatch(pattern, r) for r in recipients)
+    if not isinstance(required, bool):
+        raise BackupError("require_post_quantum must be a boolean")
+    if matches(r"age1pq1[0-9a-z]{1952}"):
+        return
+    if required or Path("/etc/rauc/release-pq.pem").exists() or not matches(r"age1[0-9a-z]{58}"):
+        raise BackupError("Use matching age recipients for backup and verification. Hybrid mode requires age1pq1 keys.")
+
+
 def create(args, compose, stage):
     config = json.loads(args.config.read_text())
     backup_dir = Path(config["directory"])
@@ -380,8 +393,7 @@ def create(args, compose, stage):
     recipients = [config["recipient"]]
     if "verification_recipient" in config:
         recipients.append(config["verification_recipient"])
-    if not all(isinstance(r, str) and re.fullmatch(r"age1[0-9a-z]{58}", r) for r in recipients):
-        raise BackupError("Configure valid native age public recipients")
+    check_recipients(recipients, config.get("require_post_quantum", False))
     compose.verify_target()
     gateway = args.gateway_config.read_bytes()
     gateway_defaults(args, gateway)
@@ -415,7 +427,7 @@ def create(args, compose, stage):
 
 def read_backup(archive_path, identity, stage):
     extracted = {}
-    with pipe(["age", "-d", "-i", str(identity), str(archive_path)], stdout=subprocess.PIPE) as dec:
+    with pipe([AGE, "-d", "-i", str(identity), str(archive_path)], stdout=subprocess.PIPE) as dec:
         with tarfile.open(fileobj=dec.stdout, mode="r|") as archive:
             names = set()
             for member in archive:

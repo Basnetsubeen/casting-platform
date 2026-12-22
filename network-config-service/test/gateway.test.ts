@@ -29,6 +29,59 @@ function plan() {
   return c;
 }
 describe("Gateway", () => {
+  it("reserves guest DHCP for dnsmasq and limits passthrough to external hosts", () => {
+    const c = plan();
+    c.ports[1].pool = { start: "172.20.0.5", end: "172.20.1.15", lease: 3600 };
+    c.ports[1].preAuthHttps = ["8.8.8.8"];
+    expect(checkPlan(c)).toEqual([]);
+    expect(
+      generateNetworkdFiles(c, zones).find((f) => f.filename === "10-port2.network")!.content,
+    ).not.toContain("DHCPServer");
+    for (const bad of [
+      "169.254.169.254",
+      "10.15.0.10",
+      "192.168.0.1",
+      "127.0.0.1",
+      "0.0.0.0",
+      "100.64.1.1",
+      "172.31.1.1",
+      "224.0.0.1",
+      "8.8.8.8/24",
+    ]) {
+      c.ports[1].preAuthHttps = [bad];
+      expect(checkPlan(c).length).toBeGreaterThan(0);
+    }
+  });
+  it("keeps VLAN scopes independent and confines list-based exceptions", () => {
+    const c = plan(),
+      trunk = c.ports[2];
+    trunk.vlanIds.push(3601);
+    trunk.tags!.push({
+      id: 3601,
+      subnet: "10.112.0.0/24",
+      pool: { start: "10.112.0.10", end: "10.112.0.19", lease: 7200 },
+    });
+    c.addressLists = [{ name: "PMS", entries: ["10.15.0.7", "10.15.0.16/28"] }];
+    c.rules![0].destinationList = "PMS";
+    c.routes![0].alternate = "10.15.0.3";
+    expect(checkPlan(c)).toEqual([]);
+    const file = (name: string) =>
+      generateNetworkdFiles(c, zones).find((f) => f.filename === name + ".network")!.content;
+    expect(file("20-vlan3601")).toContain("PoolOffset=10\nPoolSize=10\nDefaultLeaseTimeSec=7200");
+    expect(file("20-vlan3600")).not.toContain("DHCPServer");
+    expect(file("10-port4")).toContain("MultiPathRoute=10.15.0.2@port4 1\nMultiPathRoute=10.15.0.3@port4 1");
+    expect(generateNftablesRuleset(c, zones)).toContain(
+      "ip daddr { 10.15.0.7, 10.15.0.16/28 } tcp dport 9000 accept",
+    );
+    for (const bad of ["10.16.0.7", "10.15.0.17", "10.15.0.7; accept", "10.15.0.14/28"]) {
+      c.addressLists[0].entries[0] = bad;
+      expect(checkPlan(c).length).toBeGreaterThan(0);
+    }
+    c.addressLists = [];
+    c.routes![0].alternate = "10.15.0.2";
+    trunk.tags![1].pool!.start = "10.112.0.1";
+    expect(checkPlan(c)).toHaveLength(3);
+  });
   let dir: string;
   const run = vi.fn(async () => ({ stdout: "", stderr: "" }));
   const service = () =>
@@ -98,6 +151,37 @@ describe("Gateway", () => {
       );
       expect(!!(await g.state()).draft).toBe(action === "revert");
     }
+  });
+  it("applies and reverts firewall policy without interrupting portal or networkd", async () => {
+    const g = service();
+    const actor = "admin";
+    const initial = plan();
+    await g.run({ action: "apply", actor, base: (await g.state()).base, plan: initial });
+    const saved = await g.state();
+    await g.run({ action: "confirm", actor, base: saved.base, changeId: saved.pending!.id });
+    const next = structuredClone(saved.config);
+    next.rules![1].port = 8080;
+    next.addressLists = [{ name: "PMS", entries: ["10.15.0.7"] }];
+    next.rules![0].destinationList = "PMS";
+    run.mockClear();
+    const change = () => g.run({ action: "apply", actor, base: saved.base, plan: next });
+    expect((await change()).status).toBe(200);
+    const trial = await g.state();
+    expect(trial.config).toEqual(next);
+    await service().run({ action: "revert", actor, base: trial.base, changeId: trial.pending!.id });
+    expect((await g.state()).config).toEqual(saved.config);
+    const nft = join(dir, "gateway.nft");
+    const pair = [["nft", ["-c", "-f", nft + ".staged"]], ["nft", ["-f", nft]]];
+    expect(run.mock.calls).toEqual([...pair, ...pair]);
+    run.mockClear();
+    run.mockResolvedValueOnce({ stdout: "", stderr: "" }).mockRejectedValueOnce(Error("commit failed"));
+    expect((await change()).status).toBe(500);
+    expect(run.mock.calls).toEqual([...pair, ...pair]);
+    expect((await g.state()).config).toEqual(saved.config);
+    expect((await g.state()).pending).toBeNull();
+    next.routes![0].metric = 31;
+    expect((await change()).status).toBe(200);
+    expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
   });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { GuideSync } from "./GuideSync";
 import { api } from "../../lib/api";
 import { useNetworkPorts } from "../../hooks/useNetworkPorts";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -159,6 +160,7 @@ export default function IptvPanel() {
     <section>
       <h2 style={{ marginTop: 0 }}>IPTV and radio</h2>
       <p className="muted">Turn on Live TV in a TV class to show this lineup to guests.</p>
+      {token && manage && <GuideSync token={token}/>}
       <div aria-live="polite">
         {error && <p className="notice notice-error" role="alert">{error}</p>}
         {notice && <p className="notice notice-ok" role="status">{notice}</p>}

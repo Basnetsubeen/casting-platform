@@ -33,10 +33,15 @@ export function parseNeigh(json: string): Map<string, string> {
 /** `tc -s -j class show`: class minor (tc prints it in hex) → bytes sent through the class. */
 export function parseTcClassStats(json: string): Map<number, number> {
   const out = new Map<number, number>();
+  // Some iproute2 builds still print HTB class statistics as text under -j.
+  for (const match of json.matchAll(/^class htb 1:([0-9a-f]+) [^\n]*\n\s*Sent (\d+) bytes/gim)) {
+    out.set(parseInt(match[1], 16), Number(match[2]));
+  }
   for (const raw of parseJsonArray(json)) {
-    const e = raw as { handle?: string; stats?: { bytes?: number } };
+    const e = raw as { handle?: string; bytes?: number; stats?: { bytes?: number } };
     const minor = e.handle?.split(":")[1];
-    if (minor && typeof e.stats?.bytes === "number") out.set(parseInt(minor, 16), e.stats.bytes);
+    const bytes = e.bytes ?? e.stats?.bytes;
+    if (minor && typeof bytes === "number") out.set(parseInt(minor, 16), bytes);
   }
   return out;
 }

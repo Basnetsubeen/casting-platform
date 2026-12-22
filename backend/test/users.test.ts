@@ -48,3 +48,19 @@ describe("user store", () => {
     expect(rows.map((r) => r.route)).toEqual(["/c", "/b"]);
   });
 });
+
+it("commissions a site with a salt and verifier only and never restores the bootstrap password over an existing account", async () => {
+  const store = new MemoryUserStore();
+  const {hashPassword} = await import("../src/passwords.js");
+  const password = "initial password for QA";
+  const setting = (await hashPassword(password)).split("$").slice(1).join(":");
+  await expect(ensureBootstrapAdmin(store,"admin","", "invalid",true)).rejects.toThrow();
+  await expect(ensureBootstrapAdmin(store,"admin","admin123","",true)).rejects.toThrow();
+  await expect(ensureBootstrapAdmin(store,"admin",password,setting,true)).rejects.toThrow();
+  expect(await ensureBootstrapAdmin(store,"admin","",setting,true)).toBe(true);
+  const user = (await store.findByUsername("admin"))!;
+  expect(await verifyPassword(password,user.passwordHash)).toBe(true);
+  await store.update(user.id,{passwordHash:await hashPassword("new controller password")});
+  expect(await ensureBootstrapAdmin(store,"admin","",setting,true)).toBe(false);
+  expect(await verifyPassword(password,(await store.findById(user.id))!.passwordHash)).toBe(false);
+});

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Early boot and rescue. Only the two systemd TPM slots provisioned for this disk.
+set -euo pipefail
+case "${1:-}" in
+  casting-state) [[ $# = 1 ]]; disk=/dev/disk/by-partlabel/casting-state ;;
+  casting-rescue) [[ $# = 2 ]]; disk=$2 ;;
+  *) exit 2 ;;
+esac
+[[ $EUID = 0 && -b $disk ]]
+cryptsetup isLuks --type luks2 "$disk"
+for attempt in {1..50}; do
+  [[ ! -c /dev/tpmrm0 ]] || break
+  sleep .1
+done
+for id in 0 1; do
+  if cryptsetup open --type luks2 --token-only --token-type systemd-tpm2 --token-id "$id" "$disk" "$1" </dev/null; then
+    echo "Unlocked $1 with TPM token $id"
+    exit 0
+  fi
+done
+[[ $1 = casting-state ]] || exit 1
+# Preserve normal console prompting, timeouts and systemd password-agent interaction.
+exec /lib/systemd/systemd-cryptsetup attach casting-state "$disk" - luks

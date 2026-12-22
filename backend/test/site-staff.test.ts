@@ -105,7 +105,12 @@ it("shows site staff only their own hotels, with the rights both sides allow", a
     expect((await get("/api/site/hotels/per-1")).statusCode).toBe(403);
 
     // Fleet-wide routes stay closed.
-    for (const url of ["/api/fleet/hotels", "/api/fleet/hotels/syd-1", "/api/fleet/hotel-names", "/api/users"])
+    for (const url of [
+      "/api/fleet/hotels", "/api/fleet/hotels/syd-1", "/api/fleet/hotel-names", "/api/users",
+      "/api/fleet/guest-history", "/api/fleet/journeys", "/api/fleet/journeys/syd-1", "/api/fleet/quality",
+      "/api/fleet/hotels/portfolio/tree", "/api/fleet/hotels/portfolio/resources", "/api/fleet/hotels/portfolio/security",
+      "/api/fleet/hotels/portfolio/licenses", "/api/fleet/hotels/syd-1/access",
+    ])
       expect((await get(url)).statusCode, url).toBe(403);
     // Other roles can't use the site routes.
     for (const role of ["ADMINISTRATOR", "VIEWER"] as const)

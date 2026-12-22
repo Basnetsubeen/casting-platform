@@ -77,7 +77,56 @@ it("rechecks after reconnect, ignores a late answer and cancels checks on exit",
   late(new Response(null, { status: 401 }));
   await advance();
   expect(screen.getByText("Ready to cast")).toBeTruthy();
-  fireEvent.click(screen.getByText("Enter another code"));
+  api.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fireEvent.click(screen.getByText("End access on this device"));
   await advance(130000);
-  expect(api).toHaveBeenCalledTimes(3);
+  expect(api).toHaveBeenCalledTimes(4);
+  expect(api.mock.calls[3][0]).toContain("/api/sessions/demo/end");
+  expect(api.mock.calls[3][1]).toMatchObject({ method: "POST", headers: {
+    Authorization: "Bearer test", "x-guest-device-id": "mobile" } });
+  expect(screen.getByText(/discovery access ended/)).toBeTruthy();
+  expect((screen.getByPlaceholderText("••••") as HTMLInputElement).value).toBe("");
+  expect(window.location.search).not.toContain("code=");
+});
+
+it("expires access locally even when the phone is offline", async () => {
+  const api = vi.fn().mockResolvedValueOnce(json({ ...packet, expiresAt: new Date(Date.now() + 12000).toISOString() }))
+    .mockResolvedValueOnce(json(packet));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  fireEvent(window, new Event("offline"));
+  await advance(12000);
+  expect(screen.getByText("Check your room code")).toBeTruthy();
+  fireEvent(window, new Event("online"));
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the current session for retry if revocation is not confirmed", async () => {
+  const api = vi.fn().mockResolvedValueOnce(json(packet)).mockResolvedValueOnce(json(packet))
+    .mockRejectedValueOnce(Error()).mockResolvedValueOnce(json(packet));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  fireEvent.click(screen.getByText("End access on this device"));
+  await advance();
+  expect(screen.getByRole("alert").textContent).toContain("Could not confirm");
+  expect(screen.queryByText(/access ended/)).toBeNull();
+  api.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fireEvent.click(screen.getByText("End access on this device"));
+  await advance();
+  expect(screen.getByText(/access ended/)).toBeTruthy();
+  expect(api.mock.calls.filter(([url]) => url.endsWith("/api/pair"))).toHaveLength(1);
+});
+
+it("waits for a slow discovery check without repeating the pairing request", async () => {
+  let finish!: (r: Response) => void;
+  const api = vi.fn().mockResolvedValueOnce(json(packet))
+    .mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  await advance(15000);
+  expect(api.mock.calls[1][1].signal.aborted).toBe(false);
+  finish(json(packet));
+  await advance();
+  expect(screen.getByText("Ready to cast")).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(2);
 });

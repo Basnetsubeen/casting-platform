@@ -65,7 +65,7 @@ async function main(): Promise<void> {
     portalUrl = guestNetFrom(await readPorts()).portalUrl;
   };
   await refreshUrl().catch(() => undefined);
-  const responder = buildResponder(() => portalUrl);
+  const responder = buildResponder(ip => enforcer.portalUrl(ip) ?? portalUrl);
   await responder.listen({ port: responderPort, host: dryRun ? "127.0.0.1" : "0.0.0.0" });
 
   const shutdown = async () => {

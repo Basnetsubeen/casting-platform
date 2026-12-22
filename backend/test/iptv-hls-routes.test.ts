@@ -1,3 +1,4 @@
+import { Experience } from "../src/alerts/experience.js";
 import { Readable } from "node:stream";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -5,6 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
 import type { HlsClient } from "../src/iptv/hls-client.js";
+import { registerIptvPlayback } from "../src/iptv/playback.js";
 import { registerIptvHls } from "../src/iptv/hls-routes.js";
 import { noHealth, type ChannelHealth } from "../src/iptv/routes.js";
 import { buildTestApp } from "./helpers.js";
@@ -39,6 +41,8 @@ const db = {
   },
 };
 const hls = {
+  prefer: vi.fn(async () => true),
+  status: vi.fn(async () => ({channels:[{id:"c1",state:"failed"}]})),
   start: vi.fn(async () => "started"),
   stop: vi.fn(async () => {}),
   fetchFile: vi.fn(async () => ({ status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\n"]) })),
@@ -63,6 +67,7 @@ beforeEach(async () => {
   ({ app } = await buildTestApp((a) => {
     a.decorate("wifi", store);
     a.decorate("portal", new FakePortal());
+    registerIptvPlayback(a,db as unknown as PrismaClient,health);
     routes = registerIptvHls(a, db as unknown as PrismaClient, health, hls as unknown as HlsClient, { now: () => t });
   }));
 });
@@ -70,6 +75,39 @@ const session = (method: "TERMS" | "CODE") => store.startSession({
   mac: MAC, ip: GUEST_IP, method, planId: "p", codeId: null, downKbps: 1, upKbps: 1, startedAt: new Date(), expiresAt: new Date(Date.now() + 3600_000),
 });
 const watch = (remoteAddress: string, channelId = "c1") => app.inject({ method: "POST", url: "/api/iptv/watch", payload: { channelId }, remoteAddress });
+it("confirms a recovered tune only on one matching player receipt, bound to address and channel",async()=>{
+  const x=app.experience=new Experience();
+  const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="iptv");
+  hls.start.mockResolvedValueOnce("down");
+  const watch=()=>app.inject({method:"POST",url:"/api/iptv/watch?measure=1",remoteAddress:TV_IP,payload:{channelId:"c1"}});
+  const {traceId}= (await watch()).json();
+  expect(traceId).toBeTruthy();
+  expect(stats()).toMatchObject({pending:1,confirmed:0,restored:1});
+  const play=(remoteAddress=TV_IP,channelId="c1",id=traceId)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
+    payload:{event:"started",channelId,source:"primary",traceId:id}});
+  await play("10.20.0.6");
+  await play(TV_IP,"c2");
+  expect((await play(TV_IP,"c1","invalid")).statusCode).toBe(400);
+  expect(stats()?.confirmed).toBe(0);
+  expect((await play()).statusCode).toBe(204);
+  await play();
+  expect(stats()).toMatchObject({pending:0,confirmed:1,recovered:1});
+  hls.start.mockResolvedValueOnce("no-interface");
+  expect((await watch()).statusCode).toBe(503);
+  expect(stats()).toMatchObject({failed:1,retried:1});
+});
+it("attributes HLS trouble only via an enrolled TV token",async()=>{
+  const x=app.experience=new Experience();
+  const role={findUnique:vi.fn(async()=>({id:"tv",lastSeen:new Date(),room:{roomNumber:"201",isActive:true}}))};
+  Object.assign(db,{roomTv:role});
+  for(const headers of [{},{"x-room-tv":"a".repeat(64)}]){
+    hls.start.mockResolvedValueOnce("no-interface");
+    expect((await app.inject({method:"POST",url:"/api/iptv/watch?measure=1&room=999",payload:{channelId:"c1"},remoteAddress:TV_IP,headers})).statusCode).toBe(503);
+  }
+  x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"});
+  expect(x.fleet([{number:"201",active:true},{number:"999",active:true}])?.events.map(e=>e.room)).toEqual(expect.arrayContaining(["201",null]));
+  expect(role.findUnique).toHaveBeenCalledTimes(1);
+});
 const live = (url: string, remoteAddress: string) => app.inject({ url, remoteAddress });
 
 it("lists hide source and non-playable channels; the guide is limited to them", async () => {
@@ -305,6 +343,19 @@ it("the retry waits until the freed channel has stopped", async () => {
   hls.stop.mockReset();
 });
 
+it("retries only failed streams with a recent active viewer", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  expect(await routes.recover()).toBe(false);
+  await live(url, TV_IP);
+  hls.status.mockResolvedValueOnce({channels:[{id:"c1",state:"ready"}]});
+  expect(await routes.recover()).toBe(false);
+  expect(await routes.recover()).toBe(true);
+  t += 30_000;
+  expect(await routes.recover()).toBe(false);
+  expect(hls.start).toHaveBeenCalledTimes(2);
+  expect(hls.stop).not.toHaveBeenCalled();
+});
+
 it("viewers() on the registration counts recent /live fetches", async () => {
   const { url } = (await watch(TV_IP)).json();
   expect(routes.viewers()).toBe(0);
@@ -350,4 +401,55 @@ it("turning a channel's conversion off ends its playlist", async () => {
 it("the lineup query selects convert", async () => {
   await app.inject({ url: "/api/iptv/hls/channels", remoteAddress: TV_IP });
   expect(db.iptvChannel.findMany.mock.calls[0][0]).toMatchObject({ select: { convert: true } });
+});
+
+it("coalesces concurrent viewers on an existing channel and keeps feed names private",async()=>{
+  const source=rows[0].source;
+  const backupSource="udp://239.1.1.2:1234";
+  const prior=health.view;
+  Object.assign(rows[0],{backupSource});
+  try {
+    const {url}=(await watch(TV_IP)).json();
+    health.view=c=>({...prior(c),qualitySwitch:"backup"});
+    plansOverride=()=>({playsOn:"all",order:[backupSource,source],aac:()=>true,convert:()=>false});
+    const responses=await Promise.all(Array.from({length:100},()=>live(url,TV_IP)));
+    expect(responses.every(r=>r.statusCode===200 && !r.body.includes("239."))).toBe(true);
+    expect(hls.prefer).toHaveBeenCalledTimes(1);
+    expect(hls.prefer).toHaveBeenCalledWith("c1",source,backupSource);
+    t+=11000;
+    plansOverride=()=>({playsOn:"all",order:[source],aac:()=>true,convert:()=>false});
+    await live(url,TV_IP);
+    expect(hls.prefer).toHaveBeenCalledTimes(1);
+  } finally {health.view=prior;rows[0].backupSource=null;}
+});
+
+it("shares only the outstanding playlist request across authorised rooms", async () => {
+  const viewers = await Promise.all(Array.from({ length: 64 }, async (_, i) => {
+    const ip = "10.20.1." + (i + 1);
+    return { ip, url: (await watch(ip)).json().url };
+  }));
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  hls.fetchFile.mockImplementationOnce(async () => {
+    await wait;
+    return { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\nseg1.ts\n"]) };
+  });
+  db.iptvChannel.findUnique.mockClear();
+  const pending = viewers.map(v => live(v.url, v.ip).then(res => res));
+  try {
+    expect((await live(viewers[0].url, viewers[1].ip)).statusCode).toBe(403);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(hls.fetchFile).toHaveBeenCalledTimes(1);
+    expect(db.iptvChannel.findUnique).toHaveBeenCalledTimes(1);
+  } finally { release(); }
+  for (const res of await Promise.all(pending)) expect(res.body).toBe("#EXTM3U\nseg1.ts\n");
+  expect((await live(viewers[0].url, viewers[0].ip)).body).toBe("#EXTM3U\n");
+  expect(hls.fetchFile).toHaveBeenCalledTimes(2);
+});
+
+it("drops oversized playlist responses without poisoning the next request", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  hls.fetchFile.mockResolvedValueOnce({ status: 200, headers: {}, body: Readable.from([Buffer.alloc(65536), "x"]) });
+  expect((await live(url, TV_IP)).statusCode).toBe(503);
+  expect((await live(url, TV_IP)).body).toBe("#EXTM3U\n");
 });

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Run in a disposable Debian 12 container with networking disabled.
+set -euo pipefail
+[[ $# = 1 && $1 = --disposable && -e /.dockerenv ]]
+here=$(cd "$(dirname "$0")" && pwd)
+umask 077
+mkdir -p /run/sshd
+cd "$(mktemp -d /run/casting-ssh.XXXXXX)"
+for key in host client; do ssh-keygen -q -t ed25519 -N '' -f "$key"; done
+echo "[127.0.0.1]:2244 $(cat host.pub)" >hosts
+cat >config <<CONFIG
+Include $here/../ab/ssh-hybrid.conf
+HostKey $PWD/host
+PidFile $PWD/pid
+ListenAddress 127.0.0.1
+Port 2244
+PasswordAuthentication no
+AuthenticationMethods publickey
+AuthorizedKeysFile $PWD/client.pub
+AllowUsers root
+UsePAM yes
+DisableForwarding yes
+ForceCommand /usr/bin/printf hybrid-ok
+CONFIG
+/usr/sbin/sshd -E "$PWD/server.log" -f "$PWD/config"
+trap 'kill "$(cat pid)"' EXIT
+probe() {
+ ssh -nT -F /dev/null -i client -p 2244 -o BatchMode=yes -o IdentitiesOnly=yes \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$PWD/hosts" -o KexAlgorithms="$1" root@127.0.0.1
+}
+[[ $(probe sntrup761x25519-sha512@openssh.com) = hybrid-ok ]] || { cat server.log; exit 1; }
+if probe curve25519-sha256 2>error; then exit 1;fi
+grep -q "no matching key exchange method" error
+echo 'PASS hybrid SSH accepted and classical exchange rejected'

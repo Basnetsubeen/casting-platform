@@ -49,23 +49,32 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   if (options.gateway) {
     const gateway = new Gateway(options.paths, zones, runner, options.gateway);
     app.addHook("onReady", () => gateway.startup());
-    let checking = false;
+    let closed = false;
     let timer: NodeJS.Timeout | undefined;
+    const tick = async () => {
+      const start = performance.now();
+      try {
+        await serial(async () => {
+          await gateway.recover();
+          await gateway.monitor();
+        });
+      } catch (error) {
+        app.log.error(error);
+        // Back off on local errors, never accumulate a backlog of stale probes.
+        if (!closed) timer = setTimeout(tick, 2000).unref();
+        return;
+      }
+      const delay = Math.max(40, gateway.monitorPeriod() - (performance.now() - start));
+      if (!closed) timer = setTimeout(tick, delay).unref();
+    };
     app.addHook("onListen", async () => {
-      timer = setInterval(() => {
-        if (checking) return;
-        checking = true;
-        void serial(() => gateway.recover())
-          .catch((e) => app.log.error(e))
-          .finally(() => {
-            checking = false;
-          });
-      }, 2000);
-      timer.unref();
+      timer = setTimeout(tick, 0).unref();
     });
     app.addHook("onClose", async () => {
-      clearInterval(timer);
+      closed = true;
+      clearTimeout(timer);
       await queue;
+      gateway.close();
     });
     app.get("/gateway", () => serial(() => gateway.state()));
     app.post("/gateway", async (req, reply) => {
