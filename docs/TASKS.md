@@ -43,7 +43,7 @@ PRs #1 to #17 are merged. Two pushed branches have no pull request yet:
 Found on 2026-12-23 by comparing public product pages and recordings of other hotel systems. Most useful first.
 
 - [x] Weak Wi-Fi status for cast devices. The field comes from unofficial documentation, so check it on a real device
-- [ ] Ping and traceroute from the gateway screen
+- [x] Ping and traceroute from the gateway screen
 - [x] Export and import of gateway settings
 - [ ] Operating system updates to a few hotels first
 - [ ] Port forwarding and one-to-one address mapping set by staff

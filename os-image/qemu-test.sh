@@ -185,6 +185,11 @@ ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service"
   || { echo "FAIL: network-config-service not active" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status network-config-service --no-pager -l" >&2 || true; exit 1; }
 wait_ncs_health "at boot"
 
+echo "==> Checking the gateway connection test (the emulator's own router answers pings)"
+REACH=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -s --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"target\":\"10.0.2.2\"}' http://localhost/reach" 2>/dev/null || true)
+[[ "$REACH" == *'"received":4'*'"hops":["10.0.2.2"]'* ]] && echo "PASS: the gateway connection test gets replies and a route" \
+  || { echo "FAIL: connection test answered '$REACH'" >&2; exit 1; }
+
 echo "==> Checking device-manager is active and serving, and hotelctl works"
 DM_OK=""
 for i in $(seq 1 12); do
