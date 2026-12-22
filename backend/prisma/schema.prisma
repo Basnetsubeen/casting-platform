@@ -551,6 +551,7 @@ model SurveyResponse {
 
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  guestPolicy HotelGuestPolicy?
   journeyHours JourneyHour[]
   siteGroup String @default("Generic")
   directory Json?
@@ -752,4 +753,33 @@ model JourneyHour {
 
   @@id([hotelId, simulated, hour, service, run])
   @@index([hour])
+}
+
+model HotelGuestPolicy {
+  hotelId String @id
+  hotel FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  version Int
+  settings Json
+  actor String
+  nextReport DateTime?
+  deliveries GuestDelivery[]
+  @@index([nextReport])
+}
+
+model GuestDelivery {
+  id String @id
+  hotelId String
+  policy HotelGuestPolicy @relation(fields: [hotelId], references: [hotelId], onDelete: Cascade)
+  version Int
+  kind String
+  incident String?
+  recipient Int
+  scheduled DateTime
+  due DateTime
+  attempts Int @default(0)
+  state String
+  updated DateTime
+  @@index([state,due])
+  @@index([hotelId,updated])
+  @@index([updated])
 }

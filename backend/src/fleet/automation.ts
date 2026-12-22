@@ -1,3 +1,5 @@
+import { hotelPlan,type HotelRules } from "./guest-policy.js";
+import { notifyGuest,runGuestMail } from "./guest-mail.js";
 import {problem,pruneHours} from "./history.js";
 import {summary} from "./journeys.js";
 import { enqueue,dispatch,mailReady } from "./notifications.js";
@@ -68,20 +70,22 @@ export async function validRepair(tx:Tx, job:FleetTask) {
 // duplicate heartbeats do not provide independent evidence.
 type Reading = z.infer<typeof summary>;
 type PathReading = Reading["paths"][number];
-async function decline(tx: Tx, hotel: string, simulated: boolean, p: PathReading, when: number) {
-  const fixed = problem(p);
-  if (fixed || p.failed < 3) return fixed;
+async function decline(tx: Tx, hotel: string, simulated: boolean, p: PathReading, when: number, settings:HotelRules) {
+  const fixed = problem(p,settings);
+  if (fixed || p.failed < settings.minimumFailures) return fixed;
   // Exclude the current (partial) hour, and never mix simulated evidence.
   const until = Math.floor(when / 3600000) * 3600000;
   const [baseline] = await tx.$queryRaw<{ total: number; failed: number }[]>`
     SELECT sum(confirmed+failed)::float8 AS total,sum(failed)::float8 AS failed
     FROM "JourneyHour" WHERE "hotelId"=${hotel} AND simulated=${simulated} AND service=${p.id}
       AND hour>=${new Date(until - 86400000)} AND hour<${new Date(until)}`;
-  if (baseline.total >= 100 && p.failed / (p.failed + p.confirmed) >= baseline.failed / baseline.total + 0.02)
+  if (baseline.total >= settings.baselineMinimum && p.failed / (p.failed + p.confirmed) >= baseline.failed / baseline.total + settings.dropPoints/100)
     return "drop";
 }
 export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, current: Reading, at: Date) {
-  if (!current.paths.some((p) => p.failed >= 3 || problem(p))) return;
+  if (!current.paths.some((p) => p.failed || p.slow)) return;
+  const plan=await hotelPlan(tx,hotelId),settings=plan.settings;
+  if(!settings.enabled)return;
   const prev = summary.safeParse(prior);
   if (
     !prev.success ||
@@ -91,12 +95,12 @@ export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, curren
   )
     return;
   for (const p of current.paths) {
-    const issue = await decline(tx, hotelId, !!current.simulated, p, current.at);
+    const issue = await decline(tx, hotelId, !!current.simulated, p, current.at,settings);
     const earlier = prev.data.paths.find((x) => x.id === p.id);
     if (
       !issue ||
       !earlier ||
-      (await decline(tx, hotelId, !!current.simulated, earlier, prev.data.at)) !== issue
+      (await decline(tx, hotelId, !!current.simulated, earlier, prev.data.at,settings)) !== issue
     )
       continue;
     const service = "guest-" + p.id,
@@ -107,7 +111,7 @@ export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, curren
     const score = Math.round((100 * p.confirmed) / (p.confirmed + p.failed));
     const reason =
       issue === "drop"
-        ? "Confirmation down at least 2 pp against the previous 24 hours (" + p.failed + " failures)"
+        ? "Confirmation down at least "+settings.dropPoints+" pp against the previous 24 hours (" + p.failed + " failures)"
         : issue === "failures"
           ? p.failed + " failed of " + (p.failed + p.confirmed) + " completed journeys"
           : p.slow + " slow of " + p.confirmed + " confirmations";
@@ -124,7 +128,7 @@ export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, curren
       },
     });
     await record(tx, "Alert opened", label(incident) + " · " + reason);
-    if (cfg.email === "all") await enqueue(tx, incident.id, false, incident.simulated);
+    await notifyGuest(tx,plan,incident,false,cfg.email,at);
   }
 }
 
@@ -142,9 +146,10 @@ async function updateGuest(tx: Tx, h: Hotel, i: FleetIncident, rule: Rule, at: D
       : undefined;
   const p = s?.paths.find((p) => "guest-" + p.id === i.service);
   const changed = !h.keyHash || (s && !!s.simulated !== i.simulated);
-  const issue = p && s && (await decline(tx, h.id, !!s.simulated, p, s.at));
+  const plan=await hotelPlan(tx,h.id),settings=plan.settings;
+  const issue = p && s && (await decline(tx, h.id, !!s.simulated, p, s.at,settings));
   const good =
-    p && !issue && p.confirmed >= 10 && p.failed * 20 < p.confirmed + p.failed && p.unconfirmed === 0;
+    p && !issue && p.confirmed >= settings.minimumConfirmed && p.failed * 100 < (p.confirmed + p.failed)*settings.failurePercent && p.unconfirmed === 0;
   const elapsed = good && s && i.goodAt ? s.at - +i.goodAt : null;
   const close = changed
     ? "Enrollment or source changed"
@@ -170,14 +175,14 @@ async function updateGuest(tx: Tx, h: Hotel, i: FleetIncident, rule: Rule, at: D
     if (
       issue &&
       p &&
-      rule.settings.enabled &&
+      settings.enabled && rule.settings.enabled &&
       !i.ackAt &&
       !i.escalated &&
-      (+at - +i.opened >= rule.settings.delay * minute ||
-        100 * p.confirmed <= (p.confirmed + p.failed) * rule.settings.urgent)
+      (+at - +i.opened >= (settings.delay??rule.settings.delay) * minute ||
+        100 * p.confirmed <= (p.confirmed + p.failed) * (settings.urgent??rule.settings.urgent))
     ) {
       patch.escalated = at;
-      if (rule.settings.email !== "off") await enqueue(tx, i.id, true, i.simulated);
+      await notifyGuest(tx,plan,i,true,rule.settings.email,at);
       await record(tx, "Escalated", label(i));
     }
   }
@@ -316,11 +321,15 @@ export function startAutomation(app:FastifyInstance, db:PrismaClient) {
   };
   let mailing=false;
   const notify=async()=>{
-    if(mailing || !mailReady()) return;
+    if(mailing) return;
     mailing=true;
     try {
       const config=await rules(db);
-      if(config.settings.enabled && config.settings.email!=="off") await dispatch(db);
+      const sent=await Promise.allSettled([
+        runGuestMail(db,config.settings.enabled),
+        config.settings.enabled && config.settings.email!=="off" && mailReady() ? dispatch(db) : Promise.resolve()
+      ]);
+      if(sent.some(r=>r.status==="rejected"))app.log.error("Fleet mail cycle incomplete. Retrying next cycle.");
     } catch {app.log.error("Fleet mail cycle failed.");}
     finally {mailing=false;}
   };
@@ -330,6 +339,7 @@ export function startAutomation(app:FastifyInstance, db:PrismaClient) {
   timer.unref();
   app.addHook("onClose",async()=>{clearInterval(timer);clearInterval(mailTimer);});
   void run();
+  void notify();
 }
 
 type Guard=(req:FastifyRequest,reply:FastifyReply)=>Promise<unknown>;

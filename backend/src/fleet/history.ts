@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { UserRecord } from "../users.js";
+import { defaultRules } from "./guest-policy.js";
 import { visibility } from "./access.js";
 import { services } from "./journeys.js";
 
@@ -60,10 +61,10 @@ function add(a: Counts, b: Counts) {
   a.recovered += b.recovered;
   a.unconfirmed += b.unconfirmed;
 }
-export function problem(p: Counts) {
+export function problem(p: Counts,cfg=defaultRules) {
   const total = p.failed + p.confirmed;
-  if (p.failed >= 3 && p.failed * 20 >= total) return "failures";
-  if (p.confirmed >= 10 && p.slow * 4 >= p.confirmed) return "slow";
+  if (p.failed >= cfg.minimumFailures && p.failed * 100 >= total*cfg.failurePercent) return "failures";
+  if (p.confirmed >= cfg.minimumConfirmed && p.slow * 100 >= p.confirmed*cfg.slowPercent) return "slow";
 }
 export const historySearch = z.strictObject({
   q: z
@@ -147,10 +148,12 @@ export async function history(db: PrismaClient, user: UserRecord, input: Input, 
       FROM "JourneyHour" WHERE "hotelId" IN (${ids}) AND hour>=${new Date(previous)} AND hour<${new Date(end)} ${path}
       GROUP BY "hotelId",simulated,hour,service
     ), bins AS (
-      SELECT *, date_bin(${width === hourMs ? "1 hour" : "24 hours"}::interval,hour,${new Date(start)}::timestamp) AS bucket,
-        (failed>=3 AND failed*20>=confirmed+failed) AS failing,
-        (confirmed>=10 AND slow*4>=confirmed) AS delayed
-      FROM hours
+      SELECT hours.*, date_bin(${width === hourMs ? "1 hour" : "24 hours"}::interval,hour,${new Date(start)}::timestamp) AS bucket,
+        (failed>=coalesce((settings->>'minimumFailures')::int,3)
+          AND failed*100>=(confirmed+failed)*coalesce((settings->>'failurePercent')::int,5)) AS failing,
+        (confirmed>=coalesce((settings->>'minimumConfirmed')::int,10)
+          AND slow*100>=confirmed*coalesce((settings->>'slowPercent')::int,25)) AS delayed
+      FROM hours LEFT JOIN "HotelGuestPolicy" gp ON gp."hotelId"=hours.id
     )
     SELECT id,simulated,bucket AS hour,service,sum(confirmed)::float8 AS confirmed,sum(failed)::float8 AS failed,
       sum(slow)::float8 AS slow,sum(recovered)::float8 AS recovered,sum(unconfirmed)::float8 AS unconfirmed,

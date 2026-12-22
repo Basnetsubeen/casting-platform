@@ -447,3 +447,10 @@
     min-width: 25px;
   }
 }
+
+.identity .configure {
+  display: block;
+  margin: 3px 0 5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

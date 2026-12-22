@@ -1,3 +1,4 @@
+import { registerGuestSettings } from "./guest-settings.js";
 import { registerSecurity } from "./security.js";
 import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
@@ -147,6 +148,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
           where: { id },
           data: { keyHash: key && hash(key), received: null, ...clearHealth, healthReport: Prisma.DbNull },
         });
+        await tx.$executeRaw`UPDATE "GuestDelivery" SET state='cancelled',updated=now() AT TIME ZONE 'UTC' WHERE "hotelId"=${id} AND state='pending'`;
         if(action==="revoke") await tx.supportPeer.updateMany({where:{hotelId:id,revoked:false},
           data:{revoked:true,site:null}});
         await expire(tx, id, true);
@@ -189,6 +191,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerSupport(app,db,guard(true),guard(false));
   registerSecurity(app, db, guard(false));
   registerAutomation(app,db,guard(true));
+  registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {

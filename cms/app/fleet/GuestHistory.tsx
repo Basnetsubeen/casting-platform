@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, RefreshCw, BellRing } from "lucide-react";
 import { labels, useJourneyData } from "./GuestJourneys";
+import { HotelGuestSettings } from "./HotelGuestSettings";
 import css from "./journeys.module.css";
 
 type Counts = { confirmed: number; failed: number; slow: number; recovered: number; unconfirmed: number };
@@ -49,16 +50,18 @@ function HotelTrend({
   report,
   focus,
   admin,
+  configure,
 }: {
   site: Series;
   report: Report;
   focus: (key: string) => void;
   admin: boolean;
+  configure: (id: string) => void;
 }) {
   const [selected, select] = useState<number | null>(null);
   const current = rate(r.current),
     prior = rate(r.prior);
-  const delta = current === null || prior === null ? null : current - prior;
+  const delta = current === null || prior === null ? null : Number((current - prior).toFixed(1));
   const recurring = r.issues.filter((i) => i.hours > 1);
   const { start, width } = report;
   const index = selected === null ? -1 : (selected - start) / width;
@@ -68,6 +71,15 @@ function HotelTrend({
       <div className={css.identity}>
         <div>
           <h2>{r.name}</h2>
+          {admin && (
+            <button
+              className={"fl-link " + css.configure}
+              onClick={() => configure(r.id)}
+              aria-label={"Alert settings for " + r.name}
+            >
+              Alert settings
+            </button>
+          )}
           <small>{[r.brand, r.region, r.simulated ? "Simulated" : "Live"].filter(Boolean).join(" · ")}</small>
         </div>
         <div>
@@ -170,6 +182,7 @@ function HotelTrend({
 }
 
 export function GuestHistory({ admin }: { admin: boolean }) {
+  const [editing, configure] = useState<string | null>(null);
   const [q, search] = useState(""),
     [service, choose] = useState("all"),
     [range, period] = useState("24h"),
@@ -194,6 +207,13 @@ export function GuestHistory({ admin }: { admin: boolean }) {
       >
         <ArrowLeft size={16} /> Live guest experience
       </button>
+      {admin && editing !== null && (
+        <HotelGuestSettings
+          initial={editing}
+          close={() => configure(null)}
+          onSave={() => refresh((x) => x + 1)}
+        />
+      )}
       <div className={css.head}>
         <div>
           <span className={css.tag}>Guest experience · History</span>
@@ -204,6 +224,12 @@ export function GuestHistory({ admin }: { admin: boolean }) {
             <span>
               {result.total} hotel trends · Updated {stamp(result.now)} UTC
             </span>
+          )}
+          {admin && (
+            <button className="fl-btn" onClick={() => configure("")}>
+              <BellRing size={16} />
+              Alerts & reports
+            </button>
           )}
           <button className="fl-btn" onClick={() => refresh((x) => x + 1)}>
             <RefreshCw size={16} />
@@ -288,16 +314,16 @@ export function GuestHistory({ admin }: { admin: boolean }) {
       <details className={css.guide}>
         <summary>How recurring issues and staff alerts work</summary>
         <p>
-          A warning hour has at least three failures affecting 5% or more of completed journeys, or at least
-          10 confirmations with 25% or more slow. A service with the same warning in two or more hours is
-          marked recurring.
+          By default, a warning hour has at least three failures affecting 5% or more of completed journeys,
+          or at least 10 confirmations with 25% or more slow. A service with the same warning in two or more
+          hours is marked recurring.
         </p>
         <p>
-          Three or more failures can also trigger a warning if confirmation falls by at least two percentage
-          points against the previous 24 full hours, with at least 100 completed journeys in that baseline.
-          With fleet automation enabled, the same warning in two fresh 15-minute readings opens one alert.
-          Administrators can acknowledge and configure email escalation in Automation. Confirmation rates
-          exclude unconfirmed journeys. Missing hours are left blank.
+          By default, three or more failures can also trigger a warning if confirmation falls by at least two
+          percentage points against the previous 24 full hours, with at least 100 completed journeys in that
+          baseline. With fleet automation enabled, the same warning in two fresh 15-minute readings opens one
+          alert. Administrators can change these defaults under Alerts & reports and acknowledge incidents in
+          Automation. Confirmation rates exclude unconfirmed journeys. Missing hours are left blank.
         </p>
       </details>
       {error ? (
@@ -313,6 +339,7 @@ export function GuestHistory({ admin }: { admin: boolean }) {
               report={result}
               focus={change(choose)}
               admin={admin}
+              configure={configure}
             />
           ))}
           {!result.rows.length && (

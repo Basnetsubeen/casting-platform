@@ -3,12 +3,13 @@ import { z } from "zod";
 import { smtp, type Send } from "../alerts/email.js";
 
 const recipients=z.string().transform(v=>v.split(",").map(s=>s.trim())).pipe(z.array(z.email()).min(1).max(10));
-const transport=z.object({
+export const smtpTransport=z.object({
   FLEET_SMTP_HOST:z.string().regex(/^[a-zA-Z0-9.-]+$/),
   FLEET_SMTP_PORT:z.coerce.number().int().min(1).max(65535),
-  FLEET_SMTP_FROM:z.email(), FLEET_ALERT_TO:recipients, FLEET_URGENT_TO:recipients,
+  FLEET_SMTP_FROM:z.email(),
   FLEET_SMTP_USER:z.string().default(""),FLEET_SMTP_PASSWORD:z.string().default(""),
 });
+const transport=smtpTransport.extend({FLEET_ALERT_TO:recipients,FLEET_URGENT_TO:recipients});
 export const mailReady=()=>transport.safeParse(process.env).success;
 
 type Tx=Prisma.TransactionClient;

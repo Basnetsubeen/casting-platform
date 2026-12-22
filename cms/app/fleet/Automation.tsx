@@ -110,7 +110,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
       <div className="fa-fields">{fields.map(([k,title,min,max])=>
         <label key={k}>{title}<input name={k} type="number" required min={min} max={max} defaultValue={draft.settings[k]}/></label>)}</div>
       <h3>Automatic recovery</h3>
-      <p>Only selected services can run repairs. Each hotel must also allow recovery. All other predictions receive alerts only.</p>
+      <p>Guest experience uses hotel thresholds and routing under History & trends → Alerts & reports. Only selected services can run repairs. Each hotel must also allow recovery. All other predictions receive alerts only.</p>
       <div className="fa-options">{Object.entries(actions).map(([id,label])=>
         <label key={id}><input name="services" type="checkbox" value={id} defaultChecked={draft.settings.services.includes(id)}/>{label}</label>)}</div>
       <div className="fa-mail"><label>Email delivery
