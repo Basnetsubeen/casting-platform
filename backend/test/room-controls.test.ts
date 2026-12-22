@@ -1,3 +1,4 @@
+import { Experience } from "../src/alerts/experience.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { control, roomControls } from "../src/room-controls.js";
 
@@ -16,6 +17,33 @@ const config = {
 
 describe("room controls", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("requires matching readback in the right room and only retries reads",async()=>{
+    const x=new Experience();
+    const ctl=roomControls(config,x);
+    let on=false, writes=0, reads=0;
+    vi.stubGlobal("fetch",vi.fn(async (_:URL,options:RequestInit)=>{
+      if(options.method==="POST"){
+        if(++writes===2) throw new TypeError("lost reply");
+        return Response.json([]);
+      }
+      if(++reads===1) throw new TypeError("short outage");
+      return Response.json({state:on?"on":"off",attributes:{}});
+    }));
+    const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="room");
+    const cmd={type:"light",name:"Ceiling",on:true} as const;
+    await ctl.send("201",cmd);
+    await ctl.snapshot("201");
+    on=true;
+    await ctl.snapshot("202");
+    expect(stats()).toMatchObject({pending:1,confirmed:0,retried:1,restored:1});
+    await ctl.snapshot("201");
+    expect(stats()).toMatchObject({confirmed:1,pending:0});
+    await expect(ctl.send("201",cmd)).rejects.toThrow();
+    expect(writes).toBe(2);
+    expect(stats()?.failed).toBe(1);
+    expect(x.fleet([{number:"201",active:true}])?.events).toContainEqual(expect.objectContaining({path:"room",room:"201",result:"failed"}));
+  });
 
   it("rejects invalid targets and duplicate entity assignments", () => {
     expect(() => roomControls({ ...config, ROOM_CONTROL_URL: "http://hotel.invalid" })).toThrow(/HTTPS/);

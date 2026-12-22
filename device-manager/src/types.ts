@@ -50,6 +50,8 @@ export interface DeviceState {
   nowPlaying?: NowPlaying | null;
   volume?: { level: number; muted: boolean } | null;
   power?: "on" | "standby" | null;
+  /** Wi-Fi strength in dBm. Null when the device does not report it. */
+  wifiSignal?: number | null;
   adbState?: AdbState;
 }
 

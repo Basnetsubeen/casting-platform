@@ -1,4 +1,5 @@
 // Samsung / Android TV: the appliance repackages multicast into HLS; this plays it in a full-screen <video>.
+import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import type { Tuner, TunerEvent } from "./types";
@@ -7,21 +8,28 @@ const TUNE_TIMEOUT_MS = 10_000;
 const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its first segment
 // Allow primary and backup attempts (up to 12 s and 15 s), worker shutdown and player startup.
 const FALLBACK_TIMEOUT_MS = 32_000;
+const APPLIANCE_TIMEOUT_MS = 20 * 60_000;
 const HEALTHY_TICKS = 60; // one minute of actual playback earns another recovery
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; converted?: boolean; hasFallback?: boolean };
-async function watchTicket(channelId: string): Promise<Ticket> {
-  const res = await fetch(`${API_BASE}/api/iptv/watch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId }) });
+type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean };
+async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8500);
+  const headers:Record<string,string>={"Content-Type":"application/json"};
+  if (roomTv && measure) {
+    try { const token=getToken(); if(token) headers["X-Room-TV"]=token; } catch { /* Storage disabled. */ }
+  }
+  const res = await fetch(`${API_BASE}/api/iptv/watch${measure ? "?measure=1" : ""}`, { method: "POST", headers, redirect:"error",
+    signal: controller.signal, body: JSON.stringify({ channelId }) }).finally(() => clearTimeout(timeout));
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, converted, hasFallback } = await res.json();
-  return { url: API_BASE + url, converted, hasFallback: hasFallback === true };
+  const { url, traceId, converted, hasFallback } = await res.json();
+  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true };
 }
 
-export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean } = {}): Tuner & { lastMessage: string | null } {
-  const fetchTicket = opts.fetchTicket ?? watchTicket;
+export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
   const listeners = new Set<(e: TunerEvent) => void>();
   const emit = (e: TunerEvent) => listeners.forEach((cb) => cb(e));
   let generation = 0; // a late answer for an abandoned tune must not reach the screen
@@ -29,7 +37,10 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   let watchdog: ReturnType<typeof setInterval> | undefined;
   let video: HTMLVideoElement | null = null;
   let hls: { destroy(): void; stopLoad(): void } | null = null;
-  const clearTimers = () => { clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let notice: HTMLElement | undefined;
+  const clearReconnect = () => { clearTimeout(retry); notice?.remove(); notice = undefined; };
+  const clearTimers = () => { clearReconnect(); clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
   const teardown = () => { clearTimers(); hls?.destroy(); hls = null; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
@@ -40,6 +51,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       self.lastMessage = null;
       // tuning -> playing <-> recovering; "done" once failed. One `playing` and at most one `failed` per tune.
       let state: "tuning" | "playing" | "recovering" | "done" = "tuning";
+      let traceId: string | undefined;
       let failReason: "tune_failed" | "no_signal" = "no_signal";
       const alive = () => mine === generation && state !== "done";
       const failNow = () => {
@@ -47,7 +59,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         const reason = state === "tuning" && failReason === "tune_failed" ? "tune_failed" : "no_signal";
         state = "done";
         clearTimers();
-        emit({ type: "failed", reason, source: channelId });
+        emit({ type: "failed", reason, traceId, source: channelId });
       };
       let deadline = TUNE_TIMEOUT_MS;
       timer = setTimeout(failNow, deadline);
@@ -74,7 +86,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
             if (++healthy >= HEALTHY_TICKS) refreshed = false;
           } else healthy = 0;
         }, 1000);
-        if (initial) emit({ type: "playing", source: channelId });
+        if (initial) emit({ type: "playing", traceId, source: channelId });
+        traceId = undefined;
       });
       (opts.mount ?? document.body).appendChild(v);
 
@@ -102,15 +115,25 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         }
         return "gone";
       };
-      const load = async () => {
+      // During a cold takeover the previous ticket is gone and even the
+      // ticket service can be unreachable. Retry only a previously playing
+      // channel. Never reuse a ticket or retry refused access.
+      let retries = 0;
+      const load = async (): Promise<void> => {
         let url: string;
         try {
-          const ticket = await fetchTicket(channelId);
+          const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
+          if (typeof ticket !== "string") traceId ??= ticket.traceId;
           url = typeof ticket === "string" ? ticket : ticket.url;
           if (!alive()) return;
           const budget = typeof ticket === "string" ? TUNE_TIMEOUT_MS
             : ticket.hasFallback ? FALLBACK_TIMEOUT_MS : ticket.converted ? CONVERTED_TIMEOUT_MS : TUNE_TIMEOUT_MS;
-          if (budget > deadline) {
+          if (retries) {
+            clearReconnect();
+            retries = 0;
+            clearTimeout(timer);
+            timer = setTimeout(failNow, budget);
+          } else if (budget > deadline) {
             clearTimeout(timer);
             timer = setTimeout(failNow, budget);
           }
@@ -119,6 +142,20 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         catch (err) {
           if (!alive()) return;
           const status = (err as { status?: number }).status;
+          if (state === "recovering" && (status === undefined || status === 502 || status === 503 || status === 504)) {
+            if (!retries) {
+              clearTimeout(timer);
+              timer = setTimeout(failNow, APPLIANCE_TIMEOUT_MS);
+              notice = document.createElement("div");
+              notice.className = "iptv-reconnecting";
+              notice.setAttribute("role", "status");
+              notice.textContent = "Reconnecting to live TV…";
+              (opts.mount ?? document.body).appendChild(notice);
+            }
+            const delay = Math.min(15000, 1000 * 2 ** Math.min(retries++, 4));
+            retry = setTimeout(() => { if (alive()) void load(); }, delay + Math.random() * 750);
+            return;
+          }
           // 503 busy/unavailable, or 403 on a phone without the right Wi-Fi sign-in: the backend's words for the guest.
           self.lastMessage = status === 503 || status === 403 ? (err as Error).message : null;
           failReason = "tune_failed";
@@ -196,4 +233,4 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
 }
 
 let shared: ReturnType<typeof createHlsTuner> | undefined;
-export const getHlsTuner = () => (shared ??= createHlsTuner());
+export const getHlsTuner = () => (shared ??= createHlsTuner({roomTv:true}));

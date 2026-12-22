@@ -10,7 +10,9 @@ import { getHlsTuner } from "../tuner/hls";
 import { tileHref } from "../utils/theme";
 import { CastBrandIcon } from "../components/NavIcons";
 import "./guide.css";
-import type { TileViewProps } from "./TileListView";
+import { useProgramme } from "./useProgramme";
+import { formatTime } from "./ProgrammeSchedule";
+import type { TileViewProps } from "../components/TileFrame";
 
 const DIGIT_WINDOW_MS = 1500;
 const BANNER_MS = 5000;
@@ -64,7 +66,7 @@ export function IptvView({
     30_000,
     [scope, hls],
   );
-  const guide = useLiveData(() => getJson<IptvGuide>("/api/iptv/guide" + scope), 30_000, [scope]);
+  const guide = useLiveData(() => getJson<IptvGuide>((hls ? "/api/iptv/hls/guide" : "/api/iptv/guide") + scope), 30_000, [scope, hls]);
   const [filter, setFilter] = useState<"All" | "TV" | "RADIO">("All");
   const all = useMemo(() => [...(lineup.data ?? [])].sort((a, b) => a.number - b.number), [lineup.data]);
   const channels = useMemo(
@@ -147,6 +149,11 @@ export function IptvView({
     tuneCurrent();
   };
 
+  const programme = useProgramme(all, guide.data, time, phase === "playing" ? current?.id : undefined, channel => {
+    if (!channels.some(c => c.id === channel.id)) setFilter("All");
+    start(channel);
+  });
+
   const leavePlayback = () => {
     clearDigits();
     clearTimeout(bannerTimer.current);
@@ -161,6 +168,7 @@ export function IptvView({
     if (!sleep) return;
     const finish = () => {
       if (Date.now() < sleep.end) return;
+      programme.reset();
       setSleep(null);
       leavePlayback();
       setNotice("Sleep timer finished");
@@ -186,10 +194,19 @@ export function IptvView({
     start(channels[(at + d + channels.length) % channels.length]);
   };
 
+  const selected = channels[focus];
+  const listings = guide.data;
+  const hasSchedule = selected && listings?.[selected.id]?.some(p => Date.parse(p.endsAt) > time);
+  function openSchedule() {
+    clearDigits();
+    programme.show(selected.id);
+  }
+
   /** Returns whether the key was used. */
   const onKey = (key: string): boolean => {
     if (key === "OK" || key === "Select") key = "Enter";
-    const tools = Array.from(toolbar.current?.querySelectorAll<HTMLElement>("a,button") ?? []).filter(
+    if (programme.key(key)) return true;
+    const tools = Array.from(toolbar.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? []).filter(
       (el) => !el.closest("[hidden]"),
     );
     const tool = tools.indexOf(document.activeElement as HTMLElement);
@@ -237,6 +254,8 @@ export function IptvView({
       else if (key === "ArrowLeft" || key === "ArrowRight")
         tools[(tool + (key === "ArrowLeft" ? -1 : 1) + tools.length) % tools.length].focus();
       else return false;
+    } else if (phase === "list" && hasSchedule && (key === "ArrowRight" || key === "Info")) {
+      openSchedule();
     } else if (
       phase === "list" &&
       (key === "ArrowLeft" || key === "ArrowRight" || (key === "ArrowUp" && focus === 0))
@@ -245,6 +264,11 @@ export function IptvView({
         ? tools.find((t) => t.tagName === "BUTTON")
         : (cast.current ?? tools[0])
       )?.focus();
+    } else if (phase === "unavailable" && key.startsWith("Arrow")) {
+      const actions = Array.from(document.querySelectorAll<HTMLButtonElement>(".air-out button"));
+      const index = actions.indexOf(document.activeElement as HTMLButtonElement);
+      const delta = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+      actions[index < 0 ? 0 : (index + delta + actions.length) % actions.length]?.focus();
     } else if (phase === "list" && channels.length) {
       if (key === "ArrowUp") setFocus(Math.max(focus - 1, 0));
       else if (key === "ArrowDown") setFocus(Math.min(focus + 1, channels.length - 1));
@@ -271,7 +295,7 @@ export function IptvView({
         if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source))
           return;
         if (e.type === "playing") {
-          reportEvent({ event: "started", channelId: a.channel.id, source });
+          reportEvent({ event: "started", traceId: e.traceId, channelId: a.channel.id, source });
           flashBanner();
           return setPhaseBoth("playing");
         }
@@ -282,7 +306,7 @@ export function IptvView({
           setPhaseBoth("tuning");
           tuneCurrent();
         } else {
-          reportEvent({ event: "unavailable", channelId: a.channel.id, source, reason: e.reason });
+          reportEvent({ event: "unavailable", traceId: e.traceId, channelId: a.channel.id, source, reason: e.reason });
           tuner.stop();
           clearTimeout(bannerTimer.current);
           setPhaseBoth("unavailable");
@@ -291,6 +315,37 @@ export function IptvView({
       }),
     [tuner],
   );
+
+  // A home shortcut is a one-shot request for a published programme, never a source URL.
+  // Do not surprise a guest with a late tune after a retry, manual input or schedule change.
+  const shortcut = useRef(new URLSearchParams(window.location.search));
+  useEffect(() => {
+    const request = shortcut.current;
+    if (!request.has("watch")) return;
+    const clear = () => {
+      request.delete("watch");
+      request.delete("starts");
+      window.history.replaceState(window.history.state, "", "?" + request.toString());
+    };
+    if (phase !== "list" || lineup.failing || guide.failing || request.get("preview") === "1") {
+      clear();
+      return;
+    }
+    if (!lineup.data || !guide.data) {
+      window.addEventListener("keydown", clear, { once: true });
+      window.addEventListener("pointerdown", clear, { once: true });
+      return () => {
+        window.removeEventListener("keydown", clear);
+        window.removeEventListener("pointerdown", clear);
+      };
+    }
+    const channel = all.find(c => c.id === request.get("watch") && c.kind === "TV");
+    const listing = channel && nowNext(guide.data[channel.id], Date.now()).now;
+    const valid = listing && listing.startsAt === request.get("starts");
+    clear();
+    if (channel && valid) start(channel);
+    else setNotice("The programme has changed. Choose a channel.");
+  }, [lineup, guide, phase]);
 
   // Leaving the screen releases the tuner.
   useEffect(
@@ -336,6 +391,44 @@ export function IptvView({
     }
   }, [lineup.data]);
 
+  // A native tuner only needs its own feed decision between full lineup
+  // refreshes. Discard late replies after channel changes or a failed tune.
+  useEffect(() => {
+    const id=current?.signalId;
+    if (!id || hls || tuner.preview || phase!=="playing" || !current.backupSource) return;
+    let cancelled=false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const active=attempt.current;
+      if (!active || active.channel.signalId!==id) return;
+      try {
+        const res=await fetchWithTimeout(API_BASE+"/api/iptv/signal/"+encodeURIComponent(id),undefined,2500);
+        if (res.status===404) {
+          // The same handle can become valid again after a lineup refresh.
+          if (!cancelled) timer=setTimeout(poll,10000);
+          return;
+        }
+        if (res.ok) {
+          const {switchTo}=await res.json() as {switchTo?:Source};
+          if (cancelled || active!==attempt.current || phaseRef.current!=="playing" || active.channel.signalId!==id) return;
+          if (switchTo!==undefined && switchTo!=="primary" && switchTo!=="backup") return;
+          const source=active.order[active.i];
+          const old=active.channel.switchTo;
+          active.channel={...active.channel,switchTo};
+          if (switchTo && switchTo!==old && switchTo!==source) {
+            reportEvent({event:"source_error",channelId:active.channel.id,source,reason:"no_signal"});
+            reportEvent({event:"fallback",channelId:active.channel.id,source:switchTo,reason:"no_signal"});
+            start(active.channel,switchTo);
+            return;
+          }
+        }
+      } catch { /* keep playing through a monitoring outage */ }
+      if (!cancelled) timer=setTimeout(poll,1500);
+    };
+    void poll();
+    return ()=>{ cancelled=true;clearTimeout(timer); };
+  },[current?.signalId,phase,hls,tuner]);
+
   // The tuner paints below the page while a channel is on.
   useEffect(() => {
     document.body.classList.toggle("iptv-live", phase === "tuning" || phase === "playing");
@@ -343,13 +436,14 @@ export function IptvView({
   }, [phase]);
 
   useEffect(() => {
-    if (phase === "list" && !toolbar.current?.contains(document.activeElement))
+    if (!programme.panel && phase === "list" && !toolbar.current?.contains(document.activeElement))
       box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
-  }, [focus, phase, channels.length]);
+  }, [focus, phase, channels.length, !!programme.panel]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.repeat && ["Enter", "OK", "Select"].includes(e.key)) { e.preventDefault(); return; }
       if (keyRef.current.onKey(keyName(e))) e.preventDefault();
     };
     window.addEventListener("keydown", handler);
@@ -369,6 +463,7 @@ export function IptvView({
   if (phase === "tuning" || phase === "playing") {
     return (
       <>
+        {programme.panel}
         {tuner.preview && (
           <div className="air-preview">
             <Signal radio={current?.kind === "RADIO"} />
@@ -395,13 +490,12 @@ export function IptvView({
     );
   }
 
-  const selected = channels[focus];
-  const listings = guide.data;
   const featured = selected && nowNext(listings?.[selected.id], time);
   const hasTimes = channels.some((c) => listings?.[c.id]?.length);
   const radio = selected?.kind === "RADIO";
   return (
     <div className="air" data-motion={frame.theme.motion !== false} data-radio={radio}>
+      {programme.panel}
       {typedBanner}
       <header ref={toolbar}>
         <div className="air-head">
@@ -431,6 +525,9 @@ export function IptvView({
               <span>{k === "All" ? all.length : all.filter((c) => c.kind === k).length}</span>
             </button>
           ))}
+          {hasSchedule && (
+            <button onClick={openSchedule}>Schedule</button>
+          )}
           <button
             className="air-sleep"
             onClick={cycleSleep}
@@ -488,7 +585,7 @@ export function IptvView({
                     : guide.failing
                       ? "Refreshing programme information…"
                       : hasTimes
-                        ? "Programme guide"
+                        ? programme.label || (hasSchedule ? "Programme guide · → Schedule" : "Programme guide")
                         : "Channel guide · Programme times unavailable")}
             <span>↑ ↓ Browse　 OK Select　 0–9 Tune</span>
           </div>
@@ -571,10 +668,6 @@ export function IptvView({
       )}
     </div>
   );
-}
-const clock = new Intl.DateTimeFormat("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false });
-function formatTime(input: number | string) {
-  return clock.format(new Date(input));
 }
 
 // Decorative spectrum. No stream is opened until a guest selects a channel.

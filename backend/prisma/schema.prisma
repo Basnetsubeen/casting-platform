@@ -80,6 +80,8 @@ model CastSession {
   id             String        @id @default(cuid())
   guestDeviceId  String
   guestSessionId String        @unique
+  /// The stay that paired. Null on sessions from before this was recorded.
+  stayId         String?
   roomId         String
   room           Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
   status         SessionStatus @default(ACTIVE)
@@ -89,6 +91,8 @@ model CastSession {
 
   @@index([guestDeviceId, status])
   @@index([roomId, status])
+  @@index([stayId])
+  @@index([createdAt])
 }
 
 model MenuItem {
@@ -287,6 +291,8 @@ enum Role {
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
+  fleetGroups String[] @default([])
+  fleetSites String[] @default([])
   fleetBrands  String[] @default([])
   fleetRegions String[] @default([])
   fleetHotels  String[] @default([])
@@ -575,6 +581,11 @@ model SurveyResponse {
 
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  guestPolicy HotelGuestPolicy?
+  journeyHours JourneyHour[]
+  siteGroup String @default("Generic")
+  directory Json?
+  @@index([region, siteGroup, brand, id])
   id          String    @id
   /// Rights this hotel lets its site staff hold.
   staffRights String[]  @default([])
@@ -645,6 +656,8 @@ model FleetBatch {
   submitted DateTime?
   plan Json
   wifi Boolean @default(false)
+  /// Health scores of the first hotels while the rest are waiting.
+  baseline Json?
   @@index([wifi, submitted, id])
   @@index([submitted])
 }
@@ -691,4 +704,116 @@ model Alert {
 
   @@index([clearedAt])
   @@index([key, clearedAt])
+}
+
+model FleetIncident {
+  id String @id @default(cuid())
+  hotelId String
+  service String
+  slot String? @unique
+  opened DateTime @default(now())
+  reason String
+  score Int
+  simulated Boolean
+  escalated DateTime?
+  ackBy String?
+  ackAt DateTime?
+  closed DateTime?
+  goodAt DateTime?
+  attempts Int @default(0)
+  attempted DateTime?
+  taskId String?
+  status String
+  @@index([closed, escalated, opened])
+  @@index([hotelId, service, attempted])
+}
+
+model FleetPolicy {
+  id String @id
+  version Int
+  settings Json
+  actor String
+  actorId String
+}
+
+model FleetNotice {
+  id String @id
+  incidentId String
+  urgent Boolean
+  state String
+  attempts Int @default(0)
+  due DateTime @default(now())
+  @@index([state, due])
+}
+
+model SiteLicense {
+  hotelId String @id
+  revision Int
+  term String
+  expires DateTime
+  actor String
+  acknowledged Int @default(0)
+}
+
+model SupportPeer {
+  serial Int @id @default(autoincrement())
+  addressSlot Int? @unique
+  key String @unique
+  hotelId String
+  site String? @unique
+  engineer String?
+  port Int
+  expires DateTime?
+  revoked Boolean @default(false)
+  actor String
+  reason String
+  created DateTime @default(now())
+  @@index([hotelId,created])
+  @@index([revoked,expires])
+}
+
+model JourneyHour {
+  hotelId String
+  hotel FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  simulated Boolean
+  hour DateTime
+  service String
+  run String @db.Uuid
+  confirmed Int
+  failed Int
+  slow Int
+  recovered Int
+  unconfirmed Int
+
+  @@id([hotelId, simulated, hour, service, run])
+  @@index([hour])
+}
+
+model HotelGuestPolicy {
+  hotelId String @id
+  hotel FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  version Int
+  settings Json
+  actor String
+  nextReport DateTime?
+  deliveries GuestDelivery[]
+  @@index([nextReport])
+}
+
+model GuestDelivery {
+  id String @id
+  hotelId String
+  policy HotelGuestPolicy @relation(fields: [hotelId], references: [hotelId], onDelete: Cascade)
+  version Int
+  kind String
+  incident String?
+  recipient Int
+  scheduled DateTime
+  due DateTime
+  attempts Int @default(0)
+  state String
+  updated DateTime
+  @@index([state,due])
+  @@index([hotelId,updated])
+  @@index([updated])
 }

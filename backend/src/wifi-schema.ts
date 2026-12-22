@@ -21,8 +21,70 @@ export const planBody = z.object({
   isFreePlan: z.boolean().optional(),
   active: z.boolean().optional(),
 });
+const ipv4Number = (ip: string) => ip.split(".").reduce((n, v) => 256 * n + Number(v), 0);
+export const networkDesigns = z
+  .array(
+    z
+      .object({
+        subnet: z
+          .string()
+          .trim()
+          .regex(/^[0-9.]{7,15}\/(?:[89]|[12]\d|3[0-2])$/)
+          .refine((cidr) => {
+            const [ip, prefix] = cidr.split("/");
+            return z.ipv4().safeParse(ip).success && ipv4Number(ip) % 2 ** (32 - Number(prefix)) === 0;
+          }, "Use an aligned IPv4 network with a prefix from /8 to /32"),
+        access: z.enum(["terms", "room", "code"]).optional(),
+        headline: z.string().trim().min(1).max(64),
+        welcomeText: z.string().trim().max(300),
+        networkName: z.string().trim().min(1).max(32),
+        brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+        theme: z.enum(PORTAL_THEMES),
+        layout: z.enum(PORTAL_LAYOUTS),
+      })
+      .strict(),
+  )
+  .max(32)
+  .refine((rows) => new Set(rows.map((r) => r.subnet)).size === rows.length, "Use one design per network");
+
+export function selectDesign(rows: z.infer<typeof networkDesigns>, source: string) {
+  const ip = source.replace(/^::ffff:/i, "");
+  if (!z.ipv4().safeParse(ip).success) return;
+  const value = ipv4Number(ip);
+  let best,
+    longest = 0;
+  for (const { subnet, ...style } of rows) {
+    const [base, bits] = subnet.split("/");
+    const start = ipv4Number(base);
+    if (Number(bits) > longest && value >= start && value < start + 2 ** (32 - Number(bits))) {
+      best = style;
+      longest = Number(bits);
+    }
+  }
+  return best;
+}
+
+export function unavailableNetwork(
+  settings: {
+    networkDesigns?: z.infer<typeof networkDesigns>;
+    methodRoom: boolean;
+    methodTerms: boolean;
+    methodCode: boolean;
+  },
+  free: boolean,
+) {
+  return settings.networkDesigns?.find(({ access }) =>
+    access === "terms"
+      ? !settings.methodTerms || !free
+      : access === "room"
+        ? !settings.methodRoom
+        : access === "code" && !settings.methodCode,
+  );
+}
+
 export const portalBody = z
   .object({
+    networkDesigns,
     termsIntro: z.string().trim().min(1).max(64),
     termsTitle: z.string().trim().min(1).max(60),
     termsAccept: z.string().trim().min(1).max(40),

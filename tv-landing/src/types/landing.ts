@@ -24,6 +24,7 @@ export type LandingPageData = {
   guestName?: string | null;
   logoUrl?: string | null;
   backgroundImageUrl?: string | null;
+  castProgram?: {heading:string;format:"banner"|"cinema"; slides:{type:"IMAGE"|"VIDEO";url:string;seconds:number}[]};
   heroImageUrl?: string | null;
   primaryColor: string;
   secondaryColor: string;

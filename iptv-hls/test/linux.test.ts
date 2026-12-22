@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { watchArrival } from "../src/arrival.js";
 import { Runner } from "../src/runner.js";
 
 const hasFfmpeg = (process.platform === "linux" || process.env.IPTV_LOOPBACK_TEST === "1") && spawnSync("ffmpeg", ["-version"]).status === 0;
@@ -101,6 +102,23 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       b.stop();
     }
   }, 55_000);
+
+  it.skipIf(process.platform !== "linux")("observes only the chosen multicast group when channels share a port", async () => {
+    const tx = await sender("239.255.42.31");
+    const absent = watchArrival("udp://239.255.42.32:5004", "127.0.0.1")!;
+    const live = watchArrival("udp://239.255.42.31:5004", "127.0.0.1")!;
+    try {
+      expect(await waitFor(() => absent.silent(), 5000)).toBe(true);
+      expect(live.silent()).toBe(false);
+      const recovered = await sender("239.255.42.32");
+      try { expect(await waitFor(() => !absent.silent(), 5000)).toBe(true); }
+      finally { recovered.stop(); }
+    } finally {
+      tx.stop();
+      live.close();
+      absent.close();
+    }
+  }, 15_000);
 
   it("starts radio from backup when the primary has been silent since tuning", async () => {
     const tx = await sender("239.255.42.9");

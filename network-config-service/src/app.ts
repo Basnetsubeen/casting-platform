@@ -2,6 +2,7 @@ import { Gateway, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
+import { reach, reachSchema, ReachError } from "./reach.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
@@ -49,23 +50,32 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   if (options.gateway) {
     const gateway = new Gateway(options.paths, zones, runner, options.gateway);
     app.addHook("onReady", () => gateway.startup());
-    let checking = false;
+    let closed = false;
     let timer: NodeJS.Timeout | undefined;
+    const tick = async () => {
+      const start = performance.now();
+      try {
+        await serial(async () => {
+          await gateway.recover();
+          await gateway.monitor();
+        });
+      } catch (error) {
+        app.log.error(error);
+        // Back off on local errors, never accumulate a backlog of stale probes.
+        if (!closed) timer = setTimeout(tick, 2000).unref();
+        return;
+      }
+      const delay = Math.max(40, gateway.monitorPeriod() - (performance.now() - start));
+      if (!closed) timer = setTimeout(tick, delay).unref();
+    };
     app.addHook("onListen", async () => {
-      timer = setInterval(() => {
-        if (checking) return;
-        checking = true;
-        void serial(() => gateway.recover())
-          .catch((e) => app.log.error(e))
-          .finally(() => {
-            checking = false;
-          });
-      }, 2000);
-      timer.unref();
+      timer = setTimeout(tick, 0).unref();
     });
     app.addHook("onClose", async () => {
-      clearInterval(timer);
+      closed = true;
+      clearTimeout(timer);
       await queue;
+      gateway.close();
     });
     app.get("/gateway", () => serial(() => gateway.state()));
     app.post("/gateway", async (req, reply) => {
@@ -74,6 +84,25 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     });
   }
   app.get("/health", async () => ({ ok: true }));
+
+  // Kept out of serial(): waiting for replies there would hold up internet failover.
+  let testing = false;
+  app.post("/reach", async (req, reply) => {
+    const parsed = reachSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Enter an IPv4 address or a full name such as example.com.");
+    if (options.gateway?.simulation) return reply.conflict("The local simulator has no network to test.");
+    if (testing) return reply.conflict("Another connection test is running. Try again in a few seconds.");
+    testing = true;
+    try {
+      return await reach(runner, parsed.data.target);
+    } catch (error) {
+      if (error instanceof ReachError) return reply.conflict(error.message);
+      req.log.error({ error }, "Connection test failed to run");
+      return reply.internalServerError("The connection test could not run.");
+    } finally {
+      testing = false;
+    }
+  });
 
   app.get("/ports", async () => loadPortsConfig(options.paths.portsConfigPath));
 

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { DEFAULT_PORTAL_SETTINGS } from "../wifi.js";
-import { planBody, portalBody } from "../wifi-schema.js";
+import { planBody, portalBody, unavailableNetwork } from "../wifi-schema.js";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -19,7 +19,7 @@ const template = planBody
 export const wireless = z
   .object({
     design: portalBody
-      .omit({ roomPlanId: true, networkName: true, hotelName: true })
+      .omit({ networkDesigns: true, roomPlanId: true, networkName: true, hotelName: true })
       .extend({
         logoAssetId: assetId.nullable().optional(),
         backgroundAssetId: assetId.nullable().optional(),
@@ -43,7 +43,7 @@ const savedPlan = planBody
   .strict();
 export const snapshot = z
   .object({
-    portal: portalBody.required().strict(),
+    portal: portalBody.required().partial({networkDesigns:true}).strict(),
     plans: z.array(savedPlan).max(500),
     revision: z.number().int().nonnegative(),
   })
@@ -108,6 +108,8 @@ export function projectWireless(hotel: string, before: Snapshot, patch: Wireless
     throw Error("Add a free plan to offer terms-based access.");
   if (!portal.methodCode && !portal.methodRoom && !(portal.methodTerms && free.length))
     throw Error("Keep an available sign-in method.");
+  const disabled=unavailableNetwork(portal,free.length>0);
+  if(disabled)throw Error("Keep the sign-in option assigned to "+disabled.subnet+" available.");
   return { portal, plans: plans.sort(order), revision: before.revision + 1 };
 }
 

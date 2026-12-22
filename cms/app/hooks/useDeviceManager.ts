@@ -32,9 +32,13 @@ export type Device = {
     nowPlaying?: { appId: string; title: string; status?: string } | null;
     volume?: { level: number; muted: boolean } | null;
     power?: "on" | "standby" | null;
+    wifiSignal?: number | null;
     adbState?: string;
   };
 };
+
+/** Below this, video over Wi-Fi commonly stalls. */
+export const weakWifi = (d: Device) => d.state.status !== "offline" && d.state.wifiSignal != null && d.state.wifiSignal < -75;
 
 export type DeviceAction = {
   key: string;

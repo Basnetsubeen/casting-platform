@@ -52,12 +52,11 @@ export default function AccountMenu() {
 }
 
 function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
-  const { token, backendUrl } = useCmsAuth();
+  const { token, backendUrl, signOut } = useCmsAuth();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
@@ -74,7 +73,7 @@ function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword: current, newPassword: next }),
       });
-      if (res.status === 204) setDone(true);
+      if (res.status === 204) signOut();
       else setError(((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? `HTTP ${res.status}`);
     } catch {
       setError("Can't reach the server.");
@@ -93,12 +92,6 @@ function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
             <Icon name="close" />
           </button>
         </div>
-        {done ? (
-          <div style={{ padding: 20 }}>
-            <p className="notice notice-ok">Password changed.</p>
-            <button type="button" className="btn btn-sm" onClick={onClose}>Close</button>
-          </div>
-        ) : (
           <form onSubmit={submit} style={{ display: "grid", gap: 14, padding: 20 }}>
             {error && <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{error}</p>}
             <label className="field">
@@ -113,13 +106,12 @@ function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
               <span>Repeat new password</span>
               <input className="input" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
             </label>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>At least 10 characters.</p>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>At least 10 characters. You’ll need to sign in again.</p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
               <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? "Saving…" : "Change password"}</button>
             </div>
           </form>
-        )}
       </div>
     </>
   );

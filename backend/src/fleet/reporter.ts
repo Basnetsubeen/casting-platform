@@ -1,3 +1,9 @@
+import { castingSample, type Casting } from "./casting.js";
+import { fleetAgent } from "./transport.js";
+import { securitySample } from "../alerts/security.js";
+import { projectDirectory } from "./directory.js";
+import { storeGrant } from "./licensing.js";
+import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
@@ -13,6 +19,9 @@ export function reporterConfig(env: NodeJS.ProcessEnv) {
   if (!env.FLEET_URL && !env.FLEET_HOTEL_ID && !env.FLEET_REPORT_KEY) return null;
   const { FLEET_REPORT_KEY: key, FLEET_HOTEL_ID: id } = env;
   const url = new URL(env.FLEET_URL ?? "");
+  const mode = env.FLEET_TLS_MODE ?? "prefer";
+  if ((mode !== "prefer" && mode !== "require") || (mode === "require" && url.protocol !== "https:"))
+    throw Error("Invalid fleet TLS settings");
   if (
     (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
     url.username ||
@@ -25,7 +34,7 @@ export function reporterConfig(env: NodeJS.ProcessEnv) {
     !/^[a-f0-9]{64}$/.test(key)
   )
     throw Error("Invalid fleet settings");
-  return { endpoint: url.origin + "/api/fleet/report/" + id, key };
+  return { endpoint: url.origin + "/api/fleet/report/" + id, key, mode };
 }
 
 export function projectDevices(
@@ -72,6 +81,8 @@ export function startReporter(
   observations: () => Observation[],
   refreshTargets?: () => Promise<void>,
   signals?: () => Report["signals"],
+  healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
+  outcomes?: () => Report["quality"],
 ) {
   let config;
   try {
@@ -81,7 +92,10 @@ export function startReporter(
     return;
   }
   if (!config) return;
-  const { endpoint, key } = config;
+  const { endpoint, key, mode } = config;
+  const transport = endpoint.startsWith("https:") ? fleetAgent(mode) : undefined;
+  const signatureHeaders: Record<string, string> = process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY
+    ? { "x-fleet-signature": "pq1" } : {};
   const propertyId = process.env.FLEET_HOTEL_ID!;
   const agent = dm.url ? undefined : new Agent({ connect: { socketPath: dm.socketPath } });
   let stopped = false,
@@ -106,20 +120,36 @@ export function startReporter(
     }
   }
   const enabled = process.env.FLEET_REMOTE_ENABLED === "1";
+  let receivedRevision = 0;
+  async function receiveLicense(value: string | null) {
+    const publicPin = process.env.FLEET_LICENSE_PIN;
+    if (!value || !publicPin) return;
+    try {
+      receivedRevision = await storeGrant(db, propertyId, value, publicPin);
+    } catch {
+      receivedRevision = 0;
+      app.log.error("Site license rejected. Check hotel ID, revision and signing key.");
+    }
+  }
   let sending = false,
     pollTimer: NodeJS.Timeout;
   const request = async (path: string, body: object) => {
     const res = await fetch(endpoint + path, {
+      dispatcher: transport,
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(10000),
-      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      headers: {
+        ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
+        ...(path === "/next" && process.env.FLEET_LICENSE_PIN && { "x-license-revision": String(receivedRevision) }),
+      },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
       await res.body?.cancel();
       throw Error("Control service unavailable");
     }
+    if (path === "/next") await receiveLicense(res.headers.get("x-fleet-license"));
     return res.status === 204 ? null : res.json();
   };
   // Remember only artwork verified by this appliance on a successful publish.
@@ -143,12 +173,18 @@ export function startReporter(
             throw Error();
           }
           return res.json();
-        }, (request, actor) => runSite(app, request, actor));
+        }, (request, actor) => runSite(app, request, actor), async job => {
+          const sample = signals?.();
+          if (!sample || !healing?.allowed() || !!sample.simulated !== job.simulated ||
+              Date.now()-sample.checkedAt > 90000 || sample.checkedAt>Date.now()+10000 ||
+              !sample.services.some(s=>s.id===job.service && (s.state==="warning" || s.state==="down"))) return false;
+          return healing.run(job.service);
+        });
         const payload = (task as { payload: { kind: string; changes?: { wifi?: Wireless } } }).payload;
         if (payload.kind === "publish" && payload.changes?.wifi) {
           knownArt = result.state === "completed" ? artIds(payload.changes.wifi) : [];
         }
-        if (result.state === "completed") void refreshTargets?.().catch(() => {});
+        if (result.state === "completed" && payload.kind !== "repair") void refreshTargets?.().catch(() => {});
         // Publish the new configuration before waking the operator's dashboard.
         if (!stopped) {
           if (sending) await inFlight;
@@ -171,12 +207,22 @@ export function startReporter(
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
-    includeSignals = false,
-    includeAlerts = false;
+    includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
+    includeSecurity = false, includeDirectory = false, includeAlerts = false;
+  // Two weeks of counts barely move within a minute, so they are read every ten.
+  let cast: Casting | undefined;
+  async function casts() {
+    if (!cast || Date.now() - cast.at > 600000)
+      cast = await castingSample(db).catch(() => {
+        app.log.warn("Casting use unavailable for this report.");
+        return undefined;
+      });
+    return cast;
+  }
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -190,12 +236,26 @@ export function startReporter(
         devices(),
         includeRecovery ? readRecovery() : undefined,
         includeAlerts ? openAlerts(db) : undefined,
+        includeDirectory ? projectDirectory(db).catch(() => {
+          app.log.warn("Site directory unavailable for this report.");
+          return undefined;
+        }) : undefined,
+        includeSecurity ? securitySample(db, Date.now()) : undefined,
+        includeCasting ? casts() : undefined,
       ]);
+      const sample = includeSignals ? signals?.() : undefined;
+      const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
-        signals: includeSignals ? signals?.() : undefined,
+        security,
+        directory,
+        casting,
+        journeys,
+        history: includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined,
+        quality: includeQuality ? outcomes?.() : undefined,
+        signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
         ...(alerts ? { alerts } : {}),
         controls: observations(),
@@ -235,15 +295,25 @@ export function startReporter(
       };
       if (stopped) return;
       const res = await fetch(endpoint, {
+        dispatcher: transport,
         method: "POST",
         redirect: "error",
         signal: AbortSignal.timeout(10000),
-        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+        headers: { ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
+          "x-license-revision": String(receivedRevision) },
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeRecovery = includeAlerts = includeSignals = false;
+      if (res.status === 400) includeJourneys = includeSecurity = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = false;
       if (res.status !== 204) throw Error();
+      await receiveLicense(res.headers.get("x-fleet-license"));
+      allowRepair = res.headers.get("x-fleet-repair") === "1";
+      includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
+      includeSecurity = res.headers.get("x-fleet-security") === "1";
+      includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
+      includeHistory = res.headers.get("x-fleet-history") === "1";
+      includeCasting = res.headers.get("x-fleet-casting") === "1";
+      includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";
@@ -267,5 +337,6 @@ export function startReporter(
     clearTimeout(timer);
     clearTimeout(pollTimer);
     await agent?.close();
+    await transport?.close();
   });
 }

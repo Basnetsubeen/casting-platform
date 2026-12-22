@@ -20,8 +20,17 @@ if [[ ! -s "$root/usr/local/sbin/casting-monitor" ||
   echo 'Rebuild the live image with appliance monitoring enabled before packaging a slot.' >&2
   exit 1
 fi
+# An unanchored export exclusion for /proc or /sys also strips policy includes.
+if [[ -e "$root/etc/apparmor.d/tunables/global" ]]; then
+  for name in proc sys; do
+    if [[ ! -s "$root/etc/apparmor.d/tunables/$name" ]]; then
+      echo "Incomplete AppArmor policy in staging root: missing tunables/$name" >&2
+      exit 1
+    fi
+  done
+fi
 python3 "$here/iptv_payload.py" check "$root"
-for tool in ffmpeg ffprobe; do
+for tool in ffmpeg ffprobe certbot openssl; do
   if [[ ! -x "$root/usr/bin/$tool" ]]; then
     echo "Missing IPTV runtime dependency $tool" >&2
     exit 1
@@ -33,6 +42,12 @@ for file in "$root/opt/casting-platform/.env" "$root/root/.ssh/authorized_keys";
     exit 1
   fi
 done
+# An exported Debian root can carry a build-container marker. It causes
+# systemd to skip services conditioned on a real machine or VM.
+if [[ -e "$root/.dockerenv" || -L "$root/.dockerenv" ]]; then
+  [[ -f "$root/.dockerenv" && ! -L "$root/.dockerenv" && ! -s "$root/.dockerenv" ]]
+  unlink "$root/.dockerenv"
+fi
 install -d "$root/etc/rauc" "$root/boot/efi" "$root/root/.ssh" "$root/usr/local/sbin" \
   "$root/etc/systemd/system/multi-user.target.wants" "$root/etc/systemd/system/rauc.service.d" "$root/var/lib/rauc"
 install -m 0644 "$here/system.conf" "$root/etc/rauc/system.conf"
@@ -45,12 +60,48 @@ install -m 0644 "$here/rauc-state-mounts.conf" "$root/etc/systemd/system/rauc.se
 for unit in containerd docker casting-backup-health; do
   install -D -m 0644 "$here/$unit-startup.conf" "$root/etc/systemd/system/$unit.service.d/casting-startup.conf"
 done
+bash "$here/../workloads/stage.sh" "$root"
+# The tunnel is opt-in. Credentials stay on the persistent commissioning volume.
+install -D -m 0755 "$here/../ha/ha-ready" "$root/usr/local/sbin/ha-ready"
+install -D -m 0755 "$here/../support/casting-support" "$root/usr/local/sbin/casting-support"
+install -m 0755 "$here/../support/rotate_tls.py" "$root/usr/local/sbin/casting-renew"
+install -m 0644 "$here/../support"/casting-renew.{timer,service} "$root/etc/systemd/system/"
+install -d "$root/etc/systemd/system/timers.target.wants"
+ln -sfn ../casting-renew.timer "$root/etc/systemd/system/timers.target.wants/casting-renew.timer"
+for unit in casting-support casting-support-gui; do
+  install -m 0644 "$here/../support/$unit.service" "$root/etc/systemd/system/$unit.service"
+  ln -sfn "../$unit.service" "$root/etc/systemd/system/multi-user.target.wants/$unit.service"
+done
 ln -s /srv/casting/commission/platform.env "$root/opt/casting-platform/.env"
 ln -s /srv/casting/commission/authorized_keys "$root/root/.ssh/authorized_keys"
 cat > "$root/etc/fstab" <<'EOF'
 LABEL=HGW-ESP             /boot/efi vfat umask=0077 0 2
 PARTLABEL=casting-state   /srv/casting  ext4 defaults    0 2
 EOF
+case "${CASTING_STATE_MODE:-plain}" in
+  plain) ;;
+  luks2)
+    [[ -x "$root/usr/bin/systemd-cryptenroll" && -x "$root/lib/systemd/systemd-cryptsetup" ]]
+    [[ -s "$root/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so" &&
+       -x "$root/usr/sbin/cryptsetup" && -e "$root/usr/lib/x86_64-linux-gnu/libtss2-tcti-device.so.0" ]]
+    install -m 0755 "$here/enroll-state-tpm" "$root/usr/local/sbin/casting-enroll-state-tpm"
+    install -m 0755 "$here/unlock-state" "$root/usr/local/sbin/casting-unlock-state"
+    unit="$root/etc/systemd/system/systemd-cryptsetup@casting\x2dstate.service.d"
+    install -d "$unit"
+    printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/local/sbin/casting-unlock-state casting-state' > "$unit/paired.conf"
+    echo 'casting-state /dev/disk/by-partlabel/casting-state none luks,noauto,tpm2-device=auto' >> "$root/etc/crypttab"
+    sed -i 's|^PARTLABEL=casting-state |/dev/mapper/casting-state |' "$root/etc/fstab"
+    sed -i 's/^compatible=casting-gateway-amd64-ab-v1$/compatible=casting-gateway-amd64-luks2-v1/' "$root/etc/rauc/system.conf"
+    ;;
+  *) exit 2 ;;
+esac
+if [[ -n ${CASTING_RELEASE_PQ_PIN:-} ]]; then
+  [[ -x "$root/usr/local/bin/node" ]]
+  node "$here/release-signature.mjs" pin "$CASTING_RELEASE_PQ_PIN"
+  install -m 0644 "$CASTING_RELEASE_PQ_PIN" "$root/etc/rauc/release-pq.pem"
+  install -m 0644 "$here/release-signature.mjs" "$root/usr/local/sbin/release-signature.mjs"
+  sed -i '/^compatible=/s/$/-pq1/' "$root/etc/rauc/system.conf"
+fi
 [[ $5 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 echo "$5" > "$root/etc/casting-release"
 "$here/recovery/install.sh" "$root"
@@ -77,6 +128,17 @@ After=systemd-tmpfiles-setup.service
 StateDirectory=
 ReadWritePaths=/srv/casting/casting-monitor
 EOF
+case "${CASTING_SSH_KEX:-default}" in
+  default) ;;
+  hybrid)
+    # Put this first. sshd keeps the first KexAlgorithms directive it reads.
+    conf="$root/etc/ssh/sshd_config"
+    [[ -f $conf && ! -L $conf ]]
+    install -m 0644 "$here/ssh-hybrid.conf" "$root/etc/ssh/casting-hybrid.conf"
+    sed -i '1iInclude /etc/ssh/casting-hybrid.conf' "$conf"
+    ;;
+  *) echo "Invalid CASTING_SSH_KEX" >&2; exit 2 ;;
+esac
 for type in rsa ecdsa ed25519; do
   for suffix in "" .pub; do
     key="ssh_host_${type}_key${suffix}"

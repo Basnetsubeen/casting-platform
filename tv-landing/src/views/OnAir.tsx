@@ -2,11 +2,11 @@ import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
 
-type Feature = { number: number; name: string; title: string; startsAt: string; endsAt: string; next: string | null };
+type Feature = { channelId: string; number: number; name: string; title: string; startsAt: string; endsAt: string; next: string | null };
 
 // Only mounted while Live TV is highlighted. No watch ticket or video decoder is needed.
-export function OnAir({ room, hls, now, fallback }: {
-  room: string; hls: boolean; now: number; fallback: string;
+export function OnAir({ room, hls, now, fallback, href }: {
+  room: string; hls: boolean; now: number; fallback: string; href: string;
 }) {
   const path = "/api/iptv/" + (hls ? "hls/" : "") + "guide?spotlight=1&room=" + encodeURIComponent(room);
   const guide = useLiveData(async () => {
@@ -23,5 +23,7 @@ export function OnAir({ room, hls, now, fallback }: {
     <em>{item.title}</em>
     <i aria-hidden><i style={{ width: progress * 100 + "%" }} /></i>
     {item.next && <small>Next · {item.next}</small>}
+    {item.channelId && <a className="vista-tune" href={href + "&watch=" + encodeURIComponent(item.channelId) +
+      "&starts=" + encodeURIComponent(item.startsAt)}>↑ Watch now</a>}
   </span>;
 }

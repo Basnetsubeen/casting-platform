@@ -19,8 +19,12 @@ export interface PortConfig {
   role: PortRole;
   mode: PortMode;
   vlanIds: number[];
+  uplink?: { target: string; port: number; weight: number; tier: number };
+  qos?: { downKbps: number; upKbps: number; priorityKbps: number };
+  preAuthHttps?: string[];
+  preAuthSites?: string[];
   subnet?: string;
-  tags?: { id: number; subnet: string }[];
+  tags?: { id: number; subnet: string; pool?: { start: string; end: string; lease: number } }[];
   staticWan?: { address: string; gateway: string; dns: string[] };
   pool?: { start: string; end: string; lease: number };
   internet?: boolean;
@@ -29,8 +33,17 @@ export interface PortConfig {
 export interface PortsConfig {
   ports: PortConfig[];
   version?: 2;
-  routes?: { portId: string; destination: string; gateway: string; metric: number }[];
-  rules?: { from: string; to: string; protocol: "tcp" | "udp"; port: number; action: "accept" | "drop" }[];
+  guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
+  addressLists?: { name: string; entries: string[] }[];
+  routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
+  rules?: {
+    destinationList?: string;
+    from: string;
+    to: string;
+    protocol: "tcp" | "udp";
+    port: number;
+    action: "accept" | "drop";
+  }[];
 }
 
 export interface ZoneConfig {

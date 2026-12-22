@@ -283,13 +283,17 @@ it("hides a stale greeting, preserves hotel navigation and restores a failed pos
 it("highlights the room's current programme without starting playback and hides an expired listing", async () => {
   vi.useFakeTimers();
   const start = Date.now();
-  const api = vi.fn().mockResolvedValueOnce(json({ number: 7, name: "City", title: "News",
+  const api = vi.fn().mockResolvedValueOnce(json({ channelId: "city-live", number: 7, name: "City", title: "News",
     startsAt: new Date(start - 10000), endsAt: new Date(start + 9000), next: "Travel" })).mockResolvedValueOnce(json(null));
   vi.stubGlobal("fetch", api);
   view({ ...home, liveTv: "appliance-hls", tiles: [tile("live", "iptv", "Live TV")] });
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("News")).toBeTruthy();
   expect(screen.getByText("Next · Travel")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "ArrowUp" });
+  const quick = screen.getByRole("link", { name: /Watch now/ });
+  expect(document.activeElement).toBe(quick);
+  expect(quick.getAttribute("href")).toContain("room=101&tile=live&watch=city-live&starts=");
   expect(api.mock.calls[0][0]).toContain("/hls/guide?spotlight=1&room=101");
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
   expect(screen.getByText("Browse TV and radio channels")).toBeTruthy();

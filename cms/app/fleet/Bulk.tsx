@@ -37,6 +37,8 @@ type Site = {
 type Batch = Summary & {
   plan: { changes: Patch; hotels: Site[] };
   tasks?: { hotelId: string; state: string; outcome: string | null; finished: string | null }[];
+  /** Why the waiting hotels cannot be sent yet. Null: ready. Absent: none are waiting. */
+  hold?: string | null;
 };
 type Log = { rows: Summary[]; more: boolean };
 export type BatchResponse = Batch | Log;
@@ -441,6 +443,8 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
     [log, history] = useState<Log>(),
     [pageNo, go] = useState(1);
   const [offset, setOffset] = useState(0);
+  // Hotels that go first in a staged publication. Undefined sends to every hotel at once.
+  const [first, stage] = useState<string[]>();
   const [restore, choose] = useState<string[]>([]),
     [error, fail] = useState(""),
     [busy, lock] = useState(false);
@@ -479,16 +483,17 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
       start("detail");
     });
   useEffect(() => {
-    if (!batch || view !== "detail" || !pending(batch)) return;
+    const waiting = batch?.hold !== undefined;
+    if (!batch || view !== "detail" || !(pending(batch) || waiting)) return;
     const ctl = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const data = await call("/bulk/history/" + batch.id + "/results", undefined, ctl.signal);
-        if (!ctl.signal.aborted) select({ ...batch, tasks: (data as Batch).tasks });
+        if (!ctl.signal.aborted) select({ ...batch, tasks: (data as Batch).tasks, hold: (data as Batch).hold });
       } catch {
         if (!ctl.signal.aborted) fail("Could not refresh. Reopen the publication from history.");
       }
-    }, 2500);
+    }, pending(batch) ? 2500 : 15000);
     return () => {
       clearTimeout(timer);
       ctl.abort();
@@ -515,12 +520,13 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
           targets: targets.map(({ id, rooms }) => ({ id, rooms })),
         }),
       );
+      stage(undefined);
       start("preview");
     });
   const commit = () =>
     run(async () => {
       if (!batch) return;
-      await request("submit/" + batch.id, { confirmed: true });
+      await request("submit/" + batch.id, { confirmed: true, ...(first && { first }) });
       const id = batch.id;
       choose([]);
       open(undefined);
@@ -532,12 +538,20 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
       select(batch);
       start("detail");
       const result = await request("history/" + id + "/results");
-      select({ ...batch, submitted: result.submitted, tasks: result.tasks });
+      select({ ...batch, submitted: result.submitted, tasks: result.tasks, hold: result.hold });
+    });
+  const release = () =>
+    run(async () => {
+      if (!batch) return;
+      await request("continue/" + batch.id, { confirmed: true });
+      const result = await request("history/" + batch.id + "/results");
+      select({ ...batch, tasks: result.tasks, hold: result.hold });
     });
   const rollback = () =>
     run(async () => {
       if (!batch) return;
       select(await request("rollback/" + batch.id, { hotels: restore }));
+      stage(undefined);
       start("preview");
     });
   const option = (k: Field, icon: ReactNode, body: ReactNode) => (
@@ -762,6 +776,38 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
               </button>
             </p>
           )}
+          {view === "preview" && !batch.rollbackOf && batch.plan.hotels.length > 1 && (
+            <fieldset className="bp-stages">
+              <legend>How to send</legend>
+              <label className="bp-check">
+                <input type="radio" name="stages" checked={!first} onChange={() => stage(undefined)} />
+                All hotels at once
+              </label>
+              <label className="bp-check">
+                <input type="radio" name="stages" checked={!!first} onChange={() => stage([])} />
+                A few hotels first
+              </label>
+              {first && (
+                <p>
+                  Choose the first hotels below. The others wait until these confirm the change and stay healthy for 10
+                  minutes. You then send the rest.
+                </p>
+              )}
+            </fieldset>
+          )}
+          {view === "detail" && batch.hold !== undefined && (
+            <div className="bp-hold" role="status">
+              <strong>
+                {batch.plan.hotels.length - (batch.tasks?.length ?? 0)} waiting ·{" "}
+                {batch.hold === null ? "The first hotels are healthy" : "Not ready to continue"}
+              </strong>
+              <p>{batch.hold ?? "You can now send this publication to the other hotels."}</p>
+              <button className="fl-btn fl-primary" disabled={busy || batch.hold !== null} onClick={release}>
+                <Send size={16} />
+                Send to the other hotels
+              </button>
+            </div>
+          )}
           {batch.plan.hotels.length > 25 && (
             <div className="fl-actions">
               <button className="fl-btn" disabled={!offset} onClick={() => setOffset(offset - 25)}>
@@ -797,6 +843,15 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
                     <span className="fl-actions">
                       {t.state === "completed" && <Check size={17} />} {t.state} {at(t.finished)}
                     </span>
+                  )}
+                  {!t && view === "detail" && batch.hold !== undefined && <span>waiting</span>}
+                  {first && view === "preview" && (
+                    <CheckBox
+                      checked={first.includes(h.id)}
+                      set={(v) => stage(v ? [...first, h.id] : first.filter((x) => x !== h.id))}
+                    >
+                      Send first
+                    </CheckBox>
                   )}
                 </div>
                 {t?.outcome && <p>{t.outcome}</p>}
@@ -845,9 +900,17 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
                   <ArrowLeft size={16} />
                   Back
                 </button>
-                <button disabled={busy} className="fl-btn fl-primary" onClick={commit}>
+                <button
+                  disabled={busy || (!!first && (!first.length || first.length === batch.plan.hotels.length))}
+                  className="fl-btn fl-primary"
+                  onClick={commit}
+                >
                   <Send size={16} />
-                  {batch.rollbackOf ? "Confirm rollback" : "Confirm publication"}
+                  {batch.rollbackOf
+                    ? "Confirm rollback"
+                    : first
+                      ? "Send to the first hotels (" + first.length + ")"
+                      : "Confirm publication"}
                 </button>
                 <small>Preview expires in 10 minutes. Each hotel applies its changes together.</small>
               </>

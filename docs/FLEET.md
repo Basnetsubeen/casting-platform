@@ -2,6 +2,8 @@
 
 Run the central service once on its own infrastructure. Each hotel keeps its existing appliance, database and accounts. Reporting is off unless configured. A disconnected hub does not stop local room controls. Each hotel must opt in separately to remote actions. The appliance initiates all connections to the hub.
 
+See [Guest service quality and OS release comparisons](SERVICE_QUALITY.md) for workflow measurements, trigger criteria and limits.
+
 ## Health scores and early warnings
 
 Open **Hotels → Fleet health**. The score averages reporting hotels with usable evidence, giving each property equal weight. A brand selection or viewer grant limits the summary, service counts, filters and detail. Text search and status filters narrow the table only. Select **Below 80**, **Early warnings**, or **No score** to inspect a group. Select the same filter again to clear it.
@@ -27,17 +29,51 @@ Overlapping evidence can contribute to several deductions. A high score cannot r
 The hub stores up to 60 independent observations from the past hour per hotel. It inspects the last 15 minutes. Closely spaced observations within 30 seconds replace the latest point. Warnings need at least three observations spanning at least 90 seconds.
 
 - Three consecutive degraded readings spanning at least 90 seconds flag sustained degradation.
-- Two transitions from online to degraded or failed flag intermittent trouble. An unknown reading breaks a transition. Current failures are already shown in the service breakdown.
+- Two transitions from online to degraded or failed flag intermittent trouble. An unknown reading breaks a transition. The warning includes the second interruption while a service is down. Repairs require a live fault or degradation, even when a warning persists after the service comes back online.
 - Three strictly increasing counts of faulty endpoints or overdue iPads flag growth when the population is stable, at least three devices are monitored, the service is verified and the increase is at least five percentage points.
 - A score of 80 or more can trigger a projection below 80 when three comparable readings fall by at least five points overall, with new degradation or a rising fault count. The estimate uses the slower of the last two rates of decline and projects only ten minutes ahead. It is conditional on continued decline.
 
-These are dashboard advisories. They do not page staff, issue device commands or change watchdog settings. Validate thresholds against actual property incidents before relying on them for dispatch.
+### Automated incident response
+
+In the fleet console, sign in as an administrator and open **Automation → Configure rules**. Changes affect every enrolled hotel, including open incidents. A stale editor cannot overwrite a newer version. The settings start in dashboard alert mode with all repair actions unchecked. Start there and compare the forecasts with known incidents before enabling repairs. A score alone cannot trigger a repair.
+
+- The hub checks forecasts and open incidents every 15 seconds without an open browser. A fresh prediction at or below the opening score (default 100) opens one incident per hotel and service. The inbox links to the hotel's checks, displays the last score and identifies simulated readings.
+- An unacknowledged incident escalates if the score falls to the urgent threshold (default 65), a check fails, a repair fails or the deadline passes (default 10 minutes). The urgent threshold cannot exceed the opening threshold. Set a deadline between 1 minute and 24 hours. Existing incidents still need review after a threshold change.
+- **Acknowledge** records ownership and prevents new escalation and repair work on that incident. Disable automation to pause new alerts and responses across the fleet. A job already claimed may finish. A successful command alone never clears an incident. Two fresh healthy samples at least 30 seconds apart without a prediction confirm recovery. A changed source or enrollment closes the old record separately. Look under **History** for closed incidents.
+- Each repair requires an active administrator behind the current rule, a fresh degraded service, a matching forecast, a current enrollment and an eligible hotel. Enable remote actions on the hotel with `FLEET_REMOTE_ENABLED=1`. Its local monitor must allow active recovery. A hotel running an older reporter, with stale telemetry or without the local permission will not receive repairs. A simulated job cannot operate on a real signal.
+- Set 1–3 attempts per incident (default 1) and 5–1440 minutes between attempts for that hotel and service (default 30). The cooldown spans consecutive incidents. A queued job consumes an attempt, including when cancelled. Each hotel has a single command slot shared with manual actions and publications. The hotel writes a receipt before execution. A duplicate command ID cannot execute twice.
+- **Audit log** records rule versions and operators, incidents, holds, escalations, repair jobs, claims, outcomes, acknowledgments and closure. **Action history** at the hotel shows the repair receipt and outcome. Investigate a failed or unconfirmed repair before approving additional attempts.
+
+| Selectable service | Local action |
+|---|---|
+| TV and radio feeds or signal probe | Reload the saved targets and send them to the probe |
+| TV streaming | Retry one failed worker for an active channel with a viewer in the past 30 seconds |
+| Guest Wi-Fi | Run one session reconciliation and report portal sync errors |
+
+All other services, including casting, PMS, firewall and gateway, use alerts and escalation only. These rules cannot reboot a device, change network configuration, retune working streams or run arbitrary commands.
+
+### Optional fleet email
+
+Set `FLEET_SMTP_HOST`, `FLEET_SMTP_PORT`, `FLEET_SMTP_FROM`, `FLEET_ALERT_TO` and `FLEET_URGENT_TO` on the hub. Use separate comma-separated lists of up to ten addresses per group. Supply `FLEET_SMTP_USER` and `FLEET_SMTP_PASSWORD` from a protected environment when required. Port 465 uses implicit TLS. Other ports require STARTTLS. Recreate the fleet API and select urgent only or opening and escalation in **Configure rules**. Enabling delivery applies to future events.
+
+The mail worker checks every 30 seconds and batches up to 100 pending events per group. Digests include counts and directions to the console. Simulations never send email. The worker skips closed and acknowledged incidents and superseded opening notices. A rejected or interrupted send can retry after three minutes, up to four attempts. A partially accepted email may reach some recipients more than once. Check audit results and test with controlled recipients before deployment.
 
 ### Compatibility and privacy
 
-Apply both fleet health migrations, upgrade the hub and console, then upgrade appliances. Existing property reporting credentials continue to work. The hub advertises support via `x-fleet-health: 1`. The first heartbeat negotiates capabilities. The next heartbeat can include the most recent committed local monitor timestamp and up to 19 allowlisted service states. No guest information, alert text, stream addresses or credentials are added to the health payload. Simulated checks are identified in the UI and included in the displayed average when present.
+Apply both fleet health migrations and `20261217200000_fleet_automation`, upgrade the hub and console, then upgrade appliances. Existing property reporting credentials continue to work. The hub advertises support via `x-fleet-health: 1`. The first heartbeat negotiates capabilities. The next heartbeat can include the most recent committed local monitor timestamp and up to 19 allowlisted service states. No guest information, alert text, stream addresses or credentials are added to the health payload. Simulated checks are identified in the UI and included in the displayed average when present.
 
 Reports with a monitor sample older than 90 seconds or more than ten seconds ahead of the hub clock do not receive a score. No usable report, key rotation, revocation, backward timestamps, a switch between simulated and real data or a gap longer than three minutes breaks the prediction history. On a reporter restart, allow one handshake and three independent checks for fresh warnings. The normal report interval is about a minute. The console refreshes every 30 seconds.
+
+## Casting across hotels
+
+**Fleet → Casting** compares the last seven complete UTC days with the seven before, for the hotels your account can see. It shows casts per day, the most used apps, and how many current stays have cast. Hotels are flagged when casting falls by more than 30%, or stops, after a week with at least 20 casts.
+
+- A cast is one phone pairing with a room TV. Viewing hours are not measured.
+- App names come only from hotels with a receiver that reports app starts (`CAST_APP_REPORT_TOKEN`).
+- Current stays need guest names or reservations from the booking system. Without them the figure is unknown, not zero.
+- Late or missing reports are left out of every total and listed under **No report**.
+
+Hotels send daily counts only, never rooms, guests, devices or titles. Upgrade the hub first; reporters add the section once the hub accepts it. Each hotel needs migration `20261223120000_cast_stay`. Sessions from before it are not counted as casting stays.
 
 ## Launch a hub
 
@@ -71,6 +107,8 @@ Every hub sign-in needs a 6-digit code from an authenticator app, after the pass
 - Setup shows 10 one-time recovery codes once. Enter one instead of a code when the phone is lost.
 - Five wrong codes lock the account for 15 minutes, the same as wrong passwords. A correct password does not clear the count.
 - Another administrator can open **Users → account → Reset authenticator**. This ends that account's sessions and asks for setup again at its next sign-in. Nobody can reset their own.
+- The two recovery operators (`FLEET_RECOVERY_ADMIN_ID` and `FLEET_REVIEWER_ID`) use the same code screen, but their secrets come from the fleet host. They never see setup or recovery codes, and nobody can reset them from **Users**. See [appliance security](APPLIANCE_SECURITY.md).
+- Changing a password ends that account's other sessions.
 - Hotel consoles do not ask for codes.
 
 ### Site staff
@@ -97,7 +135,6 @@ Hotel staff can sign in to the hub and see only their own hotels.
 - **Printers, phones and scanners.** With the allowed devices right, staff can list, add and remove devices that go online on the guest network without the sign-in page. Each needs a name, a type, a MAC address and a speed, and can have a fixed IP address.
 - **Allowed devices at the hotel.** Hotel IT manage the same list in the hotel console under Configuration, Guest Wi-Fi, Allowed devices. It holds up to 200 devices.
 - **How allowed devices get online.** The hotel's minute-by-minute Wi-Fi check lets each device through at its fixed IP address. A device without a fixed address uses the address it currently leases on the guest network, which needs the updated portal-service in a new appliance image. A device on the list takes its address ahead of a guest device.
-- **Not yet relayed.** Guest Wi-Fi page images and image uploads.
 - Hotel consoles refuse the Site staff role. It exists on the hub only.
 
 ### Microsoft and Google sign-in
@@ -119,19 +156,23 @@ Accounts:
 
 Design and later stages: [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md).
 
-### Assign read-only hotel access
+### Site directory and access
 
-Run migration `20261214181000_fleet_viewer_scope` before starting the new backends, including the standalone property backend that shares the user schema. Upgrade all hub replicas and the console together. Old hub versions do not enforce these grants. Disable restricted accounts before rolling back to an older hub.
+Deploy migration `20261218140000_fleet_directory` to both the hub and properties. Upgrade all hub replicas and the console before upgrading reporters. Disable restricted accounts before rolling back to an older hub. Older software cannot enforce group and site restrictions.
 
-In **Users**, add or edit a Viewer. Choose **All hotels** or **Limit by brand or region**. Select up to 100 brands and 100 regions. Each populated list must match, so selecting two brands and one region includes only those brands within that region. A region-only grant includes unbranded hotels in that region. Review the matching count before saving. The rule follows new hotels and brand changes. Names are exact and case-sensitive. Keep regional labels consistent.
+The **Hotels** workspace opens the site directory. Choose a region, organisation, brand or site to narrow the overview, server details, server logs, rooms, devices, iPads, alerts, local users and site logs. Use **All sites** to clear the branch. The tree only contains registered sites within the signed-in account's scope. Existing sites keep their region and brand and start under **Generic**. Select **Edit placement** to move a site. A move changes who can read that site’s existing records. Use the same spelling and case across sites. Regions such as APAC, EMEA, Europe and America are separate labels and each site has one region. Groups can represent a chain, an independent operator, a hospital or a school. Suggestions can be replaced with custom names.
 
-The accounts API requires an explicit `fleetAccess` whenever a fleet Viewer role is assigned, including an edit that resends the role. Use `{"mode":"all"}` or `{"mode":"limited","brands":["Haven"],"regions":["East"]}`. At least one list must have a selection for limited access. Password, name-only and active-state changes preserve the current limits. Administrators always have full fleet access. Only administrators may retrieve the grouped counts at `GET /api/fleet/access-options`.
+In **Users**, create an **IT manager / technician** or **Viewer**. Select **Limit by region, group, brand or site**. For an Accor IT manager overseeing all Sofitel hotels choose group **Accor** and brand **Sofitel**. Leave region and site empty for all matching locations, or add APAC to narrow access. Verify the matching count before saving. Each populated list must match. Values within a list are alternatives, with up to 100 per level. Multiple levels are intersected, so selecting two groups and two brands allows every matching combination. For a precise set of exceptions select individual site IDs. A brand-only grant matches that name in every group. A grant follows added sites and changes to placement. Changes apply on the next request and to VPN access on relay refresh. Only administrators can edit placement, manage central accounts, view fleet-wide audit logs, issue VPN grants or publish changes.
 
-Changes apply on the next request. The viewer's list, counts, recovery coverage, brand choices and hotel details all follow the same limits. A hotel outside the assignment returns 404. The dashboard clears unavailable detail on a failed refresh. This restricts observation only. It does not delegate device control or publishing.
+The accounts API requires explicit `fleetAccess` whenever a Viewer or IT technician role is assigned. Use `{"mode":"all"}` or `{"mode":"limited","brands":["Sofitel"],"groups":["Accor"],"regions":[],"sites":[]}`. At least one selection is required for limited access. Password, name-only and active-state changes preserve current limits. Only administrators have unrestricted management. A site outside a grant returns 404. Branch filters on `GET /api/fleet/hotels` and `GET /api/fleet/hotels/portfolio/resources` can only narrow access. The tree endpoint `GET /api/fleet/hotels/portfolio/tree` returns placement and identity fields for allowed sites. Resource pages contain up to 50 rows. Other workspaces retain their own filters and always enforce account grants.
+
+**Server logs** show up to 60 recent service health samples per appliance. Reporting gaps can reset the sample window. **Site logs** show the latest 100 local console audit events per site. These are structured checks and actions. Full system journals remain local. **Site users** displays up to 500 local console accounts per site in username order and indicates truncation. Management of local accounts stays on the appliance. These last two views are restricted to administrators and IT managers within scope. Viewers can read the operational checks.
+
+Updated appliances send staff metadata after a successful capability handshake. Staff usernames, roles, account state, last login, action type, route template, time and status are included. Password hashes, raw request targets, request bodies and free-form system logs are excluded. To disable staff directory sharing set `FLEET_SHARE_DIRECTORY=0` on a property and restart the reporter. The next accepted inventory without directory data clears that site’s snapshot. The central account and audit records are independent of these snapshots. Check local privacy requirements and retention policies before rolling out.
 
 ### Hotel brands
 
-Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties start unassigned. Administrators can set a brand during registration or use **Hotels → hotel → Edit brand**. Clear the field to remove a brand. Use consistent capitalisation. Brand names are exact after whitespace and Unicode normalisation.
+Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties start unassigned. Administrators can set a brand during registration or use **Hotels → hotel → Edit placement**. Clear the field to remove a brand. Use consistent capitalisation. Brand names are exact after whitespace and Unicode normalisation.
 
 **All brands** filters the overview totals, hotel list and status counts. Search and status narrow the table within that brand. Bulk publish and Guest Wi-Fi have independent brand filters. Filtering keeps explicitly selected targets across pages and brands. Review the full target list before submitting. Brand filtering does not restrict account access.
 
@@ -206,6 +247,17 @@ Upgrade the hub API and console first, then the reporters, property APIs and TV 
 4. Open **Publication history** to see the actor, time, content, targets and per-hotel outcomes. The **Audit log** records signed-in preview, submission and rollback requests with their HTTP status. Each hotel also records its task. An expired or cancelled request did not reach execution. For an unconfirmed outcome inspect the hotel before taking further action. A batch can succeed at some hotels and fail at others.
 5. Open the original publication and select completed hotels. Choose **Preview rollback**, review the previous assignments, then **Confirm rollback**. The selected properties restore all targeted rooms in that publication. The server refuses to overwrite a newer room revision, even if the settings look identical again. A rollback restores prior overrides or inheritance of current hotel defaults. It does not undo independent changes to the channel catalog, local artwork or TV classes. Keep publication, task and room edition records together in database backups.
 
+### Send to a few hotels first
+
+Choose **A few hotels first** in the preview and tick up to all but one hotel. The others wait. You can send the rest once every first hotel has:
+
+- confirmed the change at least 10 minutes ago
+- reported within the last three minutes, with a health score
+- dropped no more than 5 health points since sending
+- raised no new incident, and has not been rolled back
+
+The page names the hotel and reason while it waits. Sending the rest is always a staff decision. Apply migration `20261223090000_staged_publish` to the hub first.
+
 ## Publish guest Wi-Fi
 
 Upgrade the fleet API and console before upgrading property reporters. Use the existing bulk publication schema. A property with remote operations enabled now reports its portal settings, artwork identifiers, plan definitions and Wi-Fi revision. Keep private information out of guest-facing text. Guest credentials, access codes and sessions remain at the property.
@@ -223,3 +275,13 @@ See the [local benchmark](FLEET_LOAD.md) for reproduction steps and results from
 Run `npm run prisma:generate`, `npm run build` and `npm test` in the backend, then build the CMS with `FLEET_CONSOLE=1` and the intended internal `BACKEND_URL`. For an isolated test the hub can run as `node dist/fleet/server.js` with its own migrated database, and the reporter accepts HTTP only to 127.0.0.1.
 
 Exercise different hotels with identical room labels, delayed reports, revoked credentials, device-manager loss and restoration, and a disabled console account. Measure sustained report traffic, database growth, restoration and failover on the intended infrastructure. Local synthetic load results are not production capacity guarantees.
+
+## Site access
+
+Use the administrator-only [Site access](http://localhost:3080/fleet#access) tab for license expiry, remote renewal, first-month activation and time-limited support grants. IT technicians can also see scoped site users and audit activity and may receive explicit site HTTPS grants. Viewers cannot receive VPN grants. See [Site continuity and engineer access](SITE_CONTINUITY.md) for the enforcement boundary, trust keys, private relay installation and failover drill.
+
+For recovered sites, filter **Awaiting acknowledgement** and check the last report. **Resend license** preserves the current term. Use **Restore for one year** after expiry. Engineers can view their own device templates and revoke their own grants under [My VPN](http://localhost:3080/fleet#vpn).
+
+## Security review
+
+[Security](http://localhost:3080/fleet#security) lists reported access anomalies and missing measurements for the signed-in administrator or technician. [Security review and local incident triage](SECURITY_REVIEW.md) covers thresholds, optional local model setup and the boundary between advice and automatic service recovery.

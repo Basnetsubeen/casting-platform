@@ -1,10 +1,10 @@
 """One appliance-only monitoring cycle. No commands or targets come from the web app."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException
+import socket
 import json
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 import os
 from pathlib import Path
 import re
@@ -33,20 +33,56 @@ def run(*args, timeout=4):
     return subprocess.run(args, check=True, capture_output=True, timeout=timeout, text=True).stdout.strip()
 
 
-def probe(name):
+def probe_budget(pressure=Path("/proc/pressure/cpu")):
+    # Under scheduler contention container event loops can be delayed behind
+    # other runnable processes. Keep one request in flight, never retry a
+    # bad response or grant extra time on a normally responsive host.
     try:
-        if name in OBSERVE:
-            return run("systemctl", "is-active", name + ".service") == "active"
-        cmd = ["curl", "-fsS", "--max-time", "3", "--noproxy", "*", "--max-filesize", "2097152"]
-        if name in SOCKETS:
-            sock, path, field = SOCKETS[name]
-            raw = run(*cmd, "--unix-socket", "/run/" + sock, "http://localhost" + path)
-        else:
-            port, path = WEB[name]
-            raw = run(*cmd, "http://127.0.0.1:" + str(port) + path)
-            if name in ("tv-landing", "cms"):
-                return "<html" in raw.lower()
-            field = "ok"
+        match = re.search(r"^some avg10=([0-9.]+)", pressure.read_text(), re.M)
+        if match and float(match[1]) >= 10:
+            return 22
+    except (OSError, ValueError):
+        pass
+    return 7
+
+
+def fetch(name, budget):
+    # Only fixed local targets. No DNS lookup, proxy environment or redirects.
+    if name in SOCKETS:
+        sock, path, _ = SOCKETS[name]
+        family, address = socket.AF_UNIX, "/run/" + sock
+    else:
+        port, path = WEB[name]
+        family, address = socket.AF_INET, ("127.0.0.1", port)
+    limit = 2 * 1024 * 1024
+    with socket.socket(family, socket.SOCK_STREAM) as client:
+        deadline = time.monotonic() + budget
+        client.settimeout(budget)
+        client.connect(address)
+        conn = HTTPConnection("localhost")
+        conn.sock = client
+        try:
+            conn.request("GET", path, headers={"Connection": "close"})
+            client.settimeout(max(0, deadline - time.monotonic()))
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise ValueError("Unexpected health status")
+                body = response.read(limit + 1)
+                if time.monotonic() > deadline:
+                    raise TimeoutError("Late health response")
+                if len(body) > limit or (response.length is not None and response.length != 0):
+                    raise ValueError("Invalid health response size")
+                return body.decode()
+        finally:
+            conn.close()
+
+
+def probe(name, budget=7):
+    try:
+        raw = fetch(name, budget)
+        if name in ("tv-landing", "cms"):
+            return "<html" in raw.lower()
+        field = SOCKETS[name][2] if name in SOCKETS else "ok"
         value = json.loads(raw)[field]
         if field == "running":
             return type(value) is int and value >= 0
@@ -55,8 +91,30 @@ def probe(name):
         if field == "state":
             return isinstance(value, str)
         return value is True
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+    except (HTTPException, OSError, ValueError, KeyError, TypeError):
         return False
+
+
+def infrastructure():
+    # is-active reports one line per requested unit and succeeds if any is active.
+    try:
+        states = run("systemctl", "is-active", *(name + ".service" for name in OBSERVE),
+                     timeout=7).splitlines()
+        if len(states) == len(OBSERVE):
+            return {name: state == "active" for name, state in zip(OBSERVE, states)}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return dict.fromkeys(OBSERVE, False)
+
+
+def sample():
+    names = (*WEB, *SOCKETS)
+    budget = probe_budget()
+    with ThreadPoolExecutor(max_workers=len(names) + 1) as pool:
+        units = pool.submit(infrastructure)
+        jobs = {name: pool.submit(probe, name, budget if name in WEB else min(12, budget))
+                for name in names}
+        return {**{name: job.result() for name, job in jobs.items()}, **units.result()}
 
 
 def recovery_command(name):
@@ -92,7 +150,9 @@ def save(data):
 
 def cycle(data, checks, now, maintenance, persist, command, execute):
     previous = data.get("at", 0)
-    contiguous = 0 < now - previous <= 90
+    # A failed probe during an unconfirmed boot or maintenance window must
+    # never count toward an automatic restart after the hold is released.
+    contiguous = 0 < now - previous <= 90 and data.get("maintenance", False) == maintenance
     data.update(at=now, maintenance=maintenance)
     services = data.setdefault("services", {})
     events = data.setdefault("events", [])
@@ -135,17 +195,21 @@ def cycle(data, checks, now, maintenance, persist, command, execute):
         record(name, "requested")
         persist(data)  # reserve the budget before invoking the service manager
         try:
-            execute(*cmd, timeout=20)
+            # Docker waits for graceful shutdown and then starts a replacement.
+            # Budget for both phases within the 85-second systemd deadline.
+            execute(*cmd, timeout=32 if cmd[:2] == ["docker", "restart"] else 20)
             record(name, "submitted")
+        except subprocess.TimeoutExpired:
+            if cmd[:2] == ["docker", "restart"]:
+                # A lost client reply cannot establish whether the daemon acted.
+                # Keep "requested" and the cooldown until probes confirm health.
+                print(name, "restart response timed out, awaiting probes", flush=True)
+            else:
+                record(name, "rejected")
         except (OSError, subprocess.SubprocessError):
             record(name, "rejected")
         break
     persist(data)
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
 
 
 def validate_endpoint(url):
@@ -157,6 +221,12 @@ def validate_endpoint(url):
 
 
 def post_alert(url, payload):
+    from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
     validate_endpoint(url)
     request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=4) as response:
@@ -204,14 +274,69 @@ def notify(data, config, post):
         print("Service alert delivery failed", flush=True)
 
 
+def resources(cmdline, confirmed, root=ROOT, base=Path("/")):
+    """Only a fixed set of fields can leave the host. Missing counters stay unknown."""
+    slot = next((s[-1] for s in cmdline.split() if s in ("rauc.slot=A", "rauc.slot=B")), None)
+    result = dict(slot=slot, confirmed=confirmed if slot else None, release=None,
+                  uptime=None, memoryFree=None, diskFree=None)
+    try:
+        release = (base / "etc/casting-release").read_text().strip()
+        if re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", release):
+            result["release"] = release
+    except (OSError, ValueError):
+        pass
+    try:
+        result["uptime"] = int(float((base / "proc/uptime").read_text().split()[0]))
+    except (OSError, ValueError, IndexError, OverflowError):
+        pass
+    try:
+        values = dict(re.findall(r"^(MemTotal|MemAvailable):\s+([0-9]+)", (base / "proc/meminfo").read_text(), re.M))
+        result["memoryFree"] = 100 * int(values["MemAvailable"]) // int(values["MemTotal"])
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        pass
+    try:
+        disk = os.statvfs(root)
+        result["diskFree"] = 100 * disk.f_bavail // disk.f_blocks
+    except (OSError, ZeroDivisionError):
+        pass
+    return result
+
+
+def security_sample():
+    # Only aggregate signals leave the host. Limit journal work even in a flood.
+    result = {"ssh": None, "firewall": "unknown"}
+    try:
+        raw = run("journalctl", "--no-pager", "-q", "-u", "ssh.service", "--since=-5min",
+                  "-n", "500", "-o", "json", "--output-fields=MESSAGE", timeout=2)
+        lines = [json.loads(x).get("MESSAGE") for x in raw.splitlines()]
+        result["ssh"] = sum(isinstance(line, str) and line.startswith(
+            ("Failed password for ", "Failed publickey for ", "Invalid user ",
+             "Failed keyboard-interactive/")) for line in lines)
+    except (ValueError, AttributeError, OSError, subprocess.SubprocessError):
+        pass
+    try:
+        rules = json.loads(run("nft", "-j", "list", "chains", timeout=2))["nftables"]
+        chains = [r["chain"] for r in rules if "chain" in r]
+        protected = {c.get("hook") for c in chains if c.get("family") == "inet"
+                     and c.get("table") == "hotelgw" and c.get("type") == "filter"
+                     and c.get("policy") == "drop"}
+        result["firewall"] = "drop" if {"input", "forward"} <= protected else "changed"
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+        pass
+    return result
+
+
 def main():
     with (ROOT / "monitor.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = ROOT / "status.json"
         data = json.loads(path.read_text()) if path.exists() else {}
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            checks = dict(zip(TARGETS, pool.map(probe, TARGETS)))
-        trial = "rauc.slot=" in Path("/proc/cmdline").read_text() and not Path("/run/casting-slot-confirmed").exists()
+        checks = sample()
+        cmdline = Path("/proc/cmdline").read_text()
+        confirmed = Path("/run/casting-slot-confirmed").exists()
+        data["security"] = security_sample()
+        data["resources"] = resources(cmdline, confirmed)
+        trial = "rauc.slot=" in cmdline and not confirmed
         hold = trial or Path("/etc/casting-monitor.pause").exists() or Path("/run/casting-monitor.pause").exists()
         cycle(data, checks, int(time.time()), hold, save, recovery_command, run)
         Path("/run/casting-monitor/ready").touch()

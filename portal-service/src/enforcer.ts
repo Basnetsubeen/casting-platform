@@ -1,12 +1,14 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { isIPv4 } from "node:net";
 import {
   inSubnet,
   classMinor,
   dnsmasqConf,
-  guestNetFrom,
+  guestNetworks,
   isBestEffort,
   nftRuleset,
+  sitesRuleset,
   tcAddDevice,
   tcChangeDevice,
   tcDelDevice,
@@ -33,8 +35,9 @@ export interface DeviceCounters {
 /** What the HTTP layer needs; the tests fake it. */
 export interface EnforcerLike {
   readonly applied: boolean;
-  readonly guestSubnet?:string;
-  readonly ready?:boolean;
+  readonly guestSubnet?: string;
+  readonly guestSubnets?: string[];
+  readonly ready?: boolean;
   apply(entries: AllowEntry[]): Promise<void>;
   counters(): Promise<DeviceCounters[]>;
   lookup(ip: string): Promise<string | null>;
@@ -47,7 +50,16 @@ export interface EnforcerLike {
  * from start() until the first apply().
  */
 export class Enforcer implements EnforcerLike {
-  private net: GuestNet | null = null;
+  private nets: GuestNet[] = [];
+  get guestSubnets() {
+    return this.nets.map((n) => n.subnet);
+  }
+  private network(ip: string) {
+    return this.nets.find((n) => inSubnet(ip, n.subnet));
+  }
+  portalUrl(ip: string) {
+    return (this.network(ip) ?? this.nets[0])?.portalUrl;
+  }
   /** Shaped devices, by IP (a tc class belongs to an address). */
   private shaped = new Map<string, AllowEntry>();
   private firstApplyDone = false;
@@ -59,8 +71,12 @@ export class Enforcer implements EnforcerLike {
     private readonly paths: EnforcerPaths,
   ) {}
 
-  get guestSubnet(){return this.net?.subnet??GUEST_SUBNET}
-  get ready(){return !!this.net}
+  get guestSubnet() {
+    return this.nets[0]?.subnet ?? GUEST_SUBNET;
+  }
+  get ready() {
+    return !!this.nets.length;
+  }
   get applied(): boolean {
     return this.firstApplyDone;
   }
@@ -71,7 +87,7 @@ export class Enforcer implements EnforcerLike {
 
   start(): Promise<void> {
     return this.serial(async () => {
-      const net = guestNetFrom(await this.readPorts());
+      const net = guestNetworks(await this.readPorts());
       // Block first: guests only get addresses (dnsmasq) once unsigned traffic is dropped.
       await this.loadNft(net, []);
       await this.setup(net);
@@ -82,8 +98,11 @@ export class Enforcer implements EnforcerLike {
         .readFile(this.savedPath, "utf8")
         .then((t) => JSON.parse(t) as AllowEntry[])
         .catch((): AllowEntry[] => []);
-      if (saved.length)
-        await this.enforce(saved, false).catch((error) => console.error(`restore failed: ${(error as Error).message}`));
+      if (Array.isArray(saved) && saved.length)
+        await this.enforce(
+          saved.filter((e) => this.network(e.ip)),
+          false,
+        ).catch((error) => console.error(`restore failed: ${(error as Error).message}`));
     });
   }
 
@@ -93,16 +112,26 @@ export class Enforcer implements EnforcerLike {
 
   /** `confirmed`: the list came from the backend (not restored from disk). */
   private async enforce(entries: AllowEntry[], confirmed: boolean): Promise<void> {
-    const net = guestNetFrom(await this.readPorts());
-    if(entries.some(e=>!inSubnet(e.ip,net.subnet)))throw Error("Device outside current guest subnet");
-    if (!this.net || this.net.subnet!==net.subnet || this.net.guestIf !== net.guestIf || this.net.wanIf !== net.wanIf) await this.setup(net);
-    await this.loadNft(net, entries);
+    const net = guestNetworks(await this.readPorts());
+    if (entries.some((e) => !net.some((n) => inSubnet(e.ip, n.subnet))))
+      throw Error("Device outside current guest subnet");
+    if (JSON.stringify(this.nets) !== JSON.stringify(net)) {
+      await this.loadNft(net, []);
+      await this.setup(net);
+    }
+    // Remove revoked sessions first. Keep new or changing grants closed until
+    // both traffic classes exist, even when a previous attempt partially ran.
+    const unchanged = entries.filter((e) => {
+      const old = this.shaped.get(e.ip);
+      return old?.mac === e.mac && old.downKbps === e.downKbps && old.upKbps === e.upKbps;
+    });
+    await this.loadNft(net, unchanged);
 
     const next = new Map(entries.map((e) => [e.ip, e]));
     const failed: string[] = [];
     for (const ip of [...this.shaped.keys()]) {
       if (next.has(ip)) continue;
-      await this.runAll(tcDelDevice(net, ip), true);
+      await this.runAll(tcDelDevice(this.network(ip)!, ip), true);
       this.shaped.delete(ip);
     }
     for (const e of entries) {
@@ -111,56 +140,72 @@ export class Enforcer implements EnforcerLike {
         this.shaped.set(e.ip, e);
         continue;
       }
-      const ok = await this.runAll(prev ? tcChangeDevice(net, e) : tcAddDevice(net, e), false);
+      const ok = await this.runAll(
+        prev ? tcChangeDevice(this.network(e.ip)!, e) : tcAddDevice(this.network(e.ip)!, e),
+        false,
+      );
       if (ok) this.shaped.set(e.ip, e);
-      else failed.push(e.ip);
+      else {
+        failed.push(e.ip);
+        await this.runAll(tcDelDevice(this.network(e.ip)!, e.ip), true);
+        this.shaped.delete(e.ip);
+      }
     }
-    if (confirmed) this.firstApplyDone = true;
+    const admitted = entries.filter((e) => this.shaped.has(e.ip));
+    if (admitted.length !== unchanged.length) await this.loadNft(net, admitted);
+    if (confirmed && !failed.length) this.firstApplyDone = true;
     // Temp file then rename, so a power loss leaves the old list or the new one, never half.
-    await fs.writeFile(`${this.savedPath}.tmp`, JSON.stringify(entries));
+    await fs.writeFile(`${this.savedPath}.tmp`, JSON.stringify(admitted));
     await fs.rename(`${this.savedPath}.tmp`, this.savedPath);
-    // The device is allowed but unshaped; it is retried on the next apply.
+    // Retry failed clients on the next reconciliation.
     if (failed.length) throw new Error(`Speed shaping failed for ${failed.join(", ")}`);
   }
 
   async counters(): Promise<DeviceCounters[]> {
-    const net = this.net;
-    if (!net) return [];
+    if (!this.nets.length) return [];
     const read = async (dev: string) =>
       parseTcClassStats(
         (await this.runner.run("tc", ["-s", "-j", "class", "show", "dev", dev])).stdout.toString("utf8"),
       );
-    const [down, up] = [await read(net.guestIf), await read(IFB)];
-    return [...this.shaped.values()].map((e) => {
-      const minor = classMinor(e.ip, net.subnet);
-      return {
-        mac: e.mac,
-        ip: e.ip,
-        down: down.get(minor) ?? 0,
-        up: up.get(minor) ?? 0,
-      };
-    });
+    return (
+      await Promise.all(
+        this.nets.map(async (net) => {
+          const [down, up] = await Promise.all([read(net.guestIf), read(net.ifb ?? IFB)]);
+          return [...this.shaped.values()]
+            .filter((e) => this.network(e.ip) === net)
+            .map((e) => {
+              const minor = classMinor(e.ip, net.subnet);
+              return {
+                mac: e.mac,
+                ip: e.ip,
+                down: down.get(minor) ?? 0,
+                up: up.get(minor) ?? 0,
+              };
+            });
+        }),
+      )
+    ).flat();
   }
 
   async lookup(ip: string): Promise<string | null> {
     // Only guests get sessions; the neighbour table also holds management-LAN machines.
-    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || !inSubnet(ip, this.guestSubnet)) return null;
+    if (!isIPv4(ip) || !this.network(ip)) return null;
     const leases = await fs.readFile(this.paths.leasesPath, "utf8").catch(() => "");
     const fromLease = parseLeases(leases).get(ip);
     if (fromLease) return fromLease;
-    const dev = this.net?.guestIf;
+    const dev = this.network(ip)?.guestIf;
     const res = await this.runner.run("ip", ["-j", "neigh", "show", ...(dev ? ["dev", dev] : [])]);
     return parseNeigh(res.stdout.toString("utf8")).get(ip) ?? null;
   }
 
   async ipOf(mac: string): Promise<string | null> {
     if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) return null;
-    const ok = (ip: string) => inSubnet(ip, this.guestSubnet);
     const leases = await fs.readFile(this.paths.leasesPath, "utf8").catch(() => "");
-    for (const [ip, m] of parseLeases(leases)) if (m === mac && ok(ip)) return ip;
-    const dev = this.net?.guestIf;
-    const res = await this.runner.run("ip", ["-j", "neigh", "show", ...(dev ? ["dev", dev] : [])]);
-    for (const [ip, m] of parseNeigh(res.stdout.toString("utf8"))) if (m === mac && ok(ip)) return ip;
+    for (const [ip, m] of parseLeases(leases)) if (m === mac && this.network(ip)) return ip;
+    for (const net of this.nets) {
+      const res = await this.runner.run("ip", ["-j", "neigh", "show", "dev", net.guestIf]);
+      for (const [ip, m] of parseNeigh(res.stdout.toString("utf8"))) if (m === mac && this.network(ip) === net) return ip;
+    }
     return null;
   }
 
@@ -170,28 +215,35 @@ export class Enforcer implements EnforcerLike {
     return run;
   }
 
-  private async setup(net: GuestNet): Promise<void> {
+  private async setup(net: GuestNet[]): Promise<void> {
     await fs.mkdir(path.dirname(this.paths.dnsmasqConfPath), {
       recursive: true,
     });
     await fs.writeFile(this.paths.dnsmasqConfPath, dnsmasqConf(net, this.paths.stateDir), "utf8");
+    await this.nft(this.paths.nftPath + ".sites", sitesRuleset(net));
     const restart = await this.runner.run("systemctl", ["restart", "dnsmasq"], {
       timeoutMs: 20_000,
     });
     if (restart.code !== 0) throw new Error(`dnsmasq restart failed: ${restart.stderr.trim()}`);
-    for (const cmd of tcSetupCommands(net)) {
-      const res = await this.runner.run(cmd[0], cmd.slice(1));
-      if (res.code !== 0 && !isBestEffort(cmd)) throw new Error(`${cmd.join(" ")} failed: ${res.stderr.trim()}`);
-    }
-    this.net = net;
+    for (const segment of net)
+      for (const cmd of tcSetupCommands(segment)) {
+        const res = await this.runner.run(cmd[0], cmd.slice(1));
+        if (res.code !== 0 && !isBestEffort(cmd))
+          throw new Error(`${cmd.join(" ")} failed: ${res.stderr.trim()}`);
+      }
+    this.nets = net;
     this.shaped.clear();
   }
 
-  private async loadNft(net: GuestNet, entries: AllowEntry[]): Promise<void> {
-    await fs.mkdir(path.dirname(this.paths.nftPath), { recursive: true });
-    await fs.writeFile(this.paths.nftPath, nftRuleset(net, entries), "utf8");
+  private loadNft(net: GuestNet[], entries: AllowEntry[]): Promise<void> {
+    return this.nft(this.paths.nftPath, nftRuleset(net, entries));
+  }
+
+  private async nft(file: string, rules: string): Promise<void> {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, rules, "utf8");
     // nft -f is one transaction: on failure the previously loaded rules stay in force.
-    const res = await this.runner.run("nft", ["-f", this.paths.nftPath]);
+    const res = await this.runner.run("nft", ["-f", file]);
     if (res.code !== 0) throw new Error(`nft refused the portal ruleset: ${res.stderr.trim()}`);
   }
 

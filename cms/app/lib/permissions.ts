@@ -48,6 +48,8 @@ export type SiteRight = (typeof SITE_RIGHTS)[number][0];
 export type PublicUser = {
   fleetHotels?: string[];
   siteRights?: SiteRight[];
+  fleetGroups?: string[];
+  fleetSites?: string[];
   fleetBrands?: string[];
   fleetRegions?: string[];
   id: string;

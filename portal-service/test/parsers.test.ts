@@ -51,3 +51,8 @@ describe("parseTcClassStats", () => {
     expect(parseTcClassStats("").size).toBe(0);
   });
 });
+
+it("reads Aurora HTB text and top-level byte counters",()=>{
+ expect(parseTcClassStats("class htb 1:e parent 1:ffff leaf 8009: prio 0 rate 1Kbit \n Sent 2982 bytes 36 pkt (dropped 0, overlimits 0 requeues 0)").get(14)).toBe(2982)
+ expect(parseTcClassStats('[{"handle":"1:2a","bytes":34567}]').get(42)).toBe(34567)
+})

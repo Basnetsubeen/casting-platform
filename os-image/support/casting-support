@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+umask 077
+dir=/srv/casting/commission/support
+file=$dir/wg-support.conf
+test "$(stat -Lc %u:%a "$dir")" = 0:700
+test "$(stat -Lc %u:%a "$file")" = 0:600
+# Only the generated template is supported. Disallow hooks, extra routes and DNS.
+awk -F ' = ' '
+  /^\[Interface\]$/ { i++;next }
+  /^\[Peer\]$/ { p++;next }
+  /^$/ {next}
+  NF != 2 {exit 1}
+  $1=="Address" && $2 ~ /^10\.252\.[0-9]+\.[0-9]+\/32$/ {a++;next}
+  $1=="PrivateKey" {k++;next}
+  $1=="PublicKey" {u++;next}
+  $1=="Endpoint" {e++;next}
+  $1=="AllowedIPs" && $2=="10.253.0.0/16" {r++;next}
+  $1=="PersistentKeepalive" && $2=="25" {next}
+  {exit 1}
+  END {if (i!=1||p!=1||a!=1||k!=1||u!=1||e!=1||r!=1) exit 1}
+' "$file"
+address=$(sed -n 's|^Address = \(.*\)/32$|\1|p' "$file")
+if [ "${1:-}" != "--gui" ]; then
+  exec /usr/bin/wg-quick up "$file"
+fi
+cert=$dir/server.crt
+key=$dir/server.key
+if [ -f "$dir/managed.pem" ]; then
+  cert=$dir/managed.pem
+  key=$cert
+fi
+cat >/run/casting-gui/stunnel.conf <<CONFIG
+foreground = yes
+pid =
+setuid = stunnel4
+setgid = stunnel4
+sslVersionMin = TLSv1.2
+[management]
+accept = $address:443
+connect = 127.0.0.1:3000
+cert = $cert
+key = $key
+CONFIG

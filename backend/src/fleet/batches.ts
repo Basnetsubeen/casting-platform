@@ -2,7 +2,7 @@ import { artIds, decodeImage, imageBody, projectWireless, type Transition } from
 import { randomUUID } from "node:crypto";
 import { gzip } from "node:zlib";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type FleetBatch, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hotelId } from "./report.js";
@@ -24,6 +24,7 @@ const request = z
   })
   .strict();
 const confirm = z.object({ confirmed: z.literal(true) }).strict();
+const submission = confirm.extend({ first: z.array(hotelId).min(1).max(250).optional() }).strict();
 type Hotel = {
   previous?: Mark[];
   wifi?: Transition;
@@ -141,6 +142,102 @@ async function jobs(db: PrismaClient, batchId: string) {
   });
 }
 
+// Send the reviewed changes to some or all of a publication's hotels, rechecking each one first.
+async function send(tx: Prisma.TransactionClient, batch: FleetBatch, ids: string[], actor: Account) {
+  const plan = planOf(batch.plan);
+  const find = await catalog(tx, ids, true, !!plan.changes.wifi);
+  if(!batch.rollbackOf){
+    const expired=await tx.siteLicense.findFirst({where:{hotelId:{in:ids},expires:{lte:new Date()}}});
+    if(expired) throw new Conflict(expired.hotelId+" has an expired license. Renew in Site access.");
+  }
+  const busy = await tx.fleetTask.findMany({
+    where: { slot: { in: ids } },
+    select: { hotelId: true, expires: true },
+  });
+  for (const t of busy) {
+    if (t.expires > new Date()) throw new Conflict(t.hotelId + " already has an action in progress.");
+  }
+  await expireMany(
+    tx,
+    busy.map((t) => t.hotelId),
+  );
+  const kind = batch.rollbackOf ? "rollback" : "publish";
+  for (const h of plan.hotels) {
+    if (!ids.includes(h.id)) continue;
+    const current = resolve(
+      find(h.id),
+      h.wifi ? null : h.rooms.map((r) => r.number),
+      plan.changes,
+      h.restore,
+      h.restore && h.wifi ? {before: h.wifi.after, after: h.wifi.before} : undefined,
+    );
+    if (
+      current.name !== h.name || !isDeepStrictEqual(current.wifi, h.wifi) ||
+      current.rooms.some((r, i) => !sameRoom(r, h.rooms[i])) ||
+      !isDeepStrictEqual(current.channels, h.channels)
+    )
+      throw new Conflict(h.name + " has changed. Create a new preview.");
+  }
+  // Fan out the exact reviewed JSON inside PostgreSQL. Never round-trip all room
+  // marks again through createMany while holding every target's row lock.
+  const written = await tx.$executeRaw`
+    WITH source AS MATERIALIZED (
+      SELECT plan->'hotels' AS hotels,plan->'changes' AS changes
+      FROM "FleetBatch" WHERE id=${batch.id}
+    )
+    INSERT INTO "FleetTask" (id,"batchId","hotelId",actor,"actorId",kind,target,payload,slot,state,expires)
+    SELECT gen_random_uuid()::text,${batch.id},h->>'id',${actor.username},${actor.id},${kind},
+      ${batch.title}::text || CASE WHEN h ? 'wifi' THEN ' · Guest Wi-Fi' ELSE ' · ' || jsonb_array_length(h->'rooms') || ' rooms' END,
+      jsonb_build_object('kind',${kind}::text,'batchId',${batch.id}::text,'rooms',h->'rooms',
+        'channels',h->'channels','changes',changes,'restore',h->'restore') ||
+        CASE WHEN h ? 'wifi' THEN jsonb_build_object('wifi',h->'wifi') ELSE '{}'::jsonb END,
+      h->>'id','queued',${new Date(Date.now() + 90000)}
+    FROM source CROSS JOIN LATERAL jsonb_array_elements(hotels) AS entries(h)
+    WHERE h->>'id' IN (${Prisma.join(ids)})`;
+  if (written !== ids.length) throw new Conflict("Incomplete publication. Preview again.");
+}
+
+const soak = 10 * 60000;
+// Why the remaining hotels must wait. Null: ready to send. Undefined: none are waiting.
+async function holdOf(
+  db: Prisma.TransactionClient,
+  batch: Pick<FleetBatch, "id" | "submitted" | "baseline">,
+): Promise<string | null | undefined> {
+  if (!batch.baseline) return undefined;
+  if (await db.fleetBatch.count({ where: { rollbackOf: batch.id, submitted: { not: null } } }))
+    return "This publication was rolled back. Create a new one for the other hotels.";
+  const before = batch.baseline as Record<string, number>;
+  const ids = Object.keys(before);
+  const tasks = await db.fleetTask.findMany({
+    where: { batchId: batch.id },
+    select: { hotelId: true, state: true, finished: true },
+  });
+  const hotels = await db.fleetHotel.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true, received: true, healthScore: true },
+  });
+  const incidents = await db.fleetIncident.findMany({
+    where: { hotelId: { in: ids }, closed: null, opened: { gte: batch.submitted! } },
+    select: { hotelId: true },
+  });
+  let settled = 0;
+  for (const id of ids) {
+    const task = tasks.find((t) => t.hotelId === id),
+      hotel = hotels.find((h) => h.id === id),
+      name = hotel?.name ?? id;
+    if (task && ["queued", "claimed"].includes(task.state)) return name + " has not confirmed the change yet.";
+    if (task?.state !== "completed" || !task.finished) return name + " did not apply the change.";
+    if (!hotel?.received || Date.now() - hotel.received.getTime() > 180000) return name + " has stopped reporting.";
+    if (hotel.healthScore === null) return name + " has no health reading.";
+    if (before[id] - hotel.healthScore > 5)
+      return name + "'s health fell from " + before[id] + " to " + hotel.healthScore + ".";
+    if (incidents.some((i) => i.hotelId === id)) return name + " has an open incident.";
+    settled = Math.max(settled, task.finished.getTime());
+  }
+  const left = Math.ceil((settled + soak - Date.now()) / 60000);
+  return left > 0 ? "Watching the first hotels for " + left + (left === 1 ? " more minute." : " more minutes.") : null;
+}
+
 export function registerBatches(
   app: FastifyInstance,
   db: PrismaClient,
@@ -230,14 +327,16 @@ export function registerBatches(
   // Poll only per-hotel outcomes, not the entire immutable room manifest.
   app.get(root + "/history/:id/results", access, async (req, reply) => {
     const id = idOf(req);
-    const batch = await db.fleetBatch.findUnique({ where: { id }, select: { submitted: true } });
+    const batch = await db.fleetBatch.findUnique({ where: { id }, select: { id: true, submitted: true, baseline: true } });
     if (!batch?.submitted) return reply.notFound("Unknown publication.");
-    return { id, submitted: batch.submitted, tasks: await jobs(db, id) };
+    const tasks = await jobs(db, id);
+    return { id, submitted: batch.submitted, tasks, hold: await holdOf(db, batch) };
   });
   app.get(root + "/history/:id", manifest, async (req, reply) => {
-    const batch = await db.fleetBatch.findUnique({ where: { id: idOf(req) }, select: { ...fields, plan: true } });
+    const batch = await db.fleetBatch.findUnique({ where: { id: idOf(req) }, select: { ...fields, plan: true, baseline: true } });
     if (!batch?.submitted) return reply.notFound("Unknown publication.");
-    return { ...batch, tasks: await jobs(db, batch.id) };
+    const tasks = await jobs(db, batch.id);
+    return { ...batch, tasks, hold: await holdOf(db, batch) };
   });
 
   app.post(root + "/rollback/:id", manifest, async (req, reply) =>
@@ -281,7 +380,9 @@ export function registerBatches(
   // Only the creator can submit an immutable server preview, once, within ten minutes.
   app.post(root + "/submit/:id", access, async (req, reply) =>
     safe(reply, async () => {
-      if (!confirm.safeParse(req.body).success) return reply.badRequest("Confirmation required.");
+      const parsed = submission.safeParse(req.body);
+      if (!parsed.success) return reply.badRequest("Confirmation required.");
+      const { first } = parsed.data;
       const actor = req.account!,
         id = idOf(req);
       await db.$transaction(
@@ -294,51 +395,47 @@ export function registerBatches(
             throw new Conflict("Preview expired, already submitted or owned by another administrator.");
           const batch = await tx.fleetBatch.findUniqueOrThrow({ where: { id } });
           const plan = planOf(batch.plan);
-          const ids = plan.hotels.map((h) => h.id);
-          const find = await catalog(tx, ids, true, !!plan.changes.wifi);
-          const busy = await tx.fleetTask.findMany({
-            where: { slot: { in: ids } },
-            select: { hotelId: true, expires: true },
-          });
-          for (const t of busy) {
-            if (t.expires > new Date()) throw new Conflict(t.hotelId + " already has an action in progress.");
+          let ids = plan.hotels.map((h) => h.id);
+          if (first) {
+            if (batch.rollbackOf) throw new Conflict("Restore the selected hotels together.");
+            if (new Set(first).size !== first.length || !first.every((h) => ids.includes(h)) || first.length === ids.length)
+              throw new Conflict("Choose some of the hotels in this publication to go first.");
+            const scores = await tx.fleetHotel.findMany({
+              where: { id: { in: first } },
+              select: { id: true, name: true, healthScore: true },
+            });
+            const blind = scores.find((h) => h.healthScore === null);
+            if (blind) throw new Conflict(blind.name + " has no health reading, so it cannot go first.");
+            await tx.fleetBatch.update({
+              where: { id },
+              data: { baseline: Object.fromEntries(scores.map((h) => [h.id, h.healthScore])) },
+            });
+            ids = first;
           }
-          await expireMany(
-            tx,
-            busy.map((t) => t.hotelId),
-          );
-          const kind = batch.rollbackOf ? "rollback" : "publish";
-          for (const h of plan.hotels) {
-            const current = resolve(
-              find(h.id),
-              h.wifi ? null : h.rooms.map((r) => r.number),
-              plan.changes,
-              h.restore,
-              h.restore && h.wifi ? {before: h.wifi.after, after: h.wifi.before} : undefined,
-            );
-            if (
-              current.name !== h.name || !isDeepStrictEqual(current.wifi, h.wifi) ||
-              current.rooms.some((r, i) => !sameRoom(r, h.rooms[i])) ||
-              !isDeepStrictEqual(current.channels, h.channels)
-            )
-              throw new Conflict(h.name + " has changed. Create a new preview.");
-          }
-          // Fan out the exact reviewed JSON inside PostgreSQL. Never round-trip all room
-          // marks again through createMany while holding every target's row lock.
-          const written = await tx.$executeRaw`
-            WITH source AS MATERIALIZED (
-              SELECT plan->'hotels' AS hotels,plan->'changes' AS changes
-              FROM "FleetBatch" WHERE id=${id}
-            )
-            INSERT INTO "FleetTask" (id,"batchId","hotelId",actor,"actorId",kind,target,payload,slot,state,expires)
-            SELECT gen_random_uuid()::text,${id},h->>'id',${actor.username},${actor.id},${kind},
-              ${batch.title}::text || CASE WHEN h ? 'wifi' THEN ' · Guest Wi-Fi' ELSE ' · ' || jsonb_array_length(h->'rooms') || ' rooms' END,
-              jsonb_build_object('kind',${kind}::text,'batchId',${id}::text,'rooms',h->'rooms',
-                'channels',h->'channels','changes',changes,'restore',h->'restore') ||
-                CASE WHEN h ? 'wifi' THEN jsonb_build_object('wifi',h->'wifi') ELSE '{}'::jsonb END,
-              h->>'id','queued',${new Date(Date.now() + 90000)}
-            FROM source CROSS JOIN LATERAL jsonb_array_elements(hotels) AS entries(h)`;
-          if (written !== ids.length) throw new Conflict("Incomplete publication. Preview again.");
+          await send(tx, batch, ids, actor);
+        },
+        { timeout: 25000 },
+      );
+      return reply.code(202).send({ id });
+    }),
+  );
+
+  // Any administrator can release the waiting hotels. The checks run again here, so a stale page cannot skip them.
+  app.post(root + "/continue/:id", access, async (req, reply) =>
+    safe(reply, async () => {
+      if (!confirm.safeParse(req.body).success) return reply.badRequest("Confirmation required.");
+      const id = idOf(req);
+      await db.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "FleetBatch" WHERE id=${id} FOR UPDATE`;
+          const batch = await tx.fleetBatch.findUnique({ where: { id } });
+          const hold = batch && (await holdOf(tx, batch));
+          if (!batch || hold === undefined) throw new Conflict("No hotels are waiting for this publication.");
+          if (hold) throw new Conflict(hold);
+          const first = Object.keys(batch.baseline as object);
+          const rest = planOf(batch.plan).hotels.map((h) => h.id).filter((h) => !first.includes(h));
+          await tx.fleetBatch.update({ where: { id }, data: { baseline: Prisma.DbNull } });
+          await send(tx, batch, rest, req.account!);
         },
         { timeout: 25000 },
       );

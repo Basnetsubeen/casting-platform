@@ -1,0 +1,18 @@
+# Optional overlay for a management-only host with Compose v2.24.4+.
+services:
+  backend:
+    ports: !reset []
+  cms:
+    ports: !override
+      - "${CONSOLE_BIND:-127.0.0.1}:${CONSOLE_TLS_PORT:-8443}:8443"
+  console-tls:
+    build: ./deployment/hybrid-console
+    network_mode: service:cms
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - "${CONSOLE_TLS_DIR:?Set an absolute console certificate directory}:/run/console:ro"

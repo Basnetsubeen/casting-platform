@@ -11,6 +11,7 @@ export const signals = z.strictObject({
   checkedAt: z.number().int().positive(),
   services: z.array(z.strictObject({ id: serviceId, state })).min(1).max(serviceIds.length)
     .refine(rows => new Set(rows.map(row => row.id)).size === rows.length),
+  repair: z.literal(true).optional(),
   simulated: z.literal(true).optional(),
 });
 export type Signals = z.infer<typeof signals>;

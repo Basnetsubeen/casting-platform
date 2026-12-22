@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+test -f /run/casting-slot-confirmed
+for service in casting-platform network-config-service portal-service dnsmasq nftables iptv-probe iptv-hls; do
+    systemctl is-active --quiet "$service"
+done
+curl --max-time 4 -fsS http://127.0.0.1:4000/health | grep -q '"ok":true'
+curl --max-time 4 -fsS http://127.0.0.1:4100/health | grep -q '"ok":true'
+curl --max-time 4 -fsS --unix-socket /run/portal-service/portal.sock http://localhost/ready | grep -q '"ready":true'

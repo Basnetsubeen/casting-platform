@@ -30,6 +30,8 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "app/**/* 2.ts",
+    "app/**/* 2.tsx"
   ]
 }

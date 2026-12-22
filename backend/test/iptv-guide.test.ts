@@ -110,10 +110,10 @@ it("home highlight picks the first scheduled TV station, excluding radio and pri
     findFirst: async () => ({ title: "Sport" }),
   } } as unknown as PrismaClient;
   const result = await spotlight(guide, [
-    { number: 1, name: "Radio", kind: "RADIO", guideId: "one" },
-    { number: 2, name: "News", kind: "TV", guideId: "one" },
+    { id: "radio", number: 1, name: "Radio", kind: "RADIO", guideId: "one" },
+    { id: "city", number: 2, name: "News", kind: "TV", guideId: "one" },
   ], now);
-  expect(result).toMatchObject({ number: 2, name: "News", title: "Hotel news", next: "Sport" });
+  expect(result).toMatchObject({ channelId: "city", number: 2, name: "News", title: "Hotel news", next: "Sport" });
   expect(result).not.toHaveProperty("guideId");
   expect(await spotlight(guide, [], now)).toBeNull();
 });

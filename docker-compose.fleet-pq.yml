@@ -1,0 +1,9 @@
+# Apply alongside docker-compose.fleet.yml. Restrict published access to the reporting network.
+services:
+  fleet-api:
+    environment:
+      FLEET_REPORT_TLS_DIR: /run/fleet-tls
+    volumes:
+      - "${FLEET_TLS_DIRECTORY:?Provide a restricted directory with fullchain.pem and privkey.pem}:/run/fleet-tls:ro"
+    ports:
+      - "${FLEET_REPORT_IP:-127.0.0.1}:4443:4443"

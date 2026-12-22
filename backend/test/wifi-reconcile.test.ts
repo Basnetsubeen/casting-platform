@@ -1,3 +1,4 @@
+import { Experience } from "../src/alerts/experience.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
 import { WifiReconciler } from "../src/wifi-reconcile.js";
@@ -145,6 +146,9 @@ describe("WifiReconciler.runOnce", () => {
     client.failPut = true;
     await expect(reconciler.runOnce()).resolves.toBeUndefined();
     expect(logs.join(" ")).toMatch(/allowlist/i);
+    expect(await reconciler.runChecked()).toBe(false);
+    client.failPut = false;
+    expect(await reconciler.runChecked()).toBe(true);
   });
 
   it("purges usage older than 90 days once per day", async () => {
@@ -172,4 +176,29 @@ describe("MemoryWifiStore.startSession", () => {
     expect((await store.getSession(old.id))?.endReason).toBe("REPLACED");
     expect(next).toMatchObject({ lastDownCounter: 500, lastUpCounter: 50 });
   });
+});
+
+it("does not spend the recovery budget on an idle, disconnected portal",async()=>{
+  const x=new Experience();
+  const run=new WifiReconciler(store,client,log,()=>now,x);
+  let calls=0;
+  client.putAllowlist=async()=>{calls++;throw new TypeError("no socket")};
+  await run.runOnce();
+  expect(calls).toBe(1);
+  expect(x.report({services:[],conditions:[],skipped:[],recovery:"observe",events:[]}).paths[0].retried).toBe(0);
+});
+
+it("still retries an empty list when a previous guest must be disconnected",async()=>{
+  const x=new Experience();
+  const run=new WifiReconciler(store,client,log,()=>now,x);
+  const active=await session();
+  await run.runOnce();
+  await store.endSession(active.id,"EXPIRED",now);
+  let calls=0;
+  client.putAllowlist=async entries=>{
+    expect(entries).toEqual([]);
+    if(++calls===1) throw new TypeError("connection reset");
+  };
+  expect(await run.runChecked()).toBe(true);
+  expect(calls).toBe(2);
 });

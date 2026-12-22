@@ -66,3 +66,11 @@ it("xmltv: deeply nested junk is refused as invalid, not a crash", () => {
   const xml = "<tv>" + "<a>".repeat(100_000) + "</a>".repeat(100_000) + "</tv>";
   expect(() => parseXmltv(xml)).toThrow(XmltvError);
 });
+
+it("rejects calendar rollover and invalid UTC offsets before import", () => {
+  for (const start of ["202602301800 +0000", "202603021800 +0060", "202603021800 +1401"]) {
+    const parsed = parseXmltv(prog(`start="${start}" stop="202603021900 +0000" channel="a"`));
+    expect(parsed.rows).toHaveLength(0);
+    expect(parsed.invalid[0].reason).toContain("Programme times");
+  }
+});

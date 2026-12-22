@@ -40,8 +40,8 @@ describe("Runner", () => {
   let root: string;
   let stubborn: boolean;
   let withStderr: boolean;
-  const make = (o: { maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
-    root, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { arrival?: ConstructorParameters<typeof Runner>[0]["arrival"]; maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
+    root, arrival: o.arrival, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); if (withStderr) p.stderr = new PassThrough(); procs.push(p); return p; },
   });
 
@@ -53,6 +53,150 @@ describe("Runner", () => {
     root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-"));
   });
   afterEach(() => vi.useRealTimers());
+
+  it.each(["TV", "RADIO"] as const)("starts %s from the second fresh segment on observed silence", async kind => {
+    const close = vi.fn();
+    const arrival = vi.fn(() => ({ silent: () => true, close }));
+    const runner = make({ arrival, maxStandbys: 1 });
+    runner.start("live", { ...tv(A, B), kind });
+    expect(arrival).toHaveBeenCalledWith(A, "10.0.0.2");
+    const [primary, backup] = procs;
+    await vi.advanceTimersByTimeAsync(2000);
+    backup.segment(0, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runner.state("live")).toBe("starting");
+    backup.segment(1, 1);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(runner.state("live")).toBe("ready");
+    expect(runner.status().channels[0].source).toBe(B);
+    expect(primary.signals).toContain("SIGTERM");
+    expect(close).toHaveBeenCalledOnce();
+    await runner.stopAll();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("keeps primary startup grace on traffic and closes the observer on primary output", async () => {
+    const close = vi.fn();
+    const runner = make({ arrival: () => ({ silent: () => false, close }), maxStandbys: 1 });
+    runner.start("live", tv(A, B));
+    const [primary, backup] = procs;
+    await vi.advanceTimersByTimeAsync(3000);
+    backup.segment(0, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    backup.segment(1, 1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runner.state("live")).toBe("starting");
+    primary.segment(0, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    primary.segment(1, 1);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(runner.status().channels[0].source).toBe(A);
+    expect(close).toHaveBeenCalledOnce();
+    await runner.stopAll();
+  });
+
+  it("does not use a stale alternate or leak an observer on a cancelled tune", async () => {
+    const close = vi.fn();
+    let silent = false;
+    const runner = make({ arrival: () => ({ silent: () => silent, close }), maxStandbys: 1 });
+    runner.start("live", tv(A, B));
+    procs[1].segment(0, 1);
+    await vi.advanceTimersByTimeAsync(750);
+    procs[1].segment(1, 1);
+    await vi.advanceTimersByTimeAsync(750);
+    silent = true;
+    await vi.advanceTimersByTimeAsync(125);
+    expect(runner.state("live")).toBe("starting");
+    await runner.stopAll();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("allows startup skew, then switches a stalled one-second feed in under two seconds",async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ b.segment(i,1); await vi.advanceTimersByTimeAsync(900); }
+    expect(r.status().channels[0].source).toBe(A);
+    for(let i=0;i<3;i++){ a.segment(i,1); b.segment(i+2,1); await vi.advanceTimersByTimeAsync(1000); }
+    expect(r.status().channels[0].source).toBe(A);
+    b.segment(5,1);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(r.status().channels[0].source).toBe(B);
+    await r.stopAll();
+  });
+
+  it("splices a just-completed newer alternate on the next check",async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ a.segment(i,1); b.segment(i,1); await vi.advanceTimersByTimeAsync(1000); }
+    b.segment(2,1);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(r.prefer("tv",A,B)).toBe(true);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(r.status().channels[0].source).toBe(B);
+    expect(readFileSync(r.file("tv","seg2.ts")!,"utf8")).toBe(b.outDir+":2");
+    await r.stopAll();
+  });
+
+  it("joins on fresh media in both directions and refuses unknown sources or stale standbys", async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ a.segment(100+i);b.segment(50+i);await vi.advanceTimersByTimeAsync(2000); }
+    expect(r.prefer("tv",A,A)).toBe(false);
+    expect(r.prefer("tv",A,"udp://239.1.1.8:1234")).toBe(false);
+    expect(r.prefer("tv",B,A)).toBe(false);
+    expect(r.prefer("tv",A,B)).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(r.status().channels[0].source).toBe(A);
+    a.segment(102);b.segment(52);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0].source).toBe(B);
+    expect(readFileSync(r.file("tv","seg2.ts")!,"utf8")).toContain(":52");
+    expect(r.prefer("tv",B,A)).toBe(true);
+    a.segment(103);b.segment(53);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0].source).toBe(A);
+    const list=readFileSync(r.file("tv","index.m3u8")!,"utf8");
+    expect(list.match(/#EXT-X-DISCONTINUITY\n/g)).toHaveLength(2);
+    expect(list.match(/seg\d+.ts/g)).toEqual(["seg0.ts","seg1.ts","seg2.ts","seg3.ts"]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(r.prefer("tv",A,B)).toBe(false);
+    await r.stopAll();
+  });
+
+  it("waits for fresh primary media if the preferred alternate exits between segments",async()=>{
+    const r=make({maxStandbys:1});
+    r.start("tv",tv(A,B));
+    const [a,b]=procs;
+    for(let i=0;i<2;i++){ a.segment(i);b.segment(i);await vi.advanceTimersByTimeAsync(1000); }
+    expect(r.prefer("tv",A,B)).toBe(true);
+    b.segment(2);
+    await vi.advanceTimersByTimeAsync(500);
+    b.exit();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.state("tv")).toBe("ready");
+    a.segment(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.status().channels[0].source).toBe(A);
+    expect(readFileSync(r.file("tv","seg3.ts")!,"utf8")).toContain(":3");
+    await r.stopAll();
+  });
+
+  it("retains numbering on a cold switch and resumes if the replacement cannot start",async()=>{
+    const r=make();
+    r.start("tv",tv(A,B));
+    procs[0].produce(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.prefer("tv",A,B)).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(procs[1].startNumber).toBe(4);
+    procs[1].exit(1);
+    expect(r.status().channels[0].source).toBe(A);
+    expect(r.prefer("tv",A,B)).toBe(false);
+    await r.stopAll();
+  });
 
   it("publishes the advancing backup with one join, bounded old segments and no private paths", async () => {
     const r = make({ maxStandbys: 1 });

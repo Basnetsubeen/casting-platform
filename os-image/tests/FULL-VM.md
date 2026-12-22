@@ -138,6 +138,23 @@ NICs, wait for slot confirmation and run the following from the checkout.
 vm_ssh 'python3 -u -' < os-image/tests/iptv-load.py
 ```
 
+For independent TV and radio measurements, use the following command.
+
+```sh
+vm_ssh 'python3 -u - --independent' < os-image/tests/iptv-load.py
+```
+
+The default cold tune is radio. Repeat with
+`python3 -u - --independent --silent-kind TV` to check video startup as
+well. The test checks the downloaded backup segment for H.264 and AAC
+on TV and AAC alone on radio. Compare the same `silentKind` across runs.
+
+In this mode each player reads a healthy playlist before the cut and polls
+on its own thread while a third channel starts. The default mode polls all
+three sequentially after the new tune request. Compare like modes across
+builds. Times include retrieving an actual media segment from the worker.
+They exclude player buffering, screen rendering and the hotel LAN.
+
 The test launches a separate worker on a private Unix socket in a temporary
 directory. It uses the installed runtime and distribution by default. To
 compare a build before packaging, copy its compiled `dist`, package.json and
@@ -149,7 +166,7 @@ external streams or guests.
 The fixture encodes a 160 × 96, 12 fps test clip before applying pressure.
 Three bounded CPU loops run alongside a loopback multicast sender. TV and
 radio start on the primary. With both playing, the test cuts that group and
-tunes an additional radio channel with a silent primary. It verifies the
+tunes an additional channel with a silent primary. It verifies the
 backup media codecs, stream status, discontinuity and continued progress.
 A CPU busy fraction below 70% invalidates the run. Each RESULT contains
 the measured busy fraction and elapsed seconds to retrieve media. Times
@@ -231,3 +248,45 @@ release, include the failed attempt in the evidence. For example, use
 failure with no other eligible slot, a restart and a final confirmation on the
 same version. An early interruption alone cannot establish the candidate
 version. Retain the installation transcript and signed root digest too.
+
+### Optional catalogue acceptance
+
+Run with a fresh synthetic property, the three isolated service containers, hybrid-only SSH and an ML-DSA release pin on the A/B root. Copy full-appliance.py, signed-rollback.py and catalog-guest.py together into a private guest directory. First run full-appliance.py save and signed-rollback.py baseline. Preserve the baseline evidence digest outside the guest.
+
+Run catalog-guest.py exercise before the failed-update drill. It verifies container limits, restarts the unconfigured PMS adapter, checks recovery of an intentionally terminated SNMP process, then leaves FreeRADIUS intentionally stopped. Use the normal casting-install-update path with the disposable signed trial and its adjacent .mldsa file. Keep a failed trial away from distribution channels. After automatic fallback run signed-rollback.py fallback, compare the baseline digest and run catalog-guest.py after. This verifies that the administrator stop persisted and explicitly starts FreeRADIUS again. Retain the serial capture and check it with verify-ab.py.
+
+For the custom workload drill, load an independent Linux AMD64 Alpine Docker archive in the isolated guest. After the other fault probes, place workload-guest.py alongside full-appliance.py and run `python3 workload-guest.py deploy "$ALPINE_ID"` using its full image ID. The fixture checks rejection before approval, authenticated deploy, HTTP responses, limits, restart, stop and start. Leave this extra container running during the trial update. When slot A confirms again run `python3 workload-guest.py after "$ALPINE_ID"` before the exact platform image count check. This verifies the original container ID and application response, removes the test container and revokes the profile. The test assumes no other custom profiles are present.
+
+### Slow emulated disks
+
+For the isolated QEMU test with a synthetic property, use two virtual CPUs and at least 1664 MiB of guest RAM. A one-CPU run stalled during the inactive slot write. Record serial output and preserve the disk before attempting recovery from a stalled write. Verify the original slot, unchanged data digest and ineligible trial slot before retrying.
+
+After the baseline and before starting the installer, run `bash prepare-update-vm.sh` inside the disposable guest if testing this constrained virtio setup. The helper requires confirmed slot A, ineligible B, /dev/vda4 and the synthetic baseline. It moves any recognised private staging directory left over from an earlier boot to /home/rollback-evidence. Allow enough state space for both copies. It sets dirty page thresholds to 8 and 32 MiB and temporarily disables virtio writeback latency throttling. Reboot restores the defaults. Record these conditions in test results. The helper is separate from the installed update service and is unsuitable for a production site.
+
+### Encrypted appliance and CPU load
+
+Use the isolated four-port QEMU guest with no staff webhook. Provision a unique LUKS2 volume and enrol its virtual TPM. Keep the offline key external. Record a manual first unlock and verify automatic unlock after a power cycle without sending any input to the console. The encrypted health phase verifies the backing device, active mapping, Docker, home, gateway, service state and commissioning directories.
+
+After the baseline and before intentionally stopping any services, place monitor-load.py next to full-appliance.py inside the test guest. Run `python3 -u monitor-load.py`. The drill runs one CPU worker per available processor for about three minutes with a separate worker deadline. It checks aggregate CPU use, all watchdog targets, fresh watchdog samples, incident history and catalogue restart counts. Keep signing and CPU stress separate on a memory-limited host. The load generator is a test tool and is never installed as a production service.
+
+For a signed maintenance release that changes the root version and keeps the same container and IPTV payloads, run `python3 -u signed-rollback.py upgrade` after the new slot is confirmed. It requires a newer version on the other slot and exact original image IDs, IPTV digest, network plan, stay, guest message, wake-up and media. Compare the recorded baseline digest against the original host copy. Use the existing `candidate` phase when testing different application payloads and `fallback` when testing an automatic return to the original version. For the custom container drill, verify continuity and remove the fixture before checking the exact platform image inventory.
+
+### What counts as a healthy recovery
+
+Keep a host copy of the baseline digest, serial boot sequence, per-sweep timings and catalogue start counters. Treat any missed service, automatic restart during steady-state stress, stale watchdog or missing final service as a failed run. The normal web deadline is seven seconds. Under Linux CPU pressure of at least 10 percent over ten seconds, a local web probe may take up to 22 seconds and a Unix socket probe up to 12. A slow response still needs a valid body. Infrastructure checks share one systemctl call. The 85-second service limit allows time for a single recovery command after a delayed sweep.
+
+For the failed trial, apply the unconfirmed firewall change immediately before reboot. Check the previous confirmed rule and absence of the temporary rule after fallback. A rollback is incomplete while the portal is restarting or the switch firewall is holding traffic. The gateway allows up to 90 seconds for an HTTP 200 readiness response with the expected guest subnet before retrying the transaction. Check that an unavailable or mismatched policy leaves the hold in place. After both upgrade and fallback, verify the saved operator stop before restarting FreeRADIUS. Repeat the load drill after the service inventory is healthy again.
+
+### Backend under scheduler contention
+
+The appliance catalogue overlay gives the backend 8192 relative CPU shares. This changes CPU scheduling under contention without reserving a CPU or changing watchdog deadlines. On a new installation and after an update, confirm the effective setting before the load drill. Run these commands only on the disposable guest.
+
+```bash
+set -eu
+id=$(docker ps -q --filter label=com.docker.compose.project=casting-platform --filter label=com.docker.compose.service=backend)
+test "${#id}" -eq 12
+test "$(docker inspect --format '{{.HostConfig.CpuShares}}' "$id")" = 8192
+python3 -u monitor-load.py
+```
+
+When testing per-device commissioning, keep the bootstrap password outside the image. In the disposable QEMU guest only, pipe it into a root-owned mode 0600 file at /run/qa/admin.secret on tmpfs through the authenticated test harness. Recreate the fixture after each reboot. Verify the commission record, console certificate, SSH host identity, application settings and LUKS UUID against the initial host-side evidence. Never include the password in test reports or command arguments.

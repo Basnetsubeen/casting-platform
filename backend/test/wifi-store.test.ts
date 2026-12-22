@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MemoryWifiStore } from "../src/wifi-store.js";
+import { PrismaClient } from "@prisma/client";
+import { MemoryWifiStore, PrismaWifiStore } from "../src/wifi-store.js";
 
 let store: MemoryWifiStore;
 const t0 = new Date("2026-12-03T12:00:00Z");
@@ -69,3 +70,31 @@ describe("MemoryWifiStore", () => {
     expect(await store.getAsset("missing")).toBeNull();
   });
 });
+
+const url = process.env.WAN_SESSION_TEST_URL;
+it.skipIf(!url)("preserves counters when CPU contention delays the replacement insert", async () => {
+  expect(new URL(url!).hostname).toBe("127.0.0.1");
+  expect(new URL(url!).pathname).toBe("/wan_delay_test");
+  const db = new PrismaClient({ datasourceUrl: url });
+  const sessions = new PrismaWifiStore(db);
+  const mac = "02:05:05:22:33:11";
+  const data = { mac, ip: "192.0.2.22", method: "TERMS" as const, planId: "wan-delay", codeId: null,
+    downKbps: 2000, upKbps: 500, startedAt: t0, expiresAt: later };
+  try {
+    const old = await sessions.startSession(data);
+    await sessions.updateSession(old.id, { lastDownCounter: 391, lastUpCounter: 200 });
+    db.$use(async (params, next) => {
+      const result = await next(params);
+      if (params.model === "WifiSession" && params.action === "updateMany")
+        await new Promise(resolve => setTimeout(resolve, 6100));
+      return result;
+    });
+    const current = await sessions.startSession({ ...data, startedAt: new Date(+t0 + 1000) });
+    expect(current).toMatchObject({ lastDownCounter: 391, lastUpCounter: 200 });
+    expect((await sessions.getSession(old.id))?.endReason).toBe("REPLACED");
+    expect(await db.wifiSession.count({ where: { mac, endedAt: null } })).toBe(1);
+  } finally {
+    await db.wifiSession.deleteMany({ where: { mac, planId: data.planId } });
+    await db.$disconnect();
+  }
+}, 25_000);

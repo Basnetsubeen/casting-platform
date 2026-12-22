@@ -57,6 +57,14 @@ export class Tickets {
     return false;
   }
 
+  hasRecentViewer(channelId: string): boolean {
+    const now = this.now();
+    for (const e of this.entries.values()) {
+      if (e.channelId === channelId && e.expiresAt > now && e.lastSeen > 0 && e.lastSeen > now - 30_000) return true;
+    }
+    return false;
+  }
+
   /** Devices that fetched anything in the last 30 s, counted once per IP. */
   viewers(): number {
     const since = this.now() - 30_000;

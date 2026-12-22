@@ -122,7 +122,7 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ username, password }),
         signal: controller.signal,
       });
-      if (res.status === 401) return "Wrong username or password.";
+      if (res.status === 401) return "Check your username or password.";
       if (res.status === 403 || res.status === 423) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
         return body?.message ?? "You can't sign in right now.";

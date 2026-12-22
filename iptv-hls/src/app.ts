@@ -32,6 +32,12 @@ export function buildApp(runner: Runner) {
     runner.setMaxConversions(maxConversions);
     return { result: runner.start(req.params.id, start) };
   });
+  const source = z.string().refine(s => parseSource(s) !== null);
+  app.post<{ Params: { id: string } }>("/channels/:id/prefer", async (req, reply) => {
+    const input = z.object({ from: source, to: source }).strict().safeParse(req.body);
+    if (!input.success) return reply.badRequest("invalid preference");
+    return { accepted: runner.prefer(req.params.id, input.data.from, input.data.to) };
+  });
   app.get<{ Params: { id: string; file: string } }>("/channels/:id/:file", async (req, reply) => {
     const { id, file } = req.params;
     const state = runner.state(id);
@@ -39,6 +45,10 @@ export function buildApp(runner: Runner) {
     runner.touch(id); // any fetch, including a 503 while starting, keeps the channel alive
     if (state === "failed") return reply.code(410).send();
     if (state === "starting") return reply.code(503).header("Retry-After", "1").send();
+    if (file === "index.m3u8") {
+      const snapshot = runner.playlist(id);
+      if (snapshot) return reply.type("application/vnd.apple.mpegurl").header("Cache-Control", "no-cache").send(snapshot);
+    }
     const p = runner.file(id, file);
     if (!p) return reply.notFound();
     return reply.type(file.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t").send(createReadStream(p));

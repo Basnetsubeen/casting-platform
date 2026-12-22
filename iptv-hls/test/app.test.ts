@@ -130,3 +130,28 @@ describe("app", () => {
     await runner.stopAll();
   });
 });
+
+it("serves the latest complete standby snapshot and clears it on stop", async () => {
+  const { app, runner, procs } = setup();
+  const sources = [...body.sources, { ...body.sources[0], url: "udp://239.1.1.6:1234" }];
+  const url = "/channels/live/index.m3u8";
+  try {
+    await app.inject({ method: "PUT", url: "/channels/live", payload: { ...body, sources } });
+    const dir = path.dirname(procs[0].args.at(-1)!);
+    for (let n = 0; n < 3; n++) {
+      writeFileSync(path.join(dir, "seg" + n + ".ts"), Buffer.from([71]));
+      writeFileSync(path.join(dir, "index.m3u8"), "#EXTM3U\n#EXTINF:1,\nseg" + n + ".ts\n");
+      if (n === 0) {
+        await until(() => !!runner.file("live", "seg0.ts"));
+        continue;
+      }
+      await until(() => runner.playlist("live")?.includes("seg" + n + ".ts") ?? false);
+      const response = await app.inject({ method: "GET", url });
+      expect(response.body).toBe(runner.playlist("live")!.toString());
+      expect(response.headers["cache-control"]).toBe("no-cache");
+    }
+    await runner.stop("live");
+    expect(runner.playlist("live")).toBeUndefined();
+    expect((await app.inject({ method: "GET", url })).statusCode).toBe(404);
+  } finally { await runner.stopAll(); await app.close(); }
+});

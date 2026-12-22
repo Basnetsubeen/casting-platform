@@ -1,4 +1,4 @@
-"""Inside the isolated four-port acceptance VM only. Requires a fresh test property."""
+"""Inside the isolated acceptance VM only. Requires a fresh test property."""
 import base64
 import hashlib
 import json
@@ -32,7 +32,7 @@ def fingerprint():
         name, expected = marker.read_text().split()
         assert run("docker", "image", "inspect", "-f", "{{.Id}}", name) == expected
         images[name] = expected
-    assert len(images) == 5 and running == set(images.values()), "A running container differs from this release"
+    assert len(images) == len(running) and running == set(images.values()), "A running container differs from this release"
     worker = digest(Path("/opt/iptv-hls/dist/runner.js").read_bytes())
     print("PASS confirmed", slot, version, "running containers match release, IPTV", worker[:12], flush=True)
     return dict(slot=slot, version=version, images=images, worker=worker)
@@ -72,8 +72,9 @@ def verify_stay(api, stay):
 def network():
     config = vm["gateway"]()["config"]
     assert "10.34.0.1/24" in run("ip", "-4", "addr", "show", "vlan340")
-    assert "10.99.0.0/24 via 10.10.40.2 dev port4" in run("ip", "route")
-    assert "PoolSize=16" in Path("/etc/systemd/network/10-port4.network").read_text()
+    management = "port5" if vm["six_port"]() else "port4"
+    assert f"10.99.0.0/24 via 10.10.40.2 dev {management}" in run("ip", "route")
+    assert "PoolSize=16" in Path(f"/etc/systemd/network/10-{management}.network").read_text()
     assert "tcp dport 9001 drop" in run("nft", "list", "table", "inet", "hotelgw")
     return digest(json.dumps(config, sort_keys=True).encode())
 
@@ -95,8 +96,8 @@ def compare_logs(paths):
 
 
 def main(phase):
-    if not __debug__ or phase not in ("baseline", "candidate", "restored", "fallback"):
-        raise SystemExit("Run with assertions enabled and specify baseline, candidate, restored or fallback")
+    if not __debug__ or phase not in ("baseline", "candidate", "restored", "fallback", "upgrade"):
+        raise SystemExit("Run with assertions enabled and specify baseline, candidate, restored, fallback or upgrade")
     assert Path("/home").is_mount() and Path("/home").samefile("/srv/casting/home")
     assert vm["installed_slot"]() and Path("/run/casting-slot-confirmed").is_file()
     assert not Path("/etc/casting-monitor-webhook.json").exists(), "Use an isolated test property"
@@ -106,6 +107,11 @@ def main(phase):
         baseline = json.loads((HOME / "baseline.json").read_bytes())["identity"]
         if phase == "candidate":
             assert all(baseline[k] != identity[k] for k in ("version", "slot", "worker", "images"))
+        elif phase == "upgrade":
+            # A root-only maintenance release preserves all pinned application images.
+            assert identity["slot"] != baseline["slot"]
+            run("dpkg", "--compare-versions", identity["version"], "gt", baseline["version"])
+            assert identity["images"] == baseline["images"] and identity["worker"] == baseline["worker"]
         else:
             assert baseline == identity
     api = vm["authenticated_api"]()
@@ -132,7 +138,7 @@ def main(phase):
         if phase != suffix:
             assert record["boot"] != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         print("EVIDENCE", suffix, digest(path.read_bytes()), flush=True)
-        if phase in ("baseline", "fallback"):
+        if phase in ("baseline", "fallback", "upgrade"):
             break
     print("PASS", phase, "confirmed gateway, VLAN, route, DHCP, firewall and shared home", flush=True)
 

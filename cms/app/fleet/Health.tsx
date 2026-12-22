@@ -8,12 +8,12 @@ export type HealthTotals = {
   impacts: { service: string; count: number }[];
 };
 const actions: Record<string,[string,string]> = {
-  "casting-proxy":["Casting","Check receiver discovery and room assignment."],
-  "network-config-service":["Gateway","Check WAN link and pending network changes."],
+  "casting-proxy":["Casting","Review pairing and discovery errors, then verify room assignment."],
+  "network-config-service":["Gateway","Check each WAN probe, the active route and pending changes."],
   "device-manager":["Device manager","Compare affected rooms and inspect switch connectivity."],
   "portal-service":["Guest Wi-Fi","Check portal readiness and address assignment."],
   "pms-service":["PMS link","Check the property system connection and synchronisation."],
-  "iptv-hls":["TV streaming","Inspect the encoder and active player failovers."],
+  "iptv-hls":["TV streaming","Check failed streams and backup feeds before inspecting the encoder."],
   "iptv-probe":["Signal probe","Verify the headend interface and multicast reception."],
   "room-tvs":["Room TVs","Check the TV network for a common switch outage."],
   "tv-landing":["TV home","Verify the landing service and media availability."],
@@ -28,7 +28,8 @@ const actions: Record<string,[string,string]> = {
   nftables:["Firewall","Check the last confirmed gateway policy."],
   watchdog:["Watchdog","Review the appliance monitoring timer."],
 };
-const names = (key:string) => actions[key]?.[0] ?? key;
+const guestNames:Record<string,string>={"fleet-reporting":"Hotel reporting","guest-wifi":"Guest Wi-Fi","guest-iptv":"IPTV playback","guest-room":"Room controls","guest-cast":"Casting","guest-launch":"Receiver launch"};
+export const names = (key:string) => guestNames[key] ?? actions[key]?.[0] ?? key;
 const penalties = {failed:"Failed checks",degraded:"Degraded checks",coverage:"Unverified checks",
   devices:"Devices",tablets:"Overdue iPads",recovery:"Backup readiness",incidents:"Critical incidents"};
 const state = {down:"Failed",warning:"Degraded",unknown:"Unverified",up:"Online"};

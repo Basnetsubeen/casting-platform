@@ -4,6 +4,8 @@ import { HW_FAULT, encoderTestArgs, ffmpegArgs } from "../src/ffmpeg.js";
 const base = ["-hide_banner", "-loglevel", "warning"];
 const hls = ["-f", "hls", "-hls_time", "4", "-hls_list_size", "6", "-hls_flags", "delete_segments+omit_endlist",
   "-hls_segment_filename", "/out/c1/seg%d.ts", "/out/c1/index.m3u8"];
+const tv = [...base, "-analyzeduration", "2000000"];
+const initial = ["-hls_init_time", "2"];
 const udpIn = ["-i", "udp://@239.1.1.5:1234?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000"];
 const maps = ["-map", "0:v:0?", "-map", "0:a:0?"];
 const o = { source: "udp://239.1.1.5:1234", ifaceAddress: "10.0.0.2", outDir: "/out/c1" };
@@ -11,20 +13,22 @@ const o = { source: "udp://239.1.1.5:1234", ifaceAddress: "10.0.0.2", outDir: "/
 describe("ffmpegArgs", () => {
   it("TV with AAC copies both", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: true }))
-      .toEqual([...base, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "copy", ...hls]);
+      .toEqual([...tv, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "copy", ...initial, ...hls]);
   });
   it("TV with mp2 transcodes audio to AAC", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: false }))
-      .toEqual([...base, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...hls]);
+      .toEqual([...tv, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...initial, ...hls]);
   });
-  it("radio drops video", () => {
+  it("radio drops video and bounds startup with a short probe and 2 second segments", () => {
+    const radioHls = [...hls];
+    radioHls[radioHls.indexOf("-hls_time") + 1] = "2";
     expect(ffmpegArgs({ ...o, kind: "RADIO", audioIsAac: false }))
-      .toEqual([...base, ...udpIn, ...maps, "-vn", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...hls]);
+      .toEqual([...base, "-analyzeduration", "2000000", ...udpIn, ...maps, "-vn", "-c:a", "aac", "-b:a", "128k", "-ac", "2", ...radioHls]);
   });
   it("RTP sources use rtp://@", () => {
     expect(ffmpegArgs({ ...o, source: "rtp://239.2.0.1:5000", kind: "TV", audioIsAac: true }))
-      .toEqual([...base, "-i", "rtp://@239.2.0.1:5000?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000",
-        ...maps, "-c:v", "copy", "-c:a", "copy", ...hls]);
+      .toEqual([...tv, "-i", "rtp://@239.2.0.1:5000?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000",
+        ...maps, "-c:v", "copy", "-c:a", "copy", ...initial, ...hls]);
   });
   it("test input uses lavfi and encodes H.264 + AAC", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: true, testInput: true })).toEqual([...base,
@@ -34,7 +38,7 @@ describe("ffmpegArgs", () => {
   });
   it("a mid-stream switch continues numbering and marks a discontinuity", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: true, startNumber: 7 }))
-      .toEqual([...base, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "copy", "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
+      .toEqual([...tv, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "copy", ...initial, "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
         "-start_number", "7", "-hls_flags", "delete_segments+omit_endlist+discont_start",
         "-hls_segment_filename", "/out/c1/seg%d.ts", "/out/c1/index.m3u8"]);
   });
@@ -64,7 +68,7 @@ describe("ffmpegArgs", () => {
   });
   it("copy stays copy and ignores the encoder", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: true, video: "copy", encoder: "hardware" }))
-      .toEqual([...base, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "copy", ...hls]);
+      .toEqual([...tv, ...udpIn, ...maps, "-c:v", "copy", "-c:a", "copy", ...initial, ...hls]);
   });
   it("radio never converts", () => {
     const a = ffmpegArgs({ ...o, kind: "RADIO", audioIsAac: false, video: "convert", encoder: "hardware" });

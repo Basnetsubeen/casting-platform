@@ -4,6 +4,9 @@ After=network.target
 
 [Service]
 Type=simple
+# Keep failover and rollback responsive when guest workloads saturate the appliance.
+Nice=-5
+CPUWeight=300
 RuntimeDirectory=network-config-service
 RuntimeDirectoryPreserve=yes
 Environment=NETWORK_CONFIG_SOCKET_PATH=/run/network-config-service/network-config.sock
@@ -14,6 +17,11 @@ ExecStart=/usr/bin/node /opt/network-config-service/dist/index.js
 Restart=on-failure
 RestartSec=2
 User=root
+NoNewPrivileges=yes
+# Not strict: this service replaces /etc/nftables.conf and the files in /etc/systemd/network.
+ProtectSystem=yes
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

@@ -87,3 +87,19 @@ describe("responder", () => {
     expect(res.json()).toEqual({ captive: true, "user-portal-url": "http://10.10.20.1:5173/?view=portal" });
   });
 });
+
+it("can stop the redirect listener while a guest has left an incomplete HTTP request", async () => {
+  const { createConnection } = await import("node:net");
+  const { once } = await import("node:events");
+  const responder = buildResponder(() => "http://10.10.20.1/");
+  const url = new URL(await responder.listen({ host: "127.0.0.1", port: 0 }));
+  const accepted = once(responder.server, "connection");
+  const client = createConnection(Number(url.port), url.hostname);
+  try {
+    await accepted;
+    client.write("GET / HTTP/1.1\\r\\nHost: captive");
+    await responder.close();
+  } finally {
+    client.destroy();
+  }
+}, 3000);

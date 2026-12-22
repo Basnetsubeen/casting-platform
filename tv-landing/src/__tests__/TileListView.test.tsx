@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TileFrame } from "../components/TileFrame";
 import { App } from "../App";
 import { EventsView, GalleryView, ServicesView, WifiView } from "../views/TileListView";
 import { API_BASE } from "../utils/apiBase";
@@ -17,6 +18,15 @@ afterEach(() => {
 });
 
 describe("tile views", () => {
+  it("keeps the room and optional TV separate in the shared Back link", () => {
+    const p = { ...props(tile("s1", "services", "Services")), roomNumber: "A & B" };
+    const { rerender } = render(<TileFrame {...p} tv="TV#2">Guest</TileFrame>);
+    const back = () => screen.getByRole("link", { name: /back/i }).getAttribute("href");
+    expect(back()).toBe("?view=tv&room=A%20%26%20B&tv=TV%232");
+    rerender(<TileFrame {...p} tv={null}>Guest</TileFrame>);
+    expect(back()).toBe("?view=tv&room=A%20%26%20B");
+  });
+
   it("lists only the tile's services", () => {
     const t = tile("s1", "services", "Services", { items: [{ id: "a", name: "Spa", hours: "9-5", phoneNumber: "100", description: "Relax" }] });
     const { container } = render(<ServicesView {...props(t)} />);

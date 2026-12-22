@@ -187,3 +187,59 @@ describe("Enforcer.counters and lookup", () => {
     expect(await enforcer.ipOf("not-a-mac")).toBeNull();
   });
 });
+
+it("gates admissions on QoS and separates matching host numbers across guest ports",async()=>{
+  const extra={interfaceName:"port4",role:"HOTSPOT",subnet:"172.20.0.0/24",qos:{downKbps:8000,upKbps:2500,priorityKbps:5000}}
+  ports.push({interfaceName:"port3",role:"WAN"},extra)
+  await enforcer.start()
+  expect(enforcer.portalUrl("172.20.0.37")).toContain("172.20.0.1:")
+  const guest={...B,ip:"172.20.0.37"}
+  runner.failOn=c=>c.startsWith("tc class add dev ifb-port4")
+  await expect(enforcer.apply([A,guest])).rejects.toThrow(/shaping/)
+  const nft=()=>readFileSync(path.join(dir,"portal.nft"),"utf8")
+  expect(nft()).toContain(A.mac)
+  expect(nft()).not.toContain(guest.mac)
+  expect(nft()).toContain('iifname "port4" oifname "port3" ether saddr . ip saddr != @allowed_1 drop')
+  runner.failOn=null
+  runner.take()
+  await enforcer.apply([A,guest])
+  expect(nft()).toContain(guest.mac)
+  const commands=runner.take().join("\n")
+  expect(commands).toContain("dev ifb-port4 parent 1:ffff classid 1:25 htb rate 1kbit ceil 2500kbit prio 0")
+  expect(commands).toContain("dev port4 parent 1:ffff classid 1:25 htb rate 1kbit ceil 8000kbit prio 0")
+})
+
+it("finds a fixed device on any guest network, by lease or neighbour table",async()=>{
+  ports.push({interfaceName:"port4",role:"HOTSPOT",subnet:"172.20.0.0/24"} as (typeof ports)[number])
+  await enforcer.start()
+  writeFileSync(path.join(dir,"leases"),"1 aa:bb:cc:dd:ee:30 172.20.0.80 printer *\n")
+  expect(await enforcer.ipOf("aa:bb:cc:dd:ee:30")).toBe("172.20.0.80")
+  runner.answers=[
+    {prefix:"ip -j neigh show dev port4",stdout:JSON.stringify([
+      {dst:"172.20.0.81",lladdr:"aa:bb:cc:dd:ee:31",state:["STALE"]},
+      {dst:"10.10.20.82",lladdr:"aa:bb:cc:dd:ee:32",state:["STALE"]}])},
+  ]
+  expect(await enforcer.ipOf("aa:bb:cc:dd:ee:31")).toBe("172.20.0.81")
+  // An address from another guest network is not believed on this port.
+  expect(await enforcer.ipOf("aa:bb:cc:dd:ee:32")).toBeNull()
+})
+
+it("keeps website addresses it has learned when guests come and go",async()=>{
+  const guest=ports.find(p=>p.role==="HOTSPOT") as (typeof ports)[number] & {preAuthSites?:string[]}
+  guest.preAuthSites=["login.example.com"]
+  await enforcer.start()
+  const sites="nft -f "+path.join(dir,"portal.nft.sites")
+  const calls=runner.take()
+  // The list must exist before the DNS server starts adding to it.
+  expect(calls.indexOf(sites)).toBeGreaterThan(-1)
+  expect(calls.indexOf(sites)).toBeLessThan(calls.indexOf("systemctl restart dnsmasq"))
+  await enforcer.apply([A])
+  await enforcer.apply([A,B])
+  expect(runner.take()).not.toContain(sites)
+  // Removing the last website closes the list again.
+  delete guest.preAuthSites
+  await enforcer.apply([A,B])
+  expect(runner.take()).toContain(sites)
+  expect(readFileSync(path.join(dir,"portal.nft.sites"),"utf8")).not.toContain("accept")
+  expect(readFileSync(path.join(dir,"portal.nft.sites"),"utf8")).not.toContain("set sites")
+})

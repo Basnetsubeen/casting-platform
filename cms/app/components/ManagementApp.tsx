@@ -3,12 +3,14 @@
 import Link from "next/link";
 import {ArrowUpRight,Cast,Radio,MonitorPlay} from "lucide-react";
 import { useEffect, useState } from "react";
+import CastingInsights from "./CastingInsights";
 import LandingEditor from "../LandingEditor";
 import RoomTablets from "./RoomTablets";
 import WakeUpCallsPanel from "./guest/WakeUpCallsPanel";
 import RequestOptionsPanel from "./guest/RequestOptionsPanel";
 import SurveyPanel from "./guest/SurveyPanel";
 import RoomGuestEditor from "../RoomGuestEditor";
+import Connectivity from "./wifi/Connectivity";
 import CodesPanel from "./wifi/CodesPanel";
 import OnlinePanel from "./wifi/OnlinePanel";
 import UsagePanel from "./wifi/UsagePanel";
@@ -16,6 +18,7 @@ import PmsPanel from "./pms/PmsPanel";
 import BackupStatusPanel from "./BackupStatusPanel";
 import IptvPanel from "./iptv/IptvPanel";
 import ServiceMonitor from "./ServiceMonitor";
+import ServiceCatalog from "./ServiceCatalog";
 import AlertEmail from "./AlertEmail";
 import ManagementOverview from "./ManagementOverview";
 
@@ -31,6 +34,7 @@ const NAV: NavGroup[] = [
     items: [
       { id: "system-status", label: "System status", icon: "server", perm: "system.view" },
       { id: "monitor", label: "Service monitor", icon: "bell", perm: "system.view" },
+      { id: "service-containers", label: "Service containers", icon: "server", perm: "system.view" },
       { id: "cast-controller", label: "Cast controller", icon: "cast", perm: "system.view" },
       { id: "backend-detail", label: "Backend server", icon: "server", perm: "system.view" },
       { id: "network-iptv", label: "Network and IPTV", icon: "network", perm: "system.view" },
@@ -63,6 +67,7 @@ const NAV: NavGroup[] = [
   {
     label: "Guest Wi-Fi",
     items: [
+      { id: "wifi-activity", label: "Connection activity", icon: "operations", perm: ["guests.manage", "network.manage"] },
       { id: "wifi-codes", label: "Access codes", icon: "shield", perm: "guests.manage" },
       { id: "wifi-online", label: "Online devices", icon: "discover", perm: ["guests.manage", "network.manage"] },
       { id: "wifi-usage", label: "Usage", icon: "operations", perm: ["guests.manage", "network.manage"] },
@@ -123,8 +128,9 @@ function CastControllerPanel({ token }: { token: string }) {
         <p>{error?"Status unavailable":sessions.length+" active sessions"}</p>
         <Link className="btn" href="/devices?section=casting">Inspect receivers <ArrowUpRight size={16}/></Link>
       </div>
+      <CastingInsights token={token}/>
       <p style={{ color: "var(--muted)" }}>
-        Every active Chromecast session on the property, live.
+        Active casting sessions
       </p>
       {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
       <div style={{ overflowX: "auto", background: "white", borderRadius: "8px", marginTop: "12px" }}>
@@ -175,10 +181,12 @@ export default function ManagementApp() {
   return (
     <ConsoleShell workspace="operations" nav={NAV} current={secondary} onSelect={setSecondary}>
 
+          {secondary === "wifi-activity" && <Connectivity visit={setSecondary} />}
           {secondary === "wifi-codes" && <CodesPanel />}
           {secondary === "wifi-online" && <OnlinePanel />}
           {secondary === "wifi-usage" && <UsagePanel />}
           {secondary === "monitor" && token && <ServiceMonitor token={token} visit={setSecondary} />}
+          {secondary === "service-containers" && <ServiceCatalog />}
           {secondary === "monitor" && token && can("config.manage") && <AlertEmail token={token} />}
           {secondary === "system-status" && token && (
             <ManagementOverview token={token} go={setSecondary} />

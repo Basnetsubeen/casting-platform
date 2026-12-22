@@ -101,3 +101,14 @@ it("requires network.manage for plans and attributes the request to the signed-i
  expect(response.json().actor).toBe(auth.user.username);
  await app.close();
 });
+it("requires network.manage to test a connection and passes only the target on",async()=>{
+ const {app,tokenFor}=await buildTestApp();
+ const url="/api/network/gateway/reach";
+ expect((await app.inject({url,method:"POST",payload:{target:"192.0.2.1"}})).statusCode).toBe(401);
+ const request=(token:string)=>app.inject({url,method:"POST",headers:{authorization:"Bearer "+token},payload:{target:"192.0.2.1",extra:"x"}});
+ expect((await request((await tokenFor("FRONT_DESK")).token)).statusCode).toBe(403);
+ server=createServer((req,res)=>{let data="";req.on("data",c=>data+=c);req.on("end",()=>res.end(JSON.stringify({path:req.url,sent:JSON.parse(data)})))});
+ await new Promise<void>(r=>server!.listen(socketPath,r));
+ expect((await request((await tokenFor("IT_TECHNICIAN")).token)).json()).toEqual({path:"/reach",sent:{target:"192.0.2.1"}});
+ await app.close();
+});

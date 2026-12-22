@@ -477,7 +477,7 @@ Provision the local verifier on the appliance before the first drill.
 
 ## IPTV on site
 
-The gateway runs `iptv-probe` (a host service, like `pms-service`). Every 5 minutes it joins each channel's multicast group for about 3 seconds and reports whether MPEG-TS packets arrived. The console shows this as channel health, and the TV uses it to pick the primary or backup source.
+The gateway runs `iptv-probe` on the host. It checks transport, video and audio in six-second background samples and prioritises watched pairs with shorter 3.6-second samples. Install FFmpeg with the filters listed in [Service monitoring](MONITORING.md#stream-quality-and-automatic-switching). Verify both feeds carry the same programme before enabling a channel. A backup can be selected during playback.
 
 Checklist for an install:
 
@@ -521,3 +521,40 @@ Where staff find things (Operations):
 - Survey: Guest survey (one active survey; each stay can answer it once).
 
 The TV itself rings the wake-up call (on the TV home or any tile screen), so it must be left on overnight; the guest screen says so next to the wake-up call. If nobody answers, the call counts as missed and the console banner appears.
+
+## Local IPTV headend on Docker Desktop
+
+Use the optional simulator for a development stack with the sample channels. The real probe, FFmpeg encoders and HLS runner share a container with networking disabled. The backend connects over two Docker volumes. Only the simulator maps tuning to its own loopback interface. No database changes, saved port edits, TV class changes or real headend access are needed. Do not include this development overlay in an appliance release.
+
+Append `-f docker-compose.iptv-local.yml` to your existing local Compose files, keeping the same project name. For a basic stack with only the base file, use the following commands from the project root.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.iptv-local.yml up -d --build iptv-local backend tv-landing
+```
+
+Wait for the first probe cycle. Open [live TV and radio](http://localhost:5173/?view=live) and choose a channel. The generated picture carries a LOCAL TEST label. The radio plays a quiet tone. The management IPTV panel shows the local simulator under streaming. The saved network selector still describes the hotel configuration. An empty lineup can also mean these sample addresses are absent or inactive.
+
+| Sample | Input |
+| --- | --- |
+| TV 1 | `udp://239.1.1.1:1234` with alternate `udp://239.1.9.1:1234` |
+| TV 2 | `rtp://239.1.1.2:5000` |
+| TV 3 | `udp://239.1.1.3:1234` |
+| Radio 10 | `udp://239.1.2.10:1234` |
+
+### Check playback and automatic switching
+
+On the local development machine with Python 3, FFmpeg and FFprobe, close other localhost viewers and wait for existing streams to expire (about a minute). Use the local Docker context and run the command below from the checkout. Supply `--project NAME` if your Compose project is not named `castingplatform`.
+
+```sh
+python3 deployment/iptv-local/check.py
+```
+
+The check verifies the isolated worker mounts and local API mapping. It tunes all four channels through the guest API and checks their codecs and decoded tones. It pauses only the synthetic TV 1 primary for ten seconds and checks for a discontinuity followed by the 550 Hz backup tone on the original ticket. The pause expires inside the simulator even if the host check is interrupted. These measurements end when the guest proxy delivers the segment. A player may continue showing buffered video during the switch.
+
+For a visual drill, tune TV 1 and wait for the primary label. Run this command with the same project and file options used at startup. Watch for the backup label. A healthy backup remains selected until the session ends.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.iptv-local.yml exec -T iptv-local sh -ec "mkdir /tmp/pause-330; trap 'rmdir /tmp/pause-330' EXIT; sleep 10"
+```
+
+To remove the simulation, stop just `iptv-local` with the overlay included. Recreate only the backend with the original Compose files and without the IPTV overlay. The backend returns to its previous socket mounts. Keep the database and media volumes.

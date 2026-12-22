@@ -1,0 +1,16 @@
+[Unit]
+Description=Renew and verify private support HTTPS
+RequiresMountsFor=/srv/casting
+After=network-online.target casting-support.service
+ConditionPathExists=/srv/casting/commission/support/tls-name
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/sbin/casting-renew
+TimeoutStartSec=20min
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/casting/commission/support

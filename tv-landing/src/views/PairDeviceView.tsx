@@ -17,6 +17,7 @@ type Connected = {
   chromecastIp: string;
   guestSessionId: string;
   proxyToken: string;
+  expiresAt?: string;
   device: string;
 };
 
@@ -32,6 +33,9 @@ export function PairDeviceView() {
   const [errorMessage, setErrorMessage] = useState("");
   const [connected, setConnected] = useState<Connected | null>(null);
   const [check, setCheck] = useState<"checking" | "ready" | "failed" | "skipped" | "expired">("checking");
+  const [ending, setEnding] = useState(false);
+  const [endFailed, setEndFailed] = useState(false);
+  const [ended, setEnded] = useState(false);
   const [retry, setRetry] = useState(0);
   const busy = useRef(false);
   const [devHint, setDevHint] = useState<string | null>(null);
@@ -64,12 +68,23 @@ export function PairDeviceView() {
     }
   };
 
+  useEffect(() => {
+    // Keep the scanned code in memory only. Reloading or sharing this page must not reuse it.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("code")) {
+      url.searchParams.delete("code");
+      url.searchParams.set("pair", "1");
+      window.history.replaceState(window.history.state, "", url);
+    }
+  }, []);
+
   const PAIR_TIMEOUT_MS = 20_000;
   useEffect(() => {
-    if (!connected) return;
-    if (skipDiscoveryEffective) { setCheck("skipped"); return; }
+    if (!connected || ending) return;
     const session = connected;
     let timer: number | undefined;
+    let expiryTimer: number | undefined;
+    const until = Date.parse(session.expiresAt ?? "");
     let pending: AbortController | undefined;
     let attempt = 0;
     let ended = false;
@@ -83,10 +98,17 @@ export function PairDeviceView() {
       cancel();
       setCheck("expired");
     }
+    // Discovery can be offline or disabled. Expiry still applies.
+    function checkExpiry() {
+      if (!Number.isFinite(until) || ended) return;
+      const remaining = until - Date.now();
+      if (remaining <= 0) return expire();
+      expiryTimer = window.setTimeout(checkExpiry, Math.min(remaining, 2_000_000_000));
+    }
     async function discover() {
       if (ended || pending || document.hidden) return;
       const request = pending = new AbortController();
-      const timeout = window.setTimeout(() => request.abort(), 5000);
+      const timeout = window.setTimeout(() => request.abort(), PAIR_TIMEOUT_MS);
       try {
         const res = await fetch(
           CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId),
@@ -117,7 +139,9 @@ export function PairDeviceView() {
     }
     function resume() {
       if (ended) return;
+      if (until <= Date.now()) return expire();
       cancel();
+      if (skipDiscoveryEffective) { setCheck("skipped"); return; }
       attempt = 0;
       if (!navigator.onLine) { setCheck("failed"); return; }
       setCheck("checking");
@@ -131,17 +155,20 @@ export function PairDeviceView() {
     window.addEventListener("online", resume);
     window.addEventListener("offline", offline);
     document.addEventListener("visibilitychange", resume);
+    checkExpiry();
     resume();
     return () => {
+      window.clearTimeout(expiryTimer);
       ended = true;
       cancel();
       window.removeEventListener("online", resume);
       window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [connected, retry]);
+  }, [connected, retry, ending]);
 
   const pairAgain = () => {
+    setEndFailed(false);
     setPhase("form");
     setPairingCode("");
     setCheck("checking");
@@ -149,7 +176,30 @@ export function PairDeviceView() {
     setErrorMessage("");
   };
 
+  const disconnect = async () => {
+    if (!connected || busy.current) return;
+    busy.current = true;
+    setEnding(true);
+    setEndFailed(false);
+    try {
+      const response = await fetchWithTimeout(
+        API_BASE + "/api/sessions/" + encodeURIComponent(connected.guestSessionId) + "/end",
+        { method: "POST", cache: "no-store", redirect: "error", headers: {
+          Authorization: "Bearer " + connected.proxyToken, "x-guest-device-id": connected.device,
+        } }, 8000);
+      if (response.status !== 204) throw Error();
+      pairAgain();
+      setEnded(true);
+    } catch {
+      setEndFailed(true);
+    } finally {
+      setEnding(false);
+      busy.current = false;
+    }
+  };
+
   const onPair = async () => {
+    setEnded(false);
     const code = pairingCode.trim();
     if (busy.current) return;
     const room = roomNumber.trim();
@@ -206,6 +256,7 @@ export function PairDeviceView() {
         );
         return;
       }
+      setPairingCode("");
       setConnected({ ...pairPayload, device: guestDeviceId });
       setCheck("checking");
       setPhase("success");
@@ -245,10 +296,19 @@ export function PairDeviceView() {
               check === "skipped" ? "TV discovery is disabled. We could not verify the connection." :
               "Check the hotel Wi-Fi. You can retry the connection without entering your code again."}</p>
           </div>
-          {check === "failed" && <button type="button" className="pair-submit"
+          {check === "failed" && <button type="button" className="pair-submit" disabled={ending}
             onClick={() => { setCheck("checking"); setRetry(n => n + 1); }}>Retry connection</button>}
-          <button type="button" className={check === "failed" || checking ? "pair-restart" : "pair-submit"}
-            onClick={pairAgain}>{checking ? "Stop checking" : "Enter another code"}</button>
+          {check === "expired" ? (
+            <button type="button" className="pair-submit" onClick={pairAgain}>Enter another code</button>
+          ) : (
+            <div className="pair-access">
+              <p>Ends this phone’s access to TV discovery. Stop any playing video in your streaming app.</p>
+              <button type="button" className="pair-restart" disabled={ending} onClick={disconnect}>
+                {ending ? "Ending access…" : "End access on this device"}
+              </button>
+              {endFailed && <p role="alert">Could not confirm disconnection. Check your Wi-Fi and try again.</p>}
+            </div>
+          )}
           {showDevTools && <p className="pair-success-note">Discovery · {check}</p>}
         </main>
       </div>
@@ -260,6 +320,7 @@ export function PairDeviceView() {
 
       <main className="pair-card">
         <p className="pair-kicker">Hotel casting</p>
+        {ended && <p role="status" className="pair-ended">TV discovery access ended for this device.</p>}
         <h1 className="pair-title">Pair this device</h1>
         <p className="pair-lede">
           Enter your room number and the 4-digit code shown on your TV. Apps on this device

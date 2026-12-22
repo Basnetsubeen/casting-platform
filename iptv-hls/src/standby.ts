@@ -1,5 +1,6 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Arrival } from "./arrival.js";
 import type { Proc, SpawnFn } from "./runner.js";
 
 type Segment = { number: number; duration: number; at: number };
@@ -13,7 +14,7 @@ class Feed {
   readonly proc: Proc;
   ended = false;
   segments: Segment[] = [];
-  private retiring?: Promise<void>;
+  retiring?: Promise<void>;
 
   constructor(readonly dir: string, spawn: SpawnFn, args: string[]) {
     mkdirSync(dir, { recursive: true });
@@ -53,16 +54,37 @@ class Feed {
 export class Standby {
   private feeds: Feed[] = [];
   private window: Published[] = [];
+  private published?: Buffer;
+
+  // Viewers all read the same small playlist. Swap the snapshot only
+  // after the atomic rename succeeds, including the discontinuity tag.
+  get playlist() { return this.published; }
+
   private sequence = 0;
   private discontinuities = 0;
-  private target = 2;
+  private target = 1;
   private cursor = -1;
   private lastProgress: number;
   private onBackup = false;
   private ready = false;
+  private pending?: { index: number; number: number; until: number };
+
+  prefer(index: number, now: number) {
+    const feed = this.feeds[index];
+    const latest = feed?.latest;
+    if (!this.ready || index === Number(this.onBackup) || !latest || feed.ended || feed.retiring ||
+        feed.segments.length < 2 || now - latest.at >= Math.max(2600, latest.duration * 1300)) return false;
+    // An alternate completed after the last published segment can be
+    // spliced immediately. Otherwise wait for the next fresh boundary.
+    if (!this.pending || now >= this.pending.until) {
+      this.pending = { index, number: latest.number - (latest.at > this.lastProgress && now - latest.at < 500 ? 1 : 0), until: now + Math.max(6000, latest.duration * 2000) };
+    }
+    return true;
+  }
 
   constructor(private dir: string, now: number, spawn: SpawnFn,
-              args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>) {
+              args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>,
+              private arrival?: Arrival) {
     this.lastProgress = now;
     try {
       for (let i = 0; i < 2; i++) {
@@ -75,30 +97,68 @@ export class Standby {
     }
   }
 
-  async stop() { await Promise.all(this.feeds.map(feed => feed.stop(this.kill))); }
+  private closeArrival() {
+    this.arrival?.close();
+    this.arrival = undefined;
+  }
+
+  async stop() {
+    this.closeArrival();
+    await Promise.all(this.feeds.map(feed => feed.stop(this.kill)));
+  }
 
   sample(now: number): "starting" | "primary" | "backup" | "cold" | "failed" {
     const [primary, backup] = this.feeds;
     for (const feed of this.feeds) feed.sample(now);
     let join = false;
+    // A quality preference is advisory. Keep publishing until a new segment
+    // proves the alternate is advancing. Keep both workers for the return path.
+    if (this.pending) {
+      const { index, number, until } = this.pending;
+      const feed = this.feeds[index];
+      if (now >= until || feed.ended || feed.retiring || index === Number(this.onBackup)) this.pending = undefined;
+      else if (feed.latest && feed.latest.number > number) {
+        this.onBackup = Boolean(index);
+        this.cursor = feed.latest.number - 1;
+        join = true;
+        this.pending = undefined;
+      }
+    }
+    if (this.onBackup && !primary.ended && !primary.retiring && primary.latest?.at === now &&
+        (backup.ended || now - this.lastProgress >= this.stallLimit(backup))) {
+      this.onBackup = false;
+      this.cursor = primary.latest.number - 1;
+      this.pending = undefined;
+      join = true;
+    }
     if (!this.onBackup) {
       const a = primary.latest;
       const b = backup.latest;
+      if (a || primary.ended) this.closeArrival();
       // Require advancing standby media. Give slower GOPs more time to finish.
-      const margin = Math.max(3200, (a?.duration ?? 2) * 1600);
-      const behind = a ? now - a.at >= margin : b && now - backup.segments[0].at >= 1500;
+      const margin = this.stallLimit(primary);
+      // Under CPU pressure two healthy workers can finish startup seconds
+      // apart. Allow that skew until the primary cadence is established.
+      const behind = a ? now - a.at >= (primary.segments.length < 3 ? Math.max(3200, margin) : margin)
+        : b && (now - backup.segments[0].at >= 2200 ||
+          (this.arrival?.silent() && now - b.at < 500));
       if (b && backup.segments.length >= 2 && !backup.ended && now - b.at < Math.max(2600, b.duration * 1300) &&
           (!a || b.at > a.at + 400) && (primary.ended || behind)) {
         this.onBackup = true;
         join = this.sequence > 0;
         // Start at the first standby segment completed after the last primary.
         this.cursor = join && a ? (backup.segments.filter(s => s.at <= a.at + 400).at(-1)?.number ?? -1) : -1;
+        this.closeArrival();
         void primary.stop(this.kill);
       } else if ((primary.ended && backup.ended) || now - this.lastProgress >= (a ? STALL_MS : START_MS)) {
         return "cold";
       }
     }
     const current = this.onBackup ? backup : primary;
+    // A quality handoff leaves the other worker running. An exit between
+    // primary segments must not tear down a recoverable playlist.
+    if (this.onBackup && backup.ended && !primary.ended && !primary.retiring &&
+        now - this.lastProgress < STALL_MS) return "backup";
     if (current.ended) return this.onBackup ? "failed" : this.ready ? "primary" : "starting";
     const fresh = current.segments.filter(s => s.number > this.cursor);
     if (fresh.length) {
@@ -109,15 +169,24 @@ export class Standby {
         this.target = Math.max(this.target, Math.round(segment.duration));
         this.window.push({ number, duration: segment.duration, join: join || gap });
         join = false;
-        if (this.window.length > WINDOW && this.window.shift()!.join) this.discontinuities++;
+        // Keep the same time budget when the headend supplies 1 s GOPs.
+        while (this.window.length > (this.target === 1 ? 2 * WINDOW : WINDOW)) {
+          if (this.window.shift()!.join) this.discontinuities++;
+        }
         this.cursor = segment.number;
         this.lastProgress = now;
       }
       this.publish();
     } else if (this.onBackup && now - this.lastProgress >= STALL_MS) return "failed";
-    // Two short segments give a new player a cushion while keeping the usual four-second startup.
+    // Two short segments give a new player a cushion while keeping startup short.
     if (this.window.length >= 2 || (this.window[0]?.duration ?? 0) >= 3.5) this.ready = true;
     return !this.ready ? "starting" : this.onBackup ? "backup" : "primary";
+  }
+
+  private stallLimit(feed: Feed) {
+    // Respect sparse keyframes and recent GOP variation, including after
+    // a single short segment. One-second feeds get a shorter grace period.
+    return Math.max(1800, ...feed.segments.slice(-3).map(s => s.duration * 1600));
   }
 
   private publish() {
@@ -129,8 +198,10 @@ export class Standby {
       lines.push(`#EXTINF:${item.duration},`, `seg${item.number}.ts`);
     }
     const playlist = path.join(this.dir, "index.m3u8");
-    writeFileSync(playlist + ".tmp", lines.join("\n") + "\n");
+    const bytes = Buffer.from(lines.join("\n") + "\n");
+    writeFileSync(playlist + ".tmp", bytes);
     renameSync(playlist + ".tmp", playlist);
+    this.published = bytes;
     // Keep two extra segments for requests in flight when a playlist rolls.
     for (let n = first - 3; n >= 0 && existsSync(path.join(this.dir, `seg${n}.ts`)); n--) {
       rmSync(path.join(this.dir, `seg${n}.ts`), { force: true });

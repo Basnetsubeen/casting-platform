@@ -1,3 +1,5 @@
+import { issue, licensedChange } from "./licensing.js";
+import { record, validRepair } from "./automation.js";
 import { artIds, assetId, type Wireless } from "./wireless.js";
 import { createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
@@ -89,6 +91,8 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
       if (!hotel?.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000)
         return "Hotel is not reporting.";
+      if (licensedChange(payload.kind) && await tx.siteLicense.count({where:{hotelId,expires:{lte:now()}}}))
+        return "License expired. Renew in Site access.";
       const inv = hotel.inventory as ReturnType<typeof inventory>["inventory"];
       if (!inv?.configuration) return "Remote management is disabled at this hotel.";
       let target = "Room iPads";
@@ -147,10 +151,33 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         { id: string }[]
       >`SELECT id FROM "FleetHotel" WHERE id=${hotelId} AND "keyHash"=${senderHash(req)} FOR UPDATE`;
       if (!valid.length) return null;
+      if (licensedChange(candidate.kind)) {
+        const license = await tx.siteLicense.findUnique({ where: { hotelId } });
+        if (license && license.expires <= now()) {
+          await tx.fleetTask.updateMany({
+            where: { id: candidate.id, state: "queued" },
+            data: { state: "cancelled", slot: null, finished: now(), outcome: "Site license expired before pickup." },
+          });
+          return null;
+        }
+        // Renewal can precede the next inventory report. Keep the job queued
+        // until a pinned site reports the new revision on its next poll.
+        const revision = req.headers["x-license-revision"];
+        if (license && revision !== undefined && String(license.revision) !== revision) {
+          reply.header("x-fleet-license", issue(license, req.headers["x-fleet-signature"] === "pq1"));
+          return null;
+        }
+      }
       const user = await tx.user.findUnique({
         where: { id: candidate.actorId },
         select: { role: true, active: true, fleetHotels: true, siteRights: true },
       });
+      if (candidate.kind==="repair" && !(await validRepair(tx,candidate))) {
+        const cancelled=await tx.fleetTask.updateMany({where:{id:candidate.id,state:"queued"},
+          data:{slot:null,state:"cancelled",finished:now(),outcome:"Policy, authority or local evidence changed."}});
+        if (cancelled.count) await record(tx,"Pickup blocked",hotelId+" · "+candidate.id,409);
+        return null;
+      }
       // Re-check access at delivery: a site staff action needs the right at this hotel still.
       const request = candidate.kind === "site" ? (candidate.payload as { request: SiteAction }).request : null;
       const hotel = request && (await tx.fleetHotel.findUnique({ where: { id: hotelId }, select: { staffRights: true } }));
@@ -173,6 +200,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         await expire(tx, hotelId);
         return null;
       }
+      if (candidate.kind==="repair") await record(tx,"Repair claimed",hotelId+" · "+candidate.id);
       const { id, actor, payload, expires } = candidate;
       return { id, hotelId, actor, payload, expires };
     });
@@ -211,9 +239,14 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     if (!parsed.success) return reply.badRequest("Invalid result.");
     const hotelId = site(req),
       { id, state, outcome, data } = parsed.data;
-    const done = await db.fleetTask.updateMany({
-      where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
-      data: { state, outcome, finished: now(), slot: null },
+    const done = await db.$transaction(async tx=>{
+      const updated=await tx.fleetTask.updateMany({
+        where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
+        data: { state, outcome, finished: now(), slot: null },
+      });
+      if (updated.count && (await tx.fleetTask.findUnique({where:{id},select:{kind:true}}))?.kind==="repair")
+        await record(tx,"Repair result",hotelId+" · "+id+" · "+state,state==="completed"?202:409);
+      return updated;
     });
     if (!done.count) return reply.conflict("Action already closed.");
     if (data !== undefined && state === "completed") {

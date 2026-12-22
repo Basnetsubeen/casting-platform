@@ -3,7 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import { hashPassword } from "./passwords.js";
 import { permissionsFor, ROLE_LABEL, type Permission, type Role } from "./permissions.js";
 
-export type FleetScope = { fleetBrands: string[]; fleetRegions: string[]; fleetHotels: string[]; siteRights: string[] };
+export type FleetScope = { fleetSites: string[]; fleetGroups: string[]; fleetBrands: string[]; fleetRegions: string[]; fleetHotels: string[]; siteRights: string[] };
 export type UserRecord = FleetScope & {
   id: string;
   username: string;
@@ -81,7 +81,7 @@ export type PublicUser = Partial<FleetScope> & {
 
 export function toPublicUser(u: UserRecord): PublicUser {
   return {
-    ...(u.role === "VIEWER" ? { fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
+    ...((u.role === "VIEWER" || u.role === "IT_TECHNICIAN") ? { fleetSites: u.fleetSites, fleetGroups: u.fleetGroups, fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
     ...(u.role === "SITE_STAFF" ? { fleetHotels: u.fleetHotels, siteRights: u.siteRights } : {}),
     id: u.id,
     username: u.username,
@@ -99,13 +99,21 @@ export function toPublicUser(u: UserRecord): PublicUser {
   };
 }
 
-/** Creates the first Administrator from the deployment's ADMIN_USERNAME / ADMIN_PASSWORD. */
-export async function ensureBootstrapAdmin(store: UserStore, username: string, password: string): Promise<boolean> {
+/** A commissioning hash allows a new site to start without a plaintext bootstrap password. */
+export async function ensureBootstrapAdmin(
+  store: UserStore, username: string, password: string, commissioningHash = "", appliance = false,
+): Promise<boolean> {
   if ((await store.count()) > 0) return false;
+  if (commissioningHash && (password || !/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(commissioningHash))) {
+    throw Error("Provide a valid ADMIN_SCRYPT alone for commissioning.");
+  }
+  if (!commissioningHash && (!password || (appliance && password.trim().length < 15))) {
+    throw Error("Set ADMIN_SCRYPT or a unique administrator password before first boot.");
+  }
   await store.create({
     username,
     displayName: "Administrator",
-    passwordHash: await hashPassword(password),
+    passwordHash: commissioningHash ? "scrypt$" + commissioningHash.replace(":", "$") : await hashPassword(password),
     role: "ADMINISTRATOR",
   });
   return true;
@@ -136,7 +144,7 @@ export class MemoryUserStore implements UserStore {
     const username = normalizeUsername(data.username);
     if (this.users.some((u) => u.username === username || (data.email && u.email === data.email))) throw new DuplicateUsernameError(username);
     const user: UserRecord = {
-      fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
+      fleetSites: [], fleetGroups: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
       email: null, passwordLogin: true, ssoProvider: null, ssoSubject: null,
       ...data,
       username,

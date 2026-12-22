@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PublicPlaylist } from "../types/tvHome";
 import { isBack, mediaUrl, stopMedia } from "../utils/mediaUrl";
-import { TileFrame, type TileViewProps } from "./TileListView";
+import { TileFrame, type TileViewProps } from "../components/TileFrame";
 
 type Pos = [row: number, col: number];
 

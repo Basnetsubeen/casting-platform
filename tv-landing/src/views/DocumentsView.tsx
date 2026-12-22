@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { PublicMedia } from "../types/tvHome";
 import { isBack, mediaUrl } from "../utils/mediaUrl";
-import { TileFrame, type TileViewProps } from "./TileListView";
+import { TileFrame, type TileViewProps } from "../components/TileFrame";
 
 // pdf.js is large: load it only when a guest opens a document, never with the TV home.
 const loadPdfjs = async () => {

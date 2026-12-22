@@ -48,9 +48,22 @@ export function validatePortsConfig(config: PortsConfig): void {
   }
   if (
     config.version !== undefined ||
+    config.addressLists ||
+    config.guestDns ||
     config.routes ||
     config.rules ||
-    config.ports.some((p) => p.subnet || p.tags || p.pool || p.staticWan || p.internet !== undefined)
+    config.ports.some(
+      (p) =>
+        p.uplink ||
+        p.qos ||
+        p.preAuthHttps ||
+        p.preAuthSites ||
+        p.subnet ||
+        p.tags ||
+        p.pool ||
+        p.staticWan ||
+        p.internet !== undefined,
+    )
   )
     issues.push("Advanced settings require version 2");
   if (config.ports.some((p) => !["WAN", "HOTSPOT", "CORPORATE", "VLAN_TRUNK", "SPARE"].includes(p.role)))

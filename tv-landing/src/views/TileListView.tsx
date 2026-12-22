@@ -1,27 +1,12 @@
 import type { ReactNode } from "react";
-import type { HomeTile, PublicEvent, PublicMedia, PublicService, ThemeJson } from "../types/tvHome";
+import type { PublicEvent, PublicMedia, PublicService } from "../types/tvHome";
 import { mediaUrl } from "../utils/mediaUrl";
-import { themeVars } from "../utils/theme";
-
-export type TileViewProps = { tile: HomeTile; theme: ThemeJson; roomNumber: string; tv: string | null };
+import { TileFrame, type TileViewProps } from "../components/TileFrame";
 
 const dayFmt = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" });
 const timeFmt = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 // Newer ICU puts a narrow no-break space before AM/PM; use a plain space.
 const when = (iso: string) => `${dayFmt.format(new Date(iso))} · ${timeFmt.format(new Date(iso))}`.replace(/ /g, " ");
-
-export function TileFrame({ tile, theme, roomNumber, tv, children }: TileViewProps & { children: ReactNode }) {
-  const back = `?view=tv&room=${encodeURIComponent(roomNumber)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
-  return (
-    <div className="tv-sub" style={themeVars(theme) as React.CSSProperties}>
-      <header className="tv-sub-head">
-        <a href={back} className="tv-sub-back">← Back</a>
-        <h1 className="tv-sub-title">{tile.label}</h1>
-      </header>
-      <main className="tv-sub-main">{children}</main>
-    </div>
-  );
-}
 
 // Focusable so a remote's arrow keys can scroll a long list.
 const List = ({ label, children }: { label: string; children: ReactNode }) => (

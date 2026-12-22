@@ -70,3 +70,15 @@ squashfs-tools
 e2fsprogs
 dosfstools
 efibootmgr
+
+# Outbound support tunnel and optional TLS termination on its private address
+wireguard-tools
+stunnel4
+
+# Per-appliance LUKS2, TPM unlock and managed support TLS
+cryptsetup-bin
+libtss2-esys-3.0.2-0
+libtss2-rc0
+libtss2-tcti-device0
+certbot
+openssl

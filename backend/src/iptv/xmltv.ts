@@ -27,7 +27,9 @@ function time(value: unknown): Date {
   const [, y, mo, d, h, mi, sec = "0", sign, oh, om] = m;
   const utc = Date.UTC(+y, +mo - 1, +d, +h, +mi, +sec);
   const date = new Date(utc - (sign === "-" ? -1 : 1) * (+oh * 60 + +om) * 60_000);
-  if (Number.isNaN(date.getTime()) || +mo > 12 || +d > 31 || +h > 23 || +mi > 59 || +sec > 59) throw new XmltvError("Programme times must look like 20261212180000 +0000.");
+  const local = new Date(utc);
+  if (Number.isNaN(date.getTime()) || local.getUTCFullYear() !== +y || local.getUTCMonth()+1 !== +mo ||
+    local.getUTCDate() !== +d || +h > 23 || +mi > 59 || +sec > 59 || +oh > 14 || +om > 59 || (+oh === 14 && +om !== 0)) throw new XmltvError("Programme times must look like 20261212180000 +0000.");
   return date;
 }
 

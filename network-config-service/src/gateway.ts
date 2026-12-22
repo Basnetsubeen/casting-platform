@@ -1,8 +1,9 @@
+import { Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
@@ -13,7 +14,7 @@ import { defaultPortsConfig, PHYSICAL_PORTS, type PortsConfig, type ZoneConfig }
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
-type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string };
+type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean };
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
@@ -29,10 +30,22 @@ export async function inventory(simulation: boolean) {
           .readFile("/sys/class/net/" + portId + "/" + key, "utf8")
           .then((t) => t.trim())
           .catch(() => "");
-      const [state, mac, speed] = await Promise.all(["operstate", "address", "speed"].map(read));
+      const [state, mac, speed, rx, tx, droppedIn, droppedOut] = await Promise.all(
+        [
+          "operstate",
+          "address",
+          "speed",
+          "statistics/rx_bytes",
+          "statistics/tx_bytes",
+          "statistics/rx_dropped",
+          "statistics/tx_dropped",
+        ].map(read),
+      );
       return {
         portId,
         present: !!mac,
+        counters:
+          rx && tx ? { rx: Number(rx), tx: Number(tx), drops: Number(droppedIn) + Number(droppedOut) } : null,
         state: state || "missing",
         mac,
         speed: Number(speed) > 0 ? speed : "",
@@ -63,30 +76,59 @@ async function write(path: string, data: unknown) {
   await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600, flush: true });
   await fs.rename(path + ".tmp", path);
 }
-async function portalReady(expected: string) {
-  for (let i = 0; i < 32; i++) {
-    const ok = await new Promise<boolean>((resolve) => {
-      const req = get(
-        { socketPath: "/run/portal-service/portal.sock", path: "/ready", agent: false },
-        (res) => {
-          let data = "";
-          res.on("data", (c) => (data += c));
-          res.on("error", () => resolve(false));
-          res.on("end", () => {
-            try {
-              const value = JSON.parse(data);
-              resolve(value.ready === true && value.subnet === expected);
-            } catch {
-              resolve(false);
-            }
-          });
-        },
-      );
-      req.setTimeout(500, () => req.destroy());
-      req.on("error", () => resolve(false));
+// A cold portal loads Node, DHCP and the traffic shaper before opening its
+// socket. Restarting it every 13s can prevent a busy appliance from ever
+// recovering. Hold the switch firewall until the exact policy is ready.
+export async function probePortal(expected: string, socketPath: string, timeoutMs: number) {
+  return new Promise<boolean>((resolve) => {
+    const req = get({ socketPath, path: "/ready", agent: false }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4096) {
+          finish(false);
+          req.destroy();
+        }
+      });
+      res.on("error", () => finish(false));
+      res.on("end", () => {
+        try {
+          const value = JSON.parse(data);
+          finish(
+            res.statusCode === 200 &&
+              value.ready === true &&
+              (value.subnets?.join(",") ?? value.subnet) === expected,
+          );
+        } catch {
+          finish(false);
+        }
+      });
     });
-    if (ok) return;
-    await delay(400);
+    const timer = setTimeout(() => {
+      req.destroy();
+      finish(false);
+    }, timeoutMs);
+    function finish(ok: boolean) {
+      clearTimeout(timer);
+      resolve(ok);
+    }
+    req.on("error", () => finish(false));
+  });
+}
+
+export async function portalReady(expected: string, probe = probePortal) {
+  const deadline = performance.now() + 90_000;
+  let pause = 250;
+  while (performance.now() < deadline) {
+    const timeout = Math.min(2500, deadline - performance.now());
+    if (await probe(expected, "/run/portal-service/portal.sock", timeout)) {
+      if (performance.now() <= deadline) return;
+      break;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(pause, remaining)));
+    pause = Math.min(2000, pause * 2);
   }
   throw Error("Portal did not confirm the guest policy");
 }
@@ -113,7 +155,28 @@ export class Gateway {
     private zones: ZoneConfig,
     private runner: CommandRunner,
     private options: GatewayOptions,
-  ) {}
+  ) {
+    this.uplinks = new Uplinks(runner);
+  }
+  private uplinks: Uplinks;
+  close() {
+    this.uplinks.close();
+  }
+  monitorPeriod() {
+    return this.uplinks.snapshot().links.length ? 250 : 2000;
+  }
+  async monitor() {
+    if (this.options.simulation) return;
+    const previous = this.uplinks.snapshot().lastChange;
+    await this.uplinks.refresh(await loadPortsConfig(this.paths.portsConfigPath));
+    const next = this.uplinks.snapshot();
+    if (previous !== next.lastChange)
+      await this.record(
+        "system",
+        "WAN paths changed",
+        next.links.map((l) => l.id + " · " + (l.active ? "routing" : l.healthy ? "standby" : "down")),
+      );
+  }
   private get marker() {
     return this.paths.portsConfigPath + ".pending";
   }
@@ -157,6 +220,8 @@ export class Gateway {
       config,
       base,
       simulation: this.options.simulation,
+      sampledAt: Date.now(),
+      uplinks: this.uplinks.snapshot(),
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
       history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
@@ -165,10 +230,14 @@ export class Gateway {
   private guest(c: PortsConfig) {
     return c.ports.find((p) => p.role === "HOTSPOT")?.subnet ?? this.zones.guestSubnet;
   }
+  private guests(c: PortsConfig) {
+    return c.ports.filter((p) => p.role === "HOTSPOT").map((p) => p.subnet ?? this.zones.guestSubnet);
+  }
   private async protect(c: PortsConfig, previous?: PortsConfig) {
     if (!this.options.simulation)
       await write(this.options.guestPath, {
         active: this.guest(c),
+        subnets: this.guests(c),
         headends: c.ports.flatMap((p) =>
           p.role === "IPTV" || p.role === "WAN" || p.role === "CORPORATE"
             ? [p.interfaceName]
@@ -176,10 +245,16 @@ export class Gateway {
               ? p.vlanIds.map((id) => "vlan" + id)
               : [],
         ),
-        protected: [...new Set([this.guest(c), ...(previous ? [this.guest(previous)] : [])])],
+        protected: [...new Set([...this.guests(c), ...(previous ? this.guests(previous) : [])])],
       });
   }
-  private async install(next: PortsConfig, old: PortsConfig) {
+  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false) {
+    // nft replaces our tables in one transaction. A rule change has no reason
+    // to interrupt guest DHCP, rebuild shapers or restart the portal.
+    if (firewallOnly) {
+      await applyPortsConfig(next, this.zones, this.runner, this.paths, "firewall");
+      return;
+    }
     await this.protect(next, old);
     // During reassignment never carry an old portal ACL over to a new set of interfaces.
     if (!this.options.simulation) {
@@ -208,18 +283,19 @@ export class Gateway {
         }
       const links = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
       if (links.length) await this.runner.run("networkctl", ["reconfigure", ...links]);
-      const oldGuest = old.ports.find((p) => p.role === "HOTSPOT")?.interfaceName;
-      if (
-        oldGuest &&
-        /^port[1-6]$/.test(oldGuest) &&
-        !next.ports.some((p) => p.role === "HOTSPOT" && p.interfaceName === oldGuest)
-      ) {
-        // Release the portal's old traffic shaper when its port moves.
-        for (const q of ["ingress", "root"])
-          await this.runner.run("tc", ["qdisc", "del", "dev", oldGuest, q]).catch(() => {});
-      }
+      for (const oldGuest of old.ports.filter((p) => p.role === "HOTSPOT").map((p) => p.interfaceName))
+        if (
+          oldGuest &&
+          /^port[1-6]$/.test(oldGuest) &&
+          !next.ports.some((p) => p.role === "HOTSPOT" && p.interfaceName === oldGuest)
+        ) {
+          // Release the portal's old traffic shaper when its port moves.
+          for (const q of ["ingress", "root"])
+            await this.runner.run("tc", ["qdisc", "del", "dev", oldGuest, q]).catch(() => {});
+        }
       await this.runner.run("systemctl", ["restart", "portal-service.service"]);
-      await portalReady(this.guest(next));
+      await portalReady(this.guests(next).join(","));
+      await this.monitor();
       await this.runner.run("nft", ["delete", "table", "inet", "hotelgw_switch"]);
     }
   }
@@ -260,7 +336,7 @@ export class Gateway {
   }
   private async revert(p: Pending, actor: string, reason: string) {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
-    await this.install(p.previous, current);
+    await this.install(p.previous, current, p.firewallOnly);
     await this.protect(p.previous);
     await this.record(actor, reason, [p.id]);
     await fs.unlink(this.marker);
@@ -284,6 +360,12 @@ export class Gateway {
       if (!pending || changeId !== pending.id) return error("This change is no longer pending.");
       if (action === "revert") await this.revert(pending, actor, "Reverted");
       else {
+        if (
+          !this.options.simulation &&
+          current.config.ports.some((p) => p.uplink) &&
+          (this.uplinks.snapshot().error || !this.uplinks.snapshot().links.some((l) => l.active))
+        )
+          return error("Wait for a healthy uplink or revert the trial.");
         if (pending.deadline <= Date.now()) return error("Confirmation window expired.");
         await this.protect(current.config);
         await this.record(actor, "Confirmed", [pending.id]);
@@ -319,13 +401,40 @@ export class Gateway {
               " → " +
               p.role +
               " " +
-              (p.subnet || p.staticWan?.address || ""),
+              (p.subnet || p.staticWan?.address || "") +
+              (p.uplink
+                ? " · tier " +
+                  p.uplink.tier +
+                  " × " +
+                  p.uplink.weight +
+                  " · TCP " +
+                  p.uplink.target +
+                  ":" +
+                  p.uplink.port
+                : "") +
+              (p.qos
+                ? " · QoS " +
+                  p.qos.downKbps +
+                  " / " +
+                  p.qos.upKbps +
+                  " kbps · priority from " +
+                  p.qos.priorityKbps
+                : "") +
+              (p.preAuthSites?.length ? " · before sign-in: " + p.preAuthSites.join(", ") : ""),
           ]
         : [],
     );
-    for (const key of ["routes", "rules"] as const)
+    for (const key of ["routes", "rules", "addressLists"] as const)
       if (JSON.stringify(next[key]) !== JSON.stringify(current.config[key]))
-        changes.push(key + " · " + next[key]!.length);
+        changes.push(key + " · " + (next[key]?.length ?? 0));
+    if (!isDeepStrictEqual(next.guestDns, current.config.guestDns))
+      changes.push(
+        "Guest DNS · " +
+          (next.guestDns?.servers?.join(", ") || "internet line's servers") +
+          " · " +
+          (next.guestDns?.names?.length ?? 0) +
+          (next.guestDns?.names?.length === 1 ? " hotel name" : " hotel names"),
+      );
     if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
     if (!changes.length) return error("There are no changes to apply.", 400);
     if (action === "saveDraft") {
@@ -339,7 +448,12 @@ export class Gateway {
       return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };
     }
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
+    // Record the scope before any side effects. A full installation may fail
+    // before the new ports file is written, so never infer scope during recovery.
     const marker = {
+      firewallOnly: previous.version === 2 && next.version === 2 &&
+        isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.routes, next.routes) &&
+        isDeepStrictEqual(previous.guestDns, next.guestDns),
       id: randomUUID(),
       actor,
       previous,
@@ -348,7 +462,7 @@ export class Gateway {
     await this.record(actor, "Apply requested", [marker.id, ...changes]);
     await write(this.marker, marker);
     try {
-      await this.install(next, previous);
+      await this.install(next, previous, marker.firewallOnly);
       marker.deadline = Date.now() + (this.options.timeoutMs ?? 120000);
       await write(this.marker, marker);
       return { status: 200, body: await this.state() };

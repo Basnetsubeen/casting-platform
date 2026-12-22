@@ -1,0 +1,71 @@
+#!/bin/busybox sh
+[ "$$" = 1 ] || exit 1
+/bin/busybox --install -s /bin
+export PATH=/usr/sbin:/usr/bin:/bin:/sbin
+mount -t devtmpfs dev /dev
+mount -t sysfs sys /sys
+mount -t proc proc /proc
+mount -t tmpfs tmpfs /run
+mkdir -p /run/cryptsetup /dev/mapper
+while read m;do insmod "$m" || true; done </modules
+trap 'sync; poweroff -f' EXIT
+set -e
+mode=$(sed 's/^.*lab=//' /proc/cmdline)
+ls /dev/tpm* /dev/vda
+test -e /dev/mapper/control || mknod /dev/mapper/control c 10 236
+dev=/dev/vda
+tool=/lib/systemd/systemd-cryptsetup
+# Disposable QA key inside this isolated guest only.
+umask 077
+printf '%064d' 7 >/run/key
+if [ "$mode" = create ];then
+ echo sample-site-state >/run/platform.env
+ echo example >/run/authorized_keys
+ chmod 600 /run/key
+ TMPDIR=/run CASTING_STATE_KEY_FILE=/run/key /bin/bash /state-image.sh /run/platform.env /run/authorized_keys /run/sample.luks
+ dd if=/run/sample.luks of="$dev" bs=1M
+ cryptsetup luksDump --dump-json-metadata "$dev" | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["keyslots"]["0"]["key_size"]==64 and h["segments"]["0"]["encryption"]=="aes-xts-plain64"'
+ sync
+fi
+mkdir -p /dev/disk/by-partlabel /srv/casting
+ln -s "$dev" /dev/disk/by-partlabel/casting-state
+case "$mode" in
+ create|standby|wrong)
+  if /bin/bash /unlock-state casting-rescue "$dev";then exit 1;fi
+  cryptsetup open --key-file /run/key "$dev" casting-state ;;
+ *) /bin/bash /unlock-state casting-state ;;
+esac
+mount /dev/mapper/casting-state /srv/casting
+cd /srv/casting
+grep -q sample-site-state commission/platform.env
+case "$mode" in
+ create)
+  /bin/bash /enroll-state-tpm --enroll
+  if /bin/bash /enroll-state-tpm --enroll-standby;then exit 1;fi ;;
+ standby)
+  /bin/bash /enroll-state-tpm --enroll-standby
+  if /bin/bash /enroll-state-tpm --enroll-standby;then exit 1;fi ;;
+ live-a)
+  /bin/bash /enroll-state-tpm --verify-primary
+  echo hotel-201 >commission/test
+  sync ;;
+ live-b)
+  /bin/bash /enroll-state-tpm --verify-standby
+  grep -qx hotel-201 commission/test
+  echo standby-confirmed >>commission/test
+  sync ;;
+ return)
+  /bin/bash /enroll-state-tpm --verify-primary
+  grep -qx standby-confirmed commission/test ;;
+ wrong) ;;
+ *) exit 1 ;;
+esac
+cd /
+case "$mode" in live-*) echo "PASS $mode"; while :;do sleep 5;done ;; esac
+umount /srv/casting
+cryptsetup close casting-state
+if [ "$mode" = standby ];then
+ /bin/bash /unlock-state casting-rescue "$dev"
+ cryptsetup close casting-rescue
+fi
+echo "PASS $mode"

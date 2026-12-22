@@ -7,7 +7,7 @@ import { DuplicateCodeError, DuplicateDeviceError } from "./wifi-store.js";
 import { codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
 import { zodMessage } from "./zod-message.js";
 
-import { allowedDeviceBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody } from "./wifi-schema.js";
+import { allowedDeviceBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody, unavailableNetwork } from "./wifi-schema.js";
 const codeBody = z
   .object({
     kind: z.enum(["GUEST", "SHARED"]),
@@ -51,6 +51,8 @@ export function registerWifiRoutes(app: FastifyInstance) {
   app.post("/api/wifi/plans", it, async (req, reply) => {
     const parsed = planBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if(parsed.data.isFreePlan && parsed.data.active===false && (await portalSettings(app)).networkDesigns?.some(d=>d.access==="terms"))
+      return reply.badRequest("A network requires an active free plan");
     const plan = await app.wifi.createPlan(parsed.data);
     if (plan.isFreePlan) await clearOtherFree(plan.id);
     app.reconciler.kick();
@@ -60,7 +62,15 @@ export function registerWifiRoutes(app: FastifyInstance) {
   app.patch("/api/wifi/plans/:id", it, async (req, reply) => {
     const parsed = planBody.partial().safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    if (!(await app.wifi.getPlan(id(req)))) return notFound(reply, "Plan");
+    const old=await app.wifi.getPlan(id(req));
+    if (!old) return notFound(reply, "Plan");
+    const updated={...old,...parsed.data};
+    const settings=await portalSettings(app);
+    if(settings.networkDesigns?.some(d=>d.access==="room") && settings.roomPlanId===old.id && !updated.active)
+      return reply.badRequest("A network requires this room plan");
+    if(settings.networkDesigns?.some(d=>d.access==="terms") &&
+      ((old.isFreePlan && !updated.isFreePlan) || (updated.isFreePlan && !updated.active)))
+      return reply.badRequest("A network requires an active free plan");
     const plan = await app.wifi.updatePlan(id(req), parsed.data);
     if (parsed.data.isFreePlan) await clearOtherFree(plan.id);
     app.reconciler.kick();
@@ -237,6 +247,10 @@ export function registerWifiRoutes(app: FastifyInstance) {
     if (next.methodTerms && !next.termsText.trim()) return reply.badRequest("Enter terms of use for free access");
     if (next.methodTerms && !next.methodCode && !next.methodRoom && !(await app.wifi.freePlan())?.active) {
       return reply.badRequest("Activate a free plan or keep another sign-in option available");
+    }
+    if (next.networkDesigns?.length) {
+      const disabled=unavailableNetwork(next,!!(await app.wifi.freePlan())?.active);
+      if(disabled)return reply.badRequest("Choose an available sign-in option for "+disabled.subnet);
     }
     await app.wifi.savePortalSettings(parsed.data);
     return portalSettings(app);
