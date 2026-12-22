@@ -298,7 +298,6 @@ function Inventory({
               <th>IP address</th>
               <th>MAC</th>
               <th>Firmware</th>
-              <th>Wi-Fi</th>
               <th>Now playing</th>
               <th>Last seen</th>
             </tr>
@@ -309,7 +308,7 @@ function Inventory({
                 {canControl && <td onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" aria-label={`Select ${d.name}`} checked={checked.has(d.id)} onChange={() => toggle(d.id)} />
                 </td>}
-                <td><StatusLabel status={d.state.status} /></td>
+                <td><StatusLabel status={d.state.status} />{weakWifi(d) && <small style={{ display: "block" }}>Weak Wi-Fi</small>}</td>
                 <td style={{ fontWeight: 500 }}>{d.name}</td>
                 <td className="mono">{d.roomNumber ?? "—"}</td>
                 <td>
@@ -320,7 +319,6 @@ function Inventory({
                 <td className="mono">{d.ip}</td>
                 <td className="mono">{d.mac ?? <span className="muted">—</span>}</td>
                 <td>{d.firmware ?? <span className="muted">—</span>}</td>
-                <td>{d.state.wifiSignal == null ? <span className="muted">—</span> : weakWifi(d) ? <strong>Weak · {d.state.wifiSignal} dBm</strong> : `${d.state.wifiSignal} dBm`}</td>
                 <td>{d.state.nowPlaying?.title ?? <span className="muted">—</span>}</td>
                 <td className="muted">{timeAgo(d.state.lastSeen)}</td>
               </tr>

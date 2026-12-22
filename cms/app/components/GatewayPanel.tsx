@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Cable, RefreshCw, Route, ShieldCheck, History, Save, Plus, ArrowRight, Network } from "lucide-react";
+import { Cable, Download, Upload, RefreshCw, Route, ShieldCheck, History, Save, Plus, ArrowRight, Network } from "lucide-react";
 import { api } from "../lib/api";
 import s from "./gateway.module.css";
 
@@ -303,6 +303,35 @@ export default function GatewayPanel({
       work(false);
     }
   };
+  const exportSettings = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state.config, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gateway-settings-" + new Date().toLocaleDateString("en-CA") + ".json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  // The gateway checks a file before it reaches the screen. It opens as unsaved edits, and nothing is applied.
+  const importSettings = async (file: File) => {
+    if (unsaved && !confirm("Replace unsaved edits with this file?")) return;
+    tell("");
+    work(true);
+    try {
+      const imported: Plan | null = await file.text().then(JSON.parse).catch(() => null);
+      if (!Array.isArray(imported?.ports)) throw Error("This is not a gateway settings file.");
+      const result = await api<Preview>(token, endpoint, {
+        method: "POST",
+        body: { action: "preview", base: state.base, plan: imported },
+      });
+      edit(imported);
+      select(0);
+      review(result);
+    } catch (e) {
+      tell(file.name + " was not opened. " + (e as Error).message);
+    } finally {
+      work(false);
+    }
+  };
   const available = plan.ports.filter((v) => v.role !== "HOTSPOT" && (v.staticWan || v.subnet));
   const management = plan.ports.find((v) => v.role === "CORPORATE");
   const targets = plan.ports.filter((v) => ["IPTV", "PMS", "LAN"].includes(v.role));
@@ -317,15 +346,37 @@ export default function GatewayPanel({
         <strong>
           {state.simulation ? "Local simulator · No hardware changes" : "Appliance · Physical interfaces"}
         </strong>
-        <button
-          disabled={busy}
-          onClick={() => {
-            if (!unsaved || confirm("Discard unsaved edits and read the gateway again?")) void load();
-          }}
-        >
-          <RefreshCw size={15} />
-          Reload
-        </button>
+        <div className={s.row}>
+          <button disabled={busy} onClick={exportSettings}>
+            <Download size={15} />
+            Export
+          </button>
+          <button disabled={busy || !!pending} onClick={() => document.getElementById("gateway-file")?.click()}>
+            <Upload size={15} />
+            Import
+          </button>
+          <input
+            id="gateway-file"
+            type="file"
+            accept=".json,application/json"
+            aria-label="Gateway settings file"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void importSettings(file);
+            }}
+          />
+          <button
+            disabled={busy}
+            onClick={() => {
+              if (!unsaved || confirm("Discard unsaved edits and read the gateway again?")) void load();
+            }}
+          >
+            <RefreshCw size={15} />
+            Reload
+          </button>
+        </div>
       </div>
       {!ready && (
         <div className={s.warn} role="alert">
