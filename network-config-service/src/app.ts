@@ -2,6 +2,7 @@ import { Gateway, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
+import { reach, reachSchema, ReachError } from "./reach.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
@@ -83,6 +84,25 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     });
   }
   app.get("/health", async () => ({ ok: true }));
+
+  // Kept out of serial(): waiting for replies there would hold up internet failover.
+  let testing = false;
+  app.post("/reach", async (req, reply) => {
+    const parsed = reachSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Enter an IPv4 address or a full name such as example.com.");
+    if (options.gateway?.simulation) return reply.conflict("The local simulator has no network to test.");
+    if (testing) return reply.conflict("Another connection test is running. Try again in a few seconds.");
+    testing = true;
+    try {
+      return await reach(runner, parsed.data.target);
+    } catch (error) {
+      if (error instanceof ReachError) return reply.conflict(error.message);
+      req.log.error({ error }, "Connection test failed to run");
+      return reply.internalServerError("The connection test could not run.");
+    } finally {
+      testing = false;
+    }
+  });
 
   app.get("/ports", async () => loadPortsConfig(options.paths.portsConfigPath));
 

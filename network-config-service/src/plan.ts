@@ -9,7 +9,7 @@ const pool = z
   .object({ start: ip, end: ip, lease: z.number().int().min(60).max(604800) })
   .strict()
   .optional();
-const host = z
+export const host = z
   .string()
   .regex(
     /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/,

@@ -43,8 +43,8 @@ export async function putPort(
   return { status: res.status, body };
 }
 
-export async function gatewayRequest(socketPath:string, command?:unknown):Promise<UpstreamResponse>{
- const res=await fetch("http://localhost/gateway",{
+export async function gatewayRequest(socketPath:string, command?:unknown, path="/gateway"):Promise<UpstreamResponse>{
+ const res=await fetch("http://localhost"+path,{
   dispatcher:dispatcherFor(socketPath),
   ...(command?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)}:{})
  });

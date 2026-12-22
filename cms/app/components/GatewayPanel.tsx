@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Cable, Download, Upload, RefreshCw, Route, ShieldCheck, History, Save, Plus, ArrowRight, Network } from "lucide-react";
+import { Activity, Cable, Download, Upload, RefreshCw, Route, ShieldCheck, History, Save, Plus, ArrowRight, Network } from "lucide-react";
 import { api } from "../lib/api";
 import s from "./gateway.module.css";
 
@@ -85,6 +85,7 @@ const tabs = [
   ["Firewall", ShieldCheck],
   ["History", History],
   ["Live topology", Network],
+  ["Test connection", Activity],
 ] as const;
 const endpoint = "/api/network/gateway";
 const label = (p: Port) => p.portId.replace("port", "Port ") + " · " + roles[p.role];
@@ -179,6 +180,69 @@ function Field({
         onChange={(e) => change(e.target.value)}
       />
     </label>
+  );
+}
+type Reach = { address: string; sent: number; received: number; averageMs: number | null; hops: (string | null)[] };
+function ConnectionTest({ token }: { token: string }) {
+  const [target, setTarget] = useState(""),
+    [busy, work] = useState(false),
+    [error, fail] = useState(""),
+    [result, show] = useState<Reach>();
+  const run = async () => {
+    work(true);
+    fail("");
+    show(undefined);
+    try {
+      show(await api<Reach>(token, endpoint + "/reach", { method: "POST", body: { target: site(target).split("/")[0] } }));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work(false);
+    }
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run();
+      }}
+    >
+      <h2>Test connection</h2>
+      <p>Checks from the gateway itself, not from a guest device. Nothing on the network is changed.</p>
+      <div className={s.row} style={{ alignItems: "flex-end" }}>
+        <Field title="Address or website" value={target} hint="example.com" change={setTarget} />
+        <button className={s.primary} disabled={busy || !target.trim()}>
+          {busy ? "Testing…" : "Test"}
+        </button>
+      </div>
+      <div role="status">
+        {error && <p className={s.warn}>{error}</p>}
+        {result && (
+          <>
+            <p>
+              <strong>
+                {result.received
+                  ? result.received + " of " + result.sent + " replies" +
+                    (result.averageMs ? " · " + Math.round(result.averageMs * 10) / 10 + " ms average" : "")
+                  : "No reply"}
+              </strong>{" "}
+              · {result.address}
+            </p>
+            {!result.received && <p>Some hosts ignore these checks, so this alone does not prove a fault.</p>}
+            <h3>Route</h3>
+            {result.hops.length ? (
+              <ol>
+                {result.hops.map((hop, i) => (
+                  <li key={i}>{hop ?? "No answer from this router"}</li>
+                ))}
+              </ol>
+            ) : (
+              <p>No router on the way answered.</p>
+            )}
+          </>
+        )}
+      </div>
+    </form>
   );
 }
 export default function GatewayPanel({
@@ -516,6 +580,7 @@ export default function GatewayPanel({
           }}
         />
       )}
+      {tab === 5 && <ConnectionTest token={token} />}
       <fieldset disabled={busy || !!pending}>
         {tab === 0 && p && (
           <>
