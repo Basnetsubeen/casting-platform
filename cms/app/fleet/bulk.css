@@ -246,3 +246,22 @@
     min-height: 235px;
   }
 }
+.bp .bp-stages,
+.bp .bp-hold {
+  border: 1px solid #c4d1d6;
+  border-radius: 9px;
+  padding: 14px 16px;
+  margin: 16px 0;
+}
+.bp .bp-stages legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+.bp input[type="radio"] {
+  accent-color: var(--accent);
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  min-height: 18px;
+  margin: 0;
+}

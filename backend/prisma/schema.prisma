@@ -652,6 +652,8 @@ model FleetBatch {
   submitted DateTime?
   plan Json
   wifi Boolean @default(false)
+  /// Health scores of the first hotels while the rest are waiting.
+  baseline Json?
   @@index([wifi, submitted, id])
   @@index([submitted])
 }

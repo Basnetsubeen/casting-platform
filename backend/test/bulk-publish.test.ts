@@ -50,6 +50,7 @@ describe("bulk publishing", () => {
         "art",
         "art/wf-test",
         "submit/abc",
+        "continue/abc",
         "rollback/abc",
         "history",
         "history/abc",
