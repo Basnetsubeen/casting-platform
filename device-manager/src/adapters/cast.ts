@@ -8,6 +8,7 @@ interface EurekaInfo {
   build_info?: { cast_build_revision?: string; system_build_number?: string };
   device_info?: { model_name?: string; manufacturer?: string; mac_address?: string };
   mac_address?: string;
+  wifi?: { signal_level?: unknown };
 }
 
 const ACTIONS: ActionDef[] = [
@@ -41,7 +42,8 @@ export const castAdapter: Adapter = {
   actions: () => ACTIONS,
 
   async probe(device: Device): Promise<ProbeResult> {
-    const result: ProbeResult = { checks: [], state: {} };
+    // Reset on every probe, so an old reading never outlives the device.
+    const result: ProbeResult = { checks: [], state: { wifiSignal: null } };
     const portOpen = await tcpOpen(device.ip, 8009);
     if (!portOpen) {
       result.checks.push({
@@ -82,9 +84,12 @@ export const castAdapter: Adapter = {
       });
     }
 
-    const eureka = await httpJson(`http://${device.ip}:8008/setup/eureka_info?params=name,build_info,device_info`);
+    const eureka = await httpJson(`http://${device.ip}:8008/setup/eureka_info?params=name,build_info,device_info,wifi`);
     if (eureka && eureka.status === 200 && typeof eureka.body === "object" && eureka.body) {
       const info = eureka.body as EurekaInfo;
+      // The reply also names the network. Only the strength is kept. Wired devices report 0 or nothing.
+      const signal = info.wifi?.signal_level;
+      if (typeof signal === "number" && signal < 0 && signal >= -120) result.state!.wifiSignal = Math.round(signal);
       result.info = {
         ...(info.device_info?.model_name ? { model: info.device_info.model_name } : {}),
         ...(info.build_info?.cast_build_revision ? { firmware: info.build_info.cast_build_revision } : {}),

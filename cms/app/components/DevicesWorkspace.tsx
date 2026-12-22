@@ -5,6 +5,7 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import {
   dm,
   KIND_LABEL,
+  weakWifi,
   PLATFORM_LABEL,
   STATUS_LABEL,
   timeAgo,
@@ -65,7 +66,7 @@ export default function DevicesWorkspace() {
   const { token, can } = useCmsAuth();
   const { devices, summary, error, loaded, reload } = useDevices(token);
   const [section, setSection] = useState<Section>("all");
-  const [quick,setQuick]=useState<""|DeviceStatus>("");
+  const [quick,setQuick]=useState<""|DeviceStatus|"weak">("");
   function choose(id:Section, status:""|DeviceStatus=""){setQuick(status);setSection(id);}
   useEffect(()=>{
     const tab=new URLSearchParams(location.search).get("section");
@@ -181,7 +182,7 @@ function Inventory({
   onChanged,
 }: {
   token: string | null;
-  quick:""|DeviceStatus;onQuick:(v:""|DeviceStatus)=>void;
+  quick:""|DeviceStatus|"weak";onQuick:(v:""|DeviceStatus|"weak")=>void;
   loaded: boolean;
   devices: Device[];
   selectedId: string | null;
@@ -201,7 +202,7 @@ function Inventory({
     return devices.filter(
       (d) =>
         (!platform || d.platform === platform) &&
-        (!status || d.state.status === status) &&
+        (!status || (status === "weak" ? weakWifi(d) : d.state.status === status)) &&
         (!needle || [d.name, d.ip, d.mac, d.roomNumber, d.model, d.brand, d.serial].some((v) => v?.toLowerCase().includes(needle))),
     );
   }, [devices, q, platform, status]);
@@ -258,11 +259,12 @@ function Inventory({
             <option key={id} value={id}>{label}</option>
           ))}
         </select>
-        <select className="select" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as DeviceStatus | "")}>
+        <select className="select" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as DeviceStatus | "weak" | "")}>
           <option value="">Any status</option>
           {Object.entries(STATUS_LABEL).map(([id, label]) => (
             <option key={id} value={id}>{label}</option>
           ))}
+          <option value="weak">Weak Wi-Fi</option>
         </select>
         {checked.size > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
@@ -296,6 +298,7 @@ function Inventory({
               <th>IP address</th>
               <th>MAC</th>
               <th>Firmware</th>
+              <th>Wi-Fi</th>
               <th>Now playing</th>
               <th>Last seen</th>
             </tr>
@@ -317,6 +320,7 @@ function Inventory({
                 <td className="mono">{d.ip}</td>
                 <td className="mono">{d.mac ?? <span className="muted">—</span>}</td>
                 <td>{d.firmware ?? <span className="muted">—</span>}</td>
+                <td>{d.state.wifiSignal == null ? <span className="muted">—</span> : weakWifi(d) ? <strong>Weak · {d.state.wifiSignal} dBm</strong> : `${d.state.wifiSignal} dBm`}</td>
                 <td>{d.state.nowPlaying?.title ?? <span className="muted">—</span>}</td>
                 <td className="muted">{timeAgo(d.state.lastSeen)}</td>
               </tr>
@@ -468,6 +472,8 @@ function OverviewTab({
         <dd className="mono">{device.serial ?? "—"}</dd>
         <dt>Firmware</dt>
         <dd>{device.firmware ?? "—"}</dd>
+        <dt>Wi-Fi strength</dt>
+        <dd>{s.wifiSignal == null ? "Not reported" : `${s.wifiSignal} dBm${weakWifi(device) ? " · Weak. Move the access point closer or use a wired adapter." : ""}`}</dd>
         <dt>Power</dt>
         <dd>{s.power === "on" ? "On" : s.power === "standby" ? "Standby" : "—"}</dd>
         <dt>Now playing</dt>

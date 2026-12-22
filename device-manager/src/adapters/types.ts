@@ -10,7 +10,7 @@ export interface ProbeResult {
   checks: CheckResult[];
   /** Facts learned about the device (only filled-in fields are applied). */
   info?: Partial<Pick<Device, "model" | "firmware" | "serial" | "mac" | "brand">>;
-  state?: Partial<Pick<DeviceState, "nowPlaying" | "volume" | "power" | "adbState">>;
+  state?: Partial<Pick<DeviceState, "nowPlaying" | "volume" | "power" | "adbState" | "wifiSignal">>;
 }
 
 export interface ActionDef {
