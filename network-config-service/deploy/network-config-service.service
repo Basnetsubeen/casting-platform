@@ -17,6 +17,11 @@ ExecStart=/usr/bin/node /opt/network-config-service/dist/index.js
 Restart=on-failure
 RestartSec=2
 User=root
+NoNewPrivileges=yes
+# Not strict: this service replaces /etc/nftables.conf and the files in /etc/systemd/network.
+ProtectSystem=yes
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

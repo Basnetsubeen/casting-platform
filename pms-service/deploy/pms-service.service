@@ -14,6 +14,10 @@ ExecStart=/usr/bin/node /opt/pms-service/dist/index.js
 Restart=on-failure
 RestartSec=2
 User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target
