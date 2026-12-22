@@ -1,5 +1,6 @@
 import { Security } from "./Security";
 import { Directory, type Branch } from "./Directory";
+import { GuestHistory } from "./GuestHistory";
 import { GuestJourneys } from "./GuestJourneys";
 import { FleetQuality } from "../components/Quality";
 import { SiteAccess, MyVpn } from "./SiteAccess";
@@ -503,6 +504,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
   useEffect(() => {
     const route = () => {
       if (!demo && location.hash === "#journeys") setArea("Guest experience");
+      else if (!demo && location.hash === "#history") setArea("Guest history");
       else if (!demo && location.hash === "#quality") setArea("Service quality");
       else if (engineer && location.hash === "#security") setArea("Security");
       else if (engineer && location.hash === "#vpn") setArea("My VPN");
@@ -614,7 +616,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 ? ["Hotels", "Bulk publish"]
                 : engineer ? ["Hotels","Guest experience","Service quality","Security","My VPN"] : ["Hotels","Guest experience","Service quality"]
             ).map((t) => (
-              <button key={t} aria-pressed={t === area} onClick={() => {
+              <button key={t} aria-pressed={t === area || (area==="Guest history" && t==="Guest experience")} onClick={() => {
                   const hash = t === "Guest experience" ? "#journeys" : t === "Security" ? "#security" : t === "My VPN" ? "#vpn" : t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
                   window.history.replaceState(window.history.state, "", location.pathname + hash);
                   if (t === "Hotels") home(); else setArea(t);
@@ -629,7 +631,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
       <main className="fl-wrap">
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
+        {area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
         }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (

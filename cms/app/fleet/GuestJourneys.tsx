@@ -1,9 +1,16 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronRight, RefreshCw, RotateCcw } from "lucide-react";
+import {
+  ChartNoAxesCombined,
+  ArrowLeft,
+  ArrowUpRight,
+  ChevronRight,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import css from "./journeys.module.css";
 
-const labels = {
+export const labels = {
   wifi: "Wi-Fi",
   cast: "Casting",
   launch: "Receiver app",
@@ -82,21 +89,11 @@ const options = (entries: Record<string, string>) =>
     </option>
   ));
 
-export function GuestJourneys({ open }: { open: Open }) {
+export function useJourneyData<T>(key: string) {
   const { backendUrl, token, signOut } = useCmsAuth();
-  const [q, search] = useState(""),
-    [service, choose] = useState("all"),
-    [source, scope] = useState("all"),
-    [filter, limit] = useState("all");
-  const [id, select] = useState(""),
-    [page, go] = useState(1),
-    [revision, refresh] = useState(0);
-  const [data, setData] = useState<{ key: string; value: Summary | Detail; at: number }>();
-  const [error, fail] = useState(false),
-    [room, findRoom] = useState("");
-  const key = id
-    ? "/" + encodeURIComponent(id)
-    : "?" + new URLSearchParams({ q, service, source, filter, page: String(page) });
+  const [revision, refresh] = useState(0);
+  const [data, setData] = useState<{ key: string; value: T; at: number }>();
+  const [error, fail] = useState(false);
   useEffect(() => {
     if (!token) return;
     let stopped = false,
@@ -105,7 +102,7 @@ export function GuestJourneys({ open }: { open: Open }) {
     async function read() {
       const timeout = setTimeout(() => controller.abort(), 12000);
       try {
-        const r = await fetch(backendUrl + "/api/fleet/journeys" + key, {
+        const r = await fetch(backendUrl + "/api/fleet/" + key, {
           cache: "no-store",
           headers: { Authorization: "Bearer " + token },
           signal: controller.signal,
@@ -137,6 +134,23 @@ export function GuestJourneys({ open }: { open: Open }) {
       clearTimeout(timer);
     };
   }, [token, backendUrl, key, revision, signOut]);
+  return { data, error, fail, refresh };
+}
+
+export function GuestJourneys({ open }: { open: Open }) {
+  const [q, search] = useState(""),
+    [service, choose] = useState("all"),
+    [source, scope] = useState("all"),
+    [filter, limit] = useState("all");
+  const [id, select] = useState(""),
+    [page, go] = useState(1),
+    [room, findRoom] = useState("");
+  const key =
+    "journeys" +
+    (id
+      ? "/" + encodeURIComponent(id)
+      : "?" + new URLSearchParams({ q, service, source, filter, page: String(page) }));
+  const { data, error, fail, refresh } = useJourneyData<Summary | Detail>(key);
   const list = !id && data?.key === key ? (data.value as Summary) : undefined;
   const hotel = id && data?.key === key ? (data.value as Detail) : undefined;
   const sample = hotel?.sample;
@@ -179,6 +193,15 @@ export function GuestJourneys({ open }: { open: Open }) {
           <h1>{id ? (hotel?.name ?? "Hotel details") : "Compare guest journeys"}</h1>
         </div>
         <div className={css.actions}>
+          <button
+            className="fl-btn"
+            onClick={() => {
+              location.hash = "history";
+            }}
+          >
+            <ChartNoAxesCombined size={16} />
+            History & trends
+          </button>
           {data?.key === key && (
             <span>{sample ? "Sampled " + time(sample.at) : "Updated " + time(data.at)}</span>
           )}

@@ -1,4 +1,5 @@
-import { createHmac, randomBytes } from "node:crypto";
+import type { Hourly } from "../fleet/history.js";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { JourneyEvent, JourneyReport } from "../fleet/journeys.js";
 import type { Snapshot } from "./checks.js";
 
@@ -53,6 +54,9 @@ type Pending = Evidence & {
 };
 const windowMs = 900_000;
 class Track {
+  hours = new Map<number, Hourly["rows"][number]>();
+  constructor(readonly service:Path){}
+  get slowLimit(){return this.service==="wifi"?5000:this.service==="room"?30000:this.service==="iptv"?10000:Infinity}
   pending = new Map<string, Pending>();
   points: Point[] = [];
   cursor = 0;
@@ -62,6 +66,24 @@ class Track {
   record(at: number, result: Point["result"], ms = 0, evidence?: Evidence) {
     this.points[this.cursor] = { at, result, ms, room: evidence?.room, retried: evidence?.retried };
     this.cursor = (this.cursor + 1) % 12000;
+    // Count outcomes at completion. Replaying the rolling window on each
+    // heartbeat would inflate the totals. Retry attempts are not journeys.
+    if(result==="ok" || result==="failed" || result==="missing"){
+      const hour=Math.floor(at/3600000)*3600000;
+      let row=this.hours.get(hour);
+      if(!row){
+        row={hour,service:this.service,confirmed:0,failed:0,slow:0,recovered:0,unconfirmed:0};
+        this.hours.set(hour,row);
+        if(this.hours.size>2)this.hours.delete(Math.min(...this.hours.keys()));
+      }
+      if(result==="missing")row.unconfirmed++;
+      else if(result==="failed")row.failed++;
+      else{
+        row.confirmed++;
+        if(ms>=this.slowLimit)row.slow++;
+        if(evidence?.retried)row.recovered++;
+      }
+    }
     if (result === "ok" || result === "failed") this.reading++;
   }
 }
@@ -79,13 +101,21 @@ export class Experience {
     receiverReports = false,
   ) {
     for (const id of Object.keys(paths) as Path[]) {
-      if (id !== "launch" || receiverReports) this.tracks.set(id, new Track());
+      if (id !== "launch" || receiverReports) this.tracks.set(id, new Track(id));
     }
   }
   private key(key: string) {
     return createHmac("sha256", this.salt).update(key).digest("base64url");
   }
+  private readonly run=randomUUID();
   private last?: JourneyReport;
+  history(at:number):Hourly|undefined {
+    if(this.last?.at!==at)return;
+    const end=Math.floor(at/3600000)*3600000;
+    const rows=Array.from(this.tracks.values()).flatMap(t=>Array.from(t.hours.values()))
+      .filter(r=>r.hour===end || r.hour===end-3600000).map(r=>({...r}));
+    return rows.length?{run:this.run,rows}:undefined;
+  }
   fleet(rooms: { number: string; active: boolean }[]): JourneyReport | undefined {
     const sample = this.last;
     if (!sample || this.clock() - sample.at > 90000 || this.clock() < sample.at) return;
@@ -189,7 +219,7 @@ export class Experience {
         unconfirmed = 0,
         retried = 0,
         restored = 0;
-      const slowLimit = id === "wifi" ? 5000 : id === "room" ? 30000 : id === "iptv" ? 10000 : Infinity;
+      const slowLimit = t.slowLimit;
       for (const p of t.points) {
         if (p.at <= now - windowMs || p.at > now) continue;
         const event = { at: p.at, room: p.room ?? null, path: id };

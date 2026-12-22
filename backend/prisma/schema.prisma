@@ -551,6 +551,7 @@ model SurveyResponse {
 
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  journeyHours JourneyHour[]
   siteGroup String @default("Generic")
   directory Json?
   @@index([region, siteGroup, brand, id])
@@ -734,4 +735,21 @@ model SupportPeer {
   created DateTime @default(now())
   @@index([hotelId,created])
   @@index([revoked,expires])
+}
+
+model JourneyHour {
+  hotelId String
+  hotel FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  simulated Boolean
+  hour DateTime
+  service String
+  run String @db.Uuid
+  confirmed Int
+  failed Int
+  slow Int
+  recovered Int
+  unconfirmed Int
+
+  @@id([hotelId, simulated, hour, service, run])
+  @@index([hour])
 }

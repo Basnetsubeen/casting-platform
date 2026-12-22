@@ -28,7 +28,8 @@ const actions: Record<string,[string,string]> = {
   nftables:["Firewall","Check the last confirmed gateway policy."],
   watchdog:["Watchdog","Review the appliance monitoring timer."],
 };
-export const names = (key:string) => actions[key]?.[0] ?? key;
+const guestNames:Record<string,string>={"guest-wifi":"Guest Wi-Fi","guest-iptv":"IPTV playback","guest-room":"Room controls","guest-cast":"Casting","guest-launch":"Receiver launch"};
+export const names = (key:string) => guestNames[key] ?? actions[key]?.[0] ?? key;
 const penalties = {failed:"Failed checks",degraded:"Degraded checks",coverage:"Unverified checks",
   devices:"Devices",tablets:"Overdue iPads",recovery:"Backup readiness",incidents:"Critical incidents"};
 const state = {down:"Failed",warning:"Degraded",unknown:"Unverified",up:"Online"};

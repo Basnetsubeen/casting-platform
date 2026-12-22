@@ -5,7 +5,7 @@ import { visibility } from "./access.js";
 
 // The hub accepts counters and a closed event vocabulary, never diagnostic
 // text, credentials, trace IDs, MACs or guest-supplied room labels.
-const services = ["wifi", "cast", "launch", "iptv", "room"] as const;
+export const services = ["wifi", "cast", "launch", "iptv", "room"] as const;
 const service = z.enum(services);
 const stamp = z.number().int().positive();
 const count = z.number().int().min(0).max(12000);
@@ -23,7 +23,7 @@ const path = z
     p95: z.number().int().min(0).max(300000).nullable(),
   })
   .refine((p) => p.recovered <= p.confirmed && p.slow <= p.confirmed && p.restored <= p.retried);
-const summary = z.strictObject({
+export const summary = z.strictObject({
   at: stamp,
   simulated: z.literal(true).optional(),
   retryEnabled: z.boolean(),

@@ -1,3 +1,4 @@
+import { hourly } from "./history.js";
 import { journeyReport } from "./journeys.js";
 import { security } from "../alerts/security.js";
 import { directory } from "./directory.js";
@@ -58,6 +59,7 @@ export const report = z
     security: security.optional(),
     quality: quality.optional(),
     journeys: journeyReport.optional(),
+    history: hourly.optional(),
     signals: signals.optional(),
     recovery: recovery.optional(),
     configuration: configuration.optional(),
@@ -87,6 +89,12 @@ export const report = z
       !unique(data.controls.map((c) => JSON.stringify([c.room, c.kind, c.label])))
     ) {
       ctx.addIssue({ code: "custom", message: "Duplicate inventory entry" });
+    }
+    if(data.history){
+      const j=data.journeys;
+      const end=j && Math.floor(j.at/3600000)*3600000;
+      if(!j || !end || data.history.rows.some(r=>(r.hour!==end && r.hour!==end-3600000) || !j.paths.some(p=>p.id===r.service)))
+        ctx.addIssue({code:"custom",message:"Invalid service or reporting hour"});
     }
     if(data.journeys){
       const active = new Set(data.rooms.filter(r=>r.active).map(r=>r.number));

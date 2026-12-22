@@ -33,9 +33,25 @@ Open [Fleet → Guest experience](http://localhost:3080/fleet#journeys) to compa
 
 Select a hotel to see service latency, retry results and the latest 250 issue and recovery observations from the 15-minute window. Search for a room or filter by **Auto-recovered**. A successful service retry counts as a recovered journey only once the same operation is confirmed. A slow confirmation can also be a recovery. **Devices** opens the hotel's device inventory filtered to the verified room. Events without an active, verified room stay at hotel level. The report excludes guest names, addresses, session keys and diagnostic text.
 
-The dashboard refreshes every 30 seconds. The property sends its latest sample on the regular fleet heartbeat after the hub advertises support. Set `FLEET_SHARE_JOURNEYS=0` on the property backend to opt out. Samples older than 90 seconds at ingestion are omitted. Missing, revoked or expired reports (over three minutes old) have no current results. Only the latest report is retained for this view. Use the property recovery log for audit history.
+The dashboard refreshes every 30 seconds. The property sends its latest sample on the regular fleet heartbeat after the hub advertises support. Set `FLEET_SHARE_JOURNEYS=0` on the property backend to opt out. Samples older than 90 seconds at ingestion are omitted. Missing, revoked or expired reports (over three minutes old) have no current results. Only the latest report is retained for this live view. Use the property recovery log for audit history.
 
 Authenticated fleet readers can use `GET /api/fleet/journeys` with `q`, `source`, `service`, `filter` and `page` (25 hotels per page) and `GET /api/fleet/journeys/:id` for room evidence. Both enforce the reader's current hotel grants.
+
+### History and trends
+
+In [Fleet → Guest experience → History & trends](http://localhost:3080/fleet#history), choose 24 hours, 7 days or 30 days. Compare each hotel's confirmation rate with the preceding period. A change of −2 pp means two percentage points lower. Each rate uses the total number of confirmations divided by all confirmed and failed outcomes across the period. Small samples and missing hours can skew comparisons. A dash means there were no completed outcomes. The current hour is partial. Daily bars group 24 consecutive UTC hours ending at the next hour boundary. Select a bar to inspect counts or a recurring issue to compare that service across hotels.
+
+The hub stores independent hourly counters by hotel, source, service and process run for 61 days, with bounded cleanup during automation cycles. The history table contains no room numbers, user IDs, trace IDs or free text. Repeated heartbeats update counters in place. Properties send the current and previous hour after negotiating `x-fleet-history` with the hub. Older properties still support live monitoring. The same `FLEET_SHARE_JOURNEYS=0` setting stops new reports. No counters are reconstructed from old rolling windows. Long disconnections or a restart before the next heartbeat can leave gaps. Rotating or revoking a site key clears live status. Revoked hotels are hidden from history.
+
+The authenticated `GET /api/fleet/guest-history` endpoint accepts `q`, `range` (24h, 7d, 30d), `source`, `service`, `alerts` (all or open) and `page`. It returns up to 20 hotel and source combinations in the caller's current scope. Alerts sort first. Live and simulated data stay separate.
+
+### Guest performance alerts
+
+An hour is flagged for a service when at least three failures account for 5% or more of completed journeys, or at least 25% of ten or more confirmations are slow. Two or more distinct hours with the same warning in the selected period indicate recurrence. Slow thresholds are five seconds for Wi-Fi, ten for IPTV and thirty for room controls.
+
+With fleet automation enabled, two consecutive rolling 15-minute reports 30 to 180 seconds apart must show the same warning to open an incident. A third rule detects three or more failures and a confirmation rate at least two percentage points below the previous 24 full hours, using at least 100 prior completions from the same hotel, service and source. Incidents are deduplicated by hotel and service. The displayed score is the rounded confirmation rate at opening. The general forecast opening score applies only to predictions.
+
+Review open alerts in **History & trends**. Administrators can acknowledge them in **Automation**. The existing urgency score and delay govern escalation. Delivery follows fleet email settings, which default to off. Simulation email is suppressed. Guest alerts never request a device restart. Recovery requires two fresh, healthy readings 30 to 180 seconds apart, each with at least ten confirmations, under 5% failures and no unconfirmed outcomes. The automation audit records opening, escalation, acknowledgement and closure.
 
 ## Reading gateway and guest service health
 

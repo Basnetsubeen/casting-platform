@@ -27,11 +27,24 @@ it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 38000
   expect(comparison.json().rows).toHaveLength(25);
   expect(comparison.body.length).toBeLessThan(20000);
   console.log("Journeys across 2000 hotels in ms",Math.round(performance.now()-began));
+  await db.$executeRaw`INSERT INTO "JourneyHour" ("hotelId",simulated,service,hour,run,confirmed,failed,slow,recovered,unconfirmed)
+    SELECT id,false,'wifi',date_trunc('hour',now() AT TIME ZONE 'UTC')-k*interval '1 hour',gen_random_uuid(),100,5,0,0,0
+    FROM "FleetHotel" CROSS JOIN generate_series(0,47) k WHERE brand=${brand}`;
+  const historyStart=performance.now();
+  const trends=await app.inject({url:"/api/fleet/guest-history?service=wifi&q="+brand,headers});
+  expect(trends.json()).toMatchObject({total:2000});
+  expect(trends.json().rows).toHaveLength(20);
+  const sample=trends.json().rows[0];
+  expect(sample.current.confirmed+sample.prior.confirmed).toBeGreaterThanOrEqual(4700);
+  expect(sample.points).toHaveLength(24);
+  expect(trends.body.length).toBeLessThan(80000);
+  console.log("Guest history for 2000 hotels in ms",Math.round(performance.now()-historyStart));
+  const qualityStart=performance.now();
   const quality=await app.inject({url:"/api/fleet/quality?service=pair&q="+brand,headers});
   expect(quality.json()).toMatchObject({total:2000,risk:2000,rates:{pair:{ok:18000,failed:2000}}});
   expect(quality.json().rows).toHaveLength(25);
   expect(quality.body.length).toBeLessThan(20000);
-  console.log("Quality across 2000 hotels in ms",Math.round(performance.now()-began));
+  console.log("Quality across 2000 hotels in ms",Math.round(performance.now()-qualityStart));
   const times=[];
   for(let i=0;i<10;i++){
    const at=performance.now();

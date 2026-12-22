@@ -3,7 +3,8 @@ import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
 import { detailJourneys, journeySearch, listJourneys } from "./journeys.js";
 import { readQuality, searchQuality } from "./quality.js";
-import { registerAutomation } from "./automation.js";
+import { history,historySearch,saveHours } from "./history.js";
+import { registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerDirectory } from "./directory.js";
@@ -166,6 +167,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!found) return reply.unauthorized();
   }
+  app.get("/api/fleet/guest-history",read,async(req,reply)=>{
+    const query=historySearch.safeParse(req.query);
+    if(!query.success)return reply.badRequest("Invalid guest history filters.");
+    return history(db,req.account!,query.data);
+  });
   app.get("/api/fleet/journeys",read,async(req,reply)=>{
     const filters=journeySearch.safeParse(req.query);
     if(!filters.success) return reply.badRequest("Invalid guest experience filters.");
@@ -197,8 +203,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     // Serialize only reports for this property, including key changes. Never
     // read the full room inventory unless the device manager has gone quiet.
     const updated = await db.$transaction(async tx => {
-      const [last] = await tx.$queryRaw<{ healthWindow: unknown; previous: typeof parsed.data.devices }[]>`
-        SELECT "healthWindow", CASE WHEN ${parsed.data.devices === null}
+      const [last] = await tx.$queryRaw<{ healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
+        SELECT "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
           THEN inventory->'devices' END AS previous
         FROM "FleetHotel" WHERE id=${id} AND "keyHash"=${keyHash}
           AND (captured IS NULL OR captured < ${captured}) FOR UPDATE`;
@@ -216,8 +222,14 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       // Keep room details out of the fleet-wide comparison query.
       const j=parsed.data.journeys;
       const fresh=j && j.at<=+received+10000 && +received-j.at<=90000;
-      const healthReport=fresh?{...baseHealth,journeys:{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,
-        ...(parsed.data.signals?.simulated || parsed.data.quality?.simulated || j.simulated?{simulated:true}:{})}}:baseHealth;
+      const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,
+        ...(parsed.data.signals?.simulated || parsed.data.quality?.simulated || j.simulated?{simulated:true as const}:{})}:undefined;
+      const healthReport=reading?{...baseHealth,journeys:reading}:baseHealth;
+      if(reading){
+        const simulated=!!reading.simulated;
+        if(parsed.data.history) await saveHours(tx,id,simulated,parsed.data.history);
+        await guestDrops(tx,id,last.prior,reading,received);
+      }
       const inventoryData=fresh?{...counts.inventory,journeyEvents:j.events}:counts.inventory;
       const license = await tx.siteLicense.findUnique({ where: { hotelId: id } });
       if (license?.revision) {
@@ -238,7 +250,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
-    return reply.header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

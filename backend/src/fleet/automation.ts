@@ -1,3 +1,5 @@
+import {problem,pruneHours} from "./history.js";
+import {summary} from "./journeys.js";
 import { enqueue,dispatch,mailReady } from "./notifications.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type FleetIncident, type FleetTask } from "@prisma/client";
@@ -60,6 +62,130 @@ export async function validRepair(tx:Tx, job:FleetTask) {
   return !!(h && incident && incident.hotelId===h.id && incident.taskId===job.id &&
     incident.service===p.data.service && p.data.simulated===h.healthSimulated && rule.version===p.data.version &&
     job.actorId===rule.actorId && !(await permitted(tx,rule,h,incident,Date.now())));
+}
+
+// Only the hotel heartbeat can open a guest alert. Automation ticks and
+// duplicate heartbeats do not provide independent evidence.
+type Reading = z.infer<typeof summary>;
+type PathReading = Reading["paths"][number];
+async function decline(tx: Tx, hotel: string, simulated: boolean, p: PathReading, when: number) {
+  const fixed = problem(p);
+  if (fixed || p.failed < 3) return fixed;
+  // Exclude the current (partial) hour, and never mix simulated evidence.
+  const until = Math.floor(when / 3600000) * 3600000;
+  const [baseline] = await tx.$queryRaw<{ total: number; failed: number }[]>`
+    SELECT sum(confirmed+failed)::float8 AS total,sum(failed)::float8 AS failed
+    FROM "JourneyHour" WHERE "hotelId"=${hotel} AND simulated=${simulated} AND service=${p.id}
+      AND hour>=${new Date(until - 86400000)} AND hour<${new Date(until)}`;
+  if (baseline.total >= 100 && p.failed / (p.failed + p.confirmed) >= baseline.failed / baseline.total + 0.02)
+    return "drop";
+}
+export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, current: Reading, at: Date) {
+  if (!current.paths.some((p) => p.failed >= 3 || problem(p))) return;
+  const prev = summary.safeParse(prior);
+  if (
+    !prev.success ||
+    !!prev.data.simulated !== !!current.simulated ||
+    current.at - prev.data.at < 30000 ||
+    current.at - prev.data.at > 180000
+  )
+    return;
+  for (const p of current.paths) {
+    const issue = await decline(tx, hotelId, !!current.simulated, p, current.at);
+    const earlier = prev.data.paths.find((x) => x.id === p.id);
+    if (
+      !issue ||
+      !earlier ||
+      (await decline(tx, hotelId, !!current.simulated, earlier, prev.data.at)) !== issue
+    )
+      continue;
+    const service = "guest-" + p.id,
+      slot = hotelId + ":" + service;
+    if (await tx.fleetIncident.findUnique({ where: { slot } })) continue;
+    const cfg = (await rules(tx)).settings;
+    if (!cfg.enabled) return;
+    const score = Math.round((100 * p.confirmed) / (p.confirmed + p.failed));
+    const reason =
+      issue === "drop"
+        ? "Confirmation down at least 2 pp against the previous 24 hours (" + p.failed + " failures)"
+        : issue === "failures"
+          ? p.failed + " failed of " + (p.failed + p.confirmed) + " completed journeys"
+          : p.slow + " slow of " + p.confirmed + " confirmations";
+    const incident = await tx.fleetIncident.create({
+      data: {
+        hotelId,
+        service,
+        slot,
+        score,
+        reason,
+        simulated: !!current.simulated,
+        opened: at,
+        status: "Guest experience drop",
+      },
+    });
+    await record(tx, "Alert opened", label(incident) + " · " + reason);
+    if (cfg.email === "all") await enqueue(tx, incident.id, false, incident.simulated);
+  }
+}
+
+// Journey alerts are observational. Never schedule a service repair from
+// aggregate guest behaviour. Only close on two fresh, sufficiently busy reads.
+async function updateGuest(tx: Tx, h: Hotel, i: FleetIncident, rule: Rule, at: Date) {
+  const parsed = summary.safeParse((h.healthReport as { journeys?: unknown } | null)?.journeys);
+  const s =
+    parsed.success &&
+    h.received &&
+    +at - +h.received <= 180000 &&
+    +at - parsed.data.at <= 180000 &&
+    parsed.data.at <= +at + 10000
+      ? parsed.data
+      : undefined;
+  const p = s?.paths.find((p) => "guest-" + p.id === i.service);
+  const changed = !h.keyHash || (s && !!s.simulated !== i.simulated);
+  const issue = p && s && (await decline(tx, h.id, !!s.simulated, p, s.at));
+  const good =
+    p && !issue && p.confirmed >= 10 && p.failed * 20 < p.confirmed + p.failed && p.unconfirmed === 0;
+  const elapsed = good && s && i.goodAt ? s.at - +i.goodAt : null;
+  const close = changed
+    ? "Enrollment or source changed"
+    : elapsed !== null && elapsed >= 30000 && elapsed <= 180000
+      ? "Verified healthy"
+      : null;
+  const status =
+    close ??
+    (!p
+      ? "Awaiting fresh checks"
+      : issue
+        ? "Guest experience drop"
+        : good
+          ? "Confirming recovery"
+          : "Awaiting more outcomes");
+  const patch: Prisma.FleetIncidentUpdateInput = {};
+  if (close) {
+    patch.slot = null;
+    patch.closed = at;
+  } else {
+    if (good && s && (elapsed === null || elapsed < 0 || elapsed > 180000)) patch.goodAt = new Date(s.at);
+    if (!good && i.goodAt) patch.goodAt = null;
+    if (
+      issue &&
+      p &&
+      rule.settings.enabled &&
+      !i.ackAt &&
+      !i.escalated &&
+      (+at - +i.opened >= rule.settings.delay * minute ||
+        100 * p.confirmed <= (p.confirmed + p.failed) * rule.settings.urgent)
+    ) {
+      patch.escalated = at;
+      if (rule.settings.email !== "off") await enqueue(tx, i.id, true, i.simulated);
+      await record(tx, "Escalated", label(i));
+    }
+  }
+  if (status !== i.status) {
+    patch.status = status;
+    await record(tx, status, label(i));
+  }
+  if (Object.keys(patch).length) await tx.fleetIncident.update({ where: { id: i.id }, data: patch });
 }
 
 async function update(tx:Tx,h:Hotel,i:FleetIncident,rule:Rule,at:Date) {
@@ -159,7 +285,10 @@ export async function review(tx:Tx, hotelId:string, at:Date) {
       incidents.push(i);
     }
   }
-  for (const i of incidents) await update(tx,h,i,rule,at);
+  for (const i of incidents) {
+    if(i.service.startsWith("guest-"))await updateGuest(tx,h,i,rule,at);
+    else await update(tx,h,i,rule,at);
+  }
 }
 
 export async function sweep(db:PrismaClient, at=new Date()) {
@@ -182,7 +311,7 @@ export function startAutomation(app:FastifyInstance, db:PrismaClient) {
   const run=async()=>{
     if (running) return;
     running=true;
-    try {await sweep(db);} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
+    try {await sweep(db);await pruneHours(db,Date.now());} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
     finally {running=false;}
   };
   let mailing=false;

@@ -205,7 +205,7 @@ export function startReporter(
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
-    includeJourneys = false, includeQuality = false, includeSignals = false, allowRepair = false,
+    includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, allowRepair = false,
     includeSecurity = false, includeDirectory = false, includeAlerts = false;
   async function heartbeat() {
     sending = true;
@@ -231,13 +231,15 @@ export function startReporter(
         includeSecurity ? securitySample(db, Date.now()) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
+      const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
         security,
         directory,
-        journeys: includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined,
+        journeys,
+        history: includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined,
         quality: includeQuality ? outcomes?.() : undefined,
         signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
@@ -295,6 +297,7 @@ export function startReporter(
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
+      includeHistory = res.headers.get("x-fleet-history") === "1";
       includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
