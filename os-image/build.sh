@@ -489,16 +489,20 @@ docker run --rm --privileged \
   -v "$LB_DIR:/build-src" \
   debian:12 \
   bash -c "set -e && \
-    apt-get update && apt-get install -y live-build fdisk dosfstools parted kpartx e2fsprogs && \
+    apt-get update && apt-get install -y live-build fdisk dosfstools parted kpartx e2fsprogs mtools && \
     mkdir -p /build && cp -a /build-src/config /build/config && \
     cd /build && \
     sed -i '1i set timeout=5' /usr/share/live/build/bootloaders/grub-pc/config.cfg && \
-    lb config --distribution bookworm --architectures amd64 --binary-images hdd \
+    sed -i 's/ hdd netboot; then/ netboot; then/' /usr/lib/live/build/binary_grub-efi && \
+    lb config --distribution bookworm --architectures amd64 --binary-images hdd --bootloaders syslinux,grub-efi \
       --hdd-size 8192 \
       --bootappend-live 'boot=live live-config.noautologin noeject components persistence net.ifnames=0 biosdevname=0' \
       --archive-areas 'main contrib non-free non-free-firmware' && \
     lb build && \
     cp /build/live-image-amd64.img /build-src/live-image-amd64.img && \
+    echo '==> Checking the UEFI boot files' && \
+    for file in EFI/boot/bootx64.efi EFI/boot/grubx64.efi boot/grub/grub.cfg; do MTOOLS_SKIP_CHECK=1 mdir -b -i /build-src/live-image-amd64.img@@1048576 ::/\$file || exit 1; done && \
+    sfdisk --part-type /build-src/live-image-amd64.img 1 ef && \
     echo '==> Adding a persistence partition' && \
     IMG=/build-src/live-image-amd64.img && \
     CURRENT_SIZE=\$(stat -c%s \"\$IMG\") && \
