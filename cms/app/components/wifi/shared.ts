@@ -7,6 +7,8 @@ export type Plan = {
   upKbps: number;
   maxDevices: number;
   durationMinutes: number;
+  priceCents: number;
+  description: string;
   isFreePlan: boolean;
   active: boolean;
 };
@@ -18,6 +20,7 @@ export type CodeRow = {
   code: string;
   kind: "GUEST" | "SHARED";
   planId: string;
+  areaIds: string[];
   planName: string;
   downKbps: number | null;
   upKbps: number | null;
@@ -54,8 +57,24 @@ export type PortalLayout = "card" | "cover" | "split";
 export type PortalTheme = "light" | "dark";
 export type LogoAlign = "left" | "center" | "right";
 
+export const LANGUAGES = ["en", "ar", "de", "es", "fr", "hi", "id", "it", "ja", "ko", "ne", "nl", "pt", "ru", "th", "tr", "vi", "zh"] as const;
+export type Language = (typeof LANGUAGES)[number];
+/** Wording guests read, in the order they meet it. Matches TRANSLATED in backend/src/wifi.ts. */
+export const WORDING = {
+  headline: "Welcome headline", welcomeText: "Welcome text", termsLabel: "Free tab", roomLabel: "Room tab", codeLabel: "Access code tab", planHeading: "Plan heading", freeNote: "Free option note", termsIntro: "Consent text before link",
+  termsTitle: "Terms link", termsAccept: "Accept terms button", termsButton: "Terms button", termsText: "Terms of use", roomHeading: "Room sign-in heading", roomField: "Room field", surnameField: "Surname field", roomButton: "Room sign-in button",
+  codeHeading: "Access code heading", codePlaceholder: "Code placeholder", codeHint: "Access code hint", codeButton: "Code button", onlineHeading: "Connected heading", onlineText: "Message once online", tvHeading: "TV button", castHeading: "Casting button",
+  castNote: "Casting description", menusHeading: "Menu heading", pagesHeading: "Hotel information heading", blocksHeading: "Offers heading", helpHeading: "Help button", helpText: "Help text",
+} as const;
+export type Wording = keyof typeof WORDING;
+
 export type PortalSettings = {
-  networkDesigns?: { network?: string; access?:"terms"|"code"|"room"; subnet:string; headline:string; welcomeText:string; networkName:string; brandColor:string; theme:PortalTheme; layout:PortalLayout }[];
+  currency: string;
+  /** What the hotel's own wording is written in. */
+  language: Language;
+  blocksHeading: string;
+  blocks: { title: string; text: string; url: string; imageAssetId: string | null }[];
+  translations: Partial<Record<Language, Partial<Record<Wording, string>>>>;
   termsIntro: string;
   termsTitle: string;
   termsAccept: string;
@@ -115,6 +134,24 @@ export type PortalSettings = {
   roomHeading: string;
   roomButton: string;
 };
+
+/** A page of its own holds only what differs from the hotel's page. */
+export type PortalDesign = Partial<Omit<PortalSettings, "currency" | "methodTerms" | "methodCode" | "methodRoom" | "roomPlanId">>;
+export type SignInPage = { id: string; name: string; design: PortalDesign };
+export type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: { start: string; end: string } | null };
+
+export const AREA_KINDS = { ROOMS: "Guest rooms", MEETING: "Meetings and events", PUBLIC: "Public areas", STAFF: "Staff", OTHER: "Something else" } as const;
+export const METHODS = { terms: "Free, after accepting the terms", room: "Room number and surname", code: "Access code" } as const;
+export type Area = {
+  id: string; name: string; kind: keyof typeof AREA_KINDS; bindings: { network?: string; subnet: string }[]; portalId: string | null; methods: (keyof typeof METHODS)[]; freePlanId: string | null; roomPlanIds: string[];
+  vip: { level: string; planId: string }[]; rememberDays: number; landingUrl: string | null; password: { every: "day" | "week" | "month"; planId: string } | null; passwordNow: { text: string; until: string } | null;
+};
+export type Promo = { id: string; code: string; percentOff: number; validUntil: string; maxUses: number; uses: number; areaIds: string[] };
+export type Charge = {
+  id: string; planName: string; areaName: string; roomNumber: string; amountCents: number; currency: string; promo: string | null; message: string | null; createdAt: string; doneBy: string | null;
+  state: "WAITING" | "SENDING" | "POSTED" | "REFUSED" | "MANUAL" | "UNSURE" | "CANCELLED";
+};
+export const money = (cents: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100);
 
 export const mbps = (kbps: number) => `${+(kbps / 1000).toFixed(1)} Mbps`;
 export const toKbps = (mbpsText: string) => Math.round(parseFloat(mbpsText) * 1000);

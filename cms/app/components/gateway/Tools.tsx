@@ -20,7 +20,7 @@ export function NetworkMap() {
   const router = useRouter();
   const { state } = useGateway();
   const live = useLive(4000);
-  return <WithPlan>{() => <div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/management/interfaces")} /></div>}</WithPlan>;
+  return <WithPlan>{() => <div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div>}</WithPlan>;
 }
 /** Management → Test and capture. Nothing here changes the network. */
 export function Tools() {

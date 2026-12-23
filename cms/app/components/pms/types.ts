@@ -2,7 +2,7 @@
 
 export type PmsAdapter = "manual" | "fias" | "ohip" | "webhook";
 export type FiasCfg = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252" };
-export type OhipCfg = { gatewayUrl: string; clientId: string; appKey: string; hotelId: string; pollSec: number };
+export type OhipCfg = { gatewayUrl: string; clientId: string; appKey: string; hotelId: string; pollSec: number; transactionCode?: string; cashierId?: string };
 
 export type PmsConfig = {
   adapter: PmsAdapter;

@@ -2,16 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { guardLeaving } from "../../lib/leave";
+import { guardLeaving, mayLeave } from "../../lib/leave";
 import { UNSAVED } from "../tv/types";
 import { api } from "../../lib/api";
-import { Panel, Table } from "../gateway/kit";
+import { Text } from "../gateway/kit";
 import { backendUrl, tvAppOrigin } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import "./studio.css";
 import { prepareImage } from "./prepareImage";
-import type { LogoAlign, Plan, PortalFont, PortalLayout, PortalSettings, PortalTheme } from "./shared";
+import { LANGUAGES, WORDING, type Area, type Language, type LogoAlign, type Plan, type PortalDesign, type PortalFont, type PortalLayout, type PortalSettings, type PortalTheme, type SignInPage, type Wording } from "./shared";
 
 const PHOTO_SIZES = [
   { px: 1600, label: "1600 px (fastest)" },
@@ -30,8 +29,6 @@ const LAYOUTS: { id: PortalLayout; label: string; hint: string }[] = [
   { id: "split", label: "Split", hint: "Photo beside the sign-in form" },
 ];
 
-type FreePlan = { name: string; durationMinutes: number; downKbps: number; upKbps: number };
-
 const FONTS: { id: PortalFont; label: string }[] = [
   { id: "system", label: "System sans" },
   { id: "serif", label: "Serif" },
@@ -49,22 +46,32 @@ const isHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s);
 /** Contrast of the brand colour against the portal's white card (button edges, focus ring). */
 const contrastOnWhite = (hex: string) => 1.05 / (luminance(hex) + 0.05);
 
-type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: { start: string; end: string } | null };
-/** Guest gateway → Captive portals: the sign-in page guests see, with a live preview. */
-export default function PortalDesignPanel() {
+/** Set for the whole hotel, or by the area that shows the page. */
+const NOT_ON_A_PAGE = ["currency", "methodTerms", "methodCode", "methodRoom", "roomPlanId"];
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const languageName = (code: string) => new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code;
+const CURRENCIES = Intl.supportedValuesOf("currency");
+type Block = PortalSettings["blocks"][number];
+
+/** Designs one sign-in page beside a live preview. `page` is null for the hotel's own page, which the others start from. */
+export default function PortalEditor({ hotel, page, plans: allPlans, areas, onSaved, onClose }: { hotel: PortalSettings; page: SignInPage | null; plans: Plan[]; areas: Area[]; onSaved: () => Promise<void>; onClose: () => void }) {
   const { token } = useCmsAuth();
-  const [form, setForm] = useState<PortalSettings | null>(null);
-  const [freePlan, setFreePlan] = useState<FreePlan | null>(null);
-  const [plans, setPlans] = useState<Plan[]>([]);
+  const start: PortalSettings = { ...hotel, ...page?.design };
+  const [form, setForm] = useState<PortalSettings>(start);
+  const [saved, setSaved] = useState<PortalSettings>(start);
+  const [name, setName] = useState(page?.name ?? ""), [savedName, setSavedName] = useState(name);
+  const [language, setLanguage] = useState<Language | "">("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState<"logoAssetId" | "backgroundAssetId" | null>(null);
+  const [uploading, setUploading] = useState<"logoAssetId" | "backgroundAssetId" | number | null>(null);
   const [photoMax, setPhotoMax] = useState(1920);
+  const plans = allPlans.filter((p) => p.active), users = areas.filter((a) => a.portalId === page?.id), area = page ? users[0] : undefined;
+  const free = plans.find((p) => (area?.freePlanId ? p.id === area.freePlanId : p.isFreePlan));
+  const freePlan = free ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps } : null;
+  // A page nobody shows yet is previewed with every way to sign in.
+  const ways = page ? area?.methods ?? ["terms", "room", "code"] : (["terms", "room", "code"] as const).filter((m) => ({ terms: form.methodTerms, room: form.methodRoom, code: form.methodCode })[m]);
+  const offered = page ? (area ? area.roomPlanIds : plans.map((p) => p.id).slice(0, 3)) : [form.roomPlanId];
   const frame = useRef<HTMLIFrameElement>(null);
-  const [saved, setSaved] = useState<PortalSettings | null>(null);
-  const [designIndex,selectNetwork]=useState(-1);
-  const [networks, setNetworks] = useState<GuestNetwork[]>([]);
-  const wanted = useSearchParams().get("network");
   const [tab, setTab] = useState("Style");
   const [connected, setConnected] = useState(false);
   const [previewMethod, setPreviewMethod] = useState<PortalSettings["primaryMethod"] | "">("");
@@ -72,8 +79,7 @@ export default function PortalDesignPanel() {
   const [width, setWidth] = useState(390);
   const [ready, setReady] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
-  const loaded = !!form;
-  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  const dirty = !same(form, saved) || name !== savedName;
   const origin = typeof window !== "undefined" && !process.env.NEXT_PUBLIC_TV_APP_URL
     ? window.location.protocol + "//" + window.location.hostname + ":5173" : tvAppOrigin;
 
@@ -82,7 +88,7 @@ export default function PortalDesignPanel() {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     observer.observe(stage.current);
     return () => observer.disconnect();
-  }, [loaded]);
+  }, []);
 
   useEffect(() => {
     guardLeaving(dirty ? UNSAVED : null);
@@ -92,36 +98,13 @@ export default function PortalDesignPanel() {
     return () => { guardLeaving(null); window.removeEventListener("beforeunload", warn); };
   }, [dirty]);
 
-  useEffect(() => {
-    if (!token) return;
-    // The page still opens when the gateway can’t list its networks.
-    Promise.all([api<PortalSettings>(token, "/api/wifi/portal"), api<Plan[]>(token, "/api/wifi/plans"), api<GuestNetwork[]>(token, "/api/wifi/networks").catch(() => [])]).then(
-      ([s, plans, nets]) => {
-        setNetworks(nets);
-        selectNetwork((s.networkDesigns ?? []).findIndex((d) => d.network === wanted || nets.some((n) => n.id === wanted && n.subnet === d.subnet)));
-        setSaved(s);
-        setForm(s);
-        setPlans(plans.filter((p) => p.active));
-        const free = plans.find((p) => p.isFreePlan && p.active);
-        setFreePlan(free ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps } : null);
-      },
-      (e) => setMessage({ ok: false, text: (e as Error).message }),
-    );
-  }, [token]);
-
+  const config = JSON.stringify({
+    ...form, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", freePlan, plans: plans.filter((p) => offered.includes(p.id)),
+    methodTerms: ways.includes("terms"), methodRoom: ways.includes("room"), methodCode: ways.includes("code"),
+  });
   const send = useCallback(() => {
-    if (!form) return;
-    const {networkDesigns,...base}=form;
-    const variant=networkDesigns?.[designIndex];
-    const config = { ...base, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", ...variant, freePlan };
-    if(variant?.access){
-      config.primaryMethod=variant.access;
-      config.methodTerms &&= variant.access==="terms";
-      config.methodCode &&= variant.access==="code";
-      config.methodRoom &&= variant.access==="room";
-    }
-    frame.current?.contentWindow?.postMessage({ type: "portal-preview", config, connected, method: variant?.access || previewMethod || form.primaryMethod }, origin);
-  }, [form, freePlan, connected, origin, previewMethod,designIndex]);
+    frame.current?.contentWindow?.postMessage({ type: "portal-preview", config: JSON.parse(config), connected, method: previewMethod || JSON.parse(config).primaryMethod }, origin);
+  }, [config, connected, origin, previewMethod]);
 
   useEffect(send, [send]);
   useEffect(() => {
@@ -134,27 +117,25 @@ export default function PortalDesignPanel() {
     return () => window.removeEventListener("message", onReady);
   }, [send, origin]);
 
-  if (!form) {
-    return message ? <p className="notice notice-error">{message.text}</p> : <div className="empty">Loading…</div>;
-  }
-
-  const nameOf = (d: NonNullable<PortalSettings["networkDesigns"]>[number]) => { const n = networks.find((v) => v.id === d.network); return n ? n.name + " · " + n.subnet : d.network ? "Removed network" : d.subnet || "New page"; };
   const set = <K extends keyof PortalSettings>(key: K, value: PortalSettings[K]) => {
     if (key === "primaryMethod" || key.startsWith("method")) setPreviewMethod("");
-    setForm((f) => f && { ...f, [key]: value });
+    setForm((f) => ({ ...f, [key]: value }));
     setMessage(null);
   };
+  const setBlock = (i: number, patch: Partial<Block>) => set("blocks", form.blocks.map((b, j) => (j === i ? { ...b, ...patch } : b)));
+  const moveBlock = (i: number, by: number) => { const next = [...form.blocks]; [next[i], next[i + by]] = [next[i + by], next[i]]; set("blocks", next); };
 
-  async function upload(key: "logoAssetId" | "backgroundAssetId", file: File | undefined) {
+  async function upload(key: "logoAssetId" | "backgroundAssetId" | number, file: File | undefined) {
     if (!file || !token) return;
     if (file.size > MAX_PICK_BYTES) return setMessage({ ok: false, text: "That file is over 30 MB. Pick a photo or logo image." });
     setUploading(key);
     setMessage(null);
     try {
       const isLogo = key === "logoAssetId";
-      const img = await prepareImage(file, isLogo ? "logo" : "photo", isLogo ? LOGO_MAX_SIDE : photoMax);
+      const img = await prepareImage(file, isLogo ? "logo" : "photo", isLogo ? LOGO_MAX_SIDE : typeof key === "number" ? 640 : photoMax);
       const { id } = await api<{ id: string }>(token, "/api/wifi/assets", { method: "POST", body: { mime: img.mime, dataBase64: img.dataBase64 } });
-      setForm((f) => f && { ...f, [key]: id, ...(isLogo ? {} : { backgroundFocusX: 50, backgroundFocusY: 50 }) });
+      if (typeof key === "number") setBlock(key, { imageAssetId: id });
+      else setForm((f) => ({ ...f, [key]: id, ...(isLogo ? {} : { backgroundFocusX: 50, backgroundFocusY: 50 }) }));
       setMessage({ ok: true, text: `${isLogo ? "Logo" : "Photo"} uploaded (${img.width}×${img.height}, ${kb(img.bytes)}). Save to show it to guests.` });
     } catch (e) {
       setMessage({ ok: false, text: (e as Error).message });
@@ -165,12 +146,21 @@ export default function PortalDesignPanel() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!token || !form || uploading || busy || !dirty || invalid) return;
+    if (!token || uploading !== null || busy || !dirty || invalid) return;
     setBusy(true);
     try {
-      const result = await api<PortalSettings>(token, "/api/wifi/portal", { method: "PUT", body: form });
-      setForm(result);
-      setSaved(result);
+      if (page) {
+        // Only what differs is kept, so a later change to the hotel's page reaches this one too.
+        const design = Object.fromEntries(Object.entries(form).filter(([k, v]) => !NOT_ON_A_PAGE.includes(k) && !same(v, hotel[k as keyof PortalSettings]))) as PortalDesign;
+        await api(token, "/api/wifi/portals/" + page.id, { method: "PUT", body: { name, design } });
+        setSaved(form);
+        setSavedName(name);
+      } else {
+        const result = await api<PortalSettings>(token, "/api/wifi/portal", { method: "PUT", body: form });
+        setForm(result);
+        setSaved(result);
+      }
+      await onSaved();
       setMessage({ ok: true, text: "Saved. Guests see the new page on their next visit." });
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });
@@ -182,11 +172,14 @@ export default function PortalDesignPanel() {
   const lowContrast = isHex(form.brandColor) && contrastOnWhite(form.brandColor) < 3;
 
   const invalid =
+    page && !name.trim() ? "Give this page a name." :
     !form.hotelName.trim() ? "Enter a hotel name in Welcome." :
     !isHex(form.brandColor) ? "Choose a six-digit brand colour in Style." :
-    !form.methodCode && !form.methodRoom && !(form.methodTerms && freePlan) ? "Enable a sign-in method with an available plan." :
-    form.methodRoom && !plans.some(p => p.id === form.roomPlanId) ? "Choose an active room plan in Sign-in." :
-    form.methodTerms && !form.termsText.trim() ? "Enter terms of use in Sign-in." : "";
+    form.blocks.some((b) => !b.title.trim()) ? "Give every offer a title." :
+    form.blocks.some((b) => b.url && !b.url.startsWith("https://")) ? "Offer links start with https://." :
+    !page && !form.methodCode && !form.methodRoom && !(form.methodTerms && freePlan) ? "Enable a sign-in method with an available plan." :
+    !page && form.methodRoom && !plans.some(p => p.id === form.roomPlanId) ? "Choose an active room plan in Sign-in." :
+    ways.includes("terms") && !form.termsText.trim() ? "Enter terms of use in Sign-in." : "";
   const scale = Math.min(1, width / (desktop ? 1280 : 390));
   const field = (key: keyof PortalSettings, label: string, maxLength: number, optional = false) => (
     <label className="field"><span>{label}</span>
@@ -197,65 +190,24 @@ export default function PortalDesignPanel() {
   const toggle = (key: keyof PortalSettings, label: string) => (
     <label className="toggle"><input type="checkbox" checked={!!form[key]} onChange={e => set(key, e.target.checked)} /><span>{label}</span></label>
   );
-  const row = form.networkDesigns?.[designIndex];
-  const edit = (patch: Partial<NonNullable<typeof row>>) => set("networkDesigns", form.networkDesigns!.map((r, j) => j === designIndex ? { ...r, ...patch } : r));
-  const add = (n?: GuestNetwork) => {
-    const { networkName, headline, welcomeText, brandColor, theme, layout } = form;
-    selectNetwork(form.networkDesigns?.length ?? 0);
-    set("networkDesigns", [...(form.networkDesigns ?? []), { ...(n ? { network: n.id, subnet: n.subnet } : { subnet: "" }), networkName: n?.name.slice(0, 32) ?? networkName, headline, welcomeText, brandColor, theme, layout }]);
-  };
-  const full = (form.networkDesigns?.length ?? 0) >= 32;
-  const rest = (form.networkDesigns ?? []).map((d, i) => ({ d, i })).filter(({ d }) => !networks.some((n) => n.id === d.network));
-  const ACCESS = { code: "Access code", room: "Room and surname", terms: "Free Wi-Fi" };
-  const page = (i: number) => <button type="button" className="btn btn-sm" aria-pressed={designIndex === i} onClick={() => selectNetwork(i)}>{designIndex === i ? "Editing" : "Edit"}</button>;
   return (<>
-    <Panel title="Which page each network shows" note={<>Networks and their DHCP come from <Link href="/management/networks">Networks and VLANs</Link>. Without a page of its own, a network shows the hotel’s.</>}
-      action={<button type="button" className="btn btn-sm" disabled={full} onClick={() => add()}>Add a page by address</button>}>
-      <Table head={["Network", "Addresses", "DHCP range", "Page", "Sign-in", ""]} empty="">
-        <tr style={{ cursor: "default" }}><td><strong>All other networks</strong></td><td>—</td><td>—</td><td>Hotel page</td><td>All hotel options</td><td>{page(-1)}</td></tr>
-        {networks.map((n) => { const i = (form.networkDesigns ?? []).findIndex((d) => d.network === n.id), d = form.networkDesigns?.[i]; return <tr key={n.id} style={{ cursor: "default" }}><td><strong>{n.name}</strong></td><td className="mono">{n.subnet}</td><td className="mono">{n.pool ? n.pool.start + " – " + n.pool.end : "Automatic"}</td><td>{d ? d.networkName : "Hotel page"}</td><td>{d?.access ? ACCESS[d.access] + " only" : "All hotel options"}</td>
-          <td>{d ? page(i) : <button type="button" className="btn btn-sm" disabled={full} onClick={() => add(n)}>Give it its own page</button>}</td></tr>; })}
-        {rest.map(({ d, i }) => <tr key={"x" + i} style={{ cursor: "default" }}><td><strong>{d.network ? "A network that was removed" : "By address"}</strong></td><td className="mono">{d.subnet || "—"}</td><td>—</td><td>{d.networkName}</td><td>{d.access ? ACCESS[d.access] + " only" : "All hotel options"}</td><td>{page(i)}</td></tr>)}
-      </Table>
-    </Panel>
+    <div className="ps-back"><button type="button" className="btn btn-sm" onClick={() => { if (mayLeave()) onClose(); }}>All pages</button><h2>{page ? savedName : "Hotel page"}</h2>
+      <span className="muted">{page ? (users.length ? "Shown in " + users.map((a) => a.name).join(", ") : "Not shown anywhere yet. Choose it under Service areas.") : "Shown wherever an area has no page of its own. Other pages start from this one."}</span></div>
     <div className="ps-grid">
       <form className="ps-editor" onSubmit={save} onInvalid={event => {
         const pane = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab;
-        if (pane) { selectNetwork(-1); setTab(pane); }
+        if (pane) setTab(pane);
       }}>
-        <button type="button" className="ps-jump btn btn-sm" onClick={() => stage.current?.closest("aside")?.scrollIntoView()}>Show live preview ↓</button>
-        {row && <fieldset disabled={busy} className="ps-options ps-own">
-                <h2>{nameOf(row)}</h2>
-                <p className="muted">Everything not set here, such as the terms, photos and button text, comes from the hotel’s own page.</p>
-                <label className="field"><span>Guest network</span><select className="input" value={row.network ?? "custom"} onChange={e=>{ const n=networks.find(v=>v.id===e.target.value); edit(n?{network:n.id,subnet:n.subnet}:{network:undefined}); }}>
-                  {networks.map(n=><option key={n.id} value={n.id} disabled={form.networkDesigns!.some((d,j)=>j!==designIndex&&d.network===n.id)}>{n.name} · {n.subnet}</option>)}
-                  {row.network && !networks.some(n=>n.id===row.network) && <option value={row.network}>A network that was removed</option>}
-                  <option value="custom">Part of a network, by address…</option></select></label>
-                {(["subnet","networkName","headline","welcomeText","brandColor"] as const).map((key,j)=> key==="subnet" && row.network ? null :
-                  <label key={key} className="field"><span>{["Guest addresses","Name guests see","Headline","Welcome message","Brand colour"][j]}</span>
-                    <input className="input" value={row[key]} type={key==="brandColor"?"color":"text"}
-                      maxLength={[18,32,64,300,7][j]} placeholder={j===0?"10.10.20.128/25":undefined}
-                      onChange={e=>edit({[key]:e.target.value})}/></label>)}
-                <label className="field"><span>Theme</span><select className="input" value={row.theme} onChange={e=>edit({theme:e.target.value as PortalTheme})}>
-                  <option value="light">Light</option><option value="dark">Dark</option></select></label>
-                <label className="field"><span>Network sign-in</span><select className="input" value={row.access??""} onChange={e=>edit({access:(e.target.value||undefined) as typeof row.access})}>
-                  <option value="">All hotel options</option>
-                  <option value="code" disabled={!form.methodCode}>Access code only</option>
-                  <option value="room" disabled={!form.methodRoom}>Room only</option>
-                  <option value="terms" disabled={!form.methodTerms||!freePlan}>Free Wi-Fi only</option>
-                </select></label>
-                <label className="field"><span>Layout</span><select className="input" value={row.layout} onChange={e=>edit({layout:e.target.value as PortalLayout})}>
-                  {LAYOUTS.map(l=><option key={l.id} value={l.id}>{l.label}</option>)}</select></label>
-                <button className="btn btn-danger" type="button" onClick={()=>{set("networkDesigns",form.networkDesigns!.filter((_,j)=>j!==designIndex));selectNetwork(-1)}}>Remove this page</button>
-              </fieldset>}
-        <div role="group" className="ps-tabs" aria-label="Edit portal" hidden={!!row}>
-          {["Style", "Welcome", "Sign-in", "Connected"].map(name =>
+        <button type="button" className="ps-jump btn btn-sm" onClick={() => stage.current?.closest("aside")?.scrollIntoView()}>Show live preview</button>
+        {page && <Text label="Page name" value={name} onChange={(v) => { setName(v); setMessage(null); }} hint="For staff. Guests don’t see it." />}
+        <div role="group" className="ps-tabs" aria-label="Edit portal">
+          {["Style", "Welcome", "Sign-in", "Connected", "Offers", "Languages"].map(name =>
             <button key={name} type="button" aria-pressed={tab === name} onClick={() => {
-              setTab(name); setConnected(name === "Connected"); setPreviewMethod("");
+              setTab(name); setConnected(name === "Connected" || name === "Offers"); setPreviewMethod("");
             }}>{name}</button>
           )}
         </div>
-        <fieldset disabled={busy} className="ps-options" hidden={!!row}>
+        <fieldset disabled={busy} className="ps-options">
         <section hidden={tab !== "Style"} data-tab="Style">
           <h2>Choose a look</h2>
           <div className="ps-looks">
@@ -263,6 +215,9 @@ export default function PortalDesignPanel() {
               ["Dune", "#985038", "light", "cover", "pill"],
               ["Lagoon", "#12615b", "light", "split", "soft"],
               ["Midnight", "#dfb788", "dark", "card", "square"],
+              ["Harbour", "#1d4e89", "light", "split", "square"],
+              ["Orchard", "#4b6b2f", "light", "card", "soft"],
+              ["Velvet", "#c08bd6", "dark", "cover", "pill"],
             ] as const).map(([name, brandColor, theme, layout, buttonShape]) =>
               <button type="button" key={name} onClick={() => {
                 setForm({ ...form, brandColor, theme, layout, buttonShape }); setMessage(null);
@@ -380,7 +335,7 @@ export default function PortalDesignPanel() {
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
                   set("backgroundFocusX", Math.round(((e.clientX - r.left) / r.width) * 100));
-                  setForm((f) => f && { ...f, backgroundFocusY: Math.round(((e.clientY - r.top) / r.height) * 100) });
+                  setForm((f) => ({ ...f, backgroundFocusY: Math.round(((e.clientY - r.top) / r.height) * 100) }));
                 }}
               >
                 <img src={assetUrl(form.backgroundAssetId)} alt="" />
@@ -458,12 +413,15 @@ export default function PortalDesignPanel() {
         </section>
         <section hidden={tab !== "Sign-in"} data-tab="Sign-in">
           <h2>Guest access</h2>
-          {form.methodTerms && !freePlan && <div className="notice">Free access is hidden until you activate a free plan under Plans.</div>}
+          {!page && <label className="field"><span>Currency for paid plans</span><select className="input" value={form.currency} onChange={(e) => set("currency", e.target.value)}>
+            {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></label>}
+          {!page && form.methodTerms && !freePlan && <div className="notice">Free access is hidden until you activate a free plan under Plans.</div>}
           <label className="field"><span>Preferred method when available</span>
             <select className="input" value={form.primaryMethod} onChange={e => set("primaryMethod", e.target.value as PortalSettings["primaryMethod"])}>
               <option value="terms">Free Wi-Fi</option><option value="room">Room number</option><option value="code">Access code</option>
             </select>
           </label>
+        {page ? <p className="notice" style={{ margin: 0 }}>Ways to sign in and the plans offered are set by the area that shows this page, under <Link href="/gateway/areas">Service areas</Link>.</p> :
         <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
           <legend className="field" style={{ marginBottom: 8 }}>Sign-in options</legend>
           <label className="toggle">
@@ -478,11 +436,11 @@ export default function PortalDesignPanel() {
             <input type="checkbox" checked={form.methodRoom} onChange={(e) => set("methodRoom", e.target.checked)} />
             <span>Room number and surname (checked against the guest name entered at check-in)</span>
           </label>
-        </fieldset>
+        </fieldset>}
 
-        {form.methodRoom && (
+        {(page || form.methodRoom) && (
           <div className="form-grid">
-            <label className="field">
+            {!page && <label className="field">
               <span>Plan for room sign-in</span>
               <select className="input" required value={form.roomPlanId ?? ""} onChange={(e) => set("roomPlanId", e.target.value || null)}>
                 <option value="">Choose a plan</option>
@@ -490,7 +448,7 @@ export default function PortalDesignPanel() {
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
-            </label>
+            </label>}
             <label className="field">
               <span>Room sign-in heading</span>
               <input className="input" required maxLength={80} value={form.roomHeading} onChange={(e) => set("roomHeading", e.target.value)} />
@@ -574,12 +532,49 @@ export default function PortalDesignPanel() {
             {field("pagesHeading", "Hotel information heading", 50)}
           </div>
         </section>
+        <section hidden={tab !== "Offers"} data-tab="Offers">
+          <h2>Offers and services</h2>
+          <p className="muted" style={{ margin: 0 }}>Shown once a guest is online, in this order. Use them for the spa, a restaurant or the event programme.</p>
+          {field("blocksHeading", "Heading", 60, true)}
+          {form.blocks.map((b, i) => <fieldset key={i} className="design-group"><legend>{b.title || "New offer"}</legend>
+            <div className="design-media">
+              <div className="design-thumb design-thumb-photo">{b.imageAssetId ? <img src={assetUrl(b.imageAssetId)} alt="" /> : <span className="muted">No picture</span>}</div>
+              <div className="design-actions"><FilePick label={b.imageAssetId ? "Replace picture" : "Upload picture"} busy={uploading === i} onFile={(f) => upload(i, f)} />
+                {b.imageAssetId && <button type="button" className="btn btn-sm" onClick={() => setBlock(i, { imageAssetId: null })}>Remove picture</button>}</div>
+            </div>
+            <label className="field"><span>Title</span><input className="input" required maxLength={60} value={b.title} onChange={(e) => setBlock(i, { title: e.target.value })} /></label>
+            <label className="field"><span>Text</span><input className="input" maxLength={160} value={b.text} onChange={(e) => setBlock(i, { text: e.target.value })} /></label>
+            <label className="field"><span>Link (optional)</span><input className="input" type="url" maxLength={500} placeholder="https://" value={b.url} onChange={(e) => setBlock(i, { url: e.target.value })} /></label>
+            <div className="cx-buttons"><button type="button" className="btn btn-sm" disabled={!i} onClick={() => moveBlock(i, -1)}>Move up</button><button type="button" className="btn btn-sm" disabled={i === form.blocks.length - 1} onClick={() => moveBlock(i, 1)}>Move down</button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => set("blocks", form.blocks.filter((_, j) => j !== i))}>Remove offer</button></div>
+          </fieldset>)}
+          <button type="button" className="btn" disabled={form.blocks.length >= 8} onClick={() => set("blocks", [...form.blocks, { title: "", text: "", url: "", imageAssetId: null }])}>{form.blocks.length >= 8 ? "Eight offers is the most" : "Add an offer"}</button>
+        </section>
+        <section hidden={tab !== "Languages"} data-tab="Languages">
+          <h2>Languages</h2>
+          <p className="muted" style={{ margin: 0 }}>Guests see their phone’s language when it is here, and can switch. Wording you leave empty stays in the main language.</p>
+          <label className="field"><span>Main language</span><select className="input" value={form.language} onChange={(e) => { setLanguage(""); set("language", e.target.value as Language); }}>
+            {LANGUAGES.map((l) => <option key={l} value={l}>{languageName(l)}</option>)}</select></label>
+          <div className="cx-buttons">{(Object.keys(form.translations) as Language[]).map((l) => <button key={l} type="button" className="btn btn-sm" aria-pressed={language === l} onClick={() => setLanguage(l)}>{languageName(l)}</button>)}
+            <select className="input" aria-label="Add a language" value="" onChange={(e) => { const l = e.target.value as Language; set("translations", { ...form.translations, [l]: {} }); setLanguage(l); }}>
+              <option value="">Add a language…</option>{LANGUAGES.filter((l) => l !== form.language && !form.translations[l]).map((l) => <option key={l} value={l}>{languageName(l)}</option>)}</select></div>
+          {language && form.translations[language] && <>
+            {(Object.keys(WORDING) as Wording[]).filter((k) => form[k]).map((k) => {
+              const value = form.translations[language]![k] ?? "", long = k === "termsText" || k === "helpText" || k === "welcomeText";
+              const stale = page && value && form[k] !== hotel[k] && value === hotel.translations[language]?.[k];
+              const props = { className: "input", lang: language, dir: "auto", maxLength: k === "termsText" ? 5000 : k === "helpText" ? 600 : 300, value, onChange: (e: { target: { value: string } }) => set("translations", { ...form.translations, [language]: { ...form.translations[language], [k]: e.target.value } }) };
+              return <label key={k} className="field"><span>{WORDING[k]}</span><small className="cx-hint ps-original">{form[k]}</small>{long ? <textarea rows={k === "termsText" ? 6 : 3} {...props} /> : <input {...props} />}
+                {stale && <small className="cx-hint">This still translates the hotel page’s wording, not this page’s.</small>}</label>;
+            })}
+            <button type="button" className="btn btn-danger" onClick={() => { const { [language]: _gone, ...rest } = form.translations; set("translations", rest); setLanguage(""); }}>Remove {languageName(language)}</button>
+          </>}
+        </section>
         </fieldset>
         <div className="ps-save">
           {(invalid || message) && <div className={invalid || !message?.ok ? "notice notice-error" : "notice notice-ok"} role="status">{invalid || message?.text}</div>}
           <span className="muted">{dirty ? "Unsaved changes" : "Saved"}</span>
-          <button type="button" className="btn btn-sm" disabled={!dirty || busy || !!uploading} onClick={() => { setForm(saved); setPreviewMethod(""); setMessage(null); }}>Revert</button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !!uploading || !dirty || !!invalid}>
+          <button type="button" className="btn btn-sm" disabled={!dirty || busy || uploading !== null} onClick={() => { setForm(saved); setName(savedName); setPreviewMethod(""); setMessage(null); }}>Revert</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || uploading !== null || !dirty || !!invalid}>
             {busy ? "Saving…" : "Save changes"}
           </button>
         </div>
@@ -587,8 +582,8 @@ export default function PortalDesignPanel() {
       <aside className="ps-preview">
         <div className="ps-toolbar">
           <h2>Live preview</h2>
-          <button type="button" className="ps-jump btn btn-sm" onClick={e => e.currentTarget.closest(".ps-grid")?.scrollIntoView()}>Edit ↑</button>
-          <a href={origin + "/?view=portal"} target="_blank" rel="noopener noreferrer">Open saved portal ↗</a>
+          <button type="button" className="ps-jump btn btn-sm" onClick={e => e.currentTarget.closest(".ps-grid")?.scrollIntoView()}>Edit</button>
+          {!page && <a href={origin + "/?view=portal"} target="_blank" rel="noopener noreferrer">Open the saved page</a>}
         </div>
         <div className="ps-toolbar">
           <div role="group" className="ps-tabs" aria-label="Preview size">
@@ -601,9 +596,9 @@ export default function PortalDesignPanel() {
             setPreviewMethod(choice === "code" || choice === "room" || choice === "terms" ? choice : "");
           }}>
             <option value="signin">Sign-in</option>
-            {form.methodTerms && freePlan && <option value="terms">Free Wi-Fi</option>}
-            {form.methodCode && <option value="code">Access code</option>}
-            {form.methodRoom && <option value="room">Room</option>}
+            {ways.includes("terms") && freePlan && <option value="terms">Free Wi-Fi</option>}
+            {ways.includes("code") && <option value="code">Access code</option>}
+            {ways.includes("room") && <option value="room">Room</option>}
             <option value="connected">Connected</option>
           </select>
         </div>

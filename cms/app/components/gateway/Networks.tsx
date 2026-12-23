@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { addNetwork, address, defaultPool, freeSubnet, freeVlan, networksOf, portNumber, removeNetwork, ROLES, setVlan, settingsOf, SUBNET, usedBy, type NetSettings, type NewNetwork } from "../../lib/gateway";
-import usePortalPages from "../wifi/usePortalPages";
+import { usePoll } from "../console/bits";
+import type { Area } from "../wifi/shared";
 import Drawer from "../Drawer";
 import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
@@ -18,7 +19,7 @@ export default function Networks({ guest = false }: { guest?: boolean }) {
 }
 function NetworkList({ guest }: { guest: boolean }) {
   const { plan, state, update, locked } = useGateway();
-  const pages = usePortalPages();
+  const areas = usePoll<Area[]>("/api/wifi/areas");
   const edit = useEditing<string>();
   const [adding, setAdding] = useState(false);
   const nets = networksOf(plan!).filter((n) => !guest || n.role === "HOTSPOT");
@@ -28,14 +29,14 @@ function NetworkList({ guest }: { guest: boolean }) {
   return <>
     <Panel title={guest ? "Guest networks" : "Networks"} note={guest ? undefined : "New connections between networks are blocked until a policy allows them."}
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => setAdding(true)}><Plus size={15} /> {guest ? "New guest network" : "Add network"}</button>}>
-      <Table head={["Name", "Type", "Connects through", "Network", "DHCP range", "Internet", "Sign-in page"]} empty={guest ? "No guest network yet." : "No networks yet. Add one to get started."}>
+      <Table head={["Name", "Type", "Connects through", "Network", "DHCP range", "Internet", "Service area"]} empty={guest ? "No guest network yet." : "No networks yet. Add one to get started."}>
         {nets.map((v) => <tr key={v.id} onClick={() => edit.open(v.id)}>
           <td><Open onClick={() => edit.open(v.id)}>{v.name}</Open></td><td>{ROLES[v.role]}</td>
-          <td>Port {portNumber(v.portId)}{v.vlan !== undefined && " · VLAN " + v.vlan}</td><td className="mono">{v.subnet}</td>
+          <td>Port {portNumber(v.portId)}{v.vlan !== undefined && ", VLAN " + v.vlan}</td><td className="mono">{v.subnet}</td>
           <td className="mono">{range(v.settings) ?? (v.role === "HOTSPOT" && SUBNET.test(v.subnet) ? address(v.subnet, 10) + " – " + address(v.subnet, -6) : <span className="muted">Off</span>)}</td>
           <td>{v.role === "PMS" ? <span className="muted">Never</span> : v.internet ? "Yes" : <span className="muted">No</span>}</td>
           <td onClick={(e) => e.stopPropagation()}>{v.role !== "HOTSPOT" ? <span className="muted">—</span> : !active(v.id) ? <span className="muted">After you apply</span>
-            : <Link href={"/gateway/portals?network=" + v.id}>{pages?.find((p) => p.network === v.id || p.subnet === v.subnet)?.networkName ?? "Hotel default"}</Link>}</td>
+            : <Link href="/gateway/areas">{areas?.find((a) => a.bindings.some((b) => b.network === v.id))?.name ?? "No area yet"}</Link>}</td>
         </tr>)}
       </Table>
     </Panel>
@@ -51,7 +52,7 @@ function NetworkList({ guest }: { guest: boolean }) {
         onChange={(v) => set((x) => { x.subnet = v; })} />
       {n.role !== "PMS" && <Tick label="Devices can use the internet" checked={n.internet} onChange={(v) => set((x) => { x.internet = v; })} hint={n.role === "HOTSPOT" ? "Guests still sign in first." : undefined} />}
       {n.role !== "PMS" && <Tick label={n.role === "HOTSPOT" ? "Choose the address range" : "Give devices an address (DHCP)"} checked={!!n.settings.pool}
-        onChange={(on) => set((x) => { if (on) x.pool = defaultPool(x.subnet!); else delete x.pool; })} hint={<Link href="/management/dhcp">Options and reserved addresses are under DHCP</Link>} />}
+        onChange={(on) => set((x) => { if (on) x.pool = defaultPool(x.subnet!); else delete x.pool; })} hint={<Link href="/network/dhcp">Options and reserved addresses are under DHCP</Link>} />}
       {n.settings.pool && <><Text label="First address" mono value={n.settings.pool.start} onChange={(v) => set((x) => { x.pool!.start = v.trim(); })} />
         <Text label="Last address" mono value={n.settings.pool.end} onChange={(v) => set((x) => { x.pool!.end = v.trim(); })} /></>}
       {n.role === "HOTSPOT" && <>

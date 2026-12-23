@@ -10,7 +10,7 @@ const OHIP_DEFAULT: OhipCfg = { gatewayUrl: "", clientId: "", appKey: "", hotelI
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Never");
 const stateClass = (s: PmsStatus["state"]) => (s === "connected" ? "status-online" : s === "connecting" ? "status-degraded" : s === "error" ? "status-offline" : "");
 
-/** Management → Property system: pick the interface, set it up, test it, watch it. */
+/** Rooms and devices, Property system: pick the interface, set it up, test it, watch it. */
 export default function PmsPanel() {
   const { token, can } = useCmsAuth();
   const manage = can("config.manage");
@@ -188,6 +188,15 @@ export default function PmsPanel() {
               <label className="field">
                 <span>Poll every (seconds)</span>
                 <input className="input mono" type="number" min={10} value={ohip.pollSec} onChange={(e) => setO({ pollSec: num(e.target.value, 60) })} />
+              </label>
+              <label className="field">
+                <span>Transaction code for Wi-Fi charges</span>
+                <input className="input mono" maxLength={20} value={ohip.transactionCode ?? ""} onChange={(e) => setO({ transactionCode: e.target.value })} />
+                <small className="muted">Leave empty if Wi-Fi is never charged to a room.</small>
+              </label>
+              <label className="field">
+                <span>Cashier number</span>
+                <input className="input mono" maxLength={20} value={ohip.cashierId ?? ""} onChange={(e) => setO({ cashierId: e.target.value })} />
               </label>
             </div>
           )}

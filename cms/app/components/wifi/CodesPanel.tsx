@@ -5,9 +5,10 @@ import { api } from "../../lib/api";
 import { backendUrl } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import Drawer from "../Drawer";
+import { Tick } from "../gateway/kit";
 import { Icon } from "../icons";
 import { printCards } from "./printCards";
-import { STATUS_CLASS, STATUS_LABEL, mbps, toKbps, when, type CodeRow, type Plan } from "./shared";
+import { STATUS_CLASS, STATUS_LABEL, mbps, toKbps, when, type Area, type CodeRow, type Plan } from "./shared";
 
 async function print(codes: CodeRow[], plans: Plan[]) {
   // Public endpoint: front desk can't read the full portal settings, only what guests see.
@@ -20,6 +21,7 @@ export default function CodesPanel() {
   const { token } = useCmsAuth();
   const [codes, setCodes] = useState<CodeRow[] | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [areas, setAreas] = useState<Area[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
@@ -28,7 +30,8 @@ export default function CodesPanel() {
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [c, p] = await Promise.all([api<CodeRow[]>(token, "/api/wifi/codes"), api<Plan[]>(token, "/api/wifi/plans")]);
+      const [c, p, a] = await Promise.all([api<CodeRow[]>(token, "/api/wifi/codes"), api<Plan[]>(token, "/api/wifi/plans"), api<Area[]>(token, "/api/wifi/areas")]);
+      setAreas(a);
       setCodes(c);
       setPlans(p);
       setSelected((cur) => (cur ? c.find((x) => x.id === cur.id) ?? null : null));
@@ -52,7 +55,8 @@ export default function CodesPanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Codes guests type on the Wi-Fi sign-in page</div>
+          <h2 className="panel-title">Codes</h2>
+          <div className="cx-hint">Guests type these on the sign-in page. A code can work everywhere, or only in the areas you choose.</div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <input className="input" style={{ width: 200 }} aria-label="Search codes" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -69,6 +73,7 @@ export default function CodesPanel() {
             <tr>
               <th>Code</th>
               <th>Plan</th>
+              <th>Works in</th>
               <th>Note</th>
               <th>Status</th>
               <th>Devices</th>
@@ -80,9 +85,10 @@ export default function CodesPanel() {
               <tr key={c.id} onClick={() => setSelected(c)}>
                 <td className="mono" style={{ fontWeight: 500, letterSpacing: "0.06em" }}>
                   {c.code}
-                  {c.kind === "SHARED" && <span className="muted" style={{ letterSpacing: 0 }}> · shared</span>}
+                  {c.kind === "SHARED" && <span className="muted" style={{ letterSpacing: 0 }}> (shared)</span>}
                 </td>
                 <td>{c.planName}</td>
+                <td>{areaNames(c, areas)}</td>
                 <td className="muted">{c.note ?? ""}</td>
                 <td><span className={`status ${STATUS_CLASS[c.status]}`}>{STATUS_LABEL[c.status]}</span></td>
                 <td className="mono">{c.devicesOnline}</td>
@@ -98,6 +104,7 @@ export default function CodesPanel() {
       {adding && token && (
         <CreateDrawer
           token={token}
+          areas={areas}
           plans={plans.filter((p) => p.active)}
           onClose={() => setAdding(false)}
           onCreated={(created) => {
@@ -110,17 +117,21 @@ export default function CodesPanel() {
         />
       )}
       {selected && token && (
-        <CodeDrawer key={selected.id} token={token} code={selected} plans={plans} onClose={() => setSelected(null)} onChanged={load} />
+        <CodeDrawer key={selected.id} token={token} code={selected} areas={areas} plans={plans} onClose={() => setSelected(null)} onChanged={load} />
       )}
     </section>
   );
 }
 
-function CreateDrawer({ token, plans, onClose, onCreated }: { token: string; plans: Plan[]; onClose: () => void; onCreated: (c: CodeRow[]) => void }) {
+const areaNames = (c: CodeRow, areas: Area[]) => (c.areaIds.length ? c.areaIds.map((id) => areas.find((a) => a.id === id)?.name ?? "A removed area").join(", ") : "Every area");
+
+function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: string; areas: Area[]; plans: Plan[]; onClose: () => void; onCreated: (c: CodeRow[]) => void }) {
   const [kind, setKind] = useState<"GUEST" | "SHARED">("GUEST");
   const [planId, setPlanId] = useState(plans[0]?.id ?? "");
   const [count, setCount] = useState("1");
   const [note, setNote] = useState("");
+  const [text, setText] = useState("");
+  const [areaIds, setAreaIds] = useState<string[]>([]);
   const [validFrom, setValidFrom] = useState("");
   const [validUntil, setValidUntil] = useState("");
   const [down, setDown] = useState("");
@@ -134,6 +145,8 @@ function CreateDrawer({ token, plans, onClose, onCreated }: { token: string; pla
     setBusy(true);
     setError(null);
     const body: Record<string, unknown> = { kind, planId, count: kind === "GUEST" ? parseInt(count, 10) : 1 };
+    if (areaIds.length) body.areaIds = areaIds;
+    if (kind === "SHARED" && text.trim()) body.text = text.trim();
     if (note.trim()) body.note = note.trim();
     if (validFrom) body.validFrom = new Date(validFrom).toISOString();
     if (validUntil) body.validUntil = new Date(validUntil).toISOString();
@@ -177,6 +190,11 @@ function CreateDrawer({ token, plans, onClose, onCreated }: { token: string; pla
           </label>
         ) : (
           <div className="form-grid">
+            <label className="field span-2">
+              <span>Your own code (optional)</span>
+              <input className="input mono" minLength={6} maxLength={20} value={text} onChange={(e) => setText(e.target.value.toUpperCase())} placeholder="SUMMIT2027" />
+              <small className="cx-hint">6 to 20 letters and numbers. Leave empty and one is made for you.</small>
+            </label>
             <label className="field">
               <span>Starts</span>
               <input className="input" type="datetime-local" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
@@ -186,6 +204,13 @@ function CreateDrawer({ token, plans, onClose, onCreated }: { token: string; pla
               <input className="input" type="datetime-local" required value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
             </label>
           </div>
+        )}
+        {areas.length > 0 && (
+          <fieldset className="cx-plain">
+            <legend className="cx-label">Works only in</legend>
+            {areas.map((a) => <Tick key={a.id} label={a.name} checked={areaIds.includes(a.id)} onChange={(on) => setAreaIds(on ? [...areaIds, a.id] : areaIds.filter((v) => v !== a.id))} />)}
+            <span className="cx-hint">Choose none to let it work everywhere.</span>
+          </fieldset>
         )}
         <label className="field">
           <span>Note (optional)</span>
@@ -218,7 +243,7 @@ function CreateDrawer({ token, plans, onClose, onCreated }: { token: string; pla
   );
 }
 
-function CodeDrawer({ token, code, plans, onClose, onChanged }: { token: string; code: CodeRow; plans: Plan[]; onClose: () => void; onChanged: () => void }) {
+function CodeDrawer({ token, code, areas, plans, onClose, onChanged }: { token: string; code: CodeRow; areas: Area[]; plans: Plan[]; onClose: () => void; onChanged: () => void }) {
   const [hours, setHours] = useState("24");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -248,6 +273,8 @@ function CodeDrawer({ token, code, plans, onClose, onChanged }: { token: string;
         <dd>{code.kind === "SHARED" ? "Shared" : "Guest"}</dd>
         <dt>Plan</dt>
         <dd>{code.planName}</dd>
+        <dt>Works in</dt>
+        <dd>{areaNames(code, areas)}</dd>
         {(code.downKbps || code.upKbps) && (
           <>
             <dt>Speed</dt>

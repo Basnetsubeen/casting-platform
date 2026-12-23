@@ -136,8 +136,8 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
         </div>
       </header>
       <div className="kpis">
-        <Tile label="Server" value={!s ? undefined : info ? "Online" : null} href="/management/server" note={info ? "Running for " + uptime(info.process.uptimeSeconds) : undefined} />
-        <Tile label="Property system" value={!s ? undefined : !pms ? null : pms.adapter === "manual" ? "Manual" : pms.state === "connected" ? "Connected" : "Problem"} tone={pms?.state === "error" ? "bad" : undefined} href="/management/pms" note={pms?.adapter === "manual" ? "Staff check guests in here" : pms?.adapter.toUpperCase()} />
+        <Tile label="Server" value={!s ? undefined : info ? "Online" : null} href="/system/server" note={info ? "Running for " + uptime(info.process.uptimeSeconds) : undefined} />
+        <Tile label="Property system" value={!s ? undefined : !pms ? null : pms.adapter === "manual" ? "Manual" : pms.state === "connected" ? "Connected" : "Problem"} tone={pms?.state === "error" ? "bad" : undefined} href="/system/pms" note={pms?.adapter === "manual" ? "Staff check guests in here" : pms?.adapter.toUpperCase()} />
         <Tile label="Rooms" value={!s ? undefined : info?.hotelData.roomCount ?? null} href="/rooms/guests" note="Set up on this server" />
         {content && <Tile label="Channels" value={!s ? undefined : channels?.length ?? null} href="/iptv/channels" note={channels && channels.filter((c) => c.kind === "TV").length + " TV, " + channels.filter((c) => c.kind === "RADIO").length + " radio"} />}
       </div>

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { Component, lazy, Suspense, useEffect } from "react";
 import { mayLeave } from "../../lib/leave";
-import { OLD_LINKS } from "../../lib/products";
+import { MOVED, OLD_LINKS } from "../../lib/products";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 
 type Load = () => Promise<Record<string, unknown>>;
@@ -47,7 +47,11 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "rooms/survey": page(() => import("../guest/SurveyPanel")),
 
   "gateway/": page(overview, {}, "GatewayOverview"),
-  "gateway/portals": page(content, {}, "Portals"),
+  "gateway/areas": page(() => import("../wifi/AreasPanel")),
+  "gateway/portals": page(() => import("../wifi/PortalPages")),
+  "gateway/charges": page(() => import("../wifi/ChargesPanel")),
+  "gateway/promotions": page(() => import("../wifi/PromosPanel")),
+  "gateway/reports": page(() => import("../wifi/AreaReport")),
   "gateway/plans": page(() => import("../wifi/PlansPanel")),
   "gateway/codes": page(() => import("../wifi/CodesPanel")),
   "gateway/devices": page(() => import("../wifi/OnlinePanel")),
@@ -65,29 +69,29 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "security/apps": page(() => import("../SecurityPanel"), { view: "apps" }),
   "security/attacks": page(() => import("../ProtectionPanel")),
 
-  "management/": page(overview, {}, "ManagementHome"),
-  "management/interfaces": page(() => import("../gateway/Interfaces")),
-  "management/networks": page(() => import("../gateway/Networks")),
-  "management/dhcp": page(() => import("../gateway/Dhcp")),
-  "management/routes": page(() => import("../gateway/Routing"), {}, "Routes"),
-  "management/dns": page(() => import("../gateway/Routing"), {}, "Dns"),
-  "management/map": page(() => import("../gateway/Tools"), {}, "NetworkMap"),
-  "management/tools": page(() => import("../gateway/Tools"), {}, "Tools"),
-  "management/history": page(() => import("../gateway/Tools"), {}, "History"),
-  "management/devices": page(devices, { view: "list" }),
-  "management/setup": page(devices, { view: "setup" }),
-  "management/activity": page(devices, { view: "activity" }),
-  "management/cli": page(devices, { view: "cli" }),
-  "management/monitor": page(() => import("../ServiceMonitor")),
-  "management/services": page(() => import("../ServiceCatalog")),
-  "management/hardware": page(() => import("../DevicePanel")),
-  "management/server": page(content, {}, "Server"),
-  "management/backups": page(() => import("../BackupStatusPanel")),
-  "management/pms": page(() => import("../pms/PmsPanel")),
-  "management/location": page(() => import("../localinfo/LocalInfoPanel")),
-  "management/alerts": page(() => import("../AlertEmail")),
-  "management/users": page(() => import("../UsersPanel")),
-  "management/audit": page(() => import("../AuditPanel")),
+  "system/": page(overview, {}, "SystemOverview"),
+  "network/": page(() => import("../gateway/Tools"), {}, "NetworkMap"),
+  "network/interfaces": page(() => import("../gateway/Interfaces")),
+  "network/networks": page(() => import("../gateway/Networks")),
+  "network/dhcp": page(() => import("../gateway/Dhcp")),
+  "network/routes": page(() => import("../gateway/Routing"), {}, "Routes"),
+  "network/dns": page(() => import("../gateway/Routing"), {}, "Dns"),
+  "network/tools": page(() => import("../gateway/Tools"), {}, "Tools"),
+  "network/history": page(() => import("../gateway/Tools"), {}, "History"),
+  "rooms/devices": page(devices, { view: "list" }),
+  "rooms/setup": page(devices, { view: "setup" }),
+  "rooms/activity": page(devices, { view: "activity" }),
+  "system/cli": page(devices, { view: "cli" }),
+  "system/monitor": page(() => import("../ServiceMonitor")),
+  "system/services": page(() => import("../ServiceCatalog")),
+  "system/hardware": page(() => import("../DevicePanel")),
+  "system/server": page(content, {}, "Server"),
+  "system/backups": page(() => import("../BackupStatusPanel")),
+  "system/pms": page(() => import("../pms/PmsPanel")),
+  "system/location": page(() => import("../localinfo/LocalInfoPanel")),
+  "system/alerts": page(() => import("../AlertEmail")),
+  "system/users": page(() => import("../UsersPanel")),
+  "system/audit": page(() => import("../AuditPanel")),
 };
 
 /** Keeps the menu usable when one page fails, for example after an upgrade replaced its code. */
@@ -103,12 +107,13 @@ export default function ProductPage({ product, id }: { product: string; id: stri
   const { token } = useCmsAuth();
   const router = useRouter();
   const View = PAGES[product + "/" + id];
-  // Bookmarks and alert emails from before the product menus name a section of /management.
+  // Bookmarks, guides and alert emails from before still name Management, some with a section.
   useEffect(() => {
-    const section = product === "management" && !id && new URLSearchParams(location.search).get("section");
-    if (section) router.replace(OLD_LINKS.management[section] ?? "/management");
+    const to = MOVED[product + "/" + id], section = new URLSearchParams(location.search).get("section");
+    if (to) router.replace((!id && section && OLD_LINKS.management[section]) || to + location.search);
   }, [product, id, router]);
-  const visit = (section: string) => { if (mayLeave()) router.push(OLD_LINKS.management[section] ?? "/management"); };
+  const visit = (section: string) => { if (mayLeave()) router.push(OLD_LINKS.management[section] ?? "/system"); };
   if (!token) return null;
+  if (!View) return <p className="muted">Opening…</p>;
   return <Guard key={product + "/" + id}><Suspense fallback={<section className="panel"><div className="empty">Loading…</div></section>}><View {...{ token, visit, go: visit }} /></Suspense></Guard>;
 }
