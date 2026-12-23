@@ -1,0 +1,25 @@
+[Unit]
+Description=Hotel gateway security (app control, threat blocking, device isolation)
+After=network-online.target network-config-service.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=security-service security-engine
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+StateDirectory=security-service
+Environment=SECURITY_SERVICE_SOCKET_PATH=/run/security-service/security.sock
+Environment=SECURITY_STATE_DIR=/var/lib/security-service
+Environment=PORTS_CONFIG_PATH=/etc/network-config-service/ports.json
+ExecStart=/usr/bin/node /opt/security-service/dist/index.js
+Restart=on-failure
+RestartSec=2
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

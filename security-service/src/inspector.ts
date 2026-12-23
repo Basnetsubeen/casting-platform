@@ -1,0 +1,357 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { appRules } from "./apps.js";
+import { CATALOG } from "./catalog.js";
+import { engineConfig, EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
+import { networksOf, type Network, type PortEntry } from "./networks.js";
+import { nftRuleset } from "./nft.js";
+import { DEFAULT_POLICY, inspects, policySchema, type Policy } from "./policy.js";
+import { text, type CommandRunner } from "./runner.js";
+import { RULE_FILES, threatRules } from "./threats.js";
+
+const ENGINE = "/opt/suricata/bin/suricata";
+const UNIT = "security-engine.service";
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+/** The engine reports every 10 seconds. Loading all rules takes well under a minute and a half. */
+const REPORT_GAP = 35_000, START_LIMIT = 90_000;
+/** ET Open has carried tens of thousands of rules for years. Far fewer means a broken download. */
+const MIN_RULES = 5_000;
+const KEEP_EVENTS = 7 * DAY, MAX_EVENTS = 500;
+
+export interface Threat {
+  id: number; at: number; last: number; count: number; sid: number; title: string; category: string; severity: string;
+  blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string; port: number | null;
+}
+interface Isolated { mac: string; ip: string | null; until: number; by: "staff" | "automatic"; reason: string }
+const label = z.array(z.string().max(100)).optional();
+const alertEvent = z.object({
+  src_ip: z.ipv4(), dest_ip: z.ipv4(), dest_port: z.number().int().optional(),
+  alert: z.object({
+    action: z.string(), signature_id: z.number().int(), signature: z.string().max(300), category: z.string().max(200),
+    metadata: z.object({ app: label, net: label, signature_severity: label, confidence: label }).optional(),
+  }),
+});
+const statsEvent = z.object({ stats: z.object({
+  decoder: z.object({ pkts: z.number(), bytes: z.number() }),
+  ips: z.object({ blocked: z.number() }).optional(),
+  detect: z.object({ engines: z.array(z.object({ last_reload: z.string(), rules_loaded: z.number(), rules_failed: z.number() })) }).optional(),
+}) });
+const saved = z.object({
+  policy: policySchema.catch(DEFAULT_POLICY),
+  threats: z.array(z.custom<Threat>()).catch(() => []),
+  apps: z.record(z.string(), z.number()).catch(() => ({})),
+  isolated: z.array(z.custom<Isolated>()).catch(() => []),
+  rules: z.object({ count: z.number(), updated: z.number().nullable(), error: z.string().nullable() }).catch(() => ({ count: 0, updated: null, error: null })),
+});
+
+export class NotFound extends Error {}
+export class Invalid extends Error {}
+
+function inside(ip: string, subnet: string) {
+  const number = (a: string) => a.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+  const [base, bits] = subnet.split("/"), size = 2 ** (32 - Number(bits));
+  return Math.floor(number(ip) / size) === Math.floor(number(base) / size);
+}
+
+export class Inspector {
+  private state = saved.parse({});
+  private networks: Network[] = [];
+  private wans: string[] = [];
+  private queue: Promise<unknown> = Promise.resolve();
+  private error: string | null = null;
+  private stats: { at: number; packets: number; bytes: number; blocked: number; loaded: number; failed: number; version: string; mbps: number | null } | null = null;
+  private startedAt = 0;
+  private active = false;
+  /** Set while the engine loads changed rules: when it was asked, and the rules it had. */
+  private reload: { at: number; from: string } | null = null;
+  private lastTry = 0;
+  private automatic: number[] = [];
+  private readonly queues: number;
+
+  constructor(private readonly runner: CommandRunner, private readonly readPorts: () => Promise<PortEntry[]>, private readonly opts: {
+    stateDir: string; now: () => number; download: () => Promise<Buffer>; cpus: number; socket?: string;
+  }) {
+    this.queues = Math.min(8, Math.max(1, Math.floor(opts.cpus / 2)));
+  }
+
+  private file = (...parts: string[]) => path.join(this.opts.stateDir, ...parts);
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+  /** Resolves when queued work has finished. */
+  async idle() { await this.queue; }
+
+  async start() {
+    await fs.mkdir(this.file("engine"), { recursive: true });
+    await fs.mkdir(this.file("check"), { recursive: true });
+    const text = await fs.readFile(this.file("state.json"), "utf8").catch(() => "{}");
+    try { this.state = saved.parse(JSON.parse(text)); } catch { console.error("Saved security state could not be read. Starting with inspection off."); }
+    await this.serial(() => this.apply());
+  }
+
+  private saving: Promise<void> = Promise.resolve();
+  /** One write at a time, so two saves can't share the temporary file. */
+  private save() {
+    const next = this.saving.catch(() => undefined).then(() => this.write("state.json", JSON.stringify(this.state), 0o600));
+    this.saving = next;
+    return next;
+  }
+  private async write(name: string, content: string, mode = 0o644) {
+    await fs.writeFile(this.file(name + ".tmp"), content, { mode });
+    await fs.rename(this.file(name + ".tmp"), this.file(name));
+  }
+  private async must(cmd: string, args: string[], timeoutMs = 10_000) {
+    const result = await this.runner.run(cmd, args, { timeoutMs });
+    if (result.code !== 0) throw Error(`${path.basename(cmd)} failed: ${(result.stderr || text(result)).split("\n").find((l) => /error|E:/i.test(l))?.slice(0, 300) ?? "no reason given"}`);
+    return result;
+  }
+
+  private get on() { return inspects(this.state.policy, this.networks.map((n) => n.id)); }
+
+  /** Makes the engine and the firewall match the policy. Runs inside serial(). */
+  private async apply() {
+    try {
+      ({ networks: this.networks, wans: this.wans } = networksOf(await this.readPorts()));
+      if (!this.on) {
+        await this.firewall();
+        if (this.active || (await this.runner.run("systemctl", ["is-active", "--quiet", UNIT])).code === 0)
+          await this.must("systemctl", ["stop", UNIT], 60_000);
+        this.active = false;
+        this.stats = this.reload = null;
+      } else {
+        await this.engine();
+        await this.firewall();
+      }
+      this.error = null;
+    } catch (error) {
+      this.error = (error as Error).message + ". The last working settings were kept.";
+      console.error(this.error);
+    }
+  }
+
+  private async engine() {
+    const { policy } = this.state;
+    const live = this.file("engine"), check = this.file("check");
+    const threats = policy.threats === "off" ? "" : await this.buildThreats(policy.threats);
+    const next = {
+      "suricata.yaml": engineConfig(this.networks, policy, live, this.opts.socket ?? EVENTS_SOCKET_DEFAULT),
+      "apps.rules": appRules(policy, this.networks),
+      "threats.rules": threats,
+      env: `QUEUES=0:${this.queues - 1}\n`,
+    };
+    const changed: string[] = [];
+    for (const [name, content] of Object.entries(next))
+      if ((await fs.readFile(path.join(live, name), "utf8").catch(() => null)) !== content) changed.push(name);
+    for (const name of changed) await fs.writeFile(path.join(check, name), next[name as keyof typeof next]);
+    // The engine tests each changed file itself before anything live is replaced.
+    const config = path.join(changed.includes("suricata.yaml") ? check : live, "suricata.yaml");
+    const rules = ["apps.rules", "threats.rules"].filter((name) => changed.includes(name));
+    for (const name of rules.length || !changed.length ? rules : ["apps.rules"])
+      await this.must(ENGINE, ["-T", "-c", config, "-S", path.join(changed.includes(name) ? check : live, name)], 120_000);
+    for (const name of changed) await fs.rename(path.join(check, name), path.join(live, name));
+    const running = this.active || (await this.runner.run("systemctl", ["is-active", "--quiet", UNIT])).code === 0;
+    if (!this.active || !running || changed.includes("suricata.yaml") || changed.includes("env")) {
+      this.stats = this.reload = null;
+      this.startedAt = this.opts.now();
+      await this.must("systemctl", ["restart", UNIT], 120_000);
+      this.startedAt = this.opts.now();
+      this.active = true;
+    } else if (rules.length) {
+      // The engine answers at once and loads in the background. Its reports say which rules it uses.
+      this.reload = { at: this.opts.now(), from: this.stats?.version ?? "" };
+      await this.must("systemctl", ["reload", UNIT], 30_000);
+    }
+  }
+
+  private async firewall() {
+    const now = this.opts.now();
+    this.state.isolated = this.state.isolated.filter((d) => d.until > now);
+    await this.write("security.nft", nftRuleset({
+      networks: this.networks, wans: this.wans, queues: this.queues, policy: this.state.policy,
+      isolated: this.state.isolated.map((d) => ({ mac: d.mac, seconds: Math.max(1, Math.ceil((d.until - now) / 1000)) })),
+    }));
+    await this.must("nft", ["-f", this.file("security.nft")]);
+  }
+
+  /** Threat rules for the chosen mode, from the downloaded archive. Fetches it the first time. */
+  private async buildThreats(mode: "watch" | "block"): Promise<string> {
+    if (!this.state.rules.updated) await this.fetchRules().catch(() => undefined);
+    if (!this.state.rules.updated) return "";
+    const { text: rules, count } = threatRules(await this.unpack("rules.tar.gz"), mode, this.state.policy.ignored);
+    this.state.rules.count = count;
+    return rules;
+  }
+  private async unpack(name: string) {
+    // Straight to memory: nothing in the archive is ever written to disk.
+    return text(await this.must("tar", ["-xzOf", this.file(name), "--wildcards", ...RULE_FILES.map((f) => "*/" + f)], 30_000));
+  }
+  private async fetchRules() {
+    this.lastTry = this.opts.now();
+    try {
+      await fs.writeFile(this.file("rules.new"), await this.opts.download());
+      const { count } = threatRules(await this.unpack("rules.new"), "watch", []);
+      if (count < MIN_RULES) throw Error(`only ${count} usable rules arrived`);
+      await fs.rename(this.file("rules.new"), this.file("rules.tar.gz"));
+      this.state.rules = { count, updated: this.opts.now(), error: null };
+    } catch (error) {
+      this.state.rules.error = `Update failed: ${(error as Error).message}. ${this.state.rules.updated ? "The previous rules were kept." : "No threat rules are loaded yet."}`;
+      throw error;
+    } finally { await this.save(); }
+  }
+
+  updateRules() {
+    return this.serial(async () => {
+      await this.fetchRules().then(() => this.apply(), () => undefined);
+      await this.save();
+    });
+  }
+
+  async setPolicy(input: unknown) {
+    const parsed = policySchema.safeParse(input);
+    if (!parsed.success) throw new Invalid(parsed.error.issues.map((i) => i.message).join("; "));
+    const unknown = Object.keys(parsed.data.networks).filter((id) => !this.networks.some((n) => n.id === id) && !this.state.policy.networks[id]);
+    if (unknown.length) throw new Invalid("Unknown network: " + unknown.join(", "));
+    this.state.policy = parsed.data;
+    await this.save();
+    // Loading the rules can take most of a minute, so the caller watches status instead of waiting.
+    this.pending++;
+    void this.serial(() => this.apply()).finally(() => { this.pending--; void this.save(); });
+  }
+  private pending = 0;
+
+  /** Every 30 seconds: follow port changes, put back a removed table and refresh old rules. */
+  async tick() {
+    await this.serial(async () => {
+      const { networks, wans } = networksOf(await this.readPorts());
+      const moved = JSON.stringify([networks, wans]) !== JSON.stringify([this.networks, this.wans]);
+      if (moved || (await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"])).code !== 0) await this.apply();
+      const before = this.state.isolated.length;
+      this.state.isolated = this.state.isolated.filter((d) => d.until > this.opts.now());
+      if (before !== this.state.isolated.length) await this.save();
+    });
+    const now = this.opts.now();
+    if (this.state.policy.threats !== "off" && now - (this.state.rules.updated ?? 0) > DAY && now - this.lastTry > HOUR) await this.updateRules();
+  }
+
+  private async neighbours() {
+    const result = await this.runner.run("ip", ["-j", "-4", "neigh", "show"]);
+    const rows = z.array(z.object({ dst: z.string(), lladdr: z.string().optional() })).safeParse(result.code === 0 ? JSON.parse(text(result) || "[]") : []);
+    return rows.success ? rows.data : [];
+  }
+  private async macOf(ip: string) {
+    return (await this.neighbours()).find((n) => n.dst === ip)?.lladdr?.toLowerCase() ?? null;
+  }
+
+  async isolate(target: { ip?: string; mac?: string }, minutes: number, by: Isolated["by"] = "staff", reason = "Chosen by staff") {
+    const { ip } = target;
+    if (ip && !this.networks.some((n) => inside(ip, n.subnet))) throw new NotFound("That address isn't on a hotel network.");
+    const mac = target.mac ?? (ip && (await this.macOf(ip)));
+    if (!mac) throw new NotFound("That device isn't connected now.");
+    await this.serial(async () => {
+      this.state.isolated = [...this.state.isolated.filter((d) => d.mac !== mac), { mac, ip: ip ?? null, until: this.opts.now() + minutes * 60_000, by, reason }];
+      await this.firewall();
+      await this.save();
+    });
+  }
+  release(mac: string) {
+    return this.serial(async () => {
+      if (!this.state.isolated.some((d) => d.mac === mac)) throw new NotFound("That device isn't isolated.");
+      this.state.isolated = this.state.isolated.filter((d) => d.mac !== mac);
+      await this.firewall();
+      await this.save();
+    });
+  }
+
+  /** The engine closed its connection. systemd restarts it, so it has the usual time to come back. */
+  engineGone() {
+    this.stats = this.reload = null;
+    this.startedAt = this.opts.now();
+  }
+
+  /** One line from the engine. The engine reads hostile traffic, so its reports are checked like any outside input. */
+  async onEvent(line: string) {
+    let data: { event_type?: unknown };
+    try { data = JSON.parse(line); } catch { return; }
+    if (data?.event_type === "stats") {
+      const parsed = statsEvent.safeParse(data);
+      if (!parsed.success) return;
+      const { decoder, ips, detect } = parsed.data.stats, at = this.opts.now(), old = this.stats;
+      const seconds = old ? (at - old.at) / 1000 : 0;
+      this.stats = { at, packets: decoder.pkts, bytes: decoder.bytes, blocked: ips?.blocked ?? 0,
+        version: detect?.engines[0]?.last_reload ?? "",
+        loaded: detect?.engines[0]?.rules_loaded ?? 0, failed: detect?.engines[0]?.rules_failed ?? 0,
+        mbps: old && seconds > 0 && decoder.bytes >= old.bytes ? Math.round(((decoder.bytes - old.bytes) * 8) / seconds / 10_000) / 100 : null };
+      if (this.reload && this.stats.version !== this.reload.from) this.reload = null;
+      else if (this.reload && at - this.reload.at > START_LIMIT) {
+        this.reload = null;
+        this.error = "The engine did not load the new rules. The previous rules are still in use.";
+      }
+      return;
+    }
+    if (data?.event_type !== "alert") return;
+    const parsed = alertEvent.safeParse(data);
+    if (!parsed.success) return;
+    const { src_ip, dest_ip, dest_port, alert } = parsed.data, now = this.opts.now();
+    const app = alert.metadata?.app?.[0], net = alert.metadata?.net?.[0];
+    if (alert.signature_id >= 9_000_000) {
+      // Totals only. Which guest tried which app is nobody's business.
+      if (app && net && (app === "site" || app === "other" || CATALOG.some((a) => a.id === app)) && this.networks.some((n) => n.id === net)) {
+        const key = [Math.floor(now / DAY), net, app].join(" ");
+        this.state.apps[key] = (this.state.apps[key] ?? 0) + 1;
+      }
+      return;
+    }
+    const outgoing = this.networks.find((n) => inside(src_ip, n.subnet));
+    const network = outgoing ?? this.networks.find((n) => inside(dest_ip, n.subnet));
+    if (!network) return;
+    const ip = outgoing ? src_ip : dest_ip, blocked = alert.action === "blocked";
+    const same = this.state.threats.find((t) => t.sid === alert.signature_id && t.device.ip === ip && t.blocked === blocked && now - t.last < 10 * 60_000);
+    const severity = alert.metadata?.signature_severity?.[0] ?? "Unknown";
+    const mac = same?.device.mac ?? (await this.macOf(ip));
+    if (same) { same.count++; same.last = now; }
+    else {
+      this.state.threats.unshift({ id: now * 1000 + (this.state.threats.length % 1000), at: now, last: now, count: 1, sid: alert.signature_id, title: alert.signature, category: alert.category,
+        severity, blocked, outgoing: !!outgoing, network: network.id, device: { ip, mac }, remote: outgoing ? dest_ip : src_ip, port: dest_port ?? null });
+      this.state.threats = this.state.threats.filter((t) => now - t.last < KEEP_EVENTS).slice(0, MAX_EVENTS);
+    }
+    // Only a device that is itself reaching out to something harmful, and only a few times an hour.
+    this.automatic = this.automatic.filter((at) => now - at < HOUR);
+    if (this.state.policy.autoIsolate && outgoing && mac && this.automatic.length < 3 && /^ET (?:MALWARE|MOBILE_MALWARE|COINMINER|WORM) /.test(alert.signature)
+      && ["Major", "Critical"].includes(severity) && alert.metadata?.confidence?.[0] === "High" && !this.state.isolated.some((d) => d.mac === mac)) {
+      this.automatic.push(now);
+      await this.isolate({ ip, mac }, 60, "automatic", alert.signature);
+    }
+  }
+  /** Events arrive one at a time and are saved together. */
+  persist() { return this.save(); }
+
+  events() {
+    const now = this.opts.now(), today = Math.floor(now / DAY);
+    const totals = new Map<string, number>();
+    for (const [key, count] of Object.entries(this.state.apps)) {
+      const [day, network, app] = key.split(" ");
+      if (Number(day) <= today - 7) delete this.state.apps[key];
+      else totals.set(network + " " + app, (totals.get(network + " " + app) ?? 0) + count);
+    }
+    return {
+      threats: this.state.threats.filter((t) => now - t.last < KEEP_EVENTS),
+      apps: [...totals].map(([key, count]) => ({ network: key.split(" ")[0], app: key.split(" ")[1], count })).sort((a, b) => b.count - a.count),
+    };
+  }
+
+  status() {
+    const now = this.opts.now(), { policy, rules, threats } = this.state;
+    const reporting = !!this.stats && now - this.stats.at < REPORT_GAP;
+    const state = !this.on ? "off" : reporting ? "running" : this.stats ? "down" : this.pending || now - this.startedAt < START_LIMIT ? "starting" : "down";
+    return {
+      state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload, error: this.error,
+      policy, networks: this.networks, catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
+      traffic: reporting ? this.stats : null, rules,
+      infected: new Set(threats.filter((t) => t.outgoing && now - t.last < HOUR && ["Major", "Critical"].includes(t.severity)).map((t) => t.device.mac ?? t.device.ip)).size,
+      isolated: this.state.isolated.filter((d) => d.until > now),
+    };
+  }
+}
