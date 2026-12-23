@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "./hotelWebsite.css";
 
 /** Time to read the page first. It also gives the gateway a moment to let a new Wi-Fi guest through. */
 const OPEN_AFTER_MS = 8000;
