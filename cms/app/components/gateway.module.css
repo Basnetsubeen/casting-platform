@@ -34,21 +34,21 @@
   cursor: default;
 }
 .root button:hover:not(:disabled) {
-  border-color: #108980;
+  border-color: var(--accent);
 }
 .root button:focus-visible,
 .root input:focus-visible,
 .root select:focus-visible {
-  outline: 3px solid #0b968d;
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 .root .primary {
   color: white;
-  background: #06665f;
-  border-color: #06665f;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .root .primary:hover:not(:disabled) {
-  background: #084f4a;
+  background: var(--accent-strong);
 }
 .bar,
 .row,
@@ -125,8 +125,8 @@
   border-bottom: 3px solid transparent;
 }
 .tabs button[aria-pressed="true"] {
-  color: #06655f;
-  border-bottom-color: #09867b;
+  color: var(--accent-strong);
+  border-bottom-color: var(--accent);
 }
 .root fieldset {
   padding: 0 0 15px;
@@ -160,7 +160,7 @@
   min-height: 40px;
 }
 .root .check input {
-  accent-color: #077168;
+  accent-color: var(--accent);
   width: 17px;
   height: 17px;
   min-height: 0;
@@ -189,8 +189,8 @@
   color: #78420e;
 }
 .review {
-  background: #f2faf8;
-  border-color: #beded7;
+  background: var(--accent-soft);
+  border-color: #c3d3f5;
 }
 .root pre {
   background: #102536;
@@ -237,13 +237,13 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 18px;
-  background: #f2faf8;
-  border: 1px solid #b6dcd6;
+  background: var(--accent-soft);
+  border: 1px solid #c3d3f5;
   border-radius: 12px;
   overflow-wrap: anywhere;
 }
 .draft strong {
-  color: #06665f;
+  color: var(--accent);
 }
 .draft p {
   margin: 4px 0 0;
