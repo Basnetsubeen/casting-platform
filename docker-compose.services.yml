@@ -12,6 +12,8 @@ x-limits: &limits
   init: true
 services:
   backend:
+    # The service sockets are private to the services' own user, so root needs this one power back.
+    cap_add: [DAC_OVERRIDE]
     volumes:
       - radius-control:/run/catalog/radius:ro
       - snmp-control:/run/catalog/snmp:ro

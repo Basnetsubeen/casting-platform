@@ -6,8 +6,8 @@ Last updated: 2026-12-23
 
 ## Current state
 
-- PRs #1 to #18 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
-- Branch `security-hardening` adds [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
+- PRs #1 to #19 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- PR #19 (`security-hardening`) added [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
 - PR #18 (`staged-rollout`, on top of `combine-staff-alerts`) added [staged publishing](FLEET.md#send-to-a-few-hotels-first), [casting across hotels](FLEET.md#casting-across-hotels), [website names before sign-in and hotel DNS](PROPERTY_NETWORK_AND_CASTING.md) sandboxed host services, container log limits, weak Wi-Fi status, gateway settings export and import, and a gateway connection test.
@@ -36,6 +36,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- Containers run without root's file powers. A socket owned by another user then fails with EACCES while `/health` stays green. Run `deployment/services/check.sh --disposable` after changing container powers.
 - A new guest, TV or tablet route must be added to `DEVICE_ROUTES` in `backend/src/shield.ts`, or those devices get 403.
 - The API judges visitors by address. `cms/client-address.cjs` stamps the real one, so keep it preloaded wherever the console runs.
 - Hub actions for site staff run through the hotel's own routes using single-use in-process relay tokens (`relayTokens` in `auth.ts`). Add a new action in `fleet/site-actions.ts` and `fleet/delegate.ts`.
