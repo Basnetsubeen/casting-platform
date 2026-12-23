@@ -67,19 +67,3 @@ export type PublicUser = {
   passwordLogin?: boolean;
   ssoLinked?: boolean;
 };
-
-export type Workspace = "overview" | "devices" | "operations" | "content" | "configuration";
-
-/** A workspace is shown when the user has any one of these. */
-export const WORKSPACE_PERMISSIONS: Record<Workspace, Permission[]> = {
-  overview: [],
-  devices: ["devices.view"],
-  operations: ["system.view", "guests.manage"],
-  content: ["content.manage"],
-  configuration: ["config.manage", "network.manage", "users.manage"],
-};
-
-export function canOpen(user: PublicUser | null, workspace: Workspace): boolean {
-  const needed = WORKSPACE_PERMISSIONS[workspace];
-  return needed.length === 0 || needed.some((p) => user?.permissions.includes(p));
-}

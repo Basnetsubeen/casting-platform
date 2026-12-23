@@ -12,7 +12,7 @@ type Select = { roomNumbers: string[] } | { from: number; to: number } | { prefi
 
 const NOT_PUBLISHED = "Not published — these rooms show the default";
 
-/** Console → TV assignments: which class each room (and each individual TV) uses. */
+/** TV and IPTV → Room assignments: which class each room (and each individual TV) uses. */
 export default function AssignmentsPanel({ token, canViewDevices }: { token: string; canViewDevices: boolean }) {
   const [rooms, setRooms] = useState<RoomRow[]>([]);
   const [overrides, setOverrides] = useState<Override[]>([]);
@@ -118,10 +118,7 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div>
-        <h2 style={{ marginTop: 0, marginBottom: 4 }}>TV assignments</h2>
-        <p className="muted" style={{ margin: 0 }}>Choose which class each room&apos;s TVs use. A single TV can override its room.</p>
-      </div>
+      <p className="muted" style={{ margin: 0 }}>A single TV can use its own class instead of the room’s.</p>
       {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
 
       <section className="panel">
@@ -179,7 +176,7 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
               <span className="muted">{d.roomNumber ? `Room ${d.roomNumber}` : "No room"}</span>
               {picker(`Class for ${d.name}`, ovr(d.id) ?? "", (v) => setTv(d.id, v || null), "Use room's class")}
               <button type="button" className="btn btn-sm" onClick={() => copyLink(tvLink(d))}>Copy TV link</button>
-              {!d.roomNumber && <span className="muted" style={{ fontSize: 13 }}>Set this TV&apos;s room in Devices for room-based content</span>}
+              {!d.roomNumber && <span className="muted" style={{ fontSize: 13 }}>Give this TV a room under TVs to show that room’s content</span>}
             </div>
           ))}
           {manual && (

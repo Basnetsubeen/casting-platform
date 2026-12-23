@@ -98,7 +98,6 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>Media library</h2>
       <p style={{ color: "var(--muted)" }}>
         {lib ? `Used ${size(lib.storage.usedBytes)} · Free ${size(lib.storage.freeBytes)}` : "Loading…"}
       </p>

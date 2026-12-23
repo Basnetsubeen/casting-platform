@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { guardLeaving } from "../../lib/leave";
+import { UNSAVED } from "../tv/types";
 import { api } from "../../lib/api";
 import { backendUrl, tvAppOrigin } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -44,7 +48,8 @@ const isHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s);
 /** Contrast of the brand colour against the portal's white card (button edges, focus ring). */
 const contrastOnWhite = (hex: string) => 1.05 / (luminance(hex) + 0.05);
 
-/** Configuration → Guest Wi-Fi → Portal design: the sign-in page guests see, with a live preview. */
+type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean };
+/** Guest gateway → Captive portals: the sign-in page guests see, with a live preview. */
 export default function PortalDesignPanel() {
   const { token } = useCmsAuth();
   const [form, setForm] = useState<PortalSettings | null>(null);
@@ -57,6 +62,8 @@ export default function PortalDesignPanel() {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saved, setSaved] = useState<PortalSettings | null>(null);
   const [designIndex,selectNetwork]=useState(-1);
+  const [networks, setNetworks] = useState<GuestNetwork[]>([]);
+  const wanted = useSearchParams().get("network");
   const [tab, setTab] = useState("Style");
   const [connected, setConnected] = useState(false);
   const [previewMethod, setPreviewMethod] = useState<PortalSettings["primaryMethod"] | "">("");
@@ -77,16 +84,20 @@ export default function PortalDesignPanel() {
   }, [loaded]);
 
   useEffect(() => {
+    guardLeaving(dirty ? UNSAVED : null);
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    return () => { guardLeaving(null); window.removeEventListener("beforeunload", warn); };
   }, [dirty]);
 
   useEffect(() => {
     if (!token) return;
-    Promise.all([api<PortalSettings>(token, "/api/wifi/portal"), api<Plan[]>(token, "/api/wifi/plans")]).then(
-      ([s, plans]) => {
+    // The page still opens when the gateway can’t list its networks.
+    Promise.all([api<PortalSettings>(token, "/api/wifi/portal"), api<Plan[]>(token, "/api/wifi/plans"), api<GuestNetwork[]>(token, "/api/wifi/networks").catch(() => [])]).then(
+      ([s, plans, nets]) => {
+        setNetworks(nets);
+        selectNetwork((s.networkDesigns ?? []).findIndex((d) => d.network === wanted || nets.some((n) => n.id === wanted && n.subnet === d.subnet)));
         setSaved(s);
         setForm(s);
         setPlans(plans.filter((p) => p.active));
@@ -126,6 +137,8 @@ export default function PortalDesignPanel() {
     return message ? <p className="notice notice-error">{message.text}</p> : <div className="empty">Loading…</div>;
   }
 
+  const used = (id: string) => !!form.networkDesigns?.some((d) => d.network === id);
+  const nameOf = (d: NonNullable<PortalSettings["networkDesigns"]>[number]) => { const n = networks.find((v) => v.id === d.network); return n ? n.name + " · " + n.subnet : d.network ? "Removed network" : d.subnet || "New page"; };
   const set = <K extends keyof PortalSettings>(key: K, value: PortalSettings[K]) => {
     if (key === "primaryMethod" || key.startsWith("method")) setPreviewMethod("");
     setForm((f) => f && { ...f, [key]: value });
@@ -200,13 +213,13 @@ export default function PortalDesignPanel() {
         </div>
         <fieldset disabled={busy} className="ps-options">
         <section hidden={tab !== "Style"} data-tab="Style">
-          <details>
-            <summary>Network-specific pages · {form.networkDesigns?.length ?? 0}</summary>
-            <p>Match the guest’s source IPv4 address. The most specific subnet wins. Other guests see the default page. Sign-in rules, plans and rates stay the same.</p>
+          <details open={!!wanted || undefined}>
+            <summary>Pages for one network · {form.networkDesigns?.length ?? 0}</summary>
+            <p>Give a guest network its own page and way to sign in. Networks without one show the hotel’s default page. <Link href="/management/networks">Networks and VLANs</Link></p>
             <label>Live preview
               <select className="input" value={designIndex} onChange={e=>selectNetwork(Number(e.target.value))}>
-                <option value={-1}>Default design</option>
-                {form.networkDesigns?.map((d,i)=><option key={i} value={i}>{d.networkName} · {d.subnet}</option>)}
+                <option value={-1}>Hotel default</option>
+                {form.networkDesigns?.map((d,i)=><option key={i} value={i}>{nameOf(d)}</option>)}
               </select>
             </label>
             {form.networkDesigns?.map((row,i)=>{
@@ -214,9 +227,13 @@ export default function PortalDesignPanel() {
                 set("networkDesigns",form.networkDesigns!.map((r,j)=>j===i?{...r,...patch}:r)); selectNetwork(i);
               };
               return <fieldset key={i} style={{display:"grid",gap:10,margin:"16px 0",borderLeft:"4px solid "+row.brandColor,padding:12}}>
-                <legend>Network {i+1}</legend>
-                {(["subnet","networkName","headline","welcomeText","brandColor"] as const).map((key,j)=>
-                  <label key={key}>{["Source subnet","Network name","Headline","Welcome message","Brand colour"][j]}
+                <legend>{nameOf(row)}</legend>
+                <label>Guest network<select className="input" value={row.network ?? "custom"} onChange={e=>{ const n=networks.find(v=>v.id===e.target.value); edit(n?{network:n.id,subnet:n.subnet}:{network:undefined}); }}>
+                  {networks.map(n=><option key={n.id} value={n.id} disabled={form.networkDesigns!.some((d,j)=>j!==i&&d.network===n.id)}>{n.name} · {n.subnet}</option>)}
+                  {row.network && !networks.some(n=>n.id===row.network) && <option value={row.network}>A network that was removed</option>}
+                  <option value="custom">Part of a network, by address…</option></select></label>
+                {(["subnet","networkName","headline","welcomeText","brandColor"] as const).map((key,j)=> key==="subnet" && row.network ? null :
+                  <label key={key}>{["Guest addresses","Name guests see","Headline","Welcome message","Brand colour"][j]}
                     <input className="input" value={row[key]} type={key==="brandColor"?"color":"text"}
                       maxLength={[18,32,64,300,7][j]} placeholder={j===0?"10.10.20.128/25":undefined}
                       onChange={e=>edit({[key]:e.target.value})}/></label>)}
@@ -236,9 +253,10 @@ export default function PortalDesignPanel() {
             <button className="btn" type="button" disabled={(form.networkDesigns?.length ?? 0)>=32}
               onClick={()=>{
                 const {networkName,headline,welcomeText,brandColor,theme,layout}=form;
+                const free=networks.find(n=>n.id===wanted&&!used(n.id))??networks.find(n=>!used(n.id));
                 selectNetwork(form.networkDesigns?.length ?? 0);
-                set("networkDesigns",[...(form.networkDesigns ?? []),{subnet:"",networkName,headline,welcomeText,brandColor,theme,layout}]);
-              }}>Add network page</button>
+                set("networkDesigns",[...(form.networkDesigns ?? []),{...(free?{network:free.id,subnet:free.subnet}:{subnet:""}),networkName:free?.name.slice(0,32)??networkName,headline,welcomeText,brandColor,theme,layout}]);
+              }}>Add a page for a network</button>
           </details>
           <h2>Choose a look</h2>
           <div className="ps-looks">

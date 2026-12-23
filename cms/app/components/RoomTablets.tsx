@@ -95,8 +95,7 @@ export default function RoomTablets({ token }: { token: string }) {
   const visible = rooms.filter(r => matches(r, filter) && r.roomNumber.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => b.requests.length - a.requests.length || a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
   const locked = busy || stale;
-  return <section>
-    <h2>Room devices</h2>
+  return <section className="cx-panel">
     <p><a className="btn" href="/tablet/demo" target="_blank" rel="noopener noreferrer">Try interactive demo</a>{" "}
       Explore a simulated room without sending commands to hotel devices.</p>
     {can("tablets.manage") && <p>Enter a one-time code in the hotel app at <strong>/tablet</strong>. Enrolling a replacement disconnects the previous iPad.</p>}

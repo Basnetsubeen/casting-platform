@@ -37,7 +37,7 @@ function PolicyList() {
   const set = (change: (v: Rule) => void) => update((x) => change(x.rules[i]));
   const toInternet = (v: Rule) => lines(d).some((p) => p.portId === v.to);
   // Counters belong to the running order, so they are only shown for a policy that hasn't changed or moved.
-  const hits = (v: Rule, k: number) => JSON.stringify(state!.config.rules[k]) !== JSON.stringify(v) ? "Not applied" : v.off ? "Off" : !live?.policies ? "—" : live.policies[k + 1] ? live.policies[k + 1].packets.toLocaleString() + " · " + bytes(live.policies[k + 1].bytes) : "0";
+  const hits = (v: Rule, k: number) => JSON.stringify(state!.config.rules[k]) !== JSON.stringify(v) ? "Not applied" : v.off ? "Off" : !live?.policies ? "—" : live.policies[k] ? live.policies[k].packets.toLocaleString() + " · " + bytes(live.policies[k].bytes) : "0";
   const move = (k: number, by: number) => update((x) => { const [v] = x.rules.splice(k, 1); x.rules.splice(k + by, 0, v); });
   const open = networksOf(d).filter((n) => n.internet), shut = networksOf(d).filter((n) => !n.internet && n.role !== "PMS");
   return <>

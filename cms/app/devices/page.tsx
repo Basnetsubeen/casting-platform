@@ -1,12 +1,5 @@
-"use client";
+import OldLink from "../components/console/OldLink";
 
-import AuthGate from "../components/AuthGate";
-import DevicesWorkspace from "../components/DevicesWorkspace";
-
-export default function DevicesPage() {
-  return (
-    <AuthGate>
-      <DevicesWorkspace />
-    </AuthGate>
-  );
+export default function Page() {
+  return <OldLink workspace="devices" />;
 }

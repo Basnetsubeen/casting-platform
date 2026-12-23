@@ -10,7 +10,7 @@ const OHIP_DEFAULT: OhipCfg = { gatewayUrl: "", clientId: "", appKey: "", hotelI
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Never");
 const stateClass = (s: PmsStatus["state"]) => (s === "connected" ? "status-online" : s === "connecting" ? "status-degraded" : s === "error" ? "status-offline" : "");
 
-/** Operations → PMS and integrations: pick the interface, set it up, test it, watch it. */
+/** Management → Property system: pick the interface, set it up, test it, watch it. */
 export default function PmsPanel() {
   const { token } = useCmsAuth();
   const [cfg, setCfg] = useState<PmsConfig | null>(null);

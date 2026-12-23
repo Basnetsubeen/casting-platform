@@ -214,7 +214,7 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
   return (
     <div className={styles.board}>
       <header className={styles.header}>
-        <h1>Property operations</h1>
+        <span>{s ? "Updated " + stamp(s.at) : "Reading the server…"}</span>
         <div>
           <select
             aria-label="Dashboard refresh interval"
@@ -343,58 +343,6 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
           </div>
         </section>
       </div>
-      <section className={styles.launch}>
-        <h3>Quick actions</h3>
-        <div>
-          {can("devices.view") && (
-            <Link href="/devices">
-              <MonitorPlay />
-              TVs &amp; receivers
-            </Link>
-          )}
-          {content && (
-            <>
-              <button onClick={() => go("iptv")}>
-                <Radio />
-                IPTV &amp; radio
-              </button>
-              <Link href="/admin?section=tv-home">
-                <PanelTop />
-                TV home
-              </Link>
-              <button onClick={() => go("landing")}>
-                <Cast />
-                Casting page
-              </button>
-            </>
-          )}
-          {guest && (
-            <>
-              <button onClick={() => go("room-tablets")}>
-                <Tablet />
-                Room devices
-              </button>
-              <button onClick={() => go("guest-list")}>
-                <Users />
-                Guests &amp; rooms
-              </button>
-              <button onClick={() => go("wake-up-calls")}>
-                <AlarmClock />
-                Wake-up calls
-              </button>
-            </>
-          )}
-          <button onClick={() => go("network-iptv")}>
-            <Network />
-            Network
-          </button>
-          <button onClick={() => go("backend-detail")}>
-            <Server />
-            Server details
-          </button>
-        </div>
-      </section>
-      <BackupStatusPanel token={token} />
     </div>
   );
 }

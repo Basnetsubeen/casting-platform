@@ -43,8 +43,7 @@ export default function SurveyPanel({ token }: { token: string }) {
   }
   const setQ = (i: number, v: string) => setQuestions(qs => qs.map((q, j) => j === i ? v : q));
   const valid = title.trim() && questions.every(q => q.trim());
-  return <section>
-    <h2>Guest survey</h2>
+  return <section className="cx-panel">
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>Loading survey…</p>}
     {data && <>

@@ -36,8 +36,7 @@ export default function RequestOptionsPanel({ token }: { token: string }) {
     const [x, y] = a.sortOrder === b.sortOrder ? [b.sortOrder + by, b.sortOrder] : [b.sortOrder, a.sortOrder];
     return run([one(a.id), { method: "PUT", body: { sortOrder: x } }], [one(b.id), { method: "PUT", body: { sortOrder: y } }]);
   };
-  return <section>
-    <h2>Guest requests</h2>
+  return <section className="cx-panel">
     <p>The requests guests can send from the room iPad and TV, in this order.</p>
     {error && <p role="alert">{error}</p>}
     {!rows && !error && <p>Loading requests…</p>}

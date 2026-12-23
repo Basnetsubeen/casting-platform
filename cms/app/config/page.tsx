@@ -1,12 +1,5 @@
-"use client";
+import OldLink from "../components/console/OldLink";
 
-import AuthGate from "../components/AuthGate";
-import ConfigApp from "../components/ConfigApp";
-
-export default function ConfigPage() {
-  return (
-    <AuthGate>
-      <ConfigApp />
-    </AuthGate>
-  );
+export default function Page() {
+  return <OldLink workspace="config" />;
 }

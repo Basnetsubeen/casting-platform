@@ -21,7 +21,7 @@ type Settings = {
 
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
 
-/** Configuration → Location, weather and flights. Keys are write-only: the backend only says whether one is set. */
+/** Management → Location and weather. Keys are write-only: the backend only says whether one is set. */
 export default function LocalInfoPanel() {
   const { token } = useCmsAuth();
   const [saved, setSaved] = useState<Settings | null>(null);
@@ -103,10 +103,9 @@ export default function LocalInfoPanel() {
   return (
     <div style={{ maxWidth: 760, display: "grid", gap: 20 }}>
       <div>
-        <h2 style={{ marginTop: 0 }}>Location, weather and flights</h2>
         <p style={{ color: "var(--muted)", margin: 0 }}>
           The TV shows local weather and the nearest airport's flights from the hotel's location. Add the
-          Weather &amp; flights tile to a class under Guest content → TV home.
+          Weather &amp; flights tile to a class under TV and IPTV → Classes.
         </p>
       </div>
 

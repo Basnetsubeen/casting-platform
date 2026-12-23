@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { addNetwork, address, defaultPool, freeSubnet, freeVlan, networksOf, portNumber, removeNetwork, ROLES, setVlan, settingsOf, SUBNET, usedBy, type NetSettings, type NewNetwork } from "../../lib/gateway";
-import { usePortalPages } from "../wifi/usePortalPages";
+import usePortalPages from "../wifi/usePortalPages";
 import Drawer from "../Drawer";
 import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
@@ -35,7 +35,7 @@ function NetworkList({ guest }: { guest: boolean }) {
           <td className="mono">{range(v.settings) ?? (v.role === "HOTSPOT" && SUBNET.test(v.subnet) ? address(v.subnet, 10) + " – " + address(v.subnet, -6) : <span className="muted">Off</span>)}</td>
           <td>{v.role === "PMS" ? <span className="muted">Never</span> : v.internet ? "Yes" : <span className="muted">No</span>}</td>
           <td onClick={(e) => e.stopPropagation()}>{v.role !== "HOTSPOT" ? <span className="muted">—</span> : !active(v.id) ? <span className="muted">After you apply</span>
-            : <Link href={"/gateway/portals?network=" + v.id}>{pages?.find((p) => p.network === v.id || p.subnet === v.subnet)?.name ?? "Hotel default"}</Link>}</td>
+            : <Link href={"/gateway/portals?network=" + v.id}>{pages?.find((p) => p.network === v.id || p.subnet === v.subnet)?.networkName ?? "Hotel default"}</Link>}</td>
         </tr>)}
       </Table>
     </Panel>

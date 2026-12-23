@@ -20,8 +20,8 @@ const freeName = (base: string, taken: string[]) => {
   return n;
 };
 
-/** Content → TV home: classes and themes on the left, the selected one's editor on the right. */
-export default function TvHomePanel({ token, onDirty }: { token: string; onDirty?: (dirty: boolean) => void }) {
+/** Classes or themes on the left, the selected one's editor on the right. */
+export default function TvHomePanel({ token, kind: view, onDirty }: { token: string; kind: "class" | "theme"; onDirty?: (dirty: boolean) => void }) {
   const [classes, setClasses] = useState<ClassOut[]>([]);
   const [themes, setThemes] = useState<ThemeOut[]>([]);
   const [sel, setSel] = useState<Sel>(null);
@@ -43,12 +43,13 @@ export default function TvHomePanel({ token, onDirty }: { token: string; onDirty
       const [c, t] = await Promise.all([api<ClassOut[]>(token, "/api/tv/classes"), api<ThemeOut[]>(token, "/api/tv/themes")]);
       setClasses(c);
       setThemes(t);
-      setSel((s) => s ?? (c[0] ? { kind: "class", id: c[0].id } : null));
+      const first = (view === "class" ? c : t)[0];
+      setSel((s) => s ?? (first ? { kind: view, id: first.id } : null));
       setMsg(note ? { ok: true, text: note } : null);
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     }
-  }, [token]);
+  }, [token, view]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -118,25 +119,22 @@ export default function TvHomePanel({ token, onDirty }: { token: string; onDirty
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div className="op-hero">
-        <span className="op-kicker">Guest experience</span><h1>TV home</h1>
-        <p>{classes.length} {classes.length === 1 ? "class" : "classes"} · {themes.length} {themes.length === 1 ? "theme" : "themes"} · Publish a class to update the TVs assigned to it.</p>
-      </div>
+      {view === "class" && <p className="muted" style={{ margin: 0 }}>Publish a class to update the TVs that use it.</p>}
       {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
       <div className="op-studio" style={{ display: "grid", gridTemplateColumns: "minmax(240px, 300px) minmax(0,1fr)", gap: 16, alignItems: "start" }}>
         <div style={{ display: "grid", gap: 16 }}>
-          {list("class", "Classes", classes, (c) => (
+          {view === "class" && list("class", "Classes", classes, (c) => (
             <>
               <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>{c.rooms} {c.rooms === 1 ? "room" : "rooms"}</span>
               {c.isDefault && <span style={badge}>Default</span>}
             </>
           ))}
-          {list("theme", "Themes", themes, () => null)}
+          {view === "theme" && list("theme", "Themes", themes, () => null)}
         </div>
         <div>
           {selClass && <ClassEditor key={`${selClass.id}:${selClass.version}`} token={token} cls={selClass} themes={themes} onChanged={load} onDirty={setDirty} />}
           {selTheme && <ThemeEditor key={`${selTheme.id}:${selTheme.version}`} token={token} theme={selTheme} onChanged={load} onDirty={setDirty} />}
-          {!selClass && !selTheme && <div className="empty">Pick a class or theme to edit.</div>}
+          {!selClass && !selTheme && <div className="empty">{view === "class" ? "Pick a class to edit." : "Pick a theme to edit."}</div>}
         </div>
       </div>
     </div>

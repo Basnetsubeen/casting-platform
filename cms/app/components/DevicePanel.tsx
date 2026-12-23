@@ -46,7 +46,7 @@ function InternetDay({ history }: { history: Bucket[] }) {
   </figure>;
 }
 
-/** Configuration → Device and ports: the same light and port states a person sees standing at the device. */
+/** Management → Ports, light and console: the same light and port states a person sees standing at the device. */
 export default function DevicePanel({ token }: { token: string }) {
   const [data, setData] = useState<Data | null>(null);
   const [chosen, setChosen] = useState("");

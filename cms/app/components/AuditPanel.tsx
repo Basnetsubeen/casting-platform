@@ -29,7 +29,6 @@ export default function AuditPanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Audit log</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Sign-ins and every change made through the console</div>
         </div>
         <select className="select" aria-label="Filter by user" value={who} onChange={(e) => setWho(e.target.value)}>
