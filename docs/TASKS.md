@@ -4,7 +4,7 @@ Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and `hotel-website` builds on it to open each hotel's website after TV pairing and Wi-Fi sign-in. See [protection layers](SECURITY_REVIEW.md#protection-layers).
+PRs #1 to #22 are merged. PR #21 fixes the casting QR link, and PR #22 opens each hotel's website after TV pairing and Wi-Fi sign-in. See [protection layers](SECURITY_REVIEW.md#protection-layers).
 
 ## Before deploying
 
@@ -32,9 +32,10 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 
 - [ ] Real room TVs and iPads
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
+- [x] Images built from `main` passed the same 57 checks on 2026-12-23, at `48b42ab` (PRs #1 to #20) and `71f2421` (PRs #1 to #22). The second also passed a check that a hotel website saves, refuses unsafe addresses and reaches a guest device. Its emulator had 1.25 GB of memory
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
-- [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
+- [x] An image that includes the `staged-rollout` host services, built from `main`
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
 - [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
