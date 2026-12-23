@@ -6,13 +6,12 @@ export function buildPairingUrl(
   roomNumber: string,
   pairingCode: string,
 ): string {
-  const host = data.pairingSiteHost?.trim();
-  if (host) {
-    const cleaned = host.replace(/^https?:\/\//, "");
-    const isLocal =
-      cleaned.startsWith("localhost") || cleaned.startsWith("127.0.0.1");
-    const proto = isLocal ? "http" : "https";
-    return `${proto}://${cleaned}/?pair=1&room=${encodeURIComponent(roomNumber)}&code=${encodeURIComponent(pairingCode)}`;
-  }
-  return `${window.location.origin}/?pair=1&room=${encodeURIComponent(roomNumber)}&code=${encodeURIComponent(pairingCode)}`;
+  const host = data.pairingSiteHost?.trim().replace(/\/+$/, "");
+  return `${host ? pairingOrigin(host) : window.location.origin}/?pair=1&room=${encodeURIComponent(roomNumber)}&code=${encodeURIComponent(pairingCode)}`;
+}
+
+/** Keeps a typed http(s)://. A bare IP address or localhost has no certificate, so only site names get https. Same rule in cms/app/tablet/Stay.tsx. */
+function pairingOrigin(host: string): string {
+  if (/^https?:\/\//i.test(host)) return host;
+  return `${/^(localhost|[\d.]+)(:\d+)?$/i.test(host) ? "http" : "https"}://${host}`;
 }
