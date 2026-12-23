@@ -300,7 +300,13 @@ To try it on a spare computer from a USB drive, follow [USB_TEST.md](USB_TEST.md
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,
 `network-config-service`, SSH, all baked in — and boots it under QEMU to prove it really works.
-**This is slow** (60–90+ minutes for a full build+boot cycle) and needs specific local tooling.
+
+**Don't build or test it on a Mac if you can avoid it.** An Apple chip has to imitate an Intel one, so a build takes about an hour, and a Docker with little memory can freeze the test. Use a real Intel machine:
+
+- **On GitHub:** push the commit to a branch named `image-test/<anything>`. The [Appliance image](../.github/workflows/image.yml) job builds it, starts it from a USB drive with UEFI, runs every boot check and tries to break in from the guest port. It uses throwaway passwords and doesn't keep the image.
+- **On your own Intel Linux computer** with Docker: run the same `build.sh` command as below. Use this for images with real passwords. Never put those on GitHub, because this repository is public.
+
+For many hotels, don't build one image each. Use the [A/B release](../os-image/ab/README.md): one signed image without passwords, and each hotel's keys are added to its own disk afterwards.
 
 ### Prerequisites
 ```bash

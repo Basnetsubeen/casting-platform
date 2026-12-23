@@ -56,6 +56,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
 - macOS cannot bind-mount host service sockets. Use the `*_URL` settings.
+- Images build and boot-test on GitHub's Intel machines from a branch named `image-test/*`. On this Mac the same work takes hours, and Docker's 4 GB of memory ran out and froze the test on 2026-12-23.
 - live-build can't add GRUB to an `hdd` image. `os-image/add-uefi.sh` adds it to the finished image instead, and copies the start options from the BIOS menu.
 - An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
