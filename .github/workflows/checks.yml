@@ -40,6 +40,8 @@ jobs:
             run: npx tsc --noEmit -p . && npm test
           - service: pms-service
             run: npx tsc --noEmit -p . && npm test
+          - service: security-service
+            run: npx tsc --noEmit -p . && npm test
     defaults:
       run:
         working-directory: ${{ matrix.service }}

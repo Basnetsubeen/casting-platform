@@ -501,6 +501,11 @@ model RoomTablet {
   stay         String   @default(dbgenerated("gen_random_uuid()::text"))
   privacy      Boolean  @default(false)
   routines     Json     @default("{}")
+  /// Entered by staff before the iPad arrives. It may claim this room once, until setupUntil.
+  serial       String?  @unique
+  setupUntil   DateTime?
+  model        String?
+  system       String?
 }
 
 model RoomRequest {

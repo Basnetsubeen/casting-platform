@@ -21,15 +21,18 @@ import {
   type Platform,
 } from "../hooks/useDeviceManager";
 import ConsoleShell, { type NavGroup } from "./ConsoleShell";
+import DeviceSetup from "./DeviceSetup";
+import RoomTree from "./RoomTree";
 import { Icon } from "./icons";
 
-type Section = "all" | "attention" | "casting" | "discover" | "activity" | "cli";
+type Section = "all" | "rooms" | "setup" | "attention" | "casting" | "discover" | "activity" | "cli";
 
 const NAV: NavGroup[] = [
   {
     label: "Fleet",
     items: [
       { id: "all", label: "All devices", icon: "devices" },
+      { id: "rooms", label: "By floor and room", icon: "layers" },
       { id: "attention", label: "Needs attention", icon: "bell" },
       { id: "casting", label: "Casting now", icon: "cast" },
     ],
@@ -37,6 +40,7 @@ const NAV: NavGroup[] = [
   {
     label: "Tools",
     items: [
+      { id: "setup", label: "Device setup", icon: "plug" },
       { id: "discover", label: "Network discovery", icon: "discover", perm: "devices.manage" },
       { id: "activity", label: "Activity log", icon: "list" },
       { id: "cli", label: "Command line", icon: "terminal" },
@@ -70,7 +74,7 @@ export default function DevicesWorkspace() {
   function choose(id:Section, status:""|DeviceStatus=""){setQuick(status);setSection(id);}
   useEffect(()=>{
     const tab=new URLSearchParams(location.search).get("section");
-    if(tab==="attention"||tab==="casting")choose(tab);
+    if(tab==="attention"||tab==="casting"||tab==="rooms"||tab==="setup")choose(tab);
     if(tab==="online"||tab==="offline")choose("all",tab);
   },[]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -90,8 +94,8 @@ export default function DevicesWorkspace() {
           </p>
         </div>
         {can("devices.manage") && <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="btn btn-sm" onClick={() => setSection("discover")}>
-            <Icon name="discover" /> Discover
+          <button type="button" className="btn btn-sm" onClick={() => setSection("setup")}>
+            <Icon name="plug" /> Device setup
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setAdding({})}>
             <Icon name="plus" /> Add device
@@ -126,6 +130,8 @@ export default function DevicesWorkspace() {
           onChanged={reload}
         />
       )}
+      {section === "rooms" && token && <RoomTree token={token} devices={devices} onOpen={setSelectedId} />}
+      {section === "setup" && token && <DeviceSetup token={token} onChanged={reload} />}
       {section === "discover" && token && (
         <Discovery token={token} onAdd={(d) => setAdding(fromDiscovery(d))} onOpen={setSelectedId} />
       )}

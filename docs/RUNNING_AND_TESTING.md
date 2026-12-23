@@ -277,6 +277,19 @@ that a port re-apply keeps the allowlist. Not yet verified with a real phone on 
 
 ---
 
+### Security gateway (`security-service`)
+
+App control and threat blocking. What it does and its limits: [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md). To see the console page on a Mac, run it without touching the firewall:
+
+```bash
+cd security-service && npm install && npm run build
+SECURITY_DRY_RUN=1 SECURITY_SERVICE_TCP_PORT=4340 SECURITY_SERVICE_SOCKET_PATH=/tmp/security.sock SECURITY_EVENTS_SOCKET_PATH=/tmp/security-events.sock SECURITY_STATE_DIR=/tmp/security-state PORTS_CONFIG_PATH=/nonexistent node dist/index.js
+```
+
+Then start the backend with `SECURITY_SERVICE_URL=http://host.docker.internal:4340`. For real traffic, run `bash test/packets.sh` (needs Docker, about a minute after the first build). The appliance boot test also checks that inspection is off by default, starts for an app rule and stops cleanly.
+
+---
+
 ## 5. The appliance OS image (`os-image/`)
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,

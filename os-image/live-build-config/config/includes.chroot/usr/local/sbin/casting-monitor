@@ -19,6 +19,7 @@ SOCKETS = {
     "network-config-service": ("network-config-service/network-config.sock", "/health", "ok"),
     "device-manager": ("device-manager/device-manager.sock", "/health", "ok"),
     "portal-service": ("portal-service/portal.sock", "/health", "ok"),
+    "security-service": ("security-service/security.sock", "/health", "ok"),
     "iptv-probe": ("iptv-probe/probe.sock", "/results", "results"),
     "iptv-hls": ("iptv-hls/hls.sock", "/status", "running"),
     "pms-service": ("pms-service/pms.sock", "/status", "state"),

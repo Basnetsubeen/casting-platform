@@ -43,9 +43,14 @@ export function projectDevices(
     kind: string;
     platform: string;
     roomNumber?: string;
+    brand?: string;
+    model?: string;
+    firmware?: string;
     state: { status: string; lastSeen?: string; lastChecked?: string };
   }>,
+  details = false,
 ) {
+  const text = (v?: string) => v?.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 80).trim() || undefined;
   return devices.map((d) => ({
     id: d.id,
     room: d.roomNumber || null,
@@ -54,6 +59,7 @@ export function projectDevices(
     status: d.state.status,
     checked: d.state.lastChecked ?? null,
     seen: d.state.lastSeen ?? null,
+    ...(details && Object.fromEntries((["brand", "model", "firmware"] as const).flatMap((k) => (text(d[k]) ? [[k, text(d[k])]] : [])))),
   }));
 }
 
@@ -101,9 +107,9 @@ export function startReporter(
   let stopped = false,
     timer: NodeJS.Timeout,
     failures = 0;
-  async function devices() {
+  async function manager<T>(path: string): Promise<T | null> {
     try {
-      const res = await fetch(new URL("/devices", dm.url || "http://localhost"), {
+      const res = await fetch(new URL(path, dm.url || "http://localhost"), {
         dispatcher: agent,
         redirect: "error",
         signal: AbortSignal.timeout(5000),
@@ -112,12 +118,22 @@ export function startReporter(
         await res.body?.cancel();
         return null;
       }
-      const rows = (await res.json()) as Parameters<typeof projectDevices>[0];
-      const parsed = report.shape.devices.safeParse(projectDevices(rows));
-      return parsed.success ? parsed.data : null;
+      return (await res.json()) as T;
     } catch {
       return null;
     }
+  }
+  async function devices() {
+    const rows = await manager<Parameters<typeof projectDevices>[0]>("/devices");
+    const parsed = report.shape.devices.safeParse(rows && projectDevices(rows, includeDetails));
+    return parsed.success ? parsed.data : null;
+  }
+  async function setup(): Promise<Report["setup"]> {
+    const [tv, tablets] = await Promise.all([
+      manager<{ expected: unknown[]; arrivals: { ignored?: boolean }[] }>("/setup"),
+      db.roomTablet.count({ where: { setupUntil: { gt: new Date() } } }),
+    ]);
+    return tv ? { expected: tv.expected.length + tablets, waiting: tv.arrivals.filter((a) => !a.ignored).length } : undefined;
   }
   const enabled = process.env.FLEET_REMOTE_ENABLED === "1";
   let receivedRevision = 0;
@@ -208,7 +224,7 @@ export function startReporter(
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false;
+    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -222,7 +238,7 @@ export function startReporter(
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security, casting] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting, arriving] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -243,6 +259,7 @@ export function startReporter(
         includeSecurity ? securitySample(db, Date.now()).then(s => includeProtection ? s
           : { ...s, blocked: undefined, changed: undefined, suspicious: undefined }) : undefined,
         includeCasting ? casts() : undefined,
+        includeDetails ? setup().catch(() => undefined) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
@@ -259,6 +276,7 @@ export function startReporter(
         signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
         ...(alerts ? { alerts } : {}),
+        ...(arriving ? { setup: arriving } : {}),
         controls: observations(),
         ...(enabled
           ? {
@@ -305,7 +323,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = false;
+      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
@@ -319,6 +337,7 @@ export function startReporter(
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";
+      includeDetails = res.headers.get("x-fleet-details") === "1";
       if (failures) app.log.info("Fleet reporting restored");
       failures = 0;
     } catch {

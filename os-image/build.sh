@@ -191,6 +191,17 @@ npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/iptv-hls"
 cp "$REPO_ROOT/iptv-hls/deploy/iptv-hls.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/iptv-hls.service"
 
+echo "==> Building and staging security-service"
+(cd "$REPO_ROOT/security-service" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/security-service"
+cp -r "$REPO_ROOT/security-service/dist" \
+      "$REPO_ROOT/security-service/package.json" \
+      "$REPO_ROOT/security-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/security-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/security-service"
+cp "$REPO_ROOT/security-service/deploy/"security-{service,engine}.service \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/"
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -239,11 +250,15 @@ for binary in age age-keygen; do
   chmod 0755 "$stage/usr/local/bin/$binary"
 done
 
+# The traffic inspection engine, built from the checked source release.
+docker build --platform linux/amd64 --target engine --output "type=local,dest=$stage" "$REPO_ROOT/security-service/engine"
+test -x "$stage/opt/suricata/bin/suricata"
+
 # Bookworm's distribution Node is too old for the appliance services.
 mkdir -p "$stage/usr/local/bin"
 docker run --rm --network none --platform linux/amd64 --entrypoint cat casting-platform/backend:appliance /usr/local/bin/node > "$stage/usr/local/bin/node"
 chmod 755 "$stage/usr/local/bin/node" "$stage/opt/device-manager/dist/cli.js"
-for svc in network-config-service device-manager portal-service pms-service iptv-probe iptv-hls; do
+for svc in network-config-service device-manager portal-service pms-service security-service iptv-probe iptv-hls; do
   unit="$stage/etc/systemd/system/$svc.service"
   sed 's|ExecStart=/usr/bin/node |ExecStart=/usr/local/bin/node |' "$unit" > "$unit.new"
   mv "$unit.new" "$unit"
@@ -279,6 +294,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${DEVICE_MANAGER_SOCKET_DIR:-/tmp/device-manager}#/run/device-manager#' \
     -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
     -e 's#\${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}#/run/pms-service#' \
+    -e 's#\${SECURITY_SERVICE_SOCKET_DIR:-/tmp/security-service}#/run/security-service#' \
     -e 's#\${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}#/run/iptv-probe#' \
     -e 's#\${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}#/run/iptv-hls#' \
     -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
@@ -327,6 +343,12 @@ fi
 if ! grep -q -- '- /run/pms-service:/run/pms-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/pms-service — the sed for PMS_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/security-service:/run/security-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/security-service — the sed for SECURITY_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 

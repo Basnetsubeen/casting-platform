@@ -16,6 +16,7 @@ No system is impossible to break into. These layers make an attack harder, limit
 | Session key | A missing or example `JWT_SECRET` is replaced by a random one. Staff then sign in again after each restart, and Protection shows a warning | `backend/src/signing-key.ts` |
 | Containers | No spare root powers and no way to gain more. The TV page and casting proxy are read-only | `docker-compose.yml` |
 | Firewall | Limits new connections per guest (200 a second) and per SSH source (60 a minute) | `network-config-service` |
+| Traffic inspection | Off by default. Blocks apps and known attacks on traffic between hotel networks and the internet. See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md) | `security-service` |
 | Operating system | Keys-only SSH with fewer tries, and safer kernel settings | `sshd_config.d`, `sysctl.d` |
 | Break-in signs | Alerts when accounts, SSH keys, scheduled jobs or services change, when a program runs from a temporary folder or memory, or when a command shell is connected to the network | `casting-monitor` |
 | Dependencies | CI fails on known high or critical holes in anything that ships | `checks.yml` |

@@ -4,12 +4,14 @@ import { z } from "zod";
 import { ADAPTERS, UnknownActionError } from "./adapters/index.js";
 import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
+import { assignBody, expectedBody, ignoreBody, networksBody, SetupError, type Setup } from "./setup.js";
 import type { DeviceStore } from "./store.js";
 import { DEVICE_KINDS, DEVICE_STATUSES, PLATFORMS, deviceCreateSchema, deviceUpdateSchema } from "./types.js";
 
 export interface BuildAppOptions {
   store: DeviceStore;
   monitor: Monitor;
+  setup?: Setup;
   discover?: (windowMs?: number) => Promise<DiscoveredCastDevice[]>;
   logger?: boolean;
 }
@@ -38,6 +40,7 @@ function actorOf(req: { headers: Record<string, unknown> }, fallback = "console"
 
 function mapError(reply: FastifyReply, error: unknown) {
   if (error instanceof DeviceNotFoundError) return reply.notFound("Device not found");
+  if (error instanceof SetupError) return reply.badRequest(error.message);
   if (error instanceof DuplicateDeviceError) return reply.conflict(error.message);
   if (error instanceof UnknownActionError) return reply.badRequest(`This device does not support action ${error.message}`);
   throw error;
@@ -193,6 +196,53 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     );
     return results;
   });
+
+  const { setup } = options;
+  if (setup) {
+    const body = <T>(schema: z.ZodType<T>, req: { body: unknown }, reply: FastifyReply): T | undefined => {
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) reply.badRequest(parsed.error.issues[0].message);
+      return parsed.data;
+    };
+    const idOf = (req: { params: unknown }) => (req.params as { id: string }).id;
+    app.get("/setup", () => setup.view());
+    app.patch("/setup", async (req, reply) => {
+      const v = body(networksBody, req, reply);
+      if (!v) return reply;
+      try {
+        await setup.setNetworks(v.networks, actorOf(req));
+      } catch (error) {
+        return mapError(reply, error);
+      }
+      void setup.sweep().catch(() => undefined);
+      return setup.view();
+    });
+    app.post("/setup/expected", async (req, reply) => {
+      const v = body(expectedBody, req, reply);
+      return v ? setup.expect(v.items, actorOf(req)) : reply;
+    });
+    app.delete("/setup/expected/:id", async (req, reply) =>
+      (await setup.unexpect(idOf(req), actorOf(req))) ? reply.code(204).send() : reply.notFound("That device is no longer on the list."));
+    app.post("/setup/check", async () => {
+      await setup.sweep();
+      return setup.view();
+    });
+    app.post("/setup/arrivals/:id/assign", async (req, reply) => {
+      const v = body(assignBody, req, reply);
+      if (!v) return reply;
+      try {
+        const device = await setup.assign(idOf(req), v, actorOf(req));
+        return device ? reply.code(201).send(device) : reply.notFound("That device is no longer waiting.");
+      } catch (error) {
+        return mapError(reply, error);
+      }
+    });
+    app.post("/setup/arrivals/:id/ignore", async (req, reply) => {
+      const v = body(ignoreBody, req, reply);
+      if (!v) return reply;
+      return (await setup.ignore(idOf(req), v.ignored)) ? reply.code(204).send() : reply.notFound("That device is no longer waiting.");
+    });
+  }
 
   return app;
 }

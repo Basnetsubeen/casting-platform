@@ -31,6 +31,8 @@ import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
+import { startCastFollow } from "./cast-follow.js";
+import { registerSecurityRoutes } from "./security-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
@@ -98,6 +100,7 @@ const portalServiceSocketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/run/
 const portalServiceUrl = process.env.PORTAL_SERVICE_URL || undefined;
 const pmsServiceSocketPath = process.env.PMS_SERVICE_SOCKET_PATH ?? "/run/pms-service/pms.sock";
 const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
+const securityService = { socketPath: process.env.SECURITY_SERVICE_SOCKET_PATH ?? "/run/security-service/security.sock", url: process.env.SECURITY_SERVICE_URL || undefined };
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -372,6 +375,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+registerSecurityRoutes(app, securityService);
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app);
 registerConnectivity(app, prisma);
@@ -406,6 +410,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
   { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
+  { name: "security-service", socket: securityService.socketPath, url: securityService.url, path: "/status" },
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
 ], now), alertEmail.run, journeys, async (snapshot,now) => ({
@@ -1009,6 +1014,9 @@ app.delete(
     return { message: "Media deleted" };
   },
 );
+
+startCastFollow(prisma, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }, (roomNumber) =>
+  app.users.addAudit({ username: "automatic", method: "PATCH", route: "Casting address follows device", target: roomNumber, status: 200 }));
 
 setInterval(async () => {
   const now = new Date();

@@ -43,6 +43,16 @@ adb
 dnsmasq
 iproute2
 
+# Traffic inspection engine (its program is built from source)
+libjansson4
+libpcap0.8
+libpcre2-8-0
+libyaml-0-2
+libnetfilter-queue1
+libcap-ng0
+libnet1
+libhyperscan5
+
 # growpart, used by grow-persistence to fill the disk on every boot
 cloud-guest-utils
 

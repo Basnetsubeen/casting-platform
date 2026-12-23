@@ -35,7 +35,7 @@ Hotels usually run casting, IPTV, Wi-Fi, PMS links and TV control as separate sy
 2. TV home: classes, themes, menus, media, guest services
 3. Live TV and radio, native and HLS, with failover
 4. Guest Wi-Fi: captive portal, plans, access codes, speed limits
-5. Network gateway: port roles, VLANs, firewall
+5. Network gateway: port roles, VLANs, firewall, [app control and threat blocking](SECURITY_GATEWAY.md)
 6. PMS integration for guest names, check-in and checkout
 7. Device management for TVs and Cast dongles
 8. Room iPads

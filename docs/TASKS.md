@@ -28,12 +28,33 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [x] Hold bulk publishing until the first hotels confirm and stay healthy (`staged-rollout`)
 - [ ] Measure real TV first frame and display revision receipts, then add them to the staged publishing check
 
+## Automatic device setup
+
+- [x] Expected TVs and iPads, new device list, address following and the hotel, floor and room tree (`device-setup`). See [DEVICE_SETUP.md](DEVICE_SETUP.md)
+- [ ] Check what each hotel TV model reports, and claim a room with a real iPad through device management
+- [ ] Build the iPad app in Xcode. The new code was only checked for syntax
+- [ ] Add expected devices from the hub
+- [ ] Show the switch port of each device, and warn when a TV is in the wrong room
+- [ ] Firmware targets for each model, with a list of devices that are behind
+- [ ] Device certificates (802.1X), so a copied MAC address is not enough
+
+## Security gateway
+
+- [x] App control, threat blocking and device isolation, with a console page and monitoring (`security-gateway`). See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md)
+- [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
+- [ ] Add `firmware-misc-nonfree` and `intel-microcode` to the image and boot-test it, before using a Xeon D server
+- [ ] Security totals for each hotel on the hub
+- [ ] Send threat reports to a central log system such as Microsoft Sentinel
+- [ ] Watch traffic between local devices through a mirrored switch port
+- [ ] Adult content list, with a licence that allows commercial use
+
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
+- [x] An image built from `security-gateway` (`592ba21`) passed every emulator boot check on 2026-12-23, with the attack checks and the hotel website check. Real network hardware is still untested
 - [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
@@ -62,7 +83,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console
 - [ ] Per-box SSH keys and secrets for a fleet
-- [ ] Choose and certify appliance hardware
+- [ ] Certify appliance hardware. Candidates are in [HARDWARE.md](HARDWARE.md)
 
 ## Housekeeping
 

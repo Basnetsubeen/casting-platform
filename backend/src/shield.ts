@@ -47,7 +47,7 @@ export const DEVICE_ROUTES = new Set([
   "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "POST /api/portal/signin",
   "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end",
-  "POST /api/tablet/enroll", "GET /api/tablet", "POST /api/tablet/actions",
+  "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
   "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch",
   "GET /api/iptv/signal/:id", "GET /api/iptv/channels", "GET /api/iptv/guide", "GET /api/iptv/hls/channels", "GET /api/iptv/hls/guide",
   "POST /api/iptv/watch", "POST /api/iptv/playback", "GET /live/:ticket/:file", "GET /media/files/:id",

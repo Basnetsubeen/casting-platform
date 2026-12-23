@@ -7,6 +7,7 @@ Last updated: 2026-12-23
 ## Current state
 
 - PRs #1 to #20 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- `device-setup` adds [automatic device setup](DEVICE_SETUP.md) and floors, rooms and devices under each hotel. Migrate hotel databases and deploy the hub first.
 - PR #19 (`security-hardening`) added [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
@@ -18,6 +19,7 @@ Last updated: 2026-12-23
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 41 emulator boot checks at `3b4a6e0` (`combine-staff-alerts`). The same image with the `staged-rollout` host services and Docker log limits installed by hand passed 42. No image has been built from `staged-rollout` itself.
 - One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
+- Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -25,6 +27,7 @@ Last updated: 2026-12-23
 | Decision | Reason |
 |---|---|
 | HTTP discovery instead of multicast | The multicast responder exposed guest session IDs |
+| New devices are matched at the hotel, never by the hub | Works offline, and hardware numbers stay at the hotel |
 | One quiet TV never raises an alert | Guests switch TVs off |
 | Hotel staff sign in centrally on the hub, with an authenticator code every time | One place to manage access; hotels stay outbound-only |
 | zod 4 in every service | zod 3 used too much memory on oversized lists |
@@ -44,6 +47,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Hub actions for site staff run through the hotel's own routes using single-use in-process relay tokens (`relayTokens` in `auth.ts`). Add a new action in `fleet/site-actions.ts` and `fleet/delegate.ts`.
 - Every session carries `version` (from the password hash). Hub sessions also need `mfa: true`, and recovery operators need `factor`. Tests that sign a hub token directly also set `mfaSecret` on the user, or get 401.
 - `visibility()` does not limit site staff. Every fleet route must use the shared `guard` in `fleet/routes.ts`, which refuses them.
+- The Linux network table keeps dead entries. `follow()` in `device-manager/src/setup.ts` keeps the present address until its entry goes, or a moved TV would flip back.
+- A TV can report its Wi-Fi MAC while using its cable. Only a MAC read from the network (`macSeen`) proves another device took its address.
 - `hotelId` lives in `fleet/access.ts`. Importing it from `report.ts` there causes a load-time import loop.
 - Build the appliance from a clean `git archive HEAD` export. Stray ` 2` files get compiled and break the build.
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
@@ -54,6 +59,10 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - dnsmasq applies only the closest matching `nftset` line to a name. List every set on each name's line, including the sets of its parent names.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).
+
+- Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
+- Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
+- Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
 
 ## Change log
 

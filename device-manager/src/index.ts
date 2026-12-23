@@ -1,8 +1,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { buildApp } from "./app.js";
+import { discoverCastDevices } from "./discovery.js";
+import { identify } from "./identify.js";
 import { Monitor } from "./monitor.js";
 import { SystemCommandRunner } from "./runner.js";
+import { readArp, readGuestNetworks, Setup } from "./setup.js";
 import { DeviceStore } from "./store.js";
 
 const socketPath = process.env.DEVICE_MANAGER_SOCKET_PATH ?? "/tmp/device-manager/device-manager.sock";
@@ -18,7 +21,16 @@ async function main(): Promise<void> {
   const store = new DeviceStore(statePath);
   await store.load();
   const monitor = new Monitor(store, { runner: new SystemCommandRunner(), adbPath });
-  const app = buildApp({ store, monitor });
+  const setup = new Setup(store, monitor, {
+    sightings: async () => {
+      const [arp, cast] = await Promise.all([readArp(), discoverCastDevices().catch(() => [])]);
+      const extra = cast.filter((c) => !arp.some((a) => a.ip === c.ip)).map(({ ip, castId }) => ({ ip, castId }));
+      return [...arp.map((a) => ({ ...a, castId: cast.find((c) => c.ip === a.ip)?.castId })), ...extra];
+    },
+    identify: (ip) => identify(ip),
+    guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH),
+  });
+  const app = buildApp({ store, monitor, setup });
 
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.unlink(socketPath).catch((error) => {
@@ -28,12 +40,14 @@ async function main(): Promise<void> {
   // Same policy as network-config-service: root only. The backend container runs as root and
   // reaches the socket through a bind mount; the CLI is run by root over SSH.
   await fs.chmod(socketPath, 0o600);
-  const tcpApp = tcpPort ? buildApp({ store, monitor }) : null;
+  const tcpApp = tcpPort ? buildApp({ store, monitor, setup }) : null;
   if (tcpApp) await tcpApp.listen({ port: tcpPort, host: tcpHost });
   monitor.start(pollIntervalMs);
+  setup.start(60_000);
 
   const shutdown = async () => {
     monitor.stop();
+    setup.stop();
     await app.close();
     await tcpApp?.close();
     process.exit(0);

@@ -24,5 +24,8 @@ live-build-config/config/includes.chroot/etc/systemd/system/iptv-probe.service
 live-build-config/config/includes.chroot/usr/local/bin/node
 live-build-config/config/includes.chroot/opt/iptv-hls/
 live-build-config/config/includes.chroot/opt/pms-service/
+live-build-config/config/includes.chroot/opt/security-service/
+live-build-config/config/includes.chroot/opt/suricata/
+live-build-config/config/includes.chroot/etc/systemd/system/security-*.service
 live-build-config/config/includes.chroot/etc/systemd/system/iptv-hls.service
 live-build-config/config/includes.chroot/etc/systemd/system/pms-service.service

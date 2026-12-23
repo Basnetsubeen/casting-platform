@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerTablets } from "../src/tablets.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -161,4 +161,65 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   call = { at, snoozedUntil, answeredAt: new Date("2026-12-14T07:11:00Z") };
   expect((await read()).wakeAt).toBeNull();
   await app.close();
+});
+
+describe("iPads expected by serial number", () => {
+  const key = "k".repeat(32);
+  const claim = (app: Awaited<ReturnType<typeof setup>>["app"], body: object = {}, remoteAddress = "10.10.30.9") => app.inject({
+    method: "POST", url: "/api/tablet/setup", remoteAddress,
+    payload: { key, serial: "dmpx 1234", model: "iPad14,3", system: "iPadOS 18.2", ...body },
+  });
+  async function withKey() {
+    const s = await setup();
+    const siteConfig = { findUnique: vi.fn().mockResolvedValue({ payload: { hash: createHash("sha256").update(key).digest("hex") } }), upsert: vi.fn() };
+    Object.assign(s.db, { siteConfig });
+    return { ...s, siteConfig };
+  }
+
+  it("gives an expected iPad its room once and keeps its details", async () => {
+    const { app, roomTablet } = await withKey();
+    roomTablet.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+    const res = await claim(app);
+    expect(res.statusCode).toBe(204);
+    expect(res.headers["set-cookie"]).toMatch(/hotelTablet=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/);
+    expect(roomTablet.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { serial: "DMPX1234", setupUntil: { gt: expect.any(Date) }, room: { isActive: true } },
+      data: { setupUntil: null, codeHash: null, tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/), model: "iPad14,3", system: "iPadOS 18.2" },
+    });
+    const again = await claim(app);
+    expect(again.statusCode).toBe(404);
+    expect(again.headers["set-cookie"]).toBeUndefined();
+    await app.close();
+  });
+
+  it("refuses guest Wi-Fi, a wrong key and guessing", async () => {
+    const { app, roomTablet, siteConfig } = await withKey();
+    expect((await claim(app, {}, "10.10.20.8")).statusCode).toBe(403);
+    for (let i = 0; i < 12; i++) expect((await claim(app, { key: "x".repeat(32) })).statusCode).toBe(403);
+    expect((await claim(app)).statusCode).toBe(429);
+    siteConfig.findUnique.mockResolvedValue(null);
+    expect((await claim(app, {}, "10.10.30.10")).statusCode).toBe(403);
+    expect(roomTablet.updateMany).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("lets only tablet managers add serials and make the key, which is shown once and stored as a hash", async () => {
+    const { app, tokenFor, db, roomTablet, siteConfig } = await withKey();
+    const desk = bearer((await tokenFor("FRONT_DESK")).token), admin = bearer((await tokenFor("ADMINISTRATOR")).token);
+    for (const url of ["/api/ops/tablets/expected", "/api/ops/tablets/setup-key"])
+      expect((await app.inject({ method: "POST", url, headers: desk, payload: {} })).statusCode).toBe(403);
+    const made = await app.inject({ method: "POST", url: "/api/ops/tablets/setup-key", headers: admin });
+    expect(made.json().key).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(JSON.stringify(siteConfig.upsert.mock.calls)).not.toContain(made.json().key);
+    Object.assign(roomTablet, { findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ room: { roomNumber: "305" } }) });
+    db.room.findUnique.mockImplementation(async ({ where }: { where: { roomNumber: string } }) => where.roomNumber === "999" ? null : { id: "r1", isActive: true });
+    const res = await app.inject({ method: "POST", url: "/api/ops/tablets/expected", headers: admin, payload: { items: [
+      { roomNumber: "201", serial: "dmpx 1234" }, { roomNumber: "202", serial: "DMPX1234" }, { roomNumber: "999", serial: "DMPX9999" }, { roomNumber: "203", serial: "?" },
+    ] } });
+    expect(res.json()).toMatchObject({ added: 1, errors: [{ row: 2, message: expect.stringContaining("305") }, { row: 3 }, { row: 4 }] });
+    expect(roomTablet.upsert).toHaveBeenCalledTimes(1);
+    expect(roomTablet.upsert.mock.calls[0][0]).toMatchObject({ where: { roomId: "r1" }, update: { serial: "DMPX1234", setupUntil: expect.any(Date) } });
+    expect(roomTablet.upsert.mock.calls[0][0].update).not.toHaveProperty("tokenHash");
+    await app.close();
+  });
 });

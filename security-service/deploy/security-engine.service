@@ -1,0 +1,39 @@
+[Unit]
+Description=Traffic inspection engine (Suricata), started and stopped by security-service
+After=security-service.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+# Reads hostile traffic, so it runs as its own user with one privilege: taking packets from the firewall queue.
+Type=notify
+User=security-engine
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+EnvironmentFile=/var/lib/security-service/engine/env
+ExecStart=/opt/suricata/bin/suricata -c /var/lib/security-service/engine/suricata.yaml -q ${QUEUES}
+ExecReload=/bin/kill -USR2 $MAINPID
+TimeoutStartSec=120
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# TVs, casting and sign-in matter more than inspection when memory runs out.
+OOMScoreAdjust=500
+MemoryMax=3G
