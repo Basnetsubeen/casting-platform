@@ -4,7 +4,7 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #22 and #24 to #26 are merged. PR #23 only changes docs. `local-simulators` adds the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop) and has no pull request yet.
+Nothing. PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
 
 ## Before deploying
 
@@ -69,11 +69,12 @@ PRs #1 to #22 and #24 to #26 are merged. PR #23 only changes docs. `local-simula
 
 - [ ] Real room TVs and iPads
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
+- [x] Images built from `main` passed the same 57 checks on 2026-12-23, at `48b42ab` (PRs #1 to #20) and `71f2421` (PRs #1 to #22). The second also passed a check that a hotel website saves, refuses unsafe addresses and reaches a guest device. Its emulator had 1.25 GB of memory
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
 - [x] An image built from `security-gateway` (`592ba21`) passed every emulator boot check on 2026-12-23, with the attack checks and the hotel website check. Real network hardware is still untested
 - [x] An image built from `fleet-ai` (`7a29cd9`) on GitHub passed all 65 checks on 2026-12-23. It starts from a USB drive with UEFI, blocks the attack checks, restarts and resets from the button input, and starts the console menu. The light, button and serial port were emulated
-- [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
+- [x] An image that includes the `staged-rollout` host services, built from `main`
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
 - [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
