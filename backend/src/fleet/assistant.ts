@@ -42,12 +42,16 @@ export function prepare(rows: Row[], question: string, now: number, only?: strin
   const picked = rows.map((row, i) => ({ row, d: results[i] })).filter(({ row }) => !only || row.id === only).sort((a, b) => rank(a.row, a.d) - rank(b.row, b.d)).slice(0, MOST);
   const alias = new Map(picked.map(({ row }, i) => [row.id, "hotel-" + (i + 1)]));
   const regions = new Map([...new Set(rows.map((r) => r.region))].map((r, i) => [r, "region-" + (i + 1)]));
-  const swaps: [string, string][] = [
-    ...rows.flatMap((r) => [[r.name, alias.get(r.id) ?? "another hotel"], [r.id, alias.get(r.id) ?? "another hotel"]] as [string, string][]),
-    ...regions,
-  ].sort((a, b) => b[0].length - a[0].length) as [string, string][];
+  // People write "Seaview", not "Seaview Hotel". Two hotels with the same short name can't be told apart.
+  const swaps = new Map<string, string>(regions);
+  for (const r of rows) {
+    const short = r.name.replace(/\b(the|hotel|inn|resort|lodge|suites?|apartments?)\b/gi, "").replace(/\s+/g, " ").trim(), to = alias.get(r.id) ?? "another hotel";
+    if (short.length > 3) swaps.set(short, swaps.has(short) ? "a hotel" : to);
+    swaps.set(r.name, short === r.name ? swaps.get(short)! : to).set(r.id, to);
+  }
   let asked = question;
-  for (const [name, to] of swaps) asked = asked.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), () => to);
+  for (const [name, to] of [...swaps].sort((a, b) => b[0].length - a[0].length))
+    asked = asked.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"), () => to);
   asked = asked.replace(/\S+@\S+/g, "[address]").replace(/\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi, "[address]").replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[address]");
   const evidence = new Map<string, { hotel: string | null; text: string }>();
   const facts = {
@@ -90,7 +94,7 @@ export async function ask({ facts, evidence, names, regions }: ReturnType<typeof
   let message: Anthropic.Beta.BetaMessage;
   try {
     message = await new Claude({ ...settings(), authToken: null, maxRetries: 1, timeout: 90_000 }).beta.messages.create({
-      model: MODEL, max_tokens: 8000, system: SYSTEM,
+      model: MODEL, max_tokens: 16_000, system: SYSTEM,
       betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
       output_config: { effort: "medium", format: betaZodOutputFormat(output) },
       messages: [{ role: "user", content: JSON.stringify(facts) }],

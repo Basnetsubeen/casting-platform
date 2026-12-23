@@ -21,6 +21,7 @@ Last updated: 2026-12-23
 - One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
 - Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
 - Branch `front-panel` (on top of `security-gateway`) adds the [status light, port checks, console menu, management port and reset button](DEVICE_STATUS.md). The first try on a real computer is from a USB drive: [USB_TEST.md](USB_TEST.md).
+- Branch `fleet-ai` (on top of `front-panel`) adds port forwarding, gateway checks and the hub's [Gateways page with an optional assistant](FLEET.md#gateways-and-the-assistant). No migration. Update the hub before the hotels. It also makes the image start on UEFI computers, so build images from this branch, not `front-panel`. [How we compare](GATEWAY_COMPARISON.md).
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -55,6 +56,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
 - macOS cannot bind-mount host service sockets. Use the `*_URL` settings.
+- live-build can't add GRUB to an `hdd` image. `os-image/add-uefi.sh` adds it to the finished image instead, and copies the start options from the BIOS menu.
 - An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.

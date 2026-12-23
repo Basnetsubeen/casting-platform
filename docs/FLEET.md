@@ -293,7 +293,7 @@ This is off until you add a key. It sends readings to Anthropic, an outside comp
 
 It uses Claude Opus 5.6, which costs $4 per million tokens in and $20 out (December 2026). Anthropic keeps requests for this model for 30 days, and an account set to keep nothing can't use it. If Claude's safety check stops a question, another Claude model may answer it.
 
-- **What is sent:** the question, and for up to 30 hotels the port states, traffic, speeds, temperatures, version and faults. Hotels become `hotel-1` and regions `region-1`. Hotel names, addresses and email addresses typed into a question are replaced too. Other names are not recognised, so don't type guest or staff names.
+- **What is sent:** the question, and for up to 30 hotels the port states, traffic, speeds, temperatures, version and faults. Hotels become `hotel-1` and regions `region-1`. Hotel names, their short forms, network addresses and email addresses typed into a question are replaced too. Nicknames and other names are not recognised, so don't type guest or staff names.
 - **What comes back:** likely causes. A cause is shown only if it points to a real finding, and the checks come from our own list. It is advice and can't change anything.
 - **Limits:** 10 questions an hour for each person and 200 a day for the hub. The audit log keeps who asked and about which hotel, not the question.
 

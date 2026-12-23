@@ -43,6 +43,14 @@ describe("fleet assistant", () => {
     expect(sent[0].text).toContain("region-1");
   });
 
+  it("knows a hotel by its short name, and leaves ordinary words alone", () => {
+    const asked = (q: string, list = rows) => prepare(list, q, now).facts.question;
+    expect(asked("Is seaview down because of the inn's provider?")).toBe("Is hotel-1 down because of the inn's provider?");
+    expect(asked("Is the US site paused?", [{ ...rows[0], region: "US" }])).toBe("Is the region-1 site paused?");
+    const twins = [row("a-01", "Seaview Hotel"), row("a-02", "Seaview Resort")];
+    expect(asked("Is Seaview down? Seaview Resort is fine", twins)).toBe("Is a hotel down? hotel-1 is fine");
+  });
+
   it("asks the newest model in the way it accepts", async () => {
     await ask(prepare(rows, "What is wrong?", now));
     const { url, headers, body } = sent[0];

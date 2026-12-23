@@ -18,7 +18,7 @@ Boots the whole appliance from a USB drive. It doesn't touch the computer's own 
 
 ## 1. Build the image
 
-Follow [Build the image](RUNNING_AND_TESTING.md#build-the-image) with your own SSH key and your own `.env`. The admin password in `.env` is the one you sign in with. **Never lend out the drive**: it holds those passwords.
+Follow [Build the image](RUNNING_AND_TESTING.md#build-the-image) with your own SSH key and your own `.env`. The admin password in `.env` is the one you sign in with. The image starts on both UEFI and older BIOS computers. **Never lend out the drive**: it holds those passwords.
 
 ## 2. Write it to the drive
 
