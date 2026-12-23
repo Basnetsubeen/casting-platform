@@ -84,3 +84,21 @@ export function capture(command: string, { portId, seconds, address }: z.infer<t
     });
   });
 }
+
+/** How often each policy matched since the rules were last loaded, by its position in the list. */
+export function parseHits(json: string): Record<number, { packets: number; bytes: number }> {
+  const hits: Record<number, { packets: number; bytes: number }> = {};
+  const rules = (JSON.parse(json) as { nftables: { rule?: { comment?: string; expr: { counter?: { packets: number; bytes: number } }[] } }[] }).nftables;
+  for (const { rule } of rules) {
+    const id = rule?.comment?.match(/^policy (\d+)$/)?.[1];
+    const counter = rule?.expr.find((e) => e.counter)?.counter;
+    if (!id || !counter) continue;
+    const seen = (hits[Number(id)] ??= { packets: 0, bytes: 0 });
+    seen.packets += counter.packets;
+    seen.bytes += counter.bytes;
+  }
+  return hits;
+}
+export async function policyHits(runner: CommandRunner) {
+  return runner.run("nft", ["-j", "list", "chain", "inet", "hotelgw", "forward"]).then((r) => parseHits(r.stdout), () => null);
+}

@@ -14,22 +14,52 @@ export type PortRole = (typeof PORT_ROLES)[number];
 export const PORT_MODES = ["ACCESS", "TRUNK"] as const;
 export type PortMode = (typeof PORT_MODES)[number];
 
+/** Addresses handed out on one network. */
+export interface DhcpPool {
+  start: string;
+  end: string;
+  lease: number;
+  dns?: string[];
+  domain?: string;
+  /** Extra settings for phones, access points and boxes, by DHCP option number. */
+  options?: { code: number; value: string }[];
+  /** Devices that always get the same address. */
+  reserved?: { name: string; mac: string; address: string }[];
+}
+
+/** A network on a VLAN of a trunk port. Without `service` it is a TV network, as before. */
+export interface VlanNetwork {
+  id: number;
+  subnet: string;
+  name?: string;
+  service?: "GUEST" | "LAN";
+  internet?: boolean;
+  pool?: DhcpPool;
+  qos?: PortConfig["qos"];
+  preAuthHttps?: string[];
+  preAuthSites?: string[];
+}
+
 export interface PortConfig {
   portId: string;
+  name?: string;
   interfaceName: string;
   role: PortRole;
   mode: PortMode;
   vlanIds: number[];
-  uplink?: { target: string; port: number; weight: number; tier: number };
+  uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number };
   qos?: { downKbps: number; upKbps: number; priorityKbps: number };
   preAuthHttps?: string[];
   preAuthSites?: string[];
   subnet?: string;
-  tags?: { id: number; subnet: string; pool?: { start: string; end: string; lease: number } }[];
+  tags?: VlanNetwork[];
   staticWan?: { address: string; gateway: string; dns: string[] };
-  pool?: { start: string; end: string; lease: number };
+  pool?: DhcpPool;
   internet?: boolean;
 }
+
+/** One kind of traffic. `any` has no port. */
+export interface Service { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number }
 
 export interface PortsConfig {
   ports: PortConfig[];
@@ -37,17 +67,49 @@ export interface PortsConfig {
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
   routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
-  /** Opened on the internet port and sent to one device inside. */
-  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[] }[];
-  rules?: {
-    destinationList?: string;
-    from: string;
-    to: string;
-    protocol: "tcp" | "udp";
+  /** Opened on an internet port, or on one of its extra addresses, and sent to one device inside. */
+  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string }[];
+  /** First match wins. Networks are named by interface: port4 or vlan120. */
+  rules?: (Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
+  /** Source NAT: a network that leaves with its own public address. */
+  nat?: { name: string; from: string; wan: string; address: string }[];
+  /** Which internet line a network or service uses. `only` never falls back to another line. */
+  steering?: (Partial<Service> & { name: string; from: string; destinationList?: string; wan: string; only?: boolean })[];
+  vpn?: {
     port: number;
-    action: "accept" | "drop";
-  }[];
+    subnet: string;
+    staff: { name: string; publicKey: string; address: string; access: string[] }[];
+    sites: { name: string; publicKey: string; endpoint?: string; networks: string[]; access: string[] }[];
+  };
 }
+
+export interface HotelNetwork {
+  /** Interface name, used wherever a rule names a network. */
+  id: string;
+  role: "HOTSPOT" | "CORPORATE" | "IPTV" | "PMS" | "LAN";
+  subnet: string;
+  internet: boolean;
+  pool?: DhcpPool;
+}
+const INSIDE = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
+/** Every hotel network, whether it has a port of its own or shares a trunk. In port order. */
+export function networks(config: Pick<PortsConfig, "ports">): HotelNetwork[] {
+  return config.ports.flatMap((p): HotelNetwork[] =>
+    p.tags
+      ? p.tags.map((t) => ({
+          id: "vlan" + t.id, subnet: t.subnet, internet: !!t.internet, pool: t.pool,
+          role: t.service === "GUEST" ? "HOTSPOT" : t.service === "LAN" ? "LAN" : "IPTV",
+        }))
+      : p.subnet && INSIDE.includes(p.role)
+        ? [{ id: p.interfaceName, role: p.role as HotelNetwork["role"], subnet: p.subnet, internet: !!p.internet, pool: p.pool }]
+        : [],
+  );
+}
+/** Marks a connection with its internet line, so replies and routing stay on it. */
+export const LINE_MASK = "0x07000000";
+export const lineMark = (portId: string) => "0x0" + portId.slice(4) + "000000";
+export const VPN_INTERFACE = "wg-hotel";
+export const VPN_KEY = "/etc/network-config-service/vpn.key";
 
 export interface ZoneConfig {
   guestSubnet: string;

@@ -46,11 +46,12 @@ describe("port forwarding", () => {
     expect(checkPlan(plan(camera, { ...camera, protocol: "udp" }))).toEqual([]);
   });
 
-  it("refuses a second internet port, because replies could leave through the wrong one", () => {
+  it("keeps replies on the line they came in on when there is a second one", () => {
     const two = plan(camera);
     const wan = (gateway: string, address: string) => ({ staticWan: { address, gateway, dns: ["9.9.9.9"] }, uplink: { target: gateway, port: 443, weight: 1, tier: 1 } });
     Object.assign(two.ports[0], wan("198.51.100.1", "198.51.100.2/24"));
     two.ports[3] = { portId: "port4", interfaceName: "port4", role: "WAN", mode: "ACCESS", vlanIds: [], ...wan("203.0.113.1", "203.0.113.2/24") };
-    expect(checkPlan(two).join()).toMatch(/one internet port/);
+    expect(checkPlan(two)).toEqual([]);
+    expect(rules(two)).toContain('iifname "port1" ct state new ct mark set 0x01000000;');
   });
 });

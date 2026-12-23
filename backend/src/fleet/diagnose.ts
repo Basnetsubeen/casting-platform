@@ -34,7 +34,7 @@ export type Diagnosis = { state: Gateway["light"] | "silent"; findings: Finding[
 const URGENT: Key[] = ["program", "firewall", "silent", "port-lost", "internet-down", "names-down", "service"];
 const NETWORK: Key[] = ["internet-down", "names-down", "backup-line", "internet-unstable", "internet-slow", "service"];
 const ORDER = Object.keys(PLAYBOOK) as Key[];
-const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "TV networks", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", SPARE: "not used" };
+const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", SPARE: "not used" };
 const SERVICE: Record<string, string> = { "casting-proxy": "Casting", "portal-service": "Guest Wi-Fi sign-in", "iptv-hls": "TV streaming", backend: "The main application", "tv-landing": "The TV home screen",
   dnsmasq: "Guest addresses and names", nftables: "The firewall", "systemd-networkd": "The network", "network-config-service": "Network settings", "device-manager": "TV control",
   cms: "The staff console", "pms-service": "The booking system link", "iptv-probe": "TV signal checks", "security-service": "Traffic security" };

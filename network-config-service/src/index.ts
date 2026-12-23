@@ -27,7 +27,7 @@ async function main(): Promise<void> {
     paths,
     zones,
     runner: simulation ? { run: async () => ({ stdout: "", stderr: "" }) } : runner,
-    gateway: { simulation, guestPath: path.join(path.dirname(socketPath), "guest-network.json") },
+    gateway: { simulation, guestPath: path.join(path.dirname(socketPath), "guest-network.json"), ...(simulation ? { vpnKeyPath: "/sandbox/vpn.key" } : {}) },
   });
   await app.ready();
   if (!simulation) await applyStartupPortsConfig(paths, zones, runner);

@@ -4,6 +4,8 @@ import {
   RESPONDER_PORT,
   STATE_DIR_DEFAULT,
   type AllowEntry,
+  type DhcpPool,
+  type GuestDns,
   type GuestNet,
   type PortRoleEntry,
 } from "./types.js";
@@ -30,6 +32,32 @@ function parseSubnet(subnet: string): { base: number; bits: number; mask: number
 export function inSubnet(ip: string, subnet: string): boolean {
   const { base, mask } = parseSubnet(subnet);
   return (ipToInt(ip) & mask) >>> 0 === base;
+}
+
+/** Guest VLANs as entries of their own, in port order, which network-config-service checks when a change is applied. */
+export function guestEntries(ports: PortRoleEntry[], dns?: GuestDns): PortRoleEntry[] {
+  return ports
+    .flatMap(({ tags, ...port }) => [
+      port,
+      ...(tags ?? []).filter((t) => t.service === "GUEST").map(({ id, service: _, ...tag }) => ({ ...tag, role: "HOTSPOT", interfaceName: "vlan" + id })),
+    ])
+    .map((p) => (dns && p.role === "HOTSPOT" ? { ...p, dns } : p));
+}
+/** These go into dnsmasq's config, so the values network-config-service allowed are checked again here. */
+function dhcpExtras({ domain, options, reserved }: DhcpPool, subnet: string) {
+  const address = (ip: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && intToIp(ipToInt(ip)) === ip;
+  const value: Record<number, (v: string) => boolean> = {
+    43: (v) => /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){0,63}$/.test(v),
+    ...Object.fromEntries([42, 138, 150].map((c) => [c, (v: string) => v.split(",").every((ip) => address(ip.trim()))])),
+    ...Object.fromEntries([66, 67, 160].map((c) => [c, (v: string) => /^[A-Za-z0-9:/._~?&=@+-]{1,200}$/.test(v)])),
+  };
+  if (
+    (domain && !hostname.test(domain)) ||
+    options?.some((o) => !value[o.code]?.(o.value)) ||
+    reserved?.some((d) => !/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(d.mac) || !address(d.address) || !inSubnet(d.address, subnet))
+  )
+    throw Error("Invalid guest DHCP settings");
+  return { domain, options, reserved };
 }
 
 export function guestNetworks(ports: PortRoleEntry[]) {
@@ -79,6 +107,7 @@ export function guestNetFrom(
     poolStart: pool?.start ?? intToIp(base + 10),
     poolEnd: pool?.end ?? intToIp(base + size - 6),
     ...(pool ? { lease: pool.lease } : {}),
+    ...(pool?.domain || pool?.options || pool?.reserved ? { extras: dhcpExtras(pool, subnet) } : {}),
     ...(preAuthHttps?.length ? { preAuthHttps } : {}),
     ...(preAuthSites?.length ? { preAuthSites } : {}),
     ...(dns ? { dns } : {}),
@@ -187,6 +216,10 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
       `dhcp-option=${match}option:router,${net.gatewayIp}`,
       `dhcp-option=${match}option:dns-server,${net.gatewayIp}`,
       `dhcp-option=${match}114,"${net.portalUrl}"`,
+      ...(net.extras?.domain ? [`dhcp-option=${match}option:domain-name,${net.extras.domain}`] : []),
+      ...(net.extras?.options ?? []).map(({ code, value }) =>
+        `dhcp-option=${match}${code},` + ([66, 67, 160].includes(code) ? `"${value}"` : value.replaceAll(" ", ""))),
+      ...(net.extras?.reserved ?? []).map((d) => `dhcp-host=${d.mac},${d.address}`),
     );
   }
   const dns = nets[0].dns;

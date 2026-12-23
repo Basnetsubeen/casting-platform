@@ -18,7 +18,7 @@ const STATE: Record<string, [label: string, colour: string]> = {
   healthy: ["Healthy", "green"], attention: ["Needs attention", "amber"], offline: ["No internet", "red"], fault: ["Fault", "red"], alarm: ["Security alarm", "purple"],
   starting: ["Starting", "white"], working: ["Working on a change", "blue"], locate: ["Being located", "blue"], silent: ["Not reporting", "red"], unknown: ["No readings", "none"],
 };
-const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "TV networks", IPTV: "TV headend", CORPORATE: "staff", PMS: "booking system", LAN: "private", MGMT: "management", SPARE: "not used" };
+const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", IPTV: "TV headend", CORPORATE: "staff", PMS: "booking system", LAN: "private", MGMT: "management", SPARE: "not used" };
 const PORT: Record<string, string> = { ok: "working", attention: "needs attention", lost: "no link", off: "empty" };
 const INTERNET: Record<string, string> = { ok: "Works", names: "Names fail", down: "No answer", unknown: "Not checked" };
 const NO_ANSWER: Record<string, string> = {

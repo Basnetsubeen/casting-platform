@@ -11,7 +11,7 @@ test("the console prints the state, what to do and each port in plain characters
     internet: { state: "ok", latencyMs: 9, checkedAt: 1 }, heat: [{ name: "Processor", celsius: 51, limit: 100 }],
   });
   expect(out).toContain("GUESTS AFFECTED");
-  expect(out).toContain("[DOWN] Port 3  TV networks");
+  expect(out).toContain("[DOWN] Port 3  Shared (VLANs)");
   expect(out).toContain("[ OK ] Port 2  Guest Wi-Fi    Connected at 1 Gbps, 12 devices -> sw-1 socket Gi1/0/2");
   expect(out).toMatch(/^[\x20-\x7e\n]*$/);
   expect(plain("Don’t \x1b[2J")).toBe("Don't [2J");
