@@ -218,7 +218,8 @@ cp "$REPO_ROOT/device-status/deploy/reset-button.conf" "$LB_DIR/config/includes.
 install -m 0755 "$REPO_ROOT/device-status/deploy/device-console" "$LB_DIR/config/includes.chroot/usr/local/sbin/device-console"
 # The second screen (Alt+F2) keeps the ordinary login for maintenance accounts.
 for screen in serial-getty@.service:serial getty@tty1.service:screen; do
-  install -D -m 0644 "$REPO_ROOT/device-status/deploy/${screen#*:}-menu.conf" "$LB_DIR/config/includes.chroot/etc/systemd/system/${screen%:*}.d/menu.conf"
+  mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system/${screen%:*}.d"  # macOS install has no -D
+  install -m 0644 "$REPO_ROOT/device-status/deploy/${screen#*:}-menu.conf" "$LB_DIR/config/includes.chroot/etc/systemd/system/${screen%:*}.d/menu.conf"
 done
 
 echo "==> Building and saving app-stack images"
