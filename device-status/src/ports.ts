@@ -3,7 +3,8 @@ export type Reading = {
   errors: number; packets: number; changes: number;
 };
 export type Level = "attention" | "fault";
-export type Verdict = { light: "ok" | "attention" | "lost" | "off" | "absent"; level?: Level; text: string; fix?: string };
+/** `cause` is the reason as a word the fleet hub understands. */
+export type Verdict = { light: "ok" | "attention" | "lost" | "off" | "absent"; level?: Level; cause?: "lost" | "drops" | "damaged" | "slow" | "weak"; text: string; fix?: string };
 
 /** Losing one of these stops something guests use. */
 const GUEST_PORTS = ["HOTSPOT", "VLAN_TRUNK", "IPTV"];
@@ -20,18 +21,18 @@ export function judge(now: Reading, before: Reading[], used: boolean): Verdict {
   if (!now.carrier) {
     if (["SPARE", "MGMT"].includes(now.role)) return { light: "off", text: "Nothing connected" };
     if (!used && now.role !== "WAN") return { light: "off", text: "No cable yet" };
-    return { light: "lost", level: GUEST_PORTS.includes(now.role) ? "fault" : "attention", text: "No cable, or the other end is off",
+    return { light: "lost", level: GUEST_PORTS.includes(now.role) ? "fault" : "attention", cause: "lost", text: "No cable, or the other end is off",
       fix: "Check that the cable is in at both ends and the other device has power. Then try another cable." };
   }
   // A counter that went down was reset, so there is nothing to compare.
   const since = (key: "errors" | "packets" | "changes") => Math.max(0, before.length ? now[key] - before[0][key] : 0);
   const drops = Math.floor(since("changes") / 2);
-  if (drops >= 2) return { light: "attention", level: "attention", text: `Link dropped ${drops} times in 10 minutes`,
+  if (drops >= 2) return { light: "attention", level: "attention", cause: "drops", text: `Link dropped ${drops} times in 10 minutes`,
     fix: "Replace the cable. If it continues, use another port on the switch." };
-  if (since("errors") > 10 && since("errors") > since("packets") / 10_000) return { light: "attention", level: "attention", text: "Damaged data on this cable",
+  if (since("errors") > 10 && since("errors") > since("packets") / 10_000) return { light: "attention", level: "attention", cause: "damaged", text: "Damaged data on this cable",
     fix: "Replace the cable. Keep it away from power cables." };
   if (now.duplex === "half" || (now.speed > 0 && now.speed <= 100 && FAST_PORTS.includes(now.role)))
-    return { light: "attention", level: "attention", text: `Slow link at ${speedText(now.speed)}${now.duplex === "half" ? ", one way at a time" : ""}`,
+    return { light: "attention", level: "attention", cause: "slow", text: `Slow link at ${speedText(now.speed)}${now.duplex === "half" ? ", one way at a time" : ""}`,
       fix: "Use a Cat 5e cable or better, and set the switch port to automatic speed." };
   return { light: "ok", text: now.speed > 0 ? `Connected at ${speedText(now.speed)}` : "Connected" };
 }

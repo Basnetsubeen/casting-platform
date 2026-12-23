@@ -1,3 +1,4 @@
+import { numberOf, range } from "../plan.js";
 import { MANAGEMENT_SUBNET, type PortsConfig, type ZoneConfig } from "../types.js";
 
 export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig): string {
@@ -18,6 +19,13 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const managed = config.version === 2;
   const local = config.ports.find((p) => p.role === "MGMT")?.interfaceName;
 
+  const from = (f: { sources?: string[] }) => (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
+  const behind = (address: string) =>
+    config.ports.find((p) => {
+      if (!p.subnet) return false;
+      const { start, end } = range(p.subnet);
+      return numberOf(address) >= start && numberOf(address) <= end;
+    })!.interfaceName;
   const flood = (iif: string) =>
     `    iifname "${iif}" ct state new add @guest_sources { ip saddr limit rate over 200/second burst 1000 packets } drop;`;
 
@@ -110,8 +118,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   for (const guest of guests) lines.push(flood(guest.interfaceName));
   // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
   // has DNATed it to a container IP; `ip daddr`/`tcp dport` would never match. Match the
-  // conntrack original tuple instead. Docker is the only DNAT on this box (our nat table only
-  // masquerades), so `ct status dnat` + original port means "a port published on this box",
+  // conntrack original tuple instead. Docker is the only DNAT for these interfaces (port forwards
+  // match the internet port only), so `ct status dnat` + original port means "a port published on this box",
   // whichever of the gateway's addresses the client used.
   const published = (iif: string, ports: number[], comment: string) =>
     lines.push(
@@ -141,6 +149,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
           `    iifname "${rule.from}" oifname "${out.interfaceName}" ip saddr ${source.subnet}${target} ${rule.protocol} dport ${rule.port} ${rule.action};`,
         );
     }
+    for (const f of config.forwards ?? [])
+      lines.push(
+        `    iifname "${wanPort.interfaceName}" oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${f.protocol} dport ${f.toPort} ct status dnat accept;`,
+      );
     for (const p of config.ports)
       if (p.internet)
         for (const wanPort of wans)
@@ -166,6 +178,16 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("}");
   lines.push("");
   lines.push("table ip hotelgw_nat {");
+  if (config.forwards?.length) {
+    lines.push("  chain prerouting {");
+    // Before Docker's own published ports, which use -100.
+    lines.push("    type nat hook prerouting priority -110;");
+    for (const f of config.forwards)
+      lines.push(
+        `    iifname "${wanPort.interfaceName}" fib daddr type local${from(f)} ${f.protocol} dport ${f.port} dnat to ${f.to}:${f.toPort};`,
+      );
+    lines.push("  }");
+  }
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);

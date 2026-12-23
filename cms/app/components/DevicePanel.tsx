@@ -8,11 +8,12 @@ import d from "./device.module.css";
 type Light = { state: string; label: string; colour: string; signal: string; meaning: string };
 type Port = {
   id: string; role: string; light: "ok" | "attention" | "lost" | "off" | "absent"; text: string; fix?: string; devices: number | null; mbpsIn: number | null; mbpsOut: number | null;
-  neighbour: { device: string; port: string; description: string } | null; module: { rxDbm: number | null; celsius: number | null } | null;
+  neighbour: { device: string; port: string; description: string } | null; module: { maker: string; model: string; receiveDbm: number | null; weak: boolean } | null;
 };
+type Bucket = { at: number; checks: number; failed: number; ms: number | null };
 type Status = {
   light: Light & { fitted: boolean }; legend: Light[]; problems: { id: string; what: string; fix: string; port?: string }[]; ports: Port[];
-  internet: { state: "ok" | "names" | "down" | "unknown"; latencyMs: number | null; checkedAt: number | null };
+  internet: { state: "ok" | "names" | "down" | "unknown"; latencyMs: number | null; checkedAt: number | null; history?: Bucket[] };
   heat: { name: string; celsius: number; limit: number }[]; uptimeSeconds: number; release: string | null; memoryFree: number | null; diskFree: number | null; pinSet: boolean;
 };
 type Step = { name: string; ok: boolean; detail: string };
@@ -27,6 +28,22 @@ const number = (id: string) => id.replace("port", "");
 
 function Lamp({ light, size = 16 }: { light: Pick<Light, "colour" | "signal" | "state">; size?: number }) {
   return <span className={d.lamp} data-colour={light.colour} data-signal={light.state === "locate" ? "fast" : light.signal.split(" ")[0].toLowerCase()} style={{ width: size, height: size }} aria-hidden />;
+}
+
+/** One bar for every ten minutes: taller means slower, red means some checks failed, a gap means nothing was measured. */
+function InternetDay({ history }: { history: Bucket[] }) {
+  const step = 600_000, end = Math.floor(Date.now() / step) * step, by = new Map(history.map((b) => [b.at, b]));
+  const bars = Array.from({ length: 144 }, (_, i) => ({ at: end - (143 - i) * step, b: by.get(end - (143 - i) * step) }));
+  const total = history.reduce((n, b) => n + b.checks, 0), failed = history.reduce((n, b) => n + b.failed, 0), known = history.filter((b) => b.ms !== null);
+  const slowest = Math.max(50, ...known.map((b) => b.ms!));
+  const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return <figure className={d.day}>
+    <div className={d.bars} aria-hidden>{bars.map(({ at, b }) => <i key={at} data-state={!b ? "none" : b.failed ? "failed" : "ok"}
+      style={b && { height: b.failed === b.checks ? "100%" : Math.max(8, (100 * (b.ms ?? 0)) / slowest) + "%" }}
+      title={`${clock(at)} · ${b ? `${b.failed ? `${b.failed} of ${b.checks} checks failed` : "No failures"}${b.ms === null ? "" : `, ${b.ms} ms`}` : "Not measured"}`} />)}</div>
+    <div className={d.scale} aria-hidden><span>24 hours ago</span><span>Now</span></div>
+    <figcaption>{total ? `${failed ? `${failed} of ${total} checks failed (${Math.max(0.1, Math.round((1000 * failed) / total) / 10)}%)` : `All ${total} checks passed`}. ${known.length ? `Slowest ten minutes: ${Math.max(...known.map((b) => b.ms!))} ms.` : ""}` : "Nothing measured yet."} Red bars had failed checks. Gaps were not measured.</figcaption>
+  </figure>;
 }
 
 /** Configuration → Device and ports: the same light and port states a person sees standing at the device. */
@@ -94,10 +111,15 @@ export default function DevicePanel({ token }: { token: string }) {
           <div><dt>Devices heard</dt><dd>{port.devices ?? "Not measured"}</dd></div>
           <div><dt>In / out</dt><dd>{port.mbpsIn == null ? "Not measured" : `${port.mbpsIn} / ${port.mbpsOut ?? 0} Mbps`}</dd></div>
           <div><dt>Plugged into</dt><dd>{port.neighbour ? [port.neighbour.device, port.neighbour.port].filter(Boolean).join(", socket ") : "Not announced"}</dd></div>
-          {port.module && <div><dt>Fibre module</dt><dd>{[port.module.rxDbm != null && port.module.rxDbm + " dBm", port.module.celsius != null && port.module.celsius + " °C"].filter(Boolean).join(", ") || "Fitted"}</dd></div>}
+          {port.module && <div><dt>Fibre module</dt><dd>{[[port.module.maker, port.module.model].filter(Boolean).join(" "), port.module.receiveDbm != null && `receives ${port.module.receiveDbm} dBm${port.module.weak ? " (weak)" : ""}`].filter(Boolean).join(", ") || "Fitted"}</dd></div>}
         </dl>
         <div className={s.actions}><button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act("port", () => post("locate", { minutes: 1, portId: port.id }), `Port ${number(port.id)} blinks for 30 seconds.`)}>Blink this port’s light</button></div>
       </div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><h2 className="panel-title">Internet, last 24 hours</h2></div>
+      <div className={s.body}><InternetDay history={status.internet.history ?? []} /></div>
     </section>
 
     <section className="panel">

@@ -117,3 +117,10 @@
 .ways dd { margin: 2px 0 0; font-size: 14px; }
 .pin { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .pin label { flex: 0 1 340px; }
+.day { margin: 0; }
+.bars { display: flex; align-items: flex-end; gap: 1px; height: 72px; border-bottom: 1px solid var(--line); }
+.bars i { flex: 1 1 0; min-width: 0; background: var(--success); }
+.bars i[data-state="failed"] { background: var(--danger); }
+.bars i[data-state="none"] { height: 0; }
+.scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.day figcaption { margin-top: 8px; font-size: 14px; }

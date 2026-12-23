@@ -1,0 +1,29 @@
+.gw-ask, .gw-pattern { padding:clamp(16px,2vw,22px);margin:16px 0 }
+.gw-ask label { display:block;font-weight:600;margin-bottom:8px }
+.gw-line { display:flex;flex-wrap:wrap;gap:10px }
+.gw-line input { flex:1 1 280px;min-width:0;min-height:44px;border:1px solid #bdccce;border-radius:8px;padding:10px 12px;font:inherit }
+.gw-examples { display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 }
+.gw-examples button { background:none;border:0;padding:6px 0;font:inherit;font-size:14px;color:#06665f;text-decoration:underline;cursor:pointer }
+.gw-ask h3 { font-size:16px;margin:16px 0 2px }
+.gw-pattern { border-left:3px solid #d02a1e }
+.gw-pattern p { margin:4px 0 }
+.gw-state { display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600 }
+.gw-state i { width:14px;height:14px;border-radius:50%;border:2px solid var(--lamp);background:var(--lamp) }
+.gw-state i[data-colour=green] { --lamp:#2f8a4e }
+.gw-state i[data-colour=amber] { --lamp:#e08600 }
+.gw-state i[data-colour=red] { --lamp:#d02a1e }
+.gw-state i[data-colour=blue] { --lamp:#2f6fed }
+.gw-state i[data-colour=purple] { --lamp:#b0127b }
+.gw-state i[data-colour=white] { background:#fff;border-color:#6b7d80 }
+.gw-state i[data-colour=none] { background:none;border:2px dashed #6b7d80 }
+.gw-ports { list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;padding:0;margin:16px 0 10px;font-size:14px }
+.gw-ports li { background:#f3f7f7;border-top:3px solid var(--mark,#9fb0b3);padding:8px 10px }
+.gw-ports li[data-light=ok] { --mark:#2f8a4e }
+.gw-ports li[data-light=attention] { --mark:#e08600 }
+.gw-ports li[data-light=lost] { --mark:#d02a1e }
+.gw-ports small { display:block }
+.gw-facts { font-size:14px;color:var(--muted);margin:0 }
+.gw-findings { list-style:none;padding:0;margin:14px 0 0 }
+.gw-findings > li { display:grid;gap:4px;padding:12px 0;border-top:1px solid #dbe5e6 }
+.gw-findings li[data-level=urgent] > strong { color:#932f1e }
+.gw-findings summary { cursor:pointer;padding:6px 0;color:#06665f;font-weight:600 }

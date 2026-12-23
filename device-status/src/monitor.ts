@@ -14,7 +14,9 @@ export class Refused extends Error {}
 type Plan = { portId: string; interfaceName: string; role: string; vlanIds: number[] };
 type Gateway = { base: string; pending: { id: string; deadline: number } | null; config: { ports: Plan[] } };
 type Entry = { at: number; kind: "light" | "port" | "action"; text: string };
-type Saved = { seen: Record<string, string>; history: Entry[]; pin: { salt: string; hash: string } | null; guesses: number; lockedUntil: number };
+/** Ten minutes of internet checks. `ms` is the average answer time, null when nothing answered. */
+type Bucket = { at: number; checks: number; failed: number; ms: number | null };
+type Saved = { internet: Bucket[]; seen: Record<string, string>; history: Entry[]; pin: { salt: string; hash: string } | null; guesses: number; lockedUntil: number };
 type Port = Verdict & { id: string; role: string; speed: number; devices: number | null; mbpsIn: number | null; mbpsOut: number | null; neighbour: Neighbour | null; module: Module | null };
 type Sample = Reading & { at: number; rx: number; tx: number };
 export type Step = { name: string; ok: boolean; detail: string };
@@ -27,11 +29,11 @@ export interface Options {
   connect: (address: string) => Promise<number | null>; resolve: (name: string) => Promise<boolean>;
 }
 
-const WINDOW = 10 * 60_000, LOCK = 15 * 60_000;
+const WINDOW = 10 * 60_000, DAY = 24 * 3_600_000, LOCK = 15 * 60_000;
 const hash = (pin: string, salt: string) => scryptSync(pin, Buffer.from(salt, "hex"), 32);
 
 export class Monitor {
-  private saved: Saved = { seen: {}, history: [], pin: null, guesses: 0, lockedUntil: 0 };
+  private saved: Saved = { internet: [], seen: {}, history: [], pin: null, guesses: 0, lockedUntil: 0 };
   private samples = new Map<string, Sample[]>();
   private modules = new Map<string, { at: number; found: Module | null }>();
   private ports: Port[] = [];
@@ -41,6 +43,7 @@ export class Monitor {
   private missed = 0;
   private internetAt = 0;
   private latency: number | null = null;
+  private bucket: Bucket & { times: number[] } = { at: 0, checks: 0, failed: 0, ms: null, times: [] };
   private settled = false;
   private locatingUntil = 0;
   private leaving = false;
@@ -115,7 +118,7 @@ export class Monitor {
       const verdict = judge(now, before, this.saved.seen[plan.portId] === plan.role);
       const module = now.present ? await this.module(plan.interfaceName) : null;
       if (module?.weak && verdict.light === "ok")
-        Object.assign(verdict, { light: "attention", level: "attention", text: "Weak light in the fibre cable", fix: "Clean or replace the fibre cable, then the module." });
+        Object.assign(verdict, { light: "attention", level: "attention", cause: "weak", text: "Weak light in the fibre cable", fix: "Clean or replace the fibre cable, then the module." });
       const last = before.at(-1), seconds = last ? (now.at - last.at) / 1000 : 0;
       const rate = (key: "rx" | "tx") => now.carrier && last && seconds > 0 && now[key] >= last[key] ? Math.round(((now[key] - last[key]) * 8) / seconds / 10_000) / 100 : null;
       const heard = now.carrier ? neighbours(await fs.readFile(join(this.o.root, "run/systemd/netif/lldp", await this.file(`sys/class/net/${plan.interfaceName}/ifindex`))).catch(() => Buffer.alloc(0))) : [];
@@ -151,8 +154,27 @@ export class Monitor {
     const answered = times.filter((t): t is number => t !== null);
     this.latency = answered.length ? Math.min(...answered) : null;
     const seen: Internet = !answered.length ? "down" : names ? "ok" : "names";
+    this.count(seen === "ok");
     this.missed = seen === "ok" ? 0 : this.missed + 1;
     if (seen === "ok" || this.missed >= 2) this.internet = seen;
+  }
+
+  /** The last 24 hours. Only finished buckets are saved, so the disk isn't written on every check. */
+  private day(): Bucket[] {
+    const { times, ...now } = this.bucket;
+    return [...this.saved.internet, ...(now.checks ? [now] : [])].filter((b) => b.at > this.o.now() - DAY);
+  }
+  private count(ok: boolean) {
+    const at = Math.floor(this.o.now() / WINDOW) * WINDOW;
+    if (this.bucket.at !== at) {
+      this.saved.internet = this.day();
+      this.bucket = { at, checks: 0, failed: 0, ms: null, times: [] };
+    }
+    const b = this.bucket;
+    b.checks++;
+    if (!ok) b.failed++;
+    if (this.latency !== null) b.times.push(this.latency);
+    if (b.times.length) b.ms = Math.round(b.times.reduce((n, t) => n + t, 0) / b.times.length);
   }
 
   async tick() {
@@ -182,7 +204,7 @@ export class Monitor {
     const state = this.state();
     return {
       light: { state, ...LIGHTS[state], fitted: this.lightFitted }, legend: Object.entries(LIGHTS).map(([id, l]) => ({ state: id, ...l })),
-      problems: this.result.problems, ports: this.ports, internet: { state: this.internet, latencyMs: this.latency, checkedAt: this.internetAt || null },
+      problems: this.result.problems, ports: this.ports, internet: { state: this.internet, latencyMs: this.latency, checkedAt: this.internetAt || null, history: this.day() },
       heat: this.heat, uptimeSeconds: Math.round(this.uptime), release: this.report?.resources?.release ?? null,
       memoryFree: this.report?.resources?.memoryFree ?? null, diskFree: this.report?.resources?.diskFree ?? null,
       pinSet: !!this.saved.pin, checkedAt: this.o.now(),

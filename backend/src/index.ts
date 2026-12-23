@@ -2,6 +2,9 @@ import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
 import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
 import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
+import { gatewaySample } from "./fleet/gateway.js";
+import { gatewayRequest } from "./network-config-client.js";
+import { hostService } from "./host-service.js";
 import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
@@ -424,6 +427,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
 }));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
+const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
@@ -438,6 +442,11 @@ startReporter(
     }
   } },
   monitor.quality,
+  () => gatewaySample(async (service) => {
+    const { status, body } = await (service === "device" ? hostDevice.call("/status") : service === "security" ? hostSecurity.call("/status") : gatewayRequest(networkConfigSocketPath));
+    if (status !== 200) throw Error("Not available");
+    return body;
+  }),
 );
 registerIptvPlayback(app, prisma, iptvHealth, playerReports);
 registerIptvSettings(app, prisma, iptvHealth);

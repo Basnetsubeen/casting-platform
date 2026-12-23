@@ -115,6 +115,24 @@ describe("device monitor", () => {
     expect(posts[1]).toEqual({ action: "confirm", actor: "Console port", base: "b2", changeId: "c1" });
   });
 
+  test("keeps a day of internet checks in ten-minute steps, across a restart", async () => {
+    reachable = false;
+    await later(30_000);
+    reachable = true;
+    await later(30_000);
+    const first = m.status().internet.history;
+    expect(first).toEqual([{ at: Math.floor((now - 60_000) / 600_000) * 600_000, checks: 3, failed: 1, ms: 12 }]);
+    await later(600_000);
+    m = make();
+    await m.start();
+    const kept = m.status().internet.history;
+    expect(kept[0]).toEqual(first[0]);
+    for (let i = 0; i < 150; i++) await later(600_000);
+    const day = m.status().internet.history;
+    expect(day).toHaveLength(144);
+    expect(day[0].at).toBeGreaterThan(now - 25 * 3_600_000);
+  });
+
   test("the internet test says where the path breaks", async () => {
     expect((await m.test()).map((s) => s.ok)).toEqual([true, true, true, true, true]);
     reachable = false;

@@ -1,5 +1,6 @@
 import { castingSample, type Casting } from "./casting.js";
 import { fleetAgent } from "./transport.js";
+import type { Gateway } from "./gateway.js";
 import { securitySample } from "../alerts/security.js";
 import { projectDirectory } from "./directory.js";
 import { storeGrant } from "./licensing.js";
@@ -89,6 +90,7 @@ export function startReporter(
   signals?: () => Report["signals"],
   healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
   outcomes?: () => Report["quality"],
+  gateway?: () => Promise<Gateway | undefined>,
 ) {
   let config;
   try {
@@ -224,7 +226,7 @@ export function startReporter(
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false;
+    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -238,7 +240,7 @@ export function startReporter(
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security, casting, arriving] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -260,6 +262,7 @@ export function startReporter(
           : { ...s, blocked: undefined, changed: undefined, suspicious: undefined }) : undefined,
         includeCasting ? casts() : undefined,
         includeDetails ? setup().catch(() => undefined) : undefined,
+        includeGateway ? gateway?.().catch(() => undefined) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
@@ -268,6 +271,7 @@ export function startReporter(
         captured: new Date().toISOString(),
         devices: managed,
         security,
+        gateway: gate,
         directory,
         casting,
         journeys,
@@ -323,12 +327,13 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = false;
+      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
+      includeGateway = res.headers.get("x-fleet-gateway") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
       includeHistory = res.headers.get("x-fleet-history") === "1";

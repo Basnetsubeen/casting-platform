@@ -432,6 +432,11 @@ export class Gateway {
     for (const key of ["routes", "rules", "addressLists"] as const)
       if (JSON.stringify(next[key]) !== JSON.stringify(current.config[key]))
         changes.push(key + " · " + (next[key]?.length ?? 0));
+    if (!isDeepStrictEqual(next.forwards ?? [], current.config.forwards ?? []))
+      changes.push(
+        "Port forwarding · " +
+          (next.forwards?.map((f) => f.protocol + " " + f.port + " → " + f.to + ":" + f.toPort + (f.sources ? "" : " (open to the whole internet)")).join(", ") || "none"),
+      );
     if (!isDeepStrictEqual(next.guestDns, current.config.guestDns))
       changes.push(
         "Guest DNS · " +

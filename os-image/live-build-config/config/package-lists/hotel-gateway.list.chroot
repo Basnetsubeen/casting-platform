@@ -44,6 +44,7 @@ dnsmasq
 iproute2
 # Reads fibre modules and blinks a port's own light
 ethtool
+tcpdump
 
 # Traffic inspection engine (its program is built from source)
 libjansson4

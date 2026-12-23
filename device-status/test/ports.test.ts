@@ -9,7 +9,7 @@ const look = (change: Partial<Reading>, before = old({}), used = true) => judge(
 describe("port lights", () => {
   test("a working port is steady", () => expect(look({})).toMatchObject({ light: "ok", text: "Connected at 1 Gbps" }));
   test("a cable pulled from a port in use is urgent for guests, less so for staff", () => {
-    expect(look({ carrier: false })).toMatchObject({ light: "lost", level: "fault" });
+    expect(look({ carrier: false })).toMatchObject({ light: "lost", level: "fault", cause: "lost" });
     expect(look({ carrier: false, role: "CORPORATE" })).toMatchObject({ light: "lost", level: "attention" });
   });
   test("a port that never had a cable is not a fault, except the internet", () => {
@@ -18,12 +18,12 @@ describe("port lights", () => {
     for (const role of ["SPARE", "MGMT"]) expect(look({ carrier: false, role })).toEqual({ light: "off", text: "Nothing connected" });
   });
   test("a bad cable shows as a slow link, errors or a link that keeps dropping", () => {
-    expect(look({ speed: 100 })).toMatchObject({ light: "attention", text: "Slow link at 100 Mbps" });
+    expect(look({ speed: 100 })).toMatchObject({ light: "attention", cause: "slow", text: "Slow link at 100 Mbps" });
     expect(look({ duplex: "half" })).toMatchObject({ light: "attention" });
     expect(look({ speed: 100, role: "PMS" }).light).toBe("ok");
-    expect(look({ errors: 90, packets: 200_000 })).toMatchObject({ light: "attention", text: "Damaged data on this cable" });
+    expect(look({ errors: 90, packets: 200_000 })).toMatchObject({ light: "attention", cause: "damaged", text: "Damaged data on this cable" });
     expect(look({ errors: 5, packets: 200_000 }).light).toBe("ok");
-    expect(look({ changes: 7 })).toMatchObject({ light: "attention", text: "Link dropped 3 times in 10 minutes" });
+    expect(look({ changes: 7 })).toMatchObject({ light: "attention", cause: "drops", text: "Link dropped 3 times in 10 minutes" });
   });
   test("counters that restart don't look like a fault", () =>
     expect(look({ errors: 0, packets: 10, changes: 0 }, old({ errors: 5000, changes: 40 })).light).toBe("ok"));

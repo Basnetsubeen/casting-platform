@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Activity, Cable, Download, Upload, RefreshCw, Route, ShieldCheck, History, Save, Plus, ArrowRight, Network } from "lucide-react";
 import { api } from "../lib/api";
+import GatewayTools from "./GatewayTools";
 import s from "./gateway.module.css";
 
 const roles = {
@@ -47,6 +48,7 @@ type Plan = {
     port: number;
     protocol: "tcp" | "udp";
   }[];
+  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[] }[];
 };
 type State = {
   sampledAt: number;
@@ -86,7 +88,7 @@ const tabs = [
   ["Firewall", ShieldCheck],
   ["History", History],
   ["Live topology", Network],
-  ["Test connection", Activity],
+  ["Troubleshoot", Activity],
 ] as const;
 const endpoint = "/api/network/gateway";
 const label = (p: Port) => p.portId.replace("port", "Port ") + " · " + roles[p.role];
@@ -581,7 +583,12 @@ export default function GatewayPanel({
           }}
         />
       )}
-      {tab === 5 && <ConnectionTest token={token} />}
+      {tab === 5 && (
+        <>
+          <ConnectionTest token={token} />
+          <GatewayTools token={token} ports={state.config.ports.filter((p) => p.role !== "SPARE").map((p) => ({ id: p.portId, label: label(p) }))} />
+        </>
+      )}
       <fieldset disabled={busy || !!pending}>
         {tab === 0 && p && (
           <>
@@ -1227,6 +1234,72 @@ export default function GatewayPanel({
                 Block service
               </button>
             </div>
+            <h3>Port forwarding</h3>
+            <p>
+              Lets the internet reach one device, such as a camera recorder. Remote support doesn’t need this. The
+              device must keep the same address and can’t be on the guest network.
+            </p>
+            {plan.forwards?.map((f, i) => (
+              <div key={i} className={s.row}>
+                <Field title="Name" hint="Cameras" value={f.name} change={(x) => update((d) => (d.forwards![i].name = x))} />
+                <label>
+                  Protocol
+                  <select
+                    value={f.protocol}
+                    onChange={(e) => update((d) => (d.forwards![i].protocol = e.target.value as "tcp" | "udp"))}
+                  >
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                  </select>
+                </label>
+                <Field title="Outside port" value={f.port} change={(x) => update((d) => (d.forwards![i].port = Number(x)))} />
+                <Field
+                  title="Device address"
+                  hint="10.10.40.10"
+                  value={f.to}
+                  change={(x) => update((d) => (d.forwards![i].to = x.trim()))}
+                />
+                <Field title="Device port" value={f.toPort} change={(x) => update((d) => (d.forwards![i].toPort = Number(x)))} />
+                <Field
+                  title="Allowed from"
+                  hint="203.0.113.8,198.51.100.0/24"
+                  value={f.sources?.join(",") ?? ""}
+                  change={(x) =>
+                    update((d) => {
+                      if (x.trim()) d.forwards![i].sources = x.split(",").map((v) => v.trim());
+                      else delete d.forwards![i].sources;
+                    })
+                  }
+                />
+                <button
+                  onClick={() =>
+                    update((d) => {
+                      d.forwards!.splice(i, 1);
+                      if (!d.forwards!.length) delete d.forwards;
+                    })
+                  }
+                >
+                  Remove
+                </button>
+                {!f.sources?.length && (
+                  <p className={s.warn}>Anyone on the internet can try this port. Add the addresses you connect from.</p>
+                )}
+              </div>
+            ))}
+            {plan.ports.filter((p) => p.role === "WAN").length === 1 ? (
+              <button
+                onClick={() =>
+                  update((d) => {
+                    (d.forwards ??= []).push({ name: "", protocol: "tcp", port: 8443, to: "", toPort: 443 });
+                  })
+                }
+              >
+                <Plus size={15} />
+                Forward a port
+              </button>
+            ) : (
+              <p>Port forwarding works with one internet port. This hotel has more.</p>
+            )}
           </>
         )}
         {tab === 3 && (

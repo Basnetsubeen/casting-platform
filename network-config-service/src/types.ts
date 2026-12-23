@@ -37,6 +37,8 @@ export interface PortsConfig {
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
   routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
+  /** Opened on the internet port and sent to one device inside. */
+  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[] }[];
   rules?: {
     destinationList?: string;
     from: string;
