@@ -174,13 +174,7 @@
   --accent-strong: #173b94;
   background: #e9edf5;
 }
-.auth-screen.auth-fleet {
-  --accent: #006a64;
-  --accent-strong: #074846;
-  background-color: #0a3638;
-  background-image: radial-gradient(#a3f5df30 1px, transparent 1px);
-  background-size: 24px 24px;
-}
+.auth-screen.auth-fleet { background: #142340; }
 .auth-screen .auth-card {
   max-width: 426px;
   border-radius: 8px;
@@ -200,6 +194,9 @@
 .auth-screen .auth-title {
   font-size: clamp(26px, 3vw, 34px);
   margin-top: -10px;
+  font-family: inherit;
+  font-weight: 640;
+  letter-spacing: -0.02em;
   color: #222437;
 }
 .auth-screen .input,

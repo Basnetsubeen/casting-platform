@@ -165,3 +165,4 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 @media (pointer: coarse) {
   .console .btn-sm, .console .icon-btn { min-height: 44px; min-width: 44px; }
 }
+.console .page-title { font-family: inherit; font-weight: 640; }

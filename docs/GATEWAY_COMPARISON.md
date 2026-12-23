@@ -8,17 +8,17 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 |---|---|---|---|
 | Status light, port picture, port health | Yes | Yes | Yes. [Device and ports](DEVICE_STATUS.md) says what is wrong and what to try |
 | Internet speed of answer and loss over time | Yes | Yes | Yes, 24 hours in ten-minute steps |
-| Backup internet, load sharing, health checks | Yes | Yes | Yes. No choice of line per app |
+| Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port or address list, not for an app |
 | Mobile or Wi-Fi hotspot as backup | Yes | Yes | No |
-| VLANs, address pools, DNS, static routes | Yes | Yes | Yes |
+| VLANs, address pools, DHCP options, reserved addresses, DNS, static routes | Yes | Yes | Yes |
 | OSPF, BGP | Yes | Yes | No. A hotel gateway rarely needs them |
-| Firewall between networks | Yes | Yes, by zones | Yes. Networks are closed to each other unless opened |
-| Port forwarding | Yes | Yes | Yes, for one internet line. No one-to-one address mapping |
+| Firewall between networks | Yes | Yes, by zones | Yes. Ordered policies with hit counts. Networks are closed to each other unless opened |
+| Port forwarding, source NAT | Yes | Yes | Yes, for each internet line. No one-to-one address mapping |
 | App control, threat blocking, isolation | Yes | Yes | Yes. [Security gateway](SECURITY_GATEWAY.md) |
 | Speed limits | Yes | Yes | Yes, per guest and per port |
 | Ping, route trace, name lookup, device and route tables | Yes | Yes | Yes |
 | Packet recording | Yes, full packets | Yes | Headers only, because this is guest traffic |
-| VPN between sites, VPN for staff | Yes | Yes | No. Only time-limited [support access](SITE_CONTINUITY.md) for engineers |
+| VPN between sites, VPN for staff | Yes | Yes | Yes, with WireGuard. No IPsec, so a site with another brand needs WireGuard too |
 | Trial changes that undo themselves | Partly | Partly | Yes. Every change reverts after two minutes unless confirmed |
 | Settings export and import, change history | Yes | Yes | Yes |
 | Restart and factory reset button, console, management port | Yes | Partly | Yes |
@@ -41,4 +41,4 @@ Casting, live TV, room tablets, guest sign-in linked to the hotel booking system
 ## Not covered
 
 - **Switches and access points of other brands.** We don't set or read them, so there is no Wi-Fi heatmap, radio view, rogue access point search, switch port schedule or cable map. The switch name on each port comes from what the switch announces. Use the brand's own console beside ours.
-- **Order to build next:** log export to the hotel's own server, a hotspot as backup internet, choice of line per app, VPN between sites, then gateway settings sent from the hub.
+- **Order to build next:** log export to the hotel's own server, a hotspot as backup internet, one-to-one address mapping, IPsec, then gateway settings sent from the hub.

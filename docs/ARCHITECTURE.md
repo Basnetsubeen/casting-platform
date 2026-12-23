@@ -23,11 +23,11 @@ Guest phone / TV / iPad          Staff browser
 | Folder | Runs in | Stack | Job |
 |---|---|---|---|
 | `backend` | Compose | Fastify 5, Prisma 5, Postgres 16, zod 4 | API, auth, rooms, sessions, alerts, fleet |
-| `cms` | Compose | Next.js 16, React 18 | Staff console, fleet console, tablet UI |
+| `cms` | Compose | Next.js 16, React 18 | [Hotel console and hub](CONSOLE.md), tablet UI |
 | `tv-landing` | Compose | Vite, React 18, hls.js | TV home, pairing, guides, guest portal pages |
 | `casting-proxy` | Compose | Fastify 5 | Discovery for authenticated room sessions |
 | `device-manager` | Host | Fastify 5 | [Sets up](DEVICE_SETUP.md), monitors and controls TVs and Cast dongles; `hotelctl` CLI |
-| `network-config-service` | Host, root | Fastify 5, nftables, networkd | Port roles, VLANs, firewall |
+| `network-config-service` | Host, root | Fastify 5, nftables, networkd | Port roles, VLANs, DHCP on them, policies, NAT, SD-WAN, VPN |
 | `portal-service` | Host | Fastify 5 | Captive portal, DHCP, speed limits, usage |
 | `security-service` | Host, root | Fastify 5, Suricata 8 | [App control, threat blocking, device isolation](SECURITY_GATEWAY.md) |
 | `device-status` | Host, root | Fastify 5 | [Status light, port checks, console menu, management page and reset button](DEVICE_STATUS.md) |

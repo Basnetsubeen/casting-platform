@@ -18,7 +18,7 @@
 - Secrets (OHIP client secret, webhook token) are never returned by any API after saving; responses carry `clientSecretSet: boolean` / `webhookTokenSet: boolean`.
 - Defaults: name format `{TITLE} {First} {LAST}`, welcome sentence `Welcome {Name}`, ignore leading zeros on, FIAS keep-alive 60 s, FIAS mode connect, charset UTF-8, OHIP poll 2 min, backend pull 2 s, outbox cap 10,000, event log 30 days, events page 500.
 - Copy rules as elsewhere in the console: sentence case, no exclamation marks.
-- Commands: Node at `/Users/subinbasnet/.nvm/versions/node/v24.22.3/bin`; git at `/usr/bin/git`; commit only when the user asks.
+- Commands: Node at `/Users/you/.nvm/versions/node/v24.22.3/bin`; git at `/usr/bin/git`; commit only when the user asks.
 
 ## Review Focus
 
@@ -73,7 +73,7 @@
 - Windows-1252 decode/encode via `TextDecoder("windows-1252")` and a small reverse table for encode (only Latin-1 range needed; others become `?`).
 
 - [ ] **Step 1: Failing tests:**
-  - `"round-trips a guest check-in"`: `encode({type:"GI",fields:{RN:"101",G#:"5521",GN:"Basnet",GF:"Subin",GT:"MR"}})` then decode → same record.
+  - `"round-trips a guest check-in"`: `encode({type:"GI",fields:{RN:"101",G#:"5521",GN:"Taylor",GF:"Sam",GT:"MR"}})` then decode → same record.
   - `"joins frames split across chunks and splits several in one chunk"`.
   - `"reads Windows-1252 names"`: bytes for `GN` = `M\xfcller` decode to `"Müller"`.
   - `"converts FIAS dates"`: `fiasDate("261204")` → `"2026-12-04"`; `fiasDate("")` → `null`.
@@ -94,7 +94,7 @@
 
 - [ ] **Step 1: Failing tests** (fast keep-alive and backoff in tests):
   - `"sends the link description, record list and alive, then asks for a resync"`: fake receives `LD`, three `LR`, `LA`, `DR` in order; the `GC` `LR` field list contains `RO`.
-  - `"turns a resync into a snapshot"`: fake sends `DS`, two `GI`, `DE` → emitted types `["resyncStart","checkIn","checkIn",{type:"resyncEnd",complete:true}]`; first checkIn has `room:"101"`, `guest.lastName:"Basnet"`, `guest.title:"MR"`.
+  - `"turns a resync into a snapshot"`: fake sends `DS`, two `GI`, `DE` → emitted types `["resyncStart","checkIn","checkIn",{type:"resyncEnd",complete:true}]`; first checkIn has `room:"101"`, `guest.lastName:"Taylor"`, `guest.title:"MR"`.
   - `"marks a resync incomplete when the link drops before DE"`: `DS`, one `GI`, drop → last emitted `{type:"resyncEnd",complete:false}`; adapter reconnects and sends `DR` again.
   - `"maps GO, GC and room moves"`: `GO` → checkOut; `GC` with `RO` = `RN` → guestChange; `GC RN=205 RO=101` → `roomMove {fromRoom:"101",toRoom:"205"}`.
   - `"reconnects when IFC stops answering"`: fake stops sending `LA` → status goes `connecting` then `connected` again.
@@ -147,9 +147,9 @@
 - Produces: `formatName(format: string, g: { title?: string|null; firstName?: string|null; lastName?: string|null }): string` — tokens `{TITLE} {Title} {title} {First} {FIRST} {LAST} {Last}`; missing parts and their extra spaces disappear. `welcomeSentence(sentence: string, name: string, hotel: string): string` — tokens `{Name}`, `{Hotel}`. `roomKey(room: string, ignoreZeros: boolean): string`.
 
 - [ ] **Step 1: Failing tests:**
-  - `formatName("{TITLE} {First} {LAST}", {title:"Mr",firstName:"subin",lastName:"Basnet"})` → `"MR Subin BASNET"`.
-  - No title → `"Subin BASNET"` (no leading space). `{Title}` on `"MRS"` → `"Mrs"`.
-  - `welcomeSentence("Welcome {Name}", "MR Subin BASNET", "Lumen")` → `"Welcome MR Subin BASNET"`; `"Welcome to {Hotel}, {Name}"` works.
+  - `formatName("{TITLE} {First} {LAST}", {title:"Mr",firstName:"sam",lastName:"Taylor"})` → `"MR Sam TAYLOR"`.
+  - No title → `"Sam TAYLOR"` (no leading space). `{Title}` on `"MRS"` → `"Mrs"`.
+  - `welcomeSentence("Welcome {Name}", "MR Sam TAYLOR", "Lumen")` → `"Welcome MR Sam TAYLOR"`; `"Welcome to {Hotel}, {Name}"` works.
   - `roomKey(" 0101 ", true)` → `"101"`; `roomKey("0101", false)` → `"0101"`; `roomKey("000", true)` → `"0"`.
 - [ ] **Step 2–4:** run, implement, `npx prisma generate`, pass.
 
@@ -177,7 +177,7 @@
 - Types `PmsGuest`/`PmsEventBody` are copied into `backend/src/pms/types.ts` (same shapes as Task 1; the two packages don't share code).
 
 - [ ] **Step 1: Failing tests** (memory store, hooks counting calls):
-  - `"checks a guest in with the hotel's name format"` → room 101 `guestDisplayName "MR Subin BASNET"`, `guestSource "PMS"`, log `APPLIED`.
+  - `"checks a guest in with the hotel's name format"` → room 101 `guestDisplayName "MR Sam TAYLOR"`, `guestSource "PMS"`, log `APPLIED`.
   - `"matches PMS room 0101 to room 101"`; `"logs a room the hotel doesn't have and creates nothing"` → `UNKNOWN_ROOM`.
   - `"ignores the same check-in twice"` → second leaves state equal, `endStay` not called.
   - `"a new reservation in an occupied room ends the old stay first"` → `endStay("101")` once.
@@ -186,7 +186,7 @@
   - `"moves a guest to the new room"` → 205 has guest, 101 cleared, `endStay("101")`.
   - `"a complete resync checks out PMS guests not in it, but keeps manual guests"`.
   - `"an incomplete resync clears nobody"`.
-  - `"logs no guest names"` → no log entry's `note` contains `"Basnet"`.
+  - `"logs no guest names"` → no log entry's `note` contains `"Taylor"`.
 - [ ] **Step 2–4:** run, implement, pass.
 
 ### Task 8: Backend sync, settings, webhook and routes
@@ -203,12 +203,12 @@
 
 - [ ] **Step 1: Failing tests:**
   - sync: `"applies events in order, saves the sequence and acknowledges"`; `"after a crash before ack, re-delivered events change nothing"`; `"keeps going when pms-service is down"` (client throws → no throw, nothing cleared).
-  - routes: `"GET config never returns the OHIP secret"` (`clientSecretSet:true`); `"PUT keeps the stored secret when the field is left out"`; `"webhook rejects a missing or wrong token"` (401) and `"applies a valid check-in"`; `"webhook rejects a bad body"` (400); `"test passes settings to pms-service without saving"`; `"guest-experience uses the welcome sentence"` → `"Welcome MR Subin BASNET"`.
+  - routes: `"GET config never returns the OHIP secret"` (`clientSecretSet:true`); `"PUT keeps the stored secret when the field is left out"`; `"webhook rejects a missing or wrong token"` (401) and `"applies a valid check-in"`; `"webhook rejects a bad body"` (400); `"test passes settings to pms-service without saving"`; `"guest-experience uses the welcome sentence"` → `"Welcome MR Sam TAYLOR"`.
   - `"the event log shows the name of a guest who is still in the room, and none after checkout"` (`GET /api/pms/events` joins the room's current guest when its `reservationId` matches; nothing is stored).
   - `"test uses the stored OHIP secret when the field is blank"`.
   - `"deletes event log rows older than 30 days"`.
   - route-permissions: add `GET /api/pms/config`, `PUT /api/pms/config`, `POST /api/pms/test`, `POST /api/pms/resync`, `POST /api/pms/webhook/token` → `config.manage`; `GET /api/pms/status`, `GET /api/pms/events` → `system.view`.
-  - portal-routes: `"room sign-in matches the PMS surname"` (displayName `"MR Subin BASNET"`, lastName `"Basnet"`, input `"basnet"` → 200).
+  - portal-routes: `"room sign-in matches the PMS surname"` (displayName `"MR Sam TAYLOR"`, lastName `"Taylor"`, input `"taylor"` → 200).
 - [ ] **Step 2–4:** run, implement, `npm test` — Expected: all pass.
 
 ### Task 9: Console
@@ -226,7 +226,7 @@
 
 ### Task 10: End-to-end check
 
-- [ ] **Step 1:** Run `pms-service` in dev (TCP 4320) and a fake IFC script (`node pms-service/test/fake-ifc-cli.mjs` sending `DS`, `GI RN=101 GN=Basnet GF=Subin GT=MR`, `DE`); backend `PMS_SERVICE_URL=http://host.docker.internal:4320`.
-- [ ] **Step 2:** Expected: within 5 s the TV at `?view=tv&room=101` shows "Welcome MR Subin BASNET"; room Wi-Fi sign-in with "basnet" works; fake sends `GO` → TV back to the hotel name, room Wi-Fi code revoked, pairing code changed.
+- [ ] **Step 1:** Run `pms-service` in dev (TCP 4320) and a fake IFC script (`node pms-service/test/fake-ifc-cli.mjs` sending `DS`, `GI RN=101 GN=Taylor GF=Sam GT=MR`, `DE`); backend `PMS_SERVICE_URL=http://host.docker.internal:4320`.
+- [ ] **Step 2:** Expected: within 5 s the TV at `?view=tv&room=101` shows "Welcome MR Sam TAYLOR"; room Wi-Fi sign-in with "taylor" works; fake sends `GO` → TV back to the hotel name, room Wi-Fi code revoked, pairing code changed.
 - [ ] **Step 3:** Stop pms-service → TV keeps the guest; console status shows unreachable; restart → resync, no change.
 - [ ] **Step 4:** Full suites: backend, pms-service, tv-landing, cms type-check all pass.

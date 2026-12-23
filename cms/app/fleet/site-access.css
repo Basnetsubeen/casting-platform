@@ -36,12 +36,12 @@
 }
 .sa .sa-site[aria-pressed="true"],
 .sa .sa-site:hover {
-  background: #e8f5f2;
+  background: #e8ecf5;
   box-shadow: inset 3px 0 var(--accent);
 }
 .sa input,
 .sa select {
-  border: 1px solid #c6d2d4;
+  border: 1px solid #c6cad4;
   background: white;
   border-radius: 7px;
   min-height: 42px;

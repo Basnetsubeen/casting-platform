@@ -8,6 +8,7 @@ const ref = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
 const text = (max: number) => z.string().trim().max(max);
 // Images are links, as in the hotel's own editors: https or a path on the hotel's own server.
 const image = z.string().trim().max(500).regex(/^(https:\/\/|\/(?!\/))\S*$/, "Use an https:// link or a path starting with /").nullable();
+const room = z.string().min(1).max(128).nullable();
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 // Up to 4 MB once decoded, the same limit as the hotel's own image upload.
 const picture = { mime: z.enum(["image/png", "image/jpeg", "image/webp"]), dataBase64: z.string().min(1).max(5_600_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, "Invalid image data") };
@@ -20,6 +21,8 @@ export const portalFields = z.object({
   hotelName: text(80).min(1), headline: text(64), welcomeText: text(300), helpText: text(600).min(1), brandColor: colour,
 }).partial().strict();
 export const siteAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("device.check"), device: z.guid(), room: room }).strict(),
+  z.object({ action: z.literal("device.restart"), device: z.guid(), room: room }).strict(),
   z.object({ action: z.literal("guests.list") }).strict(),
   z.object({ action: z.literal("guests.speed"), session: ref, downKbps: kbps, upKbps: kbps }).strict(),
   z.object({ action: z.literal("codes.list") }).strict(),
@@ -52,6 +55,8 @@ export const siteTask = z.object({ kind: z.literal("site"), request: siteAction 
 export const actionRight: Record<SiteAction["action"], SiteRight | SiteRight[]> = {
   "media.upload": ["site.content.tv", "site.content.cast"],
   "portal.image": "site.content.portal",
+  "device.check": "site.devices.check",
+  "device.restart": "site.devices.restart",
   "guests.list": "site.guests.view",
   "guests.speed": "site.wifi.bandwidth",
   "codes.list": "site.wifi.codes",
@@ -69,6 +74,8 @@ export const actionRight: Record<SiteAction["action"], SiteRight | SiteRight[]> 
   "tv.icons": "site.content.tv",
 };
 export const actionLabel: Record<SiteAction["action"], string> = {
+  "device.check": "Device check",
+  "device.restart": "Device restart",
   "guests.list": "Guest devices",
   "guests.speed": "Guest speed",
   "codes.list": "Access codes",

@@ -1,10 +1,10 @@
 # Tasks
 
-Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and `hotel-website` builds on it to open each hotel's website after TV pairing and Wi-Fi sign-in. See [protection layers](SECURITY_REVIEW.md#protection-layers).
+PRs #1 to #22 are merged. Merge in this order: PR #24 (`security-gateway`), PR #25 (`fleet-ai`), then `product-console`, which has no pull request yet. PR #23 only changes docs.
 
 ## Before deploying
 
@@ -57,6 +57,14 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [ ] Use a hardware watchdog, so a frozen device restarts by itself
 - [x] Show each hotel's status light on the hub (`fleet-ai`)
 
+## Consoles by product
+
+- [x] Both consoles grouped by product, with policies, source NAT, SD-WAN, VPN, DHCP options, private VLANs and a sign-in page for each network (`product-console`). See [CONSOLE.md](CONSOLE.md)
+- [x] Hotel staff can check and restart their own devices from the hub
+- [ ] Build an image from `product-console` and run the boot checks
+- [ ] Try VPN, SD-WAN rules and VLANs on real network hardware and a real switch
+- [ ] Connect a real phone and a laptop to the staff VPN
+
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
@@ -84,8 +92,9 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
 - [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
 - [ ] A mobile or Wi-Fi hotspot as backup internet, and a choice of line per app
-- [ ] VPN between hotels and for staff. See [the comparison](GATEWAY_COMPARISON.md)
-- [ ] One-to-one address mapping, and port forwarding with more than one internet line
+- [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
+- [x] Port forwarding with more than one internet line (`product-console`)
+- [ ] One-to-one address mapping, and IPsec for sites with other brands
 - [ ] Log export to a hotel's own log server
 - [ ] Bonded network ports
 - [ ] Passpoint sign-in

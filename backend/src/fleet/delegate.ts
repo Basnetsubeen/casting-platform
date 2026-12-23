@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { relayTokens } from "../auth.js";
 import type { Role } from "../permissions.js";
 import type { Outcome } from "./commands.js";
+import { runDevice } from "./execute.js";
 import type { SiteAction } from "./site-actions.js";
 
 export type SiteOutcome = Outcome & { data?: unknown };
@@ -30,6 +31,24 @@ export async function runSite(app: FastifyInstance, c: SiteAction, actor: string
   };
   const id = (v: string) => encodeURIComponent(v);
   switch (c.action) {
+    case "device.check":
+    case "device.restart": {
+      let checks: { id: string; ok: boolean | null }[] | undefined;
+      const target = { device: c.device, room: c.room };
+      try {
+        const outcome = await runDevice(c.action === "device.check" ? { kind: "diagnose", ...target } : { kind: "restart", confirmed: true, ...target }, actor, async (path, post) => {
+          const r = await call("FRONT_DESK", post ? "POST" : "GET", "/api/dm" + path);
+          if (r.status === 422) return { ok: false };
+          if (r.status !== 200) throw Error("Device manager answered " + r.status);
+          // Which checks passed, never their wording: it can hold addresses.
+          if (path.endsWith("/diagnostics")) checks = (r.body as { checks: { id: string; ok: boolean | null }[] }).checks.map(({ id, ok }) => ({ id, ok }));
+          return r.body;
+        });
+        return checks ? { ...outcome, data: checks } : outcome;
+      } catch {
+        return failed("Device not found, or the device manager is not answering.");
+      }
+    }
     case "guests.list": {
       const r = await call("FRONT_DESK", "GET", "/api/wifi/sessions?active=1");
       if (r.status !== 200) return failed("Guest devices unavailable.");

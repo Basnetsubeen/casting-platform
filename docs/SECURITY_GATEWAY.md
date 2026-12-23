@@ -1,6 +1,6 @@
 # Security gateway
 
-App control and threat blocking for every network that reaches the internet through the appliance. Open **Configuration → Infrastructure → Security**. It needs the network permission. Everything is off until staff turn it on.
+App control and threat blocking for every network that reaches the internet through the appliance. Open **Security → Threat protection** and **Security → Apps and websites**. It needs the network permission. Everything is off until staff turn it on.
 
 ## What staff can do
 

@@ -4,7 +4,7 @@ Date: 2026-12-04. Status: awaiting approval.
 
 ## Why
 
-TVs should greet the guest by name ("Welcome Mr Subin BASNET"), room Wi-Fi sign-in should know who is staying, and checkout should end the stay everywhere, without staff typing names by hand. Hotels run different PMSs, so the platform must support several and let the hotel pick and set up its own in the console. Robustness comes first: a PMS outage or a lost connection must never blank a TV or check a guest out by mistake.
+TVs should greet the guest by name ("Welcome Mr Sam TAYLOR"), room Wi-Fi sign-in should know who is staying, and checkout should end the stay everywhere, without staff typing names by hand. Hotels run different PMSs, so the platform must support several and let the hotel pick and set up its own in the console. Robustness comes first: a PMS outage or a lost connection must never blank a TV or check a guest out by mistake.
 
 ## What exists today
 
@@ -16,7 +16,7 @@ TVs should greet the guest by name ("Welcome Mr Subin BASNET"), room Wi-Fi sign-
 
 - In the console, the hotel picks one PMS interface and configures it: **Oracle Opera via IFC (FIAS)**, **Oracle OHIP**, **Webhook** (any PMS or middleware that can send HTTP), or **Manual** (today's behaviour). GuestCentric is listed as "coming" until we have its API documentation and test access.
 - Check-in, checkout, guest-detail changes and room moves from the PMS update the room's guest within seconds.
-- The TV welcome is configurable in two parts: the **name format** (default `{TITLE} {First} {LAST}` → "MR Subin BASNET") and the **welcome sentence** (default `Welcome {Name}` → "Welcome MR Subin BASNET"; `{Hotel}` is also available). The sentence applies to manual guests too.
+- The TV welcome is configurable in two parts: the **name format** (default `{TITLE} {First} {LAST}` → "MR Sam TAYLOR") and the **welcome sentence** (default `Welcome {Name}` → "Welcome MR Sam TAYLOR"; `{Hotel}` is also available). The sentence applies to manual guests too.
 - The console shows live link status, last event, last full resync, a **Test connection** button, a **Resync now** button, and an event log.
 - Manual entry keeps working: with Manual selected, or as a staff override when the PMS is connected.
 
@@ -99,7 +99,7 @@ A new Node/TypeScript service in `pms-service/`, built like portal-service: Fast
 
 ### Console
 
-- **Configuration → PMS and integrations**: interface picker; the chosen interface's settings form; name format and welcome sentence with a live example ("Welcome MR Subin BASNET"); Save; Test connection (shows the result inline); status card with Resync now; event log (last 200, filter by room).
+- **Configuration → PMS and integrations**: interface picker; the chosen interface's settings form; name format and welcome sentence with a live example ("Welcome MR Sam TAYLOR"); Save; Test connection (shows the result inline); status card with Resync now; event log (last 200, filter by room).
 - **Overview** "PMS interface" badge shows the real status; "Manual" counts as not connected but not as an error.
 - **Guests and rooms**: shows the guest's source (PMS or manual); staff edits on a PMS guest are allowed and marked manual until the next PMS event for that room.
 

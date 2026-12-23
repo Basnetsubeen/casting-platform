@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Globe2, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { SITE_RIGHTS, type SiteRight } from "../lib/permissions";
-import { Badge, Inventory, type Client, type Detail } from "./Dashboard";
+import { Badge, type Client, type Detail } from "./Dashboard";
 import { SiteContent } from "./SiteContent";
+import { SiteDevices } from "./SiteDevices";
 import { SiteWifi } from "./SiteWifi";
 
 type SiteHotel = { id: string; name: string; region: string; status: string; captured: string | null; rights: SiteRight[] };
@@ -71,13 +72,13 @@ export function SiteConsole({ token, account }: { token: string; account: ReactN
           </table></div></section>
         : <p className="fl-panel fl-empty">No hotels are assigned to you yet. Ask central operations.</p>)}
       {hotel && <>
-        <section className="fl-panel fs-access"><h2>Your access here</h2><Rights rights={hotel.rights} /></section>
-        <SiteWifi key={"wifi-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
-        <SiteContent key={"content-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
         {detail?.id === hotel.id
-          ? <Inventory key={hotel.id} hotel={detail} drill={{ section: "Rooms", filter: "" }} />
+          ? <SiteDevices key={hotel.id} token={token} hotel={detail} rights={hotel.rights} />
           : hotel.rights.length > 0 && !hotel.rights.includes("site.devices.view") &&
             <p className="fl-panel fl-empty">Your access here doesn’t include TVs and devices.</p>}
+        <SiteWifi key={"wifi-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
+        <SiteContent key={"content-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
+        <section className="fl-panel fs-access"><h2>Your access here</h2><Rights rights={hotel.rights} /></section>
       </>}
     </main>
   </div>;
