@@ -38,6 +38,16 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [ ] Firmware targets for each model, with a list of devices that are behind
 - [ ] Device certificates (802.1X), so a copied MAC address is not enough
 
+## Security gateway
+
+- [x] App control, threat blocking and device isolation, with a console page and monitoring (`security-gateway`). See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md)
+- [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
+- [ ] Add `firmware-misc-nonfree` and `intel-microcode` to the image and boot-test it, before using a Xeon D server
+- [ ] Security totals for each hotel on the hub
+- [ ] Send threat reports to a central log system such as Microsoft Sentinel
+- [ ] Watch traffic between local devices through a mirrored switch port
+- [ ] Adult content list, with a licence that allows commercial use
+
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
@@ -72,7 +82,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console
 - [ ] Per-box SSH keys and secrets for a fleet
-- [ ] Choose and certify appliance hardware
+- [ ] Certify appliance hardware. Candidates are in [HARDWARE.md](HARDWARE.md)
 
 ## Housekeeping
 

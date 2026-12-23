@@ -1,6 +1,6 @@
 # Security gateway: draft design
 
-Status: draft. Nothing is built. Vendor comparison and engine details below still need checking against current public documentation.
+Status: built on branch `security-gateway`. How it works today, the vendor comparison and the limits are in [SECURITY_GATEWAY.md](../../SECURITY_GATEWAY.md). Not built from this design: the mirrored port and the hub totals.
 
 ## Goal
 

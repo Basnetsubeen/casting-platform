@@ -19,6 +19,7 @@ Last updated: 2026-12-23
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - The appliance image passed all 41 emulator boot checks at `3b4a6e0` (`combine-staff-alerts`). The same image with the `staged-rollout` host services and Docker log limits installed by hand passed 42. No image has been built from `staged-rollout` itself.
 - One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
+- Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -58,6 +59,10 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - dnsmasq applies only the closest matching `nftset` line to a name. List every set on each name's line, including the sets of its parent names.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).
+
+- Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
+- Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
+- Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
 
 ## Change log
 

@@ -100,6 +100,11 @@ describe("app rules", () => {
     expect(text).toMatch(/^alert quic .*flow\.pkts:either,>20; bypass; noalert;/m);
     expect(text).toMatch(/^alert udp .*flow\.pkts:either,>800; bypass; noalert;/m);
   });
+  test("with app rules alone, long TCP flows are handed back too; threat checks read them to the engine's own limit", () => {
+    const apps = { networks: { port2: { mode: "block" as const, apps: ["netflix"], sites: [] } } };
+    expect(appRules(policy(apps), networks)).toMatch(/^alert tcp .*flow\.pkts:either,>800; bypass;/m);
+    expect(appRules(policy({ ...apps, threats: "watch" }), networks)).not.toMatch(/^alert tcp .*bypass/m);
+  });
   test("an allow-only network never hands back a QUIC flow that has not shown its name", () => {
     const text = appRules(policy({ networks: { port5: { mode: "allow", apps: ["youtube"], sites: [] } } }), networks);
     expect(text).toMatch(/^alert quic .*flowbits:isset,hotel\.named; flow\.pkts:either,>20; bypass;/m);

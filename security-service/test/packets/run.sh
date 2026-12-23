@@ -18,19 +18,20 @@ policy() { api PUT /policy "$1" >/dev/null; settle "${2:-running}"; }
 
 cp /opt/security-service/deploy/*.service /etc/systemd/system/; systemctl daemon-reload; systemctl start security-service; sleep 2
 if [ "$1" = speed ]; then
-  # Worst case (a plain stream the engine must read in full) against encrypted downloads (offloaded after the handshake).
-  ip netns exec net iperf3 -s -D; big() { ip netns exec guest curl -sk -m 20 -o /dev/null -w '%{size_download} %{time_total}\n' --connect-to ::198.51.100.9 https://www.example.org/big; }
+  # Real packet sizes: without this the kernel hands the engine 64 KB blocks and every figure is far too good.
+  for d in port1 port2; do ethtool -K $d gro off gso off tso off >/dev/null 2>&1; done
+  for n in guest net; do ip netns exec $n ethtool -K e0 gro off gso off tso off >/dev/null 2>&1; done
+  ip netns exec net iperf3 -s -D; sleep 1
   cpu() { systemctl show -p CPUUsageNSec --value security-engine | grep -E '^[0-9]+$' || echo 0; }
   measure() {
-    a=$(cpu); r=$(ip netns exec guest iperf3 -c 198.51.100.9 -P 4 -t 8 -J ${2:-} | python3 -c 'import json,sys; e=json.load(sys.stdin)["end"]; print(e.get("sum_received", e.get("sum"))["bits_per_second"]/1e6)'); b=$(cpu)
-    python3 -c "m=float('$r'); c=($b-$a)/8e9; print(f'$1: {m:.0f} Mbps, engine used {c:.2f} cores' + (f', {m/c:.0f} Mbps per core' if c > .02 else ''))"
+    a=$(cpu); r=$(ip netns exec guest iperf3 -c 198.51.100.9 -P 4 -t 6 -J $2 | python3 -c 'import json,sys; e=json.load(sys.stdin)["end"]; print((e.get("sum_received") or e["sum"])["bits_per_second"]/1e6)'); b=$(cpu)
+    python3 -c "print(f'$1: {float($r):.0f} Mbps, engine used {($b-$a)/6e9:.2f} cores')"
   }
-  sleep 1; measure "inspection off, plain stream"
-  policy '{"networks":{"port2":{"mode":"block","apps":["netflix","tiktok"],"sites":[]}}}'; measure "app rules, plain stream"
-  policy '{"threats":"block","networks":{"port2":{"mode":"block","apps":["netflix","tiktok"],"sites":[]}}}'; measure "all rules, plain stream"
-  a=$(cpu); n=0; end=$((SECONDS+6)); while [ $SECONDS -lt $end ]; do big >/tmp/big; n=$((n+1)); done; b=$(cpu)
-  python3 -c "import re; s,t=map(float,open('/tmp/big').read().split()); print(f'all rules, encrypted downloads: {$n} files of {s/1e6:.0f} MB, engine used {($b-$a)/6e9:.2f} cores for {$n*s*8/6e6:.0f} Mbps')"
-  grep -c processor /proc/cpuinfo | sed 's/$/ processors on this computer/'; exit 0
+  apps='"networks":{"port2":{"mode":"block","apps":["netflix","tiktok"],"sites":[]}}'
+  measure "inspection off, TCP"
+  policy "{$apps}"; measure "app rules, TCP"; measure "app rules, UDP" "-u -b 2000M -l 1300"
+  policy "{\"threats\":\"block\",$apps}"; measure "all rules, TCP"; measure "all rules, UDP" "-u -b 2000M -l 1300"
+  exit 0
 fi
 want "off until someone turns it on" "$(get /status 'd["state"]')" off
 want "nothing blocked while off" "$(page guest https://www.netflix.com/)" 200

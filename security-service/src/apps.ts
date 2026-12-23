@@ -62,7 +62,7 @@ export function appRules(policy: Policy, networks: Network[]): string {
   // kernel forwards the flow by itself. Without this, most of the processor would go on unreadable packets.
   // Where a flow must show its name, it isn't handed over until it has.
   if (lines.length || policy.threats !== "off")
-    for (const [i, [proto, packets]] of [["quic", 20], ["udp", 800]].entries())
+    for (const [i, [proto, packets]] of [["quic", 20], ["udp", 800], ...(policy.threats === "off" ? [["tcp", 800]] : [])].entries())
       lines.push(`alert ${proto} $HOME_NET any -> any any (msg:"Offload"; ${named && proto === "quic" ? "flowbits:isset,hotel.named; " : ""}flow.pkts:either,>${packets}; bypass; noalert; sid:${8_999_010 + i}; rev:1;)`);
   return lines.join("\n") + (lines.length ? "\n" : "");
 }
