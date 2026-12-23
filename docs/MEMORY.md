@@ -7,6 +7,7 @@ Last updated: 2026-12-23
 ## Current state
 
 - PRs #1 to #20 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- `device-setup` adds [automatic device setup](DEVICE_SETUP.md) and floors, rooms and devices under each hotel. Migrate hotel databases and deploy the hub first.
 - PR #19 (`security-hardening`) added [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
@@ -25,6 +26,7 @@ Last updated: 2026-12-23
 | Decision | Reason |
 |---|---|
 | HTTP discovery instead of multicast | The multicast responder exposed guest session IDs |
+| New devices are matched at the hotel, never by the hub | Works offline, and hardware numbers stay at the hotel |
 | One quiet TV never raises an alert | Guests switch TVs off |
 | Hotel staff sign in centrally on the hub, with an authenticator code every time | One place to manage access; hotels stay outbound-only |
 | zod 4 in every service | zod 3 used too much memory on oversized lists |
@@ -44,6 +46,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Hub actions for site staff run through the hotel's own routes using single-use in-process relay tokens (`relayTokens` in `auth.ts`). Add a new action in `fleet/site-actions.ts` and `fleet/delegate.ts`.
 - Every session carries `version` (from the password hash). Hub sessions also need `mfa: true`, and recovery operators need `factor`. Tests that sign a hub token directly also set `mfaSecret` on the user, or get 401.
 - `visibility()` does not limit site staff. Every fleet route must use the shared `guard` in `fleet/routes.ts`, which refuses them.
+- The Linux network table keeps dead entries. `follow()` in `device-manager/src/setup.ts` keeps the present address until its entry goes, or a moved TV would flip back.
+- A TV can report its Wi-Fi MAC while using its cable. Only a MAC read from the network (`macSeen`) proves another device took its address.
 - `hotelId` lives in `fleet/access.ts`. Importing it from `report.ts` there causes a load-time import loop.
 - Build the appliance from a clean `git archive HEAD` export. Stray ` 2` files get compiled and break the build.
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.

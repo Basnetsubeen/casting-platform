@@ -170,6 +170,10 @@ The accounts API requires explicit `fleetAccess` whenever a Viewer or IT technic
 
 Updated appliances send staff metadata after a successful capability handshake. Staff usernames, roles, account state, last login, action type, route template, time and status are included. Password hashes, raw request targets, request bodies and free-form system logs are excluded. To disable staff directory sharing set `FLEET_SHARE_DIRECTORY=0` on a property and restart the reporter. The next accepted inventory without directory data clears that site’s snapshot. The central account and audit records are independent of these snapshots. Check local privacy requirements and retention policies before rolling out.
 
+### Floors, rooms and devices
+
+Expand a hotel in the site directory to see its floors and rooms. Choose a room to list its devices with brand, model and firmware. See [automatic device setup](DEVICE_SETUP.md).
+
 ### Hotel brands
 
 Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties start unassigned. Administrators can set a brand during registration or use **Hotels → hotel → Edit placement**. Clear the field to remove a brand. Use consistent capitalisation. Brand names are exact after whitespace and Unicode normalisation.

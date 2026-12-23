@@ -44,7 +44,7 @@ describe("automatic device setup", () => {
     t.net.seen = [{ ip: "10.10.30.21", mac: TV }];
     t.net.ids["10.10.30.21"] = { platform: "samsung-tizen", kind: "tv", brand: "Samsung", model: "HG50", firmware: "T-1", castBuiltIn: false };
     await t.setup.sweep();
-    expect(t.store.devices()).toMatchObject([{ name: "Room 1401 TV", roomNumber: "1401", ip: "10.10.30.21", mac: TV, platform: "samsung-tizen", brand: "Samsung", model: "HG50", firmware: "T-1" }]);
+    expect(t.store.devices()).toMatchObject([{ name: "Room 1401 TV", roomNumber: "1401", ip: "10.10.30.21", mac: TV, platform: "samsung-tizen", brand: "Samsung", model: "HG50", firmware: "T-1", placed: true }]);
     expect(await t.setup.view()).toMatchObject({ expected: [], arrivals: [] });
     expect(t.store.events().some((e) => /Set up automatically for room 1401/.test(e.message))).toBe(true);
   });
@@ -109,7 +109,7 @@ describe("automatic device setup", () => {
     await expect(t.monitor.runAction(a.id, "reboot", {})).resolves.toMatchObject({ ok: false });
     t.net.seen = [{ ip: "10.10.30.21", mac: OTHER }, { ip: "10.10.30.40", mac: TV }];
     await t.setup.sweep();
-    expect((await t.monitor.refresh(a.id))).toMatchObject({ ip: "10.10.30.40", state: { status: "online" } });
+    expect((await t.monitor.refresh(a.id))).toMatchObject({ ip: "10.10.30.40", previousIp: "10.10.30.21", state: { status: "online" } });
   });
 
   it("follows two TVs that swapped addresses", async () => {
@@ -119,6 +119,32 @@ describe("automatic device setup", () => {
     await t.setup.sweep();
     expect([t.store.get(a.id), t.store.get(b.id)]).toMatchObject([{ ip: "10.10.30.22" }, { ip: "10.10.30.21" }]);
     expect([t.store.get(a.id)?.addressLost, t.store.get(b.id)?.addressLost]).toEqual([undefined, undefined]);
+  });
+
+  it("stays at the present address while an old entry for the same TV lingers, then moves when it is gone", async () => {
+    const a = await t.monitor.create({ kind: "tv", platform: "generic", ip: "10.10.30.21", mac: TV });
+    for (const seen of [["10.10.30.40", "10.10.30.21"], ["10.10.30.21", "10.10.30.40"]]) {
+      t.net.seen = seen.map((ip) => ({ ip, mac: TV }));
+      await t.setup.sweep();
+      expect(t.store.get(a.id)?.ip).toBe("10.10.30.21");
+    }
+    t.net.seen = [{ ip: "10.10.30.40", mac: TV }];
+    await t.setup.sweep();
+    expect(t.store.get(a.id)?.ip).toBe("10.10.30.40");
+  });
+
+  it("stops controlling an address once a stranger has it, but only if the TV's own number was seen on the network", async () => {
+    const a = await t.monitor.create({ kind: "tv", platform: "generic", ip: "10.10.30.21", mac: TV, roomNumber: "1401" });
+    // A TV can report its Wi-Fi number while using its cable, so a difference alone proves nothing.
+    t.net.seen = [{ ip: "10.10.30.21", mac: OTHER }];
+    await t.setup.sweep();
+    expect(t.store.get(a.id)?.addressLost).toBeUndefined();
+    t.net.seen = [{ ip: "10.10.30.21", mac: TV }];
+    await t.setup.sweep();
+    t.net.seen = [{ ip: "10.10.30.21", mac: OTHER }];
+    await t.setup.sweep();
+    expect(t.store.get(a.id)?.addressLost).toBe(true);
+    await expect(t.monitor.runAction(a.id, "reboot", {})).resolves.toMatchObject({ ok: false });
   });
 
   it("reads details later when a TV was still starting", async () => {

@@ -220,3 +220,14 @@ main.fl-wrap:has(.dt-layout) {
     padding: 12px;
   }
 }
+.dt-inside {
+  margin-left: 13px;
+  border-left: 1px solid var(--line);
+  padding-left: 6px;
+}
+.dt-inside p {
+  margin: 6px;
+}
+.dt-inside small {
+  white-space: nowrap;
+}

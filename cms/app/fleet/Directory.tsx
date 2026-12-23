@@ -18,6 +18,7 @@ import {
   RefreshCw,
   PanelLeft,
 } from "lucide-react";
+import { byFloor } from "../lib/rooms";
 import type { Client } from "./Dashboard";
 import "./directory.css";
 
@@ -37,11 +38,79 @@ const tabs = {
 } as const;
 type Tab = keyof typeof tabs;
 const locationOf = (h: Site) => ({ region: h.region, group: h.siteGroup, brand: h.brand ?? "", site: h.id });
+type Place = { site: string; room: string };
+type SiteRoomData = {
+  live: boolean;
+  setup: { expected: number; waiting: number } | null;
+  unplaced: number;
+  rooms: { number: string; tablet: string; devices: number; faults: number }[];
+};
+/** Floors and rooms of one site, loaded when the site is opened. */
+function SiteRooms({ site, call, place, enter, revision }: { site: string; call: Client; place?: Place; enter: (room: string) => void; revision: number }) {
+  const [data, set] = useState<SiteRoomData | null>();
+  const [open, expand] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const ac = new AbortController();
+    call("/portfolio/rooms?" + new URLSearchParams({ site }), undefined, ac.signal).then(
+      (r) => !ac.signal.aborted && set(r as unknown as SiteRoomData),
+      () => !ac.signal.aborted && set(null),
+    );
+    return () => ac.abort();
+  }, [call, site, revision]);
+  if (!data) return <p>{data === null ? "Couldn’t load rooms." : "Loading rooms…"}</p>;
+  return (
+    <>
+      {!data.live && <p>Not reporting. Showing the last known rooms.</p>}
+      {data.setup && data.setup.expected + data.setup.waiting > 0 && (
+        <p>{data.setup.expected} waiting to join · {data.setup.waiting} new, not in a room</p>
+      )}
+      {!data.rooms.length && <p>No rooms reported.</p>}
+      <ul>
+        {byFloor(data.rooms, (r) => r.number).map((f) => {
+          const shown = open.has(f.label);
+          const faults = f.rooms.reduce((n, r) => n + r.faults, 0);
+          return (
+            <li key={f.label}>
+              <div className="dt-node">
+                <button
+                  aria-expanded={shown}
+                  onClick={() => expand((s) => (shown ? new Set([...s].filter((x) => x !== f.label)) : new Set([...s, f.label])))}
+                >
+                  {shown ? <ChevronDown /> : <ChevronRight />}
+                  <Layers />
+                  <span>{f.label}</span>
+                  <small>{faults ? faults + " down" : f.rooms.length}</small>
+                </button>
+              </div>
+              {shown && (
+                <ul>
+                  {f.rooms.map((r) => (
+                    <li key={r.number}>
+                      <div className="dt-node" data-path={place?.site === site && place.room === r.number}>
+                        <button aria-pressed={place?.site === site && place.room === r.number} onClick={() => enter(r.number)}>
+                          <BedDouble />
+                          <span>{r.number}</span>
+                          <small title={r.devices + (r.devices === 1 ? " device" : " devices")}>{r.faults ? r.faults + " down" : r.devices}</small>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {data.unplaced > 0 && <p>{data.unplaced} devices have no room.</p>}
+    </>
+  );
+}
 function Branches({
   rows,
   branch,
   select,
   searching,
+  inside,
   parent = {},
   level = 0,
 }: {
@@ -49,6 +118,7 @@ function Branches({
   branch: Branch;
   select: (b: Branch) => void;
   searching: boolean;
+  inside: (site: Site) => ReactNode;
   parent?: Branch;
   level?: number;
 }) {
@@ -68,7 +138,7 @@ function Branches({
         const next = { ...parent, [field]: key };
         const label = leaf ? sites[0].name : key || "Unassigned";
         const active = Object.entries(next).every(([k, v]) => branch[k as keyof Branch] === v);
-        const shown = searching || open.has(key);
+        const shown = (searching && !leaf) || open.has(key);
         function toggle() {
           const s = new Set(open);
           if (shown) s.delete(key);
@@ -78,7 +148,7 @@ function Branches({
         return (
           <li key={key}>
             <div className="dt-node" data-path={active}>
-              {!leaf && !searching && (
+              {(leaf || !searching) && (
                 <button
                   aria-expanded={shown}
                   aria-label={(shown ? "Collapse " : "Expand ") + label}
@@ -91,7 +161,7 @@ function Branches({
                 aria-pressed={active && Object.keys(branch).length === level + 1}
                 title={leaf ? sites[0].id : label}
                 onClick={() => {
-                  if (!leaf && !shown) toggle();
+                  if (!shown) toggle();
                   select(next);
                 }}
               >
@@ -108,8 +178,10 @@ function Branches({
                 parent={next}
                 select={select}
                 searching={searching}
+                inside={inside}
               />
             )}
+            {leaf && shown && <div className="dt-inside">{inside(sites[0])}</div>}
           </li>
         );
       })}
@@ -128,6 +200,9 @@ type Item = {
   seen?: string;
   checked?: string;
   tablet?: string;
+  brand?: string;
+  model?: string;
+  firmware?: string;
   title?: string;
   severity?: string;
   since?: string;
@@ -223,8 +298,8 @@ function cells(kind: Resource, row: Row, now: number) {
     case "devices":
       return [
         <span>
-          {x.label || x.platform || x.kind}
-          <small>{x.id || x.kind}</small>
+          {x.label || [x.brand, x.model].filter(Boolean).join(" ") || x.platform || x.kind}
+          <small>{x.firmware ? "Firmware " + x.firmware : x.id || x.kind}</small>
         </span>,
         x.room || "—",
         state || x.status,
@@ -239,7 +314,9 @@ function Resources({
   call,
   open,
   revision,
+  room,
 }: {
+  room?: string;
   kind: Resource;
   branch: Branch;
   call: Client;
@@ -250,7 +327,7 @@ function Resources({
     [q, search] = useState("");
   const [result, set] = useState<{ path: string; data: Page } | null>(),
     [failed, fail] = useState(false);
-  const path = "/portfolio/resources?" + new URLSearchParams({ ...branch, kind, page: String(page), q });
+  const path = "/portfolio/resources?" + new URLSearchParams({ ...branch, ...(room && { room }), kind, page: String(page), q });
   useEffect(() => {
     const ac = new AbortController();
     const timer = setTimeout(async () => {
@@ -384,7 +461,8 @@ export function Directory({
   const [tab, change] = useState<Tab>("overview"),
     [q, search] = useState(""),
     [tree, set] = useState<Tree | null>(),
-    [hidden, hide] = useState(false);
+    [hidden, hide] = useState(false),
+    [place, setPlace] = useState<Place>();
   useEffect(() => {
     const ac = new AbortController();
     if (demo) return;
@@ -405,11 +483,17 @@ export function Directory({
     ) ?? [];
   const hotel = tree?.rows.find((r) => r.id === details);
   const focus = hotel ? locationOf(hotel) : details ? { ...branch, site: details } : branch;
+  const room = place && place.site === focus.site ? place.room : undefined;
+  function choose(next: Branch) {
+    setPlace(undefined);
+    select(next);
+  }
   const labels = [
     focus.region,
     focus.group,
     focus.brand === "" ? "Unassigned" : focus.brand,
-    hotel?.name,
+    hotel?.name ?? (focus.site && tree?.rows.find((r) => r.id === focus.site)?.name),
+    room && "Room " + room,
   ].filter(Boolean);
   const active = !tree?.staff && (tab === "logs" || tab === "users") ? "overview" : tab;
   return (
@@ -432,7 +516,7 @@ export function Directory({
               aria-pressed={!labels.length}
               onClick={() => {
                 search("");
-                select({});
+                choose({});
               }}
             >
               All sites<span>{tree?.rows.length}</span>
@@ -442,7 +526,25 @@ export function Directory({
             ) : !rows.length ? (
               <p>No matching sites</p>
             ) : (
-              <Branches rows={rows} branch={focus} select={select} searching={!!match} />
+              <Branches
+                rows={rows}
+                branch={focus}
+                select={choose}
+                searching={!!match}
+                inside={(h) => (
+                  <SiteRooms
+                    site={h.id}
+                    call={call}
+                    place={place}
+                    revision={revision}
+                    enter={(room) => {
+                      select(locationOf(h));
+                      setPlace({ site: h.id, room });
+                      change("devices");
+                    }}
+                  />
+                )}
+              />
             )}
           </nav>
         </aside>
@@ -481,13 +583,14 @@ export function Directory({
           children
         ) : (
           <Resources
-            key={active + JSON.stringify(focus)}
+            key={active + JSON.stringify([focus, room])}
+            room={active === "devices" || active === "rooms" || active === "tablets" ? room : undefined}
             branch={focus}
             call={call}
             kind={active}
             revision={revision}
             open={(h) => {
-              select(locationOf(h));
+              choose(locationOf(h));
               change("overview");
             }}
           />

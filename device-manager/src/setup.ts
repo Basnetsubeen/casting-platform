@@ -182,7 +182,7 @@ export class Setup {
       castBuiltIn: castBuiltIn ?? platform === "android-tv",
       ...(model && { model }), ...(firmware && { firmware }), ...(mac && { mac }), ...(serial && { serial }),
       ...(from.castId && { castId: from.castId }), ...(platform === "generic" && { detailsPending: true }),
-      createdAt: at, updatedAt: at, state: { status: "unknown", checks: [] },
+      placed: true, createdAt: at, updatedAt: at, state: { status: "unknown", checks: [] },
     };
     data.devices.push(device);
     data.arrivals = data.arrivals.filter((a) => a.id !== from.id);
@@ -230,19 +230,30 @@ export class Setup {
   private follow(data: StoreData, seen: Sighting[]): Sighting[] {
     const unknown: Sighting[] = [];
     const placed = new Set<Device>();
-    const moved: [Device, string][] = [];
+    const moved = new Map<Device, string>();
     for (const s of seen) {
       const device = data.devices.find((d) => (s.mac && d.mac === s.mac) || (s.castId && d.castId === s.castId))
         ?? data.devices.find((d) => d.ip === s.ip && !d.addressLost && (!d.mac || !s.mac));
-      if (!device) { unknown.push(s); continue; }
-      if (placed.has(device)) continue;
+      if (!device) {
+        for (const d of data.devices) if (d.ip === s.ip && d.macSeen && s.mac) d.addressLost = true;
+        unknown.push(s);
+        continue;
+      }
       placed.add(device);
-      if (s.mac) device.mac ??= s.mac;
-      if (device.ip !== s.ip) moved.push([device, s.ip]);
-      else delete device.addressLost;
+      if (s.mac) {
+        device.mac ??= s.mac;
+        if (device.mac === s.mac) device.macSeen = true;
+      }
+      if (device.ip !== s.ip) moved.set(device, s.ip);
+    }
+    // The network table keeps old entries for a while. Checks clear a dead one, so the present address wins until then.
+    for (const s of seen) for (const device of placed) if (device.ip === s.ip && (!s.mac || s.mac === device.mac)) {
+      moved.delete(device);
+      delete device.addressLost;
     }
     for (const [device, ip] of moved) {
       this.store.log(data, { deviceId: device.id, type: "device", message: `Address changed from ${device.ip} to ${ip}.` });
+      device.previousIp = device.ip;
       device.ip = ip;
       delete device.addressLost;
     }

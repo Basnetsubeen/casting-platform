@@ -236,6 +236,7 @@ export class Monitor {
       }
       const changed = Object.keys(patch).filter((k) => (patch as Record<string, unknown>)[k] !== undefined);
       if (patch.ip) delete device.addressLost;
+      if (patch.mac) delete device.macSeen;
       Object.assign(device, patch, patch.mac ? { mac: normalizeMac(patch.mac) } : {}, { updatedAt: new Date().toISOString() });
       if (changed.length) this.store.log(data, { deviceId: id, type: "device", message: `Edited by ${actor}: ${changed.join(", ")}.` });
       return device;

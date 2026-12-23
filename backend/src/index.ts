@@ -31,6 +31,7 @@ import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
+import { startCastFollow } from "./cast-follow.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
@@ -1009,6 +1010,9 @@ app.delete(
     return { message: "Media deleted" };
   },
 );
+
+startCastFollow(prisma, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }, (roomNumber) =>
+  app.users.addAudit({ username: "automatic", method: "PATCH", route: "Casting address follows device", target: roomNumber, status: 200 }));
 
 setInterval(async () => {
   const now = new Date();

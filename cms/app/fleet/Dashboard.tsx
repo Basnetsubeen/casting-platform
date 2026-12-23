@@ -38,6 +38,9 @@ type Device = {
   id?: string;
   kind: string;
   platform?: string;
+  brand?: string;
+  model?: string;
+  firmware?: string;
   label?: string;
   status: string;
   checked: string | null;
@@ -234,7 +237,7 @@ export function Inventory({
   const endpoints = all.filter(
     (d) =>
       (!room || d.room === room) &&
-      [d.room, d.id, d.platform, d.kind, d.label].join(" ").toLowerCase().includes(needle) &&
+      [d.room, d.id, d.platform, d.kind, d.label, d.brand, d.model, d.firmware].join(" ").toLowerCase().includes(needle) &&
       (!filter ||
         filter === d.status ||
         (filter === "faults" && fault(d)) ||
@@ -333,7 +336,10 @@ export function Inventory({
                         <small>{d.id || d.kind}</small>
                       </td>
                       <td>{d.room || "Unassigned"}</td>
-                      <td>{d.platform || "Room controller"}</td>
+                      <td>
+                        {[d.brand, d.model].filter(Boolean).join(" ") || d.platform || "Room controller"}
+                        {d.firmware && <small>Firmware {d.firmware}</small>}
+                      </td>
                       <td>
                         <Badge status={live(hotel) ? d.status : "unknown"} />
                       </td>

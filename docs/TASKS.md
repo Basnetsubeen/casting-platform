@@ -28,6 +28,16 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [x] Hold bulk publishing until the first hotels confirm and stay healthy (`staged-rollout`)
 - [ ] Measure real TV first frame and display revision receipts, then add them to the staged publishing check
 
+## Automatic device setup
+
+- [x] Expected TVs and iPads, new device list, address following and the hotel, floor and room tree (`device-setup`). See [DEVICE_SETUP.md](DEVICE_SETUP.md)
+- [ ] Check what each hotel TV model reports, and claim a room with a real iPad through device management
+- [ ] Build the iPad app in Xcode. The new code was only checked for syntax
+- [ ] Add expected devices from the hub
+- [ ] Show the switch port of each device, and warn when a TV is in the wrong room
+- [ ] Firmware targets for each model, with a list of devices that are behind
+- [ ] Device certificates (802.1X), so a copied MAC address is not enough
+
 ## Not tested yet
 
 - [ ] Real room TVs and iPads

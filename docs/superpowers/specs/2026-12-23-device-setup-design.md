@@ -22,7 +22,7 @@ Staff enter a new TV or iPad once, before it arrives. When it joins the hotel's 
 | Which networks | Only networks staff choose. Guest networks are always refused | A guest's phone must never appear in a device list |
 | What identifies a TV | MAC address, or a serial number the TV reports | Most TVs do not report a serial until Android debugging is approved |
 | Unknown device | Listed under New devices. Never given a room automatically | Joining the network is not proof of anything |
-| What a match gives | A room label and monitoring. No guest data, no staff access | A MAC address can be copied |
+| What a match gives | A room label, monitoring and, for Cast devices, the room's casting address. No guest details, no staff access | A MAC address can be copied |
 | Numbers disagree | Not set up. Shown with the reason | Wrong room is worse than waiting |
 | iPads | The iPad app sends its serial and a hotel setup key, both supplied by device management (MDM) | An iPad does not reveal its serial on the network |
 
@@ -36,6 +36,7 @@ Staff enter a new TV or iPad once, before it arrives. When it joins the hotel's 
 
 - `device-manager/src/setup.ts`: expected list, sweep, matching, new devices.
 - `device-manager/src/identify.ts`: reads brand, model, firmware and serial from Cast, Samsung, Philips and UPnP descriptions. Reads only, from the device's own address, with size and time limits. Android debugging is never tried on an unknown device because it shows a prompt on the screen.
+- `backend/src/cast-follow.ts`: points a room's casting at its listed or moved device when only one can match.
 - `backend/src/tablets.ts`: iPads expected by serial, one hotel setup key (stored as a hash), one claim per serial, 30-day limit, refused from guest Wi-Fi.
 - `ipad/HotelRoom.swift`: claims its room at start when MDM supplies the serial and key.
 - Hotel console, **Devices**: **Device setup** and **By floor and room**.

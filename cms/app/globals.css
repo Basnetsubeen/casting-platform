@@ -932,3 +932,65 @@ button.design-thumb-photo:focus-visible {
   opacity: 0.6;
   pointer-events: none;
 }
+
+/* Hotel → floor → room → device */
+.tree-floor {
+  border-top: 1px solid var(--line);
+}
+.tree-floor summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 11px 16px;
+  font-weight: 500;
+}
+.tree-floor summary > span {
+  margin-left: 10px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.tree-room {
+  margin-left: 28px;
+  border-left: 1px solid var(--line);
+}
+.tree-room ul {
+  list-style: none;
+  margin: 0 0 8px 28px;
+  padding: 0;
+}
+.tree-room li > * {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.tree-room li > button {
+  cursor: pointer;
+}
+.tree-room li > button:hover {
+  background: var(--canvas);
+}
+.tree-room li strong {
+  display: block;
+  font-weight: 500;
+}
+.tree-room li .muted {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .tree-room,
+  .tree-room ul {
+    margin-left: 12px;
+  }
+  .tree-room li > * {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -36,6 +36,16 @@ ROOM_CONTROL_MAP='{"201":{"lights":{"Left pendant":"light.s201_left","Right pend
 3. As an administrator, open Management → Hotel → Room iPads → Get setup code. Enter the 12-character code in the app within ten minutes. Confirm the displayed room number. A successful replacement disconnects the previous iPad. Revoke a missing device immediately. Re-enroll before the one-year device cookie expires.
 4. Confirm MDM recovery access and test the signed app **before** deploying the included [Apple App Lock](https://developer.apple.com/documentation/devicemanagement/applock) profile over MDM. Verify that leaving the app is blocked and the device returns to it after waking and restarting. Remove the profile through MDM for servicing before removing the app. Opening the web page alone leaves normal device navigation available.
 
+## Set up by serial number
+
+With this, iPads find their room without a code.
+
+1. In the hotel console, open **Devices → Device setup** and choose **Create key**.
+2. Add two strings to the managed app configuration: `SetupKey` with that key, and `SerialNumber` with your device management's serial number variable. Intune uses `{{serialnumber}}` and Jamf Pro uses `$SERIALNUMBER`. Check the name in your product.
+3. List each iPad's room and serial number in **Device setup**. The iPad has 30 days to claim its room, once. The room's old iPad keeps working until then.
+
+An iPad that isn't listed shows the code screen as before. To move an iPad, list its serial number for the new room after revoking the old one.
+
 ## Guest controls
 
 - **My room** shows an illustrative suite. The drawing uses the reported states of the pendant, cove, ceiling and night lights, curtains, sheer and television. It represents the controls available in the room and is independent of the actual floor plan. Use the room markers or the adjacent control list to make a change. The detailed lighting list also includes the bathroom.

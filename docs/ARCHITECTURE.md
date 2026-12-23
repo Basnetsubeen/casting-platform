@@ -26,7 +26,7 @@ Guest phone / TV / iPad          Staff browser
 | `cms` | Compose | Next.js 16, React 18 | Staff console, fleet console, tablet UI |
 | `tv-landing` | Compose | Vite, React 18, hls.js | TV home, pairing, guides, guest portal pages |
 | `casting-proxy` | Compose | Fastify 5 | Discovery for authenticated room sessions |
-| `device-manager` | Host | Fastify 5 | Monitors and controls TVs and Cast dongles; `hotelctl` CLI |
+| `device-manager` | Host | Fastify 5 | [Sets up](DEVICE_SETUP.md), monitors and controls TVs and Cast dongles; `hotelctl` CLI |
 | `network-config-service` | Host, root | Fastify 5, nftables, networkd | Port roles, VLANs, firewall |
 | `portal-service` | Host | Fastify 5 | Captive portal, DHCP, speed limits, usage |
 | `pms-service` | Host | Fastify 5 | PMS adapters |

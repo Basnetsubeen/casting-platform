@@ -72,8 +72,14 @@ export interface Device {
   /** Google Cast device id from mDNS, used to match discovery results. */
   castId?: string;
   notes?: string;
-  /** Another registered device uses this address now. Never probe or control it until it is seen again. */
+  /** Its MAC address was read from the network, so a different one at its address means another device. */
+  macSeen?: true;
+  /** Another device uses this address now. Never probe or control it until it is seen again. */
   addressLost?: true;
+  /** Staff listed it for its room in Device setup, so casting may follow it. */
+  placed?: true;
+  /** The address before it last moved. */
+  previousIp?: string;
   /** Set up before it said what it is. Setup keeps asking. */
   detailsPending?: true;
   createdAt: string;
