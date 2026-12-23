@@ -1,5 +1,5 @@
-import { dotted, numberOf, range } from "../plan.js";
-import { MANAGEMENT_SUBNET, type PortConfig, type PortsConfig, type ZoneConfig } from "../types.js";
+import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
+import { MANAGEMENT_SUBNET, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
   filename: string;
@@ -75,9 +75,72 @@ function trunkPortFiles(port: PortConfig, zones: ZoneConfig): NetworkdFile[] {
   return files;
 }
 
+const escaped = (bytes: number[]) => bytes.map((b) => "\\x" + b.toString(16).padStart(2, "0")).join("");
+/** networkd takes one typed value per option, so address lists go in as escaped bytes. */
+function sendOption({ code, value }: { code: number; value: string }): string[] {
+  const kind = DHCP_OPTIONS[code];
+  if (kind === "text") return [`SendOption=${code}:string:${value}`];
+  if (kind === "addresses") return [`SendOption=${code}:string:` + escaped(listOf(value).flatMap((v) => v.split(".").map(Number)))];
+  // Never SendOption=43: networkd 252 crashes on the first DHCP request, and every network with it.
+  return vendorFields(value)!.map(([field, data]) => `SendVendorOption=${field}:string:` + escaped(data));
+}
+function dhcpServer(subnet: string, pool?: DhcpPool): string[] {
+  if (!pool) return [];
+  const start = numberOf(pool.start);
+  return [
+    "DHCPServer=yes",
+    "",
+    "[DHCPServer]",
+    "PoolOffset=" + (start - range(subnet).start),
+    "PoolSize=" + (numberOf(pool.end) - start + 1),
+    "DefaultLeaseTimeSec=" + pool.lease,
+    "MaxLeaseTimeSec=" + pool.lease,
+    ...(pool.dns ?? []).map((v) => "DNS=" + v),
+    ...(pool.domain ? ["SendOption=15:string:" + pool.domain] : []),
+    ...(pool.options ?? []).flatMap(sendOption),
+    ...(pool.reserved ?? []).flatMap((d) => ["", "[DHCPServerStaticLease]", "MACAddress=" + d.mac, "Address=" + d.address]),
+  ];
+}
+
+/** Public addresses used by address translation, which the line has to answer for. */
+function extraAddresses(config: PortsConfig, wan: PortConfig): string[] {
+  const [own, bits] = wan.staticWan!.address.split("/");
+  const first = config.ports.find((p) => p.role === "WAN")?.portId;
+  const used = [...(config.nat ?? []), ...(config.forwards ?? [])].flatMap((r) => (r.address && (r.wan ?? first) === wan.portId ? [r.address] : []));
+  return [...new Set(used)].filter((a) => a !== own).map((a) => "Address=" + a + "/" + bits);
+}
+
+function vpnFiles({ vpn }: PortsConfig): NetworkdFile[] {
+  if (!vpn) return [];
+  const { start, bits } = range(vpn.subnet);
+  const peer = (publicKey: string, allowed: string[], endpoint?: string) => [
+    "", "[WireGuardPeer]", "PublicKey=" + publicKey, ...allowed.map((v) => "AllowedIPs=" + v),
+    ...(endpoint ? ["Endpoint=" + endpoint, "PersistentKeepalive=25"] : []),
+  ];
+  return [
+    {
+      filename: `30-${VPN_INTERFACE}.netdev`,
+      content: [
+        "[NetDev]", "Name=" + VPN_INTERFACE, "Kind=wireguard", "", "[WireGuard]", "PrivateKeyFile=" + VPN_KEY, "ListenPort=" + vpn.port,
+        ...vpn.staff.flatMap((p) => peer(p.publicKey, [p.address + "/32"])),
+        ...vpn.sites.flatMap((p) => peer(p.publicKey, p.networks, p.endpoint)),
+        "",
+      ].join("\n"),
+    },
+    {
+      filename: `30-${VPN_INTERFACE}.network`,
+      content: [
+        "[Match]", "Name=" + VPN_INTERFACE, "", "[Network]", "Address=" + dotted(start + 1) + "/" + bits, "IPForward=ipv4",
+        ...vpn.sites.flatMap((p) => p.networks).flatMap((v) => ["", "[Route]", "Destination=" + v, "Scope=link"]),
+        "",
+      ].join("\n"),
+    },
+  ];
+}
+
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
   if (config.version === 2)
-    return config.ports.flatMap((port) => {
+    return [...config.ports.flatMap((port) => {
       const name = port.interfaceName;
       // LLDP only listens. It tells staff which switch and socket each cable goes to.
       const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
@@ -90,6 +153,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         if (port.staticWan)
           lines.push(
             "Address=" + port.staticWan.address,
+            ...extraAddresses(config, port),
             ...(port.uplink ? [] : ["Gateway=" + port.staticWan.gateway]),
             ...port.staticWan.dns.map((v) => "DNS=" + v),
           );
@@ -114,19 +178,6 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
           );
         }
       }
-      const dhcp = (subnet: string, pool?: PortConfig["pool"]) => {
-        if (!pool) return [];
-        const start = numberOf(pool.start);
-        return [
-          "DHCPServer=yes",
-          "",
-          "[DHCPServer]",
-          "PoolOffset=" + (start - range(subnet).start),
-          "PoolSize=" + (numberOf(pool.end) - start + 1),
-          "DefaultLeaseTimeSec=" + pool.lease,
-          "MaxLeaseTimeSec=" + pool.lease,
-        ];
-      };
       if (port.subnet) lines.push(...lan(port.subnet));
       // No router or DNS is offered, so a laptop plugged in here keeps its own internet.
       if (port.role === "MGMT")
@@ -158,12 +209,12 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "LinkLocalAddressing=no",
             "IPv6AcceptRA=no",
             ...lan(tag.subnet),
-            ...dhcp(tag.subnet, tag.pool),
+            ...(tag.service === "GUEST" ? [] : dhcpServer(tag.subnet, tag.pool)),
             "",
           ].join("\n"),
         });
       }
-      if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcp(port.subnet, port.pool));
+      if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcpServer(port.subnet, port.pool));
       for (const route of config.routes ?? [])
         if (route.portId === name)
           lines.push(
@@ -176,7 +227,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "Metric=" + route.metric,
           );
       return [{ filename: "10-" + name + ".network", content: [...lines, ""].join("\n") }, ...files];
-    });
+    }), ...vpnFiles(config)];
   const files: NetworkdFile[] = [];
 
   for (const port of config.ports) {

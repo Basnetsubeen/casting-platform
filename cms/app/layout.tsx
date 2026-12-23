@@ -3,7 +3,7 @@ import "./console.css";
 import { CmsAuthProvider } from "./providers/CmsAuthProvider";
 
 export const metadata = {
-  title: "Hospitality CMS",
+  title: "Hotel controller",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

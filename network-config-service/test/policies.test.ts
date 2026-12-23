@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { firstBootPlan } from "../src/gateway.js";
+import { generateNetworkdFiles } from "../src/generators/networkd.js";
+import { generateNftablesRuleset } from "../src/generators/nftables.js";
+import { checkPlan } from "../src/plan.js";
+import { DEFAULT_ZONE_CONFIG as zones, type PortsConfig } from "../src/types.js";
+
+const all = ["port1", "port2", "port3", "port4", "port5", "port6"];
+const base = (change: Partial<PortsConfig> = {}): PortsConfig => {
+  const c = firstBootPlan(all, zones);
+  c.ports[0].staticWan = { address: "198.51.100.2/28", gateway: "198.51.100.1", dns: ["9.9.9.9"] };
+  c.ports[3] = { portId: "port4", interfaceName: "port4", role: "LAN", mode: "ACCESS", vlanIds: [], subnet: "10.10.60.0/24", internet: false };
+  return { ...c, ...change };
+};
+const twoLines = (change: Partial<PortsConfig> = {}) => {
+  const c = base(change);
+  c.ports[0].uplink = { target: "198.51.100.1", port: 443, weight: 1, tier: 1 };
+  c.ports[3] = { portId: "port4", interfaceName: "port4", role: "WAN", mode: "ACCESS", vlanIds: [], staticWan: { address: "203.0.113.2/24", gateway: "203.0.113.1", dns: ["9.9.9.9"] }, uplink: { target: "203.0.113.1", port: 443, weight: 1, tier: 2 } };
+  return c;
+};
+const rules = (c: PortsConfig) => generateNftablesRuleset(c, zones).split("\n").map((l) => l.trim());
+const file = (c: PortsConfig, name: string) => generateNetworkdFiles(c, zones).find((f) => f.filename === name)?.content;
+const policy = { name: "Doors to server", from: "port4", to: "port5", protocol: "tcp" as const, port: 443, action: "accept" as const };
+
+describe("policies", () => {
+  it("opens one service between two private networks and counts its use", () => {
+    const c = base({ rules: [policy] });
+    expect(checkPlan(c)).toEqual([]);
+    expect(rules(c)).toContain('iifname "port4" oifname "port5" ip saddr 10.10.60.0/24 ip daddr 10.10.40.0/24 tcp dport 443 counter accept comment "policy 0";');
+  });
+  it("covers ranges, every service, source lists and an off switch", () => {
+    const c = base({
+      addressLists: [{ name: "Doors", entries: ["10.10.60.8/29"] }],
+      rules: [{ ...policy, portEnd: 450, sourceList: "Doors" }, { ...policy, protocol: "any", port: undefined }, { ...policy, port: 22, off: true }],
+    });
+    expect(checkPlan(c)).toEqual([]);
+    const made = rules(c);
+    expect(made).toContain('iifname "port4" oifname "port5" ip saddr { 10.10.60.8/29 } ip daddr 10.10.40.0/24 tcp dport 443-450 counter accept comment "policy 0";');
+    expect(made).toContain('iifname "port4" oifname "port5" ip saddr 10.10.60.0/24 ip daddr 10.10.40.0/24 counter accept comment "policy 1";');
+    expect(made.join()).not.toContain("policy 2");
+  });
+  it("can let a closed network reach one internet service", () => {
+    const c = base({ rules: [{ ...policy, to: "port1", protocol: "udp", port: 123 }] });
+    expect(checkPlan(c)).toEqual([]);
+  });
+  it.each([
+    ["guests into the staff network", { from: "port2" }, /Guests/],
+    ["anyone into the guest network", { to: "port2" }, /Guests/],
+    ["the internet as a source", { from: "port1" }, /inside/],
+    ["a network to itself", { to: "port4" }, /different/],
+    ["a service without a port", { port: undefined }, /port/],
+    ["a backwards range", { portEnd: 80 }, /range/i],
+    ["a network that does not exist", { from: "vlan999" }, /inside/],
+  ])("refuses %s", (_, change, message) => {
+    expect(checkPlan(base({ rules: [{ ...policy, ...change }] })).join()).toMatch(message);
+  });
+});
+
+describe("address translation", () => {
+  const nat = [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }];
+  it("sends a network out on its own public address, before the shared one", () => {
+    const c = base({ nat });
+    expect(checkPlan(c)).toEqual([]);
+    const made = rules(c);
+    const own = made.indexOf('oifname "port1" ip saddr 10.10.40.0/24 snat to 198.51.100.5;');
+    expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThan(made.indexOf('oifname "port1" masquerade;'));
+    expect(file(c, "10-port1.network")).toContain("Address=198.51.100.5/28");
+  });
+  it("forwards a port on a second public address, even one this device uses itself", () => {
+    const c = base({ forwards: [{ name: "Mail", protocol: "tcp", port: 22, to: "10.10.40.10", toPort: 22, wan: "port1", address: "198.51.100.6" }] });
+    expect(checkPlan(c)).toEqual([]);
+    expect(rules(c)).toContain('iifname "port1" ip daddr 198.51.100.6 tcp dport 22 dnat to 10.10.40.10:22;');
+    expect(file(c, "10-port1.network")).toContain("Address=198.51.100.6/28");
+  });
+  it.each([
+    ["an address the provider did not give", "192.0.2.5", /inside/],
+    ["the provider's router", "198.51.100.1", /another/],
+    ["the broadcast address", "198.51.100.15", /inside/],
+  ])("refuses %s", (_, address, message) => {
+    expect(checkPlan(base({ nat: [{ ...nat[0], address }] })).join()).toMatch(message);
+  });
+});
+
+describe("internet line rules", () => {
+  const steering = [{ name: "Staff on fibre", from: "port5", wan: "port4", protocol: "tcp" as const, port: 443 }];
+  it("marks matching connections for a line and keeps their replies on it", () => {
+    const c = twoLines({ steering });
+    expect(checkPlan(c)).toEqual([]);
+    const made = rules(c);
+    expect(made).toContain('iifname "port5" ct state new tcp dport 443 ct mark set 0x04000000 meta mark set 0x04000000 accept;');
+    expect(made).toContain('iifname "port4" ct state new ct mark set 0x04000000;');
+    expect(made).toContain('iifname != { "port1", "port4" } meta mark set ct mark and 0x07000000;');
+  });
+  it("can keep a network off every other line", () => {
+    const c = twoLines({ steering: [{ name: "Guests", from: "port2", wan: "port1", only: true }] });
+    expect(checkPlan(c)).toEqual([]);
+    expect(rules(c)).toContain('iifname "port2" oifname { "port4" } drop;');
+  });
+  it("allows port forwarding on either line", () => {
+    const c = twoLines({ forwards: [{ name: "Camera", protocol: "tcp", port: 8443, to: "10.10.40.10", toPort: 443, wan: "port4" }] });
+    expect(checkPlan(c)).toEqual([]);
+    expect(rules(c)).toContain('iifname "port4" oifname "port5" ip daddr 10.10.40.10 tcp dport 443 ct status dnat accept;');
+  });
+  it("adds nothing with one line, and refuses rules that need two", () => {
+    expect(rules(base()).join()).not.toContain("ct mark");
+    expect(checkPlan(base({ steering: [{ ...steering[0], wan: "port1" }] })).join()).toMatch(/two internet/);
+  });
+});
+
+describe("VPN", () => {
+  const key = (c: string) => c.repeat(42) + "A=";
+  const vpn = {
+    port: 51821, subnet: "10.99.0.0/24",
+    staff: [{ name: "Engineer laptop", publicKey: key("a"), address: "10.99.0.10", access: ["port5"] }],
+    sites: [{ name: "Sister hotel", publicKey: key("b"), endpoint: "vpn.example.com:51821", networks: ["172.20.0.0/16"], access: ["port5"] }],
+  };
+  it("lets each person and hotel reach only the networks chosen for them", () => {
+    const c = base({ vpn });
+    expect(checkPlan(c)).toEqual([]);
+    const made = rules(c);
+    expect(made).toContain('iifname "port1" udp dport 51821 accept comment "VPN";');
+    expect(made).toContain('iifname "wg-hotel" oifname "port5" ip saddr 10.99.0.10 ip daddr 10.10.40.0/24 accept;');
+    expect(made).toContain('iifname "wg-hotel" oifname "port5" ip saddr { 172.20.0.0/16 } ip daddr 10.10.40.0/24 accept;');
+    expect(made).toContain('iifname "port5" oifname "wg-hotel" ip saddr 10.10.40.0/24 ip daddr { 172.20.0.0/16 } accept;');
+    const netdev = file(c, "30-wg-hotel.netdev")!;
+    expect(netdev).toContain("PrivateKeyFile=/etc/network-config-service/vpn.key");
+    expect(netdev).toContain("AllowedIPs=10.99.0.10/32");
+    expect(netdev).toContain("Endpoint=vpn.example.com:51821\nPersistentKeepalive=25");
+    expect(file(c, "30-wg-hotel.network")).toContain("Address=10.99.0.1/24");
+    expect(file(c, "30-wg-hotel.network")).toContain("Destination=172.20.0.0/16");
+  });
+  it("adds nothing to a gateway without a VPN", () => {
+    expect(rules(base()).join()).not.toContain("wg-hotel");
+    expect(file(base(), "30-wg-hotel.netdev")).toBeUndefined();
+  });
+  it.each([
+    ["the guest network", { staff: [{ ...vpn.staff[0], access: ["port2"] }] }, /guest/i],
+    ["another hotel's network that is also used here", { sites: [{ ...vpn.sites[0], networks: ["10.10.0.0/16"] }] }, /overlaps/],
+    ["a key that is not a key", { staff: [{ ...vpn.staff[0], publicKey: "abc\nEndpoint=x" }] }, /VPN/],
+    ["one key for two people", { staff: [vpn.staff[0], { ...vpn.staff[0], name: "Two", address: "10.99.0.11" }] }, /Duplicate/],
+    ["an address outside the VPN", { staff: [{ ...vpn.staff[0], address: "10.98.0.10" }] }, /address/],
+    ["the support VPN's port", { port: 51820 }, /51820/],
+  ])("refuses %s", (_, change, message) => {
+    expect(checkPlan(base({ vpn: { ...vpn, ...change } })).join()).toMatch(message);
+  });
+});

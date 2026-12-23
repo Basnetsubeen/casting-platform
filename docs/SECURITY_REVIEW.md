@@ -4,7 +4,7 @@ Open [Security](http://localhost:3080/fleet#security) with a fleet administrator
 
 ## Protection layers
 
-No system is impossible to break into. These layers make an attack harder, limit how far it gets and tell staff early. Open **Operations → Service monitor → Protection** in the hotel console to see blocked devices, the reasons and an **Unblock** button. It needs the network permission.
+No system is impossible to break into. These layers make an attack harder, limit how far it gets and tell staff early. Open **Security → Attack protection** in the hotel console to see blocked devices, the reasons and an **Unblock** button. It needs the network permission.
 
 | Layer | What it does | Where |
 | --- | --- | --- |

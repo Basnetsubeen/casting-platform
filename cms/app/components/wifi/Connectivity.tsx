@@ -121,8 +121,6 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
     <div className={s.root}>
       <header>
         <div>
-          <small>Guest Wi-Fi &amp; casting</small>
-          <h1>Connection activity</h1>
           <span>Updated {date(data.asOf)}</span>
         </div>
         <div className={s.row}>
@@ -227,7 +225,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
             browser’s time zone.
           </p>
           {!data.codes && <p>Code sign-in is disabled in Portal design.</p>}
-          {plans.length === 0 && <p>Add an active plan in Configuration → Guest Wi-Fi → Plans.</p>}
+          {plans.length === 0 && <p>Add an active plan in Guest gateway → Plans.</p>}
           {!budget && <p>Ask an IT administrator to set the event budget first.</p>}
           <form
             onSubmit={(e) => {

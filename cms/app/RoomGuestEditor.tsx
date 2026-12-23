@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./lib/api";
+import { Panel, Table } from "./components/gateway/kit";
 import MessageDialog from "./components/guest/MessageDialog";
 
 type Msg = { id: string; title: string; body: string; sentAt: string; readAt: string | null };
@@ -26,6 +27,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
   const [names, setNames] = useState<Record<string, string>>({});
   const [message, setMessageText] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
+  const [find, setFind] = useState(""), [show, setShow] = useState("all");
   const setMessage = (m: string | null, error = false) => { setMessageText(m); setIsError(error); };
   const [composing, setComposing] = useState<string | null>(null); // room number, or "" for all occupied rooms
   const [last, setLast] = useState<Record<string, Msg | null>>({});
@@ -65,7 +67,7 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       }
       setNames(n);
     } catch {
-      setMessage("Could not load rooms (admin API).", true);
+      setMessage("The rooms can’t be loaded right now.", true);
     } finally {
       setLoading(false);
     }
@@ -89,10 +91,10 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
         },
       );
       if (!r.ok) throw new Error("Save failed");
-      setMessage(`Updated room ${roomNumber}.`);
+      setMessage(`Room ${roomNumber} saved.`);
       await load();
     } catch {
-      setMessage("Save failed. Check token and room number.", true);
+      setMessage("The name wasn’t saved. Try again.", true);
     }
   };
 
@@ -109,155 +111,35 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
         },
       );
       if (!r.ok) throw new Error("Checkout failed");
-      setMessage(`Checked out room ${roomNumber} — guest name cleared on TV / APIs.`);
+      setMessage(`Room ${roomNumber} is checked out.`);
       await load();
     } catch {
-      setMessage("Checkout failed.", true);
+      setMessage("The check-out didn’t work. Try again.", true);
     }
   };
 
-  if (loading) {
-    return <p style={{ color: "var(--muted)" }}>Loading rooms…</p>;
-  }
+  if (loading && !rooms.length) return <p className="muted">Loading rooms…</p>;
+  const q = find.trim().toLowerCase();
+  const shown = rooms.filter((r) => (show !== "occupied" || r.guestDisplayName) && (show !== "empty" || !r.guestDisplayName) && (!q || r.roomNumber.toLowerCase().includes(q) || r.guestDisplayName?.toLowerCase().includes(q)));
+  const occupied = rooms.filter((r) => r.guestDisplayName).length;
 
-  return (
-    <div style={{ display: "grid", gap: "20px" }}>
-      <p style={{ margin: 0, color: "var(--muted)", maxWidth: 720, lineHeight: 1.6 }}>
-        Set the name shown on the in-room TV welcome line (e.g.{" "}
-        <strong>MR RAM</strong>). It builds <strong>Welcome to [hotel name] …</strong> using the
-        hotel name from <strong>Landing Page</strong>. Use <strong>Check out</strong> to clear the
-        guest for that room (same as ending a stay).
-      </p>
-
-      <div><button type="button" className="btn" onClick={() => setComposing("")}>Message all occupied rooms</button></div>
-      {composing !== null && <MessageDialog heading={composing === "" ? "Message all occupied rooms" : `Message room ${composing}`}
-        onSend={sendMessage} onClose={() => setComposing(null)} />}
-
-      {message ? (
-        <div
-          style={{
-            padding: "12px 16px",
-            borderRadius: 8,
-            background: isError ? "var(--danger-soft)" : "var(--success-soft)",
-            color: isError ? "var(--danger)" : "var(--success)",
-          }}
-        >
-          {message}
-        </div>
-      ) : null}
-
-      {rooms.length === 0 ? (
-        <p style={{ color: "var(--muted)" }}>
-          No rooms in the system. Create rooms via{" "}
-          <code>POST /api/rooms</code> or run the database seed (includes demo room 101).
-        </p>
-      ) : (
-        <div style={{ display: "grid", gap: "16px" }}>
-          {rooms.map((rm) => (
-            <div
-              key={rm.id}
-              style={{
-                background: "white",
-                padding: "20px",
-                borderRadius: "12px",
-                boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: "12px",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <div>
-                  <strong style={{ fontSize: "18px" }}>Room {rm.roomNumber}</strong>
-                  <span
-                    style={{
-                      marginLeft: 12,
-                      fontSize: "13px",
-                      color: rm.isActive ? "var(--success)" : "var(--danger)",
-                    }}
-                  >
-                    {rm.isActive ? "Active" : "Inactive"}
-                  </span>
-                  <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)" }}>
-                    Chromecast IP: {rm.chromecastIp}
-                    {rm.guestSource && ` · ${rm.guestSource === "PMS" ? "From PMS" : "Entered by staff"}`}
-                  </p>
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "10px",
-                    alignItems: "center",
-                  }}
-                >
-                  <input
-                    type="text"
-                    placeholder='Guest display e.g. "MR RAM"'
-                    value={names[rm.roomNumber] ?? ""}
-                    onChange={(e) =>
-                      setNames((m) => ({
-                        ...m,
-                        [rm.roomNumber]: e.target.value,
-                      }))
-                    }
-                    style={{
-                      padding: "10px 14px",
-                      border: "1px solid var(--line)",
-                      borderRadius: 8,
-                      minWidth: 220,
-                      fontFamily: "Inter, Arial",
-                    }}
-                  />
-                  {rm.guestDisplayName && <button type="button" className="btn" onClick={() => setComposing(rm.roomNumber)}>Message room</button>}
-                  <button
-                    type="button"
-                    onClick={() => saveCheckIn(rm.roomNumber)}
-                    style={{
-                      padding: "10px 18px",
-                      background: "var(--accent)",
-                      color: "white",
-                      border: "none",
-                      borderRadius: 8,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Save check-in
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => checkout(rm.roomNumber)}
-                    style={{
-                      padding: "10px 18px",
-                      background: "var(--canvas)",
-                      color: "var(--ink-soft)",
-                      border: "1px solid var(--line)",
-                      borderRadius: 8,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Check out (clear)
-                  </button>
-                </div>
-              </div>
-              <p style={{ margin: "10px 0 0", fontSize: "13px" }}>
-                {rm.roomNumber in last
-                  ? last[rm.roomNumber]
-                    ? <>Last message: <strong>{last[rm.roomNumber]!.title}</strong> · {last[rm.roomNumber]!.readAt ? "Read" : "Not read yet"}</>
-                    : "No messages sent."
-                  : <button type="button" className="btn" onClick={() => loadLast(rm.roomNumber)}>Show last message</button>}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  return <>
+    {composing !== null && <MessageDialog heading={composing === "" ? "Message all occupied rooms" : `Message room ${composing}`} onSend={sendMessage} onClose={() => setComposing(null)} />}
+    {message && <p className={"notice " + (isError ? "notice-error" : "notice-ok")} role={isError ? "alert" : "status"}>{message}</p>}
+    <Panel title={`${occupied} of ${rooms.length} rooms occupied`} note="The guest name appears in the TV’s welcome line. Checking out also disconnects the guest’s phones."
+      action={<button type="button" className="btn btn-sm" disabled={!occupied} onClick={() => setComposing("")}>Message all occupied rooms</button>}>
+      <div className="cx-room"><input className="input" type="search" aria-label="Find a room or guest" placeholder="Find a room or guest" value={find} onChange={(e) => setFind(e.target.value)} />
+        <select className="select" aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}><option value="all">All rooms</option><option value="occupied">Occupied</option><option value="empty">Empty</option></select></div>
+      <Table head={["Room", "Guest name on the TV", "Set by", "Chromecast", "Last message", ""]} empty={rooms.length ? "No room matches." : "No rooms yet. They come from the property system, or from Management → Device setup."}>
+        {shown.map((rm) => { const name = names[rm.roomNumber] ?? "", changed = name.trim() !== (rm.guestDisplayName ?? ""), sent = last[rm.roomNumber]; return <tr key={rm.id} className={rm.isActive ? undefined : "cx-off"} style={{ cursor: "default" }}>
+          <td><strong>{rm.roomNumber}</strong>{!rm.isActive && <small className="cx-hint">Not in use</small>}</td>
+          <td><form className="cx-row" onSubmit={(e) => { e.preventDefault(); void saveCheckIn(rm.roomNumber); }}><input className="input" aria-label={"Guest name for room " + rm.roomNumber} placeholder="Empty" value={name} onChange={(e) => setNames((m) => ({ ...m, [rm.roomNumber]: e.target.value }))} />
+            {changed && <button className="btn btn-sm btn-primary">{rm.guestDisplayName ? "Save" : "Check in"}</button>}</form></td>
+          <td>{rm.guestSource ? rm.guestSource === "PMS" ? "Property system" : "Staff" : "—"}</td><td className="mono">{rm.chromecastIp || "—"}</td>
+          <td style={{ whiteSpace: "normal" }}>{rm.roomNumber in last ? sent ? <>{sent.title} · {sent.readAt ? "Read" : "Not read yet"}</> : "None sent" : <button type="button" className="btn btn-sm" aria-label={"Show the last message to room " + rm.roomNumber} onClick={() => loadLast(rm.roomNumber)}>Show</button>}</td>
+          <td><div className="cx-buttons">{rm.guestDisplayName && <><button type="button" className="btn btn-sm" aria-label={"Message room " + rm.roomNumber} onClick={() => setComposing(rm.roomNumber)}>Message</button>
+            <button type="button" className="btn btn-sm" aria-label={"Check out room " + rm.roomNumber} onClick={() => { if (confirm(`Check out room ${rm.roomNumber}? The guest’s name is cleared and their phones are disconnected.`)) void checkout(rm.roomNumber); }}>Check out</button></>}</div></td></tr>; })}
+      </Table>
+    </Panel>
+  </>;
 }

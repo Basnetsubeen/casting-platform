@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import { Panel } from "../gateway/kit";
 
 type Option = { id: string; title: string; sortOrder: number; isActive: boolean };
 
@@ -36,41 +37,39 @@ export default function RequestOptionsPanel({ token }: { token: string }) {
     const [x, y] = a.sortOrder === b.sortOrder ? [b.sortOrder + by, b.sortOrder] : [b.sortOrder, a.sortOrder];
     return run([one(a.id), { method: "PUT", body: { sortOrder: x } }], [one(b.id), { method: "PUT", body: { sortOrder: y } }]);
   };
-  return <section>
-    <h2>Guest requests</h2>
-    <p>The requests guests can send from the room iPad and TV, in this order.</p>
-    {error && <p role="alert">{error}</p>}
-    {!rows && !error && <p>Loading requests…</p>}
-    {rows && !rows.length && <p>No requests yet.</p>}
-    {!!rows?.length && <table style={{ width: "100%" }}>
-      <thead><tr><th>Request</th><th>Shown to guests</th><th /></tr></thead>
-      <tbody>{rows.map((r, i) => <tr key={r.id}>
+  return <Panel title="Your list" note="Guests see these on the room iPad and TV, in this order.">
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {!rows && !error && <div className="empty">Loading requests…</div>}
+    {rows && !rows.length && <div className="empty">No requests yet.</div>}
+    {!!rows?.length && <div className="table-wrap"><table className="dtable">
+      <thead><tr><th>Request</th><th>Shown to guests</th><th aria-label="Actions" /></tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={r.id} style={{ cursor: "default" }}>
         <td>{editing?.id === r.id
           ? <form style={{ display: "flex", gap: 8 }} onSubmit={async e => {
             e.preventDefault();
             if (await run([one(r.id), { method: "PUT", body: { title: editing.title.trim() } }])) setEditing(undefined);
           }}>
             <input className="input" aria-label="Request name" maxLength={60} value={editing.title} onChange={e => setEditing({ id: r.id, title: e.target.value })} />
-            <button className="btn" disabled={busy || !editing.title.trim()}>Save</button>
-            <button type="button" className="btn" onClick={() => setEditing(undefined)}>Cancel</button>
+            <button className="btn btn-sm" disabled={busy || !editing.title.trim()}>Save</button>
+            <button type="button" className="btn btn-sm" onClick={() => setEditing(undefined)}>Cancel</button>
           </form>
           : <strong>{r.title}</strong>}</td>
-        <td><label><input type="checkbox" checked={r.isActive} disabled={busy}
-          onChange={e => run([one(r.id), { method: "PUT", body: { isActive: e.target.checked } }])} /> {r.isActive ? "On" : "Off"}</label></td>
+        <td><label className="toggle"><input type="checkbox" checked={r.isActive} disabled={busy}
+          onChange={e => run([one(r.id), { method: "PUT", body: { isActive: e.target.checked } }])} /><span>{r.isActive ? "On" : "Off"}</span></label></td>
         <td style={{ whiteSpace: "nowrap" }}>
-          <button className="btn" aria-label={"Move " + r.title + " up"} disabled={busy || i === 0} onClick={() => move(i, -1)}>Up</button>{" "}
-          <button className="btn" aria-label={"Move " + r.title + " down"} disabled={busy || i === rows.length - 1} onClick={() => move(i, 1)}>Down</button>{" "}
-          <button className="btn" disabled={busy} onClick={() => setEditing({ id: r.id, title: r.title })}>Rename</button>{" "}
-          <button className="btn" disabled={busy} onClick={() => { if (confirm("Delete \"" + r.title + "\"?")) void run([one(r.id), { method: "DELETE" }]); }}>Delete</button>
+          <button className="btn btn-sm" aria-label={"Move " + r.title + " up"} disabled={busy || i === 0} onClick={() => move(i, -1)}>Up</button>{" "}
+          <button className="btn btn-sm" aria-label={"Move " + r.title + " down"} disabled={busy || i === rows.length - 1} onClick={() => move(i, 1)}>Down</button>{" "}
+          <button className="btn btn-sm" disabled={busy} onClick={() => setEditing({ id: r.id, title: r.title })}>Rename</button>{" "}
+          <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => { if (confirm("Delete \"" + r.title + "\"?")) void run([one(r.id), { method: "DELETE" }]); }}>Delete</button>
         </td>
       </tr>)}</tbody>
-    </table>}
-    <form style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }} onSubmit={async e => {
+    </table></div>}
+    <form className="cx-room cx-sub" onSubmit={async e => {
       e.preventDefault();
       if (await run(["/api/ops/request-options", { method: "POST", body: { title: title.trim() } }])) setTitle("");
     }}>
       <input className="input" aria-label="New request" placeholder="New request" maxLength={60} value={title} onChange={e => setTitle(e.target.value)} />
-      <button className="btn" disabled={busy || !title.trim()}>Add request</button>
+      <button className="btn btn-sm" disabled={busy || !title.trim()}>Add request</button>
     </form>
-  </section>;
+  </Panel>;
 }

@@ -158,7 +158,6 @@ export default function IptvPanel() {
 
   return (
     <section>
-      <h2 style={{ marginTop: 0 }}>IPTV and radio</h2>
       <p className="muted">Turn on Live TV in a TV class to show this lineup to guests.</p>
       {token && manage && <GuideSync token={token}/>}
       <div aria-live="polite">

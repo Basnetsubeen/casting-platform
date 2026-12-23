@@ -10,7 +10,7 @@ import { mbps, toKbps } from "./shared";
 export type AllowedDevice = { id: string; name: string; kind: string; mac: string; ip: string | null; downKbps: number; upKbps: number };
 export const DEVICE_KIND: Record<string, string> = { PRINTER: "Printer", PHONE: "VoIP phone", SCANNER: "Scanner", OTHER: "Other" };
 
-/** Configuration → Guest Wi-Fi → Allowed devices: printers, phones and scanners that skip the sign-in page. */
+/** Guest gateway → Allowed devices: printers, phones and scanners that skip the sign-in page. */
 export default function AllowedDevicesPanel() {
   const { token } = useCmsAuth();
   const [devices, setDevices] = useState<AllowedDevice[] | null>(null);
@@ -45,7 +45,6 @@ export default function AllowedDevicesPanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Allowed devices</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Printers, VoIP phones and scanners on the guest network go online without the sign-in page.</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setAdding(true)}>

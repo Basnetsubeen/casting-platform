@@ -45,9 +45,9 @@ main.fl-wrap:has(.dt-layout) {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid #cbd8db;
+  border: 1px solid #cbd0db;
   border-radius: 9px;
-  background: #f7fafa;
+  background: #f7f8fa;
   font: inherit;
   color: inherit;
 }
@@ -79,7 +79,7 @@ main.fl-wrap:has(.dt-layout) {
 }
 .dt-tree button:hover,
 .dt-tabs button:hover {
-  background: #f0f6f6;
+  background: #f0f2f6;
 }
 .dt-tree .dt-all {
   justify-content: space-between;
@@ -98,26 +98,26 @@ main.fl-wrap:has(.dt-layout) {
   overflow-wrap: anywhere;
 }
 .dt-node[data-path="true"] > button {
-  color: #04665e;
+  color: #042166;
   font-weight: 650;
 }
 .dt-tree button[aria-pressed="true"],
 .dt-tabs button[aria-pressed="true"] {
-  background: #dff3ee;
-  color: #005a51;
+  background: #dfe5f3;
+  color: #001b5a;
   font-weight: 650;
 }
 .dt-node svg {
   flex: none;
   width: 15px;
   height: 15px;
-  color: #608384;
+  color: #606b84;
 }
 .dt-node small,
 .dt-all span {
   margin-left: auto;
   font-size: 11px;
-  color: #456065;
+  color: #454f65;
 }
 .dt-main {
   min-width: 0;
@@ -125,7 +125,7 @@ main.fl-wrap:has(.dt-layout) {
 .dt-head {
   min-height: 42px;
   gap: 12px;
-  color: #49636c;
+  color: #49536c;
   overflow-wrap: anywhere;
 }
 .dt-head strong {
@@ -143,7 +143,7 @@ main.fl-wrap:has(.dt-layout) {
 }
 .dt-tabs button {
   padding: 8px 11px;
-  color: #425862;
+  color: #424c62;
   font-weight: 560;
 }
 .dt-results {
@@ -163,8 +163,8 @@ main.fl-wrap:has(.dt-layout) {
   text-align: left;
 }
 .dt-scroll th {
-  background: #f1f6f6;
-  color: #415563;
+  background: #f1f2f6;
+  color: #414b63;
   font-size: 12px;
 }
 .dt-scroll td,

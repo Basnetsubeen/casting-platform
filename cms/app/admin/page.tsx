@@ -1,12 +1,5 @@
-"use client";
+import OldLink from "../components/console/OldLink";
 
-import AuthGate from "../components/AuthGate";
-import AdminApp from "../components/AdminApp";
-
-export default function AdminPage() {
-  return (
-    <AuthGate>
-      <AdminApp />
-    </AuthGate>
-  );
+export default function Page() {
+  return <OldLink workspace="admin" />;
 }

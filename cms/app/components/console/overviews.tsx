@@ -1,0 +1,141 @@
+"use client";
+
+import Link from "next/link";
+import { useCastSessions } from "../../hooks/useCastSessions";
+import { useDevices } from "../../hooks/useDeviceManager";
+import { bytes, lines, lineName, networksOf, ROLES } from "../../lib/gateway";
+import { channelState } from "../../lib/support";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import CastingInsights from "../CastingInsights";
+import ManagementOverview from "../ManagementOverview";
+import { Panel, Table } from "../gateway/kit";
+import { useGateway, useLive } from "../gateway/GatewayProvider";
+import { lineState } from "../security/SdWan";
+import type { ClassOut } from "../tv/types";
+import type { SessionRow } from "../wifi/shared";
+import usePortalPages from "../wifi/usePortalPages";
+import { PageLinks, Tile, Trouble, usePoll } from "./bits";
+
+type P = { token: string };
+const still = { cursor: "default" };
+
+export function CastingOverview({ token }: P) {
+  const { can } = useCmsAuth();
+  const see = can("devices.view"), system = can("system.view");
+  const { devices, error, loaded } = useDevices(see ? token : null);
+  const { sessions, error: failed } = useCastSessions(system ? token : null);
+  const cast = devices.filter((d) => d.platform === "chromecast" || d.castBuiltIn), n = (v: number) => error ? null : loaded ? v : undefined;
+  const online = cast.filter((d) => d.state.status === "online").length, bad = cast.filter((d) => d.state.status === "offline" || d.state.status === "degraded").length;
+  return <>
+    <div className="kpis">
+      {see && <><Tile label="Chromecasts online" value={n(online)} of={cast.length} href="/casting/chromecasts?status=online" note={cast.length ? "Includes TVs with Cast built in" : "None added yet"} />
+        <Tile label="Needs attention" value={n(bad)} tone={bad ? "warn" : undefined} href="/casting/chromecasts?status=attention" note={bad ? "Offline, or a check fails" : "No problems found"} />
+        <Tile label="Casting now" value={n(cast.filter((d) => d.state.nowPlaying).length)} href="/casting/chromecasts?status=casting" note="An app is open" /></>}
+      {system && <Tile label="Phones paired" value={failed ? null : sessions.length} href="/casting/paired" note={new Set(sessions.map((s) => s.roomNumber)).size + " rooms"} />}
+    </div>
+    {see && <Trouble devices={cast} loaded={loaded} error={error} more="/casting/chromecasts?status=attention" />}
+    <PageLinks product="casting" />
+    {system && <CastingInsights token={token} />}
+  </>;
+}
+
+type Lineup = { probeStale: boolean; channels: ({ kind: "TV" | "RADIO" } & Parameters<typeof channelState>[0])[] };
+export function TvOverview({ token }: P) {
+  const { can } = useCmsAuth();
+  const see = can("devices.view"), content = can("content.manage");
+  const { devices, error, loaded } = useDevices(see ? token : null);
+  const lineup = usePoll<Lineup>(content ? "/api/admin/iptv/channels" : null), classes = usePoll<ClassOut[]>(content ? "/api/tv/classes" : null);
+  const tvs = devices.filter((d) => d.kind !== "cast-dongle"), n = (v: number) => error ? null : loaded ? v : undefined;
+  const live = lineup?.channels.filter((c) => c.isActive) ?? [], working = live.filter((c) => channelState(c) === "healthy").length, dead = live.filter((c) => channelState(c) === "unhealthy").length;
+  const bad = tvs.filter((d) => d.state.status === "offline" || d.state.status === "degraded").length, drafts = classes?.filter((c) => c.hasDraft).length ?? 0;
+  return <>
+    <div className="kpis">
+      {see && <><Tile label="TVs online" value={n(tvs.filter((d) => d.state.status === "online").length)} of={tvs.length} href="/iptv/tvs?status=online" note={tvs.length ? "TVs and set-top boxes" : "None added yet"} />
+        <Tile label="Needs attention" value={n(bad)} tone={bad ? "warn" : undefined} href="/iptv/tvs?status=attention" note={bad ? "Offline, or a check fails" : "No problems found"} /></>}
+      {content && <><Tile label="Channels with a signal" value={lineup && (lineup.probeStale && live.length ? "Not known" : working)} of={lineup?.probeStale && live.length ? undefined : live.length} tone={!lineup?.probeStale && dead ? "bad" : undefined} href="/iptv/channels"
+        note={lineup?.probeStale && live.length ? "The last check is out of date" : dead ? dead + " without a signal" : live.length ? "TV and radio" : "No channels yet"} />
+        <Tile label="Classes" value={classes && classes.length} href="/iptv/classes" note={drafts ? drafts + " with unpublished changes" : "All published"} tone={drafts ? "warn" : undefined} /></>}
+    </div>
+    {see && <Trouble devices={tvs} loaded={loaded} error={error} more="/iptv/tvs?status=attention" />}
+    {content && <Panel title="What each class reaches" action={<Link className="btn btn-sm" href="/iptv/assignments">Room assignments</Link>}><Table head={["Class", "Rooms", "State"]} empty={classes === null ? "Can’t be read right now." : classes ? "No classes yet." : "Loading…"}>
+      {(classes ?? []).map((c) => <tr key={c.id} style={still}><td><strong>{c.name}</strong>{c.isDefault && <small className="cx-hint">Used by rooms without a class of their own</small>}</td><td>{c.rooms}</td><td><span className={"status " + (c.published ? c.hasDraft ? "status-degraded" : "status-online" : "")}>{c.published ? c.hasDraft ? "Published, with newer changes" : "Published" : "Not published"}</span></td></tr>)}</Table></Panel>}
+    <PageLinks product="iptv" />
+  </>;
+}
+
+type Room = { roomNumber: string; tablet: { lastSeen: string | null } | null; requests: { id: string; title: string; createdAt: string }[] };
+export function RoomsOverview({ token }: P) {
+  const { can } = useCmsAuth();
+  const guests = can("guests.manage"), see = can("devices.view");
+  const rooms = usePoll<Room[]>(guests ? "/api/ops/tablets" : null, 15_000), calls = usePoll<{ upcoming: unknown[]; missed: unknown[] }>(guests ? "/api/ops/wake-ups" : null);
+  const { devices, error, loaded } = useDevices(see ? token : null);
+  const pads = (rooms ?? []).filter((r) => r.tablet?.lastSeen), on = pads.filter((r) => Date.now() - Date.parse(r.tablet!.lastSeen!) < 120_000).length;
+  const open = (rooms ?? []).flatMap((r) => r.requests.map((q) => ({ ...q, room: r.roomNumber }))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return <>
+    <div className="kpis">
+      {guests && <><Tile label="Rooms" value={rooms && rooms.length} href="/rooms/guests" note="Set up on this server" />
+        <Tile label="iPads online" value={rooms && on} of={pads.length} href="/rooms/tablets" tone={on < pads.length ? "warn" : undefined} note={pads.length ? "Seen in the last two minutes" : "None paired yet"} />
+        <Tile label="Open guest requests" value={rooms && open.length} href="/rooms/tablets" tone={open.length ? "warn" : undefined} note={open.length ? "Oldest from room " + open[0].room : "Nothing waiting"} />
+        <Tile label="Missed wake-up calls" value={calls && calls.missed.length} href="/rooms/wake-ups" tone={calls?.missed.length ? "bad" : undefined} note={(calls?.upcoming.length ?? 0) + " still to come"} /></>}
+    </div>
+    {guests && <Panel title="Guest requests"><Table head={["Room", "Request", "Asked"]} empty={rooms === null ? "Can’t be read right now." : rooms ? "No requests waiting." : "Loading…"}>
+      {open.slice(0, 10).map((q) => <tr key={q.id} style={still}><td><strong>{q.room}</strong></td><td>{q.title}</td><td>{new Date(q.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td></tr>)}</Table></Panel>}
+    {see && <Trouble devices={devices.filter((d) => d.roomNumber)} loaded={loaded} error={error} more="/management/devices?status=attention" />}
+    <PageLinks product="rooms" />
+  </>;
+}
+
+export function GatewayOverview(_: P) {
+  const { can } = useCmsAuth();
+  const net = can("network.manage");
+  const online = usePoll<SessionRow[]>("/api/wifi/sessions?active=1", 15_000), codes = usePoll<{ status?: string }[]>(can("guests.manage") ? "/api/wifi/codes" : null);
+  const nets = usePoll<{ id: string; name: string; subnet: string; internet: boolean }[]>(net ? "/api/wifi/networks" : null);
+  const pages = usePortalPages();
+  const down = (online ?? []).reduce((n, s) => n + s.bytesDown, 0), up = (online ?? []).reduce((n, s) => n + s.bytesUp, 0);
+  return <>
+    <div className="kpis">
+      <Tile label="Guest devices online" value={online && online.length} href="/gateway/devices" note="Signed in now" />
+      <Tile label="Data used by them" value={online && bytes(down + up)} href="/gateway/usage" note={"↓ " + bytes(down) + " ↑ " + bytes(up)} />
+      {net && <Tile label="Guest networks" value={nets && nets.length} href="/gateway/portals" note={(pages?.length ?? 0) + " with a sign-in page of their own"} />}
+      {codes !== undefined && <Tile label="Access codes" value={codes && codes.length} href="/gateway/codes" note="Used, unused and expired" />}
+    </div>
+    {net && <Panel title="Guest networks" action={<Link className="btn btn-sm" href="/management/networks">Add a network</Link>}><Table head={["Network", "Addresses", "Internet", "Sign-in page", ""]} empty={nets === null ? "The gateway isn’t answering." : nets ? "No guest network yet." : "Loading…"}>
+      {(nets ?? []).map((v) => <tr key={v.id} style={still}><td><strong>{v.name}</strong></td><td className="mono">{v.subnet}</td><td>{v.internet ? "After sign-in" : "Off"}</td><td>{pages ? pages.find((p) => p.network === v.id || p.subnet === v.subnet)?.networkName ?? "Hotel default" : "—"}</td>
+        <td><div className="cx-buttons"><Link className="btn btn-sm" href={"/gateway/portals?network=" + v.id}>Sign-in page</Link><Link className="btn btn-sm" href="/management/dhcp">DHCP</Link></div></td></tr>)}</Table></Panel>}
+    <PageLinks product="gateway" />
+  </>;
+}
+
+type Threats = { status: { state: "off" | "starting" | "running" | "down"; policy: { threats: "off" | "watch" | "block" }; isolated: unknown[]; rules: { count: number; updated: number | null; error: string | null } }; events: { threats: { count: number; blocked: boolean; title: string; last: number; network: string }[] } };
+type Attacks = { blocked: unknown[]; day: Record<string, number>; sample: { firewall: "drop" | "changed" | "unknown" }; weakKey: boolean };
+/** Each line says what is true now. A reading that is missing is shown as not known, never as safe. */
+export function SecurityOverview(_: P) {
+  const threats = usePoll<Threats>("/api/security"), attacks = usePoll<Attacks>("/api/ops/protection");
+  const { state } = useGateway();
+  const live = useLive(), d = state?.config;
+  const found = threats?.events.threats.reduce((n, t) => n + t.count, 0) ?? 0, s = threats?.status;
+  const day = attacks ? Object.values(attacks.day).reduce((n, v) => n + v, 0) : null;
+  const open = d?.forwards?.filter((f) => !f.sources?.length) ?? [], wans = d ? lines(d) : [];
+  const checks: [string, boolean | null, string, string][] = [
+    ["Threat protection", !s ? null : s.state === "running" && s.policy.threats === "block", !s ? "Not known" : s.state === "off" || s.policy.threats === "off" ? "Off. Traffic isn’t inspected" : s.state !== "running" ? "Not running" : s.policy.threats === "block" ? "Blocks harmful traffic" : "Reports threats but doesn’t block them", "/security/threats"],
+    ["Threat rules", !s || s.state === "off" ? null : !s.rules.error && !!s.rules.updated && Date.now() - s.rules.updated < 7 * 86_400_000, !s ? "Not known" : s.state === "off" ? "Not in use" : s.rules.error ? "The last update failed" : s.rules.updated ? s.rules.count.toLocaleString() + " rules, updated " + new Date(s.rules.updated).toLocaleDateString() : "Never updated", "/security/threats"],
+    ["Firewall", attacks ? attacks.sample.firewall === "unknown" ? null : attacks.sample.firewall === "drop" : null, !attacks || attacks.sample.firewall === "unknown" ? "Not measured" : attacks.sample.firewall === "drop" ? "Blocks everything that isn’t allowed" : "Changed outside this console", "/security/policies"],
+    ["Port forwards", d ? !open.length : null, !d ? "Not known" : open.length ? open.length + " open to anyone on the internet" : d.forwards?.length ? "Limited to addresses you chose" : "None. Nothing inside can be reached", "/security/nat"],
+    ["Sign-in key", attacks ? !attacks.weakKey : null, !attacks ? "Not known" : attacks.weakKey ? "Missing or too short. Set a new JWT_SECRET" : "Strong", "/security/attacks"],
+  ];
+  return <>
+    <div className="kpis">
+      <Tile label="Threats found, 7 days" value={threats && (threats.status.state === "off" ? "Off" : found)} tone={found ? "warn" : undefined} href="/security/threats" note={s?.state === "off" ? "Turn on threat protection" : found ? "Open the list to see each one" : "None"} />
+      <Tile label="Attacks on this server, 24 hours" value={attacks === null ? null : attacks && day} tone={day ? "warn" : undefined} href="/security/attacks" note={(attacks?.blocked.length ?? 0) + " devices blocked now"} />
+      <Tile label="Isolated devices" value={threats && threats.status.isolated.length} tone={s?.isolated.length ? "warn" : undefined} href="/security/threats" note="Cut off from every network" />
+      <Tile label="Policies" value={d && d.rules.filter((r) => !r.off).length} href="/security/policies" note={d ? networksOf(d).length + " networks" : undefined} />
+    </div>
+    <Panel title="Protection"><Table head={["", "Check", "Now", ""]} empty="">{checks.map(([name, ok, text, href]) => <tr key={name} style={still}><td><span className={"status " + (ok === null ? "" : ok ? "status-online" : "status-degraded")}>{ok === null ? "Not known" : ok ? "Good" : "Check this"}</span></td><td><strong>{name}</strong></td><td style={{ whiteSpace: "normal" }}>{text}</td><td><Link className="btn btn-sm" href={href}>Open</Link></td></tr>)}</Table></Panel>
+    {!!wans.length && <Panel title="Internet lines" action={<Link className="btn btn-sm" href="/security/sd-wan">SD-WAN</Link>}><Table head={["Line", "State"]} empty="">{wans.map((p) => { const [tone, text] = lineState(live.current, live.stale, p.portId); return <tr key={p.portId} style={still}><td><strong>{lineName(p)}</strong> <span className="muted">{ROLES[p.role]}</span></td><td><span className={"status " + tone}>{text}</span></td></tr>; })}</Table></Panel>}
+    <PageLinks product="security" />
+  </>;
+}
+
+export function ManagementHome({ token, go }: P & { go: (section: string) => void }) {
+  return <>{useCmsAuth().can("system.view") && <ManagementOverview token={token} go={go} />}<PageLinks product="management" /></>;
+}

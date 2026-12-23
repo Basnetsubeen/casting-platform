@@ -16,7 +16,7 @@ export const PLAYBOOK = {
   "port-bad": ["A cable or switch port is faulty", "Replace the cable with Cat 5e or better.", "Set the switch port to automatic speed, then try another switch port."],
   "port-weak": ["Weak light in a fibre cable", "Clean the fibre ends.", "Replace the fibre cable, then the module."],
   "internet-down": ["The internet doesn’t answer", "Restart the provider’s modem.", "Run Test the internet on the hotel’s Device and ports page to see which step fails.", "Call the provider with the time it started."],
-  "names-down": ["Website names don’t work", "Check the DNS servers in Gateway & ports.", "Try another provider’s DNS server."],
+  "names-down": ["Website names don’t work", "Check the DNS servers under Management → DNS.", "Try another provider’s DNS server."],
   "backup-line": ["The hotel runs on its backup internet", "Restart the modem of the line that failed.", "Call that line’s provider. The backup has no backup now."],
   "internet-unstable": ["The internet keeps dropping", "Look at the 24-hour chart for a pattern, such as evenings only.", "Send the provider the times and the share of failed checks."],
   "internet-slow": ["The internet answers slower than usual", "Compare port 1 traffic with the speed the hotel pays for.", "Check guest speed limits, then ask the provider about congestion."],
@@ -34,7 +34,7 @@ export type Diagnosis = { state: Gateway["light"] | "silent"; findings: Finding[
 const URGENT: Key[] = ["program", "firewall", "silent", "port-lost", "internet-down", "names-down", "service"];
 const NETWORK: Key[] = ["internet-down", "names-down", "backup-line", "internet-unstable", "internet-slow", "service"];
 const ORDER = Object.keys(PLAYBOOK) as Key[];
-const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "TV networks", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", SPARE: "not used" };
+const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", SPARE: "not used" };
 const SERVICE: Record<string, string> = { "casting-proxy": "Casting", "portal-service": "Guest Wi-Fi sign-in", "iptv-hls": "TV streaming", backend: "The main application", "tv-landing": "The TV home screen",
   dnsmasq: "Guest addresses and names", nftables: "The firewall", "systemd-networkd": "The network", "network-config-service": "Network settings", "device-manager": "TV control",
   cms: "The staff console", "pms-service": "The booking system link", "iptv-probe": "TV signal checks", "security-service": "Traffic security" };

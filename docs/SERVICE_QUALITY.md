@@ -3,7 +3,7 @@
 ## Where to look
 
 - [Fleet → Service quality](http://localhost:3080/fleet#quality) shows up to 25 hotels per page across the operator's authorized scope. Search by hotel name, ID, brand or region. Select a workflow to rank affected hotels first and then by its failure count. Choose a hotel name for the existing checks and action history.
-- [Property → Operations → Service monitor](http://localhost:3000/management?section=monitor) shows the same outcomes for one property with its local alerts. Requires system viewing permission.
+- [Property → Management → Service monitor](http://localhost:3000/management/monitor) shows the same outcomes for one property with its local alerts. Requires system viewing permission.
 - **Compare OS releases** groups the selected workflow across current search matches with known versions, before status and release filters. Each version has separate live and simulated groups. Select one to inspect those hotels. The comparison shows the 25 largest groups. This is observational. Comparing similar hotels and traffic levels helps distinguish software changes from differing hardware and network conditions.
 - In a mixed fleet, use **Live only** before reporting operational performance. Simulations participate in the default combined rates. A missing sample never contributes a zero or a passing score.
 

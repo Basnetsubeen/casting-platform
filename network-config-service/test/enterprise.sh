@@ -1,0 +1,81 @@
+#!/bin/bash
+# Real-kernel check of line rules, source addresses, port forwarding on two lines, policies, a guest VLAN and the VPN.
+# Run from network-config-service/ (needs Docker, about 30 seconds):
+#   npx tsx test/print-enterprise.mts /tmp/ent
+#   docker run --rm --privileged -v /tmp/ent:/ent:ro -v "$PWD/test/enterprise.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
+set -e
+command -v wg >/dev/null || { apt-get update -qq && apt-get install -y -qq nftables iproute2 python3-minimal wireguard-tools iputils-ping; } >/dev/null 2>&1
+. /ent/keys
+for n in wan1 wan2 guest conf staff phone gw; do ip netns add $n; ip -n $n link set lo up; done
+join() { ip link add $1 type veth peer name $3; ip link set $1 netns $2; ip link set $3 netns gw; ip -n $2 addr add $4 dev $1; ip -n $2 link set $1 up; ip -n gw addr add $5 dev $3; ip -n gw link set $3 up; }
+join w1 wan1 port1 198.51.100.1/28 198.51.100.2/28
+join w4 wan2 port4 203.0.113.1/24 203.0.113.2/24
+join g0 guest port2 10.10.20.50/24 10.10.20.1/24
+join c0 conf vlan120 10.20.0.50/24 10.20.0.1/24
+join s0 staff port5 10.10.40.10/24 10.10.40.1/24
+join p0 phone vlan130 10.30.0.50/24 10.30.0.1/24
+ip -n gw addr add 198.51.100.5/28 dev port1; ip -n gw addr add 198.51.100.6/28 dev port1
+for n in "guest 10.10.20.1" "conf 10.20.0.1" "staff 10.10.40.1" "phone 10.30.0.1"; do ip -n ${n% *} route add default via ${n#* }; done
+# The same "website" exists behind both lines, and says which line and address a visitor came from.
+for w in wan1 wan2; do ip -n $w addr add 192.0.2.80/32 dev lo; done
+G="ip netns exec gw"
+$G sh -c "echo 1 > /proc/sys/net/ipv4/ip_forward; echo 2 > /proc/sys/net/ipv4/conf/all/rp_filter"
+$G nft -f /ent/rules.nft
+$G ip route add default via 198.51.100.1 dev port1
+$G ip route add default via 198.51.100.1 dev port1 table 12401
+$G ip route add default via 203.0.113.1 dev port4 table 12404
+$G sh /ent/lines-both
+cat > /serve.py <<'PY'
+import socketserver, sys, threading
+name = sys.argv[1]
+class H(socketserver.BaseRequestHandler):
+    def handle(self): self.request.sendall(f"{name} {self.client_address[0]}".encode())
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+for port in map(int, sys.argv[2:]): threading.Thread(target=socketserver.ThreadingTCPServer(("0.0.0.0", port), H).serve_forever).start()
+PY
+cat > /ask.py <<'PY'
+import socket, sys
+try:
+    with socket.create_connection((sys.argv[1], int(sys.argv[2])), 2) as s: print(s.recv(99).decode())
+except OSError: print("blocked")
+PY
+ip netns exec wan1 python3 /serve.py line1 25 80 443 & ip netns exec wan2 python3 /serve.py line2 25 80 443 &
+ip netns exec staff python3 /serve.py staff 443 445 & ip netns exec guest python3 /serve.py guest 443 & ip netns exec phone python3 /serve.py phone 443 &
+sleep 1; FAILED=0
+is() { [ "$2" = "$3" ] && echo "PASS $1: $2" || { echo "FAIL $1: got $2, want $3"; FAILED=1; }; }
+ask() { ip netns exec $1 python3 /ask.py $2 $3; }
+is "staff web leaves on line one with its own address" "$(ask staff 192.0.2.80 80)" "line1 198.51.100.5"
+is "staff secure web is sent to line two" "$(ask staff 192.0.2.80 443)" "line2 203.0.113.2"
+is "guests use the shared address" "$(ask guest 192.0.2.80 443)" "line1 198.51.100.2"
+is "conference guests are online" "$(ask conf 192.0.2.80 80)" "line1 198.51.100.2"
+is "staff mail is blocked by policy" "$(ask staff 192.0.2.80 25)" "blocked"
+is "steered traffic for a network inside stays inside" "$(ask staff 10.30.0.50 443)" "phone 10.10.40.10"
+is "phones reach the one staff service opened" "$(ask phone 10.10.40.10 443)" "staff 10.30.0.50"
+is "phones reach nothing else there" "$(ask phone 10.10.40.10 445)" "blocked"
+is "phones have no internet" "$(ask phone 192.0.2.80 80)" "blocked"
+is "conference guests cannot reach staff" "$(ask conf 10.10.40.10 443)" "blocked"
+is "conference guests cannot reach other guests" "$(ask conf 10.10.20.50 443)" "blocked"
+is "forwarded port answers on line two" "$(ask wan2 203.0.113.2 8443)" "staff 203.0.113.1"
+is "forwarded port on its own public address" "$(ask wan1 198.51.100.6 22)" "staff 198.51.100.1"
+is "that port stays closed on the main address" "$(ask wan1 198.51.100.2 8443)" "blocked"
+HITS=$($G nft list chain inet hotelgw forward | grep -c 'counter packets [1-9].*policy')
+is "policies that matched were counted" "$HITS" "3"
+
+# VPN: the laptop is out on the internet behind line one.
+$G ip link add wg-hotel type wireguard; $G sh -c "umask 077; echo '$GW' > /gw.key"; $G wg set wg-hotel listen-port 51821 private-key /gw.key peer "$LAPTOP_PUB" allowed-ips 10.99.0.10/32
+$G ip addr add 10.99.0.1/24 dev wg-hotel; $G ip link set wg-hotel up
+ip -n wan1 link add wg0 type wireguard; ip netns exec wan1 sh -c "umask 077; echo '$LAPTOP' > /lap.key"; ip netns exec wan1 wg set wg0 private-key /lap.key peer "$GW_PUB" allowed-ips 10.99.0.0/24,10.10.0.0/16,10.30.0.0/24 endpoint 198.51.100.2:51821
+ip -n wan1 addr add 10.99.0.10/24 dev wg0; ip -n wan1 link set wg0 up; for r in 10.10.0.0/16 10.30.0.0/24; do ip -n wan1 route add $r dev wg0; done
+is "VPN laptop reaches the staff network" "$(ask wan1 10.10.40.10 443)" "staff 10.99.0.10"
+is "VPN laptop cannot reach guests" "$(ask wan1 10.10.20.50 443)" "blocked"
+is "VPN laptop cannot reach a network not ticked" "$(ask wan1 10.30.0.50 443)" "blocked"
+
+# Line two fails: its rule goes, and the same traffic uses line one. A network kept to one line never moves.
+$G ip -4 rule flush proto 196; $G sh /ent/lines-one
+is "steered traffic falls back when its line is down" "$(ask staff 192.0.2.80 443)" "line1 198.51.100.5"
+$G ip route replace default via 203.0.113.1 dev port4
+is "a network kept to line one never uses line two" "$(ask conf 192.0.2.80 80)" "line1 198.51.100.2"
+$G ip -4 rule flush proto 196
+is "and stops when line one is gone" "$(ask conf 192.0.2.80 80)" "blocked"
+[ $FAILED = 0 ] && echo ALL-PASS
+kill $(jobs -p) 2>/dev/null; exit $FAILED

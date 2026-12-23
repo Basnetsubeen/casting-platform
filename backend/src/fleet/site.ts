@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireSignedIn } from "../auth.js";
 import { SITE_RIGHTS } from "../permissions.js";
@@ -84,6 +84,10 @@ export function registerSite(app: FastifyInstance, db: PrismaClient) {
       const inv = hotel.inventory as { configuration?: unknown } | null;
       if (!inv?.configuration) return "Actions from the hub are turned off at this hotel.";
       await expire(tx, hotelId);
+      if (request.action === "device.restart") {
+        const wait = await restartWait(tx, hotelId, request.device);
+        if (wait) return wait;
+      }
       const queued = await tx.fleetTask.createMany({
         data: [{
           id, hotelId, actorId: me.id, actor: me.username, kind: "site", target: actionLabel[request.action],
@@ -115,6 +119,22 @@ export function registerSite(app: FastifyInstance, db: PrismaClient) {
     const data = row.state === "completed" ? takeResult(task, me.id) : undefined;
     return { ...row, ...(data !== undefined ? { data } : {}) };
   });
+}
+
+const COOLDOWN = 10, HOURLY = 20;
+/** Restarts interrupt a guest, so after one that may have worked each device waits ten minutes and each hotel has an hourly limit. */
+async function restartWait(tx: Prisma.TransactionClient, hotelId: string, device: string) {
+  const now = Date.now();
+  const recent = await tx.fleetTask.findMany({
+    where: { hotelId, kind: "site", target: actionLabel["device.restart"], state: { notIn: ["cancelled", "failed"] }, created: { gt: new Date(now - 3_600_000) } },
+    select: { created: true, payload: true }, orderBy: { created: "desc" }, take: HOURLY,
+  });
+  const last = recent.find((t) => (t.payload as { request?: { device?: string } }).request?.device === device);
+  const minutes = last ? Math.floor((now - last.created.getTime()) / 60_000) : COOLDOWN;
+  const plural = (n: number) => (n === 1 ? "1 minute" : n + " minutes");
+  if (minutes < COOLDOWN)
+    return `This device was restarted ${minutes ? plural(minutes) + " ago" : "just now"}. Wait ${COOLDOWN - minutes} more ${COOLDOWN - minutes === 1 ? "minute" : "minutes"}, then check it again.`;
+  return recent.length >= HOURLY ? `This hotel has reached ${HOURLY} restarts in an hour. Call central operations if many devices are down.` : null;
 }
 
 const ownHotel = (id: string, me: { fleetHotels: string[] }) => hotelId.safeParse(id).success && me.fleetHotels.includes(id);

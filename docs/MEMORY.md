@@ -2,11 +2,12 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Current state
 
-- PRs #1 to #20 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- `product-console` groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
+- PRs #1 to #22, #24 (security gateway) and #25 (fleet gateways and front panel) are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). Its last stage added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
 - `device-setup` adds [automatic device setup](DEVICE_SETUP.md) and floors, rooms and devices under each hotel. Migrate hotel databases and deploy the hub first.
 - PR #19 (`security-hardening`) added [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
@@ -41,6 +42,11 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
+- systemd-networkd 252 crashes on `SendOption=43`. Vendor data goes through `SendVendorOption`.
+- `network-config-service/test/enterprise.sh` and `dhcp-options.sh` check the generated rules against a real kernel in a container. Unit tests alone missed faults there.
+- `next build` and `tsc` must not run at the same time in `cms`. The build rewrites types that `tsc` reads.
+- The console's site settings still hold a `modules` list. Nothing reads it, so its page was removed.
 - The hotel website (`websiteUrl` on the landing settings) opens on phones after TV pairing and after a new Wi-Fi sign-in. Migrate hotel databases before upgrading. A guest can pair without internet, so list the website under **Websites guests can open before sign-in** if guests pair before signing in.
 - The casting QR code uses the saved **Pairing site host**, not the page address. After a laptop changes network the old address stays there and phones open nothing.
 - Containers run without root's file powers. A socket owned by another user then fails with EACCES while `/health` stays green. Run `deployment/services/check.sh --disposable` after changing container powers.
@@ -74,6 +80,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-24: Grouped both consoles by product and gave hotel staff device checks on the hub.
 - 2026-12-23: Combined `staff-alerts` with main, with one code screen for all hub accounts.
 - 2026-12-17 Added casting, IPTV, temporary database, monitoring rule and appliance script checks to CI.
 - 2026-12-17: Added PRD, ARCHITECTURE, RULES, DESIGN, TASKS and MEMORY.

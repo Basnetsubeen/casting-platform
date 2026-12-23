@@ -14,7 +14,7 @@ const checkIn = {
   type: "checkIn",
   room: "0101",
   reservationId: "R1",
-  guest: { title: "Mr", firstName: "Subin", lastName: "Basnet" },
+  guest: { title: "Mr", firstName: "Sam", lastName: "Taylor" },
   departure: "2026-12-10T11:00:00Z",
 };
 
@@ -219,7 +219,7 @@ describe("POST /api/pms/webhook", () => {
   it("applies a valid check-in", async () => {
     const res = await webhook(checkIn, await newToken());
     expect(res.statusCode).toBe(202);
-    expect(store.byRoom.get("101")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Subin BASNET", guestSource: "PMS" });
+    expect(store.byRoom.get("101")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Sam TAYLOR", guestSource: "PMS" });
   });
 
   it("webhook answers 503 when the event fails to apply, so the sender retries", async () => {
@@ -229,13 +229,13 @@ describe("POST /api/pms/webhook", () => {
     };
     const res = await webhook(checkIn, token);
     expect(res.statusCode).toBe(503);
-    expect(res.body).not.toMatch(/Basnet/i);
+    expect(res.body).not.toMatch(/Taylor/i);
     expect(store.events.at(-1)).toMatchObject({ result: "ERROR" });
   });
 
   it("webhook rejects a bad body", async () => {
     const token = await newToken();
-    for (const body of [{ type: "resyncEnd", complete: true }, { ...checkIn, room: "x".repeat(50) }, { type: "checkOut", room: "101" }, ["Basnet"]]) {
+    for (const body of [{ type: "resyncEnd", complete: true }, { ...checkIn, room: "x".repeat(50) }, { type: "checkOut", room: "101" }, ["Taylor"]]) {
       const res = await webhook(body, token);
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toBe("Invalid PMS event");
@@ -265,8 +265,8 @@ describe("GET /api/pms/events", () => {
     const token = await newToken();
     await webhook(checkIn, token);
     let rows = (await app.inject({ url: "/api/pms/events?room=101", headers: desk })).json();
-    expect(rows).toEqual([expect.objectContaining({ type: "checkIn", room: "101", reservationId: "R1", result: "APPLIED", guestName: "MR Subin BASNET" })]);
-    expect(JSON.stringify(store.events)).not.toMatch(/Basnet/i);
+    expect(rows).toEqual([expect.objectContaining({ type: "checkIn", room: "101", reservationId: "R1", result: "APPLIED", guestName: "MR Sam TAYLOR" })]);
+    expect(JSON.stringify(store.events)).not.toMatch(/Taylor/i);
 
     await webhook({ type: "checkOut", room: "101", reservationId: "R1" }, token);
     rows = (await app.inject({ url: "/api/pms/events", headers: viewer })).json();
@@ -280,7 +280,7 @@ describe("GET /api/pms/events", () => {
     await webhook(checkIn, await newToken());
     const rows = (await app.inject({ url: "/api/pms/events?room=101", headers: viewer })).json();
     expect(rows).toEqual([expect.objectContaining({ type: "checkIn", reservationId: "R1", guestName: null })]);
-    expect(JSON.stringify(rows)).not.toMatch(/Basnet/i);
+    expect(JSON.stringify(rows)).not.toMatch(/Taylor/i);
   });
 
   it("needs system.view and config.manage", async () => {
@@ -291,14 +291,14 @@ describe("GET /api/pms/events", () => {
 
 describe("rooms and TV", () => {
   it("guest-experience uses the welcome sentence", async () => {
-    expect(await personalizedWelcome(store, "MR Subin BASNET", "Hotel Lumen")).toBe("Welcome MR Subin BASNET");
+    expect(await personalizedWelcome(store, "MR Sam TAYLOR", "Hotel Lumen")).toBe("Welcome MR Sam TAYLOR");
     await store.saveSettings({ ...(await store.settings()), welcomeSentence: "Welcome to {Hotel}, {Name}" });
-    expect(await personalizedWelcome(store, "MR Subin BASNET", "Hotel Lumen")).toBe("Welcome to Hotel Lumen, MR Subin BASNET");
+    expect(await personalizedWelcome(store, "MR Sam TAYLOR", "Hotel Lumen")).toBe("Welcome to Hotel Lumen, MR Sam TAYLOR");
     expect(await personalizedWelcome(store, null, "Hotel Lumen")).toBeNull();
   });
 
   it("staff checkout clears the PMS fields", () => {
-    expect(staffGuestFields(null, "MR Subin BASNET")).toEqual({
+    expect(staffGuestFields(null, "MR Sam TAYLOR")).toEqual({
       guestDisplayName: null,
       guestTitle: null,
       guestFirstName: null,
@@ -312,8 +312,8 @@ describe("rooms and TV", () => {
   });
 
   it("a new staff-entered name is a plain manual guest without the old reservation", () => {
-    expect(staffGuestFields("  Subin Basnet ", "MR Subin BASNET")).toEqual({
-      guestDisplayName: "Subin Basnet",
+    expect(staffGuestFields("  Sam Taylor ", "MR Sam TAYLOR")).toEqual({
+      guestDisplayName: "Sam Taylor",
       guestSource: "MANUAL",
       guestTitle: null,
       guestFirstName: null,
@@ -326,6 +326,6 @@ describe("rooms and TV", () => {
   });
 
   it("an unchanged staff-entered name keeps the PMS guest as it is", () => {
-    expect(staffGuestFields("MR Subin BASNET", "MR Subin BASNET")).toEqual({ guestDisplayName: "MR Subin BASNET" });
+    expect(staffGuestFields("MR Sam TAYLOR", "MR Sam TAYLOR")).toEqual({ guestDisplayName: "MR Sam TAYLOR" });
   });
 });

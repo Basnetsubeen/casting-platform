@@ -1,0 +1,86 @@
+"use client";
+
+import { usePoll } from "../console/bits";
+import { ArrowDown, ArrowUp, Plus } from "lucide-react";
+import { bytes, lines, lineName, nameOf, networksOf, serviceText, type Rule } from "../../lib/gateway";
+import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
+import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
+
+export type LiveSecurity = { policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null };
+/** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
+export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
+
+export default function Policies() {
+  return <WithPlan>{() => <PolicyList />}</WithPlan>;
+}
+function PolicyList() {
+  const { plan, state, update, locked } = useGateway();
+  const live = useLiveSecurity();
+  const edit = useEditing<number>();
+  const d = plan!, i = edit.key ?? -1, r = d.rules[i];
+  const inside = netOptions(d), guest = (id: string) => networksOf(d).find((n) => n.id === id)?.role === "HOTSPOT";
+  const to = (from: string): [string, string][] => [...lineOptions(d).map(([id, name], k): [string, string] => [id, k ? name : "Internet, any line"]).slice(0, 1), ...(guest(from) ? [] : netOptions(d, (n) => n.role !== "HOTSPOT" && n.id !== from))];
+  const set = (change: (v: Rule) => void) => update((x) => change(x.rules[i]));
+  const toInternet = (v: Rule) => lines(d).some((p) => p.portId === v.to);
+  // Counters belong to the running order, so they are only shown for a policy that hasn't changed or moved.
+  const hits = (v: Rule, k: number) => JSON.stringify(state!.config.rules[k]) !== JSON.stringify(v) ? "Not applied" : v.off ? "Off" : !live?.policies ? "—" : live.policies[k] ? live.policies[k].packets.toLocaleString() + " · " + bytes(live.policies[k].bytes) : "0";
+  const move = (k: number, by: number) => update((x) => { const [v] = x.rules.splice(k, 1); x.rules.splice(k + by, 0, v); });
+  const open = networksOf(d).filter((n) => n.internet), shut = networksOf(d).filter((n) => !n.internet && n.role !== "PMS");
+  return <>
+    <Panel title="Your policies" note="Checked from top to bottom. The first match decides."
+      action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
+      <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty="No policies yet. The rules below still apply.">
+        {d.rules.map((v, k) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
+          <td>{k + 1}</td><td><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open></td>
+          <td>{nameOf(d, v.from)}{v.sourceList && <small className="cx-hint">{v.sourceList}</small>}</td><td>{toInternet(v) ? "Internet" : nameOf(d, v.to)}{v.destinationList && <small className="cx-hint">{v.destinationList}</small>}</td>
+          <td>{serviceText(v)}</td><td><span className={"status " + (v.off ? "" : v.action === "accept" ? "status-online" : "status-offline")}>{v.off ? "Off" : v.action === "accept" ? "Allow" : "Block"}</span></td><td>{hits(v, k)}</td>
+          <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons"><button type="button" className="icon-btn" disabled={locked || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
+            <button type="button" className="icon-btn" disabled={locked || k === d.rules.length - 1} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " down"} onClick={() => move(k, 1)}><ArrowDown size={16} /></button></div></td></tr>)}
+      </Table>
+    </Panel>
+    <Panel title="Always on" note="These apply after your policies. They can’t be deleted.">
+      <Table head={["From", "To", "Action", "Why"]} empty="">{[
+        ["Internet", "This device and every network", "Block", "Except port forwards and the VPN you add"],
+        ["Guest networks", "Every other hotel network", "Block", "Guests’ own devices are never trusted. They still reach the TV and casting pages"],
+        ...(open.length ? [[open.map((n) => n.name).join(", "), "Internet", "Allow", "Set for each network under Networks and VLANs"]] : []),
+        ...(shut.length ? [[shut.map((n) => n.name).join(", "), "Internet", "Block", "Set for each network under Networks and VLANs"]] : []),
+        ["Any network", "Any other network", "Block", "Add a policy to allow one"],
+      ].map(([a, b, c, why], k) => <tr key={k} style={{ cursor: "default" }}><td style={{ whiteSpace: "normal" }}>{a}</td><td>{b}</td><td><span className={"status " + (c === "Allow" ? "status-online" : "status-offline")}>{c}</span></td><td className="muted" style={{ whiteSpace: "normal" }}>{why}</td></tr>)}</Table>
+    </Panel>
+    {r && <Editor title={r.name || "Policy " + (i + 1)} edit={edit} onRemove={() => update((x) => { x.rules.splice(i, 1); })}>
+      <Text label="Name" wide value={r.name ?? ""} placeholder="Office to cameras" onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />
+      <div className="span-2"><span className="cx-label">Action</span><div className="segmented">{(["accept", "drop"] as const).map((v) => <button key={v} type="button" className="btn btn-sm" aria-pressed={r.action === v} onClick={() => set((x) => { x.action = v; })}>{v === "accept" ? "Allow" : "Block"}</button>)}</div></div>
+      <Pick label="From" value={r.from} options={inside} onChange={(v) => set((x) => { x.from = v; if (x.to === v || (guest(v) && !lines(d).some((p) => p.portId === x.to))) x.to = lines(d)[0]?.portId ?? ""; })} />
+      <Pick label="To" value={toInternet(r) ? lines(d)[0].portId : r.to} options={to(r.from)} hint={guest(r.from) ? "Guests can only reach the internet." : undefined} onChange={(v) => set((x) => { x.to = v; })} />
+      <Pick label="Only from these addresses" none="The whole network" value={r.sourceList ?? ""} options={listOptions(d)} onChange={(v) => set((x) => { if (v) x.sourceList = v; else delete x.sourceList; })} />
+      <Pick label="Only to these addresses" none="Anywhere on it" value={r.destinationList ?? ""} options={listOptions(d)} onChange={(v) => set((x) => { if (v) x.destinationList = v; else delete x.destinationList; })} />
+      <ServicePick key={i} value={r} onChange={(v) => set((x) => { delete x.port; delete x.portEnd; Object.assign(x, v); })} />
+      <Tick label="Use this policy" checked={!r.off} onChange={(on) => set((x) => { if (on) delete x.off; else x.off = true; })} />
+    </Editor>}
+  </>;
+}
+
+export function Addresses() {
+  return <WithPlan>{() => <AddressLists />}</WithPlan>;
+}
+function AddressLists() {
+  const { plan, update, locked } = useGateway();
+  const edit = useEditing<number>();
+  const d = plan!, lists = d.addressLists ?? [], i = edit.key ?? -1, l = lists[i];
+  const users = (name: string) => !name ? [] : [...d.rules.flatMap((r, k) => r.sourceList === name || r.destinationList === name ? ["Policy “" + (r.name || k + 1) + "”"] : []), ...(d.steering ?? []).flatMap((r) => r.destinationList === name ? ["Line rule “" + r.name + "”"] : [])];
+  return <>
+    <Panel title="Your lists" note="Change a list once and every policy that uses it follows."
+      action={<button type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => edit.add((x) => { (x.addressLists ??= []).push({ name: "", entries: [] }); }, lists.length)}><Plus size={15} /> Add list</button>}>
+      <Table head={["Name", "Addresses", "Used by"]} empty="No lists yet. Add one for your cameras, printers or payment provider.">
+        {lists.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New list"}</Open></td><td className="mono" style={{ whiteSpace: "normal" }}>{v.entries.join(", ")}</td><td style={{ whiteSpace: "normal" }}>{users(v.name).join(", ") || <span className="muted">Nothing</span>}</td></tr>)}
+      </Table>
+    </Panel>
+    {l && <Editor title={l.name || "New list"} edit={edit} blocked={users(l.name)} onRemove={() => update((x) => { x.addressLists!.splice(i, 1); if (!x.addressLists!.length) delete x.addressLists; })}>
+      <Text label="Name" wide value={l.name} placeholder="Cameras" hint="Letters, numbers, - and _." onChange={(v) => update((x) => {
+        for (const r of [...x.rules, ...(x.steering ?? [])] as { sourceList?: string; destinationList?: string }[]) for (const k of ["sourceList", "destinationList"] as const) if (l.name && r[k] === l.name) r[k] = v;
+        x.addressLists![i].name = v;
+      })} />
+      <List label="Addresses and networks" wide mono value={l.entries} placeholder="10.10.60.10, 10.10.60.16/28" onChange={(v) => update((x) => { x.addressLists![i].entries = v; })} />
+    </Editor>}
+  </>;
+}

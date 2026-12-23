@@ -3,7 +3,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { reach, reachSchema, ReachError } from "./reach.js";
-import { capture, captureSchema, lookup, lookupSchema, systemResolve, tables } from "./tools.js";
+import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
+import { ensureVpnKey, newKeys, peers } from "./vpn.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
@@ -108,6 +109,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   });
 
   app.get("/tables", () => tables(runner));
+  // null means "could not be read", never "no traffic".
+  app.get("/live", async () => {
+    if (options.gateway?.simulation) return { policies: null, peers: null };
+    const [policies, connected] = await Promise.all([policyHits(runner), peers(runner)]);
+    return { policies, peers: connected };
+  });
+  // The private half is returned once for the person's own device and kept nowhere.
+  app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));
   app.post("/lookup", async (req, reply) => {
     const parsed = lookupSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Enter a full name such as example.com.");

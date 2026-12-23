@@ -1,14 +1,34 @@
 import { z } from "zod";
-import { MANAGEMENT_SUBNET, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
+import { MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
 const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 const vid = z.number().int().min(1).max(4094);
-const pool = z
-  .object({ start: ip, end: ip, lease: z.number().int().min(60).max(604800) })
-  .strict()
-  .optional();
+const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use letters, numbers and spaces for the name");
+const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
+/** What each extra DHCP option carries. The gateway's own (router, lease, portal) can't be replaced here. */
+export const DHCP_OPTIONS: Record<number, "addresses" | "hex" | "text"> = { 42: "addresses", 43: "hex", 66: "text", 67: "text", 138: "addresses", 150: "addresses", 160: "text" };
+const optionValue = {
+  addresses: /^\d{1,3}(\.\d{1,3}){3}( *, *\d{1,3}(\.\d{1,3}){3}){0,7}$/,
+  hex: /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){0,63}$/,
+  // Printable, without the characters networkd or dnsmasq give a meaning.
+  text: /^[A-Za-z0-9:/._~?&=@+-]{1,200}$/,
+};
+/** Option 43 as [code, bytes] fields, the layout access points and set-top boxes read. Null when it isn't in that layout. */
+export function vendorFields(hex: string): [number, number[]][] | null {
+  const bytes = hex.split(":").map((v) => parseInt(v, 16));
+  const fields: [number, number[]][] = [];
+  for (let i = 0; i < bytes.length; ) {
+    const [code, length] = [bytes[i], bytes[i + 1]];
+    const data = bytes.slice(i + 2, i + 2 + length);
+    if (!code || code === 255 || !length || data.length !== length || fields.some(([c]) => c === code)) return null;
+    fields.push([code, data]);
+    i += 2 + length;
+  }
+  return fields;
+}
+export const listOf = (text: string) => text.split(",").map((v) => v.trim());
 export const host = z
   .string()
   .regex(
@@ -18,8 +38,43 @@ export const host = z
 const listName = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, "Use a name beginning with a letter, up to 32 characters");
+const pool = z
+  .object({
+    start: ip,
+    end: ip,
+    lease: z.number().int().min(60).max(604800),
+    dns: z.array(ip).min(1).max(3).optional(),
+    domain: host.optional(),
+    options: z.array(
+      z.object({ code: z.number().int(), value: z.string().max(400) }).strict().refine(
+        ({ code, value }) => {
+          const kind = DHCP_OPTIONS[code];
+          return !!kind && optionValue[kind].test(value) && (kind !== "hex" || !!vendorFields(value)) && (kind !== "addresses" || listOf(value).every((v) => ip.safeParse(v).success));
+        }, "Check the DHCP option. Option 43 takes fields such as 01:04:0a:1e:00:09 (code, length, value)"),
+    ).max(8).optional(),
+    reserved: z.array(
+      z.object({ name: label, mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/, "Enter a MAC address such as 00:11:22:33:44:55"), address: ip }).strict(),
+    ).max(256).optional(),
+  })
+  .strict()
+  .optional();
+const qos = z
+  .object({
+    downKbps: z.number().int().min(1000).max(10000000),
+    upKbps: z.number().int().min(1000).max(10000000),
+    priorityKbps: z.number().int().min(100).max(10000000),
+  })
+  .strict()
+  .optional();
+const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
+const portNumber = z.number().int().min(1).max(65535);
+const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
+const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
+
 /** SSH, names, addresses, support VPN and the published apps. A forward here would cut staff or guests off. */
 const OWN_PORTS = { tcp: [22, 53, 3000, 4000, 4100, 5173, 8080], udp: [53, 67, 68, 5353, 51820] };
+/** Used by the support tunnel. */
+const SUPPORT_PORT = 51820;
 /** Never the guest network: guests' own devices must not be reachable from the internet. */
 const FORWARD_TO = ["CORPORATE", "IPTV", "PMS", "LAN"];
 const schema = z
@@ -41,21 +96,16 @@ const schema = z
                 port: z.number().int().min(1).max(65535),
                 weight: z.number().int().min(1).max(100),
                 tier: z.number().int().min(1).max(4),
+                maxMs: z.number().int().min(20).max(2000).optional(),
               })
               .strict()
               .optional(),
-            qos: z
-              .object({
-                downKbps: z.number().int().min(1000).max(10000000),
-                upKbps: z.number().int().min(1000).max(10000000),
-                priorityKbps: z.number().int().min(100).max(10000000),
-              })
-              .strict()
-              .optional(),
-            preAuthHttps: z.array(ip).max(32).optional(),
-            preAuthSites: z.array(host).max(64).optional(),
+            ...preAuth,
+            name: label.optional(),
             tags: z
-              .array(z.object({ id: vid, subnet: net, pool }).strict())
+              .array(
+                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), ...preAuth }).strict(),
+              )
               .max(64)
               .optional(),
             staticWan: z
@@ -113,6 +163,8 @@ const schema = z
             to: ip,
             toPort: z.number().int().min(1).max(65535),
             sources: z.array(z.union([ip, net])).min(1).max(32).optional(),
+            wan: id.optional(),
+            address: ip.optional(),
           })
           .strict(),
       )
@@ -122,16 +174,49 @@ const schema = z
       .array(
         z
           .object({
-            from: id,
+            name: label.optional(),
+            off: z.boolean().optional(),
+            from: network,
+            sourceList: listName.optional(),
             destinationList: listName.optional(),
-            to: id,
-            protocol: z.enum(["tcp", "udp"]),
-            port: z.number().int().min(1).max(65535),
+            to: network,
+            protocol: z.enum(["tcp", "udp", "any"]),
+            ...service,
             action: z.enum(["accept", "drop"]),
           })
           .strict(),
       )
       .max(128),
+    nat: z.array(z.object({ name: label, from: network, wan: id, address: ip }).strict()).max(32).optional(),
+    steering: z
+      .array(
+        z
+          .object({ name: label, from: network, destinationList: listName.optional(), protocol: z.enum(["tcp", "udp", "any"]).optional(), ...service, wan: id, only: z.boolean().optional() })
+          .strict(),
+      )
+      .max(64)
+      .optional(),
+    vpn: z
+      .object({
+        port: z.number().int().min(1024).max(65535),
+        subnet: net,
+        staff: z.array(z.object({ name: label, publicKey, address: ip, access: z.array(network).max(32) }).strict()).max(100),
+        sites: z
+          .array(
+            z
+              .object({
+                name: label,
+                publicKey,
+                endpoint: z.string().regex(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+:[1-9]\d{0,4}$/, "Enter an address and port such as vpn.example.com:51821").optional(),
+                networks: z.array(net).min(1).max(32),
+                access: z.array(network).max(32),
+              })
+              .strict(),
+          )
+          .max(50),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -185,7 +270,7 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
   };
 }
 const labels: Record<string, string> = {
-  ports: "Port", forwards: "Port forward", routes: "Route", rules: "Firewall rule", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
+  ports: "Port", forwards: "Port forward", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
 };
 /** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
 const where = (path: PropertyKey[]) =>
@@ -194,6 +279,7 @@ export function checkPlan(c: PortsConfig): string[] {
   const parsed = schema.safeParse(c);
   if (!parsed.success) return parsed.error.issues.map((i) => where(i.path) + " · " + i.message);
   const { ports, routes, rules } = parsed.data;
+  const inside = networks(parsed.data as PortsConfig);
   const errors: string[] = [];
   const seen = new Set<string>();
   function once(key: string) {
@@ -202,7 +288,7 @@ export function checkPlan(c: PortsConfig): string[] {
   }
   const wans = ports.filter((p) => p.role === "WAN");
   if (!wans.length) errors.push("Assign at least one WAN port");
-  if (!ports.some((p) => p.role === "HOTSPOT")) errors.push("Assign at least one guest port");
+  if (!inside.some((n) => n.role === "HOTSPOT")) errors.push("Assign at least one guest network");
   if (ports.filter((p) => p.role === "CORPORATE").length !== 1)
     errors.push("Assign exactly one staff network port");
   if (ports.filter((p) => p.role === "MGMT").length > 1)
@@ -238,6 +324,9 @@ export function checkPlan(c: PortsConfig): string[] {
     )
       reject("Incompatible settings for " + role);
     for (const id of p.vlanIds) once("VLAN " + id);
+    for (const t of p.tags ?? [])
+      if (t.service !== "GUEST" && (t.qos || t.preAuthHttps || t.preAuthSites)) reject("VLAN " + t.id + " · Sign-in settings need a guest network");
+    const guestSubnets = [role === "HOTSPOT" ? p.subnet : undefined, ...(p.tags ?? []).filter((t) => t.service === "GUEST").map((t) => t.subnet)];
     for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet), role === "MGMT" ? MANAGEMENT_SUBNET : undefined]) {
       if (!cidr) continue;
       const r = range(cidr);
@@ -246,13 +335,13 @@ export function checkPlan(c: PortsConfig): string[] {
         !r.valid ||
         r.bits < 8 ||
         r.bits > 30 ||
-        (role === "HOTSPOT" && (r.bits < 16 || r.bits > 27)) ||
+        (guestSubnets.includes(cidr) && (r.bits < 16 || r.bits > 27)) ||
         (role === "WAN" ? !host(r.value) : r.start !== r.value)
       )
         reject(
           role === "WAN"
             ? "Use a static host address with prefix"
-            : role === "HOTSPOT"
+            : guestSubnets.includes(cidr)
               ? "Guest network must be an aligned /16 to /27"
               : "Use a network address with prefix /8 to /30",
         );
@@ -264,6 +353,14 @@ export function checkPlan(c: PortsConfig): string[] {
           end = numberOf(scope.end);
         if (!host(start) || !host(end) || start > end || start <= r.start + 1)
           reject("DHCP range must be ordered, within the subnet and exclude its gateway");
+        if (scope.dns && guestSubnets.includes(cidr)) reject("Guests look names up through this gateway. Set the servers under Guest DNS");
+        for (const o of scope.options ?? []) once(cidr + " DHCP option " + o.code);
+        for (const d of scope.reserved ?? []) {
+          once(cidr + " device " + d.mac);
+          once("fixed address " + d.address);
+          if (!host(numberOf(d.address)) || numberOf(d.address) === r.start + 1)
+            reject(d.name + " · Choose a fixed address inside " + cidr);
+        }
       }
       for (const other of segments)
         if (r.start <= other.end && r.end >= other.start) reject(cidr + " overlaps " + other.label);
@@ -286,16 +383,19 @@ export function checkPlan(c: PortsConfig): string[] {
     )
       errors.push(wan.portId + " · Use a unicast probe on this WAN or beyond its gateway");
   }
-  for (const guest of ports.filter((p) => p.role === "HOTSPOT"))
-    for (const site of guest.preAuthSites ?? []) once(guest.portId + " website " + site);
+  const guestSettings = ports.flatMap((p) => [
+    ...(p.role === "HOTSPOT" ? [{ id: p.portId as string, preAuthSites: p.preAuthSites, preAuthHttps: p.preAuthHttps }] : []),
+    ...(p.tags ?? []).filter((t) => t.service === "GUEST").map((t) => ({ id: "vlan" + t.id, preAuthSites: t.preAuthSites, preAuthHttps: t.preAuthHttps })),
+  ]);
+  for (const guest of guestSettings) for (const site of guest.preAuthSites ?? []) once(guest.id + " website " + site);
   const { servers = [], names = [] } = parsed.data.guestDns ?? {};
   for (const { name } of names) once("DNS name " + name);
   for (const addr of servers) once("DNS server " + addr);
   for (const addr of [...servers, ...names.map((n) => n.address)])
     if (!range(addr + "/32").valid) errors.push("Guest DNS · " + addr + " is not a usable address");
-  for (const guest of ports.filter((p) => p.role === "HOTSPOT"))
+  for (const guest of guestSettings)
     for (const addr of guest.preAuthHttps ?? []) {
-      once(guest.portId + " HTTPS exception " + addr);
+      once(guest.id + " HTTPS exception " + addr);
       const n = numberOf(addr);
       if (
         !range(addr + "/32").valid ||
@@ -347,42 +447,104 @@ export function checkPlan(c: PortsConfig): string[] {
       errors.push(list.name + " · Use distinct hosts or non-overlapping aligned /8 to /32 networks");
     lists.set(list.name, blocks);
   }
-  const { forwards = [] } = parsed.data;
-  // shortcut: replies follow the shared default route, mark connections per uplink before allowing more than one WAN.
-  if (forwards.length && wans.length > 1) errors.push("Port forwarding works with one internet port");
+  const find = (id: string) => inside.find((n) => n.id === id);
+  const wanOf = (id?: string) => (id ? wans.find((p) => p.portId === id) : wans[0]);
+  /** An extra public address has to come from the line's own block. */
+  const publicAddress = (address: string, wan?: (typeof wans)[number]) => {
+    if (!wan?.staticWan) return "Set a fixed address on that internet line first";
+    const r = range(wan.staticWan.address), n = numberOf(address);
+    if (n <= r.start || n >= r.end) return "Choose an address inside " + wan.staticWan.address;
+    return n === numberOf(wan.staticWan.gateway) ? "Choose another address. This one is the provider's router" : null;
+  };
+  const badPorts = (s: { protocol?: string; port?: number; portEnd?: number }) =>
+    (s.protocol ?? "any") === "any"
+      ? s.port || s.portEnd ? "Leave the port empty for every service" : null
+      : !s.port ? "Enter a port" : s.portEnd && s.portEnd <= s.port ? "Enter a port range from low to high" : null;
+  const { forwards = [], nat = [], steering = [], vpn } = parsed.data;
   for (const [i, f] of forwards.entries()) {
     const fail = (msg: string) => errors.push("Port forward " + (i + 1) + " · " + msg);
-    once("outside port " + f.protocol + " " + f.port);
-    if (OWN_PORTS[f.protocol].includes(f.port)) fail("Port " + f.port + " is used by this device. Choose another outside port");
+    const wan = wanOf(f.wan);
+    once("outside port " + [f.address ?? "", f.wan ?? wans[0]?.portId, f.protocol, f.port].filter(Boolean).join(" "));
+    if (!wan) fail("Choose an internet line");
+    const own = !f.address || f.address === wan?.staticWan?.address.split("/")[0];
+    if (f.address) {
+      const problem = publicAddress(f.address, wan);
+      if (problem) fail(problem);
+    }
+    if (own && (OWN_PORTS[f.protocol].includes(f.port) || (f.protocol === "udp" && f.port === vpn?.port)))
+      fail("Port " + f.port + " is used by this device. Choose another outside port");
     const n = numberOf(f.to);
-    const home = ports.find((p) => p.subnet && FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
+    const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
     if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
-    else if (n <= range(home.subnet!).start + 1 || n >= range(home.subnet!).end) fail("Enter the address of another device, not this one");
+    else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
     const blocks = (f.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
     if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
       fail("Enter each allowed source once, as an address or a network");
   }
+  for (const [i, n] of nat.entries()) {
+    const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
+    once("source address for " + n.from + " on " + n.wan);
+    if (!find(n.from)) fail("Choose an inside network");
+    const problem = publicAddress(n.address, wans.find((w) => w.portId === n.wan));
+    if (problem) fail(problem);
+  }
+  const listed = (name: string | undefined, within?: string) => {
+    if (!name) return true;
+    const blocks = lists.get(name), area = within && range(within);
+    return !!blocks && !(area && blocks.some((b) => b.start < area.start || b.end > area.end));
+  };
+  if (steering.length && wans.length < 2) errors.push("Line rules need at least two internet lines");
+  for (const [i, s] of steering.entries()) {
+    const fail = (msg: string) => errors.push("Line rule " + (i + 1) + " · " + msg);
+    if (!find(s.from)) fail("Choose an inside network");
+    if (!wans.some((w) => w.portId === s.wan)) fail("Choose an internet line");
+    if (!listed(s.destinationList)) fail("Choose an address list that exists");
+    const problem = badPorts(s);
+    if (problem) fail(problem);
+  }
   for (const [i, rule] of rules.entries()) {
-    const from = ports.find((p) => p.portId === rule.from),
-      to = ports.find((p) => p.portId === rule.to);
-    if (
-      !from?.subnet ||
-      !to ||
-      from === to ||
-      (rule.action === "accept" &&
-        (from.role !== "CORPORATE" || !["PMS", "IPTV", "LAN"].includes(to.role))) ||
-      (rule.action === "drop" && (to.role !== "WAN" || !from.internet))
-    )
-      errors.push(
-        "Rule " + (i + 1) + " · Allow the staff network to PMS, IPTV or LAN, or block an enabled internet service",
-      );
-    if (rule.destinationList) {
-      const blocks = lists.get(rule.destinationList);
-      const target = to?.subnet && range(to.subnet);
-      if (!blocks || (target && blocks.some((b) => b.start < target.start || b.end > target.end)))
-        errors.push("Rule " + (i + 1) + " · Choose a valid list within the destination network");
+    const fail = (msg: string) => errors.push("Policy " + (i + 1) + " · " + msg);
+    const from = find(rule.from), to = find(rule.to), out = wans.some((w) => w.portId === rule.to);
+    if (!from) fail("Start from an inside network");
+    if (!to && !out) fail("Choose a destination network or the internet");
+    if (rule.from === rule.to) fail("Choose two different networks");
+    // Guests' devices are strangers. They reach the internet and the sign-in, TV and casting pages, never another network.
+    if (to?.role === "HOTSPOT" || (from?.role === "HOTSPOT" && to)) fail("Guests can't be connected to another hotel network");
+    if (!listed(rule.sourceList, from?.subnet)) fail("Choose a source list that lies within the source network");
+    if (!listed(rule.destinationList, to?.subnet)) fail("Choose a valid list within the destination network");
+    const problem = badPorts(rule);
+    if (problem) fail(problem);
+    if (!rule.off) once("policy " + [rule.from, rule.to, rule.protocol, rule.port ?? "", rule.portEnd ?? "", rule.sourceList ?? "*", rule.destinationList ?? "*"].join(" "));
+  }
+  if (vpn) {
+    const fail = (msg: string) => errors.push("VPN · " + msg);
+    if (vpn.port === SUPPORT_PORT) fail("Port 51820 is used for engineer support. Choose another");
+    const own = range(vpn.subnet);
+    if (!own.valid || own.start !== own.value || own.bits < 16 || own.bits > 29) fail("Use a network address with prefix /16 to /29");
+    const areas = [...segments, { ...own, label: "the VPN" }];
+    if (segments.some((s) => own.start <= s.end && own.end >= s.start)) fail(vpn.subnet + " overlaps a hotel network");
+    for (const s of vpn.sites) {
+      once("VPN key " + s.publicKey);
+      for (const cidr of s.networks) {
+        const r = range(cidr);
+        if (!r.valid || r.start !== r.value || r.bits < 8) fail(s.name + " · Enter networks such as 172.20.0.0/16");
+        const clash = areas.find((a) => r.start <= a.end && r.end >= a.start);
+        if (clash) fail(s.name + " · " + cidr + " overlaps " + clash.label + ". Two hotels can't share the same addresses");
+        areas.push({ ...r, label: s.name });
+      }
     }
-    once([rule.from, rule.to, rule.protocol, rule.port, rule.destinationList ?? "*"].join(" "));
+    for (const p of vpn.staff) {
+      once("VPN key " + p.publicKey);
+      once("VPN address " + p.address);
+      const n = numberOf(p.address);
+      if (n <= own.start + 1 || n >= own.end) fail(p.name + " · Choose an address inside " + vpn.subnet);
+    }
+    for (const p of [...vpn.staff, ...vpn.sites])
+      for (const id of p.access) {
+        const target = find(id);
+        if (!target) fail(p.name + " · Choose networks that exist");
+        else if (target.role === "HOTSPOT") fail(p.name + " · A VPN can't open the guest network");
+      }
   }
   return errors;
 }

@@ -9,7 +9,7 @@ type Policy = { threats: "off" | "watch" | "block"; onFailure: "continue" | "sto
 type Threat = { id: number; last: number; count: number; sid: number; title: string; category: string; severity: string; blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string };
 type Status = {
   state: "off" | "starting" | "running" | "down"; applying: boolean; error: string | null; policy: Policy;
-  networks: { id: string; role: string; subnet: string }[];
+  networks: { id: string; role: string; subnet: string; name?: string }[];
   catalog: { id: string; name: string; group: string; note?: string }[];
   traffic: { mbps: number | null; loaded: number } | null;
   rules: { count: number; updated: number | null; error: string | null };
@@ -20,15 +20,15 @@ type Data = { status: Status; events: { threats: Threat[]; apps: { network: stri
 const STATE = {
   off: ["", "Off"], starting: ["status-degraded", "Starting"], running: ["status-online", "Inspecting internet traffic"], down: ["status-offline", "Stopped"],
 } as const;
-const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system", VLAN_TRUNK: "VLAN" };
+const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system" };
 const NONE: Rules = { mode: "block", apps: [], sites: [] };
 const THREATS = { off: "Off", watch: "Report only", block: "Block" } as const;
 const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 /** Staff paste whole addresses. Keep the website name, which covers everything under it. */
 const siteNames = (text: string) => [...new Set(text.split(/[\s,]+/).map((v) => v.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "").replace(/^(\*\.|www\.)+/, "")).filter(Boolean))];
 
-/** Configuration → Security: which apps each network may use, and what happens to harmful traffic. */
-export default function SecurityPanel({ token }: { token: string }) {
+/** Security → Threat protection, and Security → Apps and websites. Both edit the one policy the inspection service runs. */
+export default function SecurityPanel({ token, view }: { token: string; view: "threats" | "apps" }) {
   const [data, setData] = useState<Data | null>(null);
   const [draft, setDraft] = useState<Policy | null>(null);
   const [sites, setSites] = useState<Record<string, string>>({});
@@ -59,7 +59,7 @@ export default function SecurityPanel({ token }: { token: string }) {
   const policy = draft ?? status.policy;
   const edit = (change: Partial<Policy>) => setDraft({ ...policy, ...change });
   const network = status.networks.find((n) => n.id === chosen) ?? status.networks[0];
-  const nameOf = (id: string) => { const n = status.networks.find((v) => v.id === id); return n ? (ROLE[n.role] ?? n.role) + (n.role === "VLAN_TRUNK" ? " " + n.id.replace("vlan", "") : "") : id; };
+  const nameOf = (id: string) => { const n = status.networks.find((v) => v.id === id); return n ? n.name ?? (n.id.startsWith("vlan") ? ({ HOTSPOT: "Guest network ", LAN: "Private network " }[n.role] ?? "TV network ") + n.id.slice(4) : ROLE[n.role] ?? n.role) : id; };
   const rules = (network && policy.networks[network.id]) || NONE;
   const editRules = (change: Partial<Rules>) => edit({ networks: { ...policy.networks, [network.id]: { ...rules, ...change } } });
   const groups = [...new Set(status.catalog.map((a) => a.group))];
@@ -77,9 +77,9 @@ export default function SecurityPanel({ token }: { token: string }) {
 
   return <div className={s.root}>
     {[...new Set([error, status.error])].filter(Boolean).map((text) => <p key={text} className="notice notice-error" role="alert" style={{ margin: 0 }}>{text}</p>)}
-    <section className="panel">
+    {view === "threats" && <section className="panel">
       <div className="panel-head">
-        <div><h2 className="panel-title">Threat protection</h2>
+        <div><h2 className="panel-title">Inspection</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Checks traffic between hotel networks and the internet.</div></div>
         <span className={"status " + STATE[status.state][0]} role="status">{status.applying ? "Applying changes" : STATE[status.state][1]}</span>
       </div>
@@ -111,12 +111,12 @@ export default function SecurityPanel({ token }: { token: string }) {
             Check {status.policy.ignored.length} ignored {status.policy.ignored.length === 1 ? "threat" : "threats"} again</button>}
         </div>
       </div>
-    </section>
+    </section>}
 
-    <section className="panel">
-      <div className="panel-head"><div><h2 className="panel-title">Apps and websites</h2>
+    {view === "apps" && <section className="panel">
+      <div className="panel-head"><div><h2 className="panel-title">Rules for each network</h2>
         <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Changes affect new connections. Apps already open may keep working until they reconnect.</div></div></div>
-      {!network ? <div className="empty">No network with internet access is set up. Add one under Gateway &amp; ports.</div> : <div className={s.body}>
+      {!network ? <div className="empty">No network with internet access is set up. Add one under Management → Networks and VLANs.</div> : <div className={s.body}>
         <fieldset><legend>Network</legend><div className="segmented" style={{ flexWrap: "wrap" }}>{status.networks.map((n) =>
           <button key={n.id} type="button" className="btn btn-sm" aria-pressed={n.id === network.id} onClick={() => setChosen(n.id)}>{nameOf(n.id)}</button>)}</div></fieldset>
         <fieldset><legend>Rule for {nameOf(network.id)}</legend><div className="segmented" style={{ flexWrap: "wrap" }}>
@@ -135,7 +135,7 @@ export default function SecurityPanel({ token }: { token: string }) {
             onChange={(e) => { setSites({ ...sites, [network.id]: e.target.value }); editRules({ sites: siteNames(e.target.value) }); }} />
           <span className={s.hint}>One per line. Each name covers everything under it.</span></label>
       </div>}
-    </section>
+    </section>}
 
     {draft && <div className={s.save}>
       <span>{emptyAllow ? `Choose at least one app or website to allow on ${nameOf(emptyAllow)}.` : "You have unsaved changes."}</span>
@@ -146,14 +146,14 @@ export default function SecurityPanel({ token }: { token: string }) {
     {failed && <div className={s.save} role="alert"><span>{failed}</span>
       <button type="button" className="btn btn-sm" onClick={() => setFailed("")}>Dismiss</button></div>}
 
-    {!!status.isolated.length && <section className="panel">
+    {view === "threats" && !!status.isolated.length && <section className="panel">
       <div className="panel-head"><h2 className="panel-title">Isolated devices</h2></div>
       <div className="table-wrap"><table className="dtable"><thead><tr><th>Device</th><th>Reason</th><th>Until</th><th aria-label="Actions" /></tr></thead>
         <tbody>{status.isolated.map((d) => <tr key={d.mac}><td className="mono">{d.ip ?? d.mac}</td><td>{d.reason}</td><td>{time(d.until)}</td>
           <td><button type="button" className="btn btn-sm" disabled={busy} aria-label={"Release " + (d.ip ?? d.mac)} onClick={() => act(() => api(token, "/api/security/isolate/" + encodeURIComponent(d.mac), { method: "DELETE" }))}>Release</button></td></tr>)}</tbody></table></div>
     </section>}
 
-    <section className="panel">
+    {view === "threats" && <section className="panel">
       <div className="panel-head"><div><h2 className="panel-title">Threats in the last 7 days</h2></div></div>
       {!data.events.threats.length ? <div className="empty">{status.policy.threats === "off" ? "Threat checks are off." : "None found."}</div> :
         <div className="table-wrap"><table className="dtable"><thead><tr><th>Last seen</th><th>Threat</th><th>Device</th><th>Result</th><th>Times</th><th aria-label="Actions" /></tr></thead>
@@ -165,9 +165,9 @@ export default function SecurityPanel({ token }: { token: string }) {
               <button type="button" className="btn btn-sm" disabled={busy || status.isolated.some((d) => d.mac === t.device.mac)} aria-label={"Isolate " + t.device.ip} onClick={() => isolate(t)}>Isolate</button>
               <button type="button" className="btn btn-sm" disabled={busy || status.policy.ignored.includes(t.sid)} aria-label={"Ignore " + t.title} onClick={() => ignore(t)}>Ignore</button>
             </div></td></tr>)}</tbody></table></div>}
-    </section>
+    </section>}
 
-    {!!data.events.apps.length && <section className="panel">
+    {view === "apps" && !!data.events.apps.length && <section className="panel">
       <div className="panel-head"><div><h2 className="panel-title">Blocked apps in the last 7 days</h2>
         <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Totals only. Guests are never named.</div></div></div>
       <div className="table-wrap"><table className="dtable"><thead><tr><th>App</th><th>Network</th><th>Attempts</th></tr></thead>

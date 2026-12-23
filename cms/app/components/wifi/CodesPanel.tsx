@@ -15,7 +15,7 @@ async function print(codes: CodeRow[], plans: Plan[]) {
   printCards(codes, info, new Map(plans.map((p) => [p.id, p.durationMinutes])));
 }
 
-/** Operations → Guest Wi-Fi → Access codes: create, print, revoke and extend codes. */
+/** Guest gateway → Access codes: create, print, revoke and extend codes. */
 export default function CodesPanel() {
   const { token } = useCmsAuth();
   const [codes, setCodes] = useState<CodeRow[] | null>(null);
@@ -52,7 +52,6 @@ export default function CodesPanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Access codes</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Codes guests type on the Wi-Fi sign-in page</div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -63,7 +62,7 @@ export default function CodesPanel() {
         </div>
       </div>
       {error && <p className="notice notice-error" style={{ margin: 16 }}>{error}</p>}
-      {codes && plans.length === 0 && <p className="notice" style={{ margin: 16 }}>No Wi-Fi plans yet. An IT technician adds them under Configuration → Guest Wi-Fi → Plans.</p>}
+      {codes && plans.length === 0 && <p className="notice" style={{ margin: 16 }}>No Wi-Fi plans yet. An IT technician adds them under Guest gateway → Plans.</p>}
       <div className="table-wrap">
         <table className="dtable">
           <thead>

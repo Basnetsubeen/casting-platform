@@ -44,7 +44,6 @@ export default function AlertEmail({ token }: { token: string }) {
   }
   return <section className="panel">
     <div className="panel-head"><div>
-      <h2 className="panel-title">Email alerts</h2>
       <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{!saved ? "Loading…" : saved.ready ? "On. The people below are emailed about alerts nobody has acknowledged." : "Off until the hotel name, mail server, From address and a recipient are saved."}</div>
     </div></div>
     <form onSubmit={e => { e.preventDefault(); void run("save"); }} className={styles.email}>

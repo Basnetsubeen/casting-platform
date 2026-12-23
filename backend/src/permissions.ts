@@ -38,6 +38,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 /** What hub site staff can do at their hotels. Each hotel allows a subset; each account holds a subset. */
 export const SITE_RIGHTS = [
   "site.devices.view",
+  "site.devices.check",
+  "site.devices.restart",
   "site.guests.view",
   "site.wifi.bandwidth",
   "site.wifi.codes",

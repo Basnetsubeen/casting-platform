@@ -5,7 +5,16 @@ export interface GuestDns {
   servers?: string[];
   names?: { name: string; address: string }[];
 }
+export interface DhcpPool {
+  start: string;
+  end: string;
+  lease: number;
+  domain?: string;
+  options?: { code: number; value: string }[];
+  reserved?: { name: string; mac: string; address: string }[];
+}
 export interface GuestNet {
+  extras?: Pick<DhcpPool, "domain" | "options" | "reserved">;
   ifb?: string;
   wanIfs?: string[];
   qos?: QoS;
@@ -36,9 +45,11 @@ export interface PortRoleEntry {
   preAuthHttps?: string[];
   preAuthSites?: string[];
   dns?: GuestDns;
-  pool?: { start: string; end: string; lease: number };
+  pool?: DhcpPool;
   subnet?: string;
   interfaceName: string;
+  /** Networks on a shared port. Only the guest ones concern this service. */
+  tags?: { id: number; service?: string; subnet: string; pool?: DhcpPool; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
 }
 
 /** Default for legacy appliances. */

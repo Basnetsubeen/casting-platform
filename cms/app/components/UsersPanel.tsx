@@ -46,7 +46,7 @@ export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Users and roles</h2>
+          {fleet && <h2 className="panel-title">Users and roles</h2>}
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{fleet ? "Central operations accounts" : "Console accounts on this gateway"}</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setAdding(true)}>

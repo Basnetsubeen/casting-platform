@@ -6,7 +6,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import Drawer from "../Drawer";
 import { bytes, mbps, toKbps, when, type SessionRow } from "./shared";
 
-/** Operations → Guest Wi-Fi → Online devices: who is on the guest network now. */
+/** Guest gateway → Guest devices: who is on the guest network now. */
 export default function OnlinePanel() {
   const { token } = useCmsAuth();
   const [rows, setRows] = useState<SessionRow[] | null>(null);
@@ -35,7 +35,6 @@ export default function OnlinePanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Online devices</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
             {rows ? `${rows.length} ${rows.length === 1 ? "device" : "devices"} on guest Wi-Fi · updates every 15 seconds` : "Devices on guest Wi-Fi"}
           </div>

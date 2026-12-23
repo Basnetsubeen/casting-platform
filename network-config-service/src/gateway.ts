@@ -1,3 +1,4 @@
+import { describeChanges } from "./describe.js";
 import { Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,15 +11,17 @@ import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
 import { checkPlan, upgrade } from "./plan.js";
-import { defaultPortsConfig, PHYSICAL_PORTS, type PortsConfig, type ZoneConfig } from "./types.js";
+import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
+import { ensureVpnKey } from "./vpn.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
-type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean };
+type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
   guestPath: string;
+  vpnKeyPath?: string;
   timeoutMs?: number;
 }
 export async function inventory(simulation: boolean) {
@@ -152,6 +155,7 @@ export function firstBootPlan(ids: string[], zones: ZoneConfig): PortsConfig {
   return config;
 }
 
+/** One line for the review and the history. */
 export class Gateway {
   constructor(
     private paths: ApplyPaths,
@@ -230,32 +234,46 @@ export class Gateway {
       history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
     };
   }
-  private guest(c: PortsConfig) {
-    return c.ports.find((p) => p.role === "HOTSPOT")?.subnet ?? this.zones.guestSubnet;
-  }
+  /** Same order as portal-service reads them, which confirms the list when it is ready. */
   private guests(c: PortsConfig) {
-    return c.ports.filter((p) => p.role === "HOTSPOT").map((p) => p.subnet ?? this.zones.guestSubnet);
+    if (c.version !== 2) return [this.zones.guestSubnet];
+    return networks(c).filter((n) => n.role === "HOTSPOT").map((n) => n.subnet);
   }
   private async protect(c: PortsConfig, previous?: PortsConfig) {
     if (!this.options.simulation)
       await write(this.options.guestPath, {
-        active: this.guest(c),
+        active: this.guests(c)[0],
         subnets: this.guests(c),
         headends: c.ports.flatMap((p) =>
           p.role === "IPTV" || p.role === "WAN" || p.role === "CORPORATE"
             ? [p.interfaceName]
             : p.role === "VLAN_TRUNK"
-              ? p.vlanIds.map((id) => "vlan" + id)
+              ? (p.tags?.filter((t) => !t.service).map((t) => t.id) ?? p.vlanIds).map((id) => "vlan" + id)
               : [],
         ),
         protected: [...new Set([...this.guests(c), ...(previous ? this.guests(previous) : [])])],
       });
   }
-  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false) {
+  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false) {
     // nft replaces our tables in one transaction. A rule change has no reason
     // to interrupt guest DHCP, rebuild shapers or restart the portal.
     if (firewallOnly) {
       await applyPortsConfig(next, this.zones, this.runner, this.paths, "firewall");
+      return;
+    }
+    // The VPN device keeps its old peers until it is made again.
+    const vpnMoved = !isDeepStrictEqual(next.vpn, old.vpn);
+    if (next.vpn && !this.options.simulation) await ensureVpnKey(this.options.vpnKeyPath);
+    const dropVpn = async () => {
+      if (!vpnMoved || this.options.simulation) return;
+      const there = await fs.access("/sys/class/net/" + VPN_INTERFACE).then(() => true, () => false);
+      if (there) await this.runner.run("networkctl", ["delete", VPN_INTERFACE]);
+    };
+    // Routes, NAT and VPN leave guests signed in: no portal restart, no traffic hold.
+    if (guestsUntouched) {
+      await dropVpn();
+      await applyPortsConfig(next, this.zones, this.runner, this.paths);
+      await this.monitor();
       return;
     }
     await this.protect(next, old);
@@ -264,10 +282,11 @@ export class Gateway {
       const guard = this.paths.nftablesConfPath + ".switch";
       await fs.writeFile(
         guard,
-        'table inet hotelgw_switch {}\ndelete table inet hotelgw_switch\ntable inet hotelgw_switch {\n chain forward { type filter hook forward priority -60; policy accept; iifname "port*" drop; }\n}\n',
+        'table inet hotelgw_switch {}\ndelete table inet hotelgw_switch\ntable inet hotelgw_switch {\n chain forward { type filter hook forward priority -60; policy accept; iifname { "port*", "vlan*" } drop; }\n}\n',
       );
       await this.runner.run("nft", ["-f", guard]);
     }
+    await dropVpn();
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
     if (!this.options.simulation) {
       const tags = (c: PortsConfig) =>
@@ -339,7 +358,7 @@ export class Gateway {
   }
   private async revert(p: Pending, actor: string, reason: string) {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
-    await this.install(p.previous, current, p.firewallOnly);
+    await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched);
     await this.protect(p.previous);
     await this.record(actor, reason, [p.id]);
     await fs.unlink(this.marker);
@@ -397,55 +416,10 @@ export class Gateway {
     if (issues.length) return error(issues.join(" · "), 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
       return error("Physical port inventory changed. Reload the port list.");
-    const changes = next.ports.flatMap((p, i) =>
-      JSON.stringify(p) !== JSON.stringify(current.config.ports[i])
-        ? [
-            p.portId +
-              " · " +
-              current.config.ports[i].role +
-              " → " +
-              p.role +
-              " " +
-              (p.subnet || p.staticWan?.address || "") +
-              (p.uplink
-                ? " · tier " +
-                  p.uplink.tier +
-                  " × " +
-                  p.uplink.weight +
-                  " · TCP " +
-                  p.uplink.target +
-                  ":" +
-                  p.uplink.port
-                : "") +
-              (p.qos
-                ? " · QoS " +
-                  p.qos.downKbps +
-                  " / " +
-                  p.qos.upKbps +
-                  " kbps · priority from " +
-                  p.qos.priorityKbps
-                : "") +
-              (p.preAuthSites?.length ? " · before sign-in: " + p.preAuthSites.join(", ") : ""),
-          ]
-        : [],
-    );
-    for (const key of ["routes", "rules", "addressLists"] as const)
-      if (JSON.stringify(next[key]) !== JSON.stringify(current.config[key]))
-        changes.push(key + " · " + (next[key]?.length ?? 0));
-    if (!isDeepStrictEqual(next.forwards ?? [], current.config.forwards ?? []))
-      changes.push(
-        "Port forwarding · " +
-          (next.forwards?.map((f) => f.protocol + " " + f.port + " → " + f.to + ":" + f.toPort + (f.sources ? "" : " (open to the whole internet)")).join(", ") || "none"),
-      );
-    if (!isDeepStrictEqual(next.guestDns, current.config.guestDns))
-      changes.push(
-        "Guest DNS · " +
-          (next.guestDns?.servers?.join(", ") || "internet line's servers") +
-          " · " +
-          (next.guestDns?.names?.length ?? 0) +
-          (next.guestDns?.names?.length === 1 ? " hotel name" : " hotel names"),
-      );
-    if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
+    const changes = describeChanges(current.config, next);
+    // Never hide a difference the wording above does not know about.
+    if (!changes.length && !isDeepStrictEqual(next, current.config)) changes.push("Other settings");
+    if (current.legacy) changes.push("Move to the current settings format. Remote login from the internet closes, and single-network ports stop using VLAN tags");
     if (!changes.length) return error("There are no changes to apply.", 400);
     if (action === "saveDraft") {
       const draft: Draft = { id: randomUUID(), actor, time: Date.now(), base, plan: next };
@@ -460,10 +434,11 @@ export class Gateway {
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
     // Record the scope before any side effects. A full installation may fail
     // before the new ports file is written, so never infer scope during recovery.
+    const guestsUntouched = previous.version === 2 && next.version === 2 &&
+      isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.guestDns, next.guestDns);
     const marker = {
-      firewallOnly: previous.version === 2 && next.version === 2 &&
-        isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.routes, next.routes) &&
-        isDeepStrictEqual(previous.guestDns, next.guestDns),
+      guestsUntouched,
+      firewallOnly: guestsUntouched && isDeepStrictEqual(generateNetworkdFiles(previous, this.zones), generateNetworkdFiles(next, this.zones)),
       id: randomUUID(),
       actor,
       previous,
@@ -472,7 +447,7 @@ export class Gateway {
     await this.record(actor, "Apply requested", [marker.id, ...changes]);
     await write(this.marker, marker);
     try {
-      await this.install(next, previous, marker.firewallOnly);
+      await this.install(next, previous, marker.firewallOnly, marker.guestsUntouched);
       marker.deadline = Date.now() + (this.options.timeoutMs ?? 120000);
       await write(this.marker, marker);
       return { status: 200, body: await this.state() };

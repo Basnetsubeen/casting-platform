@@ -19,7 +19,7 @@ type Status = {
 type Step = { name: string; ok: boolean; detail: string };
 type Data = { status: Status; history: { at: number; kind: string; text: string }[] };
 
-const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "TV networks", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", SPARE: "Not used" };
+const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "Shared (VLANs)", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", SPARE: "Not used" };
 const PORT_WORD = { ok: "Working", attention: "Needs attention", lost: "No link", off: "Empty", absent: "Not fitted" } as const;
 const INTERNET = { ok: "Works", names: "Website names fail", down: "No answer", unknown: "Not checked yet" } as const;
 const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -46,7 +46,7 @@ function InternetDay({ history }: { history: Bucket[] }) {
   </figure>;
 }
 
-/** Configuration → Device and ports: the same light and port states a person sees standing at the device. */
+/** Management → Ports, light and console: the same light and port states a person sees standing at the device. */
 export default function DevicePanel({ token }: { token: string }) {
   const [data, setData] = useState<Data | null>(null);
   const [chosen, setChosen] = useState("");
@@ -104,7 +104,7 @@ export default function DevicePanel({ token }: { token: string }) {
       <div className={d.sockets}>{fitted.map((p) => <button key={p.id} type="button" className={d.socket} data-light={p.light} aria-pressed={p.id === port?.id} onClick={() => setChosen(p.id)}>
         <span className={d.jack} aria-hidden><i /></span>
         <strong>{number(p.id)}</strong><span>{ROLE[p.role] ?? p.role}</span><small>{PORT_WORD[p.light]}</small></button>)}</div>
-      {!port && <div className={s.body}><p className="muted">The network service didn’t answer, so the ports can’t be shown. Look for a stopped service above, or open Status and logs.</p></div>}
+      {!port && <div className={s.body}><p className="muted">The network service didn’t answer, so the ports can’t be shown. Look for a stopped service above, or open Service monitor.</p></div>}
       {port && <div className={s.body}>
         <p><strong>Port {number(port.id)}:</strong> {port.text}{port.fix && <span className={s.hint} style={{ fontSize: 14 }}>{port.fix}</span>}</p>
         <dl className={s.facts}>

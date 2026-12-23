@@ -3,19 +3,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { api } from "../lib/api";
+import { describeChange } from "../lib/audit";
 
 type AuditRow = { id: string; at: string; username: string; method: string; route: string; target: string | null; status: number };
-
-const LABEL: Record<string, string> = {
-  "/api/auth/login": "Sign-in",
-  "/api/auth/password": "Changed own password",
-};
 
 export default function AuditPanel() {
   const { token } = useCmsAuth();
   const [rows, setRows] = useState<AuditRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [who, setWho] = useState("");
+  const [who, setWho] = useState(""), [find, setFind] = useState("");
 
   useEffect(() => {
     if (!token) return;
@@ -23,21 +19,21 @@ export default function AuditPanel() {
   }, [token]);
 
   const users = useMemo(() => [...new Set((rows ?? []).map((r) => r.username))].sort(), [rows]);
-  const shown = (rows ?? []).filter((r) => !who || r.username === who);
+  const shown = (rows ?? []).filter((r) => (!who || r.username === who) && (describeChange(r.method, r.route, r.target) ?? r.route).toLowerCase().includes(find.trim().toLowerCase()));
 
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Audit log</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Sign-ins and every change made through the console</div>
         </div>
+        <div className="cx-buttons"><input className="input" type="search" aria-label="Find a change" placeholder="Find a change" value={find} onChange={(e) => setFind(e.target.value)} />
         <select className="select" aria-label="Filter by user" value={who} onChange={(e) => setWho(e.target.value)}>
           <option value="">All users</option>
           {users.map((u) => (
             <option key={u} value={u}>{u}</option>
           ))}
-        </select>
+        </select></div>
       </div>
       {error && <p className="notice notice-error" style={{ margin: 16 }}>{error}</p>}
       <div className="table-wrap">
@@ -55,13 +51,7 @@ export default function AuditPanel() {
               <tr key={r.id} style={{ cursor: "default" }}>
                 <td className="mono muted">{new Date(r.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td>
                 <td className="mono">{r.username}</td>
-                <td>
-                  {LABEL[r.route] ?? (
-                    <>
-                      <span className="mono">{r.method}</span> <span className="mono muted">{r.target ?? r.route}</span>
-                    </>
-                  )}
-                </td>
+                <td>{describeChange(r.method, r.route, r.target) ?? <span className="mono muted">{r.method} {r.target ?? r.route}</span>}</td>
                 <td>
                   <span className={`status ${r.status < 400 ? "status-online" : "status-offline"}`}>
                     {r.status < 400 ? "OK" : r.route === "/api/auth/login" ? "Refused" : `Failed (${r.status})`}
@@ -71,7 +61,7 @@ export default function AuditPanel() {
             ))}
           </tbody>
         </table>
-        {rows && shown.length === 0 && <div className="empty">Nothing recorded yet.</div>}
+        {rows && shown.length === 0 && <div className="empty">{rows.length ? "Nothing matches." : "Nothing recorded yet."}</div>}
         {!rows && !error && <div className="empty">Loading…</div>}
       </div>
     </section>

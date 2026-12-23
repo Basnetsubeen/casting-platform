@@ -86,7 +86,6 @@ export default function ServiceCatalog() {
       <header>
         <Boxes size={32} />
         <div>
-          <h1>Service containers</h1>
           <p>Local appliance · checks refresh every 5 seconds</p>
         </div>
         <button disabled={busy} onClick={() => update((i) => i + 1)}>

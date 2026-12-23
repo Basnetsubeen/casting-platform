@@ -1,0 +1,212 @@
+// Mirrors network-config-service/src/types.ts. The gateway checks every change; this only helps staff write one.
+export const ROLES = {
+  WAN: "Internet", HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Private network", IPTV: "TV network",
+  PMS: "Property system", VLAN_TRUNK: "Shared (VLANs)", MGMT: "Management port", SPARE: "Unused",
+} as const;
+export type Role = keyof typeof ROLES;
+export type Pool = {
+  start: string; end: string; lease: number; dns?: string[]; domain?: string;
+  options?: { code: number; value: string }[]; reserved?: { name: string; mac: string; address: string }[];
+};
+/** Settings a network has whether it owns a port or shares one. */
+export type NetSettings = {
+  name?: string; subnet?: string; internet?: boolean; pool?: Pool;
+  qos?: { downKbps: number; upKbps: number; priorityKbps: number }; preAuthHttps?: string[]; preAuthSites?: string[];
+};
+export type Tag = NetSettings & { id: number; subnet: string; service?: "GUEST" | "LAN" };
+export type Port = NetSettings & {
+  portId: string; interfaceName: string; role: Role; mode: "ACCESS" | "TRUNK"; vlanIds: number[]; tags?: Tag[];
+  uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number };
+  staticWan?: { address: string; gateway: string; dns: string[] };
+};
+export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
+export type Rule = Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+export type Forward = { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string };
+export type LineRule = Partial<Service> & { name: string; from: string; destinationList?: string; wan: string; only?: boolean };
+export type Vpn = {
+  port: number; subnet: string;
+  staff: { name: string; publicKey: string; address: string; access: string[] }[];
+  sites: { name: string; publicKey: string; endpoint?: string; networks: string[]; access: string[] }[];
+};
+export type Plan = {
+  version: 2; ports: Port[];
+  guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
+  addressLists?: { name: string; entries: string[] }[];
+  routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
+  rules: Rule[]; forwards?: Forward[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn;
+};
+export type State = {
+  sampledAt: number;
+  uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
+  draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };
+  simulation: boolean; legacy: boolean; config: Plan; base: string;
+  pending: null | { id: string; actor: string; deadline: number };
+  ports: { counters?: { rx: number; tx: number; drops: number } | null; portId: string; mac: string; state: string; speed: string; present: boolean }[];
+  history: { time: number; actor: string; changes: string[]; event: string }[];
+};
+export type Preview = { changes: string[]; files: { filename: string; content: string }[]; firewall: string };
+export type Net = { id: string; name: string; role: Role; subnet: string; internet: boolean; portId: string; vlan?: number; settings: NetSettings };
+
+const INSIDE: Role[] = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
+export const portNumber = (portId: string) => portId.replace("port", "");
+const toNumber = (ip: string) => ip.split(".").reduce((total, v) => total * 256 + Number(v), 0);
+const dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
+/** An address counted from the start of a network, or from its end when negative. */
+export function address(subnet: string, offset: number) {
+  const [ip, bits] = subnet.split("/");
+  return dotted(toNumber(ip) + (offset < 0 ? 2 ** (32 - Number(bits)) + offset : offset));
+}
+export const SUBNET = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/;
+export const defaultPool = (subnet: string): Pool => ({ start: address(subnet, 10), end: address(subnet, -6), lease: 86400 });
+
+export function networksOf(d: Plan): Net[] {
+  return d.ports.flatMap((p): Net[] =>
+    p.tags
+      ? p.tags.map((t) => {
+          const role: Role = t.service === "GUEST" ? "HOTSPOT" : t.service === "LAN" ? "LAN" : "IPTV";
+          return { id: "vlan" + t.id, name: t.name || { HOTSPOT: "Guest network ", LAN: "Private network ", IPTV: "TV network " }[role as "LAN"] + t.id, role, subnet: t.subnet, internet: !!t.internet, portId: p.portId, vlan: t.id, settings: t };
+        })
+      : p.subnet !== undefined && INSIDE.includes(p.role)
+        ? [{ id: p.portId, name: p.name || ROLES[p.role], role: p.role, subnet: p.subnet, internet: !!p.internet, portId: p.portId, settings: p }]
+        : [],
+  );
+}
+export const lines = (d: Plan) => d.ports.filter((p) => p.role === "WAN");
+export const lineName = (p: Port) => p.name || "Internet (port " + portNumber(p.portId) + ")";
+export function nameOf(d: Plan, id: string) {
+  const line = lines(d).find((p) => p.portId === id);
+  return line ? lineName(line) : networksOf(d).find((n) => n.id === id)?.name ?? "Removed network";
+}
+/** The settings behind a network, for editing. */
+export function settingsOf(d: Plan, id: string): NetSettings | undefined {
+  return networksOf(d).find((n) => n.id === id)?.settings;
+}
+
+export function freeSubnet(d: Plan) {
+  const used = d.ports.flatMap((p) => [p.subnet, ...(p.tags ?? []).map((t) => t.subnet)]);
+  let octet = 20;
+  while (octet < 254 && used.includes("10.10." + octet + ".0/24")) octet += 10;
+  return "10.10." + octet + ".0/24";
+}
+export function freeVlan(d: Plan, from = 100) {
+  let id = from;
+  while (d.ports.some((p) => p.vlanIds.includes(id))) id += 10;
+  return id;
+}
+
+export type NewNetwork = { kind: "GUEST" | "LAN" | "TV"; name: string; on: string; vlan?: number; subnet: string };
+/** Adds a network on a VLAN, or on a whole free port when there is no VLAN. Returns its id. */
+export function addNetwork(d: Plan, n: NewNetwork): string {
+  const p = d.ports.find((v) => v.portId === n.on)!;
+  const internet = n.kind !== "TV";
+  if (n.vlan === undefined) {
+    Object.assign(p, { role: { GUEST: "HOTSPOT", LAN: "LAN", TV: "IPTV" }[n.kind], mode: "ACCESS", vlanIds: [], name: n.name, subnet: n.subnet, internet, pool: defaultPool(n.subnet) });
+    return p.portId;
+  }
+  if (p.role === "SPARE") Object.assign(p, { role: "VLAN_TRUNK", mode: "TRUNK", vlanIds: [], tags: [] });
+  p.vlanIds.push(n.vlan);
+  p.tags!.push({ id: n.vlan, name: n.name, subnet: n.subnet, internet, pool: defaultPool(n.subnet), ...(n.kind === "TV" ? {} : { service: n.kind }) });
+  return "vlan" + n.vlan;
+}
+export function removeNetwork(d: Plan, id: string) {
+  const net = networksOf(d).find((n) => n.id === id)!;
+  const p = d.ports.find((v) => v.portId === net.portId)!;
+  if (net.vlan !== undefined) {
+    p.tags = p.tags!.filter((t) => t.id !== net.vlan);
+    p.vlanIds = p.vlanIds.filter((v) => v !== net.vlan);
+    if (p.tags.length) return;
+  }
+  d.ports[d.ports.indexOf(p)] = spare(p.portId);
+}
+const spare = (portId: string): Port => ({ portId, interfaceName: portId, role: "SPARE", mode: "ACCESS", vlanIds: [] });
+
+function references(d: Plan) {
+  return [
+    ...d.rules.flatMap((r, i) => (["from", "to"] as const).map((k) => ({ label: "Policy “" + (r.name || i + 1) + "”", at: r as Record<string, unknown>, k }))),
+    ...(d.nat ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Source address “" + r.name + "”", at: r as Record<string, unknown>, k }))),
+    ...(d.steering ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Line rule “" + r.name + "”", at: r as Record<string, unknown>, k }))),
+    ...(d.forwards ?? []).map((r) => ({ label: "Port forward “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
+    ...d.routes.map((r) => ({ label: "Route " + r.destination, at: r as Record<string, unknown>, k: "portId" })),
+    ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),
+  ];
+}
+/** What would stop working if a network or line went away. */
+export const usedBy = (d: Plan, id: string) => [...new Set(references(d).filter((r) => r.at[r.k] === id).map((r) => r.label))];
+/** Points every rule at a network's new id. Swaps when both ids are in use. */
+export function rename(d: Plan, from: string, to: string, swap = false) {
+  for (const r of references(d)) {
+    if (r.at[r.k] === from) r.at[r.k] = to;
+    else if (swap && r.at[r.k] === to) r.at[r.k] = from;
+  }
+}
+export function setVlan(d: Plan, id: string, vlan: number) {
+  const net = networksOf(d).find((n) => n.id === id)!;
+  const p = d.ports.find((v) => v.portId === net.portId)!;
+  const i = p.tags!.findIndex((t) => t.id === net.vlan);
+  p.tags![i].id = vlan;
+  p.vlanIds[i] = vlan;
+  rename(d, id, "vlan" + vlan);
+}
+
+/** Changes what a port is for. The staff, property system and management ports exist once, so choosing one moves it. */
+export function assign(d: Plan, p: Port, role: Role) {
+  if (role === p.role) return;
+  const holder = ["CORPORATE", "PMS", "MGMT"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
+  if (holder) {
+    const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: id });
+    const [a, b] = [p.portId, holder.portId];
+    d.ports = d.ports.map((v) => (v === p ? move(holder, a) : v === holder ? move(p, b) : v));
+    rename(d, a, b, true);
+    return;
+  }
+  const port = { ...spare(p.portId), role };
+  if (INSIDE.includes(role)) port.subnet = freeSubnet(d);
+  if (role === "VLAN_TRUNK") {
+    const id = freeVlan(d);
+    Object.assign(port, { mode: "TRUNK", vlanIds: [id], tags: [{ id, subnet: freeSubnet(d) }] });
+  }
+  if (["CORPORATE", "HOTSPOT", "IPTV", "LAN"].includes(role)) port.internet = ["CORPORATE", "HOTSPOT"].includes(role);
+  d.ports[d.ports.indexOf(p)] = port;
+  const wans = lines(d);
+  for (const w of wans) {
+    if (wans.length === 1) delete w.uplink;
+    else {
+      w.staticWan ??= { address: "", gateway: "", dns: [""] };
+      w.uplink ??= { target: "", port: 443, tier: 1, weight: 1 };
+    }
+  }
+}
+
+export const SERVICES: Record<string, Service> = {
+  "Any service": { protocol: "any" }, HTTPS: { protocol: "tcp", port: 443 }, HTTP: { protocol: "tcp", port: 80 }, DNS: { protocol: "udp", port: 53 },
+  NTP: { protocol: "udp", port: 123 }, SMTP: { protocol: "tcp", port: 25 }, SSH: { protocol: "tcp", port: 22 }, "Remote Desktop": { protocol: "tcp", port: 3389 },
+  "Windows file sharing": { protocol: "tcp", port: 445 }, Printing: { protocol: "tcp", port: 9100 }, SIP: { protocol: "udp", port: 5060 },
+  RTSP: { protocol: "tcp", port: 554 }, SNMP: { protocol: "udp", port: 161 }, RADIUS: { protocol: "udp", port: 1812 },
+};
+const same = (a: Partial<Service>, b: Service) => (a.protocol ?? "any") === b.protocol && a.port === b.port && a.portEnd === b.portEnd;
+export const serviceName = (s: Partial<Service>) => Object.entries(SERVICES).find(([, v]) => same(s, v))?.[0];
+export const serviceText = (s: Partial<Service>) => serviceName(s) ?? (s.protocol ?? "any").toUpperCase() + " " + (s.port ?? "?") + (s.portEnd ? "–" + s.portEnd : "");
+
+/** DHCP options staff can set. The gateway sends the router, name server and lease itself. */
+export const DHCP_OPTIONS: Record<number, [string, string]> = {
+  42: ["Time servers (42)", "10.10.40.5"], 43: ["Access point controller (43)", "01:04:0a:0a:28:05"], 66: ["Boot server name (66)", "phones.hotel.example"],
+  67: ["Boot file (67)", "config.cfg"], 138: ["Wireless controller, CAPWAP (138)", "10.10.40.5"], 150: ["Phone servers (150)", "10.10.40.5"], 160: ["Phone settings address (160)", "https://phones.hotel.example/"],
+};
+
+/** Split typing such as "9.9.9.9, 1.1.1.1" without losing the comma someone just typed. */
+export const listOf = (text: string) => (text.trim() ? text.split(",").map((v) => v.trim()) : []);
+/** People paste addresses from the browser bar or write *.example.com. The name alone already covers what's under it. */
+export const site = (x: string) => x.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "");
+
+/** A WireGuard profile for one person. The private key is only ever in this text. */
+export function portableProfile(d: Plan, person: number, keys: { privateKey: string; gatewayKey: string }, host: string) {
+  const vpn = d.vpn!, p = vpn.staff[person], nets = networksOf(d);
+  const reach = p.access.flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []);
+  return `[Interface]\nPrivateKey = ${keys.privateKey}\nAddress = ${p.address}/32\n\n[Peer]\nPublicKey = ${keys.gatewayKey}\nEndpoint = ${host}:${vpn.port}\nAllowedIPs = ${reach.join(", ")}\nPersistentKeepalive = 25\n`;
+}
+export function freeVpnAddress(vpn: Vpn) {
+  let i = 2;
+  while (vpn.staff.some((p) => p.address === address(vpn.subnet, i))) i++;
+  return address(vpn.subnet, i);
+}
+export const bytes = (n: number) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");

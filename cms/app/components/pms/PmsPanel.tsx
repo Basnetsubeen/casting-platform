@@ -10,9 +10,10 @@ const OHIP_DEFAULT: OhipCfg = { gatewayUrl: "", clientId: "", appKey: "", hotelI
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Never");
 const stateClass = (s: PmsStatus["state"]) => (s === "connected" ? "status-online" : s === "connecting" ? "status-degraded" : s === "error" ? "status-offline" : "");
 
-/** Operations → PMS and integrations: pick the interface, set it up, test it, watch it. */
+/** Management → Property system: pick the interface, set it up, test it, watch it. */
 export default function PmsPanel() {
-  const { token } = useCmsAuth();
+  const { token, can } = useCmsAuth();
+  const manage = can("config.manage");
   const [cfg, setCfg] = useState<PmsConfig | null>(null);
   const [adapter, setAdapter] = useState<PmsAdapter>("manual");
   const [fias, setFias] = useState<FiasCfg>(FIAS_DEFAULT);
@@ -53,9 +54,9 @@ export default function PmsPanel() {
   }, [token, room]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !manage) return;
     api<PmsConfig>(token, "/api/pms/config").then(apply).catch((e) => setMsg({ ok: false, text: (e as Error).message }));
-  }, [token, apply]);
+  }, [token, manage, apply]);
 
   useEffect(() => {
     refresh();
@@ -105,8 +106,8 @@ export default function PmsPanel() {
   const num = (v: string, d: number) => parseInt(v, 10) || d;
 
   return (
-    <div style={{ display: "grid", gap: 16, maxWidth: 900 }}>
-      <section className="panel">
+    <div style={{ display: "grid", gap: 16, maxWidth: 1200 }}>
+      {manage && <section className="panel">
         <div className="panel-head">
           <div>
             <h2 className="panel-title">PMS interface</h2>
@@ -115,7 +116,7 @@ export default function PmsPanel() {
         </div>
         <form
           onSubmit={(e) => { e.preventDefault(); run("save"); }}
-          style={{ display: "grid", gap: 16, padding: 16 }}
+          style={{ display: "grid", gap: 16, padding: "18px 20px" }}
         >
           {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
           <label className="field">
@@ -222,7 +223,7 @@ export default function PmsPanel() {
             </label>
           </div>
           <div className="muted" style={{ fontSize: 13 }} aria-live="polite">
-            Example (guest MR Subin Basnet): <strong>{sampleWelcome(nameFormat, sentence)}</strong>
+            Example (guest MR Sam Taylor): <strong>{sampleWelcome(nameFormat, sentence)}</strong>
           </div>
           <label className="toggle">
             <input type="checkbox" checked={ignoreZeros} onChange={(e) => setIgnoreZeros(e.target.checked)} />
@@ -235,14 +236,14 @@ export default function PmsPanel() {
             <button type="submit" className="btn btn-primary btn-sm" disabled={busy !== "" || !cfg}>{busy === "save" ? "Saving…" : "Save"}</button>
           </div>
         </form>
-      </section>
+      </section>}
 
       <section className="panel">
         <div className="panel-head">
           <h2 className="panel-title">Status</h2>
-          <button type="button" className="btn btn-sm" disabled={busy !== "" || !status || status.adapter === "manual" || status.adapter === "webhook"} onClick={() => run("resync")}>Resync now</button>
+          {manage && <button type="button" className="btn btn-sm" disabled={busy !== "" || !status || status.adapter === "manual" || status.adapter === "webhook"} onClick={() => run("resync")}>Resync now</button>}
         </div>
-        <div style={{ padding: 16, display: "grid", gap: 6, fontSize: 14 }}>
+        <div style={{ padding: "18px 20px", display: "grid", gap: 6, fontSize: 14 }}>
           <span className={`status ${status ? stateClass(status.state) : ""}`}>{status ? status.state : "Loading…"}</span>
           {status?.message && <span className="muted">{status.message}</span>}
           <span className="muted">Last event: {when(status?.lastEventAt ?? null)}</span>

@@ -61,7 +61,7 @@ export function evaluate(i: Inputs): { state: State; problems: Problem[] } {
   // A missing cable already explains it.
   if (offline && !(wans.length && wans.every((p) => p.light === "lost")))
     add("offline", "internet", i.internet === "names" ? "Website names don’t work" : "The internet doesn’t answer",
-      i.internet === "names" ? "Check the DNS servers in Gateway & ports, then call the internet provider." : "Restart the provider’s modem. If that doesn’t help, call the internet provider.");
+      i.internet === "names" ? "Check the DNS servers under Management → DNS, then call the internet provider." : "Restart the provider’s modem. If that doesn’t help, call the internet provider.");
 
   const order = { alarm: 0, fault: 1, offline: 2, attention: 3 };
   problems.sort((a, b) => order[a.level] - order[b.level]);

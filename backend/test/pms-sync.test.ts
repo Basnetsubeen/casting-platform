@@ -4,7 +4,7 @@ import { MemoryPmsStore } from "../src/pms/store.js";
 import { PmsSync } from "../src/pms/sync.js";
 import { FakePmsClient } from "./helpers.js";
 
-const guest = { title: "Mr", firstName: "Subin", lastName: "Basnet", language: null, vip: null };
+const guest = { title: "Mr", firstName: "Sam", lastName: "Taylor", language: null, vip: null };
 
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
@@ -35,7 +35,7 @@ describe("PmsSync", () => {
     ];
     await sync.runOnce();
     expect(store.byRoom.get("101")!.reservationId).toBeNull();
-    expect(store.byRoom.get("102")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Subin BASNET" });
+    expect(store.byRoom.get("102")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Sam TAYLOR" });
     expect(store.seq).toBe(2);
     expect(client.acked).toEqual([2]);
   });

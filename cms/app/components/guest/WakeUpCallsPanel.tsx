@@ -34,8 +34,7 @@ export default function WakeUpCallsPanel({ token }: { token: string }) {
   const base = (r: string) => "/api/ops/rooms/" + encodeURIComponent(r) + "/wake-up";
   const when = (iso: string) => new Date(iso).toLocaleString();
   const manage = can("guests.manage");
-  return <section>
-    <h2>Wake-up calls</h2>
+  return <section className="cx-panel">
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>Loading wake-up calls…</p>}
     {data && <>

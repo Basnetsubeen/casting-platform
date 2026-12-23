@@ -27,7 +27,7 @@ function enabled() {
   catch { return false; }
 }
 
-export function MonitorNotice({ token, here, visit }: { token: string; here: boolean; visit?: () => void }) {
+export function MonitorNotice({ token, here }: { token: string; here: boolean }) {
   const [count, setCount] = useState(0);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
@@ -65,7 +65,7 @@ export function MonitorNotice({ token, here, visit }: { token: string; here: boo
   return <div role="alert" className={styles.notice}>
     <BellRing size={19} aria-hidden />
     <strong>{offline ? "Live monitoring unavailable" : count + (count === 1 ? " service alert needs attention" : " service alerts need attention")}</strong>
-    {visit ? <button onClick={visit}>Review alerts</button> : <Link href="/management?section=monitor">Review alerts</Link>}
+    <Link href="/management/monitor">Review alerts</Link>
   </div>;
 }
 
@@ -77,7 +77,7 @@ const destinations: Record<string, [string,string]> = {
   "portal-service": ["network-iptv", "Review the network"],
   "pms-service": ["pms-integration", "Inspect the PMS link"],
   backend: ["backend-detail", "Inspect the backend"],
-  backup: ["system-status", "Review backups"],
+  backup: ["maintenance", "Review backups"],
 };
 const feedLabels = { primary:"Primary healthy", standbyLost:"Backup lost", backup:"Backup needed", down:"No signal", unchecked:"Incomplete" };
 const shortTime = (t:number) => new Date(t).toLocaleTimeString(undefined, {hour:"2-digit",minute:"2-digit"});
@@ -96,7 +96,7 @@ function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; 
   return <>
     {!stale && feeds && !!total && <aside className={styles.feeds}>
       <div><Radio aria-hidden size={21}/><strong>TV &amp; radio</strong><span>{total} {total===1?"channel":"channels"}</span>
-        <button onClick={()=>visit(iptv)}>{iptv==="iptv"?"Channel diagnostics":"Network and IPTV"} <ArrowRight size={16}/></button></div>
+        <button onClick={()=>visit(iptv)}>{iptv==="iptv"?"Channel diagnostics":"Network"} <ArrowRight size={16}/></button></div>
       <dl>{(Object.keys(feedLabels) as (keyof typeof feeds)[]).map(key=>
         <div key={key} data-feed={feeds[key] ? key : ""}><dt>{feedLabels[key]}</dt><dd>{feeds[key]}</dd></div>)}</dl>
     </aside>}
@@ -199,7 +199,7 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
     (!critical || i.severity==="critical") && [i.title,i.detail,i.ackBy].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   return <section className={styles.monitor}>
     <header>
-      <div><small>PROPERTY OPERATIONS</small><h1>Service monitor</h1>
+      <div>
         <p>{report?.checkedAt ? "Last check " + format(report.checkedAt) : "Waiting for a reading"} · Every 30 seconds</p>
       </div>
       <div className={styles.controls}>

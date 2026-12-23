@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "./auth.js";
+import { followNetworks } from "./portal-networks.js";
 import { fetchPorts, putPort, gatewayRequest } from "./network-config-client.js";
 
 export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketPath: string) {
@@ -12,6 +13,7 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
         const command =
           req.method === "POST" ? { ...(req.body as object), actor: req.account!.username } : undefined;
         const { status, body } = await gatewayRequest(networkConfigSocketPath, command);
+        if (status === 200) await followNetworks(app, body).catch((error) => req.log.error({ error }, "Sign-in pages could not follow the network change"));
         return reply.header("Cache-Control", "no-store").code(status).send(body);
       } catch (error) {
         req.log.error({ error }, "Gateway service unavailable");
@@ -20,7 +22,7 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
     },
   });
   // Checks that run on the gateway and change nothing. Only the named fields are passed on.
-  const tools = { reach: ["target"], lookup: ["name"], capture: ["portId", "seconds", "address"], tables: null };
+  const tools = { reach: ["target"], lookup: ["name"], capture: ["portId", "seconds", "address"], "vpn-key": [], tables: null, live: null };
   for (const [tool, fields] of Object.entries(tools))
     app.route({
       method: fields ? "POST" : "GET",

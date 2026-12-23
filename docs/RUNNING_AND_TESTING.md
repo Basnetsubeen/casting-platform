@@ -90,7 +90,7 @@ takes effect on their next click.
   15 minutes (an Administrator can unlock it sooner). The last active Administrator can't be
   disabled or demoted.
 - **Audit log:** every change made through the console and every sign-in attempt, under
-  Configuration → Audit log.
+  Management → Audit log.
 - **Lost every Administrator password:** on the box, as root,
 
   ```bash
@@ -100,7 +100,7 @@ takes effect on their next click.
   then type a new password. Locally, `docker compose exec backend npx tsx src/reset-admin.ts admin`.
 
 ### Exercising the pairing flow
-1. Create a room: CMS → Admin, or `POST /api/rooms` with an admin token.
+1. Create a room: **Rooms and iPads → Guests and rooms**, or `POST /api/rooms` with an admin token.
 2. Open the TV app for that room, note the 4-digit pairing code.
 3. `POST /api/pair` with `roomNumber`, `pairingCode` and `guestDeviceId` — see `README.md`'s Pairing Flow section
    for the full sequence.
@@ -109,7 +109,7 @@ takes effect on their next click.
 
 ## 2. `network-config-service` (port-role → firewall/network config daemon)
 
-This is what the CMS's `/config` → **Network** section talks to. It's not in Docker — it needs
+This is what **Management → Network** in the console talks to. It's not in Docker — it needs
 to run directly on whatever host will actually own the network interfaces.
 
 > **Do not run this on a Linux machine you care about.** On Linux, starting it (as root) applies
@@ -184,7 +184,7 @@ connection shows an "Allow debugging" prompt on the TV that someone has to accep
 allow"). The gateway's ADB key lives in `/var/lib/device-manager/.android`, so it survives
 restarts. Diagnostics tells the admin exactly this when the TV refuses.
 
-**Console:** CMS → *Devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
+**Console:** *Management → All devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
 a detail drawer (overview, control, diagnostics, activity), network discovery and the activity log.
 The *Overview* home shows fleet health and what needs attention.
 
@@ -240,12 +240,12 @@ restores it after a restart, so signed-in guests aren't cut off while it waits f
 it by themselves through DHCP option 114 (RFC 8908) or the port-80 redirect.
 
 **Console:**
-- *Configuration → Guest Wi-Fi → Plans* (IT): speed, devices per guest, length; one plan is the free plan.
-- *Configuration → Guest Wi-Fi → Portal design* (IT): name, logo, photo, colour, font, texts and
+- *Guest gateway → Plans* (IT): speed, devices per guest, length; one plan is the free plan.
+- *Guest gateway → Captive portals* (IT): name, logo, photo, colour, font, texts and
   sign-in options, with a live phone preview.
-- *Operations → Guest Wi-Fi → Access codes* (front desk): create guest codes in batches or one
+- *Guest gateway → Access codes* (front desk): create guest codes in batches or one
   shared code with dates, print cards (2 per row on A4), revoke, add time.
-- *Operations → Guest Wi-Fi → Online devices* and *Usage* (front desk and IT): disconnect a
+- *Guest gateway → Guest devices* and *Usage* (front desk and IT): disconnect a
   device, change its speed, traffic by day, code and device.
 
 ### Running it locally
@@ -480,7 +480,7 @@ The appliance installs and enables `casting-backup.timer`. It runs daily at 02:1
 
 ### Backup status and alerts
 
-Open **Overview**, **Operations → System status**, or **Operations → Maintenance** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
+Open **Overview**, **Management → Server details**, or **Management → Backups** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
 
 The appliance writes alerts to the system journal. Use `journalctl -u casting-backup.service -u casting-backup-health.service` for job and alert details. To send alerts to an operations receiver, install `/etc/casting-backup/alerts.example.json` as `/var/lib/casting-backup/alerts.json` with mode 0600. Set a trusted HTTPS receiver URL and its optional bearer token. The appliance POSTs `backup.failed` or `backup.overdue` with a stable event ID and retries unsuccessful delivery on the next check. The receiver can deduplicate using the `Idempotency-Key` header. The dashboard receives only status and times through a read-only mount.
 
@@ -533,7 +533,7 @@ Guests use the room TV remote to send requests to the front desk, set a wake-up 
 
 Pairing a TV to its room:
 
-1. Console → Operations → Room devices → "Pair a TV" on the room's row. The console shows a 6-digit code for 10 minutes.
+1. Console → TV and IPTV → TVs → "Pair a TV" on the room's row. The console shows a 6-digit code for 10 minutes.
 2. On the TV, open the Guest services tile → "Set up this TV", type the code with the number keys and press OK.
 
 An unpaired TV says it isn't set up yet; a paired TV in a vacant room says guest services open at check-in.

@@ -1,21 +1,21 @@
 .monitor { color:#172f44; max-width:1450px; margin:auto; }
 .monitor header,.strip,.controls,.monitor nav,.log article,.notice,.monitor button { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-.monitor header { justify-content:space-between; padding:24px; color:white; background:linear-gradient(107deg,#112541,#135664); border-radius:16px 16px 0 0; }
-.monitor header small {color:#9adfd7;letter-spacing:.14em;font-weight:700}
+.monitor header { justify-content:space-between; padding:24px; color:white; background:linear-gradient(107deg,#112541,#1d4497); border-radius:16px 16px 0 0; }
+.monitor header small {color:#9ab0df;letter-spacing:.14em;font-weight:700}
 .monitor h1 {font-size:clamp(25px,3vw,40px);letter-spacing:-.04em;margin:6px 0;color:inherit}
 .monitor h2 {font-size:20px;margin-top:26px}
 .monitor p,.log small { margin:5px 0; font-size:14px; line-height:1.5; color:#496275 }
 .monitor header p {color:#dae8f4}
-.monitor button,.notice button,.notice a { cursor:pointer; background:white; color:#164555; border:1px solid #c9d9de; border-radius:9px; font:inherit; font-size:14px; font-weight:650; padding:11px 14px; text-decoration:none; }
+.monitor button,.notice button,.notice a { cursor:pointer; background:white; color:#234286; border:1px solid #c9d0de; border-radius:9px; font:inherit; font-size:14px; font-weight:650; padding:11px 14px; text-decoration:none; }
 .monitor button:hover,.notice button:hover,.notice a:hover {background:#e3f4ef}
-.monitor button[aria-pressed=true] {color:white;background:#086960;border-color:#086960}
+.monitor button[aria-pressed=true] {color:white;background:#1c4192;border-color:#1c4192}
 .monitor button:disabled {opacity:.6;cursor:wait}
-.strip {background:#daeeed; padding:16px 24px;border-radius:0 0 16px 16px;color:#124c50;font-size:14px}
+.strip {background:#dae0ee; padding:16px 24px;border-radius:0 0 16px 16px;color:#1d3d82;font-size:14px}
 .strip strong {margin-right:auto}
 .monitor nav {margin:20px 0 12px;gap:7px}
-.log {max-height:420px;overflow:auto;border:1px solid #d6e1e6;background:white;border-radius:12px}
+.log {max-height:420px;overflow:auto;border:1px solid #d6dbe6;background:white;border-radius:12px}
 .log>p {padding:16px}
-.log article {justify-content:space-between;padding:16px;border-left:5px solid #608b8a;border-bottom:1px solid #e5ecf0}
+.log article {justify-content:space-between;padding:16px;border-left:5px solid #606e8b;border-bottom:1px solid #e5e8f0}
 .log article[data-level=critical]{border-left-color:#ad3b23}
 .log article[data-level=warning]{border-left-color:#bd760c}
 .notice {padding:14px 18px;color:#81290e;background:#fff0df;border:1px solid #f0cdb1;border-radius:12px;margin-bottom:16px}
@@ -25,18 +25,18 @@
 .fields label {grid-template-columns:minmax(0,1fr);align-content:start}
 .search,.filters,.heading,.feeds>div,.expanded label {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .search {margin-bottom:12px}
-.search input {max-width:100%;flex:1 1 230px;min-width:0;border-radius:9px;border:1px solid #c9d9de;padding:11px 14px;color:#172f44;background:white;font:inherit;font-size:14px}
+.search input {max-width:100%;flex:1 1 230px;min-width:0;border-radius:9px;border:1px solid #c9d0de;padding:11px 14px;color:#172f44;background:white;font:inherit;font-size:14px}
 .search small,.heading span,.feeds span {color:#496275;font-size:14px}
 .heading {margin:26px 0 12px;justify-content:space-between}
 .heading h2 {margin:0}
-.feeds,.timeline {border:1px solid #d3dfe3;border-radius:14px;background:white;overflow:hidden}
+.feeds,.timeline {border:1px solid #d3d8e3;border-radius:14px;background:white;overflow:hidden}
 .feeds {padding:16px 20px;margin-top:22px}
 .feeds button {margin-left:auto}
 .feeds dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:12px;margin:16px 0 0}
-.feeds dl>div {border-top:3px solid #dde6eb;padding:9px 0 0;display:flex;flex-direction:column-reverse;gap:4px}
+.feeds dl>div {border-top:3px solid #dde1eb;padding:9px 0 0;display:flex;flex-direction:column-reverse;gap:4px}
 .feeds dd {margin:0;font:600 24px/1.1 ui-monospace,monospace}
 .feeds dt {font-size:14px;color:#496275}
-.feeds [data-feed=primary]{border-color:#087867}
+.feeds [data-feed=primary]{border-color:#1e479f}
 .feeds [data-feed=down]{border-color:#bc4229;color:#a33121}
 .feeds [data-feed=backup],.feeds [data-feed=standbyLost]{border-color:#c78a30;color:#8f520a}
 .feeds [data-feed=unchecked]{border-color:#687d94}
@@ -45,9 +45,9 @@
 .filters b {font-variant-numeric:tabular-nums}
 .timeline article+article {border-top:1px solid #dce5eb}
 .timeline .row {display:grid;width:100%;grid-template-columns:minmax(140px,1.3fr) 115px minmax(180px,2fr) 16px;gap:16px;text-align:left;border:none;border-radius:0;align-items:center;padding:15px 18px;color:#172f44}
-.timeline .row[aria-expanded=true]{background:#edf5f5}
+.timeline .row[aria-expanded=true]{background:#edf0f5}
 .timeline .row[aria-expanded=true]>svg {transform:rotate(180deg)}
-.timeline .row:focus-visible {outline:2px solid #086960;outline-offset:-3px}
+.timeline .row:focus-visible {outline:2px solid #1c4192;outline-offset:-3px}
 .timeline article>p {margin:-4px 18px 12px}
 .timeline>p {padding:16px}
 .status {display:inline-flex;align-items:center;gap:6px;color:#536982;font-size:13px}
@@ -55,16 +55,16 @@
 .timeline [data-level=down] .status {color:#b2361c}
 .timeline [data-level=warning] .status {color:#905500}
 .bars {display:grid;grid-template-columns:repeat(60,minmax(0,1fr));gap:1px;align-items:center;min-height:22px}
-.bars i {display:block;height:8px;border-radius:1px;background:#e0e7eb}
+.bars i {display:block;height:8px;border-radius:1px;background:#e0e3eb}
 .bars [data-state=up] {background:#188675;height:15px}
 .bars [data-state=unknown] {background:#75889b;height:12px}
 .bars [data-state=warning] {background:#c4801b;height:18px}
 .bars [data-state=down] {background:#bb4029;height:22px}
 .bars [data-selected=true] {outline:2px solid #142a40;z-index:1}
-.expanded {padding:6px 18px 18px;background:#edf5f5;font-size:14px}
+.expanded {padding:6px 18px 18px;background:#edf0f5;font-size:14px}
 .expanded label {margin:12px 0;justify-content:space-between;font-size:14px}
 .expanded output {font-weight:650}
-.expanded input {flex-basis:100%;width:100%;padding:0;accent-color:#086960;min-height:26px;cursor:pointer}
+.expanded input {flex-basis:100%;width:100%;padding:0;accent-color:#1c4192;min-height:26px;cursor:pointer}
 .monitor {container-type:inline-size}
 @container (max-width:620px) {
   .timeline .row {grid-template-columns:minmax(0,1fr) auto 16px;gap:10px;padding:14px}

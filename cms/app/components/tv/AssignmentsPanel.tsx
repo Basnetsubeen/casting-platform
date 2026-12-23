@@ -4,15 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { tvAppOrigin } from "../../lib/cms-config";
 import { dm, type Device } from "../../hooks/useDeviceManager";
-import { badge, type ClassOut } from "./types";
+import { pickRooms } from "../../lib/support";
+import { Panel, Table } from "../gateway/kit";
+import type { ClassOut } from "./types";
 
 type RoomRow = { roomNumber: string; isActive: boolean; tvClassId: string | null };
 type Override = { deviceId: string; tvClassId: string };
-type Select = { roomNumbers: string[] } | { from: number; to: number } | { prefix: string };
+type Select = { roomNumbers: string[] };
 
 const NOT_PUBLISHED = "Not published — these rooms show the default";
 
-/** Console → TV assignments: which class each room (and each individual TV) uses. */
+/** TV and IPTV → Room assignments: which class each room (and each individual TV) uses. */
 export default function AssignmentsPanel({ token, canViewDevices }: { token: string; canViewDevices: boolean }) {
   const [rooms, setRooms] = useState<RoomRow[]>([]);
   const [overrides, setOverrides] = useState<Override[]>([]);
@@ -20,9 +22,7 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [prefix, setPrefix] = useState("");
+  const [text, setText] = useState("");
   const [target, setTarget] = useState(""); // "" = Default
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -81,6 +81,7 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
   const send = (select: Select) => act(async () => {
     const r = await api<{ updated: number }>(token, "/api/tv/assignments/rooms", { method: "PUT", body: { select, tvClassId: classId } });
     setTicked(new Set());
+    setText("");
     return `${r.updated} ${r.updated === 1 ? "room" : "rooms"} set to ${className(classId)}.`;
   });
   const setTv = (deviceId: string, id: string | null) => act(async () => {
@@ -103,100 +104,42 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
   const allShownTicked = shown.length > 0 && shown.every((r) => ticked.has(r.roomNumber));
   const ovr = (id: string) => overrides.find((o) => o.deviceId === id)?.tvClassId ?? null;
   const orphans = overrides.filter((o) => !devices || !devices.some((d) => d.id === o.deviceId));
-  const fromN = Number(from), toN = Number(to);
-  const rangeOk = /^\d{1,9}$/.test(from) && /^\d{1,9}$/.test(to) && fromN <= toN;
-  const digits = (v: string) => v.slice(0, 9);
-  const inRange = rooms.filter((r) => /^\d+$/.test(r.roomNumber) && Number(r.roomNumber) >= fromN && Number(r.roomNumber) <= toN).map((r) => r.roomNumber);
-  const onFloor = rooms.filter((r) => r.roomNumber.startsWith(prefix.trim())).map((r) => r.roomNumber);
+  const picked = pickRooms(text, rooms.map((r) => r.roomNumber));
+  const chosen = [...new Set([...picked.rooms, ...ticked])];
 
   const picker = (label: string, value: string, onChange: (v: string) => void, none: string) => (
-    <select aria-label={label} value={value} disabled={busy} onChange={(e) => onChange(e.target.value)}>
+    <select className="input" aria-label={label} value={value} disabled={busy} onChange={(e) => onChange(e.target.value)}>
       <option value="">{none}</option>
       {classes.map((c) => <option key={c.id} value={c.id}>{c.name}{c.published === null ? ` — ${NOT_PUBLISHED}` : ""}</option>)}
     </select>
   );
 
-  return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <div>
-        <h2 style={{ marginTop: 0, marginBottom: 4 }}>TV assignments</h2>
-        <p className="muted" style={{ margin: 0 }}>Choose which class each room&apos;s TVs use. A single TV can override its room.</p>
-      </div>
-      {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
-
-      <section className="panel">
-        <div className="panel-head"><h3 className="panel-title">Rooms</h3></div>
-        <div style={{ padding: 12, display: "grid", gap: 12 }}>
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "end" }}>
-            <label style={{ display: "grid", gap: 2 }}>Set class…{" "}
-              {picker("Class to assign", target, setTarget, "Default")}
-            </label>
-            <button type="button" className="btn btn-sm" disabled={busy || ticked.size === 0} onClick={() => assign({ roomNumbers: [...ticked] }, [...ticked], ticked.size > 1)}>Set class for {ticked.size} ticked {ticked.size === 1 ? "room" : "rooms"}</button>
-          </div>
-          {unpublished(classId) && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{NOT_PUBLISHED}.</p>}
-          <fieldset style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end", border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontWeight: 600, marginBottom: 4 }}>Select range</legend>
-            <label>From <input inputMode="numeric" value={from} onChange={(e) => setFrom(digits(e.target.value))} style={{ width: 80 }} /></label>
-            <label>To <input inputMode="numeric" value={to} onChange={(e) => setTo(digits(e.target.value))} style={{ width: 80 }} /></label>
-            <button type="button" className="btn btn-sm" disabled={busy || !rangeOk} onClick={() => assign({ from: fromN, to: toN }, inRange, true)}>Set class for range</button>
-          </fieldset>
-          {(from || to) && !rangeOk && <p className="muted" style={{ margin: 0, fontSize: 13 }}>From must be a number no larger than To (up to 9 digits).</p>}
-          <fieldset style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end", border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontWeight: 600, marginBottom: 4 }}>Select floor</legend>
-            <label>Room number starts with <input value={prefix} onChange={(e) => setPrefix(e.target.value)} style={{ width: 80 }} /></label>
-            <button type="button" className="btn btn-sm" disabled={busy || !prefix.trim()} onClick={() => assign({ prefix: prefix.trim() }, onFloor, true)}>Set class for floor</button>
-          </fieldset>
-          <label>Filter rooms <input value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                <th style={{ width: 32 }}><input type="checkbox" aria-label="Tick all shown rooms" checked={allShownTicked} onChange={() => setTicked(allShownTicked ? new Set() : new Set(shown.map((r) => r.roomNumber)))} /></th>
-                <th style={{ textAlign: "left" }}>Room</th>
-                <th style={{ textAlign: "left" }}>Class</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.roomNumber}>
-                  <td><input type="checkbox" aria-label={`Tick room ${r.roomNumber}`} checked={ticked.has(r.roomNumber)} onChange={() => tick(r.roomNumber)} /></td>
-                  <td>{r.roomNumber}{!r.isActive && <> <span style={badge}>Inactive</span></>}</td>
-                  <td>{className(r.tvClassId)}{unpublished(r.tvClassId) && <> <span style={badge}>{NOT_PUBLISHED}</span></>}</td>
-                </tr>
-              ))}
-              {shown.length === 0 && <tr><td colSpan={3} className="muted">No rooms.</td></tr>}
-            </tbody>
-          </table>
+  return <>
+    {msg && <p className={"notice " + (msg.ok ? "notice-ok" : "notice-error")} role={msg.ok ? "status" : "alert"}>{msg.text}</p>}
+    <Panel title="Rooms" note="Tick rooms, or type them, then choose a class. A single TV can have its own class below.">
+      <form className="cx-pad" onSubmit={(e) => { e.preventDefault(); assign({ roomNumbers: chosen }, chosen, chosen.length > 1); }}>
+        <div className="form-grid">
+          <label className="field"><span>Rooms</span><input className="input" value={text} placeholder="401-420, 512, 6*" onChange={(e) => setText(e.target.value)} /><small className="cx-hint">Numbers, ranges, or 6* for every room starting with 6. Ticked rooms are added.</small></label>
+          <label className="field"><span>Class</span>{picker("Class to assign", target, setTarget, "Default")}{unpublished(classId) && <small className="cx-hint">{NOT_PUBLISHED}.</small>}</label>
         </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-head"><h3 className="panel-title">TVs</h3></div>
-        <div style={{ padding: 12, display: "grid", gap: 8 }}>
-          {!canViewDevices && <p className="muted" style={{ margin: 0 }}>TV list needs device access. Per-TV classes already set are listed below.</p>}
-          {(devices ?? []).map((d) => (
-            <div key={d.id} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-              <strong>{d.name}</strong>
-              <span className="muted">{d.roomNumber ? `Room ${d.roomNumber}` : "No room"}</span>
-              {picker(`Class for ${d.name}`, ovr(d.id) ?? "", (v) => setTv(d.id, v || null), "Use room's class")}
-              <button type="button" className="btn btn-sm" onClick={() => copyLink(tvLink(d))}>Copy TV link</button>
-              {!d.roomNumber && <span className="muted" style={{ fontSize: 13 }}>Set this TV&apos;s room in Devices for room-based content</span>}
-            </div>
-          ))}
-          {manual && (
-            <label>Copy this link by hand
-              <input readOnly value={manual} onFocus={(e) => e.target.select()} style={{ width: "100%" }} />
-            </label>
-          )}
-          {orphans.map((o) => (
-            <div key={o.deviceId} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-              <strong>{o.deviceId}</strong>
-              {devices && <span className="muted">TV no longer registered</span>}
-              <span>{className(o.tvClassId)}</span>
-              <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => setTv(o.deviceId, null)}>Remove</button>
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
+        {!!picked.unknown.length && <p className="notice notice-error" role="alert">No room matches {picked.unknown.join(", ")}.</p>}
+        <div className="cx-actions"><span className="cx-grow" /><button className="btn btn-primary" disabled={busy || !chosen.length || !!picked.unknown.length}>{chosen.length ? `Set class for ${chosen.length} ${chosen.length === 1 ? "room" : "rooms"}` : "Set class"}</button></div>
+      </form>
+      <div className="cx-room cx-sub"><input className="input" type="search" aria-label="Find a room" placeholder="Find a room" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <label className="cx-tick"><input type="checkbox" checked={allShownTicked} onChange={() => setTicked(allShownTicked ? new Set() : new Set(shown.map((r) => r.roomNumber)))} /><span>Tick all shown</span></label></div>
+      <Table head={["Tick", "Room", "Class", "Shows"]} empty="No rooms.">
+        {shown.map((r) => <tr key={r.roomNumber} style={{ cursor: "default" }}><td><input type="checkbox" aria-label={`Tick room ${r.roomNumber}`} checked={ticked.has(r.roomNumber)} onChange={() => tick(r.roomNumber)} /></td>
+          <td><strong>{r.roomNumber}</strong>{!r.isActive && <span className="muted"> · Not in use</span>}</td><td>{className(r.tvClassId)}</td><td><span className={"status " + (unpublished(r.tvClassId) ? "status-degraded" : "status-online")}>{unpublished(r.tvClassId) ? "The default, until this class is published" : "This class"}</span></td></tr>)}
+      </Table>
+    </Panel>
+    <Panel title="Single TVs" note="Use this for a TV that differs from its room, such as one in a suite’s lounge.">
+      {!canViewDevices && <p className="cx-hint cx-pad">The TV list needs device access. Classes already set are listed below.</p>}
+      {manual && <label className="field cx-pad"><span>Copy this link by hand</span><input className="input" readOnly value={manual} onFocus={(e) => e.target.select()} /></label>}
+      <Table head={["TV", "Room", "Class", ""]} empty={devices ? "No TVs added yet." : "No TV has its own class."}>
+        {(devices ?? []).filter((d) => d.kind !== "cast-dongle").map((d) => <tr key={d.id} style={{ cursor: "default" }}><td><strong>{d.name}</strong></td><td>{d.roomNumber ?? <span className="muted">None. Set one under TVs.</span>}</td>
+          <td>{picker(`Class for ${d.name}`, ovr(d.id) ?? "", (v) => setTv(d.id, v || null), "Same as its room")}</td><td><button type="button" className="btn btn-sm" aria-label={"Copy the link for " + d.name} onClick={() => copyLink(tvLink(d))}>Copy TV link</button></td></tr>)
+          .concat(orphans.map((o) => <tr key={o.deviceId} style={{ cursor: "default" }}><td className="mono">{o.deviceId}</td><td>{devices ? "TV no longer listed" : "—"}</td><td>{className(o.tvClassId)}</td><td><button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => setTv(o.deviceId, null)}>Remove</button></td></tr>))}
+      </Table>
+    </Panel>
+  </>;
 }

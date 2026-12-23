@@ -4,14 +4,16 @@ The CSS files are the source of truth. Update this page when the tokens change.
 
 ## Principles
 
-- Calm, warm and hotel-like: paper tones, one brass accent, serif headlines.
-- Brass marks the primary action only.
+- Staff consoles look like network equipment software: a navy frame, white panels and dense tables. One blue marks the primary action.
+- Guest screens stay calm, warm and hotel-like: paper tones, brass and serif headlines.
 - Plain words. Say what happened and what to do next.
 - TV screens must read from across the room and work with a remote.
 
 ## Colours
 
-Defined in `cms/app/globals.css` and mirrored as `--ec-*` in `tv-landing/src/app.css`.
+The hotel console and the hub share one palette, set in `cms/app/console.css` and `cms/app/fleet/fleet.css`: frame `#142340`, menu `#1a2b4c`, page `#f5f5f8`, panel `#fff`, text `#232333`, secondary text `#666678`, line `#e3e3ec`, accent `#2451bd`.
+
+Guest screens use the tokens below, defined in `cms/app/globals.css` and mirrored as `--ec-*` in `tv-landing/src/app.css`.
 
 | Token | Value | Use |
 |---|---|---|
@@ -33,13 +35,16 @@ TV dark theme: `--ec-night` `#1c1e22`, `--ec-night-raised` `#26292e`, `--ec-on-n
 
 | Surface | Body | Headlines |
 |---|---|---|
-| Console | Inter | Iowan Old Style / Palatino |
+| Consoles | Inter | Inter |
+| Room iPad | Inter | Iowan Old Style / Palatino |
 | TV and guest pages | DM Sans | Newsreader |
 
 TV text uses `rem`. The base size rises to 20px at 1600px wide, 28px at 2560px and 40px at 3200px.
 
 ## Components
 
+- Consoles: every page comes from the list in `cms/app/lib/products.ts`. It gives the menu, title, note, search words and permission. See [the page map](CONSOLE.md).
+- Consoles: build pages from `Panel`, `Table`, `Text` and the drawer in `cms/app/components/gateway/kit.tsx`. A list goes in a table, and its editor opens in a drawer.
 - Console: reuse `.btn`, `.btn-primary`, `.field` and `.input`. Icons come from `lucide-react`.
 - Radius is 10px for cards and 8px for controls. Shadow is `--shadow`.
 - Styling is plain CSS and CSS modules. There is no Tailwind.
