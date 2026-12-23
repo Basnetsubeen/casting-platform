@@ -64,6 +64,7 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
 - [x] An image built from `security-gateway` (`592ba21`) passed every emulator boot check on 2026-12-23, with the attack checks and the hotel website check. Real network hardware is still untested
+- [x] An image built from `fleet-ai` (`7a29cd9`) on GitHub passed all 65 checks on 2026-12-23. It starts from a USB drive with UEFI, blocks the attack checks, restarts and resets from the button input, and starts the console menu. The light, button and serial port were emulated
 - [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
