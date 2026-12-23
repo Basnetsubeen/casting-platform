@@ -419,9 +419,9 @@ for i in $(seq 1 240); do
     echo "==> All 5 containers running after ~$((i * 5))s"
     break
   fi
-  if [[ "$i" -eq 240 ]]; then
-    echo "FAIL: fewer than 5 containers running after 20 minutes (got $RUNNING)" >&2
-    ssh "${SSH_OPTS[@]}" root@localhost "docker ps -a; df -h /" >&2 || true
+  if [[ "$i" -eq 240 ]] || ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-failed --quiet casting-platform-load-images"; then
+    echo "FAIL: fewer than 5 containers running after ~$((i * 5))s (got $RUNNING)" >&2
+    ssh "${SSH_OPTS[@]}" root@localhost "docker ps -a; docker images --no-trunc; df -h / /var/lib/docker; journalctl --no-pager -n 40 -u casting-platform-load-images -u casting-platform" >&2 || true
     exit 1
   fi
   sleep 5

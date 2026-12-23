@@ -258,7 +258,7 @@ stage="$LB_DIR/config/includes.chroot"
 for svc in backend cms tv-landing casting-proxy db; do
   tag="casting-platform/$svc:appliance"
   if [[ "$svc" == db ]]; then tag=postgres:16; fi
-  id=$(docker image inspect --format '{{.Id}}' "$tag")
+  id=$(bash "$REPO_ROOT/os-image/image-id.sh" "$stage/opt/casting-platform/images/$svc.tar")
   echo "$tag $id" > "$stage/opt/casting-platform/images/$svc.tar.id"
 done
 

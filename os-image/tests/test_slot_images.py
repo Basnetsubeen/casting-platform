@@ -1,7 +1,10 @@
 """Exercise the actual slot loader with an isolated image store and no Docker daemon."""
+import io
+import json
 import os
 import re
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +30,41 @@ case "$1" in
   *) exit 91 ;;
 esac
 """
+
+
+IMAGE_ID = Path(__file__).resolve().parents[1] / "image-id.sh"
+
+
+def saved_image(path, configs, mode="w"):
+    manifest = json.dumps([{"Config": c, "RepoTags": ["t:1"], "Layers": []} for c in configs],
+                          separators=(",", ":")).encode()
+    with tarfile.open(path, mode) as tar:
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(manifest)
+        tar.addfile(info, io.BytesIO(manifest))
+
+
+class ImageId(unittest.TestCase):
+    """The appliance's Docker names an image by its config, whatever ID the building Docker shows."""
+
+    def read(self, configs, mode="w"):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "x.tar"
+            saved_image(file, configs, mode)
+            return subprocess.run(["/bin/bash", str(IMAGE_ID), str(file)], capture_output=True, text=True)
+
+    def test_reads_the_config_digest_from_new_old_and_compressed_archives(self):
+        digest = "ab" * 32
+        for config, mode in [(f"blobs/sha256/{digest}", "w"), (f"{digest}.json", "w"),
+                             (f"blobs/sha256/{digest}", "w:gz")]:
+            result = self.read([config], mode)
+            self.assertEqual((result.returncode, result.stdout), (0, f"sha256:{digest}\n"), result.stderr)
+
+    def test_refuses_an_archive_without_exactly_one_image(self):
+        for configs in ([], ["blobs/sha256/short"], ["ab" * 32 + ".json", "cd" * 32 + ".json"]):
+            result = self.read(configs)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
 
 
 class SlotImages(unittest.TestCase):
@@ -97,17 +135,21 @@ test "$*" = 'down --timeout 20' && test ! -f failure
         docker.write_text("""#!/bin/sh
 case "$1" in
   build) : ;;
-  save) echo archive ;;
-  image) case "$4" in *Architecture*) echo amd64 ;; *) echo sha256:example ;; esac ;;
+  save) cat saved.tar ;;
+  image) case "$4" in *Architecture*) echo amd64 ;; *) echo sha256:builder-only-id ;; esac ;;
   *) exit 1 ;;
 esac
 """)
+        saved_image(self.root / "saved.tar", ["blobs/sha256/" + "ab" * 32])
         dest = self.root / "opt/casting-platform"
         (dest / "images").mkdir(parents=True)
         (dest / "docker-compose.yml").write_text('version: "3.8"\n')
         env = dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin", OS_CONSOLE_TLS="1")
         script = Path(__file__).resolve().parents[1] / "stage-catalog.sh"
-        subprocess.run(["/bin/bash", str(script), str(dest)], env=env, check=True)
+        subprocess.run(["/bin/bash", str(script), str(dest)], env=env, check=True, cwd=self.root)
+        for service in ("catalog-radius", "catalog-snmp", "catalog-pms", "console-tls"):
+            self.assertEqual((dest / f"images/{service}.tar.id").read_text(),
+                             f"casting-platform/{service}:appliance sha256:{'ab' * 32}\n")
         overlay = (dest / "docker-compose.override.yml").read_text()
         # Check the generated service blocks, independently of property order.
         services = overlay.split("\nservices:\n", 1)[1].split("\nvolumes:", 1)[0]

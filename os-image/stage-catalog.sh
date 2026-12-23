@@ -8,9 +8,9 @@ test -d "$dest/images"
 for service in radius snmp pms; do
   tag="casting-platform/catalog-$service:appliance"
   docker build --platform linux/amd64 --target "$service" -f "$root/deployment/services/Dockerfile" -t "$tag" "$root"
-  id=$(docker image inspect --format '{{.Id}}' "$tag")
   test "$(docker image inspect --format '{{.Architecture}}' "$tag")" = amd64
   docker save "$tag" | gzip -1 > "$dest/images/catalog-$service.tar"
+  id=$(bash "$root/os-image/image-id.sh" "$dest/images/catalog-$service.tar")
   echo "$tag $id" > "$dest/images/catalog-$service.tar.id"
 done
 # Debian Compose v1 supports per-container CPU and memory limits with format 2.4.
