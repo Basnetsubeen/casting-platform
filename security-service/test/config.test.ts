@@ -77,7 +77,7 @@ describe("firewall table", () => {
 describe("app rules", () => {
   test("block an app by every name it shows, on that network only", () => {
     const lines = appRules(policy({ networks: { port2: { mode: "block", apps: ["netflix"], sites: [] } } }), networks).trim().split("\n");
-    expect(lines.map((l) => l.split(" ").slice(0, 3).join(" "))).toEqual(
+    expect(lines.filter((l) => l.startsWith("drop")).map((l) => l.split(" ").slice(0, 3).join(" "))).toEqual(
       ["tls", "quic", "http", "dns"].map((p) => `drop ${p} 10.10.20.0/24`));
     expect(lines[0]).toContain("netflix\\.com");
     expect(lines[0]).toContain("metadata:app netflix, net port2;");
@@ -94,6 +94,15 @@ describe("app rules", () => {
     expect(text).toMatch(/alert tls any any -> any any .*tls\.sni; bsize:>0; flowbits:set,hotel\.named; noalert;/);
     expect(text).toMatch(/drop tls:client_hello_done 10\.10\.20\.0\/24 any .*flowbits:isnotset,hotel\.named;/);
     expect(text).toContain("captive\\.apple\\.com");
+  });
+  test("long UDP flows are handed back to the kernel, like encrypted TCP", () => {
+    const text = appRules(policy({ threats: "block" }), networks);
+    expect(text).toMatch(/^alert quic .*flow\.pkts:either,>20; bypass; noalert;/m);
+    expect(text).toMatch(/^alert udp .*flow\.pkts:either,>800; bypass; noalert;/m);
+  });
+  test("an allow-only network never hands back a QUIC flow that has not shown its name", () => {
+    const text = appRules(policy({ networks: { port5: { mode: "allow", apps: ["youtube"], sites: [] } } }), networks);
+    expect(text).toMatch(/^alert quic .*flowbits:isset,hotel\.named; flow\.pkts:either,>20; bypass;/m);
   });
   test("an app keeps its rule number whatever else is blocked, so the engine's report limit stays with it", () => {
     const sid = (apps: string[]) => /app tiktok, .*sid:(\d+)/.exec(appRules(policy({ networks: { port2: { mode: "block", apps, sites: [] } } }), networks))![1];

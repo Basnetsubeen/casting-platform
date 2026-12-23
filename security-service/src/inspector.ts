@@ -66,6 +66,7 @@ export class Inspector {
   /** Set while the engine loads changed rules: when it was asked, and the rules it had. */
   private reload: { at: number; from: string } | null = null;
   private lastTry = 0;
+  private revived = 0;
   private automatic: number[] = [];
   private readonly queues: number;
 
@@ -117,7 +118,7 @@ export class Inspector {
       ({ networks: this.networks, wans: this.wans } = networksOf(await this.readPorts()));
       if (!this.on) {
         await this.firewall();
-        if (this.active || (await this.runner.run("systemctl", ["is-active", "--quiet", UNIT])).code === 0)
+        if (this.active || await this.engineUp())
           await this.must("systemctl", ["stop", UNIT], 60_000);
         this.active = false;
         this.stats = this.reload = null;
@@ -131,6 +132,8 @@ export class Inspector {
       console.error(this.error);
     }
   }
+
+  private async engineUp() { return (await this.runner.run("systemctl", ["is-active", "--quiet", UNIT])).code === 0; }
 
   private async engine() {
     const { policy } = this.state;
@@ -152,13 +155,17 @@ export class Inspector {
     for (const name of rules.length || !changed.length ? rules : ["apps.rules"])
       await this.must(ENGINE, ["-T", "-c", config, "-S", path.join(changed.includes(name) ? check : live, name)], 120_000);
     for (const name of changed) await fs.rename(path.join(check, name), path.join(live, name));
-    const running = this.active || (await this.runner.run("systemctl", ["is-active", "--quiet", UNIT])).code === 0;
-    if (!this.active || !running || changed.includes("suricata.yaml") || changed.includes("env")) {
+    // After a restart of this service a healthy engine keeps running and reconnects by itself.
+    const running = await this.engineUp();
+    if (running && !this.active) this.startedAt = this.opts.now();
+    this.active = true;
+    if (!running || changed.includes("suricata.yaml") || changed.includes("env")) {
       this.stats = this.reload = null;
       this.startedAt = this.opts.now();
+      // systemd counts these restarts as crashes and would refuse the sixth within five minutes.
+      await this.runner.run("systemctl", ["reset-failed", UNIT]);
       await this.must("systemctl", ["restart", UNIT], 120_000);
       this.startedAt = this.opts.now();
-      this.active = true;
     } else if (rules.length) {
       // The engine answers at once and loads in the background. Its reports say which rules it uses.
       this.reload = { at: this.opts.now(), from: this.stats?.version ?? "" };
@@ -227,7 +234,11 @@ export class Inspector {
     await this.serial(async () => {
       const { networks, wans } = networksOf(await this.readPorts());
       const moved = JSON.stringify([networks, wans]) !== JSON.stringify([this.networks, this.wans]);
-      if (moved || (await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"])).code !== 0) await this.apply();
+      // systemd restarts a crashed engine five times. After that, one try every ten minutes.
+      const now = this.opts.now();
+      const revive = this.status().state === "down" && now - this.revived >= 10 * 60_000 && !(await this.engineUp());
+      if (revive) this.revived = now;
+      if (moved || revive || (await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"])).code !== 0) await this.apply();
       const before = this.state.isolated.length;
       this.state.isolated = this.state.isolated.filter((d) => d.until > this.opts.now());
       if (before !== this.state.isolated.length) await this.save();

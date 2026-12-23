@@ -54,8 +54,15 @@ export function appRules(policy: Policy, networks: Network[]): string {
       for (const [proto, field] of NAMES) add(proto, "any", "site", `flow:to_server; ${field}; pcre:${pattern(part)};`);
   }
   // engine-config.ts runs alerts before drops, so these have marked the connection by the time a drop looks.
-  if (lines.some((l) => l.includes("hotel.named")))
+  const named = lines.some((l) => l.includes("hotel.named"));
+  if (named)
     for (const [i, [proto, field]] of NAMES.entries())
       if (proto !== "dns") lines.push(`alert ${proto} any any -> any any (msg:"Name seen"; flow:to_server; ${field}; bsize:>0; flowbits:set,hotel.named; noalert; sid:${8_999_000 + i}; rev:1;)`);
+  // Video over QUIC is encrypted after its first packets, and TCP is only read to 1 MiB. Past those points the
+  // kernel forwards the flow by itself. Without this, most of the processor would go on unreadable packets.
+  // Where a flow must show its name, it isn't handed over until it has.
+  if (lines.length || policy.threats !== "off")
+    for (const [i, [proto, packets]] of [["quic", 20], ["udp", 800]].entries())
+      lines.push(`alert ${proto} $HOME_NET any -> any any (msg:"Offload"; ${named && proto === "quic" ? "flowbits:isset,hotel.named; " : ""}flow.pkts:either,>${packets}; bypass; noalert; sid:${8_999_010 + i}; rev:1;)`);
   return lines.join("\n") + (lines.length ? "\n" : "");
 }

@@ -255,6 +255,25 @@ LEASES=/var/lib/portal-service/dnsmasq.leases
 FOUND=$(ssh "${SSH_OPTS[@]}" root@localhost "echo '9999999999 02:00:0a:0a:14:50 10.10.20.80 printer *' >> $LEASES; curl -s --unix-socket $PS_SOCK 'http://localhost/lookup?mac=02:00:0A:0A:14:50'; sed -i '/02:00:0a:0a:14:50/d' $LEASES" 2>/dev/null || true)
 [[ "$FOUND" == '{"ip":"10.10.20.80"}' ]] && echo "PASS: portal-service finds the guest IP an allowed device leases" \
   || { echo "FAIL: MAC lookup answered '$FOUND'" >&2; exit 1; }
+
+echo "==> Checking security-service: off by default, app rules start the engine, off removes it"
+# App rules only: the threat list needs internet access and more memory than this machine has.
+SEC=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+api() { curl -s -m 20 --unix-socket /run/security-service/security.sock "$@"; }
+state() { api http://localhost/status | grep -o '"state":"[a-z]*","applying":[a-z]*'; }
+wait_for() { for i in $(seq 60); do [ "$(state)" = "\"state\":\"$1\",\"applying\":false" ] && return 0; sleep 2; done; return 1; }
+queues() { nft list table inet hotelgw_security 2>/dev/null | grep -c queue; }
+for i in $(seq 12); do api http://localhost/health | grep -q '"ok":true' && break; sleep 5; done
+api http://localhost/health | grep -q '"ok":true' && echo health
+wait_for off && [ "$(queues)" = 0 ] && ! systemctl is-active --quiet security-engine && echo idle
+api -X PUT -H 'content-type: application/json' -d '{"networks":{"port2":{"mode":"block","apps":["netflix"],"sites":[]}}}' http://localhost/policy >/dev/null
+wait_for running && [ "$(queues)" -gt 0 ] && [ "$(ps -o user= -C Suricata-Main | sort -u)" = security-engine ] && echo running
+api -X PUT -H 'content-type: application/json' -d '{}' http://localhost/policy >/dev/null
+wait_for off && [ "$(queues)" = 0 ] && ! systemctl is-active --quiet security-engine && echo stopped
+EOF
+)
+[ "$(echo $SEC)" = "health idle running stopped" ] && echo "PASS: security-service is off by default, inspects when an app is blocked, and stops cleanly" \
+  || { echo "FAIL: security-service only reached '$(echo $SEC)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u security-service -u security-engine --no-pager -l | tail -40" >&2 || true; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"role\":\"HOTSPOT\",\"mode\":\"ACCESS\",\"vlanIds\":[20]}' http://localhost/ports/port2" >/dev/null \
   || { echo "FAIL: re-applying port2 via network-config-service failed" >&2; exit 1; }
 # Up to 3 looks, each reported, to tell a real gap in the set from a failed ssh call.

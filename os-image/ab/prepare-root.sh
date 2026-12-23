@@ -128,6 +128,19 @@ After=systemd-tmpfiles-setup.service
 StateDirectory=
 ReadWritePaths=/srv/casting/casting-monitor
 EOF
+# Security settings follow the same pattern, because older state images have no folder for them.
+printf 'd /srv/casting/security-service 0755 root root -\n' > "$root/etc/tmpfiles.d/security-service.conf"
+ln -sT /srv/casting/security-service "$root/var/lib/security-service"
+install -d "$root/etc/systemd/system/security-service.service.d"
+cat > "$root/etc/systemd/system/security-service.service.d/state.conf" <<'EOF'
+[Unit]
+RequiresMountsFor=/srv/casting
+After=systemd-tmpfiles-setup.service
+
+[Service]
+StateDirectory=
+ReadWritePaths=/srv/casting/security-service
+EOF
 case "${CASTING_SSH_KEX:-default}" in
   default) ;;
   hybrid)

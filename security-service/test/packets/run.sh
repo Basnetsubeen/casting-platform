@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps" or "threats".
+# Runs inside a container started by ../packets.sh: "apps", "threats" or "speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -17,6 +17,21 @@ settle() { for _ in $(seq 60); do s=$(get /status 'd["applying"], d["state"]'); 
 policy() { api PUT /policy "$1" >/dev/null; settle "${2:-running}"; }
 
 cp /opt/security-service/deploy/*.service /etc/systemd/system/; systemctl daemon-reload; systemctl start security-service; sleep 2
+if [ "$1" = speed ]; then
+  # Worst case (a plain stream the engine must read in full) against encrypted downloads (offloaded after the handshake).
+  ip netns exec net iperf3 -s -D; big() { ip netns exec guest curl -sk -m 20 -o /dev/null -w '%{size_download} %{time_total}\n' --connect-to ::198.51.100.9 https://www.example.org/big; }
+  cpu() { systemctl show -p CPUUsageNSec --value security-engine | grep -E '^[0-9]+$' || echo 0; }
+  measure() {
+    a=$(cpu); r=$(ip netns exec guest iperf3 -c 198.51.100.9 -P 4 -t 8 -J ${2:-} | python3 -c 'import json,sys; e=json.load(sys.stdin)["end"]; print(e.get("sum_received", e.get("sum"))["bits_per_second"]/1e6)'); b=$(cpu)
+    python3 -c "m=float('$r'); c=($b-$a)/8e9; print(f'$1: {m:.0f} Mbps, engine used {c:.2f} cores' + (f', {m/c:.0f} Mbps per core' if c > .02 else ''))"
+  }
+  sleep 1; measure "inspection off, plain stream"
+  policy '{"networks":{"port2":{"mode":"block","apps":["netflix","tiktok"],"sites":[]}}}'; measure "app rules, plain stream"
+  policy '{"threats":"block","networks":{"port2":{"mode":"block","apps":["netflix","tiktok"],"sites":[]}}}'; measure "all rules, plain stream"
+  a=$(cpu); n=0; end=$((SECONDS+6)); while [ $SECONDS -lt $end ]; do big >/tmp/big; n=$((n+1)); done; b=$(cpu)
+  python3 -c "import re; s,t=map(float,open('/tmp/big').read().split()); print(f'all rules, encrypted downloads: {$n} files of {s/1e6:.0f} MB, engine used {($b-$a)/6e9:.2f} cores for {$n*s*8/6e6:.0f} Mbps')"
+  grep -c processor /proc/cpuinfo | sed 's/$/ processors on this computer/'; exit 0
+fi
 want "off until someone turns it on" "$(get /status 'd["state"]')" off
 want "nothing blocked while off" "$(page guest https://www.netflix.com/)" 200
 
@@ -50,7 +65,11 @@ want "office: other ports blocked" "$(ip netns exec office ping -c1 -W2 198.51.1
 policy '{"networks":{"port2":{"mode":"block","apps":["tiktok"],"sites":[]}}}'
 want "after a change: new app blocked" "$(page guest https://www.tiktok.com/)" 000
 want "after a change: old app works" "$(page guest https://www.netflix.com/)" 200
+quic guest www.example.org >/dev/null; want "QUIC is offloaded once its name is known" "$(conntrack -L -p udp --dport 443 2>/dev/null | grep -c 'mark=2147483648' | sed 's/^[1-9].*/yes/')" yes
 want "finished encrypted connections are offloaded" "$(conntrack -L 2>/dev/null | grep -c 'mark=2147483648' | sed 's/^[1-9].*/yes/')" yes
+PID=$(systemctl show -p MainPID --value security-engine); systemctl restart security-service; sleep 2; settle running
+want "service restart: same engine keeps running" "$(systemctl show -p MainPID --value security-engine)" "$PID"
+want "service restart: still blocking" "$(page guest https://www.tiktok.com/)" 000
 sleep 1; want "blocked apps are counted" "$(get /events 'sorted({a["app"] for a in d["apps"]})')" "['netflix', 'other', 'site', 'tiktok']"
 want "blocked apps never name a device" "$(api GET /events | grep -c '10\.10')" 0
 
@@ -84,5 +103,9 @@ want "engine stopped, hotel chose to block: no internet" "$(page guest https://w
 api PUT /policy '{}' >/dev/null; settle off
 want "turned off: internet returns" "$(page guest https://www.example.org/)" 200
 systemctl is-active -q security-engine && { echo "FAIL engine still runs"; FAILED=1; } || echo "PASS engine stopped when not needed"
+fi
+if [ "$1" = apps ]; then
+  for _ in 1 2 3 4 5 6; do api PUT /policy '{}' >/dev/null; settle off; policy '{"networks":{"port2":{"mode":"block","apps":["netflix"],"sites":[]}}}'; done
+  want "off and on six times: still blocking" "$(page guest https://www.netflix.com/)" 000
 fi
 exit $FAILED

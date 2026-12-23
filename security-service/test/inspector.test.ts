@@ -10,12 +10,13 @@ const threat = (sid: number) => `alert tcp $HOME_NET any -> $EXTERNAL_NET any (m
 const feed = (n: number) => Array.from({ length: n }, (_, i) => threat(2_000_001 + i)).join("\n");
 const blockNetflix = { networks: { port2: { mode: "block", apps: ["netflix"], sites: [] } } };
 
-let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, inspector: Inspector;
+let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, up: boolean, inspector: Inspector;
 const make = () => new Inspector({
   run: async (cmd, args) => {
     const line = [cmd, ...args].join(" ");
     calls.push(line);
-    const code = fail?.test(line) ? 1 : 0;
+    const code = fail?.test(line) || (line.includes("is-active") && !up) ? 1 : 0;
+    if (!code && /systemctl (restart|stop)/.test(line)) up = cmd === "systemctl" && args[0] === "restart";
     const stdout = cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "";
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
@@ -27,7 +28,7 @@ const alert = (over: object = {}, inner: object = {}) => JSON.stringify({ event_
   alert: { action: "blocked", signature_id: 2_000_001, signature: "ET MALWARE T", category: "A Network Trojan was detected", metadata: { signature_severity: ["Major"], confidence: ["High"] }, ...inner } });
 
 beforeEach(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "sec-")); calls = []; fail = null; now = 1_800_000_000_000; rules = feed(6000); downloads = 0;
+  dir = mkdtempSync(path.join(tmpdir(), "sec-")); calls = []; fail = null; now = 1_800_000_000_000; rules = feed(6000); downloads = 0; up = false;
   ports = [{ role: "WAN", interfaceName: "port1" }, { role: "HOTSPOT", interfaceName: "port2", subnet: "10.10.20.0/24" }];
   inspector = make();
   await inspector.start();
@@ -100,6 +101,31 @@ describe("health", () => {
     expect(inspector.status().state).toBe("running");
     now += 60_000;
     expect(inspector.status().state).toBe("down");
+  });
+  test("restarting this service leaves a healthy engine alone", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle(); await inspector.onEvent(stats());
+    const before = ran("restart security-engine");
+    const next = make();
+    await next.start();
+    expect(ran("restart security-engine")).toBe(before);
+    expect(next.status().state).toBe("starting");
+    await next.onEvent(stats());
+    expect(next.status().state).toBe("running");
+  });
+  test("an engine systemd gave up on is tried again, ten minutes apart", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle(); await inspector.onEvent(stats());
+    up = false; inspector.engineGone(); calls = [];
+    await inspector.tick();
+    expect(ran("restart security-engine")).toBe(0);
+    fail = /restart security-engine/;
+    for (let minute = 0; minute < 24; minute++) { now += 60_000; await inspector.tick(); }
+    expect(ran("restart security-engine")).toBe(3);
+  });
+  test("staff can switch it off and on as often as they like", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle();
+    const order = ["reset-failed security-engine", "restart security-engine"].map((c) => calls.findIndex((l) => l.includes(c)));
+    expect(order[0]).toBeGreaterThanOrEqual(0);
+    expect(order[1]).toBeGreaterThan(order[0]);
   });
   test("a crash shows at once", async () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle(); await inspector.onEvent(stats());
