@@ -14,6 +14,7 @@ const page = (load: Load, props: object = {}, name = "default") => {
 };
 const devices: Load = () => import("../DevicesWorkspace"), overview: Load = () => import("./overviews"), content: Load = () => import("./content");
 
+const headend: Load = () => import("../iptv/Headend");
 const PAGES: Record<string, React.ComponentType<object>> = {
   "casting/": page(overview, {}, "CastingOverview"),
   "casting/chromecasts": page(devices, { view: "list", only: "cast" }),
@@ -31,6 +32,10 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "iptv/classes": page(content, { kind: "class" }, "TvDesign"),
   "iptv/themes": page(content, { kind: "theme" }, "TvDesign"),
   "iptv/channels": page(content, {}, "Channels"),
+  "iptv/headend": page(headend, {}, "Signals"),
+  "iptv/headend-channels": page(headend, {}, "Lineup"),
+  "iptv/headend-cards": page(headend, {}, "Cards"),
+  "iptv/headend-output": page(headend, {}, "OutputPage"),
   "iptv/announcements": page(content, {}, "Announcements"),
   "iptv/menus": page(content, {}, "Menus"),
   "iptv/services": page(content, {}, "Services"),

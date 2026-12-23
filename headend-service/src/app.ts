@@ -14,7 +14,8 @@ export type Host = {
   tuners: () => Promise<Tuner[]>;
   version: () => string | null;
   save: (c: Config) => Promise<void>;
-  look: (tuner: { adapter: number; frontend: number }, t: Tuning) => Promise<Mux | null>;
+  /** Gives the tuner back within a moment once `stopped` says so. */
+  look: (tuner: { adapter: number; frontend: number }, t: Tuning, stopped: () => boolean) => Promise<Mux | null>;
   ctl: (socket: string, ...command: string[]) => Promise<Asked>;
 };
 
@@ -65,10 +66,15 @@ export function buildApp(host: Host) {
     if (!list.length) return reply.badRequest("That tuner can't receive this kind of signal.");
     const state: ScanState = { running: true, tuner: { adapter, frontend }, done: 0, total: list.length, found: [], startedAt: new Date().toISOString(), stopped: false };
     search = state;
-    void scan(state, list, !!from, (t) => host.look({ adapter, frontend }, t)).catch(() => { state.running = false; state.stopped = true; });
+    void scan(state, list, !!from, (t) => host.look({ adapter, frontend }, t, () => state.stopped)).catch(() => { state.running = false; state.stopped = true; });
     return reply.code(202).send(state);
   });
-  app.delete("/scan", async (_req, reply) => { if (search) search.stopped = true; return { stopping: !!search?.running }; });
+  app.delete("/scan", async () => {
+    if (search) search.stopped = true;
+    // Answer once the tuner is free, so it can be used straight away.
+    for (let i = 0; search?.running && i < 30; i++) await new Promise((r) => setTimeout(r, 100));
+    return { stopping: !!search?.running };
+  });
 
   app.post<{ Params: { id: string } }>("/inputs/:id/cam", async (req, reply) => {
     const parsed = camBody.safeParse(req.body);

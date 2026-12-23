@@ -7,6 +7,7 @@ import { Runner } from "./hls/dist/runner.js";
 import { buildApp as hlsApp } from "./hls/dist/app.js";
 import { Prober, dgramJoin } from "./probe/dist/probe.js";
 import { buildApp as probeApp } from "./probe/dist/app.js";
+import { headend } from "./headend.mjs";
 
 if (Object.values(networkInterfaces()).flat().some(ip => !ip.internal)) {
   throw new Error("The local IPTV simulator requires network_mode none");
@@ -70,7 +71,8 @@ class LocalRunner extends Runner {
 const probe=new LocalProbe({join:dgramJoin});
 const runner=new LocalRunner({root:"/tmp/streams",maxChannels:4,ifaceAddress:()=>"127.0.0.1",
   encoder:{encoder:"software",reason:"Local IPTV simulator · synthetic TV and radio on isolated loopback. Saved hotel interfaces are not used."}});
-const services=[[probeApp(probe),"/run/iptv-probe/probe.sock"],[hlsApp(runner),"/run/iptv-hls/hls.sock"]];
+const tv=await headend(sender);
+const services=[[tv.app,"/run/headend-service/headend.sock"],[probeApp(probe),"/run/iptv-probe/probe.sock"],[hlsApp(runner),"/run/iptv-hls/hls.sock"]];
 for(const [app,path] of services){
   rmSync(path,{force:true});
   await app.listen({path});
@@ -82,6 +84,7 @@ async function shutdown(code){
   stopping=true;
   probe.stop();
   for(const child of encoders)child.kill();
+  await tv.stop();
   sender.close();
   await Promise.all(services.map(([app])=>app.close()));
   await runner.stopAll();

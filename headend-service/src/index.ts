@@ -36,7 +36,7 @@ async function tuners(): Promise<Tuner[]> {
 }
 
 /** Tunes a free tuner to one frequency and lists what is there. Null when nothing locks. */
-async function look(tuner: { adapter: number; frontend: number }, t: Tuning): Promise<Mux | null> {
+async function look(tuner: { adapter: number; frontend: number }, t: Tuning, stopped: () => boolean): Promise<Mux | null> {
   const files = { config: path.join(work, "scan.conf"), socket: path.join(work, "scan.sock") };
   await fs.writeFile(files.config, ""); await share(files.config); await fs.rm(files.socket, { force: true });
   const child = run([...tuneArgs(tuner.adapter, tuner.frontend, t), "-c", files.config, "-r", files.socket, "-x", "xml", "-w", "-q", "-q"]);
@@ -53,7 +53,7 @@ async function look(tuner: { adapter: number; frontend: number }, t: Tuning): Pr
   });
   child.stderr!.resume();
   child.once("exit", () => { ended = true; }); child.once("error", () => { ended = true; });
-  const wait = async (ms: number, until: () => boolean) => { const end = Date.now() + ms; while (!ended && Date.now() < end && !until()) await new Promise((r) => setTimeout(r, 200)); };
+  const wait = async (ms: number, until: () => boolean) => { const end = Date.now() + ms; while (!ended && !stopped() && Date.now() < end && !until()) await new Promise((r) => setTimeout(r, 200)); };
   await wait(4_000, () => locked);
   const complete = () => { const v = tables.view(); return v.services.length > 0 && v.networkId !== null && v.others.length > 0 && v.services.every((s) => s.pids.length > 0); };
   // Networks repeat their own list only every ten seconds.

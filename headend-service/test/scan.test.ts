@@ -1,3 +1,5 @@
+import { buildApp } from "../src/app.js";
+import type { Engine } from "../src/engine.js";
 import { expect, it } from "vitest";
 import { readMenu } from "../src/cam.js";
 import { tuning, type Tuning } from "../src/config.js";
@@ -46,4 +48,17 @@ it("reads the card's own screens", () => {
   expect(readMenu({ code: 0, text: "Rights\n\nSport until 2027\nBottom\n(0 to cancel)\n" })).toEqual({ kind: "list", title: "Rights", lines: ["Sport until 2027", "Bottom"] });
   expect(readMenu({ code: 253, text: "Enter PIN\n(empty to cancel)\n" })).toEqual({ kind: "question", title: "Enter PIN", hidden: true });
   expect(readMenu({ code: 252, text: "" })).toEqual({ kind: "waiting" });
+});
+
+it("frees the tuner as soon as a search is stopped, so what it found can be added", async () => {
+  const engine = { config: { inputs: [] }, apply: async () => {}, status: () => ({}) } as unknown as Engine;
+  const app = buildApp({ engine, version: () => "3.4", save: async () => {}, ctl: async () => ({ code: 0, text: "" }), tuners: async () => [{ adapter: 0, frontend: 0, name: "T", systems: ["DVBT"], cardSlot: false }],
+    // A frequency that never answers, given up only when told to.
+    look: async (_t, _f, stopped) => { while (!stopped()) await new Promise((r) => setTimeout(r, 5)); return null; } });
+  expect((await app.inject({ method: "POST", url: "/scan", payload: { adapter: 0, plan: "europe" } })).statusCode).toBe(202);
+  const put = () => app.inject({ method: "PUT", url: "/config", payload: { revision: "1", output: { interfaceName: null }, services: [], inputs: [{ id: "a", name: "A", enabled: true, source: { type: "tuner", adapter: 0, tuning: { system: "DVBT", frequency: 578_000 } } }] } });
+  expect((await put()).statusCode).toBe(409);
+  expect((await app.inject({ method: "DELETE", url: "/scan" })).json()).toEqual({ stopping: false });
+  expect((await put()).statusCode).toBe(200);
+  await app.close();
 });
