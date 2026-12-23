@@ -74,6 +74,8 @@ import { registerIptvRoutes } from "./iptv/routes.js";
 import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
 import { registerIptvPlayback, IptvPlaybackDiagnostics } from "./iptv/playback.js";
+import { registerIptvExport } from "./iptv/export.js";
+import { registerHeadend } from "./iptv/headend.js";
 import { registerIptvHls } from "./iptv/hls-routes.js";
 
 const app = Fastify({ logger: true });
@@ -108,6 +110,7 @@ const portalServiceUrl = process.env.PORTAL_SERVICE_URL || undefined;
 const pmsServiceSocketPath = process.env.PMS_SERVICE_SOCKET_PATH ?? "/run/pms-service/pms.sock";
 const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
 const securityService = { socketPath: process.env.SECURITY_SERVICE_SOCKET_PATH ?? "/run/security-service/security.sock", url: process.env.SECURITY_SERVICE_URL || undefined };
+const headendService = { socketPath: process.env.HEADEND_SOCKET_PATH ?? "/run/headend-service/headend.sock", url: process.env.HEADEND_SERVICE_URL || undefined };
 const deviceStatus = { socketPath: process.env.DEVICE_STATUS_SOCKET_PATH ?? "/run/device-status/status.sock", url: process.env.DEVICE_STATUS_URL || undefined };
 
 const roomCreateSchema = z.object({
@@ -423,6 +426,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "security-service", socket: securityService.socketPath, url: securityService.url, path: "/status" },
   { name: "device-status", socket: deviceStatus.socketPath, url: deviceStatus.url, path: "/status" },
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
+  { name: "headend-service", socket: headendService.socketPath, url: headendService.url, path: "/status" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
 ], now), alertEmail.run, journeys, async (snapshot,now) => ({
   pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
@@ -431,6 +435,8 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
 }));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
+registerIptvExport(app, prisma);
+registerHeadend(app, prisma, headendService, () => void iptvHealth.refreshTargets().catch(() => {})).start();
 const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
 startReporter(
   app, prisma,

@@ -337,6 +337,12 @@ done
 [ -n "$HLS_OK" ] && echo "PASS: iptv-hls is active, /status answers over its socket and ffmpeg runs" \
   || { echo "FAIL: iptv-hls is not active, its socket did not answer, or ffmpeg is missing. Last attempt:" >&2; echo "$HLS_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u iptv-hls --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking headend-service answers and its receiver program is installed"
+HE_LAST=$(ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 12); do curl -sf --unix-socket /run/headend-service/headend.sock http://localhost/status && break; sleep 5; done; [ "$(stat -c %a:%u /run/headend-service/headend.sock)" = 600:0 ] && command -v dvblast dvblastctl dvb-fe-tool' 2>&1 || true)
+echo "$HE_LAST" | grep -qE '"engine":"[^"]+"' && echo "$HE_LAST" | grep -q dvb-fe-tool \
+  && echo "PASS: headend-service answers on its root-only socket and finds its receiver program" \
+  || { echo "FAIL: headend-service did not answer or its programs are missing:" >&2; echo "$HE_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u headend-service --no-pager -l | tail -30" >&2 || true; exit 1; }
+
 echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
 HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
 if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \

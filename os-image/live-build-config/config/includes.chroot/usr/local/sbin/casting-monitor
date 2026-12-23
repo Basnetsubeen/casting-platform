@@ -23,6 +23,7 @@ SOCKETS = {
     "device-status": ("device-status/status.sock", "/health", "ok"),
     "iptv-probe": ("iptv-probe/probe.sock", "/results", "results"),
     "iptv-hls": ("iptv-hls/hls.sock", "/status", "running"),
+    "headend-service": ("headend-service/headend.sock", "/status", "services"),
     "pms-service": ("pms-service/pms.sock", "/status", "state"),
 }
 WEB = {"backend": (4000, "/health"), "casting-proxy": (4100, "/health"),
