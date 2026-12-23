@@ -95,6 +95,10 @@ describe("app rules", () => {
     expect(text).toMatch(/drop tls:client_hello_done 10\.10\.20\.0\/24 any .*flowbits:isnotset,hotel\.named;/);
     expect(text).toContain("captive\\.apple\\.com");
   });
+  test("an app keeps its rule number whatever else is blocked, so the engine's report limit stays with it", () => {
+    const sid = (apps: string[]) => /app tiktok, .*sid:(\d+)/.exec(appRules(policy({ networks: { port2: { mode: "block", apps, sites: [] } } }), networks))![1];
+    expect(sid(["tiktok"])).toBe(sid(["netflix", "tiktok"]));
+  });
   test("a removed network is ignored, and every rule has its own number", () => {
     const text = appRules(policy({ networks: {
       gone: { mode: "block", apps: ["netflix"], sites: [] },

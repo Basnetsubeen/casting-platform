@@ -51,7 +51,8 @@ policy '{"networks":{"port2":{"mode":"block","apps":["tiktok"],"sites":[]}}}'
 want "after a change: new app blocked" "$(page guest https://www.tiktok.com/)" 000
 want "after a change: old app works" "$(page guest https://www.netflix.com/)" 200
 want "finished encrypted connections are offloaded" "$(conntrack -L 2>/dev/null | grep -c 'mark=2147483648' | sed 's/^[1-9].*/yes/')" yes
-sleep 1; want "blocked apps are totals without a device" "$(get /events '"10.10" not in json.dumps(d) and {a["app"] for a in d["apps"]} == {"netflix","site","other","tiktok"}')" True
+sleep 1; want "blocked apps are counted" "$(get /events 'sorted({a["app"] for a in d["apps"]})')" "['netflix', 'other', 'site', 'tiktok']"
+want "blocked apps never name a device" "$(api GET /events | grep -c '10\.10')" 0
 
 else
 curl -sf -m 60 -o /tmp/probe.tar.gz https://rules.emergingthreats.net/open/suricata-8.0.0/emerging.rules.tar.gz || echo "FAIL could not download the rules"

@@ -15,12 +15,20 @@ function chunks<T>(list: T[], size: number): T[][] {
 /** Engine rules that block or allow apps and websites on each network. */
 export function appRules(policy: Policy, networks: Network[]): string {
   const lines: string[] = [];
-  let sid = 9_000_000;
-  for (const net of networks) {
+  // The engine limits reports by rule number, so an app keeps its number when others are added or removed.
+  const used = new Map<number, number>();
+  const sid = (net: number, app: string) => {
+    const known = CATALOG.findIndex((a) => a.id === app);
+    const first = 9_000_000 + net * 10_000 + (known >= 0 ? known : CATALOG.length + (app === "site" ? 0 : 1)) * 20;
+    const next = used.get(first) ?? first;
+    used.set(first, next + 1);
+    return next;
+  };
+  for (const [position, net] of networks.entries()) {
     const chosen = policy.networks[net.id];
     if (!chosen) continue;
     const rule = (path: string, app: string, match: string) =>
-      lines.push(`drop ${path} (msg:"App control"; ${match} ${LOG_ONCE} metadata:app ${app}, net ${net.id}; sid:${++sid}; rev:1;)`);
+      lines.push(`drop ${path} (msg:"App control"; ${match} ${LOG_ONCE} metadata:app ${app}, net ${net.id}; sid:${sid(position, app)}; rev:1;)`);
     const add = (proto: string, port: string, app: string, match: string) => rule(`${proto} ${net.subnet} any -> any ${port}`, app, match);
     const apps = CATALOG.filter((a) => chosen.apps.includes(a.id));
     if (chosen.mode === "allow") {
@@ -47,7 +55,7 @@ export function appRules(policy: Policy, networks: Network[]): string {
   }
   // engine-config.ts runs alerts before drops, so these have marked the connection by the time a drop looks.
   if (lines.some((l) => l.includes("hotel.named")))
-    for (const [proto, field] of NAMES)
-      if (proto !== "dns") lines.push(`alert ${proto} any any -> any any (msg:"Name seen"; flow:to_server; ${field}; bsize:>0; flowbits:set,hotel.named; noalert; sid:${++sid}; rev:1;)`);
+    for (const [i, [proto, field]] of NAMES.entries())
+      if (proto !== "dns") lines.push(`alert ${proto} any any -> any any (msg:"Name seen"; flow:to_server; ${field}; bsize:>0; flowbits:set,hotel.named; noalert; sid:${8_999_000 + i}; rev:1;)`);
   return lines.join("\n") + (lines.length ? "\n" : "");
 }
