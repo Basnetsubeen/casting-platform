@@ -13,6 +13,8 @@ import { z } from "zod";
 export { hotelId };
 const room = z.string().min(1).max(128);
 const stamp = z.string().datetime().nullable();
+const detail = z.string().min(1).max(80).regex(/^[^\u0000-\u001f\u007f]*$/).optional();
+const count = z.number().int().min(0).max(100000);
 const device = z
   .object({
     id: z.guid(),
@@ -22,6 +24,9 @@ const device = z
     status: z.enum(["online", "degraded", "offline", "unknown"]),
     checked: stamp,
     seen: stamp,
+    brand: detail,
+    model: detail,
+    firmware: detail,
   })
   .strict();
 const control = z
@@ -82,6 +87,8 @@ export const report = z
       .max(5000),
     devices: z.array(device).max(15000).nullable(),
     controls: z.array(control).max(35000),
+    // Devices staff entered that have not arrived, and devices that arrived without being entered.
+    setup: z.object({ expected: count, waiting: count }).strict().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -147,6 +154,7 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
       controls,
       ...(input.configuration ? { configuration: input.configuration } : {}),
       ...(input.alerts ? { alerts: input.alerts } : {}),
+      ...(input.setup ? { setup: input.setup } : {}),
     },
     rooms: rooms.length,
     inactive: rooms.filter((r) => !r.active).length,

@@ -52,6 +52,16 @@ describe("central monitoring", () => {
     expect(report.safeParse({ ...sample, devices: [device, device] }).success).toBe(false);
     expect(report.safeParse({ ...sample, devices: [source] }).success).toBe(false);
   });
+  it("shares brand, model and firmware only with a hub that asks, never serial, MAC or address", () => {
+    const source = { ...device, roomNumber: "101", ip: "192.0.2.1", mac: "AA:BB:CC:00:00:01", serial: "s", brand: "LG", model: " 55US" + "x".repeat(200), firmware: "1\u0000",
+      state: { status: "online", lastChecked: captured, lastSeen: captured } };
+    expect(projectDevices([source])).toEqual([device]);
+    const [out] = projectDevices([source], true);
+    expect(out).toMatchObject({ ...device, brand: "LG", firmware: "1" });
+    expect(Object.keys(out).sort()).toEqual([...Object.keys(device), "brand", "firmware", "model"].sort());
+    expect(report.safeParse({ ...sample, devices: [out], setup: { expected: 2, waiting: 1 } }).success).toBe(true);
+    expect(inventory({ ...sample, setup: { expected: 2, waiting: 1 } }).inventory).toMatchObject({ setup: { expected: 2, waiting: 1 } });
+  });
   it("keeps missing inventories unknown and counts stale observations separately", () => {
     const state = inventory(
       {
