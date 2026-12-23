@@ -36,11 +36,32 @@ export const captureSchema = z.object({
   address: z.ipv4().optional(),
 }).strict();
 
-/**
- * 54 bytes hold the Ethernet, IP and TCP headers. For UDP that leaves 12 bytes, which is a DNS header without the name.
- * So no page, name or password is recorded.
- * 20,000 packets of that size stay under 2 MB.
- */
+/** Cuts every packet of a recording right after its header, so no page, name or password is ever saved. */
+export function headersOnly(pcap: Buffer): Buffer {
+  if (pcap.length < 24 || pcap.readUInt32LE(0) !== 0xa1b2c3d4) throw Error("not a recording");
+  const out = [pcap.subarray(0, 24)];
+  for (let at = 24; at + 16 <= pcap.length; ) {
+    const size = pcap.readUInt32LE(at + 8), frame = pcap.subarray(at + 16, at + 16 + size);
+    if (frame.length < size) break; // The recording stopped in the middle of a packet.
+    let start = 14;
+    while (size >= start + 4 && frame.readUInt16BE(start - 2) === 0x8100) start += 4;
+    const type = size >= start ? frame.readUInt16BE(start - 2) : 0;
+    let keep = type === 0x0806 ? size : start;
+    if (type === 0x86dd) keep = start + 40;
+    if (type === 0x0800) {
+      const ip = start + (size > start ? (frame[start] & 15) * 4 : 0), protocol = size > start + 9 ? frame[start + 9] : 0;
+      keep = ip + (protocol === 6 ? (size > ip + 12 ? (frame[ip + 12] >> 4) * 4 : 0) : protocol === 17 || protocol === 1 ? 8 : 0);
+    }
+    const header = Buffer.from(pcap.subarray(at, at + 16));
+    keep = Math.min(keep, size);
+    header.writeUInt32LE(keep, 8);
+    out.push(header, frame.subarray(0, keep));
+    at += 16 + size;
+  }
+  return Buffer.concat(out);
+}
+
+/** 54 bytes are enough for Ethernet, IP and TCP headers. 20,000 packets of that size stay under 2 MB. */
 export function capture(command: string, { portId, seconds, address }: z.infer<typeof captureSchema>) {
   return new Promise<Buffer>((resolve, reject) => {
     const args = ["-i", portId, "-n", "-p", "-s", "54", "-c", "20000", "-U", "-w", "-", address ? `(host ${address} and not port 22) or (vlan and host ${address})` : "not port 22"];
@@ -54,8 +75,12 @@ export function capture(command: string, { portId, seconds, address }: z.infer<t
     child.on("close", (code) => {
       clearTimeout(stop);
       clearTimeout(force);
-      if (code === 0 || stopped) resolve(Buffer.concat(parts));
-      else reject(Error("capture exited with " + code));
+      try {
+        if (code !== 0 && !stopped) throw Error("capture exited with " + code);
+        resolve(headersOnly(Buffer.concat(parts)));
+      } catch (error) {
+        reject(error);
+      }
     });
   });
 }

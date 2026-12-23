@@ -55,7 +55,7 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [ ] Try a real status light, serial cable and button
 - [ ] Find a manufacturer with the list under [Our own case](HARDWARE.md#our-own-case)
 - [ ] Use a hardware watchdog, so a frozen device restarts by itself
-- [ ] Show each hotel's status light on the hub
+- [x] Show each hotel's status light on the hub (`fleet-ai`)
 
 ## Not tested yet
 
@@ -78,7 +78,12 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Ping and traceroute from the gateway screen
 - [x] Export and import of gateway settings
 - [ ] Operating system updates to a few hotels first
-- [ ] Port forwarding and one-to-one address mapping set by staff
+- [x] Port forwarding, name lookup, device and route tables, packet recording and a day of internet history (`fleet-ai`)
+- [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
+- [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
+- [ ] A mobile or Wi-Fi hotspot as backup internet, and a choice of line per app
+- [ ] VPN between hotels and for staff. See [the comparison](GATEWAY_COMPARISON.md)
+- [ ] One-to-one address mapping, and port forwarding with more than one internet line
 - [ ] Log export to a hotel's own log server
 - [ ] Bonded network ports
 - [ ] Passpoint sign-in

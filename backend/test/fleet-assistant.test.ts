@@ -75,6 +75,13 @@ describe("fleet assistant", () => {
     expect(await outcome(() => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "no" } } }))).toBe("unavailable");
   });
 
+  it("asks about one hotel without losing what its neighbours show", () => {
+    const { facts } = prepare([...rows, row("syd-03", "Cove Hotel")], "Why is it down?", now, "syd-01");
+    expect(facts.hotels.map((h) => h.id)).toEqual(["hotel-1"]);
+    expect(facts.patterns).toEqual([expect.objectContaining({ region: "region-1", hotels: ["hotel-1"], covers: 2 })]);
+    expect(prepare([rows[0], row("syd-03", "Cove Hotel"), { ...rows[1], region: "Elsewhere" }], "Why?", now, "per-02").facts.patterns).toEqual([]);
+  });
+
   it("puts the hotels with trouble and the ones named in the question first, and says how many were left out", () => {
     const many = [...Array.from({ length: 60 }, (_, i) => row("h-" + i, "House " + i, fine)), row("zz-1", "Zebra Lodge"), row("yy-1", "Yellow Lodge", fine)];
     const { facts } = prepare(many, "Is Yellow Lodge fine?", now);

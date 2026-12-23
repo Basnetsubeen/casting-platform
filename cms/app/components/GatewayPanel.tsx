@@ -1262,7 +1262,7 @@ export default function GatewayPanel({
                 <Field title="Device port" value={f.toPort} change={(x) => update((d) => (d.forwards![i].toPort = Number(x)))} />
                 <Field
                   title="Allowed from"
-                  hint="203.0.113.8,198.51.100.0/24"
+                  hint="203.0.113.8"
                   value={f.sources?.join(",") ?? ""}
                   change={(x) =>
                     update((d) => {

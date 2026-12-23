@@ -55,6 +55,10 @@ These raise a problem:
 - The link keeps dropping, or packets arrive damaged
 - A fibre module receives weak light
 
+**Internet, last 24 hours** shows how fast the internet answered and when checks failed, in ten-minute steps. A gap means nothing was measured, for example while the device was off.
+
+Each hotel’s light, ports and faults also show on the hub under [Gateways](FLEET.md#gateways-and-the-assistant).
+
 **Lights on the jacks:** on the copper ports the network chip controls them. They show link and traffic only, and can't show our states. The two SFP+ ports can blink on request.
 
 ## Console port

@@ -1,9 +1,10 @@
 import { afterEach, expect, it } from "vitest";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildApp } from "../src/app.js";
 import type { CommandRunner } from "../src/apply.js";
+import { headersOnly } from "../src/tools.js";
 
 const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) await close(); });
@@ -43,26 +44,53 @@ it("looks a name up the way the gateway does", async () => {
   expect((await post(app, "/lookup", { name: "bad name; reboot" })).statusCode).toBe(400);
 });
 
-it("captures packet headers only, from one port, for a limited time", async () => {
-  const app = await setup(quiet, { capture: 'echo "$@" >&2; printf "pcap:%s" "$*"' });
-  const res = await post(app, "/capture", { portId: "port2", seconds: 5 });
-  expect(res.statusCode).toBe(200);
-  const args = Buffer.from(res.json().dataBase64, "base64").toString();
-  expect(args).toBe("pcap:-i port2 -n -p -s 54 -c 20000 -U -w - not port 22");
-  const one = await post(app, "/capture", { portId: "port2", seconds: 5, address: "10.10.20.9" });
-  expect(Buffer.from(one.json().dataBase64, "base64").toString()).toContain("(host 10.10.20.9 and not port 22) or (vlan and host 10.10.20.9)");
+const head = Buffer.from("d4c3b2a1" + "02000400" + "00000000" + "00000000" + "36000000" + "01000000", "hex");
+const eth = (type: string) => "ffffffffffff020000000001" + type;
+const ip4 = (protocol: string) => "4500003c000000004000".slice(0, 18) + protocol + "0000" + "0a0a1409" + "0a0a1401";
+/** One saved packet: 16 bytes of record header, then the frame. */
+const packet = (hex: string, text = "") => {
+  const frame = Buffer.concat([Buffer.from(hex, "hex"), Buffer.from(text)]), h = Buffer.alloc(16);
+  h.writeUInt32LE(frame.length, 8); h.writeUInt32LE(900, 12);
+  return Buffer.concat([h, frame]);
+};
+const frames = (pcap: Buffer) => { const out: Buffer[] = []; for (let o = 24; o < pcap.length; ) { const n = pcap.readUInt32LE(o + 8); out.push(pcap.subarray(o + 16, o + 16 + n)); o += 16 + n; } return out; };
+
+it("records from one port, for a limited time", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ncs-cap-"));
+  closers.push(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(dir + "/f.pcap", head);
+  const app = await setup(quiet, { capture: `echo "$*" > ${dir}/args; cat ${dir}/f.pcap` });
+  expect((await post(app, "/capture", { portId: "port2", seconds: 5 })).statusCode).toBe(200);
+  expect(await readFile(dir + "/args", "utf8")).toBe("-i port2 -n -p -s 54 -c 20000 -U -w - not port 22\n");
+  await post(app, "/capture", { portId: "port2", seconds: 5, address: "10.10.20.9" });
+  expect(await readFile(dir + "/args", "utf8")).toContain("(host 10.10.20.9 and not port 22) or (vlan and host 10.10.20.9)");
+});
+
+it("keeps headers only, whatever the protocol", () => {
+  const udp = eth("0800") + ip4("11") + "d43100500028abcd", tcp = eth("0800") + ip4("06") + "d4310050" + "0000000000000000" + "5018ffff00000000";
+  const pcap = Buffer.concat([head, packet(udp, "GET /secretp"), packet(tcp, "SECRET"), packet(eth("8100") + "001e0800" + ip4("11") + "d43100500028abcd", "secretp"),
+    packet(eth("0800") + ip4("01") + "0800f7ff00010001", "secret"), packet(eth("88cc"), "Lobby switch"), packet(eth("0806") + "0001080006040001", "arpfields"), packet(eth("86dd") + "60".padEnd(80, "0")), packet(eth("0800") + "45")]);
+  const out = headersOnly(pcap);
+  expect(frames(out).map((f) => f.length)).toEqual([42, 54, 46, 42, 14, 31, 54, 15]);
+  expect(out.toString("latin1")).not.toMatch(/secret|lobby/i);
+  expect(out.readUInt32LE(24 + 12)).toBe(900);
+  expect(headersOnly(pcap.subarray(0, 24 + 16 + 20))).toEqual(head);
+  expect(() => headersOnly(Buffer.from("not a recording at all"))).toThrow();
 });
 
 it("stops the capture when the time is up and keeps what it has", async () => {
-  const app = await setup(quiet, { capture: 'printf "start"; trap "exit 0" INT TERM; while :; do sleep 0.05; done' });
+  const dir = await mkdtemp(path.join(tmpdir(), "ncs-cap-"));
+  closers.push(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(dir + "/f.pcap", head);
+  const app = await setup(quiet, { capture: `cat ${dir}/f.pcap; trap "exit 0" INT TERM; while :; do sleep 0.05; done` });
   const start = Date.now();
   const res = await post(app, "/capture", { portId: "port1", seconds: 1 });
-  expect(Buffer.from(res.json().dataBase64, "base64").toString()).toBe("start");
+  expect(Buffer.from(res.json().dataBase64, "base64")).toEqual(head);
   expect(Date.now() - start).toBeLessThan(4000);
 });
 
 it("runs one capture at a time and refuses bad input", async () => {
-  const app = await setup(quiet, { capture: "sleep 0.3" });
+  const app = await setup(quiet, { capture: `sleep 0.3; printf "\\324\\303\\262\\241\\002\\000\\004\\000%016d" 0` });
   const [a, b] = await Promise.all([post(app, "/capture", { portId: "port1", seconds: 1 }), post(app, "/capture", { portId: "port1", seconds: 1 })]);
   expect([a.statusCode, b.statusCode].sort()).toEqual([200, 409]);
   for (const bad of [{ portId: "eth0", seconds: 5 }, { portId: "port1", seconds: 600 }, { portId: "port1", seconds: 5, address: "1.2.3.4 or port 80" }])

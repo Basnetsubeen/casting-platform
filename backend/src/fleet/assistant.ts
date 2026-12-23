@@ -34,12 +34,12 @@ const output = z.object({
 const CHECKS = Object.fromEntries(Object.entries(PLAYBOOK).flatMap(([key, [, ...checks]]) => checks.map((text, i) => [`${key}.${i + 1}`, text])));
 
 /** Swaps names for numbers before anything leaves the hub. */
-export function prepare(rows: Row[], question: string, now: number) {
+export function prepare(rows: Row[], question: string, now: number, only?: string) {
   const results = rows.map((r) => diagnose(r, now));
-  const found = patterns(rows, results, now);
+  const found = patterns(rows, results, now).filter((p) => !only || p.hotels.includes(only));
   const lower = question.toLowerCase();
   const rank = (row: Row, d: Diagnosis) => (lower.includes(row.name.toLowerCase()) || lower.includes(row.id.toLowerCase()) ? 0 : d.findings.some((f) => f.level === "urgent") ? 1 : d.findings.length ? 2 : d.state === "unknown" ? 3 : 4);
-  const picked = rows.map((row, i) => ({ row, d: results[i] })).sort((a, b) => rank(a.row, a.d) - rank(b.row, b.d)).slice(0, MOST);
+  const picked = rows.map((row, i) => ({ row, d: results[i] })).filter(({ row }) => !only || row.id === only).sort((a, b) => rank(a.row, a.d) - rank(b.row, b.d)).slice(0, MOST);
   const alias = new Map(picked.map(({ row }, i) => [row.id, "hotel-" + (i + 1)]));
   const regions = new Map([...new Set(rows.map((r) => r.region))].map((r, i) => [r, "region-" + (i + 1)]));
   const swaps: [string, string][] = [
@@ -56,7 +56,7 @@ export function prepare(rows: Row[], question: string, now: number) {
     patterns: found.map((p, i) => {
       const id = "pattern-" + (i + 1);
       evidence.set(id, { hotel: null, text: `${p.title}. ${p.detail}` });
-      return { id, title: p.title, detail: p.detail, region: p.region && regions.get(p.region), hotels: p.hotels.map((h) => alias.get(h)).filter(Boolean) };
+      return { id, title: p.title, detail: p.detail, region: p.region && regions.get(p.region), covers: p.hotels.length, hotels: p.hotels.map((h) => alias.get(h)).filter(Boolean) };
     }),
     hotels: picked.map(({ row, d }) => {
       const id = alias.get(row.id)!, g = d.state === "unknown" ? null : row.gateway;
@@ -156,13 +156,13 @@ export function registerGateways(app: FastifyInstance, db: PrismaClient, read: C
     if (!body.success) return reply.badRequest("Ask a question of 3 to 500 characters.");
     if (!configured()) return reply.conflict("The assistant is off. The findings on this page don’t need it.");
     const { question, hotel } = body.data, by = req.account!.id, now = Date.now();
-    const rows = (await load(req)).filter((r) => !hotel || r.id === hotel);
-    if (!rows.length) return reply.notFound("Hotel not found.");
+    const rows = await load(req);
+    if (!rows.some((r) => !hotel || r.id === hotel)) return reply.notFound("Hotel not found.");
     asked = asked.filter((a) => now - a.at < 24 * HOUR);
     if (asked.filter((a) => a.by === by && now - a.at < HOUR).length >= EACH) return reply.tooManyRequests(`You can ask ${EACH} questions an hour. The findings on this page stay up to date.`);
     if (asked.length >= DAILY) return reply.tooManyRequests("The assistant reached today’s limit for this hub.");
     asked.push({ by, at: now });
-    const result = await ask(prepare(rows, question, now), (reason) => req.log.warn({ reason }, "Fleet assistant gave no answer"));
+    const result = await ask(prepare(rows, question, now, hotel), (reason) => req.log.warn({ reason }, "Fleet assistant gave no answer"));
     await db.auditEvent.create({ data: { method: "REVIEW", route: "/fleet/gateways/ask", username: req.account!.username, target: `${hotel ?? rows.length + " hotels"} · ${result.source}`, status: 200 } });
     return result;
   });

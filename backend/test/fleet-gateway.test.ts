@@ -69,6 +69,8 @@ describe("diagnosis", () => {
     const found = diagnose(site("a", { changedAt: now - 20 * 60_000, internet: "names", problems: [{ id: "internet", level: "offline" }] }), now).findings;
     expect(found[0].because.join(" ")).toContain("changed 20 minutes ago");
     expect(diagnose(site("a", { changedAt: now - 20 * 60_000 }), now).findings).toEqual([]);
+    const cable = diagnose(site("a", { changedAt: now - 20 * 60_000, internet: "down", problems: [{ id: "port:port1", level: "attention" }, { id: "internet", level: "offline" }] }), now).findings;
+    expect(JSON.stringify(cable)).not.toContain("changed 20 minutes");
   });
 
   it("puts a possible break-in first", () =>

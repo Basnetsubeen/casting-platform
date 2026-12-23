@@ -32,7 +32,7 @@ export type Finding = { id: string; key: Key; level: "urgent" | "soon"; title: s
 export type Diagnosis = { state: Gateway["light"] | "silent"; findings: Finding[] };
 
 const URGENT: Key[] = ["program", "firewall", "silent", "port-lost", "internet-down", "names-down", "service"];
-const NETWORK: Key[] = ["port-lost", "port-bad", "port-weak", "internet-down", "names-down", "backup-line", "internet-unstable", "internet-slow", "service"];
+const NETWORK: Key[] = ["internet-down", "names-down", "backup-line", "internet-unstable", "internet-slow", "service"];
 const ORDER = Object.keys(PLAYBOOK) as Key[];
 const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "TV networks", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", SPARE: "not used" };
 const SERVICE: Record<string, string> = { "casting-proxy": "Casting", "portal-service": "Guest Wi-Fi sign-in", "iptv-hls": "TV streaming", backend: "The main application", "tv-landing": "The TV home screen",
@@ -97,10 +97,10 @@ export function diagnose(row: Row, now: number): Diagnosis {
     if (share !== null && share >= 5) add("internet-unstable", [`${share}% of internet checks failed in the last 3 hours.`]);
     else if (recent !== null && usual !== null && recent > Math.max(100, usual * 2.5)) add("internet-slow", [`Answers take ${Math.round(recent)} ms. Earlier today they took ${Math.round(usual)} ms.`]);
   }
-  const changed = g.changedAt !== null && now - g.changedAt;
-  if (changed !== false && changed >= 0 && changed < 2 * HOUR)
-    for (const f of found) if (NETWORK.includes(f.key)) f.because.push(`Network settings were changed ${ago(changed)} ago. If it began then, undo that change first.`);
-  return finish(g.light);
+  const result = finish(g.light), changed = g.changedAt === null ? -1 : now - g.changedAt;
+  if (changed >= 0 && changed < 2 * HOUR)
+    for (const f of result.findings) if (NETWORK.includes(f.key) && !f.explainedBy) f.because.push(`Network settings were changed ${ago(changed)} ago. If it began then, undo that change first.`);
+  return result;
 }
 
 export type Pattern = { key: "hub" | "region" | "release"; title: string; detail: string; hotels: string[]; region?: string; release?: string };
