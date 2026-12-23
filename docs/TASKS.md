@@ -4,7 +4,7 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #22, #24 and #25 are merged. `product-console` is next and has no pull request yet. PR #23 only changes docs.
+PRs #1 to #22, #24 and #25 are merged. `product-console` is the last one open. PR #23 only changes docs.
 
 ## Before deploying
 
@@ -61,7 +61,7 @@ PRs #1 to #22, #24 and #25 are merged. `product-console` is next and has no pull
 
 - [x] Both consoles grouped by product, with policies, source NAT, SD-WAN, VPN, DHCP options, private VLANs and a sign-in page for each network (`product-console`). See [CONSOLE.md](CONSOLE.md)
 - [x] Hotel staff can check and restart their own devices from the hub
-- [ ] Build an image from `product-console` and run the boot checks
+- [x] An image built from `product-console` (`ed2b7ba`) on GitHub passed all 65 checks on 2026-12-24, with emulated network hardware
 - [ ] Try VPN, SD-WAN rules and VLANs on real network hardware and a real switch
 - [ ] Connect a real phone and a laptop to the staff VPN
 

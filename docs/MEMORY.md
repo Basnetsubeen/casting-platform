@@ -6,7 +6,7 @@ Last updated: 2026-12-24
 
 ## Current state
 
-- `product-console` groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. No image has been built from it.
+- `product-console` groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
 - PRs #1 to #22, #24 (security gateway) and #25 (fleet gateways and front panel) are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). Its last stage added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
 - `device-setup` adds [automatic device setup](DEVICE_SETUP.md) and floors, rooms and devices under each hotel. Migrate hotel databases and deploy the hub first.
 - PR #19 (`security-hardening`) added [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
