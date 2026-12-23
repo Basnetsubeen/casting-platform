@@ -1,0 +1,48 @@
+name: Appliance image
+
+# Builds the whole image on a real Intel machine and boots it. Every run makes its own throwaway key and
+# passwords, and the image is not kept, because it contains them.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['image-test/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Make room and install the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf netcat-openbsd >/dev/null
+          df -h / && ls -l /dev/kvm && free -m && nproc
+      - name: Make throwaway credentials
+        run: |
+          ssh-keygen -q -t ed25519 -N '' -C image-test -f "$RUNNER_TEMP/key"
+          db=$(openssl rand -hex 16)
+          sed -e "s#^POSTGRES_PASSWORD=.*#POSTGRES_PASSWORD=$db#" \
+              -e "s#^DATABASE_URL=.*#DATABASE_URL=postgresql://casting:$db@db:5432/casting_platform?schema=public#" \
+              -e "s#^JWT_SECRET=.*#JWT_SECRET=$(openssl rand -hex 32)#" \
+              -e "s#^ADMIN_PASSWORD=.*#ADMIN_PASSWORD=$(openssl rand -hex 12)#" \
+              -e "s#^PROXY_SHARED_SECRET=.*#PROXY_SHARED_SECRET=$(openssl rand -hex 32)#" .env.example > "$RUNNER_TEMP/test.env"
+      - name: Build the image
+        run: ./os-image/build.sh --authorized-keys "$RUNNER_TEMP/key.pub" --env-file "$RUNNER_TEMP/test.env"
+      - name: Start it from a USB drive with UEFI
+        timeout-minutes: 10
+        run: sudo bash os-image/tests/uefi-usb.sh "$RUNNER_TEMP/key"
+      - name: Boot test and break-in attempts
+        timeout-minutes: 40
+        run: sudo GUEST_TAP=guest0 QEMU_MEMORY=4096 bash os-image/qemu-test.sh "$RUNNER_TEMP/key"

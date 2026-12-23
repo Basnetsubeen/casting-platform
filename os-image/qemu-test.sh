@@ -28,13 +28,18 @@ echo "==> Copying the image and resizing the copy to 24G"
 cp "$SRC_IMG" "$IMG"
 qemu-img resize -f raw "$IMG" 24G
 
+# A real Intel machine runs this in minutes. Emulation, as on a Mac, takes far longer.
+if [ -w /dev/kvm ]; then ACCEL=(-accel kvm -cpu host -smp 2); else ACCEL=(-accel tcg,tb-size=128); fi
+# GUEST_TAP (needs root) puts this machine on the guest port, so the break-in checks can run too.
+if [[ -n "${GUEST_TAP:-}" ]]; then GUEST_NET="tap,id=net1,ifname=$GUEST_TAP,script=no,downscript=no"; else GUEST_NET=user,id=net1,restrict=on; fi
+
 echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
 qemu-system-x86_64 \
-  -m 2048 \
+  -m "${QEMU_MEMORY:-2048}" "${ACCEL[@]}" \
   -drive file="$IMG",format=raw,if=virtio \
   -netdev user,id=net0,hostfwd=tcp::"$SSH_PORT"-:22 \
   -device virtio-net-pci,netdev=net0 \
-  -netdev user,id=net1,restrict=on \
+  -netdev "$GUEST_NET" \
   -device virtio-net-pci,netdev=net1 \
   -serial file:"$SERIAL_LOG" \
   -display none \
@@ -52,7 +57,8 @@ qemu-system-x86_64 \
 # forever for a keypress" — confirmed from live-build's stock template —
 # and would otherwise hang an unattended boot indefinitely, on real hardware
 # as much as under QEMU) so no interaction is needed here either.
-SSH_OPTS=(-i "$SSH_KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10)
+# Give up on an appliance that froze, instead of waiting for it forever.
+SSH_OPTS=(-i "$SSH_KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
 NCS_SOCK=/run/network-config-service/network-config.sock
 
@@ -471,6 +477,12 @@ for _ in $(seq 1 24); do
 done
 [[ "$SIGNS" =~ ^(0|None)\ 0$ ]] && echo "PASS: no false break-in signs on a clean system" \
   || { echo "FAIL: break-in check reports '$SIGNS' on a clean system" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u casting-monitor --no-pager | grep security: | tail -20" >&2 || true; exit 1; }
+
+if [[ -n "${GUEST_TAP:-}" ]]; then
+  echo "==> Attacking the appliance from its guest port"
+  GUEST_TAP="$GUEST_TAP" bash "$REPO_ROOT/os-image/tests/guest-attack.sh" "${SSH_OPTS[@]}"
+  bash "$REPO_ROOT/os-image/tests/guest-website.sh" "${SSH_OPTS[@]}"
+fi
 
 echo "==> Checking the media volume exists (compose prefixes the project name)"
 VOLS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker volume ls --format '{{.Name}}'" 2>/dev/null || true)
