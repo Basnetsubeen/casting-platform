@@ -40,6 +40,9 @@ const ohipSchema = z.object({
   appKey: z.string().min(1).max(500),
   hotelId: z.string().min(1).max(100),
   pollSec: z.number().int().min(5).max(86_400),
+  /** Needed to put charges on a room bill. */
+  transactionCode: z.string().trim().max(20).optional(),
+  cashierId: z.string().trim().max(20).optional(),
 });
 const common = {
   nameFormat: z.string().trim().min(1).max(100).optional(),

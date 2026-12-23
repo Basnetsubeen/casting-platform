@@ -1,4 +1,4 @@
-import {selectDesign} from "./wifi-schema.js";
+import { areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { activeGuestSession } from "./iptv/guest-access.js";
@@ -25,7 +25,8 @@ import { hotelWebsite } from "./hotel-website.js";
 const signinBody = z.discriminatedUnion("method", [
   z.object({ method: z.literal("terms") }),
   z.object({ method: z.literal("code"), code: z.string().min(1).max(40) }),
-  z.object({ method: z.literal("room"), room: z.string().max(20), surname: z.string().max(80) }),
+  z.object({ method: z.literal("room"), room: z.string().max(20), surname: z.string().max(80),
+    planId: z.string().max(64).optional(), promo: z.string().max(40).optional(), agreedCents: z.number().int().min(0).optional() }),
 ]);
 
 // Same answer for every miss, so the form can't be used to find out who is in which room.
@@ -43,10 +44,10 @@ export async function endRoomStay(app: FastifyInstance, roomNumber: string): Pro
   app.reconciler.kick();
 }
 
-/** The stay's code: the room's live code, or a new one on the room plan. */
-async function stayCode(app: FastifyInstance, room: string, plan: WifiPlan, now: Date): Promise<WifiCode> {
-  const live = (await app.wifi.roomCodes(room)).find((c) => c.planId === plan.id && codeStatus(c, plan, now) !== "expired");
-  if (live) return live;
+const liveStayCode = async (app: FastifyInstance, room: string, plan: WifiPlan, now: Date) =>
+  (await app.wifi.roomCodes(room)).find((c) => c.planId === plan.id && codeStatus(c, plan, now) !== "expired");
+
+async function newStayCode(app: FastifyInstance, room: string, plan: WifiPlan): Promise<WifiCode> {
   for (let i = 0; ; i++) {
     try {
       const [code] = await app.wifi.createCodes([generateCode()], {
@@ -65,6 +66,20 @@ async function stayCode(app: FastifyInstance, room: string, plan: WifiPlan, now:
 
 export async function portalSettings(app: FastifyInstance): Promise<PortalSettings> {
   return { ...DEFAULT_PORTAL_SETTINGS, ...(await app.wifi.getPortalSettings()) };
+}
+
+/** What someone at this address sees and may do: their area's rules, or the hotel's when no area covers them. */
+export async function signInFor(app: FastifyInstance, ip: string) {
+  const settings = await portalSettings(app), area: Area | undefined = areaFor(await app.wifi.areas(), ip);
+  const page = area?.portalId ? (await app.wifi.portals()).find((p) => p.id === area.portalId) : undefined;
+  const on = async (id: string | null) => { const p = id ? await app.wifi.getPlan(id) : null; return p?.active ? [p] : []; };
+  const free = area?.freePlanId ? await app.wifi.getPlan(area.freePlanId) : await app.wifi.freePlan();
+  const roomPlans = (await Promise.all((area ? area.roomPlanIds : [settings.roomPlanId]).map(on))).flat();
+  const allows = (m: "terms" | "room" | "code") => (area ? area.methods.includes(m) : m === "terms" ? settings.methodTerms : m === "room" ? settings.methodRoom : settings.methodCode);
+  return {
+    area, free: free?.active ? free : null, roomPlans, currency: settings.currency, allows,
+    page: { ...settings, ...page?.design, methodTerms: allows("terms"), methodCode: allows("code"), methodRoom: allows("room") && roomPlans.length > 0 },
+  };
 }
 
 /**
@@ -91,26 +106,38 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     return mac;
   };
 
+  // One purchase at a time per room, so two devices buying together make one code and one charge.
+  // shortcut: in-memory, enough for the one API process an appliance runs.
+  const buying = new Map<string, Promise<unknown>>();
+  const inTurn = <T,>(room: string, work: () => Promise<T>): Promise<T> => {
+    const mine = (buying.get(room) ?? Promise.resolve()).then(work, work);
+    const settled = mine.catch(() => undefined).then(() => { if (buying.get(room) === settled) buying.delete(room); });
+    buying.set(room, settled);
+    return mine;
+  };
+
   app.get("/api/portal/config", async (req,reply) => {
     reply.header("Cache-Control","private, no-store");
-    const {networkDesigns,...base} = await portalSettings(app);
-    const {access,...style}=selectDesign(networkDesigns ?? [],req.ip)??{};
-    const settings = {...base,...style};
-    if(access){
-      settings.primaryMethod=access;
-      settings.methodTerms &&= access==="terms";
-      settings.methodRoom &&= access==="room";
-      settings.methodCode &&= access==="code";
-    }
-    const free = await app.wifi.freePlan();
+    const { page, free, roomPlans, area } = await signInFor(app, req.ip);
     return {
-      ...settings,
-      websiteUrl: db ? await hotelWebsite(db) : null,
-      methodRoom: !!(settings.methodRoom && settings.roomPlanId && (await app.wifi.getPlan(settings.roomPlanId))?.active),
-      freePlan: free?.active
-        ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps }
-        : null,
+      ...page,
+      websiteUrl: area?.landingUrl ?? (db ? await hotelWebsite(db) : null),
+      remember: !!area?.rememberDays,
+      plans: page.methodRoom ? roomPlans.map(({ id, name, description, priceCents, durationMinutes, downKbps }) => ({ id, name, description, priceCents, durationMinutes, downKbps })) : [],
+      freePlan: free ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps } : null,
     };
+  });
+
+  /** Signs a remembered device back in. Only free sign-ins: codes and room plans end when they end. */
+  app.post("/api/portal/return", async (req) => {
+    const { area, free, allows } = await signInFor(app, req.ip), now = new Date();
+    if (!area?.rememberDays || !free || !allows("terms")) return { online: false };
+    const mac = await app.portal.lookup(req.ip).catch(() => null), last = mac ? await app.wifi.lastSession(mac, area.id) : null;
+    if (!mac || last?.method !== "TERMS" || last.planId !== free.id || last.endReason === "DISCONNECTED" || now.getTime() - last.startedAt.getTime() > area.rememberDays * 86_400_000) return { online: false };
+    const expiresAt = termsExpiry(free, now);
+    await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: free.id, codeId: null, areaId: area.id, ...resolveRate(free), startedAt: now, expiresAt });
+    app.reconciler.kick();
+    return { online: true, planName: free.name, expiresAt, downKbps: free.downKbps };
   });
 
   app.get("/api/portal/assets/:id", async (req, reply) => {
@@ -136,26 +163,23 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
   app.post("/api/portal/signin", async (req, reply) => {
     const parsed = signinBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    const settings = await portalSettings(app);
-    const access=selectDesign(settings.networkDesigns??[],req.ip)?.access;
-    if(access && parsed.data.method!==access)return reply.forbidden("This sign-in option is unavailable on this network.");
-    const now = new Date();
+    const { area, free, roomPlans, currency, allows } = await signInFor(app, req.ip);
+    const now = new Date(), areaId = area?.id ?? null;
 
     if (parsed.data.method === "terms") {
-      if (!settings.methodTerms) return reply.forbidden("This sign-in option is turned off.");
+      if (!allows("terms")) return reply.forbidden("This sign-in option is turned off.");
       const mac = await identify(req.ip, reply);
       if (!mac) return;
-      const plan = await app.wifi.freePlan();
-      if (!plan?.active) return reply.serviceUnavailable("Free Wi-Fi isn't available right now. Ask the front desk.");
+      const plan = free;
+      if (!plan) return reply.serviceUnavailable("Free Wi-Fi isn't available right now. Ask the front desk.");
       const expiresAt = termsExpiry(plan, now);
-      const session = await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, ...resolveRate(plan), startedAt: now, expiresAt });
+      const session = await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, areaId, ...resolveRate(plan), startedAt: now, expiresAt });
       app.experience?.begin("wifi",session.id);
       app.reconciler.kick();
       return { online: true, planName: plan.name, expiresAt, downKbps: plan.downKbps };
     }
 
-    const enabled = parsed.data.method === "room" ? settings.methodRoom && !!settings.roomPlanId : settings.methodCode;
-    if (!enabled) return reply.forbidden("This sign-in option is turned off.");
+    if (!allows(parsed.data.method) || (parsed.data.method === "room" && !roomPlans.length && !area?.vip.length)) return reply.forbidden("This sign-in option is turned off.");
     const tries = recentFailures(req.ip, now.getTime());
     if (tries.length >= MAX_FAILED_CODES) {
       return reply.tooManyRequests("Too many tries. Wait a few minutes or ask the front desk.");
@@ -169,27 +193,74 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     let code: WifiCode | null;
     let plan: WifiPlan | null;
     let mac: string | null = null;
+    const forgive = () => {
+      const list = failures.get(req.ip) ?? [];
+      if (list.includes(attempt)) list.splice(list.indexOf(attempt), 1);
+    };
     if (parsed.data.method === "room") {
-      const room = parsed.data.room.trim();
+      const { planId, promo: promoText, agreedCents } = parsed.data, room = parsed.data.room.trim();
       const guest = room ? await app.wifi.roomGuest(room) : null;
       // The surname alone when the PMS or staff gave one, so a title like "MR" doesn't match.
       const known = guest?.lastName || guest?.guestName;
       if (!guest?.isActive || !known || !surnameMatches(known, parsed.data.surname)) return fail(ROOM_NO_MATCH);
-      plan = await app.wifi.getPlan(settings.roomPlanId!);
-      if (!plan?.active) return reply.serviceUnavailable("Room Wi-Fi isn't available right now. Ask the front desk.");
+      const level = guest.vip?.trim().toLowerCase(), gift = level ? area?.vip.find((v) => v.level.toLowerCase() === level) : undefined;
+      const given = gift ? await app.wifi.getPlan(gift.planId) : null, included = !!given?.active;
+      plan = included ? given : (roomPlans.find((p) => p.id === planId) ?? (!planId && roomPlans.length === 1 ? roomPlans[0] : null));
+      if (!plan) { forgive(); return fail(planId ? "That plan isn't available. Choose another." : "Choose a plan."); }
       // Identify before making a code, so a device we can't see leaves nothing behind.
-      mac = await identify(req.ip, reply);
-      if (!mac) return;
-      code = await stayCode(app, room, plan, now);
+      const device = (mac = await identify(req.ip, reply));
+      if (!device) return;
+      const chosen = plan;
+      const bought = await inTurn(room, async () => {
+        // The room already has this plan: another device joins it and nothing is paid again.
+        const live = await liveStayCode(app, room, chosen, now);
+        if (live || included || !chosen.priceCents) return { code: live ?? (await newStayCode(app, room, chosen)) };
+        const wanted = promoText?.trim().toUpperCase(), promo = wanted ? (await app.wifi.promos()).find((p) => p.code === wanted && promoWorks(p, area?.id, now)) : undefined;
+        if (wanted && !promo) return { refuse: "That promotion code isn't valid here." };
+        const price = priceAfter(chosen, promo);
+        if (agreedCents !== price) return { price };
+        if (promo && !(await app.wifi.takePromo(promo.id))) return { refuse: "That promotion has been used up." };
+        const code = await newStayCode(app, room, chosen);
+        if (price) {
+          try {
+            const { adapter } = await app.pmsStore.settings();
+            await app.wifi.createCharge({ codeId: code.id, planId: chosen.id, planName: chosen.name, areaId, areaName: area?.name ?? "", roomNumber: room, reservationId: guest.reservationId, amountCents: price, currency,
+              promo: promo?.code ?? null, state: adapter === "fias" || adapter === "ohip" ? "WAITING" : "MANUAL" });
+          } catch (error) {
+            await app.wifi.updateCode(code.id, { revokedAt: now }); // never free by accident
+            throw error;
+          }
+        }
+        return { code };
+      });
+      if (bought.refuse) return fail(bought.refuse);
+      if (bought.price !== undefined) {
+        forgive();
+        return reply.code(409).send({ statusCode: 409, message: bought.price ? `${chosen.name} costs ${money(bought.price, currency)}, added to your room bill.` : `${chosen.name} is free with this promotion.`, priceCents: bought.price });
+      }
+      code = bought.code!;
     } else {
       code = await app.wifi.findCode(normalizeCode(parsed.data.code));
+      const shared = !code && area ? passwordNow(area, now) : null;
+      if (shared && shared.text === normalizeCode(parsed.data.code)) {
+        const open = await app.wifi.getPlan(area!.password!.planId);
+        if (!open?.active) return fail(CODE_MESSAGES.PLAN_OFF);
+        mac = await identify(req.ip, reply);
+        if (!mac) return;
+        forgive();
+        // Everyone in the area knows it, so it counts as a free sign-in: no hotel TV on phones.
+        const expiresAt = termsExpiry(open, now);
+        await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: open.id, codeId: null, areaId, ...resolveRate(open), startedAt: now, expiresAt });
+        app.reconciler.kick();
+        return { online: true, planName: open.name, expiresAt, downKbps: open.downKbps };
+      }
       if (!code) return fail(CODE_MESSAGES.UNKNOWN);
       plan = await app.wifi.getPlan(code.planId);
       if (!plan) return fail(CODE_MESSAGES.UNKNOWN);
     }
     mac ??= await identify(req.ip, reply);
     if (!mac) return;
-    const check = checkCode(code, plan, await app.wifi.activeByCode(code.id), mac, now);
+    const check = checkCode(code, plan, await app.wifi.activeByCode(code.id), mac, now, area?.id);
     if (!check.ok) {
       if (parsed.data.method === "room" && check.reason === "FULL") {
         return fail("Your room is already using all its Wi-Fi devices. Ask the front desk to add more.");
@@ -197,8 +268,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       return fail(check.message);
     }
 
-    const list = failures.get(req.ip) ?? [];
-    if (list.includes(attempt)) list.splice(list.indexOf(attempt), 1);
+    forgive();
     if (code.kind === "GUEST" && !code.firstUsedAt) await app.wifi.updateCode(code.id, { firstUsedAt: now });
     const session = await app.wifi.startSession({
       mac,
@@ -206,6 +276,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       method: "CODE",
       planId: plan.id,
       codeId: code.id,
+      areaId,
       ...resolveRate(plan, code),
       startedAt: now,
       expiresAt: check.expiresAt,

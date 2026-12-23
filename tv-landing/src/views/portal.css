@@ -623,3 +623,32 @@ body { margin: 0; }
   .portal-methods button { flex-direction: column; gap: 3px; }
   .portal-room-row { grid-template-columns: minmax(0,1fr); }
 }
+
+/* ——— plans, prices, offers and languages ——— */
+
+.portal-language {
+  display: block; margin: 0 0 14px auto; min-height: 44px; padding: 0 10px; max-width: 100%;
+  border: 1px solid var(--portal-line); border-radius: 10px; background: var(--field); color: var(--portal-text); font: inherit; font-size: 14px;
+}
+.portal-plans { display: grid; gap: 8px; min-width: 0; margin: 6px 0; padding: 0; border: 0; }
+.portal-plans legend { padding: 0 0 6px; }
+.portal-plan {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 12px; align-items: center;
+  padding: 13px 14px; border: 1px solid var(--portal-line); border-radius: 12px; background: var(--field); cursor: pointer;
+}
+.portal-plan:has(:checked) { border-color: var(--brand-ink); box-shadow: 0 0 0 1px var(--brand-ink); background: var(--brand-soft); }
+.portal-plan:has(:focus-visible) { outline: 2px solid var(--brand-ink); outline-offset: 2px; }
+.portal-plan input { width: 20px; height: 20px; margin: 0; accent-color: var(--brand-ink); }
+.portal-plan-name, .portal-plan-price { font-weight: 600; }
+.portal-plan-price { font-variant-numeric: tabular-nums; }
+.portal-plan-note { grid-column: 2 / -1; font-size: 14px; color: var(--portal-muted); }
+.portal-offer { display: grid; gap: 8px; }
+.portal-quiet { min-height: 48px; border: 0; background: none; color: var(--portal-text); font: inherit; font-weight: 600; cursor: pointer; }
+.portal-offers { display: grid; gap: 10px; margin-top: 22px; text-align: start; }
+.portal-block {
+  display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 12px; border: 1px solid var(--portal-line); border-radius: 14px;
+  background: var(--field); color: var(--portal-text); text-decoration: none;
+}
+.portal-block img { flex: none; width: 76px; height: 60px; object-fit: cover; border-radius: 8px; }
+.portal-block > span { display: grid; gap: 2px; min-width: 0; }
+a.portal-block:focus-visible, .portal-quiet:focus-visible, .portal-language:focus-visible { outline: 2px solid var(--brand-ink); outline-offset: 2px; }

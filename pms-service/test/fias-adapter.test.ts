@@ -26,7 +26,7 @@ describe("FiasAdapter", () => {
   it("sends the link description, record list and alive, then asks for a resync", async () => {
     const { fake } = await setup();
     await until(() => fake.records.length >= 6);
-    expect(fake.types().slice(0, 6)).toEqual(["LD", "LR", "LR", "LR", "LA", "DR"]);
+    expect(fake.types().slice(0, 8)).toEqual(["LD", "LR", "LR", "LR", "LR", "LR", "LA", "DR"]);
     const gc = fake.records.filter((r) => r.type === "LR").find((r) => r.fields.RI === "GC")!;
     expect(gc.fields.FL).toContain("RO");
   });
@@ -95,7 +95,7 @@ describe("FiasAdapter", () => {
     const fake = await FakeIfc.dial(a.listenPort!);
     cleanup.push(() => fake.close());
     await until(() => fake.records.length >= 6);
-    expect(fake.types().slice(0, 6)).toEqual(["LD", "LR", "LR", "LR", "LA", "DR"]);
+    expect(fake.types().slice(0, 8)).toEqual(["LD", "LR", "LR", "LR", "LR", "LR", "LA", "DR"]);
     fake.send(gi("101"));
     await until(() => events.length === 1);
     expect(a.status().lastEventAt).not.toBeNull();

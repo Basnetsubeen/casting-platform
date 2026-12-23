@@ -7,6 +7,9 @@ export type WifiPlan = {
   upKbps: number;
   maxDevices: number;
   durationMinutes: number;
+  /** On the room bill, in the hotel's currency. 0 is free. */
+  priceCents: number;
+  description: string;
   isFreePlan: boolean;
   active: boolean;
   createdAt: Date;
@@ -30,6 +33,8 @@ export type WifiCode = {
   note: string | null;
   /** Set on codes made by room-and-surname sign-in; revoked at checkout. */
   roomNumber: string | null;
+  /** Areas the code works in. Empty means everywhere. */
+  areaIds: string[];
   createdBy: string;
   revokedAt: Date | null;
   createdAt: Date;
@@ -45,6 +50,7 @@ export type WifiSession = {
   method: WifiMethod;
   planId: string;
   codeId: string | null;
+  areaId: string | null;
   downKbps: number;
   upKbps: number;
   startedAt: Date;
@@ -86,6 +92,7 @@ export const CODE_MESSAGES = {
   REVOKED: "That code is no longer valid. Ask the front desk.",
   NOT_YET: "That code isn't active yet.",
   EXPIRED: "That code has expired. Ask the front desk for a new one.",
+  WRONG_AREA: "That code doesn't work in this part of the hotel. Ask the front desk.",
   PLAN_OFF: "That code's plan is switched off. Ask the front desk.",
 } as const;
 
@@ -101,8 +108,10 @@ export function checkCode(
   activeOnCode: { mac: string }[],
   mac: string,
   now: Date,
+  areaId?: string,
 ): CodeCheck {
   if (code.revokedAt) return refuse("REVOKED");
+  if (code.areaIds.length && !(areaId && code.areaIds.includes(areaId))) return refuse("WRONG_AREA");
   if (!plan.active) return refuse("PLAN_OFF");
 
   let expiresAt: Date;
@@ -164,9 +173,15 @@ export const LOGO_ALIGNS = ["left", "center", "right"] as const;
 export type LogoAlign = (typeof LOGO_ALIGNS)[number];
 export type PortalTheme = (typeof PORTAL_THEMES)[number];
 
+/** Languages a sign-in page can offer. English is what the built-in wording uses. */
+export const LANGUAGES = ["en", "ar", "de", "es", "fr", "hi", "id", "it", "ja", "ko", "ne", "nl", "pt", "ru", "th", "tr", "vi", "zh"] as const;
+/** Wording guests read, so it can be translated. */
+export const TRANSLATED = ["headline", "welcomeText", "helpHeading", "helpText", "termsLabel", "roomLabel", "codeLabel", "codePlaceholder", "roomField", "surnameField", "onlineHeading", "onlineText",
+  "castHeading", "castNote", "menusHeading", "pagesHeading", "tvHeading", "termsIntro", "termsTitle", "termsAccept", "termsText", "termsButton", "codeButton", "freeNote", "codeHeading", "codeHint", "roomHeading", "roomButton", "planHeading", "blocksHeading"] as const;
+export type PortalBlock = { title: string; text: string; url: string; imageAssetId: string | null };
+
 /** The guest portal's look and sign-in options (Guest gateway → Captive portals). */
 export type PortalSettings = {
-  networkDesigns?: { network?:string; access?:"terms"|"code"|"room"; subnet:string; headline:string; welcomeText:string; networkName:string; brandColor:string; theme:PortalTheme; layout:PortalLayout }[];
   termsIntro: string;
   termsTitle: string;
   termsAccept: string;
@@ -235,6 +250,11 @@ export type PortalSettings = {
   roomPlanId: string | null;
   roomHeading: string;
   roomButton: string;
+  currency: string;
+  language: (typeof LANGUAGES)[number];
+  blocksHeading: string;
+  blocks: PortalBlock[];
+  translations: Partial<Record<(typeof LANGUAGES)[number], Partial<Record<(typeof TRANSLATED)[number], string>>>>;
 };
 
 export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
@@ -296,6 +316,11 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   roomPlanId: null,
   roomHeading: "Staying with us?",
   roomButton: "Connect",
+  currency: "USD",
+  language: "en",
+  blocksHeading: "",
+  blocks: [],
+  translations: {},
 };
 
 const NAME_FILLER = new Set(["mr", "mrs", "ms", "miss", "mx", "dr", "prof", "the", "family", "and"]);

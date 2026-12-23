@@ -341,6 +341,9 @@ model WifiPlan {
   upKbps          Int
   maxDevices      Int
   durationMinutes Int
+  /// On the room bill, in the hotel's currency. 0 is free.
+  priceCents      Int      @default(0)
+  description     String   @default("")
   /// The plan guests get by accepting the terms; at most one.
   isFreePlan      Boolean  @default(false)
   active          Boolean  @default(true)
@@ -369,6 +372,8 @@ model WifiCode {
   note        String?
   /// Set on codes made by room-and-surname sign-in; revoked at checkout.
   roomNumber  String?
+  /// Areas the code works in. Empty means everywhere.
+  areaIds     String[]     @default([])
   createdBy   String
   revokedAt   DateTime?
   createdAt   DateTime     @default(now())
@@ -398,6 +403,7 @@ model WifiSession {
   method          WifiMethod
   planId          String
   codeId          String?
+  areaId          String?
   downKbps        Int
   upKbps          Int
   startedAt       DateTime
@@ -410,12 +416,75 @@ model WifiSession {
   lastUpCounter   BigInt         @default(0)
 
   @@index([planId])
-  @@index([mac])
+  @@index([mac, areaId, startedAt])
   @@index([endedAt])
   @@index([codeId])
 }
 
 /// Printers, phones and scanners on the guest network that get through without signing in.
+/// A part of the hotel with its own sign-in: guest rooms, meeting rooms, lobby.
+model WifiArea {
+  id        String      @id @default(cuid())
+  name      String      @unique
+  kind      String
+  /// [{ network?, subnet }]
+  bindings  Json
+  portalId  String?
+  portal    WifiPortal? @relation(fields: [portalId], references: [id], onDelete: SetNull)
+  settings  Json
+  /// Makes the rotating password. Never leaves the backend.
+  secret    String
+  createdAt DateTime    @default(now())
+}
+
+/// A sign-in page. It holds only what differs from the hotel's own page.
+model WifiPortal {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  design    Json
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  areas     WifiArea[]
+}
+
+model WifiPromo {
+  id         String   @id @default(cuid())
+  code       String   @unique
+  percentOff Int
+  validUntil DateTime
+  maxUses    Int
+  uses       Int      @default(0)
+  areaIds    String[] @default([])
+  createdAt  DateTime @default(now())
+}
+
+/// Wi-Fi a guest bought on the room bill. One per code, so a second device never pays again.
+model WifiCharge {
+  id            String    @id @default(cuid())
+  /// Sent to the PMS so its answer can be matched.
+  number        Int       @unique @default(autoincrement())
+  codeId        String    @unique
+  planId        String
+  planName      String
+  areaId        String?
+  areaName      String
+  roomNumber    String
+  reservationId String?
+  amountCents   Int
+  currency      String
+  promo         String?
+  state         String
+  attempts      Int       @default(0)
+  nextTry       DateTime  @default(now())
+  message       String?
+  createdAt     DateTime  @default(now())
+  doneAt        DateTime?
+  doneBy        String?
+
+  @@index([state, nextTry])
+  @@index([createdAt])
+}
+
 model WifiAllowedDevice {
   id        String   @id @default(cuid())
   name      String

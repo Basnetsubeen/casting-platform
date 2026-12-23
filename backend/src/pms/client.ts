@@ -3,7 +3,7 @@ import type { PmsEventBody } from "./types.js";
 
 // Copied from pms-service (the two packages don't share code).
 export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252" };
-export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number };
+export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number; transactionCode?: string; cashierId?: string };
 export type PmsConfig = { adapter: "none" } | { adapter: "fias"; fias: FiasConfig } | { adapter: "ohip"; ohip: OhipConfig };
 export type PmsStatus = {
   adapter: "none" | "fias" | "ohip";
@@ -13,6 +13,9 @@ export type PmsStatus = {
   lastResyncAt: string | null;
 };
 export type PmsEvent = PmsEventBody & { seq: number; at: string };
+/** `unsent` surely never reached the bill and may be tried again. `unsure` may have. */
+export type ChargeResult = { result: "posted" | "refused" | "unsent" | "unsure"; message?: string };
+export type ChargeRequest = { number: number; room: string; reservationId: string | null; amountCents: number; currency: string; text: string };
 export type TestResult = { ok: boolean; message: string };
 
 /** pms-service answered with an error status (it is reachable). */
@@ -30,6 +33,7 @@ export interface PmsClient {
   ack(seq: number): Promise<void>;
   test(c: PmsConfig): Promise<TestResult>;
   resync(): Promise<void>;
+  charge(c: ChargeRequest): Promise<ChargeResult>;
 }
 
 /** Talks to pms-service over its Unix socket, like HttpPortalClient; `url` is for development. */
@@ -81,6 +85,11 @@ export class HttpPmsClient implements PmsClient {
       if (err instanceof PmsServiceError && err.status === 400) return { ok: false, message: err.message };
       throw err;
     }
+  }
+
+  async charge(c: ChargeRequest) {
+    // Longer than the service waits for the PMS, so its own answer arrives first.
+    return (await this.call("/charge", { method: "POST", body: c, timeoutMs: 40_000 })) as unknown as ChargeResult;
   }
 
   async resync() {

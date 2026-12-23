@@ -12,6 +12,9 @@ import "./portal.css";
 const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 
 type Method = "terms" | "room" | "code";
+type Plan = { id: string; name: string; description?: string; priceCents: number; durationMinutes: number; downKbps?: number };
+type RoomSignIn = { method: "room"; room: string; surname: string; planId?: string; promo?: string; agreedCents?: number };
+type Block = { title: string; text: string; url: string; imageAssetId: string | null };
 
 export type PortalConfig = {
   termsIntro?: string;
@@ -40,6 +43,15 @@ export type PortalConfig = {
   primaryMethod?: "terms" | "room" | "code";
   buttonShape?: "pill" | "soft" | "square";
   websiteUrl?: string | null;
+  /** The language the hotel's own words are in, and wording for others. */
+  language?: string;
+  translations?: Record<string, Partial<Record<string, string>>>;
+  currency?: string;
+  /** This device may sign itself back in. */
+  remember?: boolean;
+  plans?: Plan[];
+  blocksHeading?: string;
+  blocks?: Block[];
   hotelName: string;
   networkName?: string;
   logoAssetId: string | null;
@@ -126,6 +138,18 @@ async function readMessage(res: Response): Promise<string> {
   return body?.message ?? "Something went wrong. Try again.";
 }
 
+/** The hotel's words in the guest's language. Anything not translated stays as the hotel wrote it. */
+function speak(config: PortalConfig, language: string): PortalConfig {
+  const words = Object.entries(config.translations?.[language] ?? {}).filter(([, text]) => text);
+  return { ...config, ...Object.fromEntries(words) };
+}
+const RIGHT_TO_LEFT = ["ar"];
+const languageName = (code: string) => new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code;
+
+export function price(cents: number, currency = "USD"): string {
+  return cents ? new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100) : "Free";
+}
+
 const WifiIcon = () => (
   <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
     <path d="M2 8.8a15 15 0 0 1 20 0" />
@@ -141,19 +165,26 @@ const WifiIcon = () => (
  */
 export function PortalView() {
   const preview = new URLSearchParams(window.location.search).get("preview") === "1";
-  const [config, setConfig] = useState<PortalConfig | null>(null);
+  const [loaded, setConfig] = useState<PortalConfig | null>(null);
+  const [language, setLanguage] = useState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(preview ? { online: false } : null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [room, setRoom] = useState("");
   const [surname, setSurname] = useState("");
+  const [planId, setPlanId] = useState<string | null>(null);
+  const [promo, setPromo] = useState("");
+  const [offer, setOffer] = useState<{ text: string; priceCents: number } | null>(null);
   const [error, setError] = useState<{ method: Method; text: string } | null>(null);
   const [busy, setBusy] = useState<Method | null>(null);
   const [justSignedIn, setJustSignedIn] = useState(false);
   const [selected, setSelected] = useState<Method | null>(null);
   const [sheet, setSheet] = useState<"terms" | "help" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const languages = [...new Set([loaded?.language ?? "en", ...Object.keys(loaded?.translations ?? {})])];
+  const spoken = language ?? navigator.languages?.map((l) => l.slice(0, 2).toLowerCase()).find((l) => languages.includes(l)) ?? languages[0];
+  const config = loaded && speak(loaded, spoken);
 
   useEffect(() => {
     if (preview) {
@@ -184,7 +215,12 @@ export function PortalView() {
       return (await r.json()) as T;
     };
     const load = () =>
-      Promise.all([json<PortalConfig>("/api/portal/config"), json<Status>("/api/portal/status")]).then(
+      Promise.all([json<PortalConfig>("/api/portal/config"), json<Status>("/api/portal/status")]).then(async ([c, s]): Promise<[PortalConfig, Status]> => {
+        if (s.online || !c.remember) return [c, s];
+        // Not being remembered only means signing in as usual.
+        const back = await fetchWithTimeout(`${API_BASE}/api/portal/return`, { method: "POST" }, 10_000).then((r) => (r.ok ? (r.json() as Promise<Status>) : s)).catch(() => s);
+        return [c, back];
+      }).then(
         ([c, s]) => {
           if (cancelled) return;
           setConfig(c);
@@ -214,7 +250,7 @@ export function PortalView() {
     if (config) document.title = config.hotelName + " · Wi-Fi";
   }, [config?.hotelName]);
 
-  async function signIn(body: { method: "terms" } | { method: "code"; code: string } | { method: "room"; room: string; surname: string }) {
+  async function signIn(body: { method: "terms" } | { method: "code"; code: string } | RoomSignIn) {
     if (preview || busy) return;
     setBusy(body.method);
     setError(null);
@@ -224,6 +260,12 @@ export function PortalView() {
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
         15_000,
       );
+      if (res.status === 409) {
+        const answer = (await res.json()) as { message: string; priceCents: number };
+        setOffer({ text: answer.message, priceCents: answer.priceCents });
+        return;
+      }
+      setOffer(null);
       if (!res.ok) {
         setError({ method: body.method, text: await readMessage(res) });
         return;
@@ -263,6 +305,13 @@ export function PortalView() {
   } as React.CSSProperties;
 
   const free = config.freePlan;
+  const plans = config.plans ?? [];
+  const plan = plans.find((p) => p.id === planId) ?? plans[0];
+  const sells = plans.some((p) => p.priceCents > 0);
+  const roomSignIn = (agreedCents?: number) => {
+    if (!room.trim() || !surname.trim()) return;
+    void signIn({ method: "room", room, surname, ...(plan && { planId: plan.id }), ...(sells && promo.trim() && { promo: promo.trim() }), ...(agreedCents !== undefined && { agreedCents }) });
+  };
   const enabled: Record<Method, boolean> = {
     terms: !!(config.methodTerms && free),
     room: !!config.methodRoom,
@@ -298,6 +347,8 @@ export function PortalView() {
     <main
       className={`portal portal-layout-${layout} portal-theme-${config.theme === "dark" ? "dark" : "light"}${config.backgroundAssetId ? " portal-has-image" : ""}`}
       style={style}
+      lang={spoken}
+      dir={RIGHT_TO_LEFT.includes(spoken) ? "rtl" : undefined}
     >
       {layout !== "card" && (
         <div className="portal-scene">
@@ -308,6 +359,11 @@ export function PortalView() {
         {layout === "card" && <header className="portal-hero">{brand}</header>}
 
         <div className="portal-body">
+          {languages.length > 1 && (
+            <select className="portal-language" aria-label="Language" value={spoken} onChange={(e) => setLanguage(e.target.value)}>
+              {languages.map((l) => <option key={l} value={l} lang={l}>{languageName(l)}</option>)}
+            </select>
+          )}
           {config.showNetwork !== false && config.networkName && (
             <div className="portal-network"><WifiIcon />{config.networkName}</div>
           )}
@@ -331,6 +387,7 @@ export function PortalView() {
                 showMenus={config.welcomeMenus !== false}
                 showPages={config.welcomePages !== false}
               />
+              {!!config.blocks?.length && <Offers heading={config.blocksHeading} blocks={config.blocks} preview={preview} />}
             </div>
           ) : (
             <>
@@ -338,7 +395,7 @@ export function PortalView() {
                 <div className="portal-methods" role="group" aria-label="Sign-in method">
                   {methods.map(m => (
                     <button type="button" key={m} aria-pressed={m === method} disabled={!!busy}
-                      onClick={() => { setSelected(m); setError(null); }}>
+                      onClick={() => { setSelected(m); setError(null); setOffer(null); }}>
                       <MethodIcon method={m} />{labels[m]}
                     </button>
                   ))}
@@ -376,12 +433,19 @@ export function PortalView() {
                 </div>
               )}
 
-              {method === "room" && (
+              {method === "room" && offer && (
+                <div className="portal-offer" role="alertdialog" aria-labelledby="portal-offer">
+                  <p id="portal-offer" className="portal-option-title">{offer.text}</p>
+                  <button type="button" className="portal-button" autoFocus disabled={busy !== null} onClick={() => roomSignIn(offer.priceCents)}>{busy ? "Connecting…" : "Agree and connect"}</button>
+                  <button type="button" className="portal-quiet" disabled={busy !== null} onClick={() => setOffer(null)}>Change</button>
+                </div>
+              )}
+              {method === "room" && !offer && (
                 <form
                   className="portal-form"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (room.trim() && surname.trim()) void signIn({ method: "room", room, surname });
+                    roomSignIn();
                   }}
                 >
                   <p className="portal-label">{config.roomHeading || "Staying with us?"}</p>
@@ -412,6 +476,25 @@ export function PortalView() {
                       />
                     </label>
                   </div>
+                  {(plans.length > 1 || sells) && (
+                    <fieldset className="portal-plans">
+                      <legend className="portal-field-label">{config.planHeading || "Choose your Wi-Fi"}</legend>
+                      {plans.map((p) => (
+                        <label key={p.id} className="portal-plan">
+                          <input type="radio" name="plan" checked={p === plan} onChange={() => { setPlanId(p.id); setError(null); }} />
+                          <span className="portal-plan-name">{p.name}</span>
+                          <span className="portal-plan-price">{price(p.priceCents, config.currency)}</span>
+                          <span className="portal-plan-note">{[p.description, freeFor(p.durationMinutes), showSpeed && p.downKbps && speed(p.downKbps)].filter(Boolean).join(", ")}</span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
+                  {sells && (
+                    <label className="portal-field">
+                      <span className="portal-field-label">Promotion code</span>
+                      <input className="portal-input" value={promo} onChange={(e) => setPromo(e.target.value)} maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+                    </label>
+                  )}
                   <button
                     className="portal-button"
                     type="submit"
@@ -486,6 +569,21 @@ export function PortalView() {
         </div>}
       </dialog>
     </main>
+  );
+}
+
+function Offers({ heading, blocks, preview }: { heading?: string; blocks: Block[]; preview: boolean }) {
+  return (
+    <section className="portal-offers" aria-label={heading || "Offers"}>
+      {heading && <h2 className="portal-extras-heading">{heading}</h2>}
+      {blocks.map((b, i) => {
+        const inside = <>
+          {b.imageAssetId && <img src={`${API_BASE}/api/portal/assets/${b.imageAssetId}`} alt="" />}
+          <span><strong>{b.title}</strong>{b.text && <span className="portal-muted">{b.text}</span>}</span>
+        </>;
+        return b.url ? <a key={i} className="portal-block" href={preview ? undefined : b.url}>{inside}</a> : <div key={i} className="portal-block">{inside}</div>;
+      })}
+    </section>
   );
 }
 

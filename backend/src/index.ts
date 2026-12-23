@@ -43,6 +43,9 @@ import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-rout
 import { registerConnectivity } from "./connectivity.js";
 import { registerServices } from "./services.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
+import { registerAreaRoutes } from "./area-routes.js";
+import { ChargePoster } from "./charges.js";
+import { adoptDesigns } from "./portal-networks.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
 import { PrismaTvStore } from "./tv/store.js";
@@ -384,6 +387,7 @@ registerSecurityRoutes(app, securityService);
 registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app, networkConfigSocketPath);
+registerAreaRoutes(app, networkConfigSocketPath);
 registerConnectivity(app, prisma);
 registerServices(app);
 registerTvRoutes(app, prisma);
@@ -1043,6 +1047,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
   .then((created) => {
     if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
   })
+  .then(() => adoptDesigns(app.wifi).catch((err) => app.log.error(err, "Could not move the older sign-in pages into areas")))
   .then(() => app.listen({ port, host: "0.0.0.0" }))
   .then(() => {
     portalSettings(app).then((s) => seedIfEmpty(app.tv, app.log, s.networkName)).catch((err) => app.log.error(err, "Could not seed TV classes"));
@@ -1056,6 +1061,8 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       monitor.start();
       void app.pmsSync.runOnce();
       app.pmsSync.start();
+      app.charges = new ChargePoster(app.wifi, app.pmsClient, { warn: (m) => app.log.warn(m) });
+      app.charges.start();
     }
   })
   .catch((err) => {

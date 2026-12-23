@@ -25,6 +25,8 @@ const plan: WifiPlan = {
   durationMinutes: 24 * 60,
   isFreePlan: false,
   active: true,
+  priceCents: 0,
+  description: "",
   createdAt: now,
   updatedAt: now,
 };
@@ -38,6 +40,7 @@ function code(patch: Partial<WifiCode> = {}): WifiCode {
     downKbps: null,
     upKbps: null,
     maxDevices: null,
+    areaIds: [],
     validFrom: null,
     validUntil: null,
     firstUsedAt: null,

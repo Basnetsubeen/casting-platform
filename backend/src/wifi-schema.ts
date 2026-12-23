@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PORTAL_FONTS, PORTAL_LAYOUTS, PORTAL_THEMES, LOGO_ALIGNS } from "./wifi.js";
+import { LANGUAGES, PORTAL_FONTS, PORTAL_LAYOUTS, PORTAL_THEMES, LOGO_ALIGNS, TRANSLATED } from "./wifi.js";
 
 export const kbps = z.number().int().min(100).max(10_000_000);
 export const DEVICE_KINDS = ["PRINTER", "PHONE", "SCANNER", "OTHER"] as const;
@@ -18,75 +18,14 @@ export const planBody = z.object({
   upKbps: kbps,
   maxDevices: z.number().int().min(1).max(20),
   durationMinutes: z.number().int().min(30).max(43_200),
+  /** On the room bill, in the hotel's currency. 0 is free. */
+  priceCents: z.number().int().min(0).max(1_000_000).optional(),
+  description: z.string().trim().max(160).optional(),
   isFreePlan: z.boolean().optional(),
   active: z.boolean().optional(),
 });
-const ipv4Number = (ip: string) => ip.split(".").reduce((n, v) => 256 * n + Number(v), 0);
-export const networkDesigns = z
-  .array(
-    z
-      .object({
-        /** The gateway network this page belongs to. The backend keeps `subnet` in step with it. */
-        network: z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/).optional(),
-        subnet: z
-          .string()
-          .trim()
-          .regex(/^[0-9.]{7,15}\/(?:[89]|[12]\d|3[0-2])$/)
-          .refine((cidr) => {
-            const [ip, prefix] = cidr.split("/");
-            return z.ipv4().safeParse(ip).success && ipv4Number(ip) % 2 ** (32 - Number(prefix)) === 0;
-          }, "Use an aligned IPv4 network with a prefix from /8 to /32"),
-        access: z.enum(["terms", "room", "code"]).optional(),
-        headline: z.string().trim().min(1).max(64),
-        welcomeText: z.string().trim().max(300),
-        networkName: z.string().trim().min(1).max(32),
-        brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-        theme: z.enum(PORTAL_THEMES),
-        layout: z.enum(PORTAL_LAYOUTS),
-      })
-      .strict(),
-  )
-  .max(32)
-  .refine((rows) => new Set(rows.map((r) => r.subnet)).size === rows.length, "Use one design per network");
-
-export function selectDesign(rows: z.infer<typeof networkDesigns>, source: string) {
-  const ip = source.replace(/^::ffff:/i, "");
-  if (!z.ipv4().safeParse(ip).success) return;
-  const value = ipv4Number(ip);
-  let best,
-    longest = 0;
-  for (const { subnet, network: _, ...style } of rows) {
-    const [base, bits] = subnet.split("/");
-    const start = ipv4Number(base);
-    if (Number(bits) > longest && value >= start && value < start + 2 ** (32 - Number(bits))) {
-      best = style;
-      longest = Number(bits);
-    }
-  }
-  return best;
-}
-
-export function unavailableNetwork(
-  settings: {
-    networkDesigns?: z.infer<typeof networkDesigns>;
-    methodRoom: boolean;
-    methodTerms: boolean;
-    methodCode: boolean;
-  },
-  free: boolean,
-) {
-  return settings.networkDesigns?.find(({ access }) =>
-    access === "terms"
-      ? !settings.methodTerms || !free
-      : access === "room"
-        ? !settings.methodRoom
-        : access === "code" && !settings.methodCode,
-  );
-}
-
 export const portalBody = z
   .object({
-    networkDesigns,
     termsIntro: z.string().trim().min(1).max(64),
     termsTitle: z.string().trim().min(1).max(60),
     termsAccept: z.string().trim().min(1).max(40),
@@ -145,5 +84,20 @@ export const portalBody = z
     roomPlanId: z.string().max(64).nullable(),
     roomHeading: z.string().trim().min(1).max(80),
     roomButton: z.string().trim().min(1).max(40),
+    currency: z.string().refine((c) => Intl.supportedValuesOf("currency").includes(c), "Choose a currency"),
+    /** What the hotel's own wording is written in. */
+    language: z.enum(LANGUAGES),
+    blocksHeading: z.string().trim().max(60),
+    /** Offers and services shown once a guest is online. */
+    blocks: z.array(z.object({
+      title: z.string().trim().min(1).max(60), text: z.string().trim().max(160), imageAssetId: z.string().max(64).nullable(),
+      url: z.union([z.literal(""), z.url({ protocol: /^https$/, error: "Use an address that starts with https://" })]).refine((v) => v.length <= 500, "That address is too long"),
+    }).strict()).max(8),
+    /** Wording for other languages, by language code. Anything left out stays in the main language. */
+    translations: z.partialRecord(z.enum(LANGUAGES), z.object(Object.fromEntries(TRANSLATED.map((k) => [k, z.string().max(k === "termsText" ? 5000 : k === "helpText" ? 600 : 300)])) as Record<(typeof TRANSLATED)[number], z.ZodString>).partial().strict()),
   })
   .partial();
+
+/** A page of its own holds only what differs from the hotel's page. The currency is the hotel's. */
+export const portalDesign = portalBody.omit({ currency: true, methodTerms: true, methodCode: true, methodRoom: true, roomPlanId: true }).strict();
+export type PortalDesign = z.infer<typeof portalDesign>;

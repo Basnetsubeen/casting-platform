@@ -17,6 +17,8 @@ class Fake implements Adapter {
   async stop() { this.stopped = true; }
   status() { return { state: this.state, message: null, lastEventAt: null, lastResyncAt: null }; }
   resync() { this.resyncs++; }
+  charges: unknown[] = [];
+  async charge(c: unknown) { this.charges.push(c); return { result: "posted" as const }; }
 }
 
 let dir: string, made: Fake[], outbox: Outbox;

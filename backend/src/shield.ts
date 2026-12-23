@@ -44,7 +44,7 @@ export function clientAddress(req: FastifyRequest): string | null {
 /** Everything TVs, phones, tablets and outside systems may call. Any other route is for staff, so new routes start closed. */
 export const DEVICE_ROUTES = new Set([
   "GET /", "GET /health", "GET /metrics",
-  "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "POST /api/portal/signin",
+  "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "POST /api/portal/signin", "POST /api/portal/return",
   "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end",
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
