@@ -21,7 +21,7 @@ Last updated: 2026-12-23
 - One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
 - Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
 - Branch `front-panel` (on top of `security-gateway`) adds the [status light, port checks, console menu, management port and reset button](DEVICE_STATUS.md). The first try on a real computer is from a USB drive: [USB_TEST.md](USB_TEST.md).
-- Branch `fleet-ai` (on top of `front-panel`) adds port forwarding, gateway checks and the hub's [Gateways page with an optional assistant](FLEET.md#gateways-and-the-assistant). No migration. Update the hub before the hotels. It also makes the image start on UEFI computers, so build images from this branch, not `front-panel`. [How we compare](GATEWAY_COMPARISON.md).
+- Branch `fleet-ai` (on top of `front-panel`) adds port forwarding, gateway checks and the hub's [Gateways page with an optional assistant](FLEET.md#gateways-and-the-assistant). No migration. Update the hub before the hotels. It also makes the image start on UEFI computers, so build images from this branch, not `front-panel`. The image built at `7a29cd9` passed all 65 checks on 2026-12-23. The build took 17 minutes and the tests 13. [How we compare](GATEWAY_COMPARISON.md).
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
