@@ -82,14 +82,16 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .cx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
 .cx-actions.cx-pad { margin-top: 0; border-top: 1px solid var(--line); }
 .cx-grow { flex: 1; }
-.cx-plain { min-width: 0; margin: 0; padding: 0; border: 0; }
+.cx-plain { min-width: 0; margin: 0; border: 0; }
+.cx-plain:not(.cx-pad) { padding: 0; }
 .cx-tick { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; font-size: 14px; cursor: pointer; }
 .cx-tick input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
 .cx-open { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 580; text-align: left; cursor: pointer; }
 .cx-open:hover { text-decoration: underline; }
 .cx-off td { color: var(--muted); }
 .cx-sub { padding: 18px 20px; border-top: 1px solid var(--line); }
-.cx-subhead { margin: 0 0 10px; font-size: 14px; font-weight: 620; }
+.cx-subhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; font-size: 14px; font-weight: 620; }
+.form-grid > .cx-sub { padding: 18px 0 0; }
 .cx-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .cx-plainlist { margin: 0; padding: 0; list-style: none; }
 .cx-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
@@ -113,6 +115,14 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .cx-tablets [aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--accent); }
 .cx-tablets td p { margin: 0 0 6px; }
 .console .field input[type="color"] { width: 90px; height: 40px; padding: 3px; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+.cx-line { display: flex; align-items: end; gap: 10px; }
+.cx-line > .field { flex: 1; }
+.cx-hint a { color: var(--accent); }
+.cx-stack { display: grid; gap: 14px; justify-items: start; }
+.cx-stack > * { margin: 0; }
+.cx-stack > .field { width: 100%; }
+.console .field { align-content: start; }
+.cx-room .input[type="search"] { width: 260px; max-width: 100%; }
 .cx-panel > :first-child { margin-top: 0; }
 .cx-details { margin-top: 14px; font-size: 14px; }
 .cx-details summary { cursor: pointer; }

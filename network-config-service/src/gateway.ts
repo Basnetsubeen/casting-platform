@@ -1,3 +1,4 @@
+import { describeChanges } from "./describe.js";
 import { Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -155,19 +156,6 @@ export function firstBootPlan(ids: string[], zones: ZoneConfig): PortsConfig {
 }
 
 /** One line for the review and the history. */
-function describePort(p: PortsConfig["ports"][number], was: PortsConfig["ports"][number]) {
-  const vlans = p.tags?.filter((t) => !was.tags?.some((o) => isDeepStrictEqual(o, t))).map((t) => "VLAN " + t.id + " " + t.subnet) ?? [];
-  const gone = was.tags?.filter((o) => !p.tags?.some((t) => t.id === o.id)).map((t) => "remove VLAN " + t.id) ?? [];
-  const pool = !p.tags && !isDeepStrictEqual(p.pool, was.pool) ? (p.pool ? ["DHCP " + p.pool.start + " – " + p.pool.end] : ["DHCP off"]) : [];
-  return [
-    `${p.portId} · ${was.role} → ${p.role} ${p.subnet || p.staticWan?.address || ""}`.trimEnd(),
-    ...vlans, ...gone, ...pool,
-    ...(p.uplink ? [`tier ${p.uplink.tier} × ${p.uplink.weight}`, `TCP ${p.uplink.target}:${p.uplink.port}`] : []),
-    ...(p.qos ? [`QoS ${p.qos.downKbps} / ${p.qos.upKbps} kbps`, `priority from ${p.qos.priorityKbps}`] : []),
-    ...(p.preAuthSites?.length ? ["before sign-in: " + p.preAuthSites.join(", ")] : []),
-  ].join(" · ");
-}
-
 export class Gateway {
   constructor(
     private paths: ApplyPaths,
@@ -428,28 +416,10 @@ export class Gateway {
     if (issues.length) return error(issues.join(" · "), 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
       return error("Physical port inventory changed. Reload the port list.");
-    const changes = next.ports.flatMap((p, i) =>
-      isDeepStrictEqual(p, current.config.ports[i]) ? [] : [describePort(p, current.config.ports[i])],
-    );
-    const named = { routes: "Static routes", rules: "Policies", addressLists: "Address lists", nat: "Source addresses", steering: "Line rules" };
-    for (const [key, name] of Object.entries(named) as [keyof typeof named, string][])
-      if (!isDeepStrictEqual(next[key] ?? [], current.config[key] ?? [])) changes.push(name + " · " + (next[key]?.length ?? 0));
-    if (!isDeepStrictEqual(next.vpn, current.config.vpn))
-      changes.push(next.vpn ? `VPN · ${next.vpn.staff.length} staff, ${next.vpn.sites.length} hotels` : "VPN · off");
-    if (!isDeepStrictEqual(next.forwards ?? [], current.config.forwards ?? []))
-      changes.push(
-        "Port forwarding · " +
-          (next.forwards?.map((f) => f.protocol + " " + f.port + " → " + f.to + ":" + f.toPort + (f.sources ? "" : " (open to the whole internet)")).join(", ") || "none"),
-      );
-    if (!isDeepStrictEqual(next.guestDns, current.config.guestDns))
-      changes.push(
-        "Guest DNS · " +
-          (next.guestDns?.servers?.join(", ") || "internet line's servers") +
-          " · " +
-          (next.guestDns?.names?.length ?? 0) +
-          (next.guestDns?.names?.length === 1 ? " hotel name" : " hotel names"),
-      );
-    if (current.legacy) changes.push("Upgrade legacy settings · WAN SSH closed · access ports untagged");
+    const changes = describeChanges(current.config, next);
+    // Never hide a difference the wording above does not know about.
+    if (!changes.length && !isDeepStrictEqual(next, current.config)) changes.push("Other settings");
+    if (current.legacy) changes.push("Move to the current settings format. Remote login from the internet closes, and single-network ports stop using VLAN tags");
     if (!changes.length) return error("There are no changes to apply.", 400);
     if (action === "saveDraft") {
       const draft: Draft = { id: randomUUID(), actor, time: Date.now(), base, plan: next };

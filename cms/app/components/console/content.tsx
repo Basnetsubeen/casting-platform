@@ -9,6 +9,7 @@ import RoomGuestEditor from "../../RoomGuestEditor";
 import { useCmsData } from "../../hooks/useCmsData";
 import { useSiteConfig, type SitePayload } from "../../hooks/useSiteConfig";
 import { useSystemInfo } from "../../hooks/useSystemInfo";
+import { api } from "../../lib/api";
 import { backendUrl } from "../../lib/cms-config";
 import { guardLeaving } from "../../lib/leave";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -41,15 +42,41 @@ export function CustomPages({ token }: P) {
   const data = useCmsData(token);
   return <CustomPagesEditor backendUrl={backendUrl} token={token} pages={data.pages} onRefresh={data.loadAllData} />;
 }
+type Field = [key: string, label: string, kind?: "time" | "long" | "email"];
+type Row = { id: string } & Record<string, string | null | undefined>;
+const localTime = (iso?: string | null) => { if (!iso) return ""; const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+/** A list of guest-facing records with one form that adds and edits them. The first field, and any starting time, is required. */
+function Records({ token, path, one, title, empty, fields, rows, reload, columns }: P & { path: string; one: string; title: string; empty: string; fields: Field[]; rows: Row[]; reload: () => void | Promise<void>; columns: [string, (r: Row) => React.ReactNode][] }) {
+  const [editing, setEditing] = useState<string | null>(null), [form, setForm] = useState<Record<string, string>>({}), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const needed = [fields[0][0], "startTime"].filter((k) => fields.some(([f]) => f === k));
+  const close = () => { setEditing(null); setForm({}); };
+  const open = (r: Row) => { setEditing(r.id); setForm(Object.fromEntries(fields.map(([k, , kind]) => [k, kind === "time" ? localTime(r[k]) : r[k] ?? ""]))); };
+  const run = async (method: string, url: string, body?: unknown) => { setBusy(true); setError(""); try { await api(token, url, { method, body }); close(); await reload(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  return <>
+    <Panel title={(editing ? "Edit " : "New ") + one}><form className="cx-pad" onSubmit={(e) => { e.preventDefault();
+      const body = Object.fromEntries(fields.map(([k, , kind]) => { const v = (form[k] ?? "").trim(); return [k, v ? (kind === "time" ? new Date(v).toISOString() : v) : null]; }));
+      void run(editing ? "PUT" : "POST", path + (editing ? "/" + editing : ""), body); }}>
+      <div className="form-grid">{fields.map(([k, label, kind]) => { const props = { className: "input", required: needed.includes(k), value: form[k] ?? "", onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value })) };
+        return <label key={k} className={"field" + (kind === "long" ? " span-2" : "")}><span>{label}</span>{kind === "long" ? <textarea rows={3} {...props} /> : <input type={kind === "time" ? "datetime-local" : kind ?? "text"} {...props} />}</label>; })}</div>
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      <div className="cx-actions"><span className="cx-grow" />{editing && <button type="button" className="btn" onClick={close}>Cancel</button>}<button className="btn btn-primary" disabled={busy || needed.some((k) => !form[k]?.trim())}>{editing ? "Save" : "Add " + one}</button></div></form></Panel>
+    <Panel title={title}><Table head={[...columns.map(([h]) => h), ""]} empty={empty}>
+      {rows.map((r) => { const name = r[fields[0][0]] ?? ""; return <tr key={r.id} style={{ cursor: "default" }}>{columns.map(([h, show], i) => <td key={h} style={{ whiteSpace: "normal" }}>{i ? show(r) || "—" : <strong>{show(r)}</strong>}</td>)}
+        <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={"Edit " + name} onClick={() => open(r)}>Edit</button>
+          <button type="button" className="btn btn-sm btn-danger" aria-label={"Delete " + name} disabled={busy} onClick={() => { if (confirm("Delete “" + name + "”?")) void run("DELETE", path + "/" + r.id); }}>Delete</button></div></td></tr>; })}</Table></Panel>
+  </>;
+}
 export function Services({ token }: P) {
   const data = useCmsData(token);
-  return <Panel title="Hotel services" note="Read-only here. They come from the hotel’s database."><Table head={["Service", "Category", "Phone", "Email", "Hours"]} empty="No services yet.">
-    {data.services.map((s) => <tr key={s.id} style={{ cursor: "default" }}><td><strong>{s.name}</strong></td><td>{s.category}</td><td>{s.phoneNumber || "—"}</td><td>{s.email || "—"}</td><td>{s.hours || "—"}</td></tr>)}</Table></Panel>;
+  return <Records token={token} path="/api/services" one="service" title="Shown to guests" empty="No services yet. Add the spa, gym, laundry or concierge." rows={data.services} reload={data.loadAllData}
+    fields={[["name", "Name"], ["category", "Category"], ["phoneNumber", "Phone"], ["email", "Email", "email"], ["hours", "Opening hours"], ["description", "Details", "long"]]}
+    columns={[["Service", (r) => r.name], ["Category", (r) => r.category], ["Phone", (r) => r.phoneNumber], ["Hours", (r) => r.hours], ["Details", (r) => r.description]]} />;
 }
 export function Events({ token }: P) {
   const data = useCmsData(token);
-  return <Panel title="What’s on" note="Read-only here. They come from the hotel’s database."><Table head={["Event", "Type", "Starts", "Details"]} empty="No events yet.">
-    {data.schedules.map((s) => <tr key={s.id} style={{ cursor: "default" }}><td><strong>{s.title}</strong></td><td>{s.type}</td><td>{when(s.startTime)}</td><td style={{ whiteSpace: "normal" }}>{s.description || "—"}</td></tr>)}</Table></Panel>;
+  return <Records token={token} path="/api/schedules" one="event" title="Shown to guests" empty="No events yet." rows={data.schedules} reload={data.loadAllData}
+    fields={[["title", "Name"], ["location", "Place"], ["startTime", "Starts", "time"], ["endTime", "Ends", "time"], ["description", "Details", "long"]]}
+    columns={[["Event", (r) => r.title], ["Starts", (r) => when(r.startTime!)], ["Ends", (r) => r.endTime && when(r.endTime)], ["Place", (r) => r.location], ["Details", (r) => r.description]]} />;
 }
 export function Media({ token }: P) {
   const data = useCmsData(token);

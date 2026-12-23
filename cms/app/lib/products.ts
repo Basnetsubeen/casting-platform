@@ -193,7 +193,7 @@ export const OLD_LINKS: Record<string, Record<string, string>> = {
     "wifi-online": "/gateway/devices", "wifi-usage": "/gateway/usage",
   },
   admin: {
-    "": "/iptv", menus: "/iptv/menus", services: "/iptv/services", pages: "/iptv/pages", schedules: "/iptv/events", media: "/iptv/media", landing: "/casting/landing",
+    "": "/", menus: "/iptv/menus", services: "/iptv/services", pages: "/iptv/pages", schedules: "/iptv/events", media: "/iptv/media", landing: "/casting/landing",
     announcements: "/iptv/announcements", "tv-home": "/iptv/classes", "tv-assign": "/iptv/assignments", "media-library": "/iptv/media",
   },
   config: {

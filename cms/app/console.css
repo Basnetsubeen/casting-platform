@@ -73,6 +73,7 @@
 }
 .op-iptv legend {
   float: left;
+  grid-column: 1 / -1;
   width: 100%;
   padding: 0;
   font-size: 15px;

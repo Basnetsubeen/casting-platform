@@ -20,7 +20,7 @@ type Data = { status: Status; events: { threats: Threat[]; apps: { network: stri
 const STATE = {
   off: ["", "Off"], starting: ["status-degraded", "Starting"], running: ["status-online", "Inspecting internet traffic"], down: ["status-offline", "Stopped"],
 } as const;
-const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system", VLAN_TRUNK: "VLAN" };
+const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system" };
 const NONE: Rules = { mode: "block", apps: [], sites: [] };
 const THREATS = { off: "Off", watch: "Report only", block: "Block" } as const;
 const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -59,7 +59,7 @@ export default function SecurityPanel({ token, view }: { token: string; view: "t
   const policy = draft ?? status.policy;
   const edit = (change: Partial<Policy>) => setDraft({ ...policy, ...change });
   const network = status.networks.find((n) => n.id === chosen) ?? status.networks[0];
-  const nameOf = (id: string) => { const n = status.networks.find((v) => v.id === id); return n ? n.name ?? (ROLE[n.role] ?? n.role) + (n.id.startsWith("vlan") ? " " + n.id.slice(4) : "") : id; };
+  const nameOf = (id: string) => { const n = status.networks.find((v) => v.id === id); return n ? n.name ?? (n.id.startsWith("vlan") ? ({ HOTSPOT: "Guest network ", LAN: "Private network " }[n.role] ?? "TV network ") + n.id.slice(4) : ROLE[n.role] ?? n.role) : id; };
   const rules = (network && policy.networks[network.id]) || NONE;
   const editRules = (change: Partial<Rules>) => edit({ networks: { ...policy.networks, [network.id]: { ...rules, ...change } } });
   const groups = [...new Set(status.catalog.map((a) => a.group))];

@@ -2,8 +2,6 @@
   color: #172f3f;
   display: grid;
   gap: 20px;
-  max-width: 1320px;
-  margin: auto;
 }
 .root header,
 .row,
@@ -94,27 +92,21 @@
   grid-template-columns: auto 1fr;
   gap: 10px 14px;
   text-align: left;
-  color: #e2eafa;
-  background: #152f43;
-  border: 1px solid #314e8e;
-  border-radius: 17px;
-  padding: 20px;
-}
-.metrics button:nth-child(2) {
-  background: #193a82;
-}
-.metrics button:nth-child(3) {
-  background: #443653;
+  color: var(--muted);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 20px;
 }
 .metrics svg {
   width: 20px;
-  color: #b5c2de;
+  color: var(--accent);
 }
 .metrics strong {
-  font-size: 32px;
+  font-size: 26px;
   grid-column: 2;
   font-variant-numeric: tabular-nums;
-  color: white;
+  color: var(--ink);
 }
 .grid {
   grid-template-columns: minmax(0, 1.8fr) minmax(290px, 1fr);
@@ -123,7 +115,7 @@
 .grid > aside {
   background: white;
   border: 1px solid #dce4e9;
-  border-radius: 18px;
+  border-radius: 12px;
   padding: clamp(16px, 2vw, 30px);
   min-width: 0;
 }

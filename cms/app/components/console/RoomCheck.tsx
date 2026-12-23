@@ -63,7 +63,7 @@ export default function RoomCheck({ token, kind }: { token: string; kind: "cast"
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {message && <p className={"notice " + (message.ok ? "notice-ok" : "notice-error")} role={message.ok ? "status" : "alert"}>{message.text}</p>}
     {room && loaded && !error && !known.some((r) => r.toLowerCase() === room.toLowerCase()) && <p className="notice">No device is set to room {room}. Check the number.</p>}
-    {room && loaded && !error && <Panel title={"Room " + room} note={first ? <>Start here: {first.label.toLowerCase()} — {first.detail}</> : steps.every((s) => s.ok) ? "Everything checked is working." : "No problem found. Some steps couldn’t be checked."}
+    {room && loaded && !error && <Panel title={"Room " + room} note={first ? <>Start here: {first.detail}</> : steps.every((s) => s.ok) ? "Everything checked is working." : "No problem found. Some steps couldn’t be checked."}
       action={!!here.length && can("devices.control") && <div className="cx-buttons"><button type="button" className="btn btn-sm" disabled={!!busy} onClick={check}>{busy === "check" ? "Checking…" : "Check again"}</button>
         <button type="button" className="btn btn-sm" disabled={!!busy} onClick={restart}>{busy === "restart" ? "Restarting…" : "Restart " + what}</button></div>}>
       <ol className="checks cx-pad">{steps.map((s) => { const [tone, mark, word] = WORD[s.ok === null ? "none" : s.ok ? "pass" : "fail"]; return <li key={s.id} className={"check " + tone}>

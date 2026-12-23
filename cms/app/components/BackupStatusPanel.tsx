@@ -122,7 +122,7 @@ export default function BackupStatusPanel({ token }: { token: string }) {
           {submitting ? "Requesting…" : "Run backup now"}
         </button>}
       </div>
-      <div style={{ padding: "0 16px 12px" }}>
+      <div style={{ padding: "18px 20px" }}>
         {manage && message && <p role="status">{message}</p>}
         {report === null && <p role="status">Loading backup status…</p>}
         {report?.available === false && <p className="notice">The backup service is unreachable. Check the appliance service before starting a backup.</p>}

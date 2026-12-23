@@ -189,7 +189,7 @@ function Networks({ setup, manage, busy, save }: { setup: Setup; manage: boolean
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>The networks (VLANs) your TVs and iPads join. Guest Wi-Fi can&apos;t be added, so guests&apos; phones are never listed.</div>
         </div>
       </div>
-      <form style={{ padding: 16, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end" }} onSubmit={(e) => { e.preventDefault(); save(list); }}>
+      <form style={{ padding: "18px 20px", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end" }} onSubmit={(e) => { e.preventDefault(); save(list); }}>
         <label className="field" style={{ flex: "1 1 280px" }}>
           <span>Networks</span>
           <input className="input mono" placeholder="10.10.30.0/24" value={text} disabled={!manage} onChange={(e) => setText(e.target.value)} />
@@ -220,7 +220,7 @@ function AddDevices({ ipads, busy, submit }: { ipads: boolean; busy: boolean; su
           </div>
         </div>
       </div>
-      <form style={{ padding: 16 }} onSubmit={async (e) => {
+      <form style={{ padding: "18px 20px" }} onSubmit={async (e) => {
         e.preventDefault();
         const failed = await submit(rows);
         if (!failed) return;

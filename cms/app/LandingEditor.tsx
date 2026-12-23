@@ -238,14 +238,14 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         }),
       }} />
 
-      <section className="cx-panel">
+      <section className="cx-panel cx-stack">
         <h2 className="panel-title" style={{ marginBottom: 14 }}>Casting screen</h2>
         <label className="field"><span>Screen title</span><input className="input" maxLength={36} value={program.heading} onChange={e=>changeProgram({heading:e.target.value})}/></label>
         <label className="field"><span>Media placement</span><select className="input" value={program.format} onChange={e=>changeProgram({format:e.target.value as Program["format"]})}>
           <option value="cinema">Full height behind the pairing code</option>
           <option value="banner">Wide banner above the steps</option>
         </select></label>
-        <p style={{margin:0}}>Photos and silent videos play in order. Set a time limit for each clip. Leave the list empty to use the hero image.</p>
+        <p style={{margin:0}}>Photos and silent videos play in order. Set a time limit for each clip. Leave the list empty to use the main image.</p>
         {program.slides.map((slide,i)=><div key={i} style={{display:"grid",gap:10,padding:14,borderLeft:"3px solid var(--accent,#007470)",background:"var(--canvas)"}}>
           <strong>{i+1} · {library.find(file=>file.url===slide.url)?.title ?? (slide.type==="VIDEO"?"Video":"Photo")}</strong>
           <label className="field"><span>Upload or HTTPS URL</span><input className="input" value={slide.url} onChange={e=>editSlides(rows=>rows[i].url=e.target.value)} placeholder="https://…"/></label>
@@ -300,7 +300,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
               className="input"
               value={landing.guestName ?? ""}
               onChange={(e) => update("guestName", e.target.value)}
-              placeholder="e.g. MR. TAN"
+              placeholder="MR. TAN"
             />
           </label>
         </div>

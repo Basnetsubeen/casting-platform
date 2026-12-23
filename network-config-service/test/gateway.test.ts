@@ -214,7 +214,7 @@ describe("Gateway", () => {
     const dns = { ...structuredClone(routed.config), guestDns: { servers: ["9.9.9.9"] } };
     expect((await g.run({ action: "apply", actor, base: routed.base, plan: dns })).status).toBe(200);
     expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
-    expect((await g.state()).history.some((h) => h.changes.includes("Guest DNS · 9.9.9.9 · 0 hotel names"))).toBe(true);
+    expect((await g.state()).history.some((h) => h.changes.includes("Guest name servers: 9.9.9.9"))).toBe(true);
   });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();

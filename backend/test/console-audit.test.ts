@@ -1,0 +1,24 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { describeChange } from "../../cms/app/lib/audit.js";
+
+const src = new URL("../src/", import.meta.url);
+const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.endsWith(" 2.ts"));
+const routes = files.flatMap((f) => [...readFileSync(new URL(encodeURI(f), src), "utf8").matchAll(/app\.(post|put|patch|delete)(?:<[^(]*>)?\(\s*["`](\/api\/[^"`$]+)["`]/g)].map((m) => [m[1].toUpperCase(), m[2]] as const));
+// Guests, TVs, iPads, hotel systems and the hub: no console account makes these requests.
+const NOT_STAFF = /^\/api\/(auth\/mfa|fleet|site|casting\/app-start|iptv\/(playback|watch)|pair|pms\/webhook$|portal\/signin|tablet|tv\/(launch|pair|room))/;
+
+it("names every change staff can make", () => {
+  const staff = routes.filter(([, r]) => !NOT_STAFF.test(r));
+  expect(staff.length).toBeGreaterThan(80);
+  expect(staff.filter(([m, r]) => !describeChange(m, r, r.replace(/:\w+/g, "x"))).map((r) => r.join(" "))).toEqual([]);
+});
+it("says what was changed and where", () => {
+  expect(describeChange("PUT", "/api/rooms/:roomNumber/guest", "/api/rooms/40%201/guest")).toBe("Changed the guest in room 40 1");
+  expect(describeChange("POST", "/api/dm/*", "/api/dm/devices/d1/actions/reboot")).toBe("Ran “reboot” on a device");
+  expect(describeChange("POST", "/api/dm/*", "/api/dm/devices")).toBe("Added a device");
+  expect(describeChange("POST", "/api/network/gateway", "/api/network/gateway")).toBe("Applied or checked gateway settings");
+  expect(describeChange("DELETE", "/api/menus/items/:itemId", "/api/menus/items/i")).toBe("Deleted a dish");
+  expect(describeChange("POST", "/api/new-thing", "/api/new-thing")).toBeUndefined();
+  expect(describeChange("PUT", "/api/rooms/:roomNumber/guest", "/api/rooms/%zz/guest")).toBe("Changed the guest in room %zz");
+});

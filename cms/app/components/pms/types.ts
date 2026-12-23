@@ -40,7 +40,7 @@ const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 export function sampleWelcome(nameFormat: string, sentence: string, hotel = "the hotel"): string {
   const map: Record<string, string> = {
-    TITLE: "MR", Title: cap("MR"), title: "mr", First: "Subin", FIRST: "SUBIN", LAST: "BASNET", Last: "Basnet",
+    TITLE: "MR", Title: cap("MR"), title: "mr", First: "Sam", FIRST: "SAM", LAST: "TAYLOR", Last: "Taylor",
   };
   const name = squash(nameFormat.replace(/\{(\w+)\}/g, (m, k: string) => (k in map ? map[k] : m)));
   const s = squash(sentence.replace(/\{Name\}/g, name).replace(/\{Hotel\}/g, hotel));

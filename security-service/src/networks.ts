@@ -1,6 +1,7 @@
 export interface PortEntry {
   role: string;
   interfaceName: string;
+  name?: string;
   subnet?: string;
   vlanIds?: number[];
   tags?: { id: number; subnet: string; service?: string; name?: string }[];
@@ -25,7 +26,7 @@ export function networksOf(ports: PortEntry[]): { networks: Network[]; wans: str
         return (p.tags ?? (p.vlanIds ?? []).map((id): NonNullable<PortEntry["tags"]>[number] => ({ id, subnet: `10.10.${id}.0/24` })))
           .map((t) => ({ id: "vlan" + t.id, role: t.service === "GUEST" ? "HOTSPOT" : t.service === "LAN" ? "LAN" : p.role, subnet: t.subnet, ...(t.name ? { name: t.name } : {}) }));
       const subnet = p.subnet ?? DEFAULT_SUBNET[p.role];
-      return p.role === "WAN" || p.role === "SPARE" || !subnet ? [] : [{ id: p.interfaceName, role: p.role, subnet }];
+      return p.role === "WAN" || p.role === "SPARE" || !subnet ? [] : [{ id: p.interfaceName, role: p.role, subnet, ...(p.name ? { name: p.name } : {}) }];
     }),
   };
 }

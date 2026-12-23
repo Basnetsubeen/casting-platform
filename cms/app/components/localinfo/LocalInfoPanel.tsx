@@ -101,7 +101,7 @@ export default function LocalInfoPanel() {
     iata.trim().toUpperCase() !== (saved.airportIata ?? "") || via !== saved.flightsVia || Boolean(flightsKey.trim() || weatherKey.trim());
 
   return (
-    <div style={{ maxWidth: 760, display: "grid", gap: 20 }}>
+    <div style={{ maxWidth: 1200, display: "grid", gap: 20 }}>
       <div>
         <p style={{ color: "var(--muted)", margin: 0 }}>
           The TV shows local weather and the nearest airport's flights from the hotel's location. Add the
@@ -111,8 +111,8 @@ export default function LocalInfoPanel() {
 
       {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role="status" style={{ margin: 0 }}>{msg.text}</p>}
 
-      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
-        <h3 style={{ margin: 0 }}>Hotel location</h3>
+      <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
+        <h2 className="panel-title">Hotel location</h2>
         <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Decimal degrees, e.g. -33.8688 and 151.2093. In most map apps, right-click the hotel to copy them.</p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
           <label className="field"><span>Latitude</span><input className="input" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} /></label>
@@ -127,8 +127,8 @@ export default function LocalInfoPanel() {
         </div>
       </section>
 
-      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
-        <h3 style={{ margin: 0 }}>Airport</h3>
+      <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
+        <h2 className="panel-title">Airport</h2>
         <div style={{ display: "flex", gap: 12, alignItems: "end" }}>
           <label className="field" style={{ width: 140 }}>
             <span>IATA code</span>
@@ -150,8 +150,8 @@ export default function LocalInfoPanel() {
         )}
       </section>
 
-      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
-        <h3 style={{ margin: 0 }}>Flight data (AeroDataBox)</h3>
+      <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
+        <h2 className="panel-title">Flight data (AeroDataBox)</h2>
         <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>
           Needs an AeroDataBox key bought through RapidAPI or API.market (the Pro plan covers a refresh every 20 minutes).
           Without a key the TV shows weather and the airport name only.
@@ -172,8 +172,8 @@ export default function LocalInfoPanel() {
         {saved.flightsKeySet && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} disabled={busy || dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={() => confirm("Remove the flight data key? The TV stops showing flights.") && save("flightsKey")}>Remove key</button>}
       </section>
 
-      <section className="panel" style={{ display: "grid", gap: 12, padding: 16 }}>
-        <h3 style={{ margin: 0 }}>Weather data (Open-Meteo)</h3>
+      <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
+        <h2 className="panel-title">Weather data (Open-Meteo)</h2>
         <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>
           Works without a key for trying it out. Open-Meteo's free service is for non-commercial use, so a hotel needs
           a commercial Open-Meteo key here.

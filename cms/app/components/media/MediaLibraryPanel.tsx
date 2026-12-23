@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { Panel, Table } from "../gateway/kit";
 import { move } from "../tv/types";
 import { uploadFile } from "./upload";
 import type { Library, MediaItem, OpenUpload, Playlist } from "./types";
@@ -97,10 +98,7 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
   const shown = items.filter((i) => (filter === "all" || i.type === filter) && i.title.toLowerCase().includes(q.trim().toLowerCase()));
 
   return (
-    <div>
-      <p style={{ color: "var(--muted)" }}>
-        {lib ? `Used ${size(lib.storage.usedBytes)} · Free ${size(lib.storage.freeBytes)}` : "Loading…"}
-      </p>
+    <>
       <div aria-live="polite">
         {msgs.map((m, i) => (
           <div key={i} className={`notice ${m.ok ? "notice-ok" : "notice-error"}`} role={m.ok ? "status" : "alert"}>{m.text}</div>
@@ -108,8 +106,8 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
         {msgs.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setMsgs([])}>Dismiss messages</button>}
       </div>
 
-      <div className="field">
-        <label htmlFor="media-upload">Upload files</label>
+      <Panel title="Upload" note={lib ? `Used ${size(lib.storage.usedBytes)} · Free ${size(lib.storage.freeBytes)}` : "Loading…"}><div className="cx-pad"><div className="field">
+        <label htmlFor="media-upload">Photos, videos, music and documents</label>
         <input id="media-upload" className="input" type="file" multiple accept={ACCEPT} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
       </div>
       {ups.map((u) => (
@@ -118,6 +116,7 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
           <progress id={`p-${u.key}`} aria-label={`Uploading ${u.name}`} value={u.sent} max={u.total} />
         </div>
       ))}
+      </div></Panel>
 
       {open.length > 0 && (
         <section className="panel" style={{ padding: 16, margin: "16px 0" }} aria-label="Unfinished uploads">
@@ -133,32 +132,23 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
         </section>
       )}
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }} role="group" aria-label="Filter by kind">
+      <Panel title="Files"><div className="cx-room" role="group" aria-label="Filter by kind">
         {FILTERS.map((f) => (
           <button key={f.id} type="button" className={`btn btn-sm${filter === f.id ? " btn-primary" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label}</button>
         ))}
         <input className="input" type="search" aria-label="Search by title" placeholder="Search by title" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 240 }} />
       </div>
 
-      {lib && shown.length === 0 && <p className="empty">No files yet.</p>}
-      {shown.map((it) => (
-        <div key={it.id} className="panel" style={{ padding: 12, marginBottom: 8 }}>
-          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-            <strong>{it.title}</strong>
-            <span>{KIND[it.type]}</span>
-            <span>{size(it.bytes)}</span>
-            <button type="button" className="btn btn-sm" aria-expanded={editing === it.id} onClick={() => setEditing(editing === it.id ? null : it.id)}>Edit</button>
-            <button type="button" className="btn btn-sm btn-danger" aria-label={`Delete ${it.title}`} onClick={() => del(`/api/library/items/${it.id}`, it.title)}>Delete</button>
-          </div>
-          {editing === it.id && (
-            <EditForm key={it.id} token={token} item={it} images={items.filter((i) => i.type === "IMAGE")}
-              onDone={(m) => { setEditing(null); if (m) say(m, true); refresh(); }} onError={fail} />
-          )}
-        </div>
-      ))}
+      <Table head={["Title", "Kind", "Size", ""]} empty={lib ? items.length ? "No files match." : "No files yet." : "Loading…"}>
+        {shown.map((it) => <Fragment key={it.id}><tr style={{ cursor: "default" }}><td><strong>{it.title}</strong></td><td>{KIND[it.type]}</td><td>{size(it.bytes)}</td>
+          <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={`Edit ${it.title}`} aria-expanded={editing === it.id} onClick={() => setEditing(editing === it.id ? null : it.id)}>Edit</button>
+            <button type="button" className="btn btn-sm btn-danger" aria-label={`Delete ${it.title}`} onClick={() => del(`/api/library/items/${it.id}`, it.title)}>Delete</button></div></td></tr>
+          {editing === it.id && <tr style={{ cursor: "default" }}><td colSpan={4} style={{ whiteSpace: "normal" }}><EditForm token={token} item={it} images={items.filter((i) => i.type === "IMAGE")}
+            onDone={(m) => { setEditing(null); if (m) say(m, true); refresh(); }} onError={fail} /></td></tr>}</Fragment>)}
+      </Table></Panel>
 
       {lib && <Playlists token={token} lib={lib} onChanged={refresh} say={say} fail={fail} del={del} />}
-    </div>
+    </>
   );
 }
 
@@ -207,9 +197,8 @@ function Playlists({ token, lib, onChanged, say, fail, del }: {
     } catch (e) { fail(e); }
   }
   return (
-    <section style={{ marginTop: 32 }} aria-label="Playlists">
-      <h3>Playlists</h3>
-      <form onSubmit={(e) => { e.preventDefault(); create(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+    <Panel title="Playlists" note="Play these from a Videos or Music tile.">
+      <form onSubmit={(e) => { e.preventDefault(); create(); }} className="cx-room">
         <input className="input" aria-label="New playlist name" placeholder="Playlist name" value={name} onChange={(e) => setName(e.target.value)} style={{ maxWidth: 240 }} />
         <select className="select" aria-label="Playlist kind" value={kind} onChange={(e) => setKind(e.target.value as Playlist["kind"])}>
           <option value="VIDEO">Videos</option>
@@ -217,9 +206,9 @@ function Playlists({ token, lib, onChanged, say, fail, del }: {
         </select>
         <button type="submit" className="btn btn-sm btn-primary" disabled={!name.trim()}>Create playlist</button>
       </form>
-      {lib.playlists.length === 0 && <p className="empty">No playlists yet.</p>}
+      {lib.playlists.length === 0 && <div className="empty">No playlists yet.</div>}
       {lib.playlists.map((p) => <PlaylistCard key={p.id} token={token} p={p} lib={lib} onChanged={onChanged} say={say} fail={fail} del={del} />)}
-    </section>
+    </Panel>
   );
 }
 
@@ -239,7 +228,7 @@ function PlaylistCard({ token, p, lib, onChanged, say, fail, del }: {
     } catch (e) { fail(e); }
   }
   return (
-    <div className="panel" style={{ padding: 12, marginTop: 12 }}>
+    <div className="cx-sub">
       <div className="field">
         <label htmlFor={`pn-${p.id}`}>{p.kind === "VIDEO" ? "Video" : "Music"} playlist name</label>
         <input id={`pn-${p.id}`} className="input" value={name} onChange={(e) => setName(e.target.value)} />

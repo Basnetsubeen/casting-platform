@@ -803,13 +803,14 @@ app.delete(
 );
 
 // Services APIs
+// A cleared field arrives as null. Category has no empty value, so null means General.
 const serviceSchema = z.object({
-  name: z.string(),
-  description: z.string().optional(),
-  category: z.string().optional(),
-  phoneNumber: z.string().optional(),
-  email: z.string().email().optional(),
-  hours: z.string().optional(),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).nullish(),
+  category: z.string().max(60).nullish().transform((v) => (v === null ? "General" : v)),
+  phoneNumber: z.string().max(40).nullish(),
+  email: z.string().email().nullish(),
+  hours: z.string().max(120).nullish(),
   iconUrl: z.string().url().optional(),
   sortOrder: z.number().optional(),
 });
@@ -908,14 +909,15 @@ app.delete(
 );
 
 // Schedules APIs
+const time = z.string().refine((v) => !Number.isNaN(Date.parse(v)), "Enter a date and time.");
 const scheduleSchema = z.object({
-  title: z.string(),
-  description: z.string().optional(),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).nullish(),
   type: z.string().optional(),
-  startTime: z.string(),
-  endTime: z.string().optional(),
-  date: z.string().optional(),
-  location: z.string().optional(),
+  startTime: time,
+  endTime: time.nullish(),
+  date: time.optional(),
+  location: z.string().max(120).nullish(),
   isActive: z.boolean().optional(),
 });
 
@@ -935,7 +937,7 @@ app.post("/api/schedules", { preHandler: requirePermission("content.manage") }, 
     data: {
       ...parsed.data,
       startTime: new Date(parsed.data.startTime),
-      endTime: parsed.data.endTime ? new Date(parsed.data.endTime) : undefined,
+      endTime: parsed.data.endTime && new Date(parsed.data.endTime),
       date: parsed.data.date ? new Date(parsed.data.date) : undefined,
     },
   });
@@ -955,9 +957,7 @@ app.put(
       data: {
         ...parsed.data,
         startTime: new Date(parsed.data.startTime),
-        endTime: parsed.data.endTime
-          ? new Date(parsed.data.endTime)
-          : undefined,
+        endTime: parsed.data.endTime && new Date(parsed.data.endTime),
         date: parsed.data.date ? new Date(parsed.data.date) : undefined,
       },
     });

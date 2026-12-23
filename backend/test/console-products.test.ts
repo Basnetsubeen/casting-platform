@@ -18,7 +18,7 @@ it("sends every address from the old menus to a page that exists", () => {
   expect(oldLink("config", "", "#wifi-portal")).toBe("/gateway/portals");
   expect(oldLink("devices", "?section=offline", "")).toBe("/management/devices?status=offline");
   // No section, or one nobody knows, still opens something useful.
-  expect([oldLink("admin", "", ""), oldLink("config", "?section=nope", ""), oldLink("management", "", "")]).toEqual(["/iptv", "/management", null]);
+  expect([oldLink("admin", "", ""), oldLink("config", "?section=nope", ""), oldLink("management", "", "")]).toEqual(["/", "/management", null]);
 });
 
 it("shows each role only the pages it may use", () => {
