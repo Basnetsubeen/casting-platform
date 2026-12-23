@@ -547,6 +547,32 @@ Where staff find things (Operations):
 
 The TV itself rings the wake-up call (on the TV home or any tile screen), so it must be left on overnight; the guest screen says so next to the wake-up call. If nobody answers, the call counts as missed and the console banner appears.
 
+## Local appliance simulator on Docker Desktop
+
+`docker-compose.appliance-local.yml` fills the console pages that need appliance hardware: Chromecasts, TVs, device setup, guest Wi-Fi, threat protection, apps, and ports and light. One container with no network runs the real device manager, guest Wi-Fi, security and device status code. Only their inputs are made up. Everything made up says "Simulated" in its name, notes or version. Do not include this overlay in an appliance release.
+
+It reads the port settings from the gateway simulator, so add it after `docker-compose.network-local.yml`:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.network-local.yml -f docker-compose.appliance-local.yml up -d --build gateway-simulator appliance-local backend
+docker compose -f docker-compose.yml -f docker-compose.network-local.yml -f docker-compose.appliance-local.yml exec -T appliance-local node check.mjs
+```
+
+With your other local overlays, keep the same project name and add this file last.
+
+| Simulated | What you can try |
+| --- | --- |
+| Chromecasts in rooms 101, 201 and 305 | Now playing, stop casting, volume, restart (20 seconds offline). Room 305 has weak Wi-Fi |
+| TVs in rooms 101, 201 and 305 | Room 201 is off. Room 305 is an Android TV with remote keys, logs and a screenshot |
+| One TV nobody has set up | It waits under **Device setup** |
+| Four threats, app use and 6,000 placeholder rules | Block, ignore, isolate and release. A new sample threat is added every 15 minutes |
+| Six ports, status light and internet check | Port details, find this device and the internet test |
+| Guest Wi-Fi | Sign in at [the guest page](http://localhost:5173/?view=portal) and see the device in the console. No firewall is changed |
+
+The simulator changes no room, class or guest record by itself. Actions you take in the console are saved and audited as usual. The console's own firewall and backup checks still say they are not measured, because they need a real appliance.
+
+To start over, remove `appliance-local` and its `appliance-state` volume. To stop using it, stop `appliance-local` and recreate only the backend without this overlay.
+
 ## Local IPTV headend on Docker Desktop
 
 Use the optional simulator for a development stack with the sample channels. The real probe, FFmpeg encoders and HLS runner share a container with networking disabled. The backend connects over two Docker volumes. Only the simulator maps tuning to its own loopback interface. No database changes, saved port edits, TV class changes or real headend access are needed. Do not include this development overlay in an appliance release.
