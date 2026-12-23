@@ -103,12 +103,13 @@ function AddPerson({ vpn, nets, onClose }: { vpn: VpnPlan; nets: Net[]; onClose:
     a.href = url; a.download = "hotel-vpn-" + name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".conf"; a.click();
     URL.revokeObjectURL(url);
   };
-  if (profile) return <Drawer title={"Profile for " + name.trim()} onClose={() => { if (confirm("Has the profile been saved? It can’t be shown again.")) onClose(); }}>
+  const finish = () => { if (confirm("Has the profile been saved? It can’t be shown again.")) onClose(); };
+  if (profile) return <Drawer title={"Profile for " + name.trim()} onClose={finish}>
     <p>Open the WireGuard app on their phone and scan this, or save the file for a computer.</p>
     <div className="cx-qr"><QRCodeSVG value={profile} size={232} marginSize={2} title="VPN profile" /></div>
     <p className="notice">Anyone with this profile can connect as {name.trim()}. It is shown once and isn’t saved here.</p>
     <p className="cx-hint">It starts working after you review and apply the change below.</p>
-    <div className="cx-actions"><button type="button" className="btn" onClick={save}><Download size={15} /> Save file</button><span className="cx-grow" /><button type="button" className="btn btn-primary" onClick={onClose}>Done</button></div>
+    <div className="cx-actions"><button type="button" className="btn" onClick={save}><Download size={15} /> Save file</button><span className="cx-grow" /><button type="button" className="btn btn-primary" onClick={finish}>Done</button></div>
   </Drawer>;
   return <Drawer title="Add person" onClose={onClose}>
     <form onSubmit={(e) => { e.preventDefault(); void make(); }}>
