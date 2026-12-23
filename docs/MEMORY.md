@@ -36,6 +36,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- The casting QR code uses the saved **Pairing site host**, not the page address. After a laptop changes network the old address stays there and phones open nothing.
 - Containers run without root's file powers. A socket owned by another user then fails with EACCES while `/health` stays green. Run `deployment/services/check.sh --disposable` after changing container powers.
 - A new guest, TV or tablet route must be added to `DEVICE_ROUTES` in `backend/src/shield.ts`, or those devices get 403.
 - The API judges visitors by address. `cms/client-address.cjs` stamps the real one, so keep it preloaded wherever the console runs.

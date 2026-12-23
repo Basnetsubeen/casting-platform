@@ -106,6 +106,10 @@ const formatClock = (date: Date) => date.toLocaleTimeString([], { hour: "2-digit
 const timeLabel = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const escapeWifi = (s: string) => s.replace(/[\\;,:"]/g, (c) => "\\" + c);
 
+/** Same rule as tv-landing/src/utils/pairUrl.ts: a bare IP address or localhost has no certificate. */
+const pairingOrigin = (host: string) =>
+  /^https?:\/\//i.test(host) ? host : `${/^(localhost|[\d.]+)(:\d+)?$/i.test(host) ? "http" : "https"}://${host}`;
+
 export function Stay({ data, refresh, dispatch, demo = false }: {
   data: Snapshot;
   refresh: () => Promise<void>;
@@ -843,8 +847,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                 <QRCodeSVG
                   size={140}
                   value={
-                    "https://" +
-                    data.pairingHost.replace(/^https?:\/\//, "").replace(/\/$/, "") +
+                    pairingOrigin(data.pairingHost.trim().replace(/\/+$/, "")) +
                     "/?pair=1&room=" +
                     encodeURIComponent(data.room) +
                     "&code=" +

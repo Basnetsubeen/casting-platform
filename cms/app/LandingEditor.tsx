@@ -387,7 +387,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           </label>
           <label>
             Pairing site host (QR &amp; links), e.g.{" "}
-            <code>guest.example.com</code> or <code>localhost:5173</code>
+            <code>guest.example.com</code> or <code>192.168.1.20:5173</code>. Guests' phones must be able to open it.
             <input
               style={inputStyle}
               value={landing.pairingSiteHost ?? ""}
