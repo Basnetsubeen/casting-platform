@@ -6,10 +6,11 @@ Last updated: 2026-12-23
 
 ## Current state
 
-- PRs #1 to #17 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- PRs #1 to #18 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- Branch `security-hardening` adds [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built at `c2a6b28` passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
-- Branch `staged-rollout` (on top of `combine-staff-alerts`) adds [staged publishing](FLEET.md#send-to-a-few-hotels-first), [casting across hotels](FLEET.md#casting-across-hotels), [website names before sign-in and hotel DNS](PROPERTY_NETWORK_AND_CASTING.md) sandboxed host services, container log limits, weak Wi-Fi status, gateway settings export and import, and a gateway connection test. Neither branch has a pull request yet.
+- PR #18 (`staged-rollout`, on top of `combine-staff-alerts`) added [staged publishing](FLEET.md#send-to-a-few-hotels-first), [casting across hotels](FLEET.md#casting-across-hotels), [website names before sign-in and hotel DNS](PROPERTY_NETWORK_AND_CASTING.md) sandboxed host services, container log limits, weak Wi-Fi status, gateway settings export and import, and a gateway connection test.
 - [Site continuity](SITE_CONTINUITY.md) adds cold VM takeover with an external owner, signed management licenses and per-hotel WireGuard support grants. My VPN lists personal grants. Resend preserves the term. The optional --mirror drill checks recovery on a second disk on one host. Apply both database migrations before upgrades. No relay or production credentials are provisioned by default.
 - [Service quality](SERVICE_QUALITY.md) compares guest outcomes and reported OS releases. Metrics are per-process, rolling and anonymous. Updated appliance readings need a new image.
 - [Fleet automation](FLEET.md#automated-incident-response) defaults to dashboard alerts. SMTP delivery and four bounded repair actions are opt-in. Upgrade the hub and migrate databases first.
@@ -28,12 +29,15 @@ Last updated: 2026-12-23
 | Hotel staff sign in centrally on the hub, with an authenticator code every time | One place to manage access; hotels stay outbound-only |
 | zod 4 in every service | zod 3 used too much memory on oversized lists |
 | Next.js 16 console | Security updates. Needs Safari 16.4+ and Node 20.9+ |
+| No attack-signature rules for SQL and similar | Queries are parameterised, and such rules block real guests by mistake |
 | Monitoring runs outside the API | It must still work when the API is down |
 
 Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- A new guest, TV or tablet route must be added to `DEVICE_ROUTES` in `backend/src/shield.ts`, or those devices get 403.
+- The API judges visitors by address. `cms/client-address.cjs` stamps the real one, so keep it preloaded wherever the console runs.
 - Hub actions for site staff run through the hotel's own routes using single-use in-process relay tokens (`relayTokens` in `auth.ts`). Add a new action in `fleet/site-actions.ts` and `fleet/delegate.ts`.
 - Every session carries `version` (from the password hash). Hub sessions also need `mfa: true`, and recovery operators need `factor`. Tests that sign a hub token directly also set `mfaSecret` on the user, or get 401.
 - `visibility()` does not limit site staff. Every fleet route must use the shared `guard` in `fleet/routes.ts`, which refuses them.

@@ -61,6 +61,8 @@ jobs:
         if: matrix.service == 'backend'
         run: npm ci --prefix ../casting-proxy
       - run: npm ci
+      # Known holes in anything that ships fail the build. Test tools are reviewed by hand.
+      - run: npm audit --omit=dev --audit-level=high
       - run: ${{ matrix.run }}
 
   appliance:

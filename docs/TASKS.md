@@ -4,14 +4,13 @@ Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #17 are merged. Two pushed branches have no pull request yet:
-
-- `combine-staff-alerts`: main plus the 42 later `staff-alerts` commits
-- `staged-rollout`: the branch above plus staged publishing, website names before sign-in, hotel DNS, sandboxed host services, casting across hotels, weak Wi-Fi status, gateway settings export and import, a gateway connection test and container log limits
+PRs #1 to #18 are merged. PR #19 (`security-hardening`) is open. See [protection layers](SECURITY_REVIEW.md#protection-layers).
 
 ## Before deploying
 
 - [ ] Rebuild the containers and apply the new migrations
+- [ ] Set `JWT_SECRET` to a random value of at least 32 characters if it is still the example value
+- [ ] Check that the hub's HTTPS proxy sets `X-Forwarded-For`
 - [ ] Update the fleet hub before the hotels
 - [ ] Add `FLEET_MFA_KEY` to the hub's secret store and warn hub staff they will set up an authenticator at their next sign-in
 - [ ] Confirm room iPads run iPadOS 16.4 or later
@@ -32,6 +31,8 @@ PRs #1 to #17 are merged. Two pushed branches have no pull request yet:
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
+- [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
+- [ ] An outside penetration test
 - [ ] Real appliance hardware
 - [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
@@ -56,6 +57,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 
 ## Not started
 
+- [ ] Upgrade the test tools (vitest 2 to 5). Their known holes affect developers' machines only, never a hotel
 - [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console

@@ -11,6 +11,9 @@ const guides = {
   ssh: "Review the SSH journal and active support grants. Confirm recent maintenance with the engineer. Revoke any unrecognized grant in Site access.",
   login: "Review failed sign-ins and account locks with the duty manager. Verify the owner before resetting access.",
   denied: "Compare denied operations with the operator’s assigned role and site. Check recent privilege changes in the audit log.",
+  blocked: "Open Protection in the site console. Identify the blocked devices and the reasons before unblocking any.",
+  changed: "Compare the files in the casting-monitor journal with approved maintenance. Remove unrecognized accounts and SSH keys.",
+  suspicious: "Treat this as a possible break-in. Preserve the journal, isolate the appliance from the internet and contact support.",
   media: "Check the headend and backup stream in IPTV diagnostics. Verify fresh segments before considering a worker restart.",
   cast: "Check room mapping and receiver connectivity. Verify the same-room session before clearing any pairing.",
   service: "Open service quality and check dependencies, recent changes and recovery history before restarting anything.",
@@ -86,8 +89,9 @@ export async function recommend(row: ReturnType<typeof assessSecurity>, request 
     }
     const envelope=z.object({response:z.string().max(256),done:z.literal(true)}).parse(JSON.parse(raw));
     const answer=z.strictObject({first:z.enum(options)}).parse(JSON.parse(envelope.response));
-    if (options.includes("firewall") && answer.first !== "firewall") return outcome("policy","firewall");
-    if (row.findings.length && !["firewall","ssh","login","denied"].includes(answer.first))
+    if (options.includes("suspicious") && answer.first !== "suspicious") return outcome("policy","suspicious");
+    if (!options.includes("suspicious") && options.includes("firewall") && answer.first !== "firewall") return outcome("policy","firewall");
+    if (row.findings.length && !["suspicious","firewall","changed","ssh","login","denied","blocked"].includes(answer.first))
       return outcome("policy");
     return outcome("local",answer.first);
   } catch { return outcome("unavailable"); }

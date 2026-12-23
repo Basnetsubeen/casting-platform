@@ -6,8 +6,11 @@ import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
 import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
+import { allowedOrigin } from "./cors-origin.js";
+import { registerProtection, registerShield } from "./shield.js";
+import { signingKey } from "./signing-key.js";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
 import { Experience } from "./alerts/experience.js";
@@ -69,13 +72,14 @@ const pairingCodeTtlSeconds = Number(
   process.env.PAIRING_CODE_TTL_SECONDS ?? 300,
 );
 const sessionTtlMinutes = Number(process.env.SESSION_TTL_MINUTES ?? 720);
-const jwtSecret = process.env.JWT_SECRET ?? "change-me-in-production";
+const { secret: jwtSecret, weak: weakKey } = signingKey();
+if (weakKey) app.log.warn("JWT_SECRET is missing, short or still the example value. Set a random one of at least 32 characters.");
 // Only used to create the first Administrator when there are no accounts yet.
 const adminUsername = process.env.ADMIN_USERNAME ?? "admin";
 const adminPassword = process.env.ADMIN_PASSWORD ?? "";
 const commissioningHash = process.env.ADMIN_SCRYPT ?? "";
 const appliance = process.env.CASTING_MONITOR_REQUIRED === "1";
-if ((commissioningHash || process.env.FLEET_RECOVERY_PUBLIC_KEY) && jwtSecret.length < 32) {
+if ((commissioningHash || process.env.FLEET_RECOVERY_PUBLIC_KEY) && (process.env.JWT_SECRET ?? "").length < 32) {
   throw Error("Commissioning and controller recovery require a unique JWT_SECRET of at least 32 characters.");
 }
 const cleanupIntervalSeconds = Number(
@@ -120,7 +124,7 @@ async function rotateCodeByRoomNumber(roomNumber: string, reset = false) {
   });
 }
 
-app.register(cors, { origin: true });
+app.register(cors, () => (req: FastifyRequest, done: (error: Error | null, options: { origin: boolean }) => void) => done(null, { origin: allowedOrigin(req) }));
 app.register(sensible);
 registerErrorHandler(app);
 app.register(jwt, { secret: jwtSecret });
@@ -143,7 +147,9 @@ wirePms(app, {
   store: new PrismaPmsStore(prisma),
   rotatePairing: async (room) => void (await rotateCodeByRoomNumber(room)),
 });
+registerShield(app, { property: true, consoleOnly: appliance });
 registerAudit(app);
+registerProtection(app, prisma);
 const journeys = new JourneyMeter();
 observe(app,journeys);
 const pageMeter = new JourneyMeter();

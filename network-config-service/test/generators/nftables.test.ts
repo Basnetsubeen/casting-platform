@@ -34,6 +34,17 @@ describe("generateNftablesRuleset", () => {
     }
   });
 
+  it("limits new SSH and guest connections per address, after established traffic is let through", () => {
+    const [input, forward] = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG).split("chain forward {");
+    const guest = 'iifname "port2" ct state new add @guest_sources { ip saddr limit rate over 200/second burst 1000 packets } drop;';
+    const ssh = "tcp dport 22 ct state new add @ssh_sources { ip saddr limit rate over 60/minute burst 60 packets } drop;";
+    for (const [chain, rule] of [[input, ssh], [input, guest], [forward, guest]]) {
+      expect(chain.indexOf(rule)).toBeGreaterThan(chain.indexOf("ct state established"));
+    }
+    expect(input.indexOf(ssh)).toBeLessThan(input.indexOf('iifname "port5" accept;'));
+    expect(input.indexOf(ssh)).toBeLessThan(input.indexOf("dport 22 accept"));
+  });
+
   it("defaults forward and input chains to drop", () => {
     const ruleset = generateNftablesRuleset(defaultPortsConfig(), DEFAULT_ZONE_CONFIG);
     expect(ruleset).toContain("type filter hook input priority 0; policy drop;");

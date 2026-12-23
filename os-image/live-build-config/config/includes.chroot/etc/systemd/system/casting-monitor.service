@@ -15,5 +15,6 @@ UMask=0077
 TimeoutStartSec=85s
 NoNewPrivileges=yes
 ProtectSystem=strict
-ProtectHome=yes
+# It checks SSH keys in home folders for changes.
+ProtectHome=read-only
 PrivateTmp=yes

@@ -6,7 +6,8 @@ RUN npm install
 
 COPY app ./app
 COPY tsconfig.json ./
-COPY next.config.js ./
+COPY next.config.js client-address.cjs ./
+ENV NODE_OPTIONS="--require /app/client-address.cjs"
 
 EXPOSE 3000
 CMD ["npm", "run", "dev"]

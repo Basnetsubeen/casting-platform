@@ -17,6 +17,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const wans = config.ports.filter((p) => p.role === "WAN");
   const managed = config.version === 2;
 
+  const flood = (iif: string) =>
+    `    iifname "${iif}" ct state new add @guest_sources { ip saddr limit rate over 200/second burst 1000 packets } drop;`;
+
   const lines: string[] = [];
   // Delete-then-redeclare idiom: resets only this service's own tables
   // (identified by the hotelgw name prefix) instead of a blanket
@@ -30,6 +33,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("delete table ip hotelgw_nat;");
   lines.push("");
   lines.push("table inet hotelgw {");
+  // One address can't exhaust SSH or fill the connection table for everyone. Normal use stays far below both.
+  lines.push("  set ssh_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
+  lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   if (managed)
@@ -39,6 +45,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
+  lines.push("    tcp dport 22 ct state new add @ssh_sources { ip saddr limit rate over 60/minute burst 60 packets } drop;");
+  for (const guest of guests) lines.push(flood(guest.interfaceName));
   // Dedicated overlay only. The relay also enforces engineer, site, port and expiry.
   lines.push(
     '    iifname "wg-support" ip saddr 10.253.0.0/16 ip daddr 10.252.0.0/16 tcp dport { 22, 443 } accept;',
@@ -92,6 +100,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
   }
   lines.push("    ct state established,related accept;");
+  for (const guest of guests) lines.push(flood(guest.interfaceName));
   // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
   // has DNATed it to a container IP; `ip daddr`/`tcp dport` would never match. Match the
   // conntrack original tuple instead. Docker is the only DNAT on this box (our nat table only

@@ -5,7 +5,7 @@ import "./security.css";
 
 type Site = {
   id: string; name: string; region: string; simulated: boolean;
-  sample: { at:number; login:number|null; denied:number|null; ssh:number|null; firewall:string } | null;
+  sample: { at:number; login:number|null; denied:number|null; ssh:number|null; firewall:string; blocked?:number|null; changed?:number|null; suspicious?:number|null } | null;
   findings: {title:string;severity:string}[];
   partial:boolean; critical:boolean; faults:{id:string;state:string}[]; steps:string[];
 };
@@ -37,6 +37,7 @@ function Review({ site, call, local, open }: { site:Site; call:Client; local:boo
     </div>
     <div className="sg-readings">
       {Object.entries({"Failed sign-ins":sample?.login,"Denied actions":sample?.denied,"SSH failures":sample?.ssh,
+        "Devices blocked":sample?.blocked,"Changed system files":sample?.changed,"Suspicious programs":sample?.suspicious,
         "Firewall policy":sample?.firewall==="drop"?"Default drop":sample?.firewall==="changed"?"Changed":null})
         .map(([k,v])=><div key={k}>{k}<strong>{v??"Unknown"}</strong></div>)}
     </div>

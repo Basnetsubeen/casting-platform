@@ -1,6 +1,7 @@
 """One appliance-only monitoring cycle. No commands or targets come from the web app."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
 from http.client import HTTPConnection, HTTPException
 import socket
 import json
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -326,6 +328,119 @@ def security_sample():
     return result
 
 
+# What an intruder changes to come back later. Files the platform rewrites itself (nftables, networkd, dnsmasq)
+# are left out. The firewall is checked live in security_sample.
+WATCHED = ("etc/passwd", "etc/shadow", "etc/group", "etc/sudoers", "etc/sudoers.d/*", "etc/ld.so.preload",
+           "etc/pam.d/*", "etc/ssh/sshd_config", "etc/ssh/sshd_config.d/*", "root/.ssh/authorized_keys",
+           "home/*/.ssh/authorized_keys", "root/.profile", "root/.bashrc", "etc/profile.d/*", "etc/crontab",
+           "etc/cron.*/*", "var/spool/cron/crontabs/*", "etc/systemd/system/**/*", "etc/docker/daemon.json",
+           "opt/casting-platform/docker-compose*.yml")
+
+
+def fingerprints(base=Path("/")):
+    found = {}
+    for pattern in WATCHED:
+        for path in base.glob(pattern):
+            if path.is_file():  # follows links, so a redirected link shows up as new content
+                found[str(path.relative_to(base))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
+
+
+def changed_files(key, uptime, hold, store, base=Path("/"), accept=False):
+    """Files that differ from the approved state. None while the machine is still starting."""
+    now = fingerprints(base)
+    try:
+        saved = json.loads(store.read_text())
+        saved = saved if isinstance(saved["files"], dict) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        saved = None
+    # A new release, planned maintenance or `casting-monitor accept` approves the current files.
+    # The first record settles only after ten minutes, because the first boot finishes setting up accounts.
+    if accept or hold or not saved or saved.get("key") != key or not saved.get("settled"):
+        fresh = {"key": key, "settled": accept or uptime >= 600, "files": now}
+        if fresh != saved:
+            temporary = store.with_suffix(".new")
+            temporary.write_text(json.dumps(fresh))
+            temporary.chmod(0o600)
+            os.replace(temporary, store)
+        return []
+    if uptime < 300:
+        return None
+    return sorted(name for name in now.keys() | saved["files"].keys() if now.get(name) != saved["files"].get(name))
+
+
+SHELLS = {"sh", "bash", "dash", "ash", "zsh", "ksh", "busybox"}
+
+
+def remote_sockets(proc):
+    """Socket numbers of TCP connections to another machine."""
+    found = set()
+    for name in ("tcp", "tcp6"):
+        try:
+            rows = (proc / "net" / name).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            fields = row.split()
+            address = fields[2].split(":")[0]
+            # Little-endian words: 127.x.x.x ends in 7F, also when mapped into IPv6. ::1 is the last form.
+            local = (address[:-8] in ("", "0000000000000000FFFF0000") and address.endswith("7F")
+                     or address == "0" * 24 + "01000000")
+            if int(address, 16) and not local:
+                found.add(fields[9])
+    return found
+
+
+def suspicious_programs(proc=Path("/proc")):
+    """Programs started from a temporary folder or from memory only, and shells wired to a network connection."""
+    found = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            program = os.readlink(entry / "exe")
+        except OSError:
+            continue  # a kernel thread, or it ended
+        # Docker starts containers from a sealed in-memory copy of runc.
+        if program.startswith(("/tmp/", "/var/tmp/", "/dev/shm/")) or (
+                program.startswith("/memfd:") and not program.startswith("/memfd:runc_cloned:")):
+            found.append((int(entry.name), "runs from " + program.split(" ")[0]))
+            continue
+        if os.path.basename(program.removesuffix(" (deleted)")) not in SHELLS:
+            continue
+        try:
+            stdin = os.readlink(entry / "fd/0")
+        except OSError:
+            continue
+        if stdin.startswith("socket:[") and stdin[8:-1] in remote_sockets(entry):
+            found.append((int(entry.name), "is a shell controlled over the network"))
+    return found
+
+
+def intrusion_sample(previous, key, hold, store):
+    """Counts for the console. Names stay in this machine's journal, printed once each."""
+    result = {"changed": None, "suspicious": None}
+    details = []
+    try:
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+        files = changed_files(key, uptime, hold, store)
+        if files is not None:
+            result["changed"] = len(files)
+            details += ["changed file /" + name for name in files]
+    except (OSError, ValueError):
+        pass
+    try:
+        programs = suspicious_programs()
+        result["suspicious"] = len(programs)
+        details += [f"process {pid} {why}" for pid, why in programs]
+    except (OSError, ValueError, IndexError):
+        pass
+    for line in details:
+        if line not in previous:
+            print("security:", line, flush=True)
+    return result, details[:100]
+
+
 def main():
     with (ROOT / "monitor.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -334,10 +449,20 @@ def main():
         checks = sample()
         cmdline = Path("/proc/cmdline").read_text()
         confirmed = Path("/run/casting-slot-confirmed").exists()
-        data["security"] = security_sample()
         data["resources"] = resources(cmdline, confirmed)
         trial = "rauc.slot=" in cmdline and not confirmed
         hold = trial or Path("/etc/casting-monitor.pause").exists() or Path("/run/casting-monitor.pause").exists()
+        key = [data["resources"]["release"], data["resources"]["slot"]]
+        seen_file = ROOT / "intrusion.json"
+        try:
+            seen = json.loads(seen_file.read_text())
+        except (OSError, ValueError):
+            seen = []
+        intrusion, details = intrusion_sample(seen, key, hold, ROOT / "integrity.json")
+        if details != seen:
+            seen_file.write_text(json.dumps(details))
+            seen_file.chmod(0o600)
+        data["security"] = {**security_sample(), **intrusion}
         cycle(data, checks, int(time.time()), hold, save, recovery_command, run)
         Path("/run/casting-monitor/ready").touch()
         # Avoid paging staff for transient failures during an unconfirmed boot.
@@ -357,5 +482,11 @@ def main():
             save(data)
 
 
+def accept():
+    status = resources(Path("/proc/cmdline").read_text(), False)
+    changed_files([status["release"], status["slot"]], 0, False, ROOT / "integrity.json", accept=True)
+    print("Current system files approved.")
+
+
 if __name__ == "__main__":
-    main()
+    accept() if sys.argv[1:] == ["accept"] else main()
