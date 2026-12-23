@@ -307,7 +307,7 @@ export default function PortalDesignPanel() {
             <span>Brand colour</span>
             <div style={{ display: "flex", gap: 8 }}>
               <input type="color" aria-label="Pick brand colour" value={isHex(form.brandColor) ? form.brandColor : "#1f6f5c"} onChange={(e) => set("brandColor", e.target.value)} style={{ width: 44, height: 38, padding: 2, border: "1px solid var(--line)", borderRadius: 8, background: "none" }} />
-              <input className="input mono" value={form.brandColor} onChange={(e) => set("brandColor", e.target.value)} aria-invalid={!isHex(form.brandColor)} />
+              <input className="input mono" aria-label="Brand colour code" value={form.brandColor} onChange={(e) => set("brandColor", e.target.value)} aria-invalid={!isHex(form.brandColor)} />
             </div>
           </label>
           <label className="field">
