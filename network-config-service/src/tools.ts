@@ -1,0 +1,86 @@
+import { spawn } from "node:child_process";
+import { Resolver } from "node:dns/promises";
+import { z } from "zod";
+import type { CommandRunner } from "./apply.js";
+import { host } from "./plan.js";
+
+const ours = /^(port[1-6]|vlan\d{1,4})$/;
+const neighbour = z.array(z.object({ dst: z.string(), dev: z.string(), lladdr: z.string().optional(), state: z.array(z.string()).default([]) }));
+const route = z.array(z.object({ dst: z.string(), dev: z.string().optional(), gateway: z.string().optional(), metric: z.number().default(0) }));
+
+/** Who the gateway has heard from, and where it sends traffic. Docker's own networks are left out. */
+export async function tables(runner: CommandRunner) {
+  const ip = async (what: string) => JSON.parse((await runner.run("ip", ["-j", "-4", what, "show"])).stdout || "[]") as unknown;
+  const [heard, routes] = await Promise.all([ip("neigh"), ip("route")]);
+  return {
+    neighbours: neighbour.parse(heard)
+      .filter((n) => ours.test(n.dev) && n.lladdr && !n.state.includes("FAILED"))
+      .map((n) => ({ address: n.dst, mac: n.lladdr!, port: n.dev, active: n.state.includes("REACHABLE") })),
+    routes: route.parse(routes)
+      .filter((r) => r.dev && ours.test(r.dev))
+      .map((r) => ({ destination: r.dst, gateway: r.gateway ?? null, port: r.dev!, metric: r.metric })),
+  };
+}
+
+export const lookupSchema = z.object({ name: host }).strict();
+export const systemResolve = (name: string) => new Resolver({ timeout: 2000, tries: 2 }).resolve4(name);
+export async function lookup(name: string, resolve: (name: string) => Promise<string[]>) {
+  const start = performance.now();
+  const addresses = await resolve(name).catch(() => []);
+  return { name, addresses: addresses.slice(0, 16), ms: Math.round(performance.now() - start) };
+}
+
+export const captureSchema = z.object({
+  portId: z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]),
+  seconds: z.number().int().min(1).max(60),
+  address: z.ipv4().optional(),
+}).strict();
+
+/** Cuts every packet of a recording right after its header, so no page, name or password is ever saved. */
+export function headersOnly(pcap: Buffer): Buffer {
+  if (pcap.length < 24 || pcap.readUInt32LE(0) !== 0xa1b2c3d4) throw Error("not a recording");
+  const out = [pcap.subarray(0, 24)];
+  for (let at = 24; at + 16 <= pcap.length; ) {
+    const size = pcap.readUInt32LE(at + 8), frame = pcap.subarray(at + 16, at + 16 + size);
+    if (frame.length < size) break; // The recording stopped in the middle of a packet.
+    let start = 14;
+    while (size >= start + 4 && frame.readUInt16BE(start - 2) === 0x8100) start += 4;
+    const type = size >= start ? frame.readUInt16BE(start - 2) : 0;
+    let keep = type === 0x0806 ? size : start;
+    if (type === 0x86dd) keep = start + 40;
+    if (type === 0x0800) {
+      const ip = start + (size > start ? (frame[start] & 15) * 4 : 0), protocol = size > start + 9 ? frame[start + 9] : 0;
+      keep = ip + (protocol === 6 ? (size > ip + 12 ? (frame[ip + 12] >> 4) * 4 : 0) : protocol === 17 || protocol === 1 ? 8 : 0);
+    }
+    const header = Buffer.from(pcap.subarray(at, at + 16));
+    keep = Math.min(keep, size);
+    header.writeUInt32LE(keep, 8);
+    out.push(header, frame.subarray(0, keep));
+    at += 16 + size;
+  }
+  return Buffer.concat(out);
+}
+
+/** 54 bytes are enough for Ethernet, IP and TCP headers. 20,000 packets of that size stay under 2 MB. */
+export function capture(command: string, { portId, seconds, address }: z.infer<typeof captureSchema>) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const args = ["-i", portId, "-n", "-p", "-s", "54", "-c", "20000", "-U", "-w", "-", address ? `(host ${address} and not port 22) or (vlan and host ${address})` : "not port 22"];
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
+    const parts: Buffer[] = [];
+    let stopped = false;
+    const stop = setTimeout(() => { stopped = true; child.kill("SIGINT"); }, seconds * 1000);
+    const force = setTimeout(() => child.kill("SIGKILL"), seconds * 1000 + 3000);
+    child.stdout.on("data", (part: Buffer) => parts.push(part));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearTimeout(stop);
+      clearTimeout(force);
+      try {
+        if (code !== 0 && !stopped) throw Error("capture exited with " + code);
+        resolve(headersOnly(Buffer.concat(parts)));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+}

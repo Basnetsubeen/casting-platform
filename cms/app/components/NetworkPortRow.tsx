@@ -13,6 +13,7 @@ const MODE_FOR_ROLE: Record<PortRole, PortMode> = {
   HOTSPOT: "ACCESS",
   CORPORATE: "ACCESS",
   SPARE: "ACCESS",
+  MGMT: "ACCESS",
   VLAN_TRUNK: "TRUNK",
 };
 

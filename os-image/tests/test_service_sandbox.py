@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # network-config-service replaces /etc/nftables.conf by rename, which needs a writable /etc.
 PROTECT = {"network-config-service": "yes"}
-SERVICES = ["device-manager", "iptv-hls", "iptv-probe", "network-config-service", "pms-service", "portal-service",
+SERVICES = ["device-manager", "device-status", "iptv-hls", "iptv-probe", "network-config-service", "pms-service", "portal-service",
             "security-service"]
 
 

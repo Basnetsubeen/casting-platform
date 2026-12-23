@@ -28,16 +28,22 @@ echo "==> Copying the image and resizing the copy to 24G"
 cp "$SRC_IMG" "$IMG"
 qemu-img resize -f raw "$IMG" 24G
 
+# A real Intel machine runs this in minutes. Emulation, as on a Mac, takes far longer.
+if [ -w /dev/kvm ]; then ACCEL=(-accel kvm -cpu host -smp 2); else ACCEL=(-accel tcg,tb-size=128); fi
+# GUEST_TAP (needs root) puts this machine on the guest port, so the break-in checks can run too.
+if [[ -n "${GUEST_TAP:-}" ]]; then GUEST_NET="tap,id=net1,ifname=$GUEST_TAP,script=no,downscript=no"; else GUEST_NET=user,id=net1,restrict=on; fi
+
 echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
 qemu-system-x86_64 \
-  -m 2048 \
+  -m "${QEMU_MEMORY:-2048}" "${ACCEL[@]}" \
   -drive file="$IMG",format=raw,if=virtio \
   -netdev user,id=net0,hostfwd=tcp::"$SSH_PORT"-:22 \
   -device virtio-net-pci,netdev=net0 \
-  -netdev user,id=net1,restrict=on \
+  -netdev "$GUEST_NET" \
   -device virtio-net-pci,netdev=net1 \
   -serial file:"$SERIAL_LOG" \
   -display none \
+  -monitor tcp:127.0.0.1:4444,server,nowait \
   -daemonize \
   -pidfile /tmp/os-image-qemu.pid
 
@@ -51,7 +57,8 @@ qemu-system-x86_64 \
 # forever for a keypress" — confirmed from live-build's stock template —
 # and would otherwise hang an unattended boot indefinitely, on real hardware
 # as much as under QEMU) so no interaction is needed here either.
-SSH_OPTS=(-i "$SSH_KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10)
+# Give up on an appliance that froze, instead of waiting for it forever.
+SSH_OPTS=(-i "$SSH_KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
 NCS_SOCK=/run/network-config-service/network-config.sock
 
@@ -412,9 +419,9 @@ for i in $(seq 1 240); do
     echo "==> All 5 containers running after ~$((i * 5))s"
     break
   fi
-  if [[ "$i" -eq 240 ]]; then
-    echo "FAIL: fewer than 5 containers running after 20 minutes (got $RUNNING)" >&2
-    ssh "${SSH_OPTS[@]}" root@localhost "docker ps -a; df -h /" >&2 || true
+  if [[ "$i" -eq 240 ]] || ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-failed --quiet casting-platform-load-images"; then
+    echo "FAIL: fewer than 5 containers running after ~$((i * 5))s (got $RUNNING)" >&2
+    ssh "${SSH_OPTS[@]}" root@localhost "docker ps -a; docker images --no-trunc; df -h / /var/lib/docker; journalctl --no-pager -n 40 -u casting-platform-load-images -u casting-platform" >&2 || true
     exit 1
   fi
   sleep 5
@@ -471,6 +478,12 @@ done
 [[ "$SIGNS" =~ ^(0|None)\ 0$ ]] && echo "PASS: no false break-in signs on a clean system" \
   || { echo "FAIL: break-in check reports '$SIGNS' on a clean system" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u casting-monitor --no-pager | grep security: | tail -20" >&2 || true; exit 1; }
 
+if [[ -n "${GUEST_TAP:-}" ]]; then
+  echo "==> Attacking the appliance from its guest port"
+  GUEST_TAP="$GUEST_TAP" bash "$REPO_ROOT/os-image/tests/guest-attack.sh" "${SSH_OPTS[@]}"
+  bash "$REPO_ROOT/os-image/tests/guest-website.sh" "${SSH_OPTS[@]}"
+fi
+
 echo "==> Checking the media volume exists (compose prefixes the project name)"
 VOLS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker volume ls --format '{{.Name}}'" 2>/dev/null || true)
 if grep -qE '(^|_)media$' <<<"$VOLS"; then
@@ -518,10 +531,13 @@ check_backend_to_daemon "after daemon restart"
 # (the "reboot" command returns immediately, before the machine actually
 # goes down), making the marker read trivially pass without a reboot ever
 # having happened — a false pass, not a real persistence proof.
+restart_over_ssh() { ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true; }
+# Holds F12 on the emulated keyboard, which the reset button code reads like the button.
+hold_button() { (exec 3<>/dev/tcp/127.0.0.1/4444; echo "sendkey f12 $1" >&3; sleep 1); sleep $(($1 / 1000)); }
 reboot_and_wait_for_new_boot() {
   local pre post i
   pre=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
-  ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true
+  "${@:-restart_over_ssh}"
   echo "==> Waiting for a NEW boot (different boot_id) after reboot (up to 6 minutes)"
   sleep 10
   for i in $(seq 1 72); do
@@ -545,6 +561,43 @@ ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "pe
 
 echo "==> Checking grow-persistence is a no-op on the second boot"
 check_grow_persistence "second boot" nochange
+
+echo "==> Checking the status light service, console port, management page and reset button"
+DS_SOCK=/run/device-status/status.sock
+DEV=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+code() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@"; }
+for i in $(seq 24); do curl -sf --unix-socket /run/device-status/status.sock http://x/health >/dev/null && break; sleep 5; done
+[ "$(stat -c %a:%u /run/device-status/status.sock)" = 600:0 ] && curl -s --unix-socket /run/device-status/status.sock http://x/status | grep -q '"id":"port1"' && echo service
+ip addr add 10.254.254.1/32 dev lo; [ "$(code http://10.254.254.1/)" = 200 ] && [ "$(code http://127.0.0.1/)" = 403 ] && echo page; ip addr del 10.254.254.1/32 dev lo
+for i in $(seq 12); do [ "$(pgrep -fc device-status/dist/console.js)" -ge 2 ] && break; sleep 5; done
+[ "$(pgrep -fc device-status/dist/console.js)" -ge 2 ] && systemctl is-active --quiet getty@tty1 serial-getty@ttyS0 && echo menus
+[ -z "$(systemctl --failed --no-legend --plain 'serial-getty@*' 'getty@*' device-status.service)" ] && echo clean
+EOF
+)
+[ "$(echo $DEV)" = "service page menus clean" ] && echo "PASS: device-status answers, the management page opens only on its own address, and both consoles show the menu" \
+  || { echo "FAIL: device-status only reached '$(echo $DEV)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl --failed --no-legend; systemctl status 'serial-getty@*' getty@tty1 --no-pager -l | tail -30; journalctl -u device-status --no-pager -l | tail -20" >&2 || true; exit 1; }
+grep -aq "Choose a number" "$SERIAL_LOG" && echo "PASS: the console port shows the menu" || { echo "FAIL: nothing useful on the console port" >&2; tail -c 1500 "$SERIAL_LOG" >&2; exit 1; }
+
+BOOT=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
+hold_button 1000; sleep 10
+[ "$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")" = "$BOOT" ] && echo "PASS: a short press of the reset button does nothing" \
+  || { echo "FAIL: a short press restarted the appliance" >&2; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "echo guest-data > /var/lib/portal-service/reset-marker; echo guest-data > /var/lib/docker/reset-marker"
+reboot_and_wait_for_new_boot hold_button 6000
+ssh "${SSH_OPTS[@]}" root@localhost "grep -q guest-data /var/lib/portal-service/reset-marker && grep -q guest-data /var/lib/docker/reset-marker" \
+  && echo "PASS: holding the reset button for 6 seconds restarts and keeps everything" || { echo "FAIL: the 6 second hold lost data" >&2; exit 1; }
+for i in $(seq 24); do ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket $DS_SOCK http://x/health" >/dev/null 2>&1 && break; sleep 5; done
+sleep 10
+reboot_and_wait_for_new_boot hold_button 18000
+RESET=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+[ ! -e /var/lib/portal-service/reset-marker ] && [ ! -e /var/lib/docker/reset-marker ] && [ ! -e /var/lib/device-status/factory-reset ] && echo erased
+[ -s /opt/casting-platform/.env ] && [ -s /root/.ssh/authorized_keys ] && [ "$(cat /root/persistence-marker)" = persisted-ok ] && echo kept
+for i in $(seq 36); do systemctl is-active --quiet docker network-config-service portal-service device-status && break; sleep 5; done
+systemctl is-active --quiet docker network-config-service portal-service device-status && echo running
+EOF
+)
+[ "$(echo $RESET)" = "erased kept running" ] && echo "PASS: holding it for 18 seconds erases property data, keeps the keys and starts again" \
+  || { echo "FAIL: factory reset only reached '$(echo $RESET)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u casting-factory-reset -u device-status --no-pager -l | tail -30; systemctl --failed --no-legend" >&2 || true; exit 1; }
 
 # NOTE: the daemon is the only thing that loads the hotelgw ruleset at runtime, and it exits 1
 # when its startup apply fails (corrupt ports.json, networkctl trouble, or a future validation

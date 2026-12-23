@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
+import { MANAGEMENT_SUBNET, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
@@ -18,6 +18,10 @@ export const host = z
 const listName = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, "Use a name beginning with a letter, up to 32 characters");
+/** SSH, names, addresses, support VPN and the published apps. A forward here would cut staff or guests off. */
+const OWN_PORTS = { tcp: [22, 53, 3000, 4000, 4100, 5173, 8080], udp: [53, 67, 68, 5353, 51820] };
+/** Never the guest network: guests' own devices must not be reachable from the internet. */
+const FORWARD_TO = ["CORPORATE", "IPTV", "PMS", "LAN"];
 const schema = z
   .object({
     version: z.literal(2),
@@ -99,6 +103,21 @@ const schema = z
           .strict(),
       )
       .max(64),
+    forwards: z
+      .array(
+        z
+          .object({
+            name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/, "Use letters, numbers and spaces for the name"),
+            protocol: z.enum(["tcp", "udp"]),
+            port: z.number().int().min(1).max(65535),
+            to: ip,
+            toPort: z.number().int().min(1).max(65535),
+            sources: z.array(z.union([ip, net])).min(1).max(32).optional(),
+          })
+          .strict(),
+      )
+      .max(32)
+      .optional(),
     rules: z
       .array(
         z
@@ -166,7 +185,7 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
   };
 }
 const labels: Record<string, string> = {
-  ports: "Port", routes: "Route", rules: "Firewall rule", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
+  ports: "Port", forwards: "Port forward", routes: "Route", rules: "Firewall rule", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
 };
 /** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
 const where = (path: PropertyKey[]) =>
@@ -185,7 +204,9 @@ export function checkPlan(c: PortsConfig): string[] {
   if (!wans.length) errors.push("Assign at least one WAN port");
   if (!ports.some((p) => p.role === "HOTSPOT")) errors.push("Assign at least one guest port");
   if (ports.filter((p) => p.role === "CORPORATE").length !== 1)
-    errors.push("Assign exactly one management port");
+    errors.push("Assign exactly one staff network port");
+  if (ports.filter((p) => p.role === "MGMT").length > 1)
+    errors.push("Only one management port is supported");
   if (ports.filter((p) => p.role === "PMS").length > 1)
     errors.push("Only one dedicated PMS link is supported");
   const segments: { start: number; end: number; label: string }[] = [];
@@ -200,7 +221,7 @@ export function checkPlan(c: PortsConfig): string[] {
     if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
       reject("Set static addressing and a TCP health target for each WAN");
     const trunk = role === "VLAN_TRUNK";
-    const access = !trunk && role !== "SPARE" && role !== "WAN";
+    const access = !trunk && !["SPARE", "WAN", "MGMT"].includes(role);
     if (
       p.mode !== (trunk ? "TRUNK" : "ACCESS") ||
       (trunk
@@ -217,7 +238,7 @@ export function checkPlan(c: PortsConfig): string[] {
     )
       reject("Incompatible settings for " + role);
     for (const id of p.vlanIds) once("VLAN " + id);
-    for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet)]) {
+    for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet), role === "MGMT" ? MANAGEMENT_SUBNET : undefined]) {
       if (!cidr) continue;
       const r = range(cidr);
       const host = (n: number) => n > r.start && n < r.end;
@@ -326,6 +347,21 @@ export function checkPlan(c: PortsConfig): string[] {
       errors.push(list.name + " · Use distinct hosts or non-overlapping aligned /8 to /32 networks");
     lists.set(list.name, blocks);
   }
+  const { forwards = [] } = parsed.data;
+  // shortcut: replies follow the shared default route, mark connections per uplink before allowing more than one WAN.
+  if (forwards.length && wans.length > 1) errors.push("Port forwarding works with one internet port");
+  for (const [i, f] of forwards.entries()) {
+    const fail = (msg: string) => errors.push("Port forward " + (i + 1) + " · " + msg);
+    once("outside port " + f.protocol + " " + f.port);
+    if (OWN_PORTS[f.protocol].includes(f.port)) fail("Port " + f.port + " is used by this device. Choose another outside port");
+    const n = numberOf(f.to);
+    const home = ports.find((p) => p.subnet && FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
+    if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
+    else if (n <= range(home.subnet!).start + 1 || n >= range(home.subnet!).end) fail("Enter the address of another device, not this one");
+    const blocks = (f.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
+    if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
+      fail("Enter each allowed source once, as an address or a network");
+  }
   for (const [i, rule] of rules.entries()) {
     const from = ports.find((p) => p.portId === rule.from),
       to = ports.find((p) => p.portId === rule.to);
@@ -338,7 +374,7 @@ export function checkPlan(c: PortsConfig): string[] {
       (rule.action === "drop" && (to.role !== "WAN" || !from.internet))
     )
       errors.push(
-        "Rule " + (i + 1) + " · Allow management to PMS, IPTV or LAN, or block an enabled internet service",
+        "Rule " + (i + 1) + " · Allow the staff network to PMS, IPTV or LAN, or block an enabled internet service",
       );
     if (rule.destinationList) {
       const blocks = lists.get(rule.destinationList);

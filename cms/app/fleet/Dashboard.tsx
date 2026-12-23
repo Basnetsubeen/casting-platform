@@ -1,4 +1,5 @@
 import { Security } from "./Security";
+import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
@@ -517,6 +518,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
       else if (!demo && location.hash === "#quality") setArea("Service quality");
       else if (!demo && location.hash === "#casting") setArea("Casting");
       else if (engineer && location.hash === "#security") setArea("Security");
+      else if (engineer && location.hash === "#gateways") setArea("Gateways");
       else if (engineer && location.hash === "#vpn") setArea("My VPN");
       else if (admin) setArea(location.hash === "#access" ? "Site access" : location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
       else setArea("Hotels");
@@ -621,13 +623,13 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
           </button>
           <nav>
             {(admin
-              ? ["Hotels", "Guest experience", "Casting", "Service quality", "Security", "Automation", "Guest Wi-Fi", "Bulk publish", "Site access", "My VPN", "Users", "Audit log"]
+              ? ["Hotels", "Guest experience", "Casting", "Service quality", "Gateways", "Security", "Automation", "Guest Wi-Fi", "Bulk publish", "Site access", "My VPN", "Users", "Audit log"]
               : demo
                 ? ["Hotels", "Bulk publish"]
-                : engineer ? ["Hotels","Guest experience","Casting","Service quality","Security","My VPN"] : ["Hotels","Guest experience","Casting","Service quality"]
+                : engineer ? ["Hotels","Guest experience","Casting","Service quality","Gateways","Security","My VPN"] : ["Hotels","Guest experience","Casting","Service quality"]
             ).map((t) => (
               <button key={t} aria-pressed={t === area || (area==="Guest history" && t==="Guest experience")} onClick={() => {
-                  const hash = t === "Guest experience" ? "#journeys" : t === "Security" ? "#security" : t === "My VPN" ? "#vpn" : t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Casting" ? "#casting" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
+                  const hash = t === "Guest experience" ? "#journeys" : t === "Security" ? "#security" : t === "Gateways" ? "#gateways" : t === "My VPN" ? "#vpn" : t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Casting" ? "#casting" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
                   window.history.replaceState(window.history.state, "", location.pathname + hash);
                   if (t === "Hotels") home(); else setArea(t);
                 }}>
@@ -644,7 +646,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
         {area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
-        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">

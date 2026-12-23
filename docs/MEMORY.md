@@ -20,6 +20,8 @@ Last updated: 2026-12-23
 - The appliance image passed all 41 emulator boot checks at `3b4a6e0` (`combine-staff-alerts`). The same image with the `staged-rollout` host services and Docker log limits installed by hand passed 42. No image has been built from `staged-rollout` itself.
 - One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
 - Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
+- Branch `front-panel` (on top of `security-gateway`) adds the [status light, port checks, console menu, management port and reset button](DEVICE_STATUS.md). The first try on a real computer is from a USB drive: [USB_TEST.md](USB_TEST.md).
+- Branch `fleet-ai` (on top of `front-panel`) adds port forwarding, gateway checks and the hub's [Gateways page with an optional assistant](FLEET.md#gateways-and-the-assistant). No migration. Update the hub before the hotels. It also makes the image start on UEFI computers, so build images from this branch, not `front-panel`. The image built at `7a29cd9` passed all 65 checks on 2026-12-23. The build took 17 minutes and the tests 13. [How we compare](GATEWAY_COMPARISON.md).
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -54,6 +56,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
 - macOS cannot bind-mount host service sockets. Use the `*_URL` settings.
+- Images build and boot-test on GitHub's Intel machines from a branch named `image-test/*`. On this Mac the same work takes hours, and Docker's 4 GB of memory ran out and froze the test on 2026-12-23.
+- Record a saved image's ID with `os-image/image-id.sh`, never `docker image inspect`. New Docker installs report another ID, and the appliance then refuses to start its containers.
+- live-build can't add GRUB to an `hdd` image. `os-image/add-uefi.sh` adds it to the finished image instead, and copies the start options from the BIOS menu.
 - An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
@@ -63,6 +68,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
 - Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
 - Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
+- Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
+- UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
+- systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.
 
 ## Change log
 

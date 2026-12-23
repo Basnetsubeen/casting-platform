@@ -42,11 +42,20 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 
 - [x] App control, threat blocking and device isolation, with a console page and monitoring (`security-gateway`). See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md)
 - [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
-- [ ] Add `firmware-misc-nonfree` and `intel-microcode` to the image and boot-test it, before using a Xeon D server
+- [ ] Test a Xeon D server's 25 Gb ports. The image already includes `firmware-misc-nonfree` and `intel-microcode`
 - [ ] Security totals for each hotel on the hub
 - [ ] Send threat reports to a central log system such as Microsoft Sentinel
 - [ ] Watch traffic between local devices through a mirrored switch port
 - [ ] Adult content list, with a licence that allows commercial use
+
+## Device status and hardware
+
+- [x] Status light, port checks, console menu, management port and reset button (`front-panel`). See [DEVICE_STATUS.md](DEVICE_STATUS.md)
+- [ ] Boot a spare computer from USB with [USB_TEST.md](USB_TEST.md)
+- [ ] Try a real status light, serial cable and button
+- [ ] Find a manufacturer with the list under [Our own case](HARDWARE.md#our-own-case)
+- [ ] Use a hardware watchdog, so a frozen device restarts by itself
+- [x] Show each hotel's status light on the hub (`fleet-ai`)
 
 ## Not tested yet
 
@@ -55,6 +64,7 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
 - [x] An image built from `security-gateway` (`592ba21`) passed every emulator boot check on 2026-12-23, with the attack checks and the hotel website check. Real network hardware is still untested
+- [x] An image built from `fleet-ai` (`7a29cd9`) on GitHub passed all 65 checks on 2026-12-23. It starts from a USB drive with UEFI, blocks the attack checks, restarts and resets from the button input, and starts the console menu. The light, button and serial port were emulated
 - [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
@@ -70,7 +80,12 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Ping and traceroute from the gateway screen
 - [x] Export and import of gateway settings
 - [ ] Operating system updates to a few hotels first
-- [ ] Port forwarding and one-to-one address mapping set by staff
+- [x] Port forwarding, name lookup, device and route tables, packet recording and a day of internet history (`fleet-ai`)
+- [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
+- [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
+- [ ] A mobile or Wi-Fi hotspot as backup internet, and a choice of line per app
+- [ ] VPN between hotels and for staff. See [the comparison](GATEWAY_COMPARISON.md)
+- [ ] One-to-one address mapping, and port forwarding with more than one internet line
 - [ ] Log export to a hotel's own log server
 - [ ] Bonded network ports
 - [ ] Passpoint sign-in

@@ -202,6 +202,26 @@ npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/security-service"
 cp "$REPO_ROOT/security-service/deploy/"security-{service,engine}.service \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/"
 
+echo "==> Building and staging device-status"
+(cd "$REPO_ROOT/device-status" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/device-status"
+cp -r "$REPO_ROOT/device-status/dist" \
+      "$REPO_ROOT/device-status/package.json" \
+      "$REPO_ROOT/device-status/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/device-status/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/device-status"
+cp "$REPO_ROOT/device-status/deploy/device-status.service" "$LB_DIR/config/includes.chroot/etc/systemd/system/"
+cp "$REPO_ROOT/device-status/deploy/casting-factory-reset.service" "$LB_DIR/config/includes.chroot/etc/systemd/system/"
+install -m 0755 "$REPO_ROOT/device-status/deploy/casting-factory-reset" "$LB_DIR/config/includes.chroot/usr/local/sbin/casting-factory-reset"
+mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/logind.conf.d"
+cp "$REPO_ROOT/device-status/deploy/reset-button.conf" "$LB_DIR/config/includes.chroot/etc/systemd/logind.conf.d/"
+install -m 0755 "$REPO_ROOT/device-status/deploy/device-console" "$LB_DIR/config/includes.chroot/usr/local/sbin/device-console"
+# The second screen (Alt+F2) keeps the ordinary login for maintenance accounts.
+for screen in serial-getty@.service:serial getty@tty1.service:screen; do
+  mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system/${screen%:*}.d"  # macOS install has no -D
+  install -m 0644 "$REPO_ROOT/device-status/deploy/${screen#*:}-menu.conf" "$LB_DIR/config/includes.chroot/etc/systemd/system/${screen%:*}.d/menu.conf"
+done
+
 echo "==> Building and saving app-stack images"
 # NOTE: --platform linux/amd64 is required here even though this script is
 # usually run on an arm64 host (Apple Silicon). The appliance image is always
@@ -238,7 +258,7 @@ stage="$LB_DIR/config/includes.chroot"
 for svc in backend cms tv-landing casting-proxy db; do
   tag="casting-platform/$svc:appliance"
   if [[ "$svc" == db ]]; then tag=postgres:16; fi
-  id=$(docker image inspect --format '{{.Id}}' "$tag")
+  id=$(bash "$REPO_ROOT/os-image/image-id.sh" "$stage/opt/casting-platform/images/$svc.tar")
   echo "$tag $id" > "$stage/opt/casting-platform/images/$svc.tar.id"
 done
 
@@ -258,9 +278,9 @@ test -x "$stage/opt/suricata/bin/suricata"
 mkdir -p "$stage/usr/local/bin"
 docker run --rm --network none --platform linux/amd64 --entrypoint cat casting-platform/backend:appliance /usr/local/bin/node > "$stage/usr/local/bin/node"
 chmod 755 "$stage/usr/local/bin/node" "$stage/opt/device-manager/dist/cli.js"
-for svc in network-config-service device-manager portal-service pms-service security-service iptv-probe iptv-hls; do
+for svc in network-config-service device-manager portal-service pms-service security-service device-status iptv-probe iptv-hls; do
   unit="$stage/etc/systemd/system/$svc.service"
-  sed 's|ExecStart=/usr/bin/node |ExecStart=/usr/local/bin/node |' "$unit" > "$unit.new"
+  sed 's|=/usr/bin/node |=/usr/local/bin/node |' "$unit" > "$unit.new"
   mv "$unit.new" "$unit"
 done
 
@@ -295,6 +315,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${PORTAL_SERVICE_SOCKET_DIR:-/tmp/portal-service}#/run/portal-service#' \
     -e 's#\${PMS_SERVICE_SOCKET_DIR:-/tmp/pms-service}#/run/pms-service#' \
     -e 's#\${SECURITY_SERVICE_SOCKET_DIR:-/tmp/security-service}#/run/security-service#' \
+    -e 's#\${DEVICE_STATUS_SOCKET_DIR:-/tmp/device-status}#/run/device-status#' \
     -e 's#\${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}#/run/iptv-probe#' \
     -e 's#\${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}#/run/iptv-hls#' \
     -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
@@ -349,6 +370,12 @@ fi
 if ! grep -q -- '- /run/security-service:/run/security-service' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/security-service — the sed for SECURITY_SERVICE_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/device-status:/run/device-status' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/device-status — the sed for DEVICE_STATUS_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 
@@ -461,9 +488,10 @@ echo "==> Running live-build"
 docker run --rm --privileged \
   --platform linux/amd64 \
   -v "$LB_DIR:/build-src" \
+  -v "$REPO_ROOT/os-image/add-uefi.sh:/add-uefi.sh:ro" \
   debian:12 \
   bash -c "set -e && \
-    apt-get update && apt-get install -y live-build fdisk dosfstools parted kpartx e2fsprogs && \
+    apt-get update && apt-get install -y live-build fdisk dosfstools parted kpartx e2fsprogs mtools grub-common grub-efi-amd64-bin && \
     mkdir -p /build && cp -a /build-src/config /build/config && \
     cd /build && \
     lb config --distribution bookworm --architectures amd64 --binary-images hdd \
@@ -472,6 +500,8 @@ docker run --rm --privileged \
       --archive-areas 'main contrib non-free non-free-firmware' && \
     lb build && \
     cp /build/live-image-amd64.img /build-src/live-image-amd64.img && \
+    echo '==> Adding the UEFI start file' && \
+    bash /add-uefi.sh /build-src/live-image-amd64.img && \
     echo '==> Adding a persistence partition' && \
     IMG=/build-src/live-image-amd64.img && \
     CURRENT_SIZE=\$(stat -c%s \"\$IMG\") && \

@@ -318,3 +318,17 @@
     display: none;
   }
 }
+.table {
+  overflow-x: auto;
+}
+.table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  text-align: left;
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid #dde5ea;
+  white-space: nowrap;
+}

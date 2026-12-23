@@ -1,0 +1,25 @@
+[Unit]
+Description=Status light, port checks, console port menu and local status page
+After=network-config-service.service
+
+[Service]
+Type=simple
+RuntimeDirectory=device-status
+RuntimeDirectoryPreserve=yes
+StateDirectory=device-status
+Environment=DEVICE_STATUS_SOCKET_PATH=/run/device-status/status.sock
+Environment=DEVICE_STATUS_STATE_DIR=/var/lib/device-status
+Environment=DEVICE_STATUS_PAGE_PORT=80
+ExecStart=/usr/bin/node /opt/device-status/dist/index.js
+# A light left green after a crash would be wrong.
+ExecStopPost=/usr/bin/node /opt/device-status/dist/index.js stopped
+Restart=always
+RestartSec=2
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

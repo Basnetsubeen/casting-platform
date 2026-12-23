@@ -5,6 +5,7 @@ import { journeyReport } from "./journeys.js";
 import { security } from "../alerts/security.js";
 import { directory } from "./directory.js";
 import { quality } from "../alerts/quality.js";
+import { gateway } from "./gateway.js";
 import { signals } from "../alerts/signals.js";
 import { classifyRecovery, recovery } from "./recovery.js";
 import { configuration } from "./commands.js";
@@ -64,6 +65,7 @@ export const report = z
     version: z.literal(1),
     directory: directory.optional(),
     security: security.optional(),
+    gateway: gateway.optional(),
     quality: quality.optional(),
     casting: casting.optional(),
     journeys: journeyReport.optional(),

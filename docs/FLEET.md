@@ -272,6 +272,33 @@ Upgrade the fleet API and console before upgrading property reporters. Use the e
 4. Select **Preview changes** and check the exact differences for each property. **Compare guest screens** shows scaled samples. Try each sign-in option and the connected screen. Only the creator can confirm the preview, once, within ten minutes. Recreate the preview after a conflict. An applied result confirms the database change at that hotel. Check real sign-in, network access and rate limits separately.
 5. **Guest Wi-Fi → Publication history** shows the operator, settings and individual hotel results. **Audit log** records authenticated write requests and HTTP status. A partial deployment may be rolled back for selected successful hotels. Choose the original publication, **Preview rollback**, then **Confirm rollback**. The appliance checks the stored receipt and current Wi-Fi settings before restoring its prior state. If a newly created plan has a linked access code or session, rollback leaves the configuration intact. Publish a replacement instead of deleting guest records.
 
+## Gateways and the assistant
+
+Open **Gateways** (`/fleet#gateways`). Administrators and technicians see it for the hotels they may open. Viewers and site staff don't.
+
+For every hotel it shows the status light, ports, internet history and what is probably wrong, with the reason and the checks to do. Faults with a known cause point to it, such as no internet because the cable is out. It also looks across hotels:
+
+- Several hotels in one region without internet: a provider or power fault is likely
+- Every hotel silent at once: check the hub's own connection first
+- A fault only on hotels with one version: pause that update
+
+These rules run on the hub and need no outside service. A hotel without readings shows **No readings**, never healthy.
+
+### Ask Claude
+
+This is off until you add a key. It sends readings to Anthropic, an outside company, so agree on that first.
+
+1. Create a key in the [Claude Console](https://platform.claude.com/) and set a monthly spending limit there.
+2. Put `FLEET_ASSISTANT_KEY` in the hub's environment and recreate the fleet API.
+
+It uses Claude Opus 5.6, which costs $4 per million tokens in and $20 out (December 2026). Anthropic keeps requests for this model for 30 days, and an account set to keep nothing can't use it. If Claude's safety check stops a question, another Claude model may answer it.
+
+- **What is sent:** the question, and for up to 30 hotels the port states, traffic, speeds, temperatures, version and faults. Hotels become `hotel-1` and regions `region-1`. Hotel names, their short forms, network addresses and email addresses typed into a question are replaced too. Nicknames and other names are not recognised, so don't type guest or staff names.
+- **What comes back:** likely causes. A cause is shown only if it points to a real finding, and the checks come from our own list. It is advice and can't change anything.
+- **Limits:** 10 questions an hour for each person and 200 a day for the hub. The audit log keeps who asked and about which hotel, not the question.
+
+Update the hub before the hotels. Hotels send the readings only after the hub asks for them.
+
 ## Verify before deployment
 
 See the [local benchmark](FLEET_LOAD.md) for reproduction steps and results from 2,000 hotels.

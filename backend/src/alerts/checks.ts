@@ -13,7 +13,7 @@ import type { CheckResult, Condition } from "./engine.js";
 const labels: Record<string, string> = {
   "casting-proxy": "Cast discovery", "network-config-service": "Gateway controller",
   "device-manager": "Device manager", "portal-service": "Guest Wi-Fi",
-  "security-service": "Traffic security",
+  "security-service": "Traffic security", "device-status": "Device and ports",
   "iptv-probe": "IPTV signal checks", "iptv-hls": "TV streaming", "pms-service": "Property system",
   backend: "Property API", cms: "Staff console", "tv-landing": "TV home",
   dnsmasq: "DHCP and DNS", nftables: "Firewall service", "systemd-networkd": "Network manager",
@@ -46,12 +46,13 @@ export function webhookReading(status: Host["webhook"]): Reading | undefined {
   }
 }
 
-// security-service is newer than some installed watchdogs, so a report without it still counts.
+// Newer than some installed watchdogs, so a report without them still counts.
+const RECENT = ["security-service", "device-status"];
 async function hostReport(now: number): Promise<Host | null> {
   try {
     const data = reportSchema.parse(JSON.parse(await readFile("/run/casting-monitor/status.json", "utf8")));
     const age = now - data.at * 1000;
-    return age >= -10000 && age < 100000 && Object.keys(labels).every(k => data.services[k] || k === "security-service") ? data : null;
+    return age >= -10000 && age < 100000 && Object.keys(labels).every(k => data.services[k] || RECENT.includes(k)) ? data : null;
   } catch { return null; }
 }
 
@@ -69,6 +70,7 @@ const checks: Record<string, z.ZodTypeAny> = {
   "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
   "security-service": z.object({ state: z.enum(["off", "starting", "running", "down"]), error: z.string().nullable(),
     infected: z.number(), rules: z.object({ error: z.string().nullable() }) }),
+  "device-status": z.object({ problems: z.array(z.object({ id: z.string(), level: z.string(), what: z.string() })) }),
   "iptv-hls": streaming,
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
 };
@@ -106,6 +108,12 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       if (state === "down") return row("down", "Traffic inspection has stopped. Open Configuration, Security.");
       if (infected) return row("warning", `${infected} ${infected === 1 ? "device" : "devices"} contacted a harmful address in the last hour. Open Configuration, Security.`);
       if (error || rules.error) return row("warning", "Rules could not be updated. Open Configuration, Security.");
+    }
+    if (e.name === "device-status") {
+      // Stopped services, the firewall and inspection already raise their own alerts.
+      const own = (parsed.data as { problems: { id: string; level: string; what: string }[] }).problems.filter(p => /^(port:|heat:|internet$|disk$|memory$)/.test(p.id));
+      if (own.length) return row(own.some(p => p.level !== "attention") ? "down" : "warning",
+        own.slice(0, 3).map(p => p.what + ".").join(" ") + (own.length > 3 ? ` ${own.length - 3} more.` : "") + " Open Configuration, Device and ports.");
     }
     if (e.name === "iptv-hls") {
       // The channel list is internal. Report counts only, never multicast URLs.

@@ -7,7 +7,7 @@ What to buy to run every service on one appliance: casting, IPTV, guest Wi-Fi, g
 | Need | Why |
 |---|---|
 | Six Ethernet ports at most | The software names `port1` to `port6`. More ports stay unused |
-| Intel network chips | i226 and X710 work with the current image. 25 Gb ports on Xeon D also need the `firmware-misc-nonfree` package, which the image does not have yet |
+| Intel network chips | i226 and X710 work with the current image. It also has the drivers for Realtek chips, for trying it on a spare computer |
 | x86-64 processor with SSSE3, at least 8 threads | The inspection engine uses half the threads, up to eight |
 | 32 GB memory | The engine may use 3 GB and TV conversion 10 GB. 16 GB is enough without TV conversion |
 | 1 TB NVMe disk with good endurance | Two system slots, database, images and logs |
@@ -23,7 +23,7 @@ What to buy to run every service on one appliance: casting, IPTV, guest Wi-Fi, g
 | Extras | Small, one power supply | Rack server, two power supplies |
 | Internet to plan for | Up to 2 Gbps | Up to 2.8 Gbps |
 | Price | $919 without memory or disk | From about $3,876 |
-| Status | Recommended for the first test unit | Needs the firmware package and a port map first |
+| Status | Recommended for the first test unit | Needs a port map first |
 
 **The speeds are planning figures, not measurements.** They multiply the engine's queues (six and eight) by about 350 Mbps each, from an [older study](https://www.netdevconf.info/1.1/proceedings/papers/Suricata-IDPS-and-its-interaction-with-Linux-kernel.pdf) that found 300 to 400 Mbps per core. No current benchmark was found for these processors.
 
@@ -40,11 +40,33 @@ For comparison, the [Meraki MX250](https://documentation.meraki.com/SASE_and_SD-
 | 1 TB Samsung 990 Pro NVMe | $400 |
 | Protectli TPM-02 module | $49 |
 | 2 × 10 Gb SFP+ cable, 1 m | $22 |
-| **Total** | **$2,106** |
+| [blink(1) mk3](https://buy.thingm.com/blink1) USB status light | $30 |
+| **Total** | **$2,136** |
+
+The VP6670 has two serial console ports and comes with a console cable. Give one copper port the name `port6` in `/etc/hotelgw/port-map`, so a laptop fits the management port.
+
+**Reset button:** no ready-made part was found. Use F12 on a keyboard for the first unit, or a small USB keypad key set to F24.
 
 Optional: a 1U rack mount from another seller, about $90 to $96. For a standby unit, order the same parts twice. See [SITE_CONTINUITY.md](SITE_CONTINUITY.md).
 
 The maker says the VP6600 line already has a firmware TPM. If it unlocks the disk reliably, later units can leave out the module.
+
+## Our own case
+
+What to ask a manufacturer for, so the case matches the software in [DEVICE_STATUS.md](DEVICE_STATUS.md). This is a request list, not a finished design.
+
+| Part | Ask for |
+|---|---|
+| Network ports | Six, numbered 1 to 6 on the case in the same order as the board. Mark port 6 **Management** |
+| Port lights | Jacks whose lights the system can set, if possible. On i226 chips they only show link and traffic |
+| Status light | One red, green and blue light on the front, listed by Linux as one light with three colours |
+| Reset button | A momentary button in a pinhole or behind a guard, wired to a board input that reports the Linux restart key (`KEY_RESTART`). It must not be wired to the board's hardware reset or power line |
+| Console port | RJ45 or USB-C serial, 115200 baud, on the front |
+| Security | TPM 2.0, and firmware that can hold our own Secure Boot keys |
+| Watchdog | A hardware timer that restarts a frozen board |
+| Approvals | Electrical safety and interference approval for each country, such as RCM in Australia, CE in Europe and FCC in the US |
+
+Ask for two samples and run every check on them before a larger order.
 
 ## Test before ordering more
 

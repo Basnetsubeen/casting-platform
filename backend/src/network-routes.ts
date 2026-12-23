@@ -19,16 +19,25 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
       }
     },
   });
-  app.post("/api/network/gateway/reach", { preHandler: requirePermission("network.manage") }, async (req, reply) => {
-    try {
-      const { target } = (req.body ?? {}) as { target?: unknown };
-      const { status, body } = await gatewayRequest(networkConfigSocketPath, { target }, "/reach");
-      return reply.header("Cache-Control", "no-store").code(status).send(body);
-    } catch (error) {
-      req.log.error({ error }, "Gateway service unavailable");
-      return reply.badGateway("Gateway service unavailable.");
-    }
-  });
+  // Checks that run on the gateway and change nothing. Only the named fields are passed on.
+  const tools = { reach: ["target"], lookup: ["name"], capture: ["portId", "seconds", "address"], tables: null };
+  for (const [tool, fields] of Object.entries(tools))
+    app.route({
+      method: fields ? "POST" : "GET",
+      url: "/api/network/gateway/" + tool,
+      preHandler: requirePermission("network.manage"),
+      handler: async (req, reply) => {
+        try {
+          const sent = (req.body ?? {}) as Record<string, unknown>;
+          const command = fields ? Object.fromEntries(fields.map((f) => [f, sent[f]])) : undefined;
+          const { status, body } = await gatewayRequest(networkConfigSocketPath, command, "/" + tool);
+          return reply.header("Cache-Control", "no-store").code(status).send(body);
+        } catch (error) {
+          req.log.error({ error }, "Gateway service unavailable");
+          return reply.badGateway("Gateway service unavailable.");
+        }
+      },
+    });
   app.get("/api/network/ports", { preHandler: requirePermission("network.manage") }, async (req, reply) => {
     try {
       const { status, body } = await fetchPorts(networkConfigSocketPath);

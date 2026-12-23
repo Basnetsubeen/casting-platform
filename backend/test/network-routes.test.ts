@@ -101,6 +101,20 @@ it("requires network.manage for plans and attributes the request to the signed-i
  expect(response.json().actor).toBe(auth.user.username);
  await app.close();
 });
+it("requires network.manage for every gateway tool",async()=>{
+ const {app,tokenFor}=await buildTestApp();
+ server=createServer((req,res)=>{let data="";req.on("data",c=>data+=c);req.on("end",()=>res.end(JSON.stringify({path:req.url,method:req.method,sent:data?JSON.parse(data):null})))});
+ await new Promise<void>(r=>server!.listen(socketPath,r));
+ const [desk,tech]=[(await tokenFor("FRONT_DESK")).token,(await tokenFor("IT_TECHNICIAN")).token];
+ const tools=[["GET","tables",undefined,null],["POST","lookup",{name:"example.com",x:1},{name:"example.com"}],["POST","capture",{portId:"port1",seconds:5,command:"x"},{portId:"port1",seconds:5}]] as const;
+ for(const [method,path,payload,sent] of tools){
+  const call=(token?:string)=>app.inject({method,url:"/api/network/gateway/"+path,payload,headers:token?{authorization:"Bearer "+token}:{}});
+  expect((await call()).statusCode).toBe(401);
+  expect((await call(desk)).statusCode).toBe(403);
+  expect((await call(tech)).json()).toEqual({path:"/"+path,method,sent});
+ }
+ await app.close();
+});
 it("requires network.manage to test a connection and passes only the target on",async()=>{
  const {app,tokenFor}=await buildTestApp();
  const url="/api/network/gateway/reach";
