@@ -8,6 +8,7 @@ import { useSiteConfig } from "../hooks/useSiteConfig";
 import { useSystemInfo } from "../hooks/useSystemInfo";
 import { useCastSessions } from "../hooks/useCastSessions";
 import GatewayPanel from "./GatewayPanel";
+import SecurityPanel from "./SecurityPanel";
 import UsersPanel from "./UsersPanel";
 import AuditPanel from "./AuditPanel";
 import AllowedDevicesPanel from "./wifi/AllowedDevicesPanel";
@@ -19,6 +20,7 @@ const teal = "var(--accent)";
 
 type Section =
   | "network"
+  | "security"
   | "local-info"
   | "vod"
   | "tv"
@@ -35,6 +37,7 @@ const NAV: NavGroup[] = [
     label: "Infrastructure",
     items: [
       { id: "network", label: "Gateway & ports", icon: "network", perm: "network.manage" },
+      { id: "security", label: "Security", icon: "shield", perm: "network.manage" },
       { id: "tv", label: "TV platform", icon: "devices", perm: "config.manage" },
       { id: "status", label: "Status and logs", icon: "operations", perm: "config.manage" },
     ],
@@ -92,6 +95,7 @@ export default function ConfigApp() {
       if (location.hash === "#wifi-portal" || location.hash === "#general") setSection("wifi-portal");
       else if (location.hash === "#wifi-plans") setSection("wifi-plans");
       else if (location.hash === "#wifi-devices") setSection("wifi-devices");
+      else if (location.hash === "#security") setSection("security");
     };
     open();
     window.addEventListener("hashchange", open);
@@ -101,7 +105,7 @@ export default function ConfigApp() {
     if (section === "network" && id !== section && gatewayDirty &&
         !confirm("Leave without saving your port changes? Choose Cancel to save a draft first.")) return;
     setSection(id as Section);
-    const hash = id.startsWith("wifi-") ? "#" + id : "";
+    const hash = id.startsWith("wifi-") || id === "security" ? "#" + id : "";
     window.history.replaceState(window.history.state, "", location.pathname + location.search + hash);
   };
 
@@ -164,10 +168,12 @@ export default function ConfigApp() {
           </div>
         )}
       </header>
-      <div className={section === "wifi-portal" ? "portal-studio" : section === "wifi-plans" || section === "wifi-devices" ? "property-plans" : "property-settings-panel"}>
+      <div className={section === "wifi-portal" ? "portal-studio" : ["wifi-plans", "wifi-devices", "security"].includes(section) ? "property-plans" : "property-settings-panel"}>
           {section === "local-info" && <LocalInfoPanel />}
 
-          {section !== "network" && !site.loaded && (
+          {section === "security" && token && can("network.manage") && <SecurityPanel token={token} />}
+
+          {section !== "network" && section !== "security" && !site.loaded && (
             <p style={{ color: "var(--muted)" }}>Loading configuration…</p>
           )}
 

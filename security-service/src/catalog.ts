@@ -18,7 +18,7 @@ export const CATALOG: App[] = [
   { id: "snapchat", name: "Snapchat", group: "Social", domains: ["snapchat.com", "sc-cdn.net", "snapkit.com"] },
   { id: "reddit", name: "Reddit", group: "Social", domains: ["reddit.com", "redd.it", "redditmedia.com", "redditstatic.com"] },
   { id: "whatsapp", name: "WhatsApp", group: "Messaging", domains: ["whatsapp.com", "whatsapp.net"] },
-  { id: "telegram", name: "Telegram", group: "Messaging", domains: ["telegram.org", "t.me", "telegram.me"], note: "The app can still connect without a name" },
+  { id: "telegram", name: "Telegram", group: "Messaging", domains: ["telegram.org", "t.me", "telegram.me"], note: "The phone app may still connect" },
   { id: "signal", name: "Signal", group: "Messaging", domains: ["signal.org", "whispersystems.org"] },
   { id: "discord", name: "Discord", group: "Messaging", domains: ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media"] },
   { id: "zoom", name: "Zoom", group: "Meetings", domains: ["zoom.us", "zoomgov.com"] },

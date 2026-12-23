@@ -13,6 +13,7 @@ import type { CheckResult, Condition } from "./engine.js";
 const labels: Record<string, string> = {
   "casting-proxy": "Cast discovery", "network-config-service": "Gateway controller",
   "device-manager": "Device manager", "portal-service": "Guest Wi-Fi",
+  "security-service": "Traffic security",
   "iptv-probe": "IPTV signal checks", "iptv-hls": "TV streaming", "pms-service": "Property system",
   backend: "Property API", cms: "Staff console", "tv-landing": "TV home",
   dnsmasq: "DHCP and DNS", nftables: "Firewall service", "systemd-networkd": "Network manager",
@@ -45,11 +46,12 @@ export function webhookReading(status: Host["webhook"]): Reading | undefined {
   }
 }
 
+// security-service is newer than some installed watchdogs, so a report without it still counts.
 async function hostReport(now: number): Promise<Host | null> {
   try {
     const data = reportSchema.parse(JSON.parse(await readFile("/run/casting-monitor/status.json", "utf8")));
     const age = now - data.at * 1000;
-    return age >= -10000 && age < 100000 && Object.keys(labels).every(k => data.services[k]) ? data : null;
+    return age >= -10000 && age < 100000 && Object.keys(labels).every(k => data.services[k] || k === "security-service") ? data : null;
   } catch { return null; }
 }
 
@@ -65,6 +67,8 @@ const checks: Record<string, z.ZodTypeAny> = {
   "device-manager": z.object({ ok: z.literal(true) }),
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
+  "security-service": z.object({ state: z.enum(["off", "starting", "running", "down"]), error: z.string().nullable(),
+    infected: z.number(), rules: z.object({ error: z.string().nullable() }) }),
   "iptv-hls": streaming,
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
 };
@@ -94,6 +98,14 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       if (fields.state === "off") return row("unknown", "Adapter disabled");
       if (fields.state === "connecting") return row("warning", "Connecting to the property system. Check the adapter if this persists.");
       if (fields.state === "error") return row("down", "Property link failed. Check the PMS integration.");
+    }
+    if (e.name === "security-service") {
+      const { state, error, infected, rules } = data as { state: string; error: string | null; infected: number; rules: { error: string | null } };
+      if (state === "off") return row("unknown", "Inspection is off");
+      if (state === "starting") return row("unknown", "Starting");
+      if (state === "down") return row("down", "Traffic inspection has stopped. Open Configuration, Security.");
+      if (infected) return row("warning", `${infected} ${infected === 1 ? "device" : "devices"} contacted a harmful address in the last hour. Open Configuration, Security.`);
+      if (error || rules.error) return row("warning", "Rules could not be updated. Open Configuration, Security.");
     }
     if (e.name === "iptv-hls") {
       // The channel list is internal. Report counts only, never multicast URLs.
@@ -213,6 +225,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     signal.readings!.set("service:staff-webhook", String(host.at));
     for (const [id, name] of Object.entries(labels)) {
       const entry = host.services[id];
+      if (!entry) continue;
       const direct = services.find(r => r.id === id);
       if (!direct) {
         services.push({ id, name, state: entry.ok ? "up" : "down", detail: entry.ok ? "Responding" : "Failed appliance check" });
@@ -245,7 +258,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   for (const s of services) {
     const key = "service:" + s.id;
     if (s.state === "unknown") {
-      if (s.detail === "No local service connected" || s.detail === "Status unavailable") skipped.push(key);
+      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting") skipped.push(key);
       else if (s.id === "network-config-service") {
         skipped.push(key);
         conditions.push({key:"coverage:wan", kind:"service", severity:"warning", page:"system-status",
