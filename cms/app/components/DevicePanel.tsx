@@ -1,0 +1,145 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../lib/api";
+import s from "./security.module.css";
+import d from "./device.module.css";
+
+type Light = { state: string; label: string; colour: string; signal: string; meaning: string };
+type Port = {
+  id: string; role: string; light: "ok" | "attention" | "lost" | "off" | "absent"; text: string; fix?: string; devices: number | null; mbpsIn: number | null; mbpsOut: number | null;
+  neighbour: { device: string; port: string; description: string } | null; module: { rxDbm: number | null; celsius: number | null } | null;
+};
+type Status = {
+  light: Light & { fitted: boolean }; legend: Light[]; problems: { id: string; what: string; fix: string; port?: string }[]; ports: Port[];
+  internet: { state: "ok" | "names" | "down" | "unknown"; latencyMs: number | null; checkedAt: number | null };
+  heat: { name: string; celsius: number; limit: number }[]; uptimeSeconds: number; release: string | null; memoryFree: number | null; diskFree: number | null; pinSet: boolean;
+};
+type Step = { name: string; ok: boolean; detail: string };
+type Data = { status: Status; history: { at: number; kind: string; text: string }[] };
+
+const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "TV networks", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", SPARE: "Not used" };
+const PORT_WORD = { ok: "Working", attention: "Needs attention", lost: "No link", off: "Empty", absent: "Not fitted" } as const;
+const INTERNET = { ok: "Works", names: "Website names fail", down: "No answer", unknown: "Not checked yet" } as const;
+const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const uptime = (n: number) => n >= 86_400 ? `${Math.floor(n / 86_400)} d ${Math.floor((n % 86_400) / 3600)} h` : `${Math.floor(n / 3600)} h ${Math.floor((n % 3600) / 60)} min`;
+const number = (id: string) => id.replace("port", "");
+
+function Lamp({ light, size = 16 }: { light: Pick<Light, "colour" | "signal" | "state">; size?: number }) {
+  return <span className={d.lamp} data-colour={light.colour} data-signal={light.state === "locate" ? "fast" : light.signal.split(" ")[0].toLowerCase()} style={{ width: size, height: size }} aria-hidden />;
+}
+
+/** Configuration → Device and ports: the same light and port states a person sees standing at the device. */
+export default function DevicePanel({ token }: { token: string }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [chosen, setChosen] = useState("");
+  const [steps, setSteps] = useState<Step[] | null>(null);
+  const [pin, setPin] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [failed, setFailed] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = useCallback(() => api<Data>(token, "/api/appliance")
+    .then((v) => { setData(v); setError(""); })
+    .catch((e: Error) => setError(e.message)), [token]);
+  useEffect(() => {
+    void load();
+    const timer = setInterval(load, 5_000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  async function act(name: string, work: () => Promise<unknown>, done = "") {
+    setBusy(name); setFailed(""); setNote("");
+    try { await work(); await load(); setNote(done); return true; }
+    catch (e) { setFailed((e as Error).message); return false; }
+    finally { setBusy(""); }
+  }
+  const post = <T,>(path: string, body: unknown, method = "POST") => api<T>(token, "/api/appliance/" + path, { method, body });
+  if (!data) return <section className="panel"><div className="panel-head"><h2 className="panel-title">Device and ports</h2></div>
+    <div className={s.body}>{error ? <p className="notice notice-error" role="alert">{error}</p> : <p className="muted">Loading…</p>}</div></section>;
+
+  const { status, history } = data, { light } = status;
+  const fitted = status.ports.filter((p) => p.light !== "absent");
+  const port = fitted.find((p) => p.id === chosen) ?? fitted.find((p) => p.light === "lost" || p.light === "attention") ?? fitted[0];
+  const locating = light.state === "locate";
+
+  return <div className={s.root}>
+    {error && <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{error} The readings below are old.</p>}
+    <section className="panel">
+      <div className={d.hero}>
+        <Lamp light={light} size={30} />
+        <div role="status"><h2 className="panel-title">{light.label}</h2><p className="muted">{light.meaning}</p></div>
+        <div className={s.actions}>
+          <button type="button" className="btn btn-sm" disabled={!!busy} aria-pressed={locating}
+            onClick={() => act("locate", () => post("locate", { minutes: locating ? 0 : 5 }), locating ? "" : "The light blinks blue for five minutes.")}>{locating ? "Stop blinking" : "Find this device"}</button>
+          <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act("test", async () => setSteps(await post<Step[]>("test", {})))}>{busy === "test" ? "Testing…" : "Test the internet"}</button>
+        </div>
+      </div>
+      {!!status.problems.length && <ul className={d.problems}>{status.problems.map((p) => <li key={p.id}><strong>{p.what}</strong><span>{p.fix}</span></li>)}</ul>}
+      {steps && <ol className={d.steps} aria-label="Internet test">{steps.map((v) => <li key={v.name}>
+        <span className={"status " + (v.ok ? "status-online" : "status-offline")}>{v.ok ? "Passed" : "Failed"}</span><strong>{v.name}</strong><span className="muted">{v.detail}</span></li>)}</ol>}
+      {(note || failed) && <p className={"notice" + (failed ? " notice-error" : "")} role={failed ? "alert" : "status"} style={{ margin: "0 20px 18px" }}>{failed || note}</p>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><div><h2 className="panel-title">Ports</h2>
+        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Choose a port for details. The numbers match the ports on the case.</div></div></div>
+      <div className={d.sockets}>{fitted.map((p) => <button key={p.id} type="button" className={d.socket} data-light={p.light} aria-pressed={p.id === port?.id} onClick={() => setChosen(p.id)}>
+        <span className={d.jack} aria-hidden><i /></span>
+        <strong>{number(p.id)}</strong><span>{ROLE[p.role] ?? p.role}</span><small>{PORT_WORD[p.light]}</small></button>)}</div>
+      {port && <div className={s.body}>
+        <p><strong>Port {number(port.id)}:</strong> {port.text}{port.fix && <span className={s.hint} style={{ fontSize: 14 }}>{port.fix}</span>}</p>
+        <dl className={s.facts}>
+          <div><dt>Used for</dt><dd>{ROLE[port.role] ?? port.role}</dd></div>
+          <div><dt>Devices heard</dt><dd>{port.devices ?? "Not measured"}</dd></div>
+          <div><dt>In / out</dt><dd>{port.mbpsIn == null ? "Not measured" : `${port.mbpsIn} / ${port.mbpsOut ?? 0} Mbps`}</dd></div>
+          <div><dt>Plugged into</dt><dd>{port.neighbour ? [port.neighbour.device, port.neighbour.port].filter(Boolean).join(", socket ") : "Not announced"}</dd></div>
+          {port.module && <div><dt>Fibre module</dt><dd>{[port.module.rxDbm != null && port.module.rxDbm + " dBm", port.module.celsius != null && port.module.celsius + " °C"].filter(Boolean).join(", ") || "Fitted"}</dd></div>}
+        </dl>
+        <div className={s.actions}><button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act("port", () => post("locate", { minutes: 1, portId: port.id }), `Port ${number(port.id)} blinks for 30 seconds.`)}>Blink this port’s light</button></div>
+      </div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><h2 className="panel-title">Device</h2></div>
+      <div className={s.body}><dl className={s.facts}>
+        <div><dt>Internet</dt><dd>{INTERNET[status.internet.state]}{status.internet.state === "ok" && status.internet.latencyMs != null && ` (${status.internet.latencyMs} ms)`}</dd></div>
+        <div><dt>On for</dt><dd>{uptime(status.uptimeSeconds)}</dd></div>
+        <div><dt>Version</dt><dd>{status.release ?? "Not reported"}</dd></div>
+        <div><dt>Free storage</dt><dd>{status.diskFree == null ? "Not measured" : status.diskFree + "%"}</dd></div>
+        <div><dt>Free memory</dt><dd>{status.memoryFree == null ? "Not measured" : status.memoryFree + "%"}</dd></div>
+        {status.heat.map((h) => <div key={h.name}><dt>{h.name} heat</dt><dd>{h.celsius} °C of {h.limit} °C</dd></div>)}
+        <div><dt>Status light</dt><dd>{light.fitted ? "Connected" : "Not connected"}</dd></div>
+      </dl></div>
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><div><h2 className="panel-title">Working at the device</h2>
+        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>These work when this console doesn’t.</div></div></div>
+      <div className={s.body}>
+        <dl className={d.ways}>
+          <div><dt>Management port</dt><dd>Plug in a laptop and open <code>http://10.254.254.1</code>. It needs no internet.</dd></div>
+          <div><dt>Console port</dt><dd>Connect the console cable at 115200 baud. A menu opens.</dd></div>
+          <div><dt>Reset button</dt><dd>Hold 3 to 10 seconds, until the light is blue, to restart. Hold 15 seconds, until it blinks red, to erase guests, settings and media. Let go to choose.</dd></div>
+        </dl>
+        <form className={d.pin} onSubmit={(e) => { e.preventDefault(); void act("pin", () => post("pin", { pin }, "PUT"), "PIN saved.").then((ok) => ok && setPin("")); }}>
+          <label className="field"><span>{status.pinSet ? "Change the console PIN" : "Set a console PIN"}</span>
+            <input className="input" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{6,12}" title="6 to 12 digits" required value={pin} onChange={(e) => setPin(e.target.value)} />
+            <span className={s.hint}>6 to 12 digits. The console menu asks for it before it resets the network ports.</span></label>
+          <button className="btn btn-sm" disabled={!!busy}>Save PIN</button>
+          {status.pinSet && <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act("pin", () => post("pin", { pin: null }, "PUT"), "PIN removed.")}>Remove PIN</button>}
+        </form>
+      </div>
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><h2 className="panel-title">What the light means</h2></div>
+      <ul className={d.legend}>{status.legend.map((l) => <li key={l.state}><Lamp light={l} /><strong>{l.label}</strong><span className="muted">{l.colour[0].toUpperCase() + l.colour.slice(1)}, {l.signal.toLowerCase()}. {l.meaning}</span></li>)}</ul>
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><h2 className="panel-title">Recent changes</h2></div>
+      {history.length ? <ol className={d.history}>{history.slice(0, 50).map((h, i) => <li key={h.at + "-" + i}><span>{h.text}</span><time className="muted" dateTime={new Date(h.at).toISOString()}>{time(h.at)}</time></li>)}</ol> : <div className="empty">Nothing has changed yet.</div>}
+    </section>
+  </div>;
+}

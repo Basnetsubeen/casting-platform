@@ -7,6 +7,7 @@ export const PORT_ROLES = [
   "IPTV",
   "PMS",
   "LAN",
+  "MGMT",
 ] as const;
 export type PortRole = (typeof PORT_ROLES)[number];
 
@@ -60,6 +61,9 @@ export const PHYSICAL_PORTS: { portId: string; interfaceName: string }[] = [
   { portId: "port5", interfaceName: "port5" },
   { portId: "port6", interfaceName: "port6" },
 ];
+
+/** Fixed, so it can be printed on the box and still works when every other setting is wrong. */
+export const MANAGEMENT_SUBNET = "10.254.254.0/24";
 
 export const DEFAULT_ZONE_CONFIG: ZoneConfig = {
   guestSubnet: "10.10.20.0/24",

@@ -42,11 +42,20 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 
 - [x] App control, threat blocking and device isolation, with a console page and monitoring (`security-gateway`). See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md)
 - [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
-- [ ] Add `firmware-misc-nonfree` and `intel-microcode` to the image and boot-test it, before using a Xeon D server
+- [ ] Test a Xeon D server's 25 Gb ports. The image already includes `firmware-misc-nonfree` and `intel-microcode`
 - [ ] Security totals for each hotel on the hub
 - [ ] Send threat reports to a central log system such as Microsoft Sentinel
 - [ ] Watch traffic between local devices through a mirrored switch port
 - [ ] Adult content list, with a licence that allows commercial use
+
+## Device status and hardware
+
+- [x] Status light, port checks, console menu, management port and reset button (`front-panel`). See [DEVICE_STATUS.md](DEVICE_STATUS.md)
+- [ ] Boot a spare computer from USB with [USB_TEST.md](USB_TEST.md)
+- [ ] Try a real status light, serial cable and button
+- [ ] Find a manufacturer with the list under [Our own case](HARDWARE.md#our-own-case)
+- [ ] Use a hardware watchdog, so a frozen device restarts by itself
+- [ ] Show each hotel's status light on the hub
 
 ## Not tested yet
 

@@ -21,6 +21,10 @@ const EXPECTED: Record<string, string> = {
   "GET /api/ops/protection": "network.manage",
   "POST /api/ops/protection/unblock": "network.manage",
   "GET /api/security": "network.manage",
+  "GET /api/appliance": "network.manage",
+  "POST /api/appliance/locate": "network.manage",
+  "POST /api/appliance/test": "network.manage",
+  "PUT /api/appliance/pin": "network.manage",
   "PUT /api/security/policy": "network.manage",
   "POST /api/security/rules/update": "network.manage",
   "POST /api/security/isolate": "network.manage",
@@ -113,7 +117,7 @@ const EXPECTED: Record<string, string> = {
 
 describe("console route permissions", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "shield.ts", "security-routes.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 

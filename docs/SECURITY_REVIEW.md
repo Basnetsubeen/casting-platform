@@ -17,6 +17,7 @@ No system is impossible to break into. These layers make an attack harder, limit
 | Containers | No spare root powers and no way to gain more. The TV page and casting proxy are read-only | `docker-compose.yml` |
 | Firewall | Limits new connections per guest (200 a second) and per SSH source (60 a minute) | `network-config-service` |
 | Traffic inspection | Off by default. Blocks apps and known attacks on traffic between hotel networks and the internet. See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md) | `security-service` |
+| Physical access | The console menu and management page need no sign-in. They show no guest data. The page changes nothing, and the menu can only restart, or reset the ports with a PIN. Holding the reset button erases the hotel's data, so keep the device in a locked room. See [DEVICE_STATUS.md](DEVICE_STATUS.md) | `device-status` |
 | Operating system | Keys-only SSH with fewer tries, and safer kernel settings | `sshd_config.d`, `sysctl.d` |
 | Break-in signs | Alerts when accounts, SSH keys, scheduled jobs or services change, when a program runs from a temporary folder or memory, or when a command shell is connected to the network | `casting-monitor` |
 | Dependencies | CI fails on known high or critical holes in anything that ships | `checks.yml` |

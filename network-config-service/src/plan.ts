@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
+import { MANAGEMENT_SUBNET, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
@@ -185,7 +185,9 @@ export function checkPlan(c: PortsConfig): string[] {
   if (!wans.length) errors.push("Assign at least one WAN port");
   if (!ports.some((p) => p.role === "HOTSPOT")) errors.push("Assign at least one guest port");
   if (ports.filter((p) => p.role === "CORPORATE").length !== 1)
-    errors.push("Assign exactly one management port");
+    errors.push("Assign exactly one staff network port");
+  if (ports.filter((p) => p.role === "MGMT").length > 1)
+    errors.push("Only one management port is supported");
   if (ports.filter((p) => p.role === "PMS").length > 1)
     errors.push("Only one dedicated PMS link is supported");
   const segments: { start: number; end: number; label: string }[] = [];
@@ -200,7 +202,7 @@ export function checkPlan(c: PortsConfig): string[] {
     if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
       reject("Set static addressing and a TCP health target for each WAN");
     const trunk = role === "VLAN_TRUNK";
-    const access = !trunk && role !== "SPARE" && role !== "WAN";
+    const access = !trunk && !["SPARE", "WAN", "MGMT"].includes(role);
     if (
       p.mode !== (trunk ? "TRUNK" : "ACCESS") ||
       (trunk
@@ -217,7 +219,7 @@ export function checkPlan(c: PortsConfig): string[] {
     )
       reject("Incompatible settings for " + role);
     for (const id of p.vlanIds) once("VLAN " + id);
-    for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet)]) {
+    for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet), role === "MGMT" ? MANAGEMENT_SUBNET : undefined]) {
       if (!cidr) continue;
       const r = range(cidr);
       const host = (n: number) => n > r.start && n < r.end;
@@ -338,7 +340,7 @@ export function checkPlan(c: PortsConfig): string[] {
       (rule.action === "drop" && (to.role !== "WAN" || !from.internet))
     )
       errors.push(
-        "Rule " + (i + 1) + " · Allow management to PMS, IPTV or LAN, or block an enabled internet service",
+        "Rule " + (i + 1) + " · Allow the staff network to PMS, IPTV or LAN, or block an enabled internet service",
       );
     if (rule.destinationList) {
       const blocks = lists.get(rule.destinationList);

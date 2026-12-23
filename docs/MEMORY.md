@@ -20,6 +20,7 @@ Last updated: 2026-12-23
 - The appliance image passed all 41 emulator boot checks at `3b4a6e0` (`combine-staff-alerts`). The same image with the `staged-rollout` host services and Docker log limits installed by hand passed 42. No image has been built from `staged-rollout` itself.
 - One of nine emulated reboots with those services installed never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
 - Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
+- Branch `front-panel` (on top of `security-gateway`) adds the [status light, port checks, console menu, management port and reset button](DEVICE_STATUS.md). The first try on a real computer is from a USB drive: [USB_TEST.md](USB_TEST.md).
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -63,6 +64,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
 - Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
 - Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
+- Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
+- UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
+- systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.
 
 ## Change log
 

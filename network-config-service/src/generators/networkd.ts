@@ -1,5 +1,5 @@
 import { dotted, numberOf, range } from "../plan.js";
-import type { PortConfig, PortsConfig, ZoneConfig } from "../types.js";
+import { MANAGEMENT_SUBNET, type PortConfig, type PortsConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
   filename: string;
@@ -79,7 +79,8 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
   if (config.version === 2)
     return config.ports.flatMap((port) => {
       const name = port.interfaceName;
-      const lines = ["[Match]", "Name=" + name, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
+      // LLDP only listens. It tells staff which switch and socket each cable goes to.
+      const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
       const files: NetworkdFile[] = [];
       const lan = (cidr: string) => {
         const { start, bits } = range(cidr);
@@ -127,6 +128,19 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         ];
       };
       if (port.subnet) lines.push(...lan(port.subnet));
+      // No router or DNS is offered, so a laptop plugged in here keeps its own internet.
+      if (port.role === "MGMT")
+        lines.push(
+          "Address=" + dotted(range(MANAGEMENT_SUBNET).start + 1) + "/24",
+          "ConfigureWithoutCarrier=yes",
+          "DHCPServer=yes",
+          "",
+          "[DHCPServer]",
+          "PoolOffset=10",
+          "PoolSize=40",
+          "EmitRouter=no",
+          "EmitDNS=no",
+        );
       for (const tag of port.tags ?? []) {
         const vlan = "vlan" + tag.id;
         lines.push("VLAN=" + vlan);

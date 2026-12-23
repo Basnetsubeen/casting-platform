@@ -42,6 +42,8 @@ adb
 # portal-service: guest DHCP/DNS and per-device speed limits (tc, IFB)
 dnsmasq
 iproute2
+# Reads fibre modules and blinks a port's own light
+ethtool
 
 # Traffic inspection engine (its program is built from source)
 libjansson4

@@ -55,7 +55,7 @@ export async function inventory(simulation: boolean) {
 }
 const command = z
   .object({
-    action: z.enum(["saveDraft", "deleteDraft", "preview", "apply", "confirm", "revert"]),
+    action: z.enum(["saveDraft", "deleteDraft", "preview", "apply", "confirm", "revert", "factory"]),
     actor: z.string().min(1).max(200),
     base: z.string(),
     plan: z.unknown().optional(),
@@ -143,6 +143,9 @@ export function firstBootPlan(ids: string[], zones: ZoneConfig): PortsConfig {
     const id = present[last].portId;
     present[last] = { ...defaults.ports.find((p) => p.role === "CORPORATE")!, portId: id, interfaceName: id };
   }
+  // The last port nothing else needs becomes the on-site management port.
+  const spare = present.map((p) => p.role).lastIndexOf("SPARE");
+  if (spare >= 0) present[spare] = { ...present[spare], role: "MGMT" };
   const config = { ...defaults, ports: present };
   const issues = checkPlan(config);
   if (issues.length) throw Error(issues.join(" · "));
@@ -387,7 +390,9 @@ export class Gateway {
         return { status: 200, body: await this.state() };
       }
     }
-    const next = plan as PortsConfig;
+    const next = action === "factory"
+      ? firstBootPlan(current.config.ports.map((p) => p.portId), this.zones)
+      : (plan as PortsConfig);
     const issues = checkPlan(next);
     if (issues.length) return error(issues.join(" · "), 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())

@@ -20,7 +20,7 @@ type Data = { status: Status; events: { threats: Threat[]; apps: { network: stri
 const STATE = {
   off: ["", "Off"], starting: ["status-degraded", "Starting"], running: ["status-online", "Inspecting internet traffic"], down: ["status-offline", "Stopped"],
 } as const;
-const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Management", LAN: "Local network", IPTV: "TV network", PMS: "Property system", VLAN_TRUNK: "VLAN" };
+const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system", VLAN_TRUNK: "VLAN" };
 const NONE: Rules = { mode: "block", apps: [], sites: [] };
 const THREATS = { off: "Off", watch: "Report only", block: "Block" } as const;
 const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });

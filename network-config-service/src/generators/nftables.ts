@@ -1,4 +1,4 @@
-import type { PortsConfig, ZoneConfig } from "../types.js";
+import { MANAGEMENT_SUBNET, type PortsConfig, type ZoneConfig } from "../types.js";
 
 export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig): string {
   const wanPort = config.ports.find((p) => p.role === "WAN");
@@ -16,6 +16,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const guests = config.ports.filter((p) => p.role === "HOTSPOT");
   const wans = config.ports.filter((p) => p.role === "WAN");
   const managed = config.version === 2;
+  const local = config.ports.find((p) => p.role === "MGMT")?.interfaceName;
 
   const flood = (iif: string) =>
     `    iifname "${iif}" ct state new add @guest_sources { ip saddr limit rate over 200/second burst 1000 packets } drop;`;
@@ -81,6 +82,12 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const p of config.ports)
       if (p.pool && p.role === "LAN") lines.push(`    iifname "${p.interfaceName}" udp dport 67 accept`);
   }
+  if (local)
+    lines.push(
+      `    iifname "${local}" udp dport 67 accept comment "Management port DHCP"`,
+      `    iifname "${local}" ip saddr ${MANAGEMENT_SUBNET} tcp dport { 22, 80 } accept comment "Management port: SSH and status page"`,
+      `    iifname "${local}" icmp type echo-request accept`,
+    );
   if (!managed)
     lines.push(
       `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,
@@ -116,6 +123,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     published(tvIf, [5173, 4000], "TV -> landing page + backend API");
   }
   published(corporatePort.interfaceName, [3000, 4000, 5173], "Corporate -> CMS, backend, TV preview");
+  if (local) published(local, [3000, 4000], "Management port -> staff console");
   if (managed) {
     for (const rule of config.rules ?? []) {
       const source = config.ports.find((p) => p.portId === rule.from)!;

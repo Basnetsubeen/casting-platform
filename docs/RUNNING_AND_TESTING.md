@@ -290,7 +290,13 @@ Then start the backend with `SECURITY_SERVICE_URL=http://host.docker.internal:43
 
 ---
 
+### Status light, ports and reset button (`device-status`)
+
+What it does and how to run it without hardware: [DEVICE_STATUS.md](DEVICE_STATUS.md).
+
 ## 5. The appliance OS image (`os-image/`)
+
+To try it on a spare computer from a USB drive, follow [USB_TEST.md](USB_TEST.md).
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,
 `network-config-service`, SSH, all baked in — and boots it under QEMU to prove it really works.

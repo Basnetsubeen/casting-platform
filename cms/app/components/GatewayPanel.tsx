@@ -8,7 +8,8 @@ import s from "./gateway.module.css";
 const roles = {
   WAN: "WAN uplink",
   HOTSPOT: "Guest Wi-Fi",
-  CORPORATE: "Management",
+  CORPORATE: "Staff network",
+  MGMT: "Management port",
   IPTV: "IPTV / Cast",
   VLAN_TRUNK: "IPTV trunk",
   PMS: "PMS",
@@ -92,7 +93,7 @@ const label = (p: Port) => p.portId.replace("port", "Port ") + " · " + roles[p.
 const describe = (p: Port) =>
   p.subnet ||
   p.staticWan?.address ||
-  (p.role === "WAN" ? "DHCP" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
+  (p.role === "WAN" ? "DHCP" : p.role === "MGMT" ? "10.254.254.0/24" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
 function address(subnet: string, offset: number) {
   const [ip, bits] = subnet.split("/");
   const n =
@@ -102,7 +103,7 @@ function address(subnet: string, offset: number) {
 }
 function assign(d: Plan, p: Port, role: Role) {
   if (role === p.role) return;
-  const holder = ["CORPORATE", "PMS"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
+  const holder = ["CORPORATE", "PMS", "MGMT"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
   const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: id });
   if (holder) {
     const swap = (id: string) => (id === holder.portId ? p.portId : id === p.portId ? holder.portId : id);
@@ -691,6 +692,12 @@ export default function GatewayPanel({
                     (p.pool?.end ?? address(p.subnet, -6))}
               </p>
             )}
+            {p.role === "MGMT" && (
+              <p>
+                For a laptop at the device. It opens <b>http://10.254.254.1</b> and this console, and nothing
+                else. It has no internet and can’t reach guests.
+              </p>
+            )}
             {p.role === "PMS" && (
               <p>
                 Isolated property management link. Set the PMS server address in Operations → PMS and
@@ -895,8 +902,8 @@ export default function GatewayPanel({
               </>
             )}
             <p>
-              Select WAN or Guest Wi-Fi on an unused port to add another network. Management and PMS swap
-              ports when reassigned. Internet blocks cover all WANs.
+              Select WAN or Guest Wi-Fi on an unused port to add another network. Staff network, PMS and the
+              management port swap ports when reassigned. Internet blocks cover all WANs.
             </p>
           </>
         )}
