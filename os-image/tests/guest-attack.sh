@@ -31,6 +31,8 @@ say "staff sign in through the console and see the blocked device" $(grep -q '10
 signs() { "${SSH[@]}" "python3 -c 'import json; s=json.load(open(\"/var/lib/casting-monitor/status.json\"))[\"security\"]; print(s[\"changed\"], s[\"suspicious\"])'" 2>/dev/null; }
 until_signs() { for _ in $(seq 1 30); do s=$(signs); [ "$s" = "$1" ] && { echo 1; return; }; sleep 5; done; echo 0; }
 "${SSH[@]}" 'python3 /usr/local/sbin/casting-monitor accept'
+# The monitor reports changed files as unknown for its first five minutes. A fast machine gets here sooner.
+"${SSH[@]}" 'while [ "$(cut -d. -f1 /proc/uptime)" -lt 300 ]; do sleep 5; done'
 say "clean system shows no signs" $(until_signs "0 0") "$(signs)"
 "${SSH[@]}" 'echo "# test" > /etc/cron.d/zz-breakin'
 say "planted scheduled job is reported" $(until_signs "1 0") "$(signs)"
