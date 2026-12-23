@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { portalSettings } from "./portal-routes.js";
+import { readGuestNetworks } from "./portal-networks.js";
 import { inGuestSubnet } from "./guest-network.js";
 import { DuplicateCodeError, DuplicateDeviceError } from "./wifi-store.js";
 import { codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
@@ -34,7 +35,7 @@ const assetBody = z.object({ mime: z.enum(ASSET_MIMES), dataBase64: z.string().m
 const later = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000);
 
 /** Staff Guest Wi-Fi API: plans and portal design (IT), codes (front desk), sessions and usage (either). */
-export function registerWifiRoutes(app: FastifyInstance) {
+export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath = "") {
   const it = { preHandler: requirePermission("network.manage") };
   const desk = { preHandler: requirePermission("guests.manage") };
   const either = { preHandler: requireAnyPermission("guests.manage", "network.manage") };
@@ -235,6 +236,11 @@ export function registerWifiRoutes(app: FastifyInstance) {
   });
 
   // ---- Portal design ----
+  app.get("/api/wifi/networks", it, async (req, reply) =>
+    readGuestNetworks(networkConfigSocketPath).catch((error) => {
+      req.log.error({ error }, "Gateway service unavailable");
+      return reply.badGateway("The network settings can't be read right now.");
+    }));
   app.get("/api/wifi/portal", it, async () => portalSettings(app));
 
   app.put("/api/wifi/portal", it, async (req, reply) => {
@@ -247,6 +253,17 @@ export function registerWifiRoutes(app: FastifyInstance) {
     if (next.methodTerms && !next.termsText.trim()) return reply.badRequest("Enter terms of use for free access");
     if (next.methodTerms && !next.methodCode && !next.methodRoom && !(await app.wifi.freePlan())?.active) {
       return reply.badRequest("Activate a free plan or keep another sign-in option available");
+    }
+    if (parsed.data.networkDesigns?.some((d) => d.network)) {
+      const networks = await readGuestNetworks(networkConfigSocketPath).catch(() => null);
+      if (!networks) return reply.badGateway("The network settings can't be read right now. Try again shortly.");
+      // Pages saved earlier may outlive their network, but a page can't be newly bound to one that isn't there.
+      const before = (await portalSettings(app)).networkDesigns ?? [];
+      const missing = parsed.data.networkDesigns.find((d) => d.network && !networks.some((n) => n.id === d.network) && !before.some((b) => b.network === d.network));
+      if (missing) return reply.badRequest("Choose a guest network that exists for " + missing.networkName);
+      for (const d of parsed.data.networkDesigns) d.subnet = networks.find((n) => n.id === d.network)?.subnet ?? d.subnet;
+      const rows = parsed.data.networkDesigns.map((d) => d.subnet);
+      if (new Set(rows).size !== rows.length) return reply.badRequest("Use one page per network");
     }
     if (next.networkDesigns?.length) {
       const disabled=unavailableNetwork(next,!!(await app.wifi.freePlan())?.active);

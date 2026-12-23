@@ -383,7 +383,7 @@ registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceMana
 registerSecurityRoutes(app, securityService);
 registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
-registerWifiRoutes(app);
+registerWifiRoutes(app, networkConfigSocketPath);
 registerConnectivity(app, prisma);
 registerServices(app);
 registerTvRoutes(app, prisma);
