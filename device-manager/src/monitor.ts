@@ -32,6 +32,8 @@ export function deriveStatus(checks: CheckResult[]): DeviceStatus {
   return "online";
 }
 
+const LOST = "Another device uses its last known address.";
+
 export class DeviceNotFoundError extends Error {}
 export class DuplicateDeviceError extends Error {}
 
@@ -46,6 +48,10 @@ export class Monitor {
   ) {}
 
   async probe(device: Device): Promise<ProbeOutcome> {
+    if (device.addressLost) {
+      const check: CheckResult = { id: "reachability", label: "Network reachability", ok: false, detail: LOST, hint: "Check the device is powered and connected. It is found again by its MAC address." };
+      return { status: "offline", checks: [check], info: {}, state: { nowPlaying: null, volume: null, power: null, wifiSignal: null } };
+    }
     const [pingResult, ...adapterResults] = await Promise.all([
       ping(this.ctx.runner, device.ip),
       ...adaptersFor(device, this.adapters).map((a) =>
@@ -87,6 +93,11 @@ export class Monitor {
       if (!current) throw new DeviceNotFoundError(id);
       const before = current.state.status;
       const now = new Date().toISOString();
+      const { firmware } = outcome.info ?? {};
+      if (firmware && firmware !== current.firmware) {
+        if (current.firmware) this.store.log(data, { deviceId: id, type: "device", message: `Firmware changed from ${current.firmware} to ${firmware}.` });
+        current.firmware = firmware;
+      }
       for (const [k, v] of Object.entries(outcome.info ?? {})) {
         // Learned facts fill gaps; they never overwrite what an admin typed.
         if (v && !(current as unknown as Record<string, unknown>)[k]) (current as unknown as Record<string, unknown>)[k] = v;
@@ -161,6 +172,7 @@ export class Monitor {
   async runAction(id: string, key: string, args: Record<string, string>, actor = "console"): Promise<ActionResult> {
     const device = this.store.get(id);
     if (!device) throw new DeviceNotFoundError(id);
+    if (device.addressLost) return { ok: false, message: LOST + " Nothing was sent." };
     const [adapterId, actionId] = key.includes(":") ? key.split(":", 2) : ["", key];
     const available = actionsFor(device, this.adapters);
     const match = available.find((a) => (adapterId ? a.key === key : a.id === actionId));
@@ -186,7 +198,7 @@ export class Monitor {
 
   async create(input: DeviceCreate, actor = "console"): Promise<Device> {
     return this.store.mutate((data) => {
-      if (data.devices.some((d) => d.ip === input.ip)) throw new DuplicateDeviceError(`A device with IP ${input.ip} already exists.`);
+      if (data.devices.some((d) => d.ip === input.ip && !d.addressLost)) throw new DuplicateDeviceError(`A device with IP ${input.ip} already exists.`);
       if (input.mac && data.devices.some((d) => d.mac && d.mac === normalizeMac(input.mac!))) {
         throw new DuplicateDeviceError(`A device with MAC ${input.mac} already exists.`);
       }
@@ -219,10 +231,11 @@ export class Monitor {
     return this.store.mutate((data) => {
       const device = data.devices.find((d) => d.id === id);
       if (!device) throw new DeviceNotFoundError(id);
-      if (patch.ip && patch.ip !== device.ip && data.devices.some((d) => d.ip === patch.ip)) {
+      if (patch.ip && data.devices.some((d) => d !== device && d.ip === patch.ip && !d.addressLost)) {
         throw new DuplicateDeviceError(`A device with IP ${patch.ip} already exists.`);
       }
       const changed = Object.keys(patch).filter((k) => (patch as Record<string, unknown>)[k] !== undefined);
+      if (patch.ip) delete device.addressLost;
       Object.assign(device, patch, patch.mac ? { mac: normalizeMac(patch.mac) } : {}, { updatedAt: new Date().toISOString() });
       if (changed.length) this.store.log(data, { deviceId: id, type: "device", message: `Edited by ${actor}: ${changed.join(", ")}.` });
       return device;

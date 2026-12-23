@@ -12,7 +12,7 @@ export const MAX_EVENTS = 5000;
  * read-modify-write cycles and a crash never leaves a torn file.
  */
 export class DeviceStore {
-  private data: StoreData = { devices: [], events: [] };
+  private data: StoreData = { devices: [], events: [], networks: [], expected: [], arrivals: [] };
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly filePath: string) {}
@@ -21,7 +21,10 @@ export class DeviceStore {
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
       const parsed = JSON.parse(raw) as Partial<StoreData>;
-      this.data = { devices: parsed.devices ?? [], events: parsed.events ?? [] };
+      this.data = {
+        devices: parsed.devices ?? [], events: parsed.events ?? [],
+        networks: parsed.networks ?? [], expected: parsed.expected ?? [], arrivals: parsed.arrivals ?? [],
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -29,6 +32,11 @@ export class DeviceStore {
 
   devices(): Device[] {
     return this.data.devices;
+  }
+
+  setup(): Pick<StoreData, "networks" | "expected" | "arrivals"> {
+    const { networks, expected, arrivals } = this.data;
+    return { networks, expected, arrivals };
   }
 
   get(id: string): Device | undefined {

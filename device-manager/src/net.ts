@@ -30,19 +30,31 @@ export async function ping(runner: CommandRunner, ip: string, timeoutMs = 2000):
   return { ok: true, rttMs: match ? Number(match[1]) : undefined };
 }
 
-export async function httpJson(url: string, timeoutMs = 3000): Promise<{ status: number; body: unknown } | null> {
+const MAX_BODY = 64 * 1024;
+
+/** Reads a small answer from a device. Redirects and larger answers are refused: the device is not trusted. */
+export async function httpText(url: string, timeoutMs = 3000): Promise<{ status: number; text: string } | null> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    const raw = await res.text();
-    let body: unknown = raw;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      // keep raw text
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const part of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+      if ((size += part.length) > MAX_BODY) return null;
+      parts.push(part);
     }
-    return { status: res.status, body };
+    return { status: res.status, text: Buffer.concat(parts).toString("utf8") };
   } catch {
     return null;
+  }
+}
+
+export async function httpJson(url: string, timeoutMs = 3000): Promise<{ status: number; body: unknown } | null> {
+  const res = await httpText(url, timeoutMs);
+  if (!res) return null;
+  try {
+    return { status: res.status, body: JSON.parse(res.text) };
+  } catch {
+    return { status: res.status, body: res.text };
   }
 }
 

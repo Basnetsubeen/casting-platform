@@ -72,6 +72,10 @@ export interface Device {
   /** Google Cast device id from mDNS, used to match discovery results. */
   castId?: string;
   notes?: string;
+  /** Another registered device uses this address now. Never probe or control it until it is seen again. */
+  addressLost?: true;
+  /** Set up before it said what it is. Setup keeps asking. */
+  detailsPending?: true;
   createdAt: string;
   updatedAt: string;
   state: DeviceState;
@@ -89,9 +93,37 @@ export interface DeviceEvent {
   message: string;
 }
 
+/** A device staff entered before it arrived. */
+export interface Expected {
+  id: string;
+  roomNumber: string;
+  kind: DeviceKind;
+  name?: string;
+  mac?: string;
+  serial?: string;
+  addedAt: string;
+  addedBy: string;
+}
+
+/** A device seen on a chosen network that nobody registered. */
+export interface Arrival {
+  id: string;
+  ip: string;
+  mac?: string;
+  castId?: string;
+  firstSeen: string;
+  lastSeen: string;
+  found: Partial<Pick<Device, "kind" | "platform" | "brand" | "model" | "firmware" | "serial" | "mac" | "castBuiltIn">>;
+  ignored?: true;
+  problem?: string;
+}
+
 export interface StoreData {
   devices: Device[];
   events: DeviceEvent[];
+  networks: string[];
+  expected: Expected[];
+  arrivals: Arrival[];
 }
 
 const ipv4 = z
