@@ -63,6 +63,7 @@ PRs #1 to #20 are merged. PR #21 (`pairing-link`) fixes the casting QR link, and
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
+- [x] An image built from `security-gateway` (`592ba21`) passed every emulator boot check on 2026-12-23, with the attack checks and the hotel website check. Real network hardware is still untested
 - [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
