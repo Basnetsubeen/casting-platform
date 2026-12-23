@@ -1,71 +1,13 @@
 "use client";
-import Link from "next/link";
 import { useState } from "react";
-import {
-  ArrowUpRight,
-  Activity,
-  Bell,
-  Cast,
-  CheckCircle2,
-  ChevronRight,
-  MonitorPlay,
-  PanelTop,
-  Radio,
-  RefreshCw,
-  Server,
-  Tablet,
-  Users,
-  AlarmClock,
-  Network,
-  TriangleAlert,
-  ConciergeBell,
-} from "lucide-react";
+import { Activity, Bell, CheckCircle2, ChevronRight, RefreshCw, TriangleAlert } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
-import BackupStatusPanel from "./BackupStatusPanel";
+import { Tile } from "./console/bits";
+import { uptime } from "./console/content";
 import { usePropertyPulse } from "./usePropertyPulse";
 import styles from "./operations.module.css";
 
-function Waterfront() {
-  return (
-    <svg aria-hidden="true" className={styles.city} viewBox="0 0 520 192" fill="none">
-      <defs>
-        <pattern id="ops-glass" width="16" height="12" patternUnits="userSpaceOnUse">
-          <path d="M1 2h11v7H1z" fill="#8bcaca" opacity=".38" />
-        </pattern>
-        <linearGradient id="ops-sky">
-          <stop stopColor="#16465e" stopOpacity="0" />
-          <stop offset="1" stopColor="#549e9b" />
-        </linearGradient>
-      </defs>
-      <path d="M0 0H520V192H0z" fill="url(#ops-sky)" />
-      <circle cx="384" cy="84" r="57" fill="#ffd599" />
-      <g className={styles.clouds} stroke="#fff3c2" strokeLinecap="round" opacity=".65">
-        <path d="M116 57h98m-71 7h28m238-24h80m-111 6h69m-261 49h74" />
-      </g>
-      <path fill="#28707c" d="M43 156v-23h45V96h26v32h66V83h41v53h77V91h76v31h43V70h41v27h43V73h24v91H43Z" />
-      <path fill="#123750" d="M141 162v-44h66V77h47V40h15V25h40v15h16v56h75v35h42v-23h90v57z" />
-      <path
-        fill="url(#ops-glass)"
-        d="M148 159v-38h58v38zm65-81h36v80h-36zM258 44h63v114h-63zM328 99h67v59h-67z"
-      />
-      <g stroke="#f8ce8c" strokeWidth="5" strokeDasharray="9 7">
-        <path d="M260 53h29m1 25h29m-92 11h20m13 12h45m33 11h25m-166 23h27" />
-      </g>
-      <path d="M289 25V12m-33 28h66m-54-16h42" stroke="#b2e5db" strokeWidth="2" />
-      <circle cx="289" cy="12" r="3" fill="#fff4b9" />
-      <circle className={styles.beacon} cx="289" cy="12" r="8" stroke="#fff4b9" />
-      <path d="M64 163h460m-403 7h82m109 2h167m-224 5h102m12 6h58m-211-2h48" stroke="#96e1d7" opacity=".65" />
-      <path fill="#0b3046" d="M67 161q33-35 80-8l45 8zm298 1q63-21 85-10l74-8v19z" />
-    </svg>
-  );
-}
-
 type Issue = { id: string; title: string; note: string; to: string; severity: number };
-function elapsed(s: number) {
-  return s >= 86400
-    ? Math.floor(s / 86400) + "d " + Math.floor((s % 86400) / 3600) + "h"
-    : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
-}
 const stamp = (n: number) => new Date(n).toLocaleTimeString("en-AU", { hour12: false });
 
 export default function ManagementOverview({ token, go }: { token: string; go: (section: string) => void }) {
@@ -172,45 +114,6 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
     78 - (n / high) * 70,
   ]);
   const last = points[points.length - 1];
-  const stats = [
-    {
-      id: guest ? "guest-list" : "backend-detail",
-      label: "Rooms",
-      icon: Users,
-      value: info?.hotelData.roomCount,
-      note: "Property inventory",
-    },
-    {
-      id: "cast-controller",
-      label: "Active casts",
-      icon: Cast,
-      value: info?.hotelData.activeCastSessions,
-      note: "Paired sessions",
-    },
-    ...(content
-      ? [
-          {
-            id: "iptv",
-            label: "Channels",
-            icon: Radio,
-            value: channels?.length,
-            note: channels
-              ? channels.filter((c) => c.kind === "TV").length +
-                " TV · " +
-                channels.filter((c) => c.kind === "RADIO").length +
-                " radio"
-              : "No data",
-          },
-        ]
-      : []),
-    {
-      id: "pms-integration",
-      label: "Property system",
-      icon: ConciergeBell,
-      value: pms?.adapter === "manual" ? "Manual" : pms?.state,
-      note: pms ? (pms.adapter === "manual" ? "Local check-in" : pms.adapter.toUpperCase()) : "No data",
-    },
-  ];
   return (
     <div className={styles.board}>
       <header className={styles.header}>
@@ -232,36 +135,12 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
           </button>
         </div>
       </header>
-      <section className={styles.snapshot}>
-        <div className={styles.hero}>
-          <Waterfront />
-          <div className={styles.copy}>
-            <small>
-              <span data-good={!!info} /> {s ? "Checked " + stamp(s.at) : "Checking server"}
-            </small>
-            <h2>{info ? "Server online" : s ? "Server unavailable" : "System status"}</h2>
-            <button onClick={() => go("backend-detail")}>
-              {info
-                ? "Uptime " + elapsed(info.process.uptimeSeconds) + " · " + info.host.hostname
-                : "Server details"}{" "}
-              <ArrowUpRight size={16} />
-            </button>
-          </div>
-        </div>
-        <div className={styles.stats}>
-          {stats.map(({ id, label, icon: Icon, value, note }) => (
-            <button key={id} onClick={() => go(id)}>
-              <span>
-                <Icon size={17} />
-                {label}
-                <ArrowUpRight size={15} />
-              </span>
-              <strong key={value}>{value ?? "—"}</strong>
-              <small>{note}</small>
-            </button>
-          ))}
-        </div>
-      </section>
+      <div className="kpis">
+        <Tile label="Server" value={!s ? undefined : info ? "Online" : null} href="/management/server" note={info ? "Running for " + uptime(info.process.uptimeSeconds) : undefined} />
+        <Tile label="Property system" value={!s ? undefined : !pms ? null : pms.adapter === "manual" ? "Manual" : pms.state === "connected" ? "Connected" : "Problem"} tone={pms?.state === "error" ? "bad" : undefined} href="/management/pms" note={pms?.adapter === "manual" ? "Staff check guests in here" : pms?.adapter.toUpperCase()} />
+        <Tile label="Rooms" value={!s ? undefined : info?.hotelData.roomCount ?? null} href="/rooms/guests" note="Set up on this server" />
+        {content && <Tile label="Channels" value={!s ? undefined : channels?.length ?? null} href="/iptv/channels" note={channels && channels.filter((c) => c.kind === "TV").length + " TV, " + channels.filter((c) => c.kind === "RADIO").length + " radio"} />}
+      </div>
       <div className={styles.columns}>
         <section>
           <h3>
@@ -306,7 +185,7 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
               value={metric}
               onChange={(e) => choose(e.target.value as typeof metric)}
             >
-              <option value="heap">Heap memory</option>
+              <option value="heap">Memory used</option>
               <option value="casts">Active casts</option>
             </select>
           </h3>
@@ -314,19 +193,19 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
             <strong>{value}</strong>
             <svg
               viewBox="0 0 480 86"
-              aria-label={metric === "heap" ? "Heap memory in MB" : "Active casts"}
+              aria-label={metric === "heap" ? "Memory used, in MB" : "Active casts"}
               role="img"
             >
               {[12, 45, 78].map((y) => (
-                <path d={"M0 " + y + "h480"} key={y} stroke="#d9e5eb" strokeDasharray="3 4" />
+                <path d={"M0 " + y + "h480"} key={y} stroke="#e3e3ec" strokeDasharray="3 4" />
               ))}
               <polyline
                 fill="none"
-                stroke="#117470"
+                stroke="#2451bd"
                 strokeWidth="2.5"
                 points={points.map((p) => p.join(",")).join(" ")}
               />
-              {last && <circle key={s?.at} cx={last[0]} cy={last[1]} r={5} fill="#117470" />}
+              {last && <circle key={s?.at} cx={last[0]} cy={last[1]} r={5} fill="#2451bd" />}
             </svg>
             <small>
               {samples.length > 1

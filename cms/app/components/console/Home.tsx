@@ -34,10 +34,10 @@ export default function Home() {
       {wifi && <Tile label="Guest devices online" value={online && online.length} href="/gateway/devices" note="Signed in to guest Wi-Fi" />}
       {system && <Tile label="Server running for" value={down ? null : info ? uptime(info.process.uptimeSeconds) : undefined} href="/management/server" note={info ? "Release " + info.release : undefined} />}
     </div>
-    <div className="cx-products">{pagesFor(can).map((p) => <section key={p.id} className="panel"><Link href={hrefOf(p, p.groups[0].pages[0])}><Icon name={p.icon} size={20} /><strong>{p.label}</strong></Link>
-      <ul>{p.groups.flatMap((g) => g.pages).filter((v) => v.id && !v.to).slice(0, 5).map((v) => <li key={v.id}><Link href={hrefOf(p, v)}>{v.label}</Link></li>)}</ul></section>)}</div>
     {see && <div className="overview-grid"><Trouble devices={devices} loaded={loaded} error={error} more="/management/devices?status=attention" />
       <Panel title="Recent activity" action={<Link className="btn btn-sm" href="/management/activity">See all</Link>}><div style={{ padding: "0 20px" }}>{!events?.length ? <div className="empty">{events ? "Nothing yet." : "Loading…"}</div> : <ul className="events">{events.map((e) => <li key={e.id} style={{ gridTemplateColumns: "72px 1fr" }}><span className="muted">{timeAgo(e.at)}</span>
         <span className={e.level === "warn" ? "ev-warn" : e.level === "error" ? "ev-error" : undefined}>{e.deviceId && names.has(e.deviceId) && <strong>{names.get(e.deviceId)}: </strong>}{e.message}</span></li>)}</ul>}</div></Panel></div>}
+    <div className="cx-products">{pagesFor(can).map((p) => <section key={p.id} className="panel"><Link href={hrefOf(p, p.groups[0].pages[0])}><Icon name={p.icon} size={20} /><strong>{p.label}</strong></Link>
+      <ul>{p.groups.flatMap((g) => g.pages).filter((v) => v.id && !v.to).slice(0, 5).map((v) => <li key={v.id}><Link href={hrefOf(p, v)}>{v.label}</Link></li>)}</ul></section>)}</div>
   </>;
 }

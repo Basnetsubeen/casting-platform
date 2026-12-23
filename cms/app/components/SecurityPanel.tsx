@@ -79,7 +79,7 @@ export default function SecurityPanel({ token, view }: { token: string; view: "t
     {[...new Set([error, status.error])].filter(Boolean).map((text) => <p key={text} className="notice notice-error" role="alert" style={{ margin: 0 }}>{text}</p>)}
     {view === "threats" && <section className="panel">
       <div className="panel-head">
-        <div><h2 className="panel-title">Threat protection</h2>
+        <div><h2 className="panel-title">Inspection</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Checks traffic between hotel networks and the internet.</div></div>
         <span className={"status " + STATE[status.state][0]} role="status">{status.applying ? "Applying changes" : STATE[status.state][1]}</span>
       </div>
@@ -114,7 +114,7 @@ export default function SecurityPanel({ token, view }: { token: string; view: "t
     </section>}
 
     {view === "apps" && <section className="panel">
-      <div className="panel-head"><div><h2 className="panel-title">Apps and websites</h2>
+      <div className="panel-head"><div><h2 className="panel-title">Rules for each network</h2>
         <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Changes affect new connections. Apps already open may keep working until they reconnect.</div></div></div>
       {!network ? <div className="empty">No network with internet access is set up. Add one under Management → Networks and VLANs.</div> : <div className={s.body}>
         <fieldset><legend>Network</legend><div className="segmented" style={{ flexWrap: "wrap" }}>{status.networks.map((n) =>

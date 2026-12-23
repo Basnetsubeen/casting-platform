@@ -39,7 +39,7 @@
 }
 .path summary:hover,
 .path[open] summary {
-  background: #f2f8fa;
+  background: #f2f5fa;
 }
 .path summary:focus-visible {
   outline-offset: -4px;
@@ -54,7 +54,7 @@
   font-weight: 650;
 }
 .name svg {
-  color: #116a70;
+  color: #1e47a0;
   flex-shrink: 0;
 }
 .stage,

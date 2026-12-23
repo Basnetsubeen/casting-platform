@@ -1,28 +1,14 @@
 "use client";
 
+import { usePoll } from "../console/bits";
 import { ArrowDown, ArrowUp, Plus } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api } from "../../lib/api";
 import { bytes, lines, lineName, nameOf, networksOf, serviceText, type Rule } from "../../lib/gateway";
-import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 
 export type LiveSecurity = { policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null };
 /** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
-export function useLiveSecurity() {
-  const { token } = useCmsAuth();
-  const [live, setLive] = useState<LiveSecurity | null>();
-  useEffect(() => {
-    if (!token) return;
-    let on = true;
-    const load = () => { if (document.visibilityState !== "hidden") api<LiveSecurity>(token, GATEWAY + "/live").then((v) => on && setLive(v)).catch(() => on && setLive(null)); };
-    load();
-    const timer = setInterval(load, 10_000);
-    return () => { on = false; clearInterval(timer); };
-  }, [token]);
-  return live;
-}
+export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
 
 export default function Policies() {
   return <WithPlan>{() => <PolicyList />}</WithPlan>;
@@ -41,7 +27,7 @@ function PolicyList() {
   const move = (k: number, by: number) => update((x) => { const [v] = x.rules.splice(k, 1); x.rules.splice(k + by, 0, v); });
   const open = networksOf(d).filter((n) => n.internet), shut = networksOf(d).filter((n) => !n.internet && n.role !== "PMS");
   return <>
-    <Panel title="Policies" note="Checked from top to bottom. The first match decides."
+    <Panel title="Your policies" note="Checked from top to bottom. The first match decides."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
       <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty="No policies yet. The rules below still apply.">
         {d.rules.map((v, k) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
@@ -83,7 +69,7 @@ function AddressLists() {
   const d = plan!, lists = d.addressLists ?? [], i = edit.key ?? -1, l = lists[i];
   const users = (name: string) => !name ? [] : [...d.rules.flatMap((r, k) => r.sourceList === name || r.destinationList === name ? ["Policy “" + (r.name || k + 1) + "”"] : []), ...(d.steering ?? []).flatMap((r) => r.destinationList === name ? ["Line rule “" + r.name + "”"] : [])];
   return <>
-    <Panel title="Address lists" note="Change a list once and every policy that uses it follows."
+    <Panel title="Your lists" note="Change a list once and every policy that uses it follows."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => edit.add((x) => { (x.addressLists ??= []).push({ name: "", entries: [] }); }, lists.length)}><Plus size={15} /> Add list</button>}>
       <Table head={["Name", "Addresses", "Used by"]} empty="No lists yet. Add one for your cameras, printers or payment provider.">
         {lists.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New list"}</Open></td><td className="mono" style={{ whiteSpace: "normal" }}>{v.entries.join(", ")}</td><td style={{ whiteSpace: "normal" }}>{users(v.name).join(", ") || <span className="muted">Nothing</span>}</td></tr>)}

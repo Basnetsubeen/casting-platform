@@ -17,7 +17,7 @@ function RouteList({ plan }: { plan: Plan }) {
   const i = edit.key ?? -1, r = plan.routes[i];
   const set = (change: (v: Plan["routes"][number]) => void) => update((d) => change(d.routes[i]));
   return <>
-    <Panel title="Static routes" note="Everything else already goes out through the internet lines."
+    <Panel title="Routes you added" note="Everything else already goes out through the internet lines."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !usable.length} onClick={() => edit.add((d) => { d.routes.push({ portId: usable[0].portId, destination: "", gateway: "", metric: 100 }); }, plan.routes.length)}><Plus size={15} /> Add route</button>}>
       <Table head={["Destination", "Through", "Next router", "Second router", "Metric"]} empty={usable.length ? "No static routes. Add one to reach a network behind another router." : "Routes need a port with a fixed address."}>
         {plan.routes.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td className="mono"><Open onClick={() => edit.open(k)}>{v.destination || "New route"}</Open></td><td>{name(plan.ports.find((p) => p.portId === v.portId))}</td><td className="mono">{v.gateway}</td><td className="mono">{v.alternate ?? "—"}</td><td>{v.metric}</td></tr>)}

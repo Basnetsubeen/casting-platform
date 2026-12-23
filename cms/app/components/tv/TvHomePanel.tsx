@@ -123,13 +123,13 @@ export default function TvHomePanel({ token, kind: view, onDirty }: { token: str
       {msg && <p className={`notice ${msg.ok ? "notice-ok" : "notice-error"}`} role={msg.ok ? "status" : "alert"} style={{ margin: 0 }}>{msg.text}</p>}
       <div className="op-studio" style={{ display: "grid", gridTemplateColumns: "minmax(240px, 300px) minmax(0,1fr)", gap: 16, alignItems: "start" }}>
         <div style={{ display: "grid", gap: 16 }}>
-          {view === "class" && list("class", "Classes", classes, (c) => (
+          {view === "class" && list("class", "Your classes", classes, (c) => (
             <>
               <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>{c.rooms} {c.rooms === 1 ? "room" : "rooms"}</span>
               {c.isDefault && <span style={badge}>Default</span>}
             </>
           ))}
-          {view === "theme" && list("theme", "Themes", themes, () => null)}
+          {view === "theme" && list("theme", "Your themes", themes, () => null)}
         </div>
         <div>
           {selClass && <ClassEditor key={`${selClass.id}:${selClass.version}`} token={token} cls={selClass} themes={themes} onChanged={load} onDirty={setDirty} />}

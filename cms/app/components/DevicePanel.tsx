@@ -104,7 +104,7 @@ export default function DevicePanel({ token }: { token: string }) {
       <div className={d.sockets}>{fitted.map((p) => <button key={p.id} type="button" className={d.socket} data-light={p.light} aria-pressed={p.id === port?.id} onClick={() => setChosen(p.id)}>
         <span className={d.jack} aria-hidden><i /></span>
         <strong>{number(p.id)}</strong><span>{ROLE[p.role] ?? p.role}</span><small>{PORT_WORD[p.light]}</small></button>)}</div>
-      {!port && <div className={s.body}><p className="muted">The network service didn’t answer, so the ports can’t be shown. Look for a stopped service above, or open Status and logs.</p></div>}
+      {!port && <div className={s.body}><p className="muted">The network service didn’t answer, so the ports can’t be shown. Look for a stopped service above, or open Service monitor.</p></div>}
       {port && <div className={s.body}>
         <p><strong>Port {number(port.id)}:</strong> {port.text}{port.fix && <span className={s.hint} style={{ fontSize: 14 }}>{port.fix}</span>}</p>
         <dl className={s.facts}>

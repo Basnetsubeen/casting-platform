@@ -72,14 +72,17 @@
   box-shadow: var(--shadow);
 }
 .op-iptv legend {
-  font-size: 16px;
-  background: #28283a;
-  color: white;
-  padding: 8px 16px;
-  border-radius: 5px;
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 620;
 }
 .op-iptv fieldset > * {
   min-width: 0;
+}
+.op-iptv fieldset > legend + * {
+  clear: both;
 }
 .op-iptv :is(input, select) {
   max-width: 100%;
@@ -124,8 +127,8 @@
 .op-iptv th {
   position: sticky;
   top: 0;
-  background: #fff3ea;
-  color: #78361d;
+  background: #f4f4f7;
+  color: var(--muted);
   font-size: 12px;
 }
 .op-iptv td {
@@ -143,7 +146,7 @@
   font-size: 13px;
 }
 .op-iptv tbody tr:hover {
-  background: #fffbf7;
+  background: #f8f9fc;
 }
 .op-iptv .btn-danger {
   color: #96332e;
@@ -155,14 +158,14 @@
 .op-studio fieldset {
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: 8px;
 }
 .op-studio legend {
   padding-inline: 8px;
   color: #173b94;
 }
 .op-studio .panel-head {
-  background: #fbf9fb;
+  background: #fff;
 }
 
 .auth-screen {

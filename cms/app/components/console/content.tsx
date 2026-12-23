@@ -43,12 +43,12 @@ export function CustomPages({ token }: P) {
 }
 export function Services({ token }: P) {
   const data = useCmsData(token);
-  return <Panel title="Services" note="Read-only here. They come from the hotel’s database."><Table head={["Service", "Category", "Phone", "Email", "Hours"]} empty="No services yet.">
+  return <Panel title="Hotel services" note="Read-only here. They come from the hotel’s database."><Table head={["Service", "Category", "Phone", "Email", "Hours"]} empty="No services yet.">
     {data.services.map((s) => <tr key={s.id} style={{ cursor: "default" }}><td><strong>{s.name}</strong></td><td>{s.category}</td><td>{s.phoneNumber || "—"}</td><td>{s.email || "—"}</td><td>{s.hours || "—"}</td></tr>)}</Table></Panel>;
 }
 export function Events({ token }: P) {
   const data = useCmsData(token);
-  return <Panel title="Events" note="Read-only here. They come from the hotel’s database."><Table head={["Event", "Type", "Starts", "Details"]} empty="No events yet.">
+  return <Panel title="What’s on" note="Read-only here. They come from the hotel’s database."><Table head={["Event", "Type", "Starts", "Details"]} empty="No events yet.">
     {data.schedules.map((s) => <tr key={s.id} style={{ cursor: "default" }}><td><strong>{s.title}</strong></td><td>{s.type}</td><td>{when(s.startTime)}</td><td style={{ whiteSpace: "normal" }}>{s.description || "—"}</td></tr>)}</Table></Panel>;
 }
 export function Media({ token }: P) {

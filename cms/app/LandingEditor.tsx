@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tvAppOrigin } from "./lib/cms-config";
-import type { CSSProperties } from "react";
 
 type Instruction = {
   id: string;
@@ -42,14 +41,6 @@ type LandingPayload = {
 type Props = {
   backendUrl: string;
   token: string;
-};
-
-const inputStyle: CSSProperties = {
-  padding: "10px",
-  border: "1px solid var(--line)",
-  borderRadius: "6px",
-  fontFamily: "Inter, Arial",
-  width: "100%",
 };
 
 function CastingPreview({ draft }: { draft: LandingPayload }) {
@@ -134,7 +125,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
       }
       setInstrEdits(map);
     } catch {
-      setMessage("Could not load landing configuration.");
+      setMessage("Could not load the casting page.");
     } finally {
       setLoading(false);
     }
@@ -212,7 +203,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
       }
 
       await load();
-      setMessage("Saved successfully.");
+      setMessage("Saved. TVs show it within a minute.");
     } catch {
       setMessage("Save failed. Check your session and try again.");
     } finally {
@@ -223,7 +214,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
   if (loading || !landing) {
     return (
       <p style={{ color: "var(--muted)" }}>
-        {loading ? "Loading landing configuration…" : <>{message} <button type="button" className="btn" onClick={load}>Retry</button></>}
+        {loading ? "Loading the casting page…" : <>{message} <button type="button" className="btn" onClick={load}>Retry</button></>}
       </p>
     );
   }
@@ -247,24 +238,24 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         }),
       }} />
 
-      <section style={{border:"1px solid var(--line)",padding:20,background:"var(--surface,white)",borderRadius:14,display:"grid",gap:14}}>
-        <h3 style={{margin:0}}>Casting screen</h3>
-        <label>Screen title<input style={inputStyle} maxLength={36} value={program.heading} onChange={e=>changeProgram({heading:e.target.value})}/></label>
-        <label>Media placement<select style={inputStyle} value={program.format} onChange={e=>changeProgram({format:e.target.value as Program["format"]})}>
+      <section className="cx-panel">
+        <h2 className="panel-title" style={{ marginBottom: 14 }}>Casting screen</h2>
+        <label className="field"><span>Screen title</span><input className="input" maxLength={36} value={program.heading} onChange={e=>changeProgram({heading:e.target.value})}/></label>
+        <label className="field"><span>Media placement</span><select className="input" value={program.format} onChange={e=>changeProgram({format:e.target.value as Program["format"]})}>
           <option value="cinema">Full height behind the pairing code</option>
           <option value="banner">Wide banner above the steps</option>
         </select></label>
         <p style={{margin:0}}>Photos and silent videos play in order. Set a time limit for each clip. Leave the list empty to use the hero image.</p>
         {program.slides.map((slide,i)=><div key={i} style={{display:"grid",gap:10,padding:14,borderLeft:"3px solid var(--accent,#007470)",background:"var(--canvas)"}}>
           <strong>{i+1} · {library.find(file=>file.url===slide.url)?.title ?? (slide.type==="VIDEO"?"Video":"Photo")}</strong>
-          <label>Upload or HTTPS URL<input style={inputStyle} value={slide.url} onChange={e=>editSlides(rows=>rows[i].url=e.target.value)} placeholder="https://…"/></label>
+          <label className="field"><span>Upload or HTTPS URL</span><input className="input" value={slide.url} onChange={e=>editSlides(rows=>rows[i].url=e.target.value)} placeholder="https://…"/></label>
           <div style={{display:"flex",alignItems:"end",flexWrap:"wrap",gap:10}}>
-            <label>Seconds<input style={{...inputStyle,maxWidth:96,display:"block"}} type="number" min={4} max={180} value={slide.seconds} onChange={e=>editSlides(rows=>rows[i].seconds=Number(e.target.value))}/></label>
+            <label className="field"><span>Seconds</span><input className="input" style={{ maxWidth: 96 }} type="number" min={4} max={180} value={slide.seconds} onChange={e=>editSlides(rows=>rows[i].seconds=Number(e.target.value))}/></label>
             {([-1,1] as const).map(dir=><button type="button" className="btn" key={dir} disabled={!program.slides[i+dir]} onClick={()=>editSlides(rows=>{rows.splice(i+dir,0,...rows.splice(i,1))})}>{dir<0?"Move up":"Move down"}</button>)}
             <button type="button" className="btn" onClick={()=>editSlides(rows=>rows.splice(i,1))}>Remove</button>
           </div>
         </div>)}
-        <select aria-label="Add from media library" style={inputStyle} disabled={!library.length || program.slides.length>=16} value="" onChange={e=>{
+        <select aria-label="Add from media library" className="input" disabled={!library.length || program.slides.length>=16} value="" onChange={e=>{
           const file=library[Number(e.target.value)];if(file) editSlides(rows=>rows.push({type:file.type,url:file.url,seconds:file.type==="VIDEO"?30:10}));
         }}>
           <option value="">{library.length?"Add from media library…":"Upload photos or video in the media library to pick them here"}</option>
@@ -276,65 +267,37 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         </div>
       </section>
 
-      {message ? (
-        <div
-          style={{
-            padding: "12px 16px",
-            borderRadius: 8,
-            background: message.includes("fail") ? "var(--danger-soft)" : "var(--success-soft)",
-            color: message.includes("fail") ? "var(--danger)" : "var(--success)",
-          }}
-        >
-          {message}
-        </div>
-      ) : null}
+      {message && <p className={"notice " + (/fail|Could not/.test(message) ? "notice-error" : "notice-ok")} role={/fail|Could not/.test(message) ? "alert" : "status"}>{message}</p>}
 
-      <section
-        style={{
-          background: "white",
-          padding: "24px",
-          borderRadius: "12px",
-          boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-        }}
-      >
-        <h3 style={{ marginTop: 0 }}>Headlines &amp; copy</h3>
-        <div style={{ display: "grid", gap: "12px" }}>
-          <label>
-            Welcome line (casting page)
-            <input
-              style={inputStyle}
+      <section className="cx-panel">
+        <h2 className="panel-title" style={{ marginBottom: 14 }}>Welcome text</h2>
+        <div className="form-grid">
+          <label className="field"><span>Welcome line</span><input
+              className="input"
               value={landing.welcomeTitle}
               onChange={(e) => update("welcomeTitle", e.target.value)}
             />
           </label>
-          <label>
-            Hotel / brand name
-            <input
-              style={inputStyle}
+          <label className="field"><span>Hotel name</span><input
+              className="input"
               value={landing.hotelName}
               onChange={(e) => update("hotelName", e.target.value)}
             />
           </label>
-          <label>
-            Subtitle
-            <input
-              style={inputStyle}
+          <label className="field"><span>Subtitle</span><input
+              className="input"
               value={landing.subtitle}
               onChange={(e) => update("subtitle", e.target.value)}
             />
           </label>
-          <label>
-            Welcome message (optional)
-            <textarea
-              style={{ ...inputStyle, minHeight: 72 }}
+          <label className="field span-2"><span>Welcome message (optional)</span><textarea
+              className="input" style={{ minHeight: 72 }}
               value={landing.welcomeMessage ?? ""}
               onChange={(e) => update("welcomeMessage", e.target.value)}
             />
           </label>
-          <label>
-            Guest display name (TV home)
-            <input
-              style={inputStyle}
+          <label className="field"><span>Guest name when a room has none</span><input
+              className="input"
               value={landing.guestName ?? ""}
               onChange={(e) => update("guestName", e.target.value)}
               placeholder="e.g. MR. TAN"
@@ -343,64 +306,45 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         </div>
       </section>
 
-      <section
-        style={{
-          background: "white",
-          padding: "24px",
-          borderRadius: "12px",
-          boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-        }}
-      >
-        <h3 style={{ marginTop: 0 }}>Images &amp; URLs</h3>
-        <div style={{ display: "grid", gap: "12px" }}>
-          <label>
-            Logo URL
-            <input
-              style={inputStyle}
+      <section className="cx-panel">
+        <h2 className="panel-title" style={{ marginBottom: 14 }}>Images and links</h2>
+        <div className="form-grid">
+          <label className="field"><span>Logo</span><input
+              className="input"
               value={landing.logoUrl ?? ""}
               onChange={(e) => update("logoUrl", e.target.value)}
               placeholder="https://..."
             />
           </label>
-          <label>
-            Hero image (casting fallback)
-            <input
-              style={inputStyle}
+          <label className="field"><span>Main image, when the list above is empty</span><input
+              className="input"
               value={landing.heroImageUrl ?? ""}
               onChange={(e) => update("heroImageUrl", e.target.value)}
               placeholder="https://..."
             />
           </label>
-          <label>
-            Fallback / ambient background URL
-            <input
-              style={inputStyle}
+          <label className="field"><span>Background image</span><input
+              className="input"
               value={landing.backgroundImageUrl ?? ""}
               onChange={(e) => update("backgroundImageUrl", e.target.value)}
             />
           </label>
-          <label>
-            TV home image URL
-            <input
-              style={inputStyle}
+          <label className="field"><span>TV home image</span><input
+              className="input"
               value={landing.tvBackgroundImageUrl ?? ""}
               onChange={(e) => update("tvBackgroundImageUrl", e.target.value)}
             />
           </label>
-          <label>
-            Pairing site host (QR &amp; links), e.g.{" "}
-            <code>guest.example.com</code> or <code>192.168.1.20:5173</code>. Guests' phones must be able to open it.
-            <input
-              style={inputStyle}
+          <label className="field span-2"><span>Address in the QR code, such as{" "}
+            <code>guest.example.com</code> or <code>192.168.1.20:5173</code>. Guests' phones must be able to open it.</span><input
+              className="input"
               value={landing.pairingSiteHost ?? ""}
               onChange={(e) => update("pairingSiteHost", e.target.value)}
-              placeholder="4623.tvcast.io"
+              placeholder="guest.example.com"
             />
           </label>
-          <label>
-            Hotel website. Opens on guests' phones after they pair with the TV or sign in to Wi-Fi. Leave empty to turn off.
-            <input
-              style={inputStyle}
+          <label className="field span-2"><span>Hotel website. Opens on guests' phones after they pair with the TV or sign in to Wi-Fi. Leave empty to turn off.</span><input
+              className="input"
               inputMode="url"
               maxLength={300}
               value={landing.websiteUrl ?? ""}
@@ -411,79 +355,51 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         </div>
       </section>
 
-      <section
-        style={{
-          background: "white",
-          padding: "24px",
-          borderRadius: "12px",
-          boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-        }}
-      >
-        <h3 style={{ marginTop: 0 }}>Footer &amp; weather</h3>
-        <div style={{ display: "grid", gap: "12px" }}>
-          <label>
-            Footer credit
-            <input
-              style={inputStyle}
+      <section className="cx-panel">
+        <h2 className="panel-title" style={{ marginBottom: 14 }}>Footer and weather</h2>
+        <div className="form-grid">
+          <label className="field"><span>Footer credit</span><input
+              className="input"
               value={landing.footerCredit ?? ""}
               onChange={(e) => update("footerCredit", e.target.value)}
             />
           </label>
-          <label>
-            Remote hint (aside on casting page)
-            <textarea
-              style={{ ...inputStyle, minHeight: 80 }}
+          <label className="field span-2"><span>Help text beside the steps</span><textarea
+              className="input" style={{ minHeight: 80 }}
               value={landing.remoteHint ?? ""}
               onChange={(e) => update("remoteHint", e.target.value)}
             />
           </label>
-          <label>
-            Weather label
-            <input
-              style={inputStyle}
+          <label className="field"><span>Weather label</span><input
+              className="input"
               value={landing.weatherLabel ?? ""}
               onChange={(e) => update("weatherLabel", e.target.value)}
             />
           </label>
-          <label>
-            Weather display value
-            <input
-              style={inputStyle}
+          <label className="field"><span>Weather text</span><input
+              className="input"
               value={landing.weatherDisplay ?? ""}
               onChange={(e) => update("weatherDisplay", e.target.value)}
               placeholder="18°C"
             />
           </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input
+          <label className="cx-tick span-2"><input
               type="checkbox"
               checked={landing.showDateTime}
               onChange={(e) => update("showDateTime", e.target.checked)}
-            />
-            Show date &amp; time on TV home
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input
+            /><span>Show date &amp; time on TV home</span></label>
+          <label className="cx-tick span-2"><input
               type="checkbox"
               checked={landing.showTemperature}
               onChange={(e) => update("showTemperature", e.target.checked)}
-            />
-            Show weather block on TV home
-          </label>
+            /><span>Show weather block on TV home</span></label>
         </div>
       </section>
 
-      <section
-        style={{
-          background: "white",
-          padding: "24px",
-          borderRadius: "12px",
-          boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-        }}
-      >
-        <h3 style={{ marginTop: 0 }}>Casting steps</h3>
+      <section className="cx-panel">
+        <h2 className="panel-title" style={{ marginBottom: 14 }}>Casting steps</h2>
         <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: 0 }}>
-          Use **double asterisks** around words for bold. Choose Room pairing code on a step to show a single scannable code alongside the guide.
+          Put **two asterisks** around words to make them bold. Choose Room pairing code on one step to show the QR code beside it.
         </p>
         <div style={{ display: "grid", gap: "16px" }}>
           {landing.instructions.map((inst) => {
@@ -501,7 +417,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
                   Step {row.stepNumber}
                 </div>
                 <input
-                  style={{ ...inputStyle, marginBottom: 8 }}
+                  className="input" aria-label={"Title of step " + row.stepNumber} style={{ marginBottom: 8 }}
                   value={row.title}
                   onChange={(e) =>
                     setInstrEdits((m) => ({
@@ -511,7 +427,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
                   }
                 />
                 <textarea
-                  style={{ ...inputStyle, minHeight: 72 }}
+                  className="input" aria-label={"Text of step " + row.stepNumber} style={{ minHeight: 72 }}
                   value={row.description}
                   onChange={(e) =>
                     setInstrEdits((m) => ({
@@ -520,10 +436,8 @@ export default function LandingEditor({ backendUrl, token }: Props) {
                     }))
                   }
                 />
-                <label style={{ fontSize: "13px", marginTop: 8, display: "block" }}>
-                  Step display
-                  <select
-                    style={{ ...inputStyle, marginTop: 4 }}
+                <label className="field"><span>Step display</span><select
+                    className="input"
                     value={row.iconType ?? ""}
                     onChange={(e) =>
                       setInstrEdits((m) => ({
@@ -545,24 +459,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         </div>
       </section>
 
-      <button
-        type="button"
-        onClick={save}
-        disabled={saving}
-        style={{
-          padding: "14px 28px",
-          background: saving ? "var(--muted)" : "var(--accent)",
-          color: "white",
-          border: "none",
-          borderRadius: "8px",
-          cursor: saving ? "default" : "pointer",
-          fontWeight: 600,
-          fontSize: "15px",
-          justifySelf: "start",
-        }}
-      >
-        {saving ? "Saving…" : "Save landing & instructions"}
-      </button>
+      <div className="cx-savebar"><button type="button" className="btn btn-primary" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save casting page"}</button></div>
     </div>
   );
 }

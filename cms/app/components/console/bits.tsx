@@ -16,10 +16,12 @@ export function usePoll<T>(path: string | null, every = 30_000) {
   useEffect(() => {
     if (!token || !path) return;
     let on = true;
-    const load = () => { if (document.visibilityState !== "hidden") api<T>(token, path).then((v) => on && setData(v), () => on && setData(null)); };
+    const load = () => { api<T>(token, path).then((v) => on && setData(v), () => on && setData(null)); };
+    const again = () => { if (document.visibilityState !== "hidden") load(); };
     load();
-    const timer = setInterval(load, every);
-    return () => { on = false; clearInterval(timer); };
+    const timer = setInterval(again, every);
+    document.addEventListener("visibilitychange", again);
+    return () => { on = false; clearInterval(timer); document.removeEventListener("visibilitychange", again); };
   }, [token, path, every]);
   return data;
 }

@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { guardLeaving } from "../../lib/leave";
 import { UNSAVED } from "../tv/types";
 import { api } from "../../lib/api";
+import { Panel, Table } from "../gateway/kit";
 import { backendUrl, tvAppOrigin } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import "./studio.css";
@@ -48,7 +49,7 @@ const isHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s);
 /** Contrast of the brand colour against the portal's white card (button edges, focus ring). */
 const contrastOnWhite = (hex: string) => 1.05 / (luminance(hex) + 0.05);
 
-type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean };
+type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: { start: string; end: string } | null };
 /** Guest gateway → Captive portals: the sign-in page guests see, with a live preview. */
 export default function PortalDesignPanel() {
   const { token } = useCmsAuth();
@@ -137,7 +138,6 @@ export default function PortalDesignPanel() {
     return message ? <p className="notice notice-error">{message.text}</p> : <div className="empty">Loading…</div>;
   }
 
-  const used = (id: string) => !!form.networkDesigns?.some((d) => d.network === id);
   const nameOf = (d: NonNullable<PortalSettings["networkDesigns"]>[number]) => { const n = networks.find((v) => v.id === d.network); return n ? n.name + " · " + n.subnet : d.network ? "Removed network" : d.subnet || "New page"; };
   const set = <K extends keyof PortalSettings>(key: K, value: PortalSettings[K]) => {
     if (key === "primaryMethod" || key.startsWith("method")) setPreviewMethod("");
@@ -197,67 +197,66 @@ export default function PortalDesignPanel() {
   const toggle = (key: keyof PortalSettings, label: string) => (
     <label className="toggle"><input type="checkbox" checked={!!form[key]} onChange={e => set(key, e.target.checked)} /><span>{label}</span></label>
   );
-  return (
+  const row = form.networkDesigns?.[designIndex];
+  const edit = (patch: Partial<NonNullable<typeof row>>) => set("networkDesigns", form.networkDesigns!.map((r, j) => j === designIndex ? { ...r, ...patch } : r));
+  const add = (n?: GuestNetwork) => {
+    const { networkName, headline, welcomeText, brandColor, theme, layout } = form;
+    selectNetwork(form.networkDesigns?.length ?? 0);
+    set("networkDesigns", [...(form.networkDesigns ?? []), { ...(n ? { network: n.id, subnet: n.subnet } : { subnet: "" }), networkName: n?.name.slice(0, 32) ?? networkName, headline, welcomeText, brandColor, theme, layout }]);
+  };
+  const full = (form.networkDesigns?.length ?? 0) >= 32;
+  const rest = (form.networkDesigns ?? []).map((d, i) => ({ d, i })).filter(({ d }) => !networks.some((n) => n.id === d.network));
+  const ACCESS = { code: "Access code", room: "Room and surname", terms: "Free Wi-Fi" };
+  const page = (i: number) => <button type="button" className="btn btn-sm" aria-pressed={designIndex === i} onClick={() => selectNetwork(i)}>{designIndex === i ? "Editing" : "Edit"}</button>;
+  return (<>
+    <Panel title="Which page each network shows" note={<>Networks and their DHCP come from <Link href="/management/networks">Networks and VLANs</Link>. Without a page of its own, a network shows the hotel’s.</>}
+      action={<button type="button" className="btn btn-sm" disabled={full} onClick={() => add()}>Add a page by address</button>}>
+      <Table head={["Network", "Addresses", "DHCP range", "Page", "Sign-in", ""]} empty="">
+        <tr style={{ cursor: "default" }}><td><strong>All other networks</strong></td><td>—</td><td>—</td><td>Hotel page</td><td>All hotel options</td><td>{page(-1)}</td></tr>
+        {networks.map((n) => { const i = (form.networkDesigns ?? []).findIndex((d) => d.network === n.id), d = form.networkDesigns?.[i]; return <tr key={n.id} style={{ cursor: "default" }}><td><strong>{n.name}</strong></td><td className="mono">{n.subnet}</td><td className="mono">{n.pool ? n.pool.start + " – " + n.pool.end : "Automatic"}</td><td>{d ? d.networkName : "Hotel page"}</td><td>{d?.access ? ACCESS[d.access] + " only" : "All hotel options"}</td>
+          <td>{d ? page(i) : <button type="button" className="btn btn-sm" disabled={full} onClick={() => add(n)}>Give it its own page</button>}</td></tr>; })}
+        {rest.map(({ d, i }) => <tr key={"x" + i} style={{ cursor: "default" }}><td><strong>{d.network ? "A network that was removed" : "By address"}</strong></td><td className="mono">{d.subnet || "—"}</td><td>—</td><td>{d.networkName}</td><td>{d.access ? ACCESS[d.access] + " only" : "All hotel options"}</td><td>{page(i)}</td></tr>)}
+      </Table>
+    </Panel>
     <div className="ps-grid">
       <form className="ps-editor" onSubmit={save} onInvalid={event => {
         const pane = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab;
-        if (pane) setTab(pane);
+        if (pane) { selectNetwork(-1); setTab(pane); }
       }}>
         <button type="button" className="ps-jump btn btn-sm" onClick={() => stage.current?.closest("aside")?.scrollIntoView()}>Show live preview ↓</button>
-        <div role="group" className="ps-tabs" aria-label="Edit portal">
+        {row && <fieldset disabled={busy} className="ps-options ps-own">
+                <h2>{nameOf(row)}</h2>
+                <p className="muted">Everything not set here, such as the terms, photos and button text, comes from the hotel’s own page.</p>
+                <label className="field"><span>Guest network</span><select className="input" value={row.network ?? "custom"} onChange={e=>{ const n=networks.find(v=>v.id===e.target.value); edit(n?{network:n.id,subnet:n.subnet}:{network:undefined}); }}>
+                  {networks.map(n=><option key={n.id} value={n.id} disabled={form.networkDesigns!.some((d,j)=>j!==designIndex&&d.network===n.id)}>{n.name} · {n.subnet}</option>)}
+                  {row.network && !networks.some(n=>n.id===row.network) && <option value={row.network}>A network that was removed</option>}
+                  <option value="custom">Part of a network, by address…</option></select></label>
+                {(["subnet","networkName","headline","welcomeText","brandColor"] as const).map((key,j)=> key==="subnet" && row.network ? null :
+                  <label key={key} className="field"><span>{["Guest addresses","Name guests see","Headline","Welcome message","Brand colour"][j]}</span>
+                    <input className="input" value={row[key]} type={key==="brandColor"?"color":"text"}
+                      maxLength={[18,32,64,300,7][j]} placeholder={j===0?"10.10.20.128/25":undefined}
+                      onChange={e=>edit({[key]:e.target.value})}/></label>)}
+                <label className="field"><span>Theme</span><select className="input" value={row.theme} onChange={e=>edit({theme:e.target.value as PortalTheme})}>
+                  <option value="light">Light</option><option value="dark">Dark</option></select></label>
+                <label className="field"><span>Network sign-in</span><select className="input" value={row.access??""} onChange={e=>edit({access:(e.target.value||undefined) as typeof row.access})}>
+                  <option value="">All hotel options</option>
+                  <option value="code" disabled={!form.methodCode}>Access code only</option>
+                  <option value="room" disabled={!form.methodRoom}>Room only</option>
+                  <option value="terms" disabled={!form.methodTerms||!freePlan}>Free Wi-Fi only</option>
+                </select></label>
+                <label className="field"><span>Layout</span><select className="input" value={row.layout} onChange={e=>edit({layout:e.target.value as PortalLayout})}>
+                  {LAYOUTS.map(l=><option key={l.id} value={l.id}>{l.label}</option>)}</select></label>
+                <button className="btn btn-danger" type="button" onClick={()=>{set("networkDesigns",form.networkDesigns!.filter((_,j)=>j!==designIndex));selectNetwork(-1)}}>Remove this page</button>
+              </fieldset>}
+        <div role="group" className="ps-tabs" aria-label="Edit portal" hidden={!!row}>
           {["Style", "Welcome", "Sign-in", "Connected"].map(name =>
             <button key={name} type="button" aria-pressed={tab === name} onClick={() => {
               setTab(name); setConnected(name === "Connected"); setPreviewMethod("");
             }}>{name}</button>
           )}
         </div>
-        <fieldset disabled={busy} className="ps-options">
+        <fieldset disabled={busy} className="ps-options" hidden={!!row}>
         <section hidden={tab !== "Style"} data-tab="Style">
-          <details open={!!wanted || undefined}>
-            <summary>Pages for one network · {form.networkDesigns?.length ?? 0}</summary>
-            <p>Give a guest network its own page and way to sign in. Networks without one show the hotel’s default page. <Link href="/management/networks">Networks and VLANs</Link></p>
-            <label>Live preview
-              <select className="input" value={designIndex} onChange={e=>selectNetwork(Number(e.target.value))}>
-                <option value={-1}>Hotel default</option>
-                {form.networkDesigns?.map((d,i)=><option key={i} value={i}>{nameOf(d)}</option>)}
-              </select>
-            </label>
-            {form.networkDesigns?.map((row,i)=>{
-              const edit=(patch:Partial<typeof row>)=>{
-                set("networkDesigns",form.networkDesigns!.map((r,j)=>j===i?{...r,...patch}:r)); selectNetwork(i);
-              };
-              return <fieldset key={i} style={{display:"grid",gap:10,margin:"16px 0",borderLeft:"4px solid "+row.brandColor,padding:12}}>
-                <legend>{nameOf(row)}</legend>
-                <label>Guest network<select className="input" value={row.network ?? "custom"} onChange={e=>{ const n=networks.find(v=>v.id===e.target.value); edit(n?{network:n.id,subnet:n.subnet}:{network:undefined}); }}>
-                  {networks.map(n=><option key={n.id} value={n.id} disabled={form.networkDesigns!.some((d,j)=>j!==i&&d.network===n.id)}>{n.name} · {n.subnet}</option>)}
-                  {row.network && !networks.some(n=>n.id===row.network) && <option value={row.network}>A network that was removed</option>}
-                  <option value="custom">Part of a network, by address…</option></select></label>
-                {(["subnet","networkName","headline","welcomeText","brandColor"] as const).map((key,j)=> key==="subnet" && row.network ? null :
-                  <label key={key}>{["Guest addresses","Name guests see","Headline","Welcome message","Brand colour"][j]}
-                    <input className="input" value={row[key]} type={key==="brandColor"?"color":"text"}
-                      maxLength={[18,32,64,300,7][j]} placeholder={j===0?"10.10.20.128/25":undefined}
-                      onChange={e=>edit({[key]:e.target.value})}/></label>)}
-                <label>Theme<select className="input" value={row.theme} onChange={e=>edit({theme:e.target.value as PortalTheme})}>
-                  <option value="light">Light</option><option value="dark">Dark</option></select></label>
-                <label>Network sign-in<select className="input" value={row.access??""} onChange={e=>edit({access:(e.target.value||undefined) as typeof row.access})}>
-                  <option value="">All hotel options</option>
-                  <option value="code" disabled={!form.methodCode}>Access code only</option>
-                  <option value="room" disabled={!form.methodRoom}>Room only</option>
-                  <option value="terms" disabled={!form.methodTerms||!freePlan}>Free Wi-Fi only</option>
-                </select></label>
-                <label>Layout<select className="input" value={row.layout} onChange={e=>edit({layout:e.target.value as PortalLayout})}>
-                  {["cover","split","card"].map(l=><option key={l}>{l}</option>)}</select></label>
-                <button className="btn" type="button" onClick={()=>{set("networkDesigns",form.networkDesigns!.filter((_,j)=>i!==j));selectNetwork(-1)}}>Remove page</button>
-              </fieldset>;
-            })}
-            <button className="btn" type="button" disabled={(form.networkDesigns?.length ?? 0)>=32}
-              onClick={()=>{
-                const {networkName,headline,welcomeText,brandColor,theme,layout}=form;
-                const free=networks.find(n=>n.id===wanted&&!used(n.id))??networks.find(n=>!used(n.id));
-                selectNetwork(form.networkDesigns?.length ?? 0);
-                set("networkDesigns",[...(form.networkDesigns ?? []),{...(free?{network:free.id,subnet:free.subnet}:{subnet:""}),networkName:free?.name.slice(0,32)??networkName,headline,welcomeText,brandColor,theme,layout}]);
-              }}>Add a page for a network</button>
-          </details>
           <h2>Choose a look</h2>
           <div className="ps-looks">
             {([
@@ -558,11 +557,11 @@ export default function PortalDesignPanel() {
           </label>
           <label className="toggle">
             <input type="checkbox" checked={form.welcomeMenus} onChange={(e) => set("welcomeMenus", e.target.checked)} />
-            <span>Menus (from Guest content)</span>
+            <span>Menus (from TV and IPTV)</span>
           </label>
           <label className="toggle">
             <input type="checkbox" checked={form.welcomePages} onChange={(e) => set("welcomePages", e.target.checked)} />
-            <span>Hotel information pages (from Guest content)</span>
+            <span>Hotel information pages (from TV and IPTV)</span>
           </label>
         </fieldset>
 
@@ -619,7 +618,7 @@ export default function PortalDesignPanel() {
         <div className="muted">{connected ? "Sample connection. TV requires guest access. Links are disabled." : "Try the sign-in options here. Connecting is disabled in preview."}</div>
       </aside>
     </div>
-  );
+  </>);
 }
 
 function FilePick({ label, busy, onFile }: { label: string; busy: boolean; onFile: (f: File | undefined) => void }) {
