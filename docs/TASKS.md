@@ -4,7 +4,7 @@ Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #18 are merged. `security-hardening` is pushed without a pull request. See [protection layers](SECURITY_REVIEW.md#protection-layers).
+PRs #1 to #18 are merged. PR #19 (`security-hardening`) is open. See [protection layers](SECURITY_REVIEW.md#protection-layers).
 
 ## Before deploying
 
