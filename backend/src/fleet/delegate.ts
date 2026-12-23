@@ -144,7 +144,7 @@ export async function runSite(app: FastifyInstance, c: SiteAction, actor: string
 
 type Call = (role: Role, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object) => Promise<{ status: number; body: unknown }>;
 type TvRow = { id: string; name: string; version: number; hasDraft: boolean; draft: Record<string, unknown> };
-const castKeys = ["hotelName", "subtitle", "welcomeTitle", "welcomeMessage", "logoUrl", "backgroundImageUrl", "heroImageUrl", "tvBackgroundImageUrl", "primaryColor", "secondaryColor"];
+const castKeys = ["hotelName", "subtitle", "welcomeTitle", "welcomeMessage", "logoUrl", "backgroundImageUrl", "heroImageUrl", "tvBackgroundImageUrl", "primaryColor", "secondaryColor", "websiteUrl"];
 const portalKeys = ["hotelName", "headline", "welcomeText", "helpText", "brandColor"];
 const pick = (body: unknown, keys: string[]) => Object.fromEntries(keys.map((k) => [k, (body as Record<string, unknown>)[k] ?? null]));
 

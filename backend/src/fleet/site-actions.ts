@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SiteRight } from "../permissions.js";
+import { website } from "../hotel-website.js";
 import { allowedDeviceBody, kbps } from "../wifi-schema.js";
 
 /** Actions hotel staff send from the hub. Validated on the hub, again on the hotel, then by the hotel's own route. */
@@ -13,7 +14,7 @@ const picture = { mime: z.enum(["image/png", "image/jpeg", "image/webp"]), dataB
 export const castFields = z.object({
   hotelName: text(80).min(1), subtitle: text(120), welcomeTitle: text(120).min(1), welcomeMessage: text(600).nullable(),
   logoUrl: image, backgroundImageUrl: image, heroImageUrl: image, tvBackgroundImageUrl: image,
-  primaryColor: colour, secondaryColor: colour,
+  primaryColor: colour, secondaryColor: colour, websiteUrl: website,
 }).partial().strict();
 export const portalFields = z.object({
   hotelName: text(80).min(1), headline: text(64), welcomeText: text(300), helpText: text(600).min(1), brandColor: colour,

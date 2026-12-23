@@ -18,6 +18,7 @@ import { registerMonitor } from "./alerts/monitor.js";
 import { collect } from "./alerts/checks.js";
 import { registerAlertEmail } from "./alerts/email.js";
 import { registerCastPairing } from "./cast-pairing.js";
+import { website } from "./hotel-website.js";
 import os from "node:os";
 import {castProgram,castProgramKey,readCastProgram} from "./cast-program.js";
 import {registerCastingInsights} from "./casting-insights.js";
@@ -456,6 +457,7 @@ const landingPageUpdateSchema = z.object({
   showDateTime: z.boolean().optional(),
   footerCredit: z.string().optional().nullable(),
   pairingSiteHost: z.string().optional().nullable(),
+  websiteUrl: website.optional(),
   remoteHint: z.string().optional().nullable(),
   weatherLabel: z.string().optional().nullable(),
   weatherDisplay: z.string().optional().nullable(),

@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { fromGuestWifi } from "./guest-network.js";
+import { hotelWebsite } from "./hotel-website.js";
 
 const pair = z.object({
   roomNumber: z.string().trim().min(1).max(128),
@@ -149,6 +150,6 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
     app.experience?.begin("launch",guestSessionId,undefined,roomNumber);
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
-      proxyToken, roomNumber, chromecastIp: room.chromecastIp, expiresAt });
+      proxyToken, roomNumber, chromecastIp: room.chromecastIp, expiresAt, websiteUrl: await hotelWebsite(db) });
   });
 }
