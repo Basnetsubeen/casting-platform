@@ -4,7 +4,7 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #22 are merged. Merge in this order: PR #24 (`security-gateway`), PR #25 (`fleet-ai`), then `product-console`, which has no pull request yet. PR #23 only changes docs.
+PRs #1 to #22, #24 and #25 are merged. `product-console` is next and has no pull request yet. PR #23 only changes docs.
 
 ## Before deploying
 
