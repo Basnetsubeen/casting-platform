@@ -31,7 +31,7 @@ PRs #1 to #18 are merged. `security-hardening` is pushed without a pull request.
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
-- [ ] An image built from `security-hardening`. Its firewall, SSH, container and detection parts passed separately on Linux. `qemu-test.sh` has new checks for them
+- [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
 - [ ] An image built from `staged-rollout`. Its host services passed the boot checks when installed on the `combine-staff-alerts` image
