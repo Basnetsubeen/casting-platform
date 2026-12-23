@@ -124,6 +124,8 @@ Hotel staff can sign in to the hub and see only their own hotels.
   - List, create and revoke access codes.
 - **How it works.** Each action goes to the hotel through the same queue as central operations' actions, and usually takes under 10 seconds. The hotel runs it through its own Wi-Fi routes, so its normal limits apply. Its audit log shows the person as `hub:<username>`. The hub's action history stores only a one-line outcome. Device lists and codes stay in the hub's memory for at most 10 minutes, for the person who asked.
 - **Turning it on.** A hotel runs these actions only if it has `FLEET_REMOTE_ENABLED=1` and `FLEET_DELEGATION_ENABLED=1` in its backend settings. The hub checks the person's rights again when the hotel collects the action.
+- **Checking and restarting devices.** With **Check a TV or Chromecast that isn't working**, staff run the hotel's own checks on one device and see what to try first. The answer holds only which checks passed. **Restart a TV or Chromecast** is a separate right. The same device waits 10 minutes between restarts, and a hotel can have 20 in an hour.
+- **Roles.** View only, Front desk, Hotel IT, Marketing and Hotel manager fill in the rights for you. See [CONSOLE.md](CONSOLE.md#hotel-staff-on-the-hub).
 - **Screens and pages from the hub.** With the matching right, staff can do the following:
   - Edit the casting page: names, welcome text, image links and colours.
   - Edit the guest Wi-Fi page: hotel name, headline, welcome and help text, and brand colour.
@@ -133,7 +135,7 @@ Hotel staff can sign in to the hub and see only their own hotels.
   - Guest Wi-Fi page logo and background images are saved to the page straight away. This needs the guest page right.
 - **How TV changes publish.** Image links must be `https://` or a path on the hotel's own server. TV changes are saved and published straight away. A theme or layout with unpublished changes from central operations is refused rather than published.
 - **Printers, phones and scanners.** With the allowed devices right, staff can list, add and remove devices that go online on the guest network without the sign-in page. Each needs a name, a type, a MAC address and a speed, and can have a fixed IP address.
-- **Allowed devices at the hotel.** Hotel IT manage the same list in the hotel console under Configuration, Guest Wi-Fi, Allowed devices. It holds up to 200 devices.
+- **Allowed devices at the hotel.** Hotel IT manage the same list in the hotel console under Guest gateway, Allowed devices. It holds up to 200 devices.
 - **How allowed devices get online.** The hotel's minute-by-minute Wi-Fi check lets each device through at its fixed IP address. A device without a fixed address uses the address it currently leases on the guest network, which needs the updated portal-service in a new appliance image. A device on the list takes its address ahead of a guest device.
 - Hotel consoles refuse the Site staff role. It exists on the hub only.
 
@@ -169,6 +171,10 @@ The accounts API requires explicit `fleetAccess` whenever a Viewer or IT technic
 **Server logs** show up to 60 recent service health samples per appliance. Reporting gaps can reset the sample window. **Site logs** show the latest 100 local console audit events per site. These are structured checks and actions. Full system journals remain local. **Site users** displays up to 500 local console accounts per site in username order and indicates truncation. Management of local accounts stays on the appliance. These last two views are restricted to administrators and IT managers within scope. Viewers can read the operational checks.
 
 Updated appliances send staff metadata after a successful capability handshake. Staff usernames, roles, account state, last login, action type, route template, time and status are included. Password hashes, raw request targets, request bodies and free-form system logs are excluded. To disable staff directory sharing set `FLEET_SHARE_DIRECTORY=0` on a property and restart the reporter. The next accepted inventory without directory data clears that site’s snapshot. The central account and audit records are independent of these snapshots. Check local privacy requirements and retention policies before rolling out.
+
+### Floors, rooms and devices
+
+Expand a hotel in the site directory to see its floors and rooms. Choose a room to list its devices with brand, model and firmware. See [automatic device setup](DEVICE_SETUP.md).
 
 ### Hotel brands
 
@@ -229,7 +235,7 @@ For integration tests, use fresh migrated loopback databases named `fleet_recove
 ## Publish a lineup and sync iPads
 
 - Under **IPTV & radio** at a selected hotel, add, edit, hide or remove TV and radio entries. Choose a unique channel number, fill in the multicast source and optional independent backup, and select **Publish to guest lineup** when ready. An example primary is `udp://239.10.1.5:5000` with backup `rtp://239.10.2.5:5000`. Use the actual per-service IPv4 multicast outputs supplied by the headend operator. A compatible IKUSI or iTraix installation must supply that output on the TV network. This workflow does not configure proprietary headend equipment or demultiplex a multi-program transport stream.
-- **Operations → IPTV and radio** on the hotel CMS also provides M3U import, XMLTV upload, probe and playback diagnostics. Match the guide ID with the XMLTV channel. In **Guest content → TV home**, publish a class with native LG playback, Live TV and Cast tiles. The Cast shortcut follows the published class. The TV remote can reach it with left or right on the lineup, or up from the first channel. Playback depends on the tuner and multicast routing.
+- **TV and IPTV → TV and radio channels** on the hotel CMS also provides M3U import, XMLTV upload, probe and playback diagnostics. Match the guide ID with the XMLTV channel. In **Guest content → TV home**, publish a class with native LG playback, Live TV and Cast tiles. The Cast shortcut follows the published class. The TV remote can reach it with left or right on the lineup, or up from the first channel. Playback depends on the tuner and multicast routing.
 - Under **iPad features**, enable or disable Live TV, Radio and the Cast shortcut for that property. Enrolled room iPads refresh from their own hotel appliance, which keeps the last applied settings if the hub goes offline. Guest information and pairing codes stay local. These flags govern the tablet Watch page. Removing a shortcut does not revoke an existing receiver session or change TV class visibility.
 - Map the correct media player in each room's `ROOM_CONTROL_MAP`. Where a controller accepts channel numbers as media IDs, an example entry is `{"201":{"tv":"media_player.room201","tuneByNumber":true,"channels":{"5":"ABC"}}}`. Explicit mappings take precedence. Numeric tuning is off by default. Only active channels allowed by the hotel's tablet policy can be dispatched. Devices with other input requirements need individual mappings. The tablet does not play multicast streams directly.
 - A local save changes the version. Refresh before retrying a stale edit. Check the next heartbeat for locally imported changes. Plan both the additional polling load and inventory size when enabling large groups of hotels.
@@ -267,6 +273,33 @@ Upgrade the fleet API and console before upgrading property reporters. Use the e
 3. Optionally add up to 24 plans. Names match after trimming and ignoring case. A match updates and activates that plan, keeping its ID. Other names create new plans. A free plan replaces the prior free assignment. A room plan sets the local room sign-in plan. Enable the matching method if it was off. Code plans still require codes issued at the property. Remove from draft drops the proposed change only.
 4. Select **Preview changes** and check the exact differences for each property. **Compare guest screens** shows scaled samples. Try each sign-in option and the connected screen. Only the creator can confirm the preview, once, within ten minutes. Recreate the preview after a conflict. An applied result confirms the database change at that hotel. Check real sign-in, network access and rate limits separately.
 5. **Guest Wi-Fi → Publication history** shows the operator, settings and individual hotel results. **Audit log** records authenticated write requests and HTTP status. A partial deployment may be rolled back for selected successful hotels. Choose the original publication, **Preview rollback**, then **Confirm rollback**. The appliance checks the stored receipt and current Wi-Fi settings before restoring its prior state. If a newly created plan has a linked access code or session, rollback leaves the configuration intact. Publish a replacement instead of deleting guest records.
+
+## Gateways and the assistant
+
+Open **Gateways** (`/fleet#gateways`). Administrators and technicians see it for the hotels they may open. Viewers and site staff don't.
+
+For every hotel it shows the status light, ports, internet history and what is probably wrong, with the reason and the checks to do. Faults with a known cause point to it, such as no internet because the cable is out. It also looks across hotels:
+
+- Several hotels in one region without internet: a provider or power fault is likely
+- Every hotel silent at once: check the hub's own connection first
+- A fault only on hotels with one version: pause that update
+
+These rules run on the hub and need no outside service. A hotel without readings shows **No readings**, never healthy.
+
+### Ask Claude
+
+This is off until you add a key. It sends readings to Anthropic, an outside company, so agree on that first.
+
+1. Create a key in the [Claude Console](https://platform.claude.com/) and set a monthly spending limit there.
+2. Put `FLEET_ASSISTANT_KEY` in the hub's environment and recreate the fleet API.
+
+It uses Claude Opus 5.6, which costs $4 per million tokens in and $20 out (December 2026). Anthropic keeps requests for this model for 30 days, and an account set to keep nothing can't use it. If Claude's safety check stops a question, another Claude model may answer it.
+
+- **What is sent:** the question, and for up to 30 hotels the port states, traffic, speeds, temperatures, version and faults. Hotels become `hotel-1` and regions `region-1`. Hotel names, their short forms, network addresses and email addresses typed into a question are replaced too. Nicknames and other names are not recognised, so don't type guest or staff names.
+- **What comes back:** likely causes. A cause is shown only if it points to a real finding, and the checks come from our own list. It is advice and can't change anything.
+- **Limits:** 10 questions an hour for each person and 200 a day for the hub. The audit log keeps who asked and about which hotel, not the question.
+
+Update the hub before the hotels. Hotels send the readings only after the hub asks for them.
 
 ## Verify before deployment
 

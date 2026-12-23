@@ -3,6 +3,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { reach, reachSchema, ReachError } from "./reach.js";
+import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
+import { ensureVpnKey, newKeys, peers } from "./vpn.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
@@ -15,6 +17,8 @@ export interface BuildAppOptions {
   zones?: ZoneConfig;
   gateway?: GatewayOptions;
   runner?: CommandRunner;
+  captureCommand?: string;
+  resolve?: (name: string) => Promise<string[]>;
 }
 
 const portUpdateSchema = z.object({
@@ -101,6 +105,38 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return reply.internalServerError("The connection test could not run.");
     } finally {
       testing = false;
+    }
+  });
+
+  app.get("/tables", () => tables(runner));
+  // null means "could not be read", never "no traffic".
+  app.get("/live", async () => {
+    if (options.gateway?.simulation) return { policies: null, peers: null };
+    const [policies, connected] = await Promise.all([policyHits(runner), peers(runner)]);
+    return { policies, peers: connected };
+  });
+  // The private half is returned once for the person's own device and kept nowhere.
+  app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));
+  app.post("/lookup", async (req, reply) => {
+    const parsed = lookupSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Enter a full name such as example.com.");
+    return lookup(parsed.data.name, options.resolve ?? systemResolve);
+  });
+  let capturing = false;
+  app.post("/capture", async (req, reply) => {
+    const parsed = captureSchema.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Choose a port, up to 60 seconds, and optionally one IPv4 address.");
+    if (options.gateway?.simulation) return reply.conflict("The local simulator has no network to record.");
+    if (capturing) return reply.conflict("Another recording is running. Try again when it ends.");
+    capturing = true;
+    try {
+      const data = await capture(options.captureCommand ?? "tcpdump", parsed.data);
+      return { dataBase64: data.toString("base64") };
+    } catch (error) {
+      req.log.error({ error }, "Packet capture failed");
+      return reply.internalServerError("The recording could not run.");
+    } finally {
+      capturing = false;
     }
   });
 

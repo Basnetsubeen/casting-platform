@@ -19,6 +19,7 @@ const EXPECTED_MODE: Record<PortConfig["role"], PortConfig["mode"]> = {
   HOTSPOT: "ACCESS",
   CORPORATE: "ACCESS",
   SPARE: "ACCESS",
+  MGMT: "ACCESS",
   VLAN_TRUNK: "TRUNK",
 };
 
@@ -29,6 +30,7 @@ function expectedVlanCount(role: PortConfig["role"]): { min: number; max: number
     case "LAN":
     case "IPTV":
     case "SPARE":
+    case "MGMT":
       return { min: 0, max: 0 };
     case "HOTSPOT":
     case "CORPORATE":

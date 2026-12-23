@@ -18,7 +18,7 @@ const daysAgo = (n: number) => {
   return isoDay(d);
 };
 
-/** Operations → Guest Wi-Fi → Usage: traffic by day, code and device (kept 90 days). */
+/** Guest gateway → Usage: traffic by day, code and device (kept 90 days). */
 export default function UsagePanel() {
   const { token } = useCmsAuth();
   const [from, setFrom] = useState(daysAgo(6));
@@ -45,7 +45,6 @@ export default function UsagePanel() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2 className="panel-title">Wi-Fi usage</h2>
             <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{usage ? `${bytes(total)} in this range · kept for 90 days` : "Kept for 90 days"}</div>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+systemctl enable device-status.service casting-factory-reset.service
+# The menu must be on the console port even when the kernel log isn't sent there.
+systemctl enable serial-getty@ttyS0.service serial-getty@ttyS1.service

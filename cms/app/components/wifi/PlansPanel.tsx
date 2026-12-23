@@ -7,7 +7,7 @@ import Drawer from "../Drawer";
 import { Icon } from "../icons";
 import { duration, mbps, toKbps, type Plan } from "./shared";
 
-/** Configuration → Guest Wi-Fi → Plans: speed, device limit and length of each kind of access. */
+/** Guest gateway → Plans: speed, device limit and length of each kind of access. */
 export default function PlansPanel() {
   const { token } = useCmsAuth();
   const [plans, setPlans] = useState<Plan[] | null>(null);
@@ -32,7 +32,6 @@ export default function PlansPanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Wi-Fi plans</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Guests who accept the terms receive the free plan. Changes here apply to this hotel.</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setEditing("new")}>

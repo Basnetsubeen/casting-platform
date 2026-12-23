@@ -1,6 +1,7 @@
 import { reportLifetime as lifetime, reportingService } from "./guest-policy.js";
 import { registerGuestSettings } from "./guest-settings.js";
 import { registerSecurity } from "./security.js";
+import { registerGateways } from "./assistant.js";
 import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
 import { readCasting, searchCasting } from "./casting.js";
@@ -216,6 +217,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   });
   registerSupport(app,db,guard(true),guard(false));
   registerSecurity(app, db, guard(false));
+  registerGateways(app, db, guard(false));
   registerAutomation(app,db,guard(true));
   registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
@@ -246,7 +248,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const current = sec && +received-sec.at <= 90000 && sec.at <= +received+10000;
       const scored = parsed.data.casting ? { ...scores.healthReport, casting: { ...parsed.data.casting,
         ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scores.healthReport;
-      const reportBase = current ? { ...scored, security: sec } : scored;
+      const gate = parsed.data.gateway;
+      const withGateway = gate && +received-gate.at <= 90000 && gate.at <= +received+10000 ? { ...scored, gateway: gate } : scored;
+      const reportBase = current ? { ...withGateway, security: sec } : withGateway;
       const baseHealth=recent ? {...reportBase,quality:{...sample,
         ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
       // Replace the whole window. Polling twice cannot increment totals.
@@ -281,7 +285,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
@@ -405,6 +409,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (row.healthReport && typeof row.healthReport === "object" && !Array.isArray(row.healthReport))
       {
         delete row.healthReport.security;
+        delete row.healthReport.gateway;
         delete row.healthReport.journeys;
         delete row.healthReport.casting;
       }

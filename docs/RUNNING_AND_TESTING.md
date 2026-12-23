@@ -90,7 +90,7 @@ takes effect on their next click.
   15 minutes (an Administrator can unlock it sooner). The last active Administrator can't be
   disabled or demoted.
 - **Audit log:** every change made through the console and every sign-in attempt, under
-  Configuration → Audit log.
+  Management → Audit log.
 - **Lost every Administrator password:** on the box, as root,
 
   ```bash
@@ -100,7 +100,7 @@ takes effect on their next click.
   then type a new password. Locally, `docker compose exec backend npx tsx src/reset-admin.ts admin`.
 
 ### Exercising the pairing flow
-1. Create a room: CMS → Admin, or `POST /api/rooms` with an admin token.
+1. Create a room: **Rooms and iPads → Guests and rooms**, or `POST /api/rooms` with an admin token.
 2. Open the TV app for that room, note the 4-digit pairing code.
 3. `POST /api/pair` with `roomNumber`, `pairingCode` and `guestDeviceId` — see `README.md`'s Pairing Flow section
    for the full sequence.
@@ -109,7 +109,7 @@ takes effect on their next click.
 
 ## 2. `network-config-service` (port-role → firewall/network config daemon)
 
-This is what the CMS's `/config` → **Network** section talks to. It's not in Docker — it needs
+This is what **Management → Network** in the console talks to. It's not in Docker — it needs
 to run directly on whatever host will actually own the network interfaces.
 
 > **Do not run this on a Linux machine you care about.** On Linux, starting it (as root) applies
@@ -184,7 +184,7 @@ connection shows an "Allow debugging" prompt on the TV that someone has to accep
 allow"). The gateway's ADB key lives in `/var/lib/device-manager/.android`, so it survives
 restarts. Diagnostics tells the admin exactly this when the TV refuses.
 
-**Console:** CMS → *Devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
+**Console:** *Management → All devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
 a detail drawer (overview, control, diagnostics, activity), network discovery and the activity log.
 The *Overview* home shows fleet health and what needs attention.
 
@@ -240,12 +240,12 @@ restores it after a restart, so signed-in guests aren't cut off while it waits f
 it by themselves through DHCP option 114 (RFC 8908) or the port-80 redirect.
 
 **Console:**
-- *Configuration → Guest Wi-Fi → Plans* (IT): speed, devices per guest, length; one plan is the free plan.
-- *Configuration → Guest Wi-Fi → Portal design* (IT): name, logo, photo, colour, font, texts and
+- *Guest gateway → Plans* (IT): speed, devices per guest, length; one plan is the free plan.
+- *Guest gateway → Captive portals* (IT): name, logo, photo, colour, font, texts and
   sign-in options, with a live phone preview.
-- *Operations → Guest Wi-Fi → Access codes* (front desk): create guest codes in batches or one
+- *Guest gateway → Access codes* (front desk): create guest codes in batches or one
   shared code with dates, print cards (2 per row on A4), revoke, add time.
-- *Operations → Guest Wi-Fi → Online devices* and *Usage* (front desk and IT): disconnect a
+- *Guest gateway → Guest devices* and *Usage* (front desk and IT): disconnect a
   device, change its speed, traffic by day, code and device.
 
 ### Running it locally
@@ -277,11 +277,36 @@ that a port re-apply keeps the allowlist. Not yet verified with a real phone on 
 
 ---
 
+### Security gateway (`security-service`)
+
+App control and threat blocking. What it does and its limits: [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md). To see the console page on a Mac, run it without touching the firewall:
+
+```bash
+cd security-service && npm install && npm run build
+SECURITY_DRY_RUN=1 SECURITY_SERVICE_TCP_PORT=4340 SECURITY_SERVICE_SOCKET_PATH=/tmp/security.sock SECURITY_EVENTS_SOCKET_PATH=/tmp/security-events.sock SECURITY_STATE_DIR=/tmp/security-state PORTS_CONFIG_PATH=/nonexistent node dist/index.js
+```
+
+Then start the backend with `SECURITY_SERVICE_URL=http://host.docker.internal:4340`. For real traffic, run `bash test/packets.sh` (needs Docker, about a minute after the first build). The appliance boot test also checks that inspection is off by default, starts for an app rule and stops cleanly.
+
+---
+
+### Status light, ports and reset button (`device-status`)
+
+What it does and how to run it without hardware: [DEVICE_STATUS.md](DEVICE_STATUS.md).
+
 ## 5. The appliance OS image (`os-image/`)
+
+To try it on a spare computer from a USB drive, follow [USB_TEST.md](USB_TEST.md).
 
 This builds an actual bootable Debian 12 disk image — Docker, the whole app stack pre-loaded,
 `network-config-service`, SSH, all baked in — and boots it under QEMU to prove it really works.
-**This is slow** (60–90+ minutes for a full build+boot cycle) and needs specific local tooling.
+
+**Don't build or test it on a Mac if you can avoid it.** An Apple chip has to imitate an Intel one, so a build takes about an hour, and a Docker with little memory can freeze the test. Use a real Intel machine:
+
+- **On GitHub:** push the commit to a branch named `image-test/<anything>`. The [Appliance image](../.github/workflows/image.yml) job builds it, starts it from a USB drive with UEFI, runs every boot check and tries to break in from the guest port. It uses throwaway passwords and doesn't keep the image.
+- **On your own Intel Linux computer** with Docker: run the same `build.sh` command as below. Use this for images with real passwords. Never put those on GitHub, because this repository is public.
+
+For many hotels, don't build one image each. Use the [A/B release](../os-image/ab/README.md): one signed image without passwords, and each hotel's keys are added to its own disk afterwards.
 
 ### Prerequisites
 ```bash
@@ -455,7 +480,7 @@ The appliance installs and enables `casting-backup.timer`. It runs daily at 02:1
 
 ### Backup status and alerts
 
-Open **Overview**, **Operations → System status**, or **Operations → Maintenance** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
+Open **Overview**, **Management → Server details**, or **Management → Backups** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
 
 The appliance writes alerts to the system journal. Use `journalctl -u casting-backup.service -u casting-backup-health.service` for job and alert details. To send alerts to an operations receiver, install `/etc/casting-backup/alerts.example.json` as `/var/lib/casting-backup/alerts.json` with mode 0600. Set a trusted HTTPS receiver URL and its optional bearer token. The appliance POSTs `backup.failed` or `backup.overdue` with a stable event ID and retries unsuccessful delivery on the next check. The receiver can deduplicate using the `Idempotency-Key` header. The dashboard receives only status and times through a read-only mount.
 
@@ -508,7 +533,7 @@ Guests use the room TV remote to send requests to the front desk, set a wake-up 
 
 Pairing a TV to its room:
 
-1. Console → Operations → Room devices → "Pair a TV" on the room's row. The console shows a 6-digit code for 10 minutes.
+1. Console → TV and IPTV → TVs → "Pair a TV" on the room's row. The console shows a 6-digit code for 10 minutes.
 2. On the TV, open the Guest services tile → "Set up this TV", type the code with the number keys and press OK.
 
 An unpaired TV says it isn't set up yet; a paired TV in a vacant room says guest services open at check-in.
@@ -521,6 +546,32 @@ Where staff find things (Operations):
 - Survey: Guest survey (one active survey; each stay can answer it once).
 
 The TV itself rings the wake-up call (on the TV home or any tile screen), so it must be left on overnight; the guest screen says so next to the wake-up call. If nobody answers, the call counts as missed and the console banner appears.
+
+## Local appliance simulator on Docker Desktop
+
+`docker-compose.appliance-local.yml` fills the console pages that need appliance hardware: Chromecasts, TVs, device setup, guest Wi-Fi, threat protection, apps, and ports and light. One container with no network runs the real device manager, guest Wi-Fi, security and device status code. Only their inputs are made up. Everything made up says "Simulated" in its name, notes or version. Do not include this overlay in an appliance release.
+
+It reads the port settings from the gateway simulator, so add it after `docker-compose.network-local.yml`:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.network-local.yml -f docker-compose.appliance-local.yml up -d --build gateway-simulator appliance-local backend
+docker compose -f docker-compose.yml -f docker-compose.network-local.yml -f docker-compose.appliance-local.yml exec -T appliance-local node check.mjs
+```
+
+With your other local overlays, keep the same project name and add this file last.
+
+| Simulated | What you can try |
+| --- | --- |
+| Chromecasts in rooms 101, 201 and 305 | Now playing, stop casting, volume, restart (20 seconds offline). Room 305 has weak Wi-Fi |
+| TVs in rooms 101, 201 and 305 | Room 201 is off. Room 305 is an Android TV with remote keys, logs and a screenshot |
+| One TV nobody has set up | It waits under **Device setup** |
+| Four threats, app use and 6,000 placeholder rules | Block, ignore, isolate and release. A new sample threat is added every 15 minutes |
+| Six ports, status light and internet check | Port details, find this device and the internet test |
+| Guest Wi-Fi | Sign in at [the guest page](http://localhost:5173/?view=portal) and see the device in the console. No firewall is changed |
+
+The simulator changes no room, class or guest record by itself. Actions you take in the console are saved and audited as usual. The console's own firewall and backup checks still say they are not measured, because they need a real appliance.
+
+To start over, remove `appliance-local` and its `appliance-state` volume. To stop using it, stop `appliance-local` and recreate only the backend without this overlay.
 
 ## Local IPTV headend on Docker Desktop
 

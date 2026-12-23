@@ -1,0 +1,106 @@
+import { isDeepStrictEqual } from "node:util";
+import { networks, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
+
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "pool" | "qos" | "preAuthHttps" | "preAuthSites">;
+type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
+const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
+const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
+const BECOMES: Record<string, string> = { WAN: "an internet line", VLAN_TRUNK: "a port for VLANs", SPARE: "unused", MGMT: "the management port" };
+const quoted = (v: string) => "“" + v + "”";
+const same = isDeepStrictEqual;
+const portNo = (p: PortConfig) => "port " + p.portId.slice(4);
+
+/** Every hotel network with the name staff see, matching cms/app/lib/gateway.ts. */
+const nets = (d: PortsConfig): Net[] => networks(d).map((n) => {
+  const port = d.ports.find((p) => n.id.startsWith("vlan") ? p.tags?.some((t) => "vlan" + t.id === n.id) : p.interfaceName === n.id)!;
+  const tag = port.tags?.find((t) => "vlan" + t.id === n.id);
+  return { id: n.id, port: port.portId, vlan: tag?.id, kind: KIND[n.role], settings: tag ?? (port as Settings), name: (tag ?? port).name || (tag ? (n.role === "HOTSPOT" ? "Guest network" : ROLE[n.role]) + " " + tag.id : ROLE[n.role]) };
+});
+const lineName = (p: PortConfig) => p.name || "Internet";
+const list = (v?: string[]) => v?.join(", ") || "none";
+const count = (n: number, one: string) => n + " " + one + (n === 1 ? "" : one.endsWith("s") ? "es" : "s");
+
+function dhcp(now: Settings["pool"], was?: Settings["pool"]) {
+  if (same(now, was)) return [];
+  if (!now) return ["DHCP off"];
+  const range = now.start === was?.start && now.end === was?.end ? [] : ["DHCP " + now.start + " – " + now.end];
+  const more = [
+    ...(same(now.options, was?.options) ? [] : [now.options?.length ? count(now.options.length, "DHCP option") : "no DHCP options"]),
+    ...(same(now.reserved, was?.reserved) ? [] : [now.reserved?.length ? count(now.reserved.length, "reserved address") : "no reserved addresses"]),
+  ];
+  const rest = was && (now.lease !== was.lease || now.domain !== was.domain || !same(now.dns, was.dns)) ? ["DHCP settings"] : [];
+  return [...range, ...more, ...rest];
+}
+function changed(now: Net, was: Net) {
+  const a = now.settings, b = was.settings;
+  return [
+    ...(now.name === was.name ? [] : ["name was " + was.name]), ...(now.kind === was.kind ? [] : ["now a " + now.kind]),
+    ...(a.subnet === b.subnet ? [] : ["network " + b.subnet + " → " + a.subnet]), ...(now.port === was.port ? [] : ["moves to port " + now.port.slice(4)]),
+    ...(!!a.internet === !!b.internet ? [] : ["internet " + (a.internet ? "on" : "off")]), ...dhcp(a.pool, b.pool),
+    ...(same(a.qos, b.qos) ? [] : [a.qos ? "speed budget " + a.qos.downKbps / 1000 + " / " + a.qos.upKbps / 1000 + " Mbps" : "no speed budget"]),
+    ...(same(a.preAuthSites, b.preAuthSites) && same(a.preAuthHttps, b.preAuthHttps) ? [] : ["open before sign-in: " + list([...(a.preAuthSites ?? []), ...(a.preAuthHttps ?? [])])]),
+  ];
+}
+function line(p: PortConfig, was?: PortConfig) {
+  return [
+    ...(same(p.staticWan, was?.staticWan) ? [] : [p.staticWan ? "address " + p.staticWan.address : "address from the provider"]),
+    ...(same(p.uplink, was?.uplink) ? [] : [p.uplink ? "priority " + p.uplink.tier : "no line check"]),
+  ];
+}
+
+/** Items matched by key. The same items in another order are one line, because order decides between policies. */
+function listed<T extends object>(one: string, many: string, was: T[] | undefined, now: T[] | undefined, label: (v: T, i: number) => string, text: (v: T) => string, note?: (v: T, w: T) => string) {
+  const tag = (all: T[] = []) => { const seen = new Map<string, number>(); return all.map((v, i) => { const l = label(v, i), key = "name" in v && v.name ? l : JSON.stringify(v), n = seen.get(key) ?? 0; seen.set(key, n + 1); return { v, l, key: key + "#" + n }; }); };
+  const a = tag(was), b = tag(now), out: string[] = [];
+  for (const x of b) {
+    const y = a.find((v) => v.key === x.key);
+    if (!y) out.push("Add " + one + " " + x.l + text(x.v));
+    else if (!same(x.v, y.v)) out.push("Change " + one + " " + x.l + (note?.(x.v, y.v) ?? text(x.v)));
+  }
+  for (const y of a) if (!b.some((v) => v.key === y.key)) out.push("Remove " + one + " " + y.l);
+  const kept = (l: typeof a, o: typeof a) => l.filter((x) => o.some((y) => y.key === x.key)).map((x) => x.key);
+  if (!same(kept(a, b), kept(b, a))) out.push("Change the order of " + many);
+  return out;
+}
+
+/** One plain line for each change, for the review before applying and for the change history. Never includes keys. */
+export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
+  const before = nets(was), after = nets(now), out: string[] = [];
+  const place = (n: Net) => " (" + (n.vlan === undefined ? "port " + n.port.slice(4) : "VLAN " + n.vlan) + ", " + n.settings.subnet + ")";
+  const lines = now.ports.filter((p) => p.role === "WAN");
+  const named = (id: string) => after.find((n) => n.id === id)?.name ?? before.find((n) => n.id === id)?.name ?? (lines.find((p) => p.interfaceName === id || p.portId === id) ? "internet" : id);
+  const service = (r: { protocol?: string; port?: number; portEnd?: number }) => !r.protocol || r.protocol === "any" ? "" : ", " + r.protocol.toUpperCase() + (r.port ? " " + r.port + (r.portEnd ? "–" + r.portEnd : "") : "");
+
+  now.ports.forEach((p, i) => {
+    const o = was.ports[i], roleChanged = p.role !== o?.role;
+    if (roleChanged && BECOMES[p.role]) { const extra = p.role === "WAN" ? line(p) : []; out.push("Port " + p.portId.slice(4) + " becomes " + BECOMES[p.role] + (extra.length ? ". " + (extra.join(", ")[0].toUpperCase() + extra.join(", ").slice(1)) : "")); }
+    else if (p.role === "WAN" && !same(p, o)) out.push("Change " + lineName(p) + " (" + portNo(p) + "): " + ([...(lineName(p) === lineName(o) ? [] : ["name was " + lineName(o)]), ...line(p, o)].join(", ") || "settings"));
+    for (const n of after.filter((v) => v.port === p.portId)) {
+      const m = before.find((v) => v.id === n.id);
+      if (!m) { const d = dhcp(n.settings.pool); out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
+      else { const c = changed(n, m); if (c.length) out.push("Change " + n.name + ": " + c.join(", ")); }
+    }
+    for (const n of before.filter((v) => v.port === p.portId && !after.some((x) => x.id === v.id))) out.push("Remove " + n.name + place(n));
+    if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "VLAN_TRUNK"].includes(p.role) && p.name !== o.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
+  });
+  out.push(
+    ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
+    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r))),
+    ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list(l.entries)),
+    ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
+    ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : "") + service(r) + " uses " + (now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
+    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + f.protocol.toUpperCase() + " " + f.port + " → " + f.to + ":" + f.toPort + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet")),
+  );
+  if (!same(now.vpn, was.vpn)) {
+    if (!now.vpn) out.push("Turn the VPN off and remove every profile");
+    else {
+      if (!was.vpn) out.push("Turn the VPN on (port " + now.vpn.port + ")");
+      else if (was.vpn.port !== now.vpn.port || was.vpn.subnet !== now.vpn.subnet) out.push("Change the VPN: port " + now.vpn.port + ", addresses " + now.vpn.subnet);
+      const reach = (v: { access: string[] }) => ": reaches " + list(v.access.map(named)), key = (v: { publicKey: string; access: string[] }, w: { publicKey: string }) => (v.publicKey === w.publicKey ? reach(v) : ": new key");
+      out.push(...listed("VPN profile", "VPN profiles", was.vpn?.staff, now.vpn.staff, (v) => quoted(v.name), reach, key), ...listed("linked site", "linked sites", was.vpn?.sites, now.vpn.sites, (v) => quoted(v.name), (v) => ": " + list(v.networks), (v, w) => (v.publicKey === w.publicKey ? ": " + list(v.networks) : ": new key")));
+    }
+  }
+  if (!same(now.guestDns?.servers ?? [], was.guestDns?.servers ?? [])) out.push("Guest name servers: " + (now.guestDns?.servers?.join(", ") || "the internet line’s own"));
+  out.push(...listed("hotel name", "hotel names", was.guestDns?.names, now.guestDns?.names, (n) => n.name, (n) => " → " + n.address));
+  return out;
+}

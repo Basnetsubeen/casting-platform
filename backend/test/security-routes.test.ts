@@ -1,0 +1,59 @@
+import { createServer, type Server } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { registerSecurityRoutes } from "../src/security-routes.js";
+import { buildTestApp as buildBase } from "./helpers.js";
+
+let dir: string, socketPath: string, server: Server | undefined, seen: string[];
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "sec-routes-"));
+  socketPath = path.join(dir, "security.sock");
+  seen = [];
+});
+afterEach(async () => {
+  if (server) { server.closeAllConnections(); await new Promise<void>((r) => server!.close(() => r())); }
+  server = undefined;
+  await rm(dir, { recursive: true, force: true });
+});
+const listen = () => new Promise<void>((r) => {
+  server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d)).on("end", () => {
+      seen.push(`${req.method} ${req.url} ${body}`);
+      const refused = body.includes("nope");
+      res.writeHead(refused ? 400 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(refused ? { message: "Unknown app" } : req.url === "/events" ? { threats: [], apps: [] } : { state: "running" }));
+    });
+  }).listen(socketPath, r);
+});
+const build = () => buildBase((app) => registerSecurityRoutes(app, { socketPath }));
+
+describe("security routes", () => {
+  it("need network.manage", async () => {
+    const { app, tokenFor } = await build();
+    const { token } = await tokenFor("FRONT_DESK");
+    for (const [method, url] of [["GET", "/api/security"], ["PUT", "/api/security/policy"], ["POST", "/api/security/rules/update"],
+      ["POST", "/api/security/isolate"], ["DELETE", "/api/security/isolate/02:00:00:00:00:01"]] as const) {
+      expect((await app.inject({ method, url })).statusCode).toBe(401);
+      expect((await app.inject({ method, url, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+    }
+  });
+  it("pass the service's answers and refusals through", async () => {
+    await listen();
+    const { app, tokenFor } = await build();
+    const headers = { authorization: `Bearer ${(await tokenFor("IT_TECHNICIAN")).token}` };
+    expect((await app.inject({ url: "/api/security", headers })).json()).toEqual({ status: { state: "running" }, events: { threats: [], apps: [] } });
+    const bad = await app.inject({ method: "PUT", url: "/api/security/policy", headers, payload: { networks: { port2: { apps: ["nope"] } } } });
+    expect([bad.statusCode, bad.json().message]).toEqual([400, "Unknown app"]);
+    await app.inject({ method: "DELETE", url: "/api/security/isolate/02:00:00:00:00:01", headers });
+    await app.inject({ method: "DELETE", url: "/api/security/isolate/..%2f..%2fpolicy", headers });
+    expect(seen.slice(-2)).toEqual(["DELETE /isolate/02%3A00%3A00%3A00%3A00%3A01 ", "DELETE /isolate/..%2F..%2Fpolicy "]);
+  });
+  it("say so when the service is not running", async () => {
+    const { app, tokenFor } = await build();
+    const res = await app.inject({ url: "/api/security", headers: { authorization: `Bearer ${(await tokenFor("IT_TECHNICIAN")).token}` } });
+    expect([res.statusCode, res.json().message]).toEqual([502, "The security service isn't running."]);
+  });
+});

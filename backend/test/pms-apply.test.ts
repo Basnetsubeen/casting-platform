@@ -3,8 +3,8 @@ import { PmsApplier } from "../src/pms/apply.js";
 import { MemoryPmsStore } from "../src/pms/store.js";
 import type { PmsEventBody, PmsGuest } from "../src/pms/types.js";
 
-const subin: PmsGuest = { title: "Mr", firstName: "Subin", lastName: "Basnet", language: "EN", vip: null };
-const checkIn = (room: string, reservationId: string, guest: PmsGuest = subin): PmsEventBody => ({
+const sam: PmsGuest = { title: "Mr", firstName: "Sam", lastName: "Taylor", language: "EN", vip: null };
+const checkIn = (room: string, reservationId: string, guest: PmsGuest = sam): PmsEventBody => ({
   type: "checkIn", room, reservationId, guest, arrival: null, departure: "2026-12-10T11:00:00Z",
 });
 
@@ -20,7 +20,7 @@ beforeEach(() => {
   applier = new PmsApplier(
     store,
     {
-      endStay: async (r) => { if (failHooks) throw new TypeError("boom Basnet"); calls.endStay.push(r); },
+      endStay: async (r) => { if (failHooks) throw new TypeError("boom Taylor"); calls.endStay.push(r); },
       rotatePairing: async (r) => { calls.rotate.push(r); },
     },
     async () => ({ nameFormat: "{TITLE} {First} {LAST}", ignoreZeros: true }),
@@ -35,7 +35,7 @@ const manual = (n: string, name: string) =>
 describe("PmsApplier", () => {
   it("checks a guest in with the hotel's name format", async () => {
     await applier.apply(checkIn("101", "R1"));
-    expect(room("101")).toMatchObject({ guestDisplayName: "MR Subin BASNET", guestSource: "PMS", reservationId: "R1", guestLastName: "Basnet" });
+    expect(room("101")).toMatchObject({ guestDisplayName: "MR Sam TAYLOR", guestSource: "PMS", reservationId: "R1", guestLastName: "Taylor" });
     expect(room("101").guestDeparture?.toISOString()).toBe("2026-12-10T11:00:00.000Z");
     expect(store.events.at(-1)).toMatchObject({ type: "checkIn", room: "101", reservationId: "R1", result: "APPLIED" });
   });
@@ -62,7 +62,7 @@ describe("PmsApplier", () => {
 
   it("a new reservation in an occupied room ends the old stay first", async () => {
     await applier.apply(checkIn("101", "R1"));
-    await applier.apply(checkIn("101", "R2", { ...subin, lastName: "Other" }));
+    await applier.apply(checkIn("101", "R2", { ...sam, lastName: "Other" }));
     expect(calls.endStay).toEqual(["101"]);
     expect(room("101").reservationId).toBe("R2");
   });
@@ -82,22 +82,22 @@ describe("PmsApplier", () => {
 
   it("a surname change ends the room's Wi-Fi stay", async () => {
     await applier.apply(checkIn("101", "R1"));
-    await applier.apply({ type: "guestChange", room: "101", reservationId: "R1", guest: { ...subin, lastName: "Smith" } });
-    expect(room("101").guestDisplayName).toBe("MR Subin SMITH");
+    await applier.apply({ type: "guestChange", room: "101", reservationId: "R1", guest: { ...sam, lastName: "Smith" } });
+    expect(room("101").guestDisplayName).toBe("MR Sam SMITH");
     expect(calls.endStay).toEqual(["101"]);
   });
 
   it("a first-name-only change doesn't end the stay", async () => {
     await applier.apply(checkIn("101", "R1"));
-    await applier.apply({ type: "guestChange", room: "101", reservationId: "R1", guest: { ...subin, firstName: "Sub" } });
-    expect(room("101").guestDisplayName).toBe("MR Sub BASNET");
+    await applier.apply({ type: "guestChange", room: "101", reservationId: "R1", guest: { ...sam, firstName: "Sub" } });
+    expect(room("101").guestDisplayName).toBe("MR Sub TAYLOR");
     expect(calls.endStay).toEqual([]);
   });
 
   it("moves a guest to the new room", async () => {
     await applier.apply(checkIn("101", "R1"));
     await applier.apply({ type: "roomMove", fromRoom: "101", toRoom: "205", reservationId: "R1" });
-    expect(room("205")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Subin BASNET", guestSource: "PMS" });
+    expect(room("205")).toMatchObject({ reservationId: "R1", guestDisplayName: "MR Sam TAYLOR", guestSource: "PMS" });
     expect(room("205").guestDeparture?.toISOString()).toBe("2026-12-10T11:00:00.000Z");
     expect(room("101")).toMatchObject({ reservationId: null, guestDisplayName: null });
     expect(calls).toEqual({ endStay: ["101"], rotate: ["101"] });
@@ -182,7 +182,7 @@ describe("PmsApplier", () => {
     expect(store.events.at(-1)).toMatchObject({ result: "ERROR", note: "failed: TypeError" });
     expect(room("101").reservationId).toBe("R1");
     failHooks = false;
-    await applier.apply(checkIn("101", "R2", { ...subin, lastName: "Other" }));
+    await applier.apply(checkIn("101", "R2", { ...sam, lastName: "Other" }));
     expect(calls.endStay).toEqual(["101"]);
     expect(room("101").reservationId).toBe("R2");
   });
@@ -216,10 +216,10 @@ describe("PmsApplier", () => {
 
   it("a room move into an occupied room ends that room's stay first", async () => {
     await applier.apply(checkIn("101", "R1"));
-    await applier.apply(checkIn("205", "R5", { ...subin, lastName: "Other" }));
+    await applier.apply(checkIn("205", "R5", { ...sam, lastName: "Other" }));
     await applier.apply({ type: "roomMove", fromRoom: "101", toRoom: "205", reservationId: "R1" });
     expect(calls.endStay).toEqual(["205", "101"]);
-    expect(room("205")).toMatchObject({ reservationId: "R1", guestLastName: "Basnet" });
+    expect(room("205")).toMatchObject({ reservationId: "R1", guestLastName: "Taylor" });
   });
 
   it("a check-in replaces a manual guest and ends their stay", async () => {
@@ -302,7 +302,7 @@ describe("PmsApplier", () => {
     );
     await Promise.all([
       slow.apply(checkIn("101", "R1")),
-      slow.apply(checkIn("101", "R2", { ...subin, lastName: "Other" })),
+      slow.apply(checkIn("101", "R2", { ...sam, lastName: "Other" })),
       slow.apply({ type: "checkOut", room: "101", reservationId: "R2" }),
     ]);
     expect(results()).toEqual(["APPLIED", "APPLIED", "APPLIED"]);
@@ -311,11 +311,11 @@ describe("PmsApplier", () => {
 
   it("logs no guest names", async () => {
     await applier.apply(checkIn("101", "R1"));
-    await applier.apply({ type: "guestChange", room: "101", reservationId: "R1", guest: { ...subin, lastName: "Basnet-Smith" } });
+    await applier.apply({ type: "guestChange", room: "101", reservationId: "R1", guest: { ...sam, lastName: "Taylor-Smith" } });
     await applier.apply({ type: "roomMove", fromRoom: "101", toRoom: "205", reservationId: "R1" });
     failHooks = true;
     await applier.apply({ type: "checkOut", room: "205", reservationId: "R1" });
     expect(store.events.length).toBeGreaterThan(3);
-    for (const e of store.events) expect(JSON.stringify(e)).not.toMatch(/Basnet|Subin/i);
+    for (const e of store.events) expect(JSON.stringify(e)).not.toMatch(/Taylor|Sam/i);
   });
 });

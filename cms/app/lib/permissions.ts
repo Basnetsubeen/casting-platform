@@ -35,6 +35,8 @@ export const ROLE_DESCRIPTION: Record<Role, string> = {
 // Mirrors SITE_RIGHTS in backend/src/permissions.ts, in the same order.
 export const SITE_RIGHTS = [
   ["site.devices.view", "See TVs, Chromecasts and rooms"],
+  ["site.devices.check", "Check a TV or Chromecast that isn’t working"],
+  ["site.devices.restart", "Restart a TV or Chromecast"],
   ["site.guests.view", "See guest devices"],
   ["site.wifi.bandwidth", "Change guest bandwidth"],
   ["site.wifi.codes", "Create and revoke access codes"],
@@ -44,6 +46,15 @@ export const SITE_RIGHTS = [
   ["site.content.portal", "Edit the guest landing page"],
 ] as const;
 export type SiteRight = (typeof SITE_RIGHTS)[number][0];
+
+/** Starting points for a hotel's own staff. Every right can still be changed by hand. */
+export const SITE_ROLES: [name: string, rights: SiteRight[]][] = [
+  ["View only", ["site.devices.view"]],
+  ["Front desk", ["site.devices.view", "site.devices.check", "site.guests.view", "site.wifi.bandwidth", "site.wifi.codes"]],
+  ["Hotel IT", ["site.devices.view", "site.devices.check", "site.devices.restart", "site.guests.view", "site.wifi.bandwidth", "site.wifi.codes", "site.network.allowlist"]],
+  ["Marketing", ["site.content.tv", "site.content.cast", "site.content.portal"]],
+  ["Hotel manager", SITE_RIGHTS.map(([r]) => r)],
+];
 
 export type PublicUser = {
   fleetHotels?: string[];
@@ -67,19 +78,3 @@ export type PublicUser = {
   passwordLogin?: boolean;
   ssoLinked?: boolean;
 };
-
-export type Workspace = "overview" | "devices" | "operations" | "content" | "configuration";
-
-/** A workspace is shown when the user has any one of these. */
-export const WORKSPACE_PERMISSIONS: Record<Workspace, Permission[]> = {
-  overview: [],
-  devices: ["devices.view"],
-  operations: ["system.view", "guests.manage"],
-  content: ["content.manage"],
-  configuration: ["config.manage", "network.manage", "users.manage"],
-};
-
-export function canOpen(user: PublicUser | null, workspace: Workspace): boolean {
-  const needed = WORKSPACE_PERMISSIONS[workspace];
-  return needed.length === 0 || needed.some((p) => user?.permissions.includes(p));
-}

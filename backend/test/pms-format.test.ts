@@ -2,13 +2,13 @@ import { describe, it, expect } from "vitest";
 import { formatName, welcomeSentence, roomKey } from "../src/pms/format.js";
 
 describe("formatName", () => {
-  const g = { title: "Mr", firstName: "subin", lastName: "Basnet" };
+  const g = { title: "Mr", firstName: "sam", lastName: "Taylor" };
   it("formats tokens", () => {
-    expect(formatName("{TITLE} {First} {LAST}", g)).toBe("MR Subin BASNET");
-    expect(formatName("{title} {FIRST} {Last}", g)).toBe("mr SUBIN Basnet");
+    expect(formatName("{TITLE} {First} {LAST}", g)).toBe("MR Sam TAYLOR");
+    expect(formatName("{title} {FIRST} {Last}", g)).toBe("mr SAM Taylor");
   });
   it("drops missing parts without stray spaces", () => {
-    expect(formatName("{TITLE} {First} {LAST}", { ...g, title: null })).toBe("Subin BASNET");
+    expect(formatName("{TITLE} {First} {LAST}", { ...g, title: null })).toBe("Sam TAYLOR");
     expect(formatName("{TITLE} {First} {LAST}", { title: "  ", firstName: " a " })).toBe("A");
   });
   it("capitalises title and word parts", () => {
@@ -18,13 +18,13 @@ describe("formatName", () => {
     expect(formatName("{LAST}", { lastName: "müller" })).toBe("MÜLLER");
   });
   it("leaves unknown tokens", () => {
-    expect(formatName("{Nope} {First}", g)).toBe("{Nope} Subin");
+    expect(formatName("{Nope} {First}", g)).toBe("{Nope} Sam");
   });
 });
 
 describe("welcomeSentence", () => {
   it("fills name and hotel", () => {
-    expect(welcomeSentence("Welcome {Name}", "MR Subin BASNET", "Lumen")).toBe("Welcome MR Subin BASNET");
+    expect(welcomeSentence("Welcome {Name}", "MR Sam TAYLOR", "Lumen")).toBe("Welcome MR Sam TAYLOR");
     expect(welcomeSentence("Welcome to {Hotel}, {Name}", "Ann", "Lumen")).toBe("Welcome to Lumen, Ann");
   });
   it("inserts $ patterns in names literally", () => {

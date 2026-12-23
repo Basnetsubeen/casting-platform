@@ -2,13 +2,13 @@
 
 ## Changes available for local testing
 
-Open [Connection activity](http://localhost:3000/management?section=wifi-activity) in Operations → Guest Wi-Fi. Use the Wi-Fi and Casting selectors, choose 7, 14, 30 or 90 days, then select a day. A CSV includes both series. Counts are UTC days of retained property records. Refresh to pick up recent traffic. A session can include multiple visits. A pairing record begins after code validation. An attempt that ends in under 30 seconds is a troubleshooting lead. It cannot establish a playback failure or guest satisfaction. The aggregate CSV omits pass codes, usernames and network addresses.
+Open [Connection activity](http://localhost:3000/gateway/activity) under **Guest gateway → Sign-in activity**. Use the Wi-Fi and Casting selectors, choose 7, 14, 30 or 90 days, then select a day. A CSV includes both series. Counts are UTC days of retained property records. Refresh to pick up recent traffic. A session can include multiple visits. A pairing record begins after code validation. An attempt that ends in under 30 seconds is a troubleshooting lead. It cannot establish a playback failure or guest satisfaction. The aggregate CSV omits pass codes, usernames and network addresses.
 
 For a function, an IT technician or administrator sets the total event bandwidth budget in Mbps. Enable code sign-in and provide an active plan. Front desk staff enter dates in the browser's time zone, name the event, choose the plan and preview a device count. Overlapping bookings consume downstream and upstream capacity independently. Issuing a pass checks capacity again in a serializable transaction. The resulting timed pass uses the existing portal and can be printed or revoked in Access codes. Guest access still depends on a commissioned gateway.
 
 The budget is a planning limit for the event planner. Other shared passes are counted, but the regular code editor, later plan changes and edits to the budget can bypass the limit. No bandwidth is reserved on a switch or WAN. Account separately for normal guest traffic and backhaul headroom. Avoid entering guest details in event names.
 
-[Service containers](http://localhost:3000/management?section=service-containers) provides private, per-service controls. See the [deployment guide](SERVICE_CONTAINERS.md).
+[Service containers](http://localhost:3000/management/services) provides private, per-service controls. See the [deployment guide](SERVICE_CONTAINERS.md).
 
 ## Reference review
 

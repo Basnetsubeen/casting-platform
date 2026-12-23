@@ -42,7 +42,7 @@ it("pins probes, isolates guest networks and blocks the selected service through
   }
   const rules = generateNftablesRuleset(c, z);
   expect(rules).toContain('iifname "port6" oifname "port2" drop');
-  expect(rules.match(/tcp dport 445 drop/g)).toHaveLength(2);
+  expect(rules.match(/tcp dport 445 counter drop/g)).toHaveLength(2);
   expect(rules.match(/masquerade/g)).toHaveLength(2);
 });
 it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () => {
@@ -65,11 +65,17 @@ it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () =
 });
 function fixture() {
   let table = "";
+  let policy: string[] = [];
   const writes: string[] = [];
   const failures = new Set<string>();
   const runner = {
     run: async (cmd: string, args: string[]) => {
       const command = [cmd, ...args].join(" ");
+      if (args[1] === "rule") {
+        if (args[2] === "flush") policy = [];
+        if (args[2] === "add") policy.push(command.replace("ip -4 rule add ", ""));
+        return { stdout: policy.join("\n"), stderr: "" };
+      }
       if (args.includes("replace") || args.includes("flush")) {
         writes.push(command);
         table = args.includes("flush") ? "" : command;
@@ -92,6 +98,8 @@ function fixture() {
   };
   return {
     writes,
+    policy: () => policy,
+    losePolicy: () => { policy = []; },
     tick,
     failures,
     c,
@@ -121,6 +129,22 @@ it("weights paths, repairs route loss, damps flapping and removes its default on
   await manager.refresh(defaultPortsConfig());
   expect(writes.at(-1)).toContain("flush exact default proto 196");
   expect(manager.snapshot().links).toHaveLength(0);
+});
+it("routes marked connections to their own line only while it is healthy, and repairs the rules", async () => {
+  const { tick, failures, policy, losePolicy, manager } = fixture();
+  await tick();
+  const line = (n: number) => `priority ${12310 + n} fwmark 0x0${n}000000/0x07000000 lookup ${12400 + n} proto 196`;
+  const inside = "priority 12300 lookup main suppress_prefixlength 0 proto 196";
+  expect(policy()).toEqual([inside, line(1), line(4)]);
+  failures.add("port4");
+  await tick();
+  await tick();
+  expect(policy()).toEqual([inside, line(1)]);
+  losePolicy();
+  await tick();
+  expect(policy()).toEqual([inside, line(1)]);
+  await manager.refresh(defaultPortsConfig());
+  expect(policy()).toEqual([]);
 });
 it("keeps a higher tier on standby and withdraws the last failed path", async () => {
   const { c, tick, failures, writes } = fixture();
@@ -182,7 +206,7 @@ it("withdraws on carrier loss in one sample and preserves the route on sampler f
   const manager = new Uplinks(
     {
       run: async (_, args) => {
-        writes.push(args.join(" "));
+        if (args[1] === "route") writes.push(args.join(" "));
         return { stdout: "", stderr: "" };
       },
     },
@@ -242,4 +266,12 @@ it("revalidates changes outside the WAN ports before sampling", async () => {
   await expect(tick()).rejects.toThrow("Invalid multi-WAN configuration");
   expect(manager.snapshot().links.every((r) => r.active)).toBe(true);
   expect(writes).toHaveLength(1);
+});
+
+it("takes a line out of service when it answers too slowly, and still shows the reading", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  const manager = new Uplinks({ run: async () => ({ stdout: "", stderr: "" }) }, async (ports) => ports.map((p) => (p.portId === "port1" ? 250 : 15)));
+  await manager.refresh(c);
+  expect(manager.snapshot().links.map((l) => [l.id, l.healthy, l.latency])).toEqual([["port1", false, 250], ["port4", true, 15]]);
 });

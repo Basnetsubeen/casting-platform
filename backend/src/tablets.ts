@@ -1,7 +1,7 @@
 import {mediaPolicy,roomMedia} from "./fleet/editions.js";
 import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -34,6 +34,13 @@ const action = z.object({ stay: z.guid(), command: request }).strict();
 // The iPad rings from wakeAt alone, so hand it the next ring time and nothing once answered.
 const ring = (call: { at: Date; snoozedUntil: Date | null; answeredAt: Date | null } | null) =>
   call && !call.answeredAt ? (call.snoozedUntil ?? call.at) : null;
+const SETUP_ID = "tablet-setup";
+const serial = z.string().max(80).transform((s) => s.replace(/\s+/g, "").toUpperCase()).pipe(z.string().regex(/^[A-Z0-9]{8,20}$/, "Enter the iPad's serial number"));
+const expectedTablet = z.object({ roomNumber: z.string().trim().min(1, "Enter a room").max(20), serial }).strict();
+const label = z.string().trim().max(60).regex(/^[A-Za-z0-9 ,.()_-]*$/);
+const claim = z.object({ key: z.string().min(1).max(64), serial, model: label.optional(), system: label.optional() }).strict();
+const noSetup = { serial: null, setupUntil: null, model: null, system: null };
+const cookie = (token: string) => "hotelTablet=" + token + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000";
 const fields = { id: true, title: true, createdAt: true, doneAt: true };
 const tokenFor = (req: FastifyRequest) => {
   const value = req.headers.cookie?.match(/(?:^|; *)hotelTablet=([a-f0-9]{64})(?:;|$)/)?.[1];
@@ -65,7 +72,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/ops/tablets", { preHandler: requirePermission("guests.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const rooms = await db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" },
-      select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true } },
+      select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true, serial: true, setupUntil: true, model: true, system: true } },
         wakeUpCall: { select: { at: true, setBy: true, snoozedUntil: true, answeredAt: true } },
         tvs: { orderBy: { createdAt: "asc" }, select: { id: true, label: true, pairedAt: true, lastSeen: true, tokenHash: true } },
         requests: { where: { doneAt: null }, select: fields, orderBy: { createdAt: "asc" } } } });
@@ -83,10 +90,44 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     reply.header("Cache-Control", "no-store");
     return { code, codeUntil };
   });
+  // One key per hotel, given to its iPads by device management. A new key stops the old one.
+  app.post("/api/ops/tablets/setup-key", { preHandler: requirePermission("tablets.manage") }, async (_req, reply) => {
+    const key = randomBytes(24).toString("base64url");
+    const payload = { hash: hash(key) };
+    await db.siteConfig.upsert({ where: { id: SETUP_ID }, create: { id: SETUP_ID, payload }, update: { payload } });
+    reply.header("Cache-Control", "no-store");
+    return { key };
+  });
+  app.post("/api/ops/tablets/expected", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
+    const parsed = z.object({ items: z.array(z.unknown()).min(1).max(1000) }).strict().safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Add at least one iPad.");
+    const errors: { row: number; message: string }[] = [];
+    let added = 0;
+    for (const [i, item] of parsed.data.items.entries()) {
+      const fail = (message: string) => void errors.push({ row: i + 1, message });
+      const v = expectedTablet.safeParse(item);
+      if (!v.success) { fail(v.error.issues[0].message); continue; }
+      const { roomNumber, serial } = v.data;
+      const taken = await db.roomTablet.findFirst({ where: { serial, room: { roomNumber: { not: roomNumber } } }, select: { room: { select: { roomNumber: true } } } });
+      if (taken) { fail(`Already entered for room ${taken.room.roomNumber}.`); continue; }
+      const room = await db.room.findUnique({ where: { roomNumber } });
+      if (!room?.isActive) { fail(`Room ${roomNumber} doesn't exist. Add it under Guests and rooms first.`); continue; }
+      // The room's current iPad keeps working until the new one claims the room.
+      const values = { serial, setupUntil: new Date(Date.now() + 30 * 86_400_000) };
+      await db.roomTablet.upsert({ where: { roomId: room.id }, create: { roomId: room.id, ...values }, update: values });
+      added++;
+    }
+    return { added, errors };
+  });
+  app.delete("/api/ops/tablets/:room/expected", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
+    const roomNumber = (req.params as { room: string }).room;
+    await db.roomTablet.updateMany({ where: { room: { roomNumber }, setupUntil: { not: null } }, data: { serial: null, setupUntil: null } });
+    return reply.code(204).send();
+  });
   app.delete("/api/ops/tablets/:room", { preHandler: requirePermission("tablets.manage") }, async (req, reply) => {
     const roomNumber = (req.params as { room: string }).room;
     await db.roomTablet.updateMany({ where: { room: { roomNumber } },
-      data: { tokenHash: null, lastSeen: null, codeHash: null, codeUntil: null } });
+      data: { tokenHash: null, lastSeen: null, codeHash: null, codeUntil: null, ...noSetup } });
     return reply.code(204).send();
   });
   app.post("/api/ops/room-requests/:id/complete", { preHandler: requirePermission("guests.manage") }, async (req, reply) => {
@@ -103,14 +144,35 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const token = randomBytes(32).toString("hex");
     const result = parsed.success && await db.roomTablet.updateMany({
       where: { codeHash: hash(parsed.data.code), codeUntil: { gt: new Date() }, room: { isActive: true } },
-      data: { codeHash: null, codeUntil: null, tokenHash: hash(token), lastSeen: new Date() },
+      data: { codeHash: null, codeUntil: null, tokenHash: hash(token), lastSeen: new Date(), ...noSetup },
     });
     if (!result || !result.count) {
       attempts.fail(req.ip);
       return reply.badRequest("The setup code is invalid, used or expired.");
     }
     reply.header("Cache-Control", "no-store");
-    reply.header("Set-Cookie", "hotelTablet=" + token + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000");
+    reply.header("Set-Cookie", cookie(token));
+    return reply.code(204).send();
+  });
+
+  app.post("/api/tablet/setup", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel tablet network.");
+    if (attempts.blocked(req.ip)) return reply.tooManyRequests("Try again in a minute.");
+    const parsed = claim.safeParse(req.body);
+    const saved = parsed.success && z.object({ hash: z.string().length(64) }).safeParse((await db.siteConfig.findUnique({ where: { id: SETUP_ID } }))?.payload);
+    if (!parsed.success || !saved || !saved.success || !timingSafeEqual(Buffer.from(hash(parsed.data.key)), Buffer.from(saved.data.hash))) {
+      attempts.fail(req.ip);
+      return reply.forbidden("This iPad's setup key isn't valid.");
+    }
+    const token = randomBytes(32).toString("hex");
+    const { model, system } = parsed.data;
+    const { count } = await db.roomTablet.updateMany({
+      where: { serial: parsed.data.serial, setupUntil: { gt: new Date() }, room: { isActive: true } },
+      data: { setupUntil: null, codeHash: null, codeUntil: null, tokenHash: hash(token), lastSeen: new Date(), model: model ?? null, system: system ?? null },
+    });
+    if (!count) return reply.notFound("This iPad isn't waiting for a room.");
+    reply.header("Set-Cookie", cookie(token));
     return reply.code(204).send();
   });
 

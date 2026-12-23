@@ -202,3 +202,42 @@ it("does not report connecting or invalid PMS states and unseen devices as healt
     expect((await inspect()).services[0].state).toBe("up");
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+it("reports traffic inspection without naming devices, and never calls it healthy while off or starting", async () => {
+  let status: Record<string, unknown> = { state: "off", error: null, infected: 0, rules: { error: null } };
+  const server = createServer((_req, res) => res.end(JSON.stringify({ ...status, isolated: [{ mac: "02:00:00:00:00:50" }] })));
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const db = { iptvChannel:{findMany:async()=>[]}, roomTablet:{count:async()=>0}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
+    const sample = async (change = {}) => {
+      status = { ...status, ...change };
+      const result = await collect(db, noHealth, [{ name:"security-service", url, path:"/status" }], Date.now());
+      expect(JSON.stringify(result)).not.toContain("02:00");
+      return result;
+    };
+    expect((await sample()).services[0]).toMatchObject({ state: "unknown", detail: "Inspection is off" });
+    const starting = await sample({ state: "starting" });
+    expect(starting.services[0].state).toBe("unknown");
+    expect(starting.skipped).toContain("service:security-service");
+    expect((await sample({ state: "running" })).services[0].state).toBe("up");
+    expect((await sample({ infected: 2 })).services[0]).toMatchObject({ state: "warning", detail: expect.stringContaining("2 devices") });
+    expect((await sample({ infected: 0, rules: { error: "Update failed" } })).services[0].state).toBe("warning");
+    expect((await sample({ state: "down" })).services[0].state).toBe("down");
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("the device's own checks alert on ports, heat and the internet, and leave the rest to their own alerts", async () => {
+  let problems: { id: string; level: string; what: string }[] = [];
+  const server = createServer((_req, res) => res.setHeader("content-type", "application/json").end(JSON.stringify({ light: { state: "x" }, problems })));
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const db = { iptvChannel:{findMany:async()=>[]}, roomTablet:{count:async()=>0}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
+    const sample = async (next: typeof problems) => { problems = next; return (await collect(db, noHealth, [{ name:"device-status", url, path:"/status" }], Date.now())).services[0]; };
+    expect(await sample([])).toMatchObject({ name: "Device and ports", state: "up" });
+    expect(await sample([{ id: "port:port5", level: "attention", what: "Port 5: Slow link at 100 Mbps" }])).toMatchObject({ state: "warning", detail: "Port 5: Slow link at 100 Mbps. Open Configuration, Device and ports." });
+    expect((await sample([{ id: "port:port3", level: "fault", what: "Port 3: No cable" }, { id: "internet", level: "offline", what: "The internet doesn’t answer" }])).state).toBe("down");
+    expect((await sample([{ id: "service:cms", level: "attention", what: "The staff console has stopped" }, { id: "firewall", level: "alarm", what: "Firewall" }])).state).toBe("up");
+  } finally { server.closeAllConnections(); server.close(); }
+});

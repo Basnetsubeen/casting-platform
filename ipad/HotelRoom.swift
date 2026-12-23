@@ -23,7 +23,7 @@ final class HotelRoomApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-final class RoomController: UIViewController, WKNavigationDelegate {
+final class RoomController: UIViewController, WKNavigationDelegate, URLSessionTaskDelegate {
     private var browser: WKWebView?
     private var endpoint: URL?
     private var retry: Timer?
@@ -51,6 +51,39 @@ final class RoomController: UIViewController, WKNavigationDelegate {
               origin.user == nil, origin.password == nil, origin.query == nil, origin.fragment == nil,
               ["", "/"].contains(origin.path) else { return nil }
         return origin.appendingPathComponent("tablet")
+    }
+
+    /// Device management supplies the serial number and the hotel's setup key. Without both, staff enter a code instead.
+    private func claimRoom(at endpoint: URL, then open: @escaping () -> Void) {
+        let settings = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed")
+        guard let serial = settings?["SerialNumber"] as? String, let key = settings?["SetupKey"] as? String,
+              !serial.isEmpty, !key.isEmpty else { return open() }
+        var system = utsname()
+        uname(&system)
+        let model = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let url = endpoint.deletingLastPathComponent().appendingPathComponent("casting-api/api/tablet/setup")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "key": key, "serial": serial, "model": model, "system": "iPadOS " + UIDevice.current.systemVersion
+        ])
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
+        session.dataTask(with: request) { _, response, _ in
+            session.finishTasksAndInvalidate()
+            // Any other answer means this iPad already has its room or was not entered. The page then shows which.
+            guard let response = response as? HTTPURLResponse, response.statusCode == 204,
+                  let header = response.value(forHTTPHeaderField: "Set-Cookie"),
+                  let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: endpoint)
+                    .first(where: { $0.name == "hotelTablet" && $0.isSecure }) else { return open() }
+            WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie, completionHandler: open)
+        }.resume()
+    }
+
+    /// The setup key goes only to the configured hotel address.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 
     @objc private func configurationChanged(_ notification: Notification) {
@@ -90,7 +123,10 @@ final class RoomController: UIViewController, WKNavigationDelegate {
         web.isHidden = true
         view.addSubview(web)
         browser = web
-        web.load(URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+        claimRoom(at: endpoint) { [weak self, weak web] in
+            guard let web, web === self?.browser else { return }
+            web.load(URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+        }
     }
 
     private func reconnect() {

@@ -26,6 +26,8 @@ export const networkDesigns = z
   .array(
     z
       .object({
+        /** The gateway network this page belongs to. The backend keeps `subnet` in step with it. */
+        network: z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/).optional(),
         subnet: z
           .string()
           .trim()
@@ -53,7 +55,7 @@ export function selectDesign(rows: z.infer<typeof networkDesigns>, source: strin
   const value = ipv4Number(ip);
   let best,
     longest = 0;
-  for (const { subnet, ...style } of rows) {
+  for (const { subnet, network: _, ...style } of rows) {
     const [base, bits] = subnet.split("/");
     const start = ipv4Number(base);
     if (Number(bits) > longest && value >= start && value < start + 2 ** (32 - Number(bits))) {

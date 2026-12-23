@@ -1,7 +1,7 @@
 .insights {
   margin: 20px 0;
   background: #fff;
-  border: 1px solid #d7e1e6;
+  border: 1px solid #d7dce6;
   border-radius: 15px;
   padding: clamp(14px, 2.3vw, 28px);
   color: #142e41;
@@ -21,16 +21,16 @@
 }
 .row :is(select, button, input),
 .insights > button {
-  border: 1px solid #c7d4dc;
+  border: 1px solid #c7cedc;
   border-radius: 7px;
   padding: 9px 12px;
   background: #fff;
-  color: #173749;
+  color: #264078;
   font: inherit;
   max-width: 100%;
 }
 .row button[aria-pressed="true"] {
-  background: #173749;
+  background: #264078;
   color: white;
 }
 .insights button {
@@ -46,8 +46,8 @@
   height: 132px;
   gap: clamp(2px, 0.5vw, 10px);
   margin: 14px 0 0;
-  background: repeating-linear-gradient(#e8eff1 0 1px, transparent 1px 33px);
-  border-bottom: 1px solid #c7d4dc;
+  background: repeating-linear-gradient(#e8ebf1 0 1px, transparent 1px 33px);
+  border-bottom: 1px solid #c7cedc;
 }
 .plot button {
   background: transparent;
@@ -60,7 +60,7 @@
 .plot i {
   display: block;
   width: 100%;
-  background: #137b79;
+  background: #214cab;
   border-radius: 5px 5px 0 0;
 }
 .plot button:is(:hover, [aria-pressed="true"]) i {
@@ -92,7 +92,7 @@
   width: 100%;
 }
 .device {
-  border-top: 1px solid #e4e8ea;
+  border-top: 1px solid #e4e6ea;
   padding: 10px 0;
   font-size: 14px;
 }
@@ -104,5 +104,5 @@
   color: #ac3d20;
 }
 .device [data-status="Reporting"] {
-  color: #00604d;
+  color: #193b84;
 }

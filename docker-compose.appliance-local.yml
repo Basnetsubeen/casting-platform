@@ -1,0 +1,39 @@
+# Local development only. Pretend TVs, Chromecasts, guest Wi-Fi, traffic security and ports.
+# Use it after docker-compose.network-local.yml. No LAN access, published ports or changes to site records.
+services:
+  appliance-local:
+    image: casting-appliance-local:dev
+    build:
+      context: .
+      dockerfile: deployment/appliance-local/Dockerfile
+    network_mode: none
+    init: true
+    cap_drop: [ALL]
+    # Gives the pretend devices their addresses. It reaches nothing outside this container's own empty network.
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 384m
+    volumes:
+      - appliance-socket:/run/appliance-local
+      - appliance-state:/state
+      - gateway-socket:/run/network-config-service:ro
+      - gateway-state:/sandbox:ro
+    depends_on: [gateway-simulator]
+    restart: unless-stopped
+  backend:
+    environment:
+      DEVICE_MANAGER_URL: ""
+      DEVICE_MANAGER_SOCKET_PATH: /run/appliance-local/device-manager.sock
+      PORTAL_SERVICE_URL: ""
+      PORTAL_SERVICE_SOCKET_PATH: /run/appliance-local/portal.sock
+      SECURITY_SERVICE_URL: ""
+      SECURITY_SERVICE_SOCKET_PATH: /run/appliance-local/security.sock
+      DEVICE_STATUS_URL: ""
+      DEVICE_STATUS_SOCKET_PATH: /run/appliance-local/status.sock
+    volumes:
+      - appliance-socket:/run/appliance-local:ro
+volumes:
+  appliance-socket:
+  appliance-state:

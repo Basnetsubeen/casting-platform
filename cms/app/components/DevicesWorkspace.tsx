@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import {
@@ -20,29 +21,9 @@ import {
   type Discovered,
   type Platform,
 } from "../hooks/useDeviceManager";
-import ConsoleShell, { type NavGroup } from "./ConsoleShell";
+import DeviceSetup from "./DeviceSetup";
+import RoomTree from "./RoomTree";
 import { Icon } from "./icons";
-
-type Section = "all" | "attention" | "casting" | "discover" | "activity" | "cli";
-
-const NAV: NavGroup[] = [
-  {
-    label: "Fleet",
-    items: [
-      { id: "all", label: "All devices", icon: "devices" },
-      { id: "attention", label: "Needs attention", icon: "bell" },
-      { id: "casting", label: "Casting now", icon: "cast" },
-    ],
-  },
-  {
-    label: "Tools",
-    items: [
-      { id: "discover", label: "Network discovery", icon: "discover", perm: "devices.manage" },
-      { id: "activity", label: "Activity log", icon: "list" },
-      { id: "cli", label: "Command line", icon: "terminal" },
-    ],
-  },
-];
 
 const ADB_LABEL: Record<string, string> = {
   authorized: "Connected",
@@ -62,108 +43,53 @@ export function StatusLabel({ status }: { status: DeviceStatus }) {
   return <span className={`status status-${status}`}>{STATUS_LABEL[status]}</span>;
 }
 
-export default function DevicesWorkspace() {
-  const { token, can } = useCmsAuth();
-  const { devices, summary, error, loaded, reload } = useDevices(token);
-  const [section, setSection] = useState<Section>("all");
-  const [quick,setQuick]=useState<""|DeviceStatus|"weak">("");
-  function choose(id:Section, status:""|DeviceStatus=""){setQuick(status);setSection(id);}
-  useEffect(()=>{
-    const tab=new URLSearchParams(location.search).get("section");
-    if(tab==="attention"||tab==="casting")choose(tab);
-    if(tab==="online"||tab==="offline")choose("all",tab);
-  },[]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+type Quick = "" | DeviceStatus | "weak" | "attention" | "casting";
+const QUICK: Quick[] = ["online", "offline", "degraded", "unknown", "weak", "attention", "casting"];
+const ONLY = { cast: (d: Device) => d.platform === "chromecast" || d.castBuiltIn, tv: (d: Device) => d.kind !== "cast-dongle" };
+
+/** Every device page. `only` narrows the list to one product's devices; `?status=` and `?device=` open it on a filter or a device. */
+export default function DevicesWorkspace({ token, view, only }: { token: string; view: "list" | "rooms" | "setup" | "discover" | "activity" | "cli"; only?: "cast" | "tv" }) {
+  const { can } = useCmsAuth();
+  const params = useSearchParams();
+  const { devices: all, summary, error, loaded, reload } = useDevices(token);
+  const devices = useMemo(() => only ? all.filter(ONLY[only]) : all, [all, only]);
+  const asked = QUICK.find((q) => q === params.get("status")) ?? "";
+  const [quick, setQuick] = useState<Quick>(asked);
+  useEffect(() => setQuick(asked), [asked]);
+  const [selectedId, setSelectedId] = useState<string | null>(params.get("device"));
   const [adding, setAdding] = useState<Partial<FormState> | null>(null);
+  const selected = all.find((d) => d.id === selectedId) ?? null;
+  const count = (test: (d: Device) => boolean) => loaded && !error ? devices.filter(test).length : undefined;
 
-  const selected = devices.find((d) => d.id === selectedId) ?? null;
-
-  return (
-    <ConsoleShell workspace="devices" nav={NAV} current={section} onSelect={(id) => choose(id as Section)}>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Devices</h1>
-          <p className="page-sub">
-            {summary
-              ? `${summary.total} registered · ${summary.byStatus.online} online · last sweep ${timeAgo(summary.lastSweep)}`
-              : "TVs, Cast dongles and set-top boxes on the guest network"}
-          </p>
-        </div>
-        {can("devices.manage") && <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="btn btn-sm" onClick={() => setSection("discover")}>
-            <Icon name="discover" /> Discover
-          </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setAdding({})}>
-            <Icon name="plus" /> Add device
-          </button>
-        </div>}
+  return <>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {view === "list" && <>
+      <div className="kpis">
+        <Kpi onClick={() => setQuick("online")} label="Online" value={count((d) => d.state.status === "online")} of={devices.length} note={summary?.lastSweep ? "Checked " + timeAgo(summary.lastSweep) : undefined} />
+        <Kpi onClick={() => setQuick("degraded")} label="Needs attention" value={count((d) => d.state.status === "degraded")} note="Answers, but a check fails" />
+        <Kpi onClick={() => setQuick("offline")} label="Offline" value={count((d) => d.state.status === "offline")} note="No answer on the network" />
+        {only !== "tv" && <Kpi onClick={() => setQuick("casting")} label="Casting now" value={count((d) => !!d.state.nowPlaying)} note="An app is open" />}
       </div>
-
-      {error && <p className="notice notice-error" role="alert">{error}</p>}
-
-      {summary && (section === "all" || section === "attention" || section === "casting") && (
-        <div className="kpis">
-          <Kpi onClick={()=>choose("all","online")} label="Online" value={summary.byStatus.online} of={summary.total} />
-          <Kpi onClick={()=>choose("all","degraded")} label="Needs attention" value={summary.byStatus.degraded} note="Reachable, a control path fails" />
-          <Kpi onClick={()=>choose("all","offline")} label="Offline" value={summary.byStatus.offline} note="No answer on the network" />
-          <Kpi onClick={()=>choose("casting")} label="Casting now" value={summary.casting} note="Cast receivers with an app open" />
-        </div>
-      )}
-
-      {(section === "all" || section === "attention" || section === "casting") && (
-        <Inventory key={section} quick={quick} onQuick={setQuick}
-          token={token}
-          loaded={loaded}
-          devices={devices.filter((d) =>
-            section === "attention"
-              ? d.state.status === "degraded" || d.state.status === "offline"
-              : section === "casting"
-                ? Boolean(d.state.nowPlaying)
-                : true,
-          )}
-          selectedId={selectedId}
-          onOpen={setSelectedId}
-          onChanged={reload}
-        />
-      )}
-      {section === "discover" && token && (
-        <Discovery token={token} onAdd={(d) => setAdding(fromDiscovery(d))} onOpen={setSelectedId} />
-      )}
-      {section === "activity" && token && <ActivityLog token={token} devices={devices} />}
-      {section === "cli" && <CliHelp />}
-
-      {selected && token && (
-        <DeviceDrawer
-          key={selected.id}
-          token={token}
-          device={selected}
-          onClose={() => setSelectedId(null)}
-          onChanged={reload}
-        />
-      )}
-      {adding && token && (
-        <DeviceForm
-          token={token}
-          initial={adding}
-          onClose={() => setAdding(null)}
-          onSaved={(d) => {
-            setAdding(null);
-            reload();
-            setSelectedId(d.id);
-          }}
-        />
-      )}
-    </ConsoleShell>
-  );
+      <Inventory quick={quick} onQuick={setQuick} token={token} loaded={loaded} devices={devices} selectedId={selectedId} onOpen={setSelectedId} onChanged={reload}
+        action={can("devices.manage") && <button type="button" className="btn btn-primary btn-sm" onClick={() => setAdding(only === "cast" ? { kind: "cast-dongle", platform: "chromecast" } : {})}><Icon name="plus" /> Add device</button>} />
+    </>}
+    {view === "rooms" && <RoomTree token={token} devices={all} onOpen={setSelectedId} />}
+    {view === "setup" && <DeviceSetup token={token} onChanged={reload} />}
+    {view === "discover" && <Discovery token={token} onAdd={(d) => setAdding(fromDiscovery(d))} onOpen={setSelectedId} />}
+    {view === "activity" && <ActivityLog token={token} devices={all} />}
+    {view === "cli" && <CliHelp />}
+    {selected && <DeviceDrawer key={selected.id} token={token} device={selected} onClose={() => setSelectedId(null)} onChanged={reload} />}
+    {adding && <DeviceForm token={token} initial={adding} onClose={() => setAdding(null)} onSaved={(d) => { setAdding(null); reload(); setSelectedId(d.id); }} />}
+  </>;
 }
 
-function Kpi({ onClick, label, value, of, note }: { onClick:()=>void; label: string; value: number; of?: number; note?: string }) {
+function Kpi({ onClick, label, value, of, note }: { onClick:()=>void; label: string; value?: number; of?: number; note?: string }) {
   return (
     <button type="button" className="kpi" onClick={onClick}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">
-        {value}
-        {of !== undefined && <span className="muted" style={{ fontSize: 16 }}> / {of}</span>}
+        {value ?? "—"}
+        {of !== undefined && value !== undefined && <span className="muted" style={{ fontSize: 16 }}> / {of}</span>}
       </div>
       {note && <div className="kpi-note">{note}</div>}
     </button>
@@ -173,7 +99,7 @@ function Kpi({ onClick, label, value, of, note }: { onClick:()=>void; label: str
 /* ——— inventory table ——— */
 
 function Inventory({
-  quick:status,onQuick:setStatus,
+  quick:status,onQuick:setStatus,action,
   token,
   loaded,
   devices,
@@ -182,7 +108,7 @@ function Inventory({
   onChanged,
 }: {
   token: string | null;
-  quick:""|DeviceStatus|"weak";onQuick:(v:""|DeviceStatus|"weak")=>void;
+  quick: Quick; onQuick: (v: Quick) => void; action?: React.ReactNode;
   loaded: boolean;
   devices: Device[];
   selectedId: string | null;
@@ -202,7 +128,7 @@ function Inventory({
     return devices.filter(
       (d) =>
         (!platform || d.platform === platform) &&
-        (!status || (status === "weak" ? weakWifi(d) : d.state.status === status)) &&
+        (!status || (status === "weak" ? weakWifi(d) : status === "casting" ? !!d.state.nowPlaying : status === "attention" ? d.state.status === "degraded" || d.state.status === "offline" : d.state.status === status)) &&
         (!needle || [d.name, d.ip, d.mac, d.roomNumber, d.model, d.brand, d.serial].some((v) => v?.toLowerCase().includes(needle))),
     );
   }, [devices, q, platform, status]);
@@ -259,12 +185,14 @@ function Inventory({
             <option key={id} value={id}>{label}</option>
           ))}
         </select>
-        <select className="select" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as DeviceStatus | "weak" | "")}>
+        <select className="select" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as Quick)}>
           <option value="">Any status</option>
           {Object.entries(STATUS_LABEL).map(([id, label]) => (
             <option key={id} value={id}>{label}</option>
           ))}
+          <option value="attention">Offline or needs attention</option>
           <option value="weak">Weak Wi-Fi</option>
+          <option value="casting">Casting now</option>
         </select>
         {checked.size > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
@@ -276,6 +204,7 @@ function Inventory({
             ))}
           </div>
         )}
+        {!checked.size && action && <div style={{ marginLeft: "auto" }}>{action}</div>}
       </div>
       {bulkResult && <p className="notice" style={{ margin: "12px 16px 0" }} role="status">{bulkResult}</p>}
       <div className="table-wrap">
@@ -923,7 +852,7 @@ function Discovery({ token, onAdd, onOpen }: { token: string; onAdd: (d: Discove
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Network discovery</h2>
+          <h2 className="panel-title">Scan for Cast devices</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
             Finds Chromecasts, Google TV dongles and TVs with Cast built in on every guest VLAN this server is on
           </div>
@@ -986,7 +915,7 @@ function ActivityLog({ token, devices }: { token: string; devices: Device[] }) {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2 className="panel-title">Activity log</h2>
+        <h2 className="panel-title">Last 300 events</h2>
         <span className="muted" style={{ fontSize: 13 }}>Status changes, actions and who ran them</span>
       </div>
       <div style={{ padding: "0 20px" }}>
@@ -1015,9 +944,9 @@ function CliHelp() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2 className="panel-title">Command line</h2>
+          <h2 className="panel-title">Useful commands</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-            Everything on this page is also available over SSH as <span className="mono">hotelctl</span>. Add <span className="mono">--json</span> to any command for scripts.
+            Everything about devices is also available over SSH as <span className="mono">hotelctl</span>. Add <span className="mono">--json</span> to any command for scripts.
           </div>
         </div>
       </div>

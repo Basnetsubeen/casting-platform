@@ -36,7 +36,6 @@ export default function ProtectionPanel({ token }: { token: string }) {
   const s = data?.sample;
   return <section className="panel">
     <div className="panel-head"><div>
-      <h2 className="panel-title">Protection</h2>
       <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Devices that attack this system are blocked for 15 minutes.</div>
     </div></div>
     <div style={{ padding: 16, display: "grid", gap: 16 }}>

@@ -1,0 +1,230 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Download, Network, RefreshCw, Upload } from "lucide-react";
+import { api } from "../../lib/api";
+import { address, lineName, portNumber, ROLES, site, type Port, type State } from "../../lib/gateway";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import GatewayTools from "../GatewayTools";
+import s from "../gateway.module.css";
+import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
+import { Panel, Table, WithPlan } from "./kit";
+
+const label = (p: Port) => "Port " + portNumber(p.portId) + " · " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
+const describe = (p: Port) =>
+  p.subnet || p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.0/24" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
+
+/** Management → Network map. */
+export function NetworkMap() {
+  const router = useRouter();
+  const { state } = useGateway();
+  const live = useLive(4000);
+  return <WithPlan>{() => <div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/management/interfaces")} /></div>}</WithPlan>;
+}
+/** Management → Test and capture. Nothing here changes the network. */
+export function Tools() {
+  const { token } = useCmsAuth();
+  const { state } = useGateway();
+  return <WithPlan>{() => <div className={s.root}><ConnectionTest token={token!} />
+    <GatewayTools token={token!} ports={state!.config.ports.filter((p) => p.role !== "SPARE").map((p) => ({ id: p.portId, label: label(p) }))} /></div>}</WithPlan>;
+}
+/** Management → Change history, with the settings file staff keep before a big change. */
+export function History() {
+  const { state, locked, importFile, load, dirty } = useGateway();
+  const exportFile = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state!.config, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gateway-settings-" + new Date().toLocaleDateString("en-CA") + ".json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  return <WithPlan>{() => <>
+    <Panel title="Settings file" note="Keep a copy before a big change, or move settings to another device." action={<div className="cx-buttons">
+      <button type="button" className="btn btn-sm" onClick={exportFile}><Download size={15} /> Export</button>
+      <label className="btn btn-sm" aria-disabled={locked}><Upload size={15} /> Import<input type="file" accept=".json,application/json" className="visually-hidden" disabled={locked} onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) void importFile(file);
+      }} /></label>
+      <button type="button" className="btn btn-sm" disabled={locked} onClick={() => { if (!dirty || confirm("Discard your changes and read the gateway again?")) void load(); }}><RefreshCw size={15} /> Reload</button></div>}>
+      <span /></Panel>
+    <Panel title="Changes"><Table head={["When", "Who", "Result", "What changed"]} empty="No changes recorded yet.">
+      {state!.history.map((h, i) => <tr key={i} style={{ cursor: "default" }}><td>{new Date(h.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td><td>{h.actor}</td><td>{h.event}</td>
+        <td style={{ whiteSpace: "normal" }}>{h.changes.length > 1 ? <details><summary>{h.changes[0]} and {h.changes.length - 1} more</summary>{h.changes.slice(1).map((c, j) => <div key={j}>{c}</div>)}</details> : h.changes[0] ?? "—"}</td></tr>)}
+    </Table></Panel>
+  </>}</WithPlan>;
+}
+
+type Reach = { address: string; sent: number; received: number; averageMs: number | null; hops: (string | null)[] };
+function ConnectionTest({ token }: { token: string }) {
+  const [target, setTarget] = useState(""),
+    [busy, work] = useState(false),
+    [error, fail] = useState(""),
+    [result, show] = useState<Reach>();
+  const run = async () => {
+    work(true);
+    fail("");
+    show(undefined);
+    try {
+      show(await api<Reach>(token, GATEWAY + "/reach", { method: "POST", body: { target: site(target).split("/")[0] } }));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work(false);
+    }
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run();
+      }}
+    >
+      <h2>Test connection</h2>
+      <p>Checks from the gateway itself, not from a guest device. Nothing on the network is changed.</p>
+      <div className={s.row} style={{ alignItems: "flex-end" }}>
+        <label>Address or website<input value={target} spellCheck={false} placeholder="example.com" onChange={(e) => setTarget(e.target.value)} /></label>
+        <button className={s.primary} disabled={busy || !target.trim()}>
+          {busy ? "Testing…" : "Test"}
+        </button>
+      </div>
+      <div role="status">
+        {error && <p className={s.warn}>{error}</p>}
+        {result && (
+          <>
+            <p>
+              <strong>
+                {result.received
+                  ? result.received + " of " + result.sent + " replies" +
+                    (result.averageMs ? " · " + Math.round(result.averageMs * 10) / 10 + " ms average" : "")
+                  : "No reply"}
+              </strong>{" "}
+              · {result.address}
+            </p>
+            {!result.received && <p>Some hosts ignore these checks, so this alone does not prove a fault.</p>}
+            <h3>Route</h3>
+            {result.hops.length ? (
+              <ol>
+                {result.hops.map((hop, i) => (
+                  <li key={i}>{hop ?? "No answer from this router"}</li>
+                ))}
+              </ol>
+            ) : (
+              <p>No router on the way answered.</p>
+            )}
+          </>
+        )}
+      </div>
+    </form>
+  );
+}
+function Topology({ current, previous, stale, open }: { current: State; previous?: State; stale: boolean; open: () => void }) {
+  const branch = (p: Port) => {
+    const port = current.ports.find((v) => v.portId === p.portId);
+    const old = previous?.ports.find((v) => v.portId === p.portId);
+    const link = current.uplinks?.links.find((v) => v.id === p.portId);
+    const age = current.sampledAt - (link?.checked ?? 0);
+    const status = (() => {
+      if (stale) return "Stale";
+      if (current.simulation) return "Simulation";
+      if (!port?.present) return "Absent";
+      if (port.state !== "up") return port.state;
+      if (!p.uplink) return "Up";
+      if (current.uplinks?.error) return "Route error";
+      if (!link || age > 10000) return "Awaiting check";
+      if (link.active) return link.failures ? "Degraded" : "Routing";
+      if (link.healthy) return "Standby";
+      return link.successes ? "Recovering" : "Down";
+    })();
+    function rate(direction: "rx" | "tx") {
+      if (stale || !previous || !port?.counters || !old?.counters || port.mac !== old.mac) return "–";
+      const difference = port.counters[direction] - old.counters[direction];
+      const elapsed = current.sampledAt - previous.sampledAt;
+      return elapsed > 500 && difference >= 0 ? ((difference * 8) / elapsed / 1000).toFixed(2) : "–";
+    }
+    return (
+      <button key={p.portId} className={s.branch} onClick={open}>
+        <span className={s.bar}>
+          <strong>{label(p)}</strong>
+          <b data-good={!stale && ["Routing", "Up", "Standby"].includes(status)}>{status}</b>
+        </span>
+        <span>
+          {describe(p)} {port?.speed && " · " + port.speed + " Mbps"}
+        </span>
+        {p.uplink && (
+          <span>
+            Tier {p.uplink.tier} · Weight {p.uplink.weight} · {p.uplink.target}:{p.uplink.port}
+            {!stale && link?.latency != null && age <= 10000 ? " · " + link.latency + " ms" : ""}
+          </span>
+        )}
+        {p.role === "HOTSPOT" && p.subnet && (
+          <span>
+            Portal · {address(p.subnet, 1)}
+            <br />
+            DHCP · {p.pool?.start ?? address(p.subnet, 10)} – {p.pool?.end ?? address(p.subnet, -6)}
+          </span>
+        )}
+        {p.qos && (
+          <span>
+            Budget ↓ {p.qos.downKbps / 1000} ↑ {p.qos.upKbps / 1000} Mbps
+          </span>
+        )}
+        {p.tags?.map((t) => (
+          <span key={t.id}>
+            ↳ {t.name || "VLAN " + t.id} · {t.subnet}
+          </span>
+        ))}
+        {port?.mac && <span>{port.mac}</span>}
+        {port?.counters && !current.simulation && (
+          <span>
+            RX {rate("rx")} · TX {rate("tx")} Mbps · {port.counters.drops} drops
+          </span>
+        )}
+      </button>
+    );
+  };
+  return (
+    <section className={s.map}>
+      <div className={s.bar}>
+        <h2>Active network</h2>
+        <span>
+          {current.sampledAt && new Date(current.sampledAt).toLocaleTimeString()} ·{" "}
+          {stale ? "Updates paused · retrying" : "Refreshes every 4 s"}
+        </span>
+      </div>
+      <p>
+        {current.simulation ? "Simulator · Physical traffic and health probes are unavailable. " : ""}Select a port to edit it.
+      </p>
+      {current.uplinks?.error && <p role="alert">{current.uplinks.error}</p>}
+      {current.uplinks &&
+        current.uplinks.links.length > 0 &&
+        !current.simulation &&
+        !stale &&
+        !current.uplinks.error && (
+          <div className={s.paths} role="status">
+            {current.uplinks.links.some((l) => l.active) ? (
+              <strong>
+                {current.uplinks.links.filter((l) => l.active).length} routing ·{" "}
+                {current.uplinks.links.filter((l) => !l.active && l.healthy).length} standby
+              </strong>
+            ) : (
+              <strong role="alert">No healthy WAN path</strong>
+            )}
+            {!!current.uplinks.lastChange && (
+              <span>Last route change · {new Date(current.uplinks.lastChange).toLocaleString()}</span>
+            )}
+          </div>
+        )}
+      <div className={s.links}>{current.config.ports.filter((p) => p.role === "WAN").map(branch)}</div>
+      <div className={s.hub}>
+        <Network size={19} /> This gateway · {current.config.routes?.length ?? 0} static routes ·{" "}
+        {current.config.rules?.length ?? 0} policies
+      </div>
+      <div className={s.links}>
+        {current.config.ports.filter((p) => p.role !== "WAN" && p.role !== "SPARE").map(branch)}
+      </div>
+    </section>
+  );
+}

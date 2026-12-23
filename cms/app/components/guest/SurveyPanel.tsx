@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import { Panel, Table, Text, Tick } from "../gateway/kit";
 
 type Data = {
   survey: { id: string; title: string; questions: string[]; isActive: boolean } | null;
@@ -43,31 +44,23 @@ export default function SurveyPanel({ token }: { token: string }) {
   }
   const setQ = (i: number, v: string) => setQuestions(qs => qs.map((q, j) => j === i ? v : q));
   const valid = title.trim() && questions.every(q => q.trim());
-  return <section>
-    <h2>Guest survey</h2>
-    {error && <p role="alert">{error}</p>}
-    {!data && !error && <p>Loading survey…</p>}
-    {data && <>
-      <form onSubmit={e => { e.preventDefault(); void save(); }}>
-        <p><input className="input" aria-label="Survey title" placeholder="Survey title" maxLength={80} value={title} onChange={e => setTitle(e.target.value)} /></p>
-        {questions.map((q, i) => <p key={i} style={{ display: "flex", gap: 8 }}>
-          <input className="input" style={{ flex: 1 }} aria-label={"Question " + (i + 1)} placeholder={"Question " + (i + 1)} maxLength={120} value={q} onChange={e => setQ(i, e.target.value)} />
-          {questions.length > 1 && <button type="button" className="btn" aria-label={"Remove question " + (i + 1)} onClick={() => setQuestions(qs => qs.filter((_, j) => j !== i))}>Remove</button>}
-        </p>)}
-        {questions.length < 5 && <p><button type="button" className="btn" onClick={() => setQuestions(qs => [...qs, ""])}>Add question</button></p>}
-        <p><label><input type="checkbox" checked={isActive} onChange={e => setActive(e.target.checked)} /> Survey is on</label></p>
-        <p>Changing the questions starts a new survey; earlier answers stay with the old one.</p>
-        <button className="btn" disabled={busy || !valid}>Save survey</button>
-        {saved && <span role="status"> Saved.</span>}
+  if (!data) return <Panel title="Questions"><div className="empty">{error ? <p role="alert">{error}</p> : "Loading survey…"}</div></Panel>;
+  return <>
+    <Panel title="Questions" note="Up to five, each answered from 1 to 5. Changing them starts a new survey; earlier answers stay with the old one.">
+      <form className="cx-pad" onSubmit={e => { e.preventDefault(); void save(); }}>
+        <div className="form-grid">
+          <Text label="Survey title" wide value={title} onChange={v => setTitle(v.slice(0, 80))} />
+          {questions.map((q, i) => <div key={i} className="cx-line span-2"><Text label={"Question " + (i + 1)} value={q} onChange={v => setQ(i, v.slice(0, 120))} />
+            {questions.length > 1 && <button type="button" className="btn" aria-label={"Remove question " + (i + 1)} onClick={() => setQuestions(qs => qs.filter((_, j) => j !== i))}>Remove</button>}</div>)}
+          <Tick label="Show the survey to guests" checked={isActive} onChange={setActive} />
+        </div>
+        {error && <p className="notice notice-error" role="alert">{error}</p>}
+        <div className="cx-actions">{questions.length < 5 && <button type="button" className="btn" onClick={() => setQuestions(qs => [...qs, ""])}>Add question</button>}<span className="cx-grow" />{saved && <span className="muted" role="status">Saved.</span>}
+          <button className="btn btn-primary" disabled={busy || !valid}>Save survey</button></div>
       </form>
-      <h3>Results</h3>
-      {!data.survey ? <p>No survey yet.</p> : <>
-        <p>{data.results.responses} {data.results.responses === 1 ? "response" : "responses"} (last 30 days)</p>
-        <ul>{data.survey.questions.map((q, i) => {
-          const a = data.results.averages[i];
-          return <li key={i}>{q}: {a == null ? "No answers yet" : "Average " + a.toFixed(1) + " / 5"}</li>;
-        })}</ul>
-      </>}
-    </>}
-  </section>;
+    </Panel>
+    <Panel title="Answers" note={"Last 30 days · " + data.results.responses + (data.results.responses === 1 ? " response" : " responses")}>
+      <Table head={["Question", "Average"]} empty="No survey yet.">{(data.survey?.questions ?? []).map((q, i) => { const a = data.results.averages[i]; return <tr key={i} style={{ cursor: "default" }}><td style={{ whiteSpace: "normal" }}>{q}</td><td>{a == null ? "No answers yet" : <strong>{a.toFixed(1)} of 5</strong>}</td></tr>; })}</Table>
+    </Panel>
+  </>;
 }

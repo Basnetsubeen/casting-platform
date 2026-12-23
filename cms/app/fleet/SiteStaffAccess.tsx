@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { SITE_RIGHTS, type PublicUser, type SiteRight } from "../lib/permissions";
+import { SITE_RIGHTS, SITE_ROLES, type PublicUser, type SiteRight } from "../lib/permissions";
 import { Picker } from "./ViewerAccess";
 
 type Hotel = { id: string; name: string; region: string };
@@ -33,6 +33,11 @@ export function SiteStaffAccess({ token, value, change }: { token: string; value
     {!value.hotels.length && <small>Choose at least one hotel. They see nothing about any other hotel.</small>}
     <fieldset className="fa-rights">
       <legend>What they can do</legend>
+      <label className="fa-role">Role <select value={SITE_ROLES.find(([, r]) => r.join() === value.rights.join())?.[0] ?? ""}
+        onChange={e => { const role = SITE_ROLES.find(([n]) => n === e.target.value); if (role) change({ ...value, rights: role[1] }); }}>
+        <option value="" disabled>Custom</option>
+        {SITE_ROLES.map(([name]) => <option key={name}>{name}</option>)}
+      </select></label>
       {SITE_RIGHTS.map(([right, label]) => <label key={right}>
         <input type="checkbox" checked={value.rights.includes(right)} onChange={e => toggle(right, e.target.checked)} />
         {label}

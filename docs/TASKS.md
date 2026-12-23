@@ -1,10 +1,10 @@
 # Tasks
 
-Updated 2026-12-23. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-PRs #1 to #22 are merged. PR #21 fixes the casting QR link, and PR #22 opens each hotel's website after TV pairing and Wi-Fi sign-in. See [protection layers](SECURITY_REVIEW.md#protection-layers).
+Nothing. PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
 
 ## Before deploying
 
@@ -28,6 +28,43 @@ PRs #1 to #22 are merged. PR #21 fixes the casting QR link, and PR #22 opens eac
 - [x] Hold bulk publishing until the first hotels confirm and stay healthy (`staged-rollout`)
 - [ ] Measure real TV first frame and display revision receipts, then add them to the staged publishing check
 
+## Automatic device setup
+
+- [x] Expected TVs and iPads, new device list, address following and the hotel, floor and room tree (`device-setup`). See [DEVICE_SETUP.md](DEVICE_SETUP.md)
+- [ ] Check what each hotel TV model reports, and claim a room with a real iPad through device management
+- [ ] Build the iPad app in Xcode. The new code was only checked for syntax
+- [ ] Add expected devices from the hub
+- [ ] Show the switch port of each device, and warn when a TV is in the wrong room
+- [ ] Firmware targets for each model, with a list of devices that are behind
+- [ ] Device certificates (802.1X), so a copied MAC address is not enough
+
+## Security gateway
+
+- [x] App control, threat blocking and device isolation, with a console page and monitoring (`security-gateway`). See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md)
+- [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
+- [ ] Test a Xeon D server's 25 Gb ports. The image already includes `firmware-misc-nonfree` and `intel-microcode`
+- [ ] Security totals for each hotel on the hub
+- [ ] Send threat reports to a central log system such as Microsoft Sentinel
+- [ ] Watch traffic between local devices through a mirrored switch port
+- [ ] Adult content list, with a licence that allows commercial use
+
+## Device status and hardware
+
+- [x] Status light, port checks, console menu, management port and reset button (`front-panel`). See [DEVICE_STATUS.md](DEVICE_STATUS.md)
+- [ ] Boot a spare computer from USB with [USB_TEST.md](USB_TEST.md)
+- [ ] Try a real status light, serial cable and button
+- [ ] Find a manufacturer with the list under [Our own case](HARDWARE.md#our-own-case)
+- [ ] Use a hardware watchdog, so a frozen device restarts by itself
+- [x] Show each hotel's status light on the hub (`fleet-ai`)
+
+## Consoles by product
+
+- [x] Both consoles grouped by product, with policies, source NAT, SD-WAN, VPN, DHCP options, private VLANs and a sign-in page for each network (`product-console`). See [CONSOLE.md](CONSOLE.md)
+- [x] Hotel staff can check and restart their own devices from the hub
+- [x] An image built from `product-console` (`ed2b7ba`) on GitHub passed all 65 checks on 2026-12-24, with emulated network hardware
+- [ ] Try VPN, SD-WAN rules and VLANs on real network hardware and a real switch
+- [ ] Connect a real phone and a laptop to the staff VPN
+
 ## Not tested yet
 
 - [ ] Real room TVs and iPads
@@ -35,6 +72,8 @@ PRs #1 to #22 are merged. PR #21 fixes the casting QR link, and PR #22 opens eac
 - [x] Images built from `main` passed the same 57 checks on 2026-12-23, at `48b42ab` (PRs #1 to #20) and `71f2421` (PRs #1 to #22). The second also passed a check that a hotel website saves, refuses unsafe addresses and reaches a guest device. Its emulator had 1.25 GB of memory
 - [ ] An outside penetration test
 - [ ] Real appliance hardware
+- [x] An image built from `security-gateway` (`592ba21`) passed every emulator boot check on 2026-12-23, with the attack checks and the hotel website check. Real network hardware is still untested
+- [x] An image built from `fleet-ai` (`7a29cd9`) on GitHub passed all 65 checks on 2026-12-23. It starts from a USB drive with UEFI, blocks the attack checks, restarts and resets from the button input, and starts the console menu. The light, button and serial port were emulated
 - [x] An image that includes the `staged-rollout` host services, built from `main`
 - [ ] An emulated reboot that hung once in nine. Watch for it on real hardware
 - [ ] A real mail provider for alert emails
@@ -50,7 +89,13 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Ping and traceroute from the gateway screen
 - [x] Export and import of gateway settings
 - [ ] Operating system updates to a few hotels first
-- [ ] Port forwarding and one-to-one address mapping set by staff
+- [x] Port forwarding, name lookup, device and route tables, packet recording and a day of internet history (`fleet-ai`)
+- [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
+- [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
+- [ ] A mobile or Wi-Fi hotspot as backup internet, and a choice of line per app
+- [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
+- [x] Port forwarding with more than one internet line (`product-console`)
+- [ ] One-to-one address mapping, and IPsec for sites with other brands
 - [ ] Log export to a hotel's own log server
 - [ ] Bonded network ports
 - [ ] Passpoint sign-in
@@ -63,7 +108,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console
 - [ ] Per-box SSH keys and secrets for a fleet
-- [ ] Choose and certify appliance hardware
+- [ ] Certify appliance hardware. Candidates are in [HARDWARE.md](HARDWARE.md)
 
 ## Housekeeping
 

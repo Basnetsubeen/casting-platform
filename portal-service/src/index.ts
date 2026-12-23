@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { buildApp, buildResponder } from "./app.js";
 import { Enforcer } from "./enforcer.js";
-import { guestNetFrom } from "./generators.js";
+import { guestEntries, guestNetFrom } from "./generators.js";
 import { SystemCommandRunner, type CommandRunner, type RunResult } from "./runner.js";
 import { DEFAULT_PORTS, RESPONDER_PORT, STATE_DIR_DEFAULT, type GuestDns, type PortRoleEntry } from "./types.js";
 
@@ -23,7 +23,7 @@ async function readPorts(): Promise<PortRoleEntry[]> {
       guestDns?: GuestDns;
     };
     const { ports = DEFAULT_PORTS, guestDns } = config;
-    return guestDns ? ports.map((p) => (p.role === "HOTSPOT" ? { ...p, dns: guestDns } : p)) : ports;
+    return guestEntries(ports, guestDns);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_PORTS;
     throw error;

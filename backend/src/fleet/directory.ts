@@ -1,7 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { branch, visibility } from "./access.js";
+import { branch, hotelId, visibility } from "./access.js";
+import type { inventory } from "./report.js";
 
 const text = z
   .string()
@@ -76,6 +77,7 @@ const query = z.strictObject({
   brand: z.string().max(80).optional(),
   kind: z.enum(["servers", "checks", "rooms", "devices", "tablets", "users", "logs", "alerts"]),
   q: z.string().trim().max(100).default(""),
+  room: z.string().min(1).max(128).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -89,10 +91,33 @@ export function registerDirectory(app: FastifyInstance, db: PrismaClient, read: 
     });
     return { rows, staff: req.account!.role !== "VIEWER" };
   });
+  // The part of the tree below one site. Counts only: room records come from resources.
+  app.get(root + "rooms", { preHandler: read }, async (req, reply) => {
+    const site = hotelId.safeParse((req.query as { site?: unknown }).site);
+    if (!site.success) return reply.badRequest("Choose a site.");
+    const row = await db.fleetHotel.findFirst({
+      where: { AND: [visibility(req.account!).where, { id: site.data }] },
+      select: { keyHash: true, received: true, inventory: true },
+    });
+    if (!row) return reply.notFound("Hotel not found.");
+    const inv = row.inventory as ReturnType<typeof inventory>["inventory"] | null;
+    const tally = new Map<string | null, { devices: number; faults: number }>();
+    for (const d of [...(inv?.devices ?? []), ...(inv?.controls ?? [])]) {
+      const t = tally.get(d.room) ?? { devices: 0, faults: 0 };
+      t.devices++;
+      if (["offline", "degraded", "unavailable"].includes(d.status)) t.faults++;
+      tally.set(d.room, t);
+    }
+    const none = { devices: 0, faults: 0 };
+    const rooms = (inv?.rooms ?? []).map((r) => ({ number: r.number, tablet: r.status, ...(tally.get(r.number) ?? none) }));
+    // A device can name a room the hotel has not created. Show it rather than lose it.
+    for (const [number, t] of tally) if (number && !rooms.some((r) => r.number === number)) rooms.push({ number, tablet: "unassigned", ...t });
+    return { live: !!row.keyHash && !!row.received && Date.now() - +row.received <= 180_000, setup: inv?.setup ?? null, unplaced: tally.get(null)?.devices ?? 0, rooms };
+  });
   app.get(root + "resources", { preHandler: read }, async (req, reply) => {
     const parsed = query.safeParse(req.query);
     if (!parsed.success) return reply.badRequest("Invalid directory filter.");
-    const { kind, page, q, brand } = parsed.data;
+    const { kind, page, q, brand, room } = parsed.data;
     const sensitive = kind === "users" || kind === "logs";
     if (sensitive && req.account!.role === "VIEWER") return reply.forbidden();
     const scope = visibility(req.account!, parsed.data).sql(brand === "" ? null : brand);
@@ -115,6 +140,7 @@ export function registerDirectory(app: FastifyInstance, db: PrismaClient, read: 
         : kind === "logs"
           ? Prisma.sql`item->>'at' DESC,`
           : Prisma.empty;
+    const place = room ? Prisma.sql`AND coalesce(item->>'room',item->>'number')=${room}` : Prisma.empty;
     const gate = sensitive ? Prisma.sql`AND registered` : Prisma.empty;
     const limit = 50;
     const rows = await db.$queryRaw<unknown[]>`
@@ -122,7 +148,7 @@ export function registerDirectory(app: FastifyInstance, db: PrismaClient, read: 
       FROM (SELECT id,name,region,"siteGroup",brand,received,"keyHash" IS NOT NULL AS registered,
         ${items} AS records FROM "FleetHotel" ${scope}) h
       CROSS JOIN LATERAL jsonb_array_elements(records) WITH ORDINALITY AS details(item,n)
-      WHERE (${q}='' OR strpos(lower(concat_ws(' ',name,id,region,brand,"siteGroup",item::text)),lower(${q}))>0) ${gate}
+      WHERE (${q}='' OR strpos(lower(concat_ws(' ',name,id,region,brand,"siteGroup",item::text)),lower(${q}))>0) ${place} ${gate}
       ORDER BY ${order} id,n LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}`;
     const batch = { rows: rows.slice(0, limit), next: rows.length > limit, now: Date.now() };
     if (!sensitive) return batch;

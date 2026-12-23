@@ -1,4 +1,21 @@
-import type { PortsConfig, ZoneConfig } from "../types.js";
+import { numberOf, range } from "../plan.js";
+import { LINE_MASK, lineMark, MANAGEMENT_SUBNET, networks, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+
+const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
+  protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
+const oneOf = (ports: { interfaceName: string }[]) => `{ ${ports.map((p) => `"${p.interfaceName}"`).join(", ")} }`;
+
+/** People and sister hotels reach only the networks ticked for them. Staff-network access includes the console. */
+function vpnRules(vpn: PortsConfig["vpn"], find: (id: string) => HotelNetwork): string[] {
+  const peers = [...(vpn?.staff ?? []).map((p) => ({ at: p.address, access: p.access, site: false })), ...(vpn?.sites ?? []).map((p) => ({ at: `{ ${p.networks.join(", ")} }`, access: p.access, site: true }))];
+  return peers.flatMap(({ at, access, site }) =>
+    access.map(find).flatMap((n) => [
+      `    iifname "${VPN_INTERFACE}" oifname "${n.id}" ip saddr ${at} ip daddr ${n.subnet} accept;`,
+      ...(site ? [`    iifname "${n.id}" oifname "${VPN_INTERFACE}" ip saddr ${n.subnet} ip daddr ${at} accept;`] : []),
+      ...(n.role === "CORPORATE" ? [`    iifname "${VPN_INTERFACE}" ip saddr ${at} meta l4proto tcp ct status dnat ct original proto-dst { 3000, 4000 } accept;`] : []),
+    ]),
+  );
+}
 
 export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig): string {
   const wanPort = config.ports.find((p) => p.role === "WAN");
@@ -6,17 +23,28 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const trunkPort = config.ports.find((p) => p.role === "VLAN_TRUNK");
   const corporatePort = config.ports.find((p) => p.role === "CORPORATE");
 
-  if (!wanPort || !hotspotPort || (!trunkPort && config.version !== 2) || !corporatePort) {
+  if (!wanPort || (!hotspotPort && config.version !== 2) || (!trunkPort && config.version !== 2) || !corporatePort) {
     throw new Error("nftables ruleset requires WAN, HOTSPOT, VLAN_TRUNK, and CORPORATE roles to be assigned");
   }
 
-  const tvInterfaces = config.ports.flatMap((p) =>
-    p.role === "IPTV" ? [p.interfaceName] : p.role === "VLAN_TRUNK" ? p.vlanIds.map((id) => "vlan" + id) : [],
-  );
-  const guests = config.ports.filter((p) => p.role === "HOTSPOT");
-  const wans = config.ports.filter((p) => p.role === "WAN");
   const managed = config.version === 2;
+  const inside = networks(config);
+  const find = (id: string) => inside.find((n) => n.id === id)!;
+  const tvInterfaces = managed ? inside.filter((n) => n.role === "IPTV").map((n) => n.id) : trunkPort!.vlanIds.map((id) => "vlan" + id);
+  const guests: { interfaceName: string; subnet?: string }[] = managed
+    ? inside.filter((n) => n.role === "HOTSPOT").map((n) => ({ interfaceName: n.id, subnet: n.subnet }))
+    : [hotspotPort!];
+  const wans = config.ports.filter((p) => p.role === "WAN");
+  const lineOf = (f: { wan?: string }) => wans.find((w) => w.portId === f.wan)?.interfaceName ?? wanPort.interfaceName;
+  const list = (name?: string) => (name ? "{ " + config.addressLists!.find((l) => l.name === name)!.entries.join(", ") + " }" : null);
+  const local = config.ports.find((p) => p.role === "MGMT")?.interfaceName;
 
+  const from = (f: { sources?: string[] }) => (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
+  const behind = (address: string) =>
+    inside.find((n) => {
+      const { start, end } = range(n.subnet);
+      return numberOf(address) >= start && numberOf(address) <= end;
+    })!.id;
   const flood = (iif: string) =>
     `    iifname "${iif}" ct state new add @guest_sources { ip saddr limit rate over 200/second burst 1000 packets } drop;`;
 
@@ -78,9 +106,18 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   if (managed) {
     if (!wanPort.staticWan)
       lines.push(`    iifname "${wanPort.interfaceName}" udp sport 67 udp dport 68 accept`);
-    for (const p of config.ports)
-      if (p.pool && p.role === "LAN") lines.push(`    iifname "${p.interfaceName}" udp dport 67 accept`);
+    for (const n of inside) if (n.pool && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
+    if (config.vpn) {
+      for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" udp dport ${config.vpn.port} accept comment "VPN";`);
+      lines.push(`    iifname "${VPN_INTERFACE}" icmp type echo-request accept;`);
+    }
   }
+  if (local)
+    lines.push(
+      `    iifname "${local}" udp dport 67 accept comment "Management port DHCP"`,
+      `    iifname "${local}" ip saddr ${MANAGEMENT_SUBNET} tcp dport { 22, 80 } accept comment "Management port: SSH and status page"`,
+      `    iifname "${local}" icmp type echo-request accept`,
+    );
   if (!managed)
     lines.push(
       `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,
@@ -103,8 +140,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   for (const guest of guests) lines.push(flood(guest.interfaceName));
   // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
   // has DNATed it to a container IP; `ip daddr`/`tcp dport` would never match. Match the
-  // conntrack original tuple instead. Docker is the only DNAT on this box (our nat table only
-  // masquerades), so `ct status dnat` + original port means "a port published on this box",
+  // conntrack original tuple instead. Docker is the only DNAT for these interfaces (port forwards
+  // match the internet port only), so `ct status dnat` + original port means "a port published on this box",
   // whichever of the gateway's addresses the client used.
   const published = (iif: string, ports: number[], comment: string) =>
     lines.push(
@@ -116,35 +153,38 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     published(tvIf, [5173, 4000], "TV -> landing page + backend API");
   }
   published(corporatePort.interfaceName, [3000, 4000, 5173], "Corporate -> CMS, backend, TV preview");
+  if (local) published(local, [3000, 4000], "Management port -> staff console");
   if (managed) {
-    for (const rule of config.rules ?? []) {
-      const source = config.ports.find((p) => p.portId === rule.from)!;
-      const dest = config.ports.find((p) => p.portId === rule.to)!;
-      const target = rule.destinationList
-        ? " ip daddr { " +
-          config.addressLists!.find((l) => l.name === rule.destinationList)!.entries.join(", ") +
-          " }"
-        : dest.subnet
-          ? " ip daddr " + dest.subnet
-          : "";
-      // Internet blocks follow the service across all providers.
-      for (const out of dest.role === "WAN" ? wans : [dest])
+    // A network kept to one line is stopped before any policy could let it out on another.
+    for (const s of config.steering ?? []) {
+      const others = wans.filter((w) => w.portId !== s.wan);
+      if (s.only && others.length)
+        lines.push(`    iifname "${s.from}" oifname ${oneOf(others)}${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} drop;`);
+    }
+    for (const [i, rule] of (config.rules ?? []).entries()) {
+      if (rule.off) continue;
+      const to = inside.find((n) => n.id === rule.to);
+      const target = list(rule.destinationList) ?? to?.subnet;
+      // An internet policy covers every line.
+      for (const out of to ? [to.id] : wans.map((w) => w.interfaceName))
         lines.push(
-          `    iifname "${rule.from}" oifname "${out.interfaceName}" ip saddr ${source.subnet}${target} ${rule.protocol} dport ${rule.port} ${rule.action};`,
+          `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`,
         );
     }
-    for (const p of config.ports)
-      if (p.internet)
-        for (const wanPort of wans)
-          lines.push(
-            `    iifname "${p.interfaceName}" oifname "${wanPort.interfaceName}" ip saddr ${p.subnet} accept;`,
-          );
+    for (const f of config.forwards ?? [])
+      lines.push(
+        `    iifname "${lineOf(f)}" oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${f.protocol} dport ${f.toPort} ct status dnat accept;`,
+      );
+    lines.push(...vpnRules(config.vpn, find));
+    for (const n of inside)
+      if (n.internet)
+        for (const wan of wans) lines.push(`    iifname "${n.id}" oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
   } else {
     lines.push(
       `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
     );
     lines.push(
-      `    iifname "${hotspotPort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Guest -> internet"`,
+      `    iifname "${hotspotPort!.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Guest -> internet"`,
     );
   }
   // Docker bridge traffic must not hit the default-drop forward policy.
@@ -152,14 +192,35 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push('    iifname "br-*" accept comment "Docker compose bridges"');
   lines.push("  }");
   lines.push("");
+  // With one line there is nothing to choose, and replies can only leave one way.
+  if (managed && wans.length > 1) {
+    lines.push("  chain lines {", "    type filter hook prerouting priority -150; policy accept;");
+    for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" ct state new ct mark set ${lineMark(wan.portId)};`);
+    for (const s of config.steering ?? []) {
+      const mark = lineMark(s.wan);
+      lines.push(`    iifname "${s.from}" ct state new${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} ct mark set ${mark} meta mark set ${mark} accept;`);
+    }
+    lines.push(`    iifname != ${oneOf(wans)} meta mark set ct mark and ${LINE_MASK};`, "  }", "");
+  }
   lines.push("  chain output {");
   lines.push("    type filter hook output priority 0; policy accept;");
   lines.push("  }");
   lines.push("}");
   lines.push("");
   lines.push("table ip hotelgw_nat {");
+  if (config.forwards?.length) {
+    lines.push("  chain prerouting {");
+    // Before Docker's own published ports, which use -100.
+    lines.push("    type nat hook prerouting priority -110;");
+    for (const f of config.forwards)
+      lines.push(
+        `    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"}${from(f)} ${f.protocol} dport ${f.port} dnat to ${f.to}:${f.toPort};`,
+      );
+    lines.push("  }");
+  }
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
+  for (const n of config.nat ?? []) lines.push(`    oifname "${n.wan}" ip saddr ${find(n.from).subnet} snat to ${n.address};`);
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);
   lines.push("  }");
   lines.push("}");

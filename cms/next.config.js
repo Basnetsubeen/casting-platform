@@ -19,6 +19,8 @@ const nextConfig = {
   ...(process.env.APPLIANCE_BUILD === "1" ? { output: "standalone" } : {}),
   experimental: {
     agentUpgrade: false,
+    // A packet recording and the fleet assistant can take over a minute. The default is 30 seconds.
+    proxyTimeout: 120_000,
     optimizePackageImports: ["lucide-react"],
   },
   poweredByHeader: false,

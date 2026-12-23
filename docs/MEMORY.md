@@ -2,11 +2,14 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Current state
 
-- PRs #1 to #22 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). The last one added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- PR #27 added a [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop), so TVs, Chromecasts, guest Wi-Fi, security and ports can be tried on a laptop. It is not part of the appliance.
+- `product-console` (PR #26, merged) groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
+- PRs #1 to #22, #24 (security gateway), #25 (fleet gateways and front panel), #26 and #27 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). Its last stage added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
+- `device-setup` adds [automatic device setup](DEVICE_SETUP.md) and floors, rooms and devices under each hotel. Migrate hotel databases and deploy the hub first.
 - PR #19 (`security-hardening`) added [protection layers](SECURITY_REVIEW.md#protection-layers) that block hostile devices and close staff routes to guests. An image built from `main` at `71f2421` (PRs #1 to #22) passed all 45 emulator boot checks. A device on its guest port also failed to reach staff controls, was blocked for scanning, and a planted job and remote shell were reported.
 - [Security](SECURITY_REVIEW.md) adds property security signals and optional local advisory triage. [Hot DB](SITE_CONTINUITY.md#live-database-standby-experiment) is a separate disposable database drill. Whole-appliance recovery remains cold.
 - [Site directory](FLEET.md#site-directory-and-access) uses region, group, brand and site limits. Migrate hub and site databases before enabling the new console. New reporters share bounded staff metadata unless FLEET_SHARE_DIRECTORY=0.
@@ -17,6 +20,9 @@ Last updated: 2026-12-23
 - [Fleet health](FLEET.md) scores each reporting property and highlights deteriorating service checks. Upgrade the hub before hotel reporters. Repeated readings do not extend the forecast history.
 - [Service monitor](MONITORING.md) now tracks standby feed loss and minute history. Deploy the CMS and backend together for incident acknowledgments. External scrapes are opt-in.
 - One of nine emulated reboots of a `combine-staff-alerts` image with the `staged-rollout` host services installed by hand never came back. The next eight were clean and the cause is unknown. Older images had timeouts like it.
+- Branch `security-gateway` (on top of `device-setup`) adds the [security gateway](SECURITY_GATEWAY.md): app control, threat blocking and isolation. It is off by default. [HARDWARE.md](HARDWARE.md) lists the first test unit. Nothing is ordered.
+- Branch `front-panel` (on top of `security-gateway`) adds the [status light, port checks, console menu, management port and reset button](DEVICE_STATUS.md). The first try on a real computer is from a USB drive: [USB_TEST.md](USB_TEST.md).
+- Branch `fleet-ai` (on top of `front-panel`) adds port forwarding, gateway checks and the hub's [Gateways page with an optional assistant](FLEET.md#gateways-and-the-assistant). No migration. Update the hub before the hotels. It also makes the image start on UEFI computers, so build images from this branch, not `front-panel`. The image built at `7a29cd9` passed all 65 checks on 2026-12-23. The build took 17 minutes and the tests 13. [How we compare](GATEWAY_COMPARISON.md).
 - Next steps are in [TASKS.md](TASKS.md).
 
 ## Decisions
@@ -24,6 +30,7 @@ Last updated: 2026-12-23
 | Decision | Reason |
 |---|---|
 | HTTP discovery instead of multicast | The multicast responder exposed guest session IDs |
+| New devices are matched at the hotel, never by the hub | Works offline, and hardware numbers stay at the hotel |
 | One quiet TV never raises an alert | Guests switch TVs off |
 | Hotel staff sign in centrally on the hub, with an authenticator code every time | One place to manage access; hotels stay outbound-only |
 | zod 4 in every service | zod 3 used too much memory on oversized lists |
@@ -35,6 +42,11 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
+- systemd-networkd 252 crashes on `SendOption=43`. Vendor data goes through `SendVendorOption`.
+- `network-config-service/test/enterprise.sh` and `dhcp-options.sh` check the generated rules against a real kernel in a container. Unit tests alone missed faults there.
+- `next build` and `tsc` must not run at the same time in `cms`. The build rewrites types that `tsc` reads.
+- The console's site settings still hold a `modules` list. Nothing reads it, so its page was removed.
 - The hotel website (`websiteUrl` on the landing settings) opens on phones after TV pairing and after a new Wi-Fi sign-in. Migrate hotel databases before upgrading. A guest can pair without internet, so list the website under **Websites guests can open before sign-in** if guests pair before signing in.
 - The casting QR code uses the saved **Pairing site host**, not the page address. After a laptop changes network the old address stays there and phones open nothing.
 - Containers run without root's file powers. A socket owned by another user then fails with EACCES while `/health` stays green. Run `deployment/services/check.sh --disposable` after changing container powers.
@@ -43,19 +55,33 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Hub actions for site staff run through the hotel's own routes using single-use in-process relay tokens (`relayTokens` in `auth.ts`). Add a new action in `fleet/site-actions.ts` and `fleet/delegate.ts`.
 - Every session carries `version` (from the password hash). Hub sessions also need `mfa: true`, and recovery operators need `factor`. Tests that sign a hub token directly also set `mfaSecret` on the user, or get 401.
 - `visibility()` does not limit site staff. Every fleet route must use the shared `guard` in `fleet/routes.ts`, which refuses them.
+- The Linux network table keeps dead entries. `follow()` in `device-manager/src/setup.ts` keeps the present address until its entry goes, or a moved TV would flip back.
+- A TV can report its Wi-Fi MAC while using its cable. Only a MAC read from the network (`macSeen`) proves another device took its address.
 - `hotelId` lives in `fleet/access.ts`. Importing it from `report.ts` there causes a load-time import loop.
 - Build the appliance from a clean `git archive HEAD` export. Stray ` 2` files get compiled and break the build.
 - Compose frontends copy source at build time. Rebuild with `docker compose up -d --no-deps --build cms tv-landing`.
 - Run Prisma inside the backend container, because Postgres is not published.
 - macOS cannot bind-mount host service sockets. Use the `*_URL` settings.
+- Images build and boot-test on GitHub's Intel machines from a branch named `image-test/*`. On this Mac the same work takes hours, and Docker's 4 GB of memory ran out and froze the test on 2026-12-23.
+- Record a saved image's ID with `os-image/image-id.sh`, never `docker image inspect`. New Docker installs report another ID, and the appliance then refuses to start its containers.
+- live-build can't add GRUB to an `hdd` image. `os-image/add-uefi.sh` adds it to the finished image instead, and copies the start options from the BIOS menu.
 - An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - dnsmasq applies only the closest matching `nftset` line to a name. List every set on each name's line, including the sets of its parent names.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).
 
+- Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
+- Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
+- Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
+- Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
+- UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
+- systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.
+
 ## Change log
 
+- 2026-12-24: Added the local appliance simulator.
+- 2026-12-24: Grouped both consoles by product and gave hotel staff device checks on the hub.
 - 2026-12-23: Combined `staff-alerts` with main, with one code screen for all hub accounts.
 - 2026-12-17 Added casting, IPTV, temporary database, monitoring rule and appliance script checks to CI.
 - 2026-12-17: Added PRD, ARCHITECTURE, RULES, DESIGN, TASKS and MEMORY.

@@ -1,0 +1,15 @@
+**
+!device-manager/package*.json
+!device-manager/tsconfig.json
+!device-manager/src/**
+!device-status/package*.json
+!device-status/tsconfig.json
+!device-status/src/**
+!portal-service/package*.json
+!portal-service/tsconfig.json
+!portal-service/src/**
+!security-service/package*.json
+!security-service/tsconfig.json
+!security-service/src/**
+**/* 2.ts
+!deployment/appliance-local/*.mjs

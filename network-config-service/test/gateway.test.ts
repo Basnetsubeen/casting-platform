@@ -96,7 +96,7 @@ describe("Gateway", () => {
     expect(file("20-vlan3600")).not.toContain("DHCPServer");
     expect(file("10-port4")).toContain("MultiPathRoute=10.15.0.2@port4 1\nMultiPathRoute=10.15.0.3@port4 1");
     expect(generateNftablesRuleset(c, zones)).toContain(
-      "ip daddr { 10.15.0.7, 10.15.0.16/28 } tcp dport 9000 accept",
+      "ip daddr { 10.15.0.7, 10.15.0.16/28 } tcp dport 9000 counter accept",
     );
     for (const bad of ["10.16.0.7", "10.15.0.17", "10.15.0.7; accept", "10.15.0.14/28"]) {
       c.addressLists[0].entries[0] = bad;
@@ -214,7 +214,7 @@ describe("Gateway", () => {
     const dns = { ...structuredClone(routed.config), guestDns: { servers: ["9.9.9.9"] } };
     expect((await g.run({ action: "apply", actor, base: routed.base, plan: dns })).status).toBe(200);
     expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
-    expect((await g.state()).history.some((h) => h.changes.includes("Guest DNS · 9.9.9.9 · 0 hotel names"))).toBe(true);
+    expect((await g.state()).history.some((h) => h.changes.includes("Guest name servers: 9.9.9.9"))).toBe(true);
   });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();
@@ -228,10 +228,10 @@ describe("Gateway", () => {
     expect(file("20-vlan3600.network")).toContain("Address=192.168.10.1/24");
     const nft = generateNftablesRuleset(c, zones);
     expect(nft).toContain(
-      'iifname "port5" oifname "port4" ip saddr 10.10.40.0/24 ip daddr 10.15.0.0/24 tcp dport 9000 accept',
+      'iifname "port5" oifname "port4" ip saddr 10.10.40.0/24 ip daddr 10.15.0.0/24 tcp dport 9000 counter accept',
     );
     expect(nft).toContain('iifname "port6" ip protocol igmp');
-    expect(nft.indexOf("udp dport 123 drop")).toBeLessThan(nft.indexOf("ip saddr 172.20.0.0/22 accept"));
+    expect(nft.indexOf("udp dport 123 counter drop")).toBeLessThan(nft.indexOf("ip saddr 172.20.0.0/22 accept"));
     expect(nft).not.toContain("tcp dport 22 accept");
     expect(nft).not.toContain('iifname "port4" oifname "port1"');
   });
@@ -247,7 +247,7 @@ describe("Gateway", () => {
     c.ports[5].pool!.start = "10.50.0.1";
     c.rules![0].from = "port2";
     const errors = checkPlan(c).join(" ");
-    for (const part of ["overlaps", "Next hop", "DHCP", "Rule"]) expect(errors).toContain(part);
+    for (const part of ["overlaps", "Next hop", "DHCP", "Guests can't be connected"]) expect(errors).toContain(part);
     c.ports[4].interfaceName = "../port5";
     expect(checkPlan(c).length).toBeGreaterThan(0);
   });

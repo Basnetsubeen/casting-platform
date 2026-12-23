@@ -68,8 +68,11 @@ it.skipIf(!url)(
               status: "online",
               checked: at,
               seen: at,
+              brand: "LG",
+              model: "55US662H",
             },
           ],
+          setup: { expected: 1, waiting: 0 },
           alerts: [{ severity: "critical", title: s.name, kind: "api", since: at, acknowledged: false }],
           directory: {
             users: [{ username: s.name, role: "VIEWER", active: true, locked: false, lastLogin: null }],
@@ -85,6 +88,7 @@ it.skipIf(!url)(
         });
         expect(res.statusCode).toBe(204);
         expect(res.headers["x-fleet-directory"]).toBe("1");
+        expect(res.headers["x-fleet-details"]).toBe("1");
       }
       await assign(["Accor"], [], []);
       const ids = async () => (await get("/portfolio/tree")).json().rows.map((r: { id: string }) => r.id);
@@ -104,6 +108,14 @@ it.skipIf(!url)(
         if (kind === "logs" || kind === "users")
           expect((await app.inject({ url: root + path, headers: viewer })).statusCode).toBe(403);
       }
+      // One site's rooms and devices, for the tree under that site. Another site's id answers 404.
+      const rooms = await get("/portfolio/rooms?site=" + sites[0].id);
+      expect(rooms.json()).toMatchObject({ live: true, setup: { expected: 1, waiting: 0 }, rooms: [{ number: "101", devices: 1, faults: 0, tablet: "online" }] });
+      expect((await get("/portfolio/rooms?site=" + sites[1].id)).statusCode).toBe(404);
+      expect((await get("/portfolio/rooms")).statusCode).toBe(400);
+      const inRoom = "/portfolio/resources?kind=devices&site=" + sites[0].id + "&room=";
+      expect((await get(inRoom + "101")).json().rows[0].item).toMatchObject({ brand: "LG", model: "55US662H" });
+      expect((await get(inRoom + "10")).json().rows).toEqual([]);
       expect((await app.inject({ url: "/api/audit", headers })).statusCode).toBe(403);
       expect((await app.inject({ url: "/api/users", headers })).statusCode).toBe(403);
       await assign(["Accor"], ["APAC"], [sites[0].id]);

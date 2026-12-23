@@ -113,16 +113,16 @@ export default function BackupStatusPanel({ token }: { token: string }) {
   }, [requested]);
 
   return (
-    <section className="panel" aria-labelledby="backup-status-heading" style={{ marginBlock: "24px" }}>
+    <section className="panel" aria-labelledby="backup-status-heading">
       <div className="panel-head">
-        <h2 id="backup-status-heading" className="panel-title">Appliance backups</h2>
+        <h2 id="backup-status-heading" className="panel-title">Last backup</h2>
         {report?.available===false && <button className="btn" onClick={()=>{setReport(null);setRefreshKey(k=>k+1)}}>Retry backup status</button>}
         {manage && report?.available && <button type="button" className="btn" onClick={runNow}
           disabled={!report?.available || !report.configured || !!report.runningSince || submitting || requested}>
           {submitting ? "Requesting…" : "Run backup now"}
         </button>}
       </div>
-      <div style={{ padding: "0 16px 12px" }}>
+      <div style={{ padding: "18px 20px" }}>
         {manage && message && <p role="status">{message}</p>}
         {report === null && <p role="status">Loading backup status…</p>}
         {report?.available === false && <p className="notice">The backup service is unreachable. Check the appliance service before starting a backup.</p>}

@@ -164,9 +164,9 @@ export const LOGO_ALIGNS = ["left", "center", "right"] as const;
 export type LogoAlign = (typeof LOGO_ALIGNS)[number];
 export type PortalTheme = (typeof PORTAL_THEMES)[number];
 
-/** The guest portal's look and sign-in options (Configuration → Guest Wi-Fi → Portal design). */
+/** The guest portal's look and sign-in options (Guest gateway → Captive portals). */
 export type PortalSettings = {
-  networkDesigns?: { access?:"terms"|"code"|"room"; subnet:string; headline:string; welcomeText:string; networkName:string; brandColor:string; theme:PortalTheme; layout:PortalLayout }[];
+  networkDesigns?: { network?:string; access?:"terms"|"code"|"room"; subnet:string; headline:string; welcomeText:string; networkName:string; brandColor:string; theme:PortalTheme; layout:PortalLayout }[];
   termsIntro: string;
   termsTitle: string;
   termsAccept: string;

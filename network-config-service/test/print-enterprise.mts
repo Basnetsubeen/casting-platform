@@ -1,0 +1,57 @@
+// Writes one full configuration (two internet lines, a guest VLAN, NAT, line rules, policies, VPN, DHCP options)
+// into the folder given, for test/enterprise.sh and test/dhcp-options.sh.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { firstBootPlan } from "../src/gateway.js";
+import { generateNetworkdFiles } from "../src/generators/networkd.js";
+import { generateNftablesRuleset } from "../src/generators/nftables.js";
+import { checkPlan } from "../src/plan.js";
+import { DEFAULT_ZONE_CONFIG as zones, type PortConfig, type PortsConfig } from "../src/types.js";
+import { lineRules } from "../src/uplinks.js";
+import { newKeys } from "../src/vpn.js";
+
+const out = process.argv[2];
+const laptop = newKeys(), gateway = newKeys(), stranger = newKeys();
+const wan = (portId: string, address: string, router: string, tier: number): PortConfig => ({
+  portId, interfaceName: portId, role: "WAN", mode: "ACCESS", vlanIds: [],
+  staticWan: { address, gateway: router, dns: ["9.9.9.9"] }, uplink: { target: router, port: 443, weight: 1, tier },
+});
+const c: PortsConfig = firstBootPlan(["port1", "port2", "port3", "port4", "port5", "port6"], zones);
+c.ports[0] = wan("port1", "198.51.100.2/28", "198.51.100.1", 1);
+c.ports[3] = wan("port4", "203.0.113.2/24", "203.0.113.1", 2);
+c.ports[2].vlanIds = [30, 120, 130];
+c.ports[2].tags = [
+  ...c.ports[2].tags!,
+  { id: 120, name: "Conference", service: "GUEST", subnet: "10.20.0.0/24", internet: true },
+  { id: 130, name: "Phones", service: "LAN", subnet: "10.30.0.0/24", internet: false, pool: {
+    start: "10.30.0.20", end: "10.30.0.200", lease: 3600, dns: ["10.30.0.5"], domain: "voice.hotel.example",
+    options: [{ code: 42, value: "10.30.0.6" }, { code: 66, value: "phones.example.com" }, { code: 160, value: "https://phones.example.com/cfg" }, { code: 150, value: "10.30.0.7, 10.30.0.8" }, { code: 43, value: "01:04:0a:1e:00:09" }],
+    reserved: [{ name: "Switchboard", mac: "02:00:00:00:00:55", address: "10.30.0.10" }],
+  } },
+];
+c.rules = [
+  { name: "Phones to staff web", from: "vlan130", to: "port5", protocol: "tcp", port: 443, action: "accept" },
+  { name: "Staff to phone settings", from: "port5", to: "vlan130", protocol: "tcp", port: 443, action: "accept" },
+  { name: "No mail from staff", from: "port5", to: "port1", protocol: "tcp", port: 25, action: "drop" },
+];
+c.nat = [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }];
+c.steering = [
+  { name: "Staff secure web on line two", from: "port5", protocol: "tcp", port: 443, wan: "port4" },
+  { name: "Conference only on line one", from: "vlan120", wan: "port1", only: true },
+];
+c.forwards = [
+  { name: "Camera on line two", protocol: "tcp", port: 8443, to: "10.10.40.10", toPort: 443, wan: "port4" },
+  { name: "Own address", protocol: "tcp", port: 22, to: "10.10.40.10", toPort: 443, wan: "port1", address: "198.51.100.6" },
+];
+c.vpn = { port: 51821, subnet: "10.99.0.0/24", sites: [], staff: [
+  { name: "Laptop", publicKey: laptop.publicKey, address: "10.99.0.10", access: ["port5"] },
+  { name: "Other", publicKey: stranger.publicKey, address: "10.99.0.11", access: [] },
+] };
+const problems = checkPlan(c);
+if (problems.length) throw Error(problems.join("\n"));
+mkdirSync(join(out, "network"), { recursive: true });
+writeFileSync(join(out, "rules.nft"), generateNftablesRuleset(c, zones));
+for (const f of generateNetworkdFiles(c, zones)) writeFileSync(join(out, "network", f.filename), f.content);
+for (const [name, healthy] of [["both", ["port1", "port4"]], ["one", ["port1"]]] as const)
+  writeFileSync(join(out, "lines-" + name), lineRules([...healthy]).map((r) => "ip -4 rule add " + r.join(" ") + " proto 196\n").join(""));
+writeFileSync(join(out, "keys"), `LAPTOP=${laptop.privateKey}\nLAPTOP_PUB=${laptop.publicKey}\nGW=${gateway.privateKey}\nGW_PUB=${gateway.publicKey}\n`);

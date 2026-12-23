@@ -1,10 +1,10 @@
 .sync,.diagnostics {color:#172f44;margin:22px 0}
-.sync {border:1px solid #ccdbe0;border-radius:14px;padding:20px;background:white}
+.sync {border:1px solid #ccd2e0;border-radius:14px;padding:20px;background:white}
 .title,.tools,.fields {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .title {font-size:20px;font-weight:700}
-.title b {background:#e2f3f0;color:#086056;border-radius:20px;padding:6px 12px;font-size:13px;margin-left:auto}
+.title b {background:#e2e7f3;color:#1a3e8b;border-radius:20px;padding:6px 12px;font-size:13px;margin-left:auto}
 .times,.cards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:15px 0}
-.times {background:#f1f6f9;padding:16px;border-radius:10px;color:#54677b;font-size:14px}
+.times {background:#f1f4f9;padding:16px;border-radius:10px;color:#54677b;font-size:14px}
 .times strong,.fields label,.fields select,.fields input {display:block;margin-top:6px}
 .times strong {color:#172f44;font-size:16px}
 .fields {align-items:end}
@@ -13,20 +13,20 @@
 .fields input,.fields select {width:100%}
 .sync p,.sync span {font-size:14px;line-height:1.5;color:#455d71}
 .sync p[role=alert] {color:#963a11}
-.sync span[role=status] {color:#096457}
-.diagnostics details {min-width:0;border:1px solid #d0dde3;background:#fff;border-radius:10px;padding:14px 16px}
+.sync span[role=status] {color:#1b408f}
+.diagnostics details {min-width:0;border:1px solid #d0d6e3;background:#fff;border-radius:10px;padding:14px 16px}
 .diagnostics summary {cursor:pointer;overflow-wrap:anywhere}
-.diagnostics summary:focus-visible {outline:3px solid #087a74;outline-offset:4px}
+.diagnostics summary:focus-visible {outline:3px solid #1f48a1;outline-offset:4px}
 .cards svg {vertical-align:middle;margin-right:8px}
 .cards summary {font-weight:600}
 .cards summary strong {display:block;margin-top:12px;color:#315672;font-size:14px}
 .cards details>div {padding-top:12px;font-size:14px}
-.cards small {color:#566a75}
+.cards small {color:#566075}
 .cards {align-items:start}
 .diagnostics details[data-risk=true] {border-left:4px solid #bc580f}
 .diagnostics [data-risk=true] summary :is(strong,b) {color:#90400b}
 .tools {margin:14px 0}
-.tools input {width:245px;border:1px solid #c7d8df;border-radius:8px;padding:9px 12px;font:inherit;max-width:100%;min-width:0}
+.tools input {width:245px;border:1px solid #c7cfdf;border-radius:8px;padding:9px 12px;font:inherit;max-width:100%;min-width:0}
 .rows {max-height:460px;overflow:auto}
 .rows details {margin-bottom:6px}
 .rows summary {display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:10px;font-size:14px}
@@ -35,7 +35,7 @@
 .rows details[open] summary {margin-bottom:14px}
 @media(max-width:850px){.times,.cards {grid-template-columns:1fr}.rows summary{grid-template-columns:1fr 1fr}}
 .signals {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:10px}
-.signals>div {padding:14px;background:#edf5f7;color:#183746;border-radius:10px;font-variant-numeric:tabular-nums}
+.signals>div {padding:14px;background:#edf0f7;color:#284074;border-radius:10px;font-variant-numeric:tabular-nums}
 .signals small {float:right}
 .signals [data-warning=true] {background:#fff2e3;color:#833800}
 .signals strong {display:block;font-size:14px}

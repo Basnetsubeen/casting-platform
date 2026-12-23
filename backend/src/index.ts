@@ -2,6 +2,9 @@ import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
 import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
 import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
+import { gatewaySample } from "./fleet/gateway.js";
+import { gatewayRequest } from "./network-config-client.js";
+import { hostService } from "./host-service.js";
 import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
@@ -31,6 +34,9 @@ import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
+import { startCastFollow } from "./cast-follow.js";
+import { registerSecurityRoutes } from "./security-routes.js";
+import { registerApplianceRoutes } from "./appliance-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
@@ -98,6 +104,8 @@ const portalServiceSocketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/run/
 const portalServiceUrl = process.env.PORTAL_SERVICE_URL || undefined;
 const pmsServiceSocketPath = process.env.PMS_SERVICE_SOCKET_PATH ?? "/run/pms-service/pms.sock";
 const pmsServiceUrl = process.env.PMS_SERVICE_URL || undefined;
+const securityService = { socketPath: process.env.SECURITY_SERVICE_SOCKET_PATH ?? "/run/security-service/security.sock", url: process.env.SECURITY_SERVICE_URL || undefined };
+const deviceStatus = { socketPath: process.env.DEVICE_STATUS_SOCKET_PATH ?? "/run/device-status/status.sock", url: process.env.DEVICE_STATUS_URL || undefined };
 
 const roomCreateSchema = z.object({
   roomNumber: z.string().min(1),
@@ -372,8 +380,10 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+registerSecurityRoutes(app, securityService);
+registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
-registerWifiRoutes(app);
+registerWifiRoutes(app, networkConfigSocketPath);
 registerConnectivity(app, prisma);
 registerServices(app);
 registerTvRoutes(app, prisma);
@@ -406,6 +416,8 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
   { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
+  { name: "security-service", socket: securityService.socketPath, url: securityService.url, path: "/status" },
+  { name: "device-status", socket: deviceStatus.socketPath, url: deviceStatus.url, path: "/status" },
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
 ], now), alertEmail.run, journeys, async (snapshot,now) => ({
@@ -415,6 +427,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
 }));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
+const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
@@ -429,6 +442,11 @@ startReporter(
     }
   } },
   monitor.quality,
+  () => gatewaySample(async (service) => {
+    const { status, body } = await (service === "device" ? hostDevice.call("/status") : service === "security" ? hostSecurity.call("/status") : gatewayRequest(networkConfigSocketPath));
+    if (status !== 200) throw Error("Not available");
+    return body;
+  }),
 );
 registerIptvPlayback(app, prisma, iptvHealth, playerReports);
 registerIptvSettings(app, prisma, iptvHealth);
@@ -785,13 +803,14 @@ app.delete(
 );
 
 // Services APIs
+// A cleared field arrives as null. Category has no empty value, so null means General.
 const serviceSchema = z.object({
-  name: z.string(),
-  description: z.string().optional(),
-  category: z.string().optional(),
-  phoneNumber: z.string().optional(),
-  email: z.string().email().optional(),
-  hours: z.string().optional(),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).nullish(),
+  category: z.string().max(60).nullish().transform((v) => (v === null ? "General" : v)),
+  phoneNumber: z.string().max(40).nullish(),
+  email: z.string().email().nullish(),
+  hours: z.string().max(120).nullish(),
   iconUrl: z.string().url().optional(),
   sortOrder: z.number().optional(),
 });
@@ -890,14 +909,15 @@ app.delete(
 );
 
 // Schedules APIs
+const time = z.string().refine((v) => !Number.isNaN(Date.parse(v)), "Enter a date and time.");
 const scheduleSchema = z.object({
-  title: z.string(),
-  description: z.string().optional(),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).nullish(),
   type: z.string().optional(),
-  startTime: z.string(),
-  endTime: z.string().optional(),
-  date: z.string().optional(),
-  location: z.string().optional(),
+  startTime: time,
+  endTime: time.nullish(),
+  date: time.optional(),
+  location: z.string().max(120).nullish(),
   isActive: z.boolean().optional(),
 });
 
@@ -917,7 +937,7 @@ app.post("/api/schedules", { preHandler: requirePermission("content.manage") }, 
     data: {
       ...parsed.data,
       startTime: new Date(parsed.data.startTime),
-      endTime: parsed.data.endTime ? new Date(parsed.data.endTime) : undefined,
+      endTime: parsed.data.endTime && new Date(parsed.data.endTime),
       date: parsed.data.date ? new Date(parsed.data.date) : undefined,
     },
   });
@@ -937,9 +957,7 @@ app.put(
       data: {
         ...parsed.data,
         startTime: new Date(parsed.data.startTime),
-        endTime: parsed.data.endTime
-          ? new Date(parsed.data.endTime)
-          : undefined,
+        endTime: parsed.data.endTime && new Date(parsed.data.endTime),
         date: parsed.data.date ? new Date(parsed.data.date) : undefined,
       },
     });
@@ -1009,6 +1027,9 @@ app.delete(
     return { message: "Media deleted" };
   },
 );
+
+startCastFollow(prisma, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }, (roomNumber) =>
+  app.users.addAudit({ username: "automatic", method: "PATCH", route: "Casting address follows device", target: roomNumber, status: 200 }));
 
 setInterval(async () => {
   const now = new Date();

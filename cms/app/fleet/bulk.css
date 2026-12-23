@@ -42,7 +42,7 @@
   font-weight: 400;
   color: var(--ink);
   background: white;
-  border: 1px solid #c4d1d6;
+  border: 1px solid #c4c9d6;
   border-radius: 9px;
   padding: 9px 11px;
   margin: 6px 0 12px;
@@ -82,8 +82,8 @@
 }
 .bp-selected,
 .bp-result {
-  border-left: 3px solid #16877b;
-  background: #f4f8f8;
+  border-left: 3px solid #163887;
+  background: #f4f5f8;
   margin: 10px 0;
   border-radius: 4px 10px 10px 4px;
 }
@@ -102,7 +102,7 @@
   gap: 4px;
 }
 .bp-rooms label {
-  background: #f4f8f8;
+  background: #f4f5f8;
   padding: 8px;
   border-radius: 7px;
 }
@@ -123,7 +123,7 @@
 .bp-record:hover,
 .bp-site:hover,
 .bp-site:has(:checked) {
-  background: #edf6f4;
+  background: #edf0f6;
 }
 .bp-option {
   border-bottom: 1px solid var(--line);
@@ -192,7 +192,7 @@
   );
 }
 .bp-screen.property {
-  background: linear-gradient(130deg, #101c29, #346163);
+  background: linear-gradient(130deg, #101729, #344263);
 }
 .bp-screen.property:before {
   display: none;
@@ -248,7 +248,7 @@
 }
 .bp .bp-stages,
 .bp .bp-hold {
-  border: 1px solid #c4d1d6;
+  border: 1px solid #c4c9d6;
   border-radius: 9px;
   padding: 14px 16px;
   margin: 16px 0;

@@ -6,12 +6,12 @@
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 0;
-  box-shadow: 0 22px 96px #112a3977;
+  box-shadow: 0 22px 96px #111d3977;
   overscroll-behavior: contain;
   margin: auto;
 }
 .panel::backdrop {
-  background: #051f27a8;
+  background: #050f27a8;
 }
 .panel [hidden] {
   display: none !important;
@@ -103,7 +103,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
-  background: #edf2f3;
+  background: #edeff3;
   padding: 5px;
   border-radius: 12px;
 }
@@ -124,7 +124,7 @@
 }
 .tabs button[aria-pressed="true"],
 .save {
-  background: #006a64;
+  background: #2451bd;
   color: white;
 }
 .panel button:disabled {
@@ -148,7 +148,7 @@
   font-weight: 400;
   color: inherit;
   background: white;
-  border: 1px solid #b9cccd;
+  border: 1px solid #b9bfcd;
   border-radius: 8px;
   width: 100%;
   min-width: 0;
@@ -173,9 +173,9 @@
 }
 .preview {
   white-space: pre-wrap;
-  color: #173844;
-  border-left: 3px solid #007776;
-  background: #f2f7f6;
+  color: #172444;
+  border-left: 3px solid #002477;
+  background: #f2f3f7;
   padding: 14px;
   font-size: 14px;
   line-height: 1.55;

@@ -2,8 +2,6 @@
   color: #172f3f;
   display: grid;
   gap: 20px;
-  max-width: 1320px;
-  margin: auto;
 }
 .root header,
 .row,
@@ -17,7 +15,7 @@
 }
 .root small {
   font-weight: 750;
-  color: #006961;
+  color: #1b3e8c;
   letter-spacing: 0.12em;
   font-size: 11px;
   text-transform: uppercase;
@@ -66,7 +64,7 @@
   cursor: pointer;
 }
 .root button:hover:not(:disabled) {
-  border-color: #067970;
+  border-color: #1e479e;
   box-shadow: 0 2px 6px #09564718;
 }
 .root :focus-visible {
@@ -79,8 +77,8 @@
 }
 .root button[aria-pressed="true"],
 .root button.primary {
-  background: #06655f;
-  border-color: #06655f;
+  background: #1b3f8d;
+  border-color: #1b3f8d;
   color: white;
 }
 .metrics,
@@ -94,27 +92,21 @@
   grid-template-columns: auto 1fr;
   gap: 10px 14px;
   text-align: left;
-  color: #e2f3fa;
-  background: #152f43;
-  border: 1px solid #214960;
-  border-radius: 17px;
-  padding: 20px;
-}
-.metrics button:nth-child(2) {
-  background: #0c5052;
-}
-.metrics button:nth-child(3) {
-  background: #443653;
+  color: var(--muted);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 20px;
 }
 .metrics svg {
   width: 20px;
-  color: #b5dedb;
+  color: var(--accent);
 }
 .metrics strong {
-  font-size: 32px;
+  font-size: 26px;
   grid-column: 2;
   font-variant-numeric: tabular-nums;
-  color: white;
+  color: var(--ink);
 }
 .grid {
   grid-template-columns: minmax(0, 1.8fr) minmax(290px, 1fr);
@@ -123,16 +115,16 @@
 .grid > aside {
   background: white;
   border: 1px solid #dce4e9;
-  border-radius: 18px;
+  border-radius: 12px;
   padding: clamp(16px, 2vw, 30px);
   min-width: 0;
 }
 .grid > aside {
-  background: #f4f9fa;
+  background: #f4f6fa;
 }
 .line {
   padding: 13px 0;
-  border-top: 1px solid #d6e3e8;
+  border-top: 1px solid #d6dce8;
   font-size: 14px;
   overflow-wrap: anywhere;
 }
@@ -164,14 +156,14 @@
 }
 .bars button i {
   display: block;
-  background: #65ada7;
+  background: #657cad;
   border-radius: 4px 4px 0 0;
   width: 86%;
   max-width: 38px;
 }
 .bars button[aria-pressed="true"] i,
 .bars button:hover i {
-  background: #103f53;
+  background: #1a3c86;
 }
 .bars button[aria-pressed="true"] {
   background: #122c4812;
@@ -208,7 +200,7 @@
 .result {
   padding: 16px;
   background: #e2f4ee;
-  border-left: 3px solid #067970;
+  border-left: 3px solid #1e479e;
   margin: 14px 0;
 }
 .root [role="alert"] {

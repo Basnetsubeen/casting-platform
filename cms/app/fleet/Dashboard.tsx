@@ -1,4 +1,5 @@
 import { Security } from "./Security";
+import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
@@ -38,6 +39,9 @@ type Device = {
   id?: string;
   kind: string;
   platform?: string;
+  brand?: string;
+  model?: string;
+  firmware?: string;
   label?: string;
   status: string;
   checked: string | null;
@@ -183,13 +187,18 @@ function Pager({ page, total, set }: { page: number; total: number; set: (v: num
 }
 
 type Drill = { section: string; filter: string; room?:string };
+const KINDS: Record<string, string> = { "cast-dongle": "Chromecast", tv: "TV", "set-top-box": "Set-top box" };
+export const deviceName = (d: Device) => d.label || KINDS[d.kind] || d.kind.toUpperCase();
 export function Inventory({
   hotel,
   actions,
   drill,
+  staff,
 }: {
   hotel: Detail;
   drill: Drill;
+  /** Hotel staff see the room and type. Device IDs are for central operations. */
+  staff?: boolean;
   actions?: (d: Device) => ReactNode;
 }) {
   const [section, select] = useState(drill.section);
@@ -234,7 +243,7 @@ export function Inventory({
   const endpoints = all.filter(
     (d) =>
       (!room || d.room === room) &&
-      [d.room, d.id, d.platform, d.kind, d.label].join(" ").toLowerCase().includes(needle) &&
+      [d.room, d.id, d.platform, d.kind, d.label, d.brand, d.model, d.firmware].join(" ").toLowerCase().includes(needle) &&
       (!filter ||
         filter === d.status ||
         (filter === "faults" && fault(d)) ||
@@ -329,11 +338,14 @@ export function Inventory({
                 ? endpoints.slice(start, start + 25).map((d) => (
                     <tr key={d.id || JSON.stringify([d.room, d.kind, d.label])}>
                       <td>
-                        <b>{d.label || d.kind.toUpperCase()}</b>
-                        <small>{d.id || d.kind}</small>
+                        <b>{deviceName(d)}</b>
+                        {!staff && <small>{d.id || d.kind}</small>}
                       </td>
                       <td>{d.room || "Unassigned"}</td>
-                      <td>{d.platform || "Room controller"}</td>
+                      <td>
+                        {[d.brand, d.model].filter(Boolean).join(" ") || d.platform || "Room controller"}
+                        {d.firmware && <small>Firmware {d.firmware}</small>}
+                      </td>
                       <td>
                         <Badge status={live(hotel) ? d.status : "unknown"} />
                       </td>
@@ -387,6 +399,19 @@ export function Inventory({
     </>
   );
 }
+
+/** The hub's products and their pages, in the same order as the hotel console. */
+const MENU: [product: string, pages: string[]][] = [
+  ["Hotels", ["Hotels"]],
+  ["Casting", ["Casting"]],
+  ["Guest gateway", ["Guest Wi-Fi", "Guest experience"]],
+  ["Security", ["Security", "Gateways"]],
+  ["Operations", ["Service quality", "Automation", "Bulk publish"]],
+  ["Management", ["Site access", "My VPN", "Users", "Audit log"]],
+];
+const HASH: Record<string, string> = { "Guest experience": "#journeys", Security: "#security", Gateways: "#gateways", "My VPN": "#vpn", "Site access": "#access",
+  "Service quality": "#quality", Casting: "#casting", "Guest Wi-Fi": "#wifi", Automation: "#automation" };
+const VIEWER = ["Hotels", "Guest experience", "Casting", "Service quality"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
 
 type Operation = { action: "register" | "rotate" | "revoke" | "brand"; id?: string; region?: string; siteGroup?: string; brand?: string | null };
 function Enrollment({
@@ -511,6 +536,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
       else if (!demo && location.hash === "#quality") setArea("Service quality");
       else if (!demo && location.hash === "#casting") setArea("Casting");
       else if (engineer && location.hash === "#security") setArea("Security");
+      else if (engineer && location.hash === "#gateways") setArea("Gateways");
       else if (engineer && location.hash === "#vpn") setArea("My VPN");
       else if (admin) setArea(location.hash === "#access" ? "Site access" : location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
       else setArea("Hotels");
@@ -606,6 +632,14 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     const {site,...parent}=next;
     setBranch(parent);setBrand("");search("");setFilter("all");show(site??"");
   }
+  const allowed = admin ? null : demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER;
+  const menu = MENU.map(([name, pages]) => [name, allowed ? pages.filter((p) => allowed.includes(p)) : pages] as const).filter(([, pages]) => pages.length);
+  const onPage = area === "Guest history" ? "Guest experience" : area;
+  const here = menu.find(([, pages]) => pages.includes(onPage))?.[1];
+  const goTo = (page: string) => {
+    window.history.replaceState(window.history.state, "", location.pathname + (HASH[page] ?? ""));
+    if (page === "Hotels") home(); else setArea(page);
+  };
   return (
     <div className="fleet">
       <header className="fl-top">
@@ -614,23 +648,15 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
             <Globe2 size={26} /> Hotel fleet
           </button>
           <nav>
-            {(admin
-              ? ["Hotels", "Guest experience", "Casting", "Service quality", "Security", "Automation", "Guest Wi-Fi", "Bulk publish", "Site access", "My VPN", "Users", "Audit log"]
-              : demo
-                ? ["Hotels", "Bulk publish"]
-                : engineer ? ["Hotels","Guest experience","Casting","Service quality","Security","My VPN"] : ["Hotels","Guest experience","Casting","Service quality"]
-            ).map((t) => (
-              <button key={t} aria-pressed={t === area || (area==="Guest history" && t==="Guest experience")} onClick={() => {
-                  const hash = t === "Guest experience" ? "#journeys" : t === "Security" ? "#security" : t === "My VPN" ? "#vpn" : t === "Site access" ? "#access" : t === "Service quality" ? "#quality" : t === "Casting" ? "#casting" : t === "Guest Wi-Fi" ? "#wifi" : t === "Automation" ? "#automation" : "";
-                  window.history.replaceState(window.history.state, "", location.pathname + hash);
-                  if (t === "Hotels") home(); else setArea(t);
-                }}>
-                {t}
-              </button>
+            {menu.map(([name, pages]) => (
+              <button key={name} aria-pressed={pages === here} onClick={() => goTo(pages[0])}>{name}</button>
             ))}
           </nav>
           {demo ? <span>Interactive demo</span> : account}
         </div>
+        {!!here && here.length > 1 && <nav className="fl-pages" aria-label="Pages"><div className="fl-wrap">
+          {here.map((t) => <button key={t} aria-current={t === onPage ? "page" : undefined} onClick={() => goTo(t)}>{t}</button>)}
+        </div></nav>}
       </header>
       <main className="fl-wrap">
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
@@ -638,7 +664,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
         {area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
-        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <div className="fl-panel fl-admin">
