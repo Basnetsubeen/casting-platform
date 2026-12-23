@@ -4,7 +4,7 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-PRs #1 to #22, #24 and #25 are merged. `product-console` is the last one open. PR #23 only changes docs.
+PRs #1 to #22 and #24 to #26 are merged. PR #23 only changes docs. `local-simulators` adds the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop) and has no pull request yet.
 
 ## Before deploying
 
