@@ -31,6 +31,7 @@ type LandingPayload = {
   showDateTime: boolean;
   footerCredit?: string | null;
   pairingSiteHost?: string | null;
+  websiteUrl?: string | null;
   remoteHint?: string | null;
   weatherLabel?: string | null;
   weatherDisplay?: string | null;
@@ -166,6 +167,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         showDateTime: landing.showDateTime,
         footerCredit: landing.footerCredit || null,
         pairingSiteHost: landing.pairingSiteHost || null,
+        websiteUrl: landing.websiteUrl || null,
         remoteHint: landing.remoteHint || null,
         weatherLabel: landing.weatherLabel || null,
         weatherDisplay: landing.weatherDisplay || null,
@@ -393,6 +395,17 @@ export default function LandingEditor({ backendUrl, token }: Props) {
               value={landing.pairingSiteHost ?? ""}
               onChange={(e) => update("pairingSiteHost", e.target.value)}
               placeholder="4623.tvcast.io"
+            />
+          </label>
+          <label>
+            Hotel website. Opens on guests' phones after they pair with the TV or sign in to Wi-Fi. Leave empty to turn off.
+            <input
+              style={inputStyle}
+              inputMode="url"
+              maxLength={300}
+              value={landing.websiteUrl ?? ""}
+              onChange={(e) => update("websiteUrl", e.target.value)}
+              placeholder="https://www.example-hotel.com"
             />
           </label>
         </div>

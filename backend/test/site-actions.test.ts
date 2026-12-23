@@ -74,6 +74,18 @@ describe("page and TV changes relayed to the hotel", () => {
     } finally { await app.close(); }
   });
 
+  it("takes a hotel website as https only and adds a missing https://", () => {
+    const saved = (websiteUrl: string | null) => {
+      const r = siteAction.safeParse({ action: "cast.save", changes: { websiteUrl } });
+      return r.success && r.data.action === "cast.save" ? r.data.changes.websiteUrl : "refused";
+    };
+    expect(saved("https://www.example-hotel.com/perth?lang=en")).toBe("https://www.example-hotel.com/perth?lang=en");
+    expect(saved(" www.example-hotel.com ")).toBe("https://www.example-hotel.com");
+    expect([saved(""), saved(null)]).toEqual([null, null]);
+    for (const bad of ["http://example-hotel.com", "javascript:alert(1)", "javascript://example.com/%0aalert(1)", "data:text/html,x",
+      "https://hotel.com@evil.example", "mailto:a@example.com", "not a site", "localhost"]) expect(saved(bad), bad).toBe("refused");
+  });
+
   it("accepts only https or same-server image links and known fields", () => {
     const ok = (logoUrl: string) => siteAction.safeParse({ action: "cast.save", changes: { logoUrl } }).success;
     expect(ok("https://cdn.example.com/a.png")).toBe(true);

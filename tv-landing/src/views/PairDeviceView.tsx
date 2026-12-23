@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getOrCreateGuestDeviceId } from "../utils/guestDevice";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { defaultApiBase } from "../utils/apiBase";
+import { HotelWebsite } from "./HotelWebsite";
 
 const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 const CASTING_PROXY_BASE =
@@ -18,6 +19,7 @@ type Connected = {
   guestSessionId: string;
   proxyToken: string;
   expiresAt?: string;
+  websiteUrl?: string | null;
   device: string;
 };
 
@@ -298,6 +300,7 @@ export function PairDeviceView() {
           </div>
           {check === "failed" && <button type="button" className="pair-submit" disabled={ending}
             onClick={() => { setCheck("checking"); setRetry(n => n + 1); }}>Retry connection</button>}
+          {check !== "expired" && <HotelWebsite url={connected.websiteUrl} auto={ready && !ending} button="pair-submit" stay="pair-restart" />}
           {check === "expired" ? (
             <button type="button" className="pair-submit" onClick={pairAgain}>Enter another code</button>
           ) : (

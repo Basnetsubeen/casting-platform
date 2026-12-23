@@ -20,6 +20,7 @@ import {
   type WifiPlan,
 } from "./wifi.js";
 import { DuplicateCodeError } from "./wifi-store.js";
+import { hotelWebsite } from "./hotel-website.js";
 
 const signinBody = z.discriminatedUnion("method", [
   z.object({ method: z.literal("terms") }),
@@ -104,6 +105,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     const free = await app.wifi.freePlan();
     return {
       ...settings,
+      websiteUrl: db ? await hotelWebsite(db) : null,
       methodRoom: !!(settings.methodRoom && settings.roomPlanId && (await app.wifi.getPlan(settings.roomPlanId))?.active),
       freePlan: free?.active
         ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps }

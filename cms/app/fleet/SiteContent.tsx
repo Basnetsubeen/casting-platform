@@ -10,11 +10,12 @@ type Tv = {
   classes: { id: string; name: string; pending: boolean; tiles: { id: string; label: string; icon: string }[] }[];
 };
 
-const CAST: [string, string, "text" | "long" | "image" | "color"][] = [
+const CAST: [string, string, "text" | "long" | "image" | "color" | "link"][] = [
   ["hotelName", "Hotel name", "text"], ["subtitle", "Subtitle", "text"], ["welcomeTitle", "Welcome title", "text"],
   ["welcomeMessage", "Welcome message", "long"], ["logoUrl", "Logo image link", "image"], ["heroImageUrl", "Main image link", "image"],
   ["backgroundImageUrl", "Background image link", "image"], ["tvBackgroundImageUrl", "TV background image link", "image"],
   ["primaryColor", "Main colour", "color"], ["secondaryColor", "Second colour", "color"],
+  ["websiteUrl", "Hotel website, opened after TV pairing and Wi-Fi sign-in", "link"],
 ];
 const PORTAL: typeof CAST = [
   ["hotelName", "Hotel name", "text"], ["headline", "Headline", "text"], ["welcomeText", "Welcome text", "long"],
@@ -50,8 +51,8 @@ function PageForm({ fields, values, busy, onSave, upload }: { fields: typeof CAS
     const changes: Fields = {};
     for (const [key, , kind] of fields) {
       const v = String(f.get(key) ?? "").trim();
-      const next = v === "" && (kind === "image" || key === "welcomeMessage") ? null : v;
-      if (next !== (values[key] ?? (kind === "image" ? null : ""))) changes[key] = next;
+      const next = v === "" && (kind === "image" || kind === "link" || key === "welcomeMessage") ? null : v;
+      if (next !== (values[key] ?? (kind === "image" || kind === "link" ? null : ""))) changes[key] = next;
     }
     onSave(changes);
   }}>
@@ -59,7 +60,7 @@ function PageForm({ fields, values, busy, onSave, upload }: { fields: typeof CAS
       {kind === "long" ? <textarea name={key} rows={3} defaultValue={values[key] ?? ""} />
         : kind === "color" ? <input name={key} type="color" defaultValue={values[key] ?? "#000000"} />
         : kind === "image" && upload ? <ImageField name={key} value={values[key]} busy={busy} kind={key === "logoUrl" ? "logo" : "photo"} upload={upload} />
-        : <input name={key} defaultValue={values[key] ?? ""} placeholder={kind === "image" ? "https://…" : undefined} />}
+        : <input name={key} defaultValue={values[key] ?? ""} placeholder={kind === "image" || kind === "link" ? "https://…" : undefined} />}
     </label>)}
     <button className="fl-btn fl-primary" disabled={busy}>Save</button>
   </form>;

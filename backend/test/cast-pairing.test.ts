@@ -12,6 +12,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
   const db = new PrismaClient({ datasourceUrl: url });
   const prefix = randomUUID();
   const secondPhone = randomUUID();
+  const site = "https://www.example-hotel.com";
   const a = prefix + "A", b = prefix + "B";
   const proxy = vi.fn(async () => new Response("{}"));
   vi.stubGlobal("fetch", proxy);
@@ -25,6 +26,8 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
   const post = (roomNumber?: string, pairingCode = "1234", guestDeviceId = prefix) => app.inject({ url: "/api/pair", method: "POST",
     payload: { roomNumber, pairingCode, guestDeviceId } });
   try {
+    await db.hotelLandingPage.deleteMany();
+    await db.hotelLandingPage.create({ data: { hotelName: "Test", subtitle: "", welcomeTitle: "", websiteUrl: site } });
     await db.room.createMany({ data: [a, b].map((roomNumber, n) => ({
       roomNumber, chromecastIp: "192.0.2." + (1 + n), pairingCode: "1234", pairingCodeUntil: new Date(Date.now() + 60000),
     })) });
@@ -36,7 +39,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect(proxy).not.toHaveBeenCalled();
     const paired = await post(b);
     expect(paired.statusCode).toBe(201);
-    expect(paired.json()).toMatchObject({ roomNumber: b, chromecastIp: "192.0.2.2" });
+    expect(paired.json()).toMatchObject({ roomNumber: b, chromecastIp: "192.0.2.2", websiteUrl: site });
     expect(app.jwt.verify(paired.json().proxyToken)).toMatchObject({ roomNumber: b, scope: "cast:proxy", stay: expect.any(String) });
     const session = "/api/sessions/" + paired.json().guestSessionId;
     const resolve = (device = prefix) => app.inject({ url: session + "/authorize-proxy?guestDeviceId=" + device,

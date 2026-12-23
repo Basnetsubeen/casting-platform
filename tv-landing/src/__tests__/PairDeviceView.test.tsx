@@ -130,3 +130,45 @@ it("waits for a slow discovery check without repeating the pairing request", asy
   expect(screen.getByText("Ready to cast")).toBeTruthy();
   expect(api).toHaveBeenCalledTimes(2);
 });
+
+const site = "https://www.example-hotel.com/";
+async function pairWithSite(websiteUrl: string | null) {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ ...packet, websiteUrl })).mockImplementation(async () => json(packet)));
+  const opened = vi.fn();
+  const watch = (e: MouseEvent) => {
+    const a = (e.target as Element).closest("a");
+    if (a) { e.preventDefault(); opened(a.href); }
+  };
+  document.addEventListener("click", watch);
+  await pair();
+  return { opened, done: () => document.removeEventListener("click", watch) };
+}
+it("opens the hotel's own website once, shortly after the TV is ready", async () => {
+  const { opened, done } = await pairWithSite(site);
+  expect(screen.getByText("Ready to cast")).toBeTruthy();
+  await advance(7000);
+  expect(opened).not.toHaveBeenCalled();
+  await advance(1500);
+  expect(opened.mock.calls).toEqual([[site]]);
+  // Coming back from the website must not send the guest away again.
+  fireEvent(document, new Event("visibilitychange"));
+  await advance(20000);
+  expect(opened).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Open hotel website")).toBeTruthy();
+  done();
+});
+it("lets a guest stay on the page", async () => {
+  const { opened, done } = await pairWithSite(site);
+  fireEvent.click(screen.getByText("Stay on this page"));
+  await advance(20000);
+  expect(opened).not.toHaveBeenCalled();
+  expect(screen.getByText("Open hotel website")).toBeTruthy();
+  done();
+});
+it.each([null, "javascript:alert(1)", "http://plain.example.com"])("stays put when the hotel has no safe website (%s)", async (url) => {
+  const { opened, done } = await pairWithSite(url);
+  await advance(20000);
+  expect(opened).not.toHaveBeenCalled();
+  expect(screen.queryByText("Open hotel website")).toBeNull();
+  done();
+});

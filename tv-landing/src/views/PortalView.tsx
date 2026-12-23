@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { defaultApiBase } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { retryDelay } from "../utils/useLiveData";
+import { HotelWebsite } from "./HotelWebsite";
 import { PortalWelcome } from "./PortalWelcome";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/dm-sans/latin-400.css";
@@ -38,6 +39,7 @@ export type PortalConfig = {
   welcomeTv?: boolean;
   primaryMethod?: "terms" | "room" | "code";
   buttonShape?: "pill" | "soft" | "square";
+  websiteUrl?: string | null;
   hotelName: string;
   networkName?: string;
   logoAssetId: string | null;
@@ -148,6 +150,7 @@ export function PortalView() {
   const [surname, setSurname] = useState("");
   const [error, setError] = useState<{ method: Method; text: string } | null>(null);
   const [busy, setBusy] = useState<Method | null>(null);
+  const [justSignedIn, setJustSignedIn] = useState(false);
   const [selected, setSelected] = useState<Method | null>(null);
   const [sheet, setSheet] = useState<"terms" | "help" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -226,6 +229,7 @@ export function PortalView() {
         return;
       }
       setStatus((await res.json()) as Status);
+      setJustSignedIn(true);
     } catch {
       setError({ method: body.method, text: "Can't reach the hotel's Wi-Fi service. Try again." });
     } finally {
@@ -318,6 +322,7 @@ export function PortalView() {
               {showSpeed && status.downKbps ? <p className="portal-muted">{speed(status.downKbps)}</p> : null}
               {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
               {status.liveTv && config.welcomeTv !== false && <a className="portal-button" aria-disabled={preview} href={preview ? undefined : "?view=live"}>{config.tvHeading || "Watch hotel TV"}</a>}
+              <HotelWebsite url={config.websiteUrl} auto={justSignedIn} button="portal-button" stay="portal-link" />
               <PortalWelcome
                 labels={config}
                 preview={preview}

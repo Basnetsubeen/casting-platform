@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortalView, freeFor, speed, textOn } from "../views/PortalView";
 
 describe("portal text helpers", () => {
@@ -187,5 +187,37 @@ describe("hotel branding and available methods", () => {
     expect(screen.getByText("My TV")).toBeTruthy();
     expect(screen.queryByText("Hidden")).toBeNull();
     expect(screen.queryByText("Watch hotel TV")).toBeNull();
+  });
+
+  describe("hotel website", () => {
+    const site = "https://www.example-hotel.com/";
+    const opened = vi.fn();
+    const watch = (e: MouseEvent) => {
+      const a = (e.target as Element).closest("a");
+      if (a) { e.preventDefault(); opened(a.href); }
+    };
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); opened.mockClear(); document.addEventListener("click", watch); });
+    afterEach(() => { document.removeEventListener("click", watch); vi.useRealTimers(); });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    it("opens shortly after a guest signs in", async () => {
+      mockApi({ ...config, websiteUrl: site });
+      render(<PortalView />);
+      fireEvent.click(await screen.findByRole("checkbox"));
+      mockApi({ ...config, websiteUrl: site }, online);
+      fireEvent.click(screen.getByRole("button", { name: "Connect for free" }));
+      expect(await screen.findByText("You're online")).toBeTruthy();
+      expect(opened).not.toHaveBeenCalled();
+      await wait(9000);
+      expect(opened.mock.calls).toEqual([[site]]);
+    });
+
+    it("only offers the button to a guest who was already online", async () => {
+      mockApi({ ...config, websiteUrl: site }, online);
+      render(<PortalView />);
+      expect(await screen.findByText("Open hotel website")).toBeTruthy();
+      await wait(20000);
+      expect(opened).not.toHaveBeenCalled();
+    });
   });
 });

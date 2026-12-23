@@ -127,6 +127,7 @@ model HotelLandingPage {
   showDateTime         Boolean                  @default(true)
   footerCredit         String?                  @default("Powered by Hotel Cast")
   pairingSiteHost      String?
+  websiteUrl           String?
   remoteHint           String?
   weatherLabel         String?                  @default("Local Temperature")
   weatherDisplay       String?
