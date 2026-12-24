@@ -12,6 +12,7 @@ import { Standards } from "./Standards";
 import { indexTree, placeOf, useTree, type Tree } from "./tree";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
+import { FleetUptime } from "./Uptime";
 import { GuestJourneys } from "./GuestJourneys";
 import { FleetQuality } from "../components/Quality";
 import { SiteAccess, MyVpn } from "./SiteAccess";
@@ -417,7 +418,7 @@ const VIEWS: View[] = [
   { id: "delay", label: "Response time", unit: "ms", lines: [["Average", "delay"]] },
   { id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] },
 ];
-const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
+const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality", "Availability"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
 
 type Operation = { action: "register" | "rotate" | "revoke" | "move"; id?: string; name?: string; unitId?: string | null };
 function Enrollment({
@@ -641,7 +642,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
           if(room) drillDown({section:"Devices",filter:"",room});
         }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
           <MonthlyReport key={scope} path="/api/fleet/month" keep={3} name={!scope ? "All hotels" : tree?.units.find((u) => u.id === branch.unit)?.name ?? brand} query={scope + "&zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)} showHotel={show} />
-          {scope && <p className="mr-tools"><button type="button" className="fl-btn" onClick={() => pick({})}>Report on all hotels</button></p>}</> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+          {scope && <p className="mr-tools"><button type="button" className="fl-btn" onClick={() => pick({})}>Report on all hotels</button></p>}</> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Availability" && !demo ? <FleetUptime showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <>

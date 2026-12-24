@@ -49,7 +49,8 @@ import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
 import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
-import { registerAvailability, type EquipmentDays } from "./availability.js";
+import { readAvailability, registerAvailability, type EquipmentDays } from "./availability.js";
+import { uptimeSample, type Uptime } from "./fleet/uptime.js";
 import { registerReports } from "./reports.js";
 import { registerMeetings } from "./meetings.js";
 import { registerScreens, showMedia } from "./screens.js";
@@ -522,6 +523,7 @@ const automation = registerAutomation(app, prisma, hotelEvents, {
   },
   email: alertEmail.notify,
 });
+let worked: Uptime | undefined;
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
@@ -543,6 +545,14 @@ startReporter(
   }),
   async (rules) => (await hostSecurity.call("/standard", "PUT", rules)).status === 200,
   () => { const now = trends.latest(); return now && { at: now.at, values: now.reading }; },
+  async () => {
+    // Thirty days barely move within a few minutes.
+    if (!worked || Date.now() - worked.at > 300_000) {
+      const now = new Date(), gear = await askDevices<{ items: { status: string }[] }>("equipment").catch(() => null);
+      worked = uptimeSample((await readAvailability(prisma, equipmentDays, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29), new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), +now)).items, gear && gear.items, +now);
+    }
+    return worked;
+  },
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);
