@@ -212,6 +212,20 @@ describe("traffic", () => {
     expect(seen.apps).toEqual([{ network: "port2", app: "web", down: 3_750_000, up: 10 }, { network: "port5", app: "web", down: 1500, up: 0 }]);
     expect(seen.networks[0]).toMatchObject({ id: "port2", down: 1 });
   });
+  test("keeps each hour by app, country and device, and never a guest's device", async () => {
+    let table: string[] = [], now = Math.floor(1_800_000_000_000 / 3_600_000) * 3_600_000;
+    const hour = now, traffic = new Traffic({ run: async () => ({ code: 0, stdout: Buffer.from(table.join("\n")), stderr: "", timedOut: false, missing: false }) }, () => now, (ip) => (ip === "203.0.113.5" ? "NL" : "")), state = trafficState.parse(undefined);
+    const look = async (...rows: string[]) => { table = rows; await traffic.sample(state, networks); now += 30_000; };
+    await look();
+    await look(line("tcp", "10.10.40.7", "203.0.113.5", 5000, 443, 10, 1000), line("tcp", "10.10.20.9", "203.0.113.5", 5001, 443, 5, 500), line("tcp", "10.10.20.8", "203.0.113.5", 5002, 443, 5, 500));
+    await look(line("tcp", "10.10.40.7", "203.0.113.5", 5000, 443, 20, 3000));
+    now += 3_600_000; await look(line("tcp", "10.10.40.7", "203.0.113.6", 5003, 443, 0, 7));
+    // [hour, network, app, country, device, down, up, new connections]
+    expect(traffic.hours(state)).toEqual([[hour, "port5", "web", "NL", "10.10.40.7", 3000, 20, 1], [hour, "port2", "web", "NL", "", 1000, 10, 2], [hour + 3_600_000, "port5", "web", "", "10.10.40.7", 7, 0, 1]]);
+    expect(traffic.hours(state, hour + 3_600_000)).toHaveLength(1);
+    now += 9 * 3_600_000; await look();
+    expect(traffic.hours(state)).toEqual([]);
+  });
   test("a broken reading says so and keeps the last totals", async () => {
     const traffic = new Traffic({ run: async () => ({ code: 1, stdout: Buffer.from(""), stderr: "", timedOut: false, missing: true }) }, Date.now);
     await traffic.sample(trafficState.parse(undefined), networks);

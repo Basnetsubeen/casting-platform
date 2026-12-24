@@ -43,7 +43,7 @@ export async function parseRegistry(lines: AsyncIterable<string>, least = MIN_RO
   return ranges;
 }
 
-/** Fetched only by hotels that block a country, and kept for a month. */
+/** Fetched only by hotels that block a country or measure traffic, and kept for a month. */
 export class Countries {
   private data: z.infer<typeof saved> | null = null;
   error: string | null = null;
@@ -68,6 +68,16 @@ export class Countries {
       this.error = `The country list couldn’t be updated: ${(error as Error).message}. ${this.data ? "The previous list is in use." : "Countries aren’t blocked yet."}`;
       return false;
     }
+  }
+  private order: { from: object; list: [number, number, string][] } | null = null;
+  /** Where an address is registered. Empty when that isn't known. */
+  of(ip: string) {
+    if (!this.data) return "";
+    if (this.order?.from !== this.data) this.order = { from: this.data, list: Object.entries(this.data.ranges).flatMap(([cc, all]) => all.map(([a, b]): [number, number, string] => [a, b, cc])).sort((a, b) => a[0] - b[0]) };
+    const { list } = this.order, n = number(ip);
+    let low = 0, high = list.length - 1;
+    while (low <= high) { const mid = (low + high) >> 1, [a, b, cc] = list[mid]; if (n < a) high = mid - 1; else if (n > b) low = mid + 1; else return cc; }
+    return "";
   }
   /** The chosen countries' addresses, ready for the firewall. */
   blocks(chosen: string[]) { return chosen.flatMap((cc) => (this.data?.ranges[cc] ?? []).map(([from, to]) => (from === to ? address(from) : `${address(from)}-${address(to)}`))); }

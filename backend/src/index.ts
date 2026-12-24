@@ -28,7 +28,7 @@ import {registerCastingInsights} from "./casting-insights.js";
 import { prisma } from "./db.js";
 import { jsonOrNull } from "./prisma-json.js";
 import { requirePermission } from "./auth.js";
-import { registerBackupStatus } from "./backup-status.js";
+import { readHistory, readStatus, registerBackupStatus } from "./backup-status.js";
 import { observe, JourneyMeter } from "./alerts/quality.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
@@ -43,6 +43,11 @@ import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
 import { registerTrends } from "./trends.js";
+import { registerRating } from "./rating.js";
+import { registerEvents } from "./events.js";
+import { registerTrafficHistory } from "./traffic-history.js";
+import { registerAutomation } from "./automation.js";
+import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
@@ -474,6 +479,36 @@ const trends = registerTrends(app, prisma, hotelReadings({
   db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
 }));
+/** The answer of a host service. Anything but success counts as not known. */
+const answered = async (work: Promise<{ status: number; body: unknown }>) => {
+  const { status, body } = await work;
+  if (status !== 200) throw new Error("answered " + status);
+  return body;
+};
+const askGateway = (path?: string) => answered(gatewayRequest(networkConfigSocketPath, undefined, path)), askSecurity = (path: string) => answered(hostSecurity.call(path)), askDevices = <T,>(path: string) => answered(callDevices("GET", path)) as Promise<T>;
+registerRating(app, prisma, {
+  gateway: askGateway, security: () => askSecurity("/status"), devices: () => askDevices("devices"), weakKey: () => weakKey, firewall: async () => (await securitySample(prisma, Date.now())).firewall,
+  backup: async () => {
+    const path = process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now = Date.now(), s = await readStatus(path, now);
+    if (!s.available) return null;
+    const checked = (await readHistory(path).catch(() => [])).some((b) => b.verification?.status === "succeeded" && now - Date.parse(b.verification.finishedAt ?? b.verification.requestedAt) < 30 * 86_400_000);
+    return { lastSuccessAt: s.configured ? s.lastSuccessAt : null, failing: s.lastAttempt?.outcome === "failed" || s.alerts.length > 0, verified: checked };
+  },
+});
+const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000") });
+const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => askGateway("/tables"));
+const automation = registerAutomation(app, prisma, hotelEvents, {
+  isolate: async (mac, minutes) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes })); },
+  restart: async (id) => {
+    const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
+    if (!reboot) throw new Error("This device can’t be restarted from here.");
+    if (device.state.nowPlaying) throw new Error("Not restarted, because a guest is casting.");
+    const { status, body } = await callDevices("POST", `${at}/actions/${reboot.key}`, {}, "automation"), text = (body as { message?: string } | null)?.message;
+    if (status !== 200) throw new Error(text ?? "The device did not restart.");
+    return text ?? "Restarting.";
+  },
+  email: alertEmail.notify,
+});
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
@@ -1118,6 +1153,9 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       app.charges = new ChargePoster(app.wifi, app.pmsClient, { warn: (m) => app.log.warn(m) });
       app.charges.start();
       deviceTasks.start();
+      hotelEvents.start();
+      automation.start();
+      trafficHistory.start();
     }
   })
   .catch((err) => {

@@ -1112,6 +1112,69 @@ model HotelSample {
   values Float[]  @db.Real
 }
 
+/// Internet use in one hour. Only the hotel's own networks name a device; for guests it is empty.
+model TrafficHour {
+  hour        DateTime
+  network     String
+  app         String
+  country     String
+  device      String
+  /// What the device was called at the time, because addresses move.
+  name        String?
+  down        BigInt
+  up          BigInt
+  connections Int
+
+  @@id([hour, network, app, country, device])
+}
+
+/// "When this happens, do that", chosen by staff. `when` and `actions` follow the schemas in automation.ts.
+model Automation {
+  id        String          @id @default(cuid())
+  name      String          @unique
+  on        Boolean
+  /// Writes down what it would do, and does nothing.
+  trial     Boolean
+  when      Json
+  actions   Json
+  cooldown  Int
+  perHour   Int
+  /// Nothing before this moment counts. Moves on with every change.
+  since     DateTime
+  updatedBy String
+  runs      AutomationRun[]
+}
+
+model AutomationRun {
+  id           String     @id @default(cuid())
+  automationId String
+  automation   Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  /// One run for each event, even after a restart.
+  eventId      String
+  target       String
+  title        String
+  /// When the event happened, not when it was handled.
+  at           DateTime
+  state        String
+  results      Json
+
+  @@unique([automationId, eventId])
+  @@index([at])
+}
+
+/// A device on a hotel network that nobody named. Guests' devices are never kept here.
+model DeviceSighting {
+  mac       String   @id
+  network   String
+  address   String
+  firstSeen DateTime
+  lastSeen  DateTime
+  /// Was already there at the first look, so it is not news.
+  baseline  Boolean
+
+  @@index([firstSeen])
+}
+
 /// One reading an hour for each hotel, on the hub.
 model FleetSample {
   hotelId   String
