@@ -78,6 +78,17 @@ describe("switches and access points", () => {
     expect(e.events()[0]).toMatchObject({ kind: "restarted", equipment: id });
   });
 
+  it("keeps the last speed when read again at once, instead of dividing by a moment", async () => {
+    const n = network(), e = n.make(), at = (seconds: number, bytes: number) => n.trees.set("10.10.10.2", { ...sys("core", seconds), ...port(1, "gi1", { in: bytes }) });
+    at(1000, 0);
+    const { id } = await add(e, "10.10.10.2");
+    n.clock.now += 60_000; at(1060, 750_000_000); await e.poll();
+    n.clock.now += 50; at(1060, 780_000_000); await e.recheck(id);
+    expect(e.detail(id)!.list[0]).toMatchObject({ inMbps: 100, history: [[expect.any(Number), 100, 0]] });
+    n.clock.now += 59_950; at(1120, 1_500_000_000); await e.poll();
+    expect(e.detail(id)!.list[0]).toMatchObject({ inMbps: 100 });
+  });
+
   it("calls it offline after three misses, and counts the day", async () => {
     const n = network(), e = n.make();
     n.trees.set("10.10.10.2", { ...sys("core"), ...port(1, "gi1") });

@@ -49,7 +49,7 @@ describe("internet line events", () => {
 const url = process.env.FLEET_SCOPE_TEST_URL;
 describe.skipIf(!url)("automation on PostgreSQL", () => {
   const db = new PrismaClient({ datasourceUrl: url });
-  let now = T, threats: object[] = [], dm: object[] = [], sent: unknown[][] = [], down = false, heard: object[] = [], mails: string[] = [];
+  let now = T, threats: object[] = [], dm: object[] = [], gear: object[] = [], sent: unknown[][] = [], down = false, heard: object[] = [], mails: string[] = [];
   let app: any, admin: any, tech: any, desk: any, auto: ReturnType<typeof registerAutomation>, events: ReturnType<typeof registerEvents>;
   const call = (method: string, path: string, payload?: object, headers = admin) => app.inject({ method, url: "/api/ops/" + path, headers, payload });
   const row = (at: number, more = {}) => ({ sid: 1, at, last: at, count: 1, title: "Botnet contact", category: "Malware", severity: "critical", blocked: true, outgoing: true, network: "port3", device: { ip: "10.10.20.7", mac: "02:00:00:00:00:01" }, remote: "198.51.100.9", port: 443, host: "bad.example", ...more });
@@ -63,7 +63,7 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
     const built = await buildTestApp((a) => {
       events = registerEvents(a, db, {
         security: async (path) => { if (down) throw new Error("down"); return path === "/events" ? { threats } : { networks: [{ id: "port2", mayOpen: false }, { id: "port3", mayOpen: true }] }; },
-        deviceEvents: async () => dm as never, devices: async () => [{ id: "cc1", name: "Chromecast 1", platform: "chromecast", roomNumber: "AUTO-1" }] as never, lines: async () => ({ lines: [] }),
+        deviceEvents: async () => dm as never, devices: async () => [{ id: "cc1", name: "Chromecast 1", platform: "chromecast", roomNumber: "AUTO-1" }] as never, lines: async () => ({ lines: [] }), equipment: async () => gear as never,
         gateway: async (path) => (path === "/tables" ? { neighbours: heard } : { config: plan }),
       }, () => now);
       auto = registerAutomation(a, db, events, {
@@ -73,7 +73,7 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
     });
     app = built.app; admin = bearer((await built.tokenFor("ADMINISTRATOR")).token); tech = bearer((await built.tokenFor("IT_TECHNICIAN")).token); desk = bearer((await built.tokenFor("FRONT_DESK")).token);
   });
-  beforeEach(async () => { await wipe(); now = T; threats = []; dm = []; sent = []; mails = []; heard = []; down = false; });
+  beforeEach(async () => { await wipe(); now = T; threats = []; dm = []; gear = []; sent = []; mails = []; heard = []; down = false; });
   afterAll(async () => { await wipe(); await app?.close(); await db.$disconnect(); });
   const add = async (r: Partial<Rule> = {}, headers = admin) => { const a = await call("POST", "automations", rule(r), headers); if (a.statusCode === 201) await db.automation.update({ where: { id: a.json().id }, data: { since: new Date(T - MIN) } }); return a; };
 
@@ -90,6 +90,11 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
     await auto.run();
     expect(sent).toEqual([]);
     expect((await call("GET", "automations")).json().items[0].last).toMatchObject({ state: "TRIAL" });
+  });
+  it("tells of a switch that stopped answering, and one that came back", async () => {
+    gear = [{ id: "a", at: T - MIN, kind: "up", equipment: "e1", name: "Core", type: "switch", minutes: 12 }, { id: "b", at: T - 2 * MIN, kind: "down", equipment: "e1", name: "Core", type: "switch" }, { id: "c", at: T - 3 * MIN, kind: "restarted", equipment: "e2", name: "AP 1", type: "ap" }];
+    expect((await events.read({ from: T - 10 * MIN, to: T, kinds: ["equipment.down", "equipment.up", "equipment.restarted"] })).events).toMatchObject([
+      { kind: "equipment.restarted", title: "AP 1 restarted", level: "medium", device: { id: "e2" } }, { kind: "equipment.down", title: "Core stopped answering", level: "high" }, { kind: "equipment.up", title: "Core is back", detail: "It was away for 12 minutes." }]);
   });
   it("ignores what happened before it was switched on, or too long ago to matter", async () => {
     const id = (await add()).json().id;

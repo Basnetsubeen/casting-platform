@@ -88,8 +88,8 @@ export function Editor({ title, edit, onRemove, blocked, children }: { title: st
   </Drawer>;
 }
 
-export function Panel({ title, note, action, children }: { title: string; note?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
-  return <section className="panel"><div className="panel-head"><div><h2 className="panel-title">{title}</h2>{note && <div className="cx-hint">{note}</div>}</div>{action}</div>{children}</section>;
+export function Panel({ id, title, note, action, children }: { id?: string; title: string; note?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
+  return <section className="panel" id={id}><div className="panel-head"><div><h2 className="panel-title">{title}</h2>{note && <div className="cx-hint">{note}</div>}</div>{action}</div>{children}</section>;
 }
 export function Table({ head, children, empty }: { head: string[]; children: React.ReactNode[]; empty: React.ReactNode }) {
   if (!children.length) return <div className="empty">{empty}</div>;

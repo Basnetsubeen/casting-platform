@@ -148,6 +148,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "The network now, or at any time in the last day.", perm: NET, words: "network map live topology diagram" },
       { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
+      { id: "equipment", label: "Switches and access points", note: "What works, what is faulty, and which socket every device is plugged into.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
       { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
       { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },

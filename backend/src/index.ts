@@ -495,7 +495,7 @@ const rating = registerRating(app, prisma, {
     return { lastSuccessAt: s.configured ? s.lastSuccessAt : null, failing: s.lastAttempt?.outcome === "failed" || s.alerts.length > 0, verified: checked };
   },
 });
-const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000") });
+const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
 const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => askGateway("/tables"));
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes })); },

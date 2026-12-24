@@ -40,7 +40,7 @@ type Saved = { items: Item[]; days: Record<string, Record<string, Day>>; events:
 export class EquipmentError extends Error { constructor(message: string, readonly taken = false) { super(message); } }
 export interface EquipmentDeps { open?: (to: SnmpTarget) => Snmp; guestNetworks(): Promise<string[] | null>; now?: () => number }
 
-const EVERY = 60_000, SLOW = 5 * 60_000, MISSES = 3, MAX_ITEMS = 500, MAX_EVENTS = 1000, KEEP_DAYS = 400, HISTORY = 60, DAY = 86_400_000;
+const EVERY = 60_000, SLOW = 5 * 60_000, MISSES = 3, LEAST = 10_000, MAX_ITEMS = 500, MAX_EVENTS = 1000, KEEP_DAYS = 400, HISTORY = 60, DAY = 86_400_000;
 const num = (v: unknown): number => typeof v === "number" ? v : Buffer.isBuffer(v) && v.length ? Number(BigInt("0x" + v.toString("hex"))) : typeof v === "bigint" ? Number(v) : 0;
 /** Text from a device is not trusted: control characters go, and it is cut short. */
 const text = (v: unknown) => (v == null ? "" : String(v)).replace(/[\p{Cc}\p{Cf}\uFFFD]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -64,10 +64,12 @@ async function readNow(s: Snmp, now: number, before?: Reading): Promise<Reading>
     const count = { at: now, in: num(inBytes.get(i)), out: num(outBytes.get(i)), errors: num(inErr.get(i)) + num(outErr.get(i)) }, seconds = old ? (now - old.count.at) / 1000 : 0;
     // A counter that went down was reset, so it says nothing about the time between.
     const rate = (k: "in" | "out" | "errors", per: number) => (same && old && seconds > 0 && count[k] >= old.count[k] ? ((count[k] - old.count[k]) / seconds) * per : null);
-    const inMbps = rate("in", 8 / 1e6), outMbps = rate("out", 8 / 1e6), errors = rate("errors", 60);
+    // Read again within seconds, the reply times alone would decide the speed. The last one still stands.
+    const soon = same && old && now - old.count.at < LEAST, round = (v: number | null) => v && Math.round(v * 100) / 100;
+    const inMbps = soon ? old.inMbps : round(rate("in", 8 / 1e6)), outMbps = soon ? old.outMbps : round(rate("out", 8 / 1e6)), errors = soon ? old.errors : rate("errors", 60);
     ports.set(index, { index, name: text(names.get(i)) || text(descr.get(i)) || "Port " + i, label: text(labels.get(i)), enabled: num(admin.get(i)) !== 2, up, mbps: num(speed.get(i)), half: up && num(duplex.get(i)) === 2,
-      inMbps: inMbps && Math.round(inMbps * 100) / 100, outMbps: outMbps && Math.round(outMbps * 100) / 100, errors: errors && Math.round(errors), count, neighbour: null, devices: 0,
-      history: up || old?.history.length ? [...(old?.history ?? []), ...(inMbps === null || outMbps === null ? [] : [[now, Math.round(inMbps * 100) / 100, Math.round(outMbps * 100) / 100] as [number, number, number]])].slice(-HISTORY) : [] });
+      inMbps, outMbps, errors: errors && Math.round(errors), count: soon ? old.count : count, neighbour: null, devices: 0,
+      history: up || old?.history.length ? [...(old?.history ?? []), ...(soon || inMbps === null || outMbps === null ? [] : [[now, inMbps, outMbps] as [number, number, number]])].slice(-HISTORY) : [] });
   }
   return { at: now, name: text(name), description: text(description), location: text(location), uptime, ports, power: [...budget].filter(([, v]) => num(v) > 0).map(([i, v]) => ({ unit: Number(i), budget: num(v), used: num(used.get(i)) })) };
 }

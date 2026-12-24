@@ -10,10 +10,12 @@ import mdns from "./device-manager/node_modules/multicast-dns/index.js";
 import { buildApp as deviceApp } from "./device-manager/dist/app.js";
 import { CastLive } from "./device-manager/dist/cast-live.js";
 import { NS, decodeCastMessage, encodeCastMessage, splitFrames } from "./device-manager/dist/castv2.js";
+import { Equipment } from "./device-manager/dist/equipment.js";
 import { identify } from "./device-manager/dist/identify.js";
 import { Monitor as DeviceMonitor } from "./device-manager/dist/monitor.js";
 import { Setup, readGuestNetworks } from "./device-manager/dist/setup.js";
 import { DeviceStore } from "./device-manager/dist/store.js";
+import { pretendSwitches } from "./switches.mjs";
 import { buildApp as statusApp } from "./device-status/dist/app.js";
 import { Monitor as PanelMonitor } from "./device-status/dist/monitor.js";
 import { ask } from "./device-status/dist/request.js";
@@ -144,7 +146,14 @@ if (firstStart) {
 }
 const casting = new CastLive(store, join(STATE, "casting.json"));
 await casting.load();
-await listen(deviceApp({ store, monitor: devices, setup, casting }), "device-manager");
+const switches = pretendSwitches(units.filter((u) => !u.off).map((u) => u.mac));
+const equipment = new Equipment(join(STATE, "equipment.json"), { open: switches.open, guestNetworks: () => readGuestNetworks(existsSync(GUESTS) ? GUESTS : undefined) });
+await equipment.load();
+await listen(deviceApp({ store, monitor: devices, setup, casting, equipment }), "device-manager");
+equipment.start();
+// The gateway simulator may still be starting, and no password is sent before the guest networks are known.
+const fill = () => switches.fill(equipment).catch(() => setTimeout(fill, 10_000));
+if (!existsSync(join(STATE, "equipment.json"))) void fill();
 casting.start();
 devices.start(30_000);
 setup.start(60_000);

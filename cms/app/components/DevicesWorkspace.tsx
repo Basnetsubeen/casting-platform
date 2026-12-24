@@ -23,6 +23,7 @@ import {
 } from "../hooks/useDeviceManager";
 import DeviceSetup from "./DeviceSetup";
 import RoomTree from "./RoomTree";
+import { plugged, usePlugged } from "./gateway/Equipment";
 import { Icon } from "./icons";
 
 const ADB_LABEL: Record<string, string> = {
@@ -359,6 +360,7 @@ function OverviewTab({
 }) {
   const [busy, setBusy] = useState(false);
   const { can } = useCmsAuth();
+  const socket = usePlugged(device.mac);
   const s = device.state;
   const failing = s.checks.filter((c) => c.ok === false);
 
@@ -395,6 +397,7 @@ function OverviewTab({
         <dd className="mono">{device.ip}</dd>
         <dt>MAC address</dt>
         <dd className="mono">{device.mac ?? "—"}</dd>
+        {socket && <><dt>Plugged into</dt><dd>{plugged(socket)}</dd></>}
         <dt>Serial</dt>
         <dd className="mono">{device.serial ?? "—"}</dd>
         <dt>Firmware</dt>
