@@ -117,6 +117,7 @@ export const PRODUCTS: Product[] = [
     id: "security", label: "Security", icon: "shield",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "What is protected, and what was stopped.", perm: NET }] },
+      { pages: [{ id: "rating", label: "Security rating", note: "How well this hotel is protected, and what to fix first.", perm: NET, words: "score posture audit best practice recommendations compliance hardening" }] },
       { label: "Firewall policies", pages: [
         { id: "policies", label: "Policies", note: "What each network may reach. The first match decides.", perm: NET, words: "firewall rules allow block acl" },
         { id: "addresses", label: "Address lists", note: "Named addresses to reuse in policies and line rules.", perm: NET, words: "objects groups" },
@@ -126,9 +127,12 @@ export const PRODUCTS: Product[] = [
         { id: "signatures", label: "Signatures", note: "What each threat signature does, by category or one at a time.", perm: NET, words: "ids ips rules cve intrusion prevention" },
         { id: "files", label: "Downloads", note: "File types that can’t be downloaded on each network.", perm: NET, words: "file control antivirus exe zip block download" },
       ] },
+      { label: "Traffic", pages: [
+        { id: "traffic", label: "Live", note: "What each network uses now and over the last week, by app.", perm: NET, words: "live traffic bandwidth usage top apps analytics netflow connections" },
+        { id: "explore", label: "Explore", note: "Who used what, where to and when, up to 90 days back.", perm: NET, words: "explore traffic history drill down top talkers country destination source report fortiview" },
+      ] },
       { pages: [
         { id: "ssl", label: "SSL inspection", note: "Read inside encrypted connections on hotel-owned networks.", perm: NET, words: "tls https decrypt deep inspection certificate" },
-        { id: "traffic", label: "Live traffic", note: "What each network uses now and over the last week, by app.", perm: NET, words: "bandwidth usage top apps analytics netflow connections" },
         { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
         { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
         { id: "boundaries", label: "Countries and search", note: "Block whole countries, lock safe search for guests and catch devices that look around.", perm: NET, words: "geo ip country region safe search youtube restricted family adult decoy honeypot scan" },
@@ -142,7 +146,7 @@ export const PRODUCTS: Product[] = [
   {
     id: "network", label: "Network", icon: "network",
     groups: [{ pages: [
-      { id: "", label: "Overview", note: "Live state of every port, line and network.", perm: NET, words: "network map topology diagram" },
+      { id: "", label: "Overview", note: "The network now, or at any time in the last day.", perm: NET, words: "network map live topology diagram" },
       { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
       { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
@@ -159,6 +163,10 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"], words: "management" }] },
       { pages: [{ id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary sla uptime availability statistics month" }] },
+      { pages: [
+        { id: "timeline", label: "What happened", note: "Security, internet, TV, casting, guests and staff on one line of time.", perm: "system.view", words: "timeline events log history incident investigate" },
+        { id: "automations", label: "Automations", note: "When something happens in one product, act in another.", perm: "config.manage", words: "automation rules trigger playbook soar response webhook workflow stitch" },
+      ] },
       { label: "Health", pages: [
         { id: "monitor", label: "Service monitor", note: "Live checks, incidents and automatic recovery.", perm: "system.view", words: "alerts incidents health" },
         { id: "services", label: "Services", note: "The parts of this server and what each does.", perm: "system.view", words: "containers docker" },

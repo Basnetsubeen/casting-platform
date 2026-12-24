@@ -42,6 +42,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 
 Casting, live TV, room tablets, guest sign-in linked to the hotel booking system, and TV and iPad setup by serial number or MAC address, all on the same box as the gateway.
 
+Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) shows a threat, an offline Chromecast and a guest's arrival together, and [automations](CONSOLE.md#automations) act across them.
+
 ## Not covered
 
 - **Switches and access points of other brands.** We don't set or read them, so there is no Wi-Fi heatmap, radio view, rogue access point search, switch port schedule or cable map. The switch name on each port comes from what the switch announces. Use the brand's own console beside ours.

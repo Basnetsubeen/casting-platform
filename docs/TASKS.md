@@ -4,11 +4,9 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `console-design`: new console menu, [TV headend](HEADEND.md), service areas and sign-in page designer, [SSL inspection, signatures, downloads and log export](SECURITY_GATEWAY.md), [room orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. [Pull request 28](https://github.com/Basnetsubeen/casting-platform/pull/28)
-- [ ] `fleet-organisation` (on top of `console-design`): organisation tree, standards, device search and alert rules on the [hub](FLEET.md#regions-clients-brands-and-hotels). Data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures at the [hotel](CONSOLE.md#speed-and-data-for-guests)
-- [ ] `advanced-platform` (on top of `fleet-organisation`): live casting wall and [casting rules](CONSOLE.md#live-casting-and-rules), history on every overview, [pause in live TV](CONSOLE.md#pause-and-go-back-in-live-tv), one-to-one addresses and a [monthly report](CONSOLE.md#monthly-report). One migration, for hotels and hub
+- [ ] `one-platform`: [security rating, policy review and stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic), [one line of time, automations and a live network map](CONSOLE.md#what-happened). Two migrations. Not tried on a real gateway.
 
-PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
+PRs #1 to #30 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
 ## Before deploying
 

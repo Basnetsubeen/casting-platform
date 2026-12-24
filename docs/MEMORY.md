@@ -6,9 +6,10 @@ Last updated: 2026-12-24
 
 ## Current state
 
-- Branch `console-design` (not merged) rebuilds the console menu and adds the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
-- Branch `advanced-platform` (on top of `fleet-organisation`) adds [history, a live casting wall, casting rules, live TV pause and a monthly report](CONSOLE.md#history-on-every-overview), and one-to-one addresses. Migrate hotel and hub databases first. Deploy the hub before the hotels.
-- Branch `fleet-organisation` (on top of `console-design`, PR #28) adds the hub's [tree, standards, device search and alert rules](FLEET.md#regions-clients-brands-and-hotels), and at the hotel [data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures](CONSOLE.md#speed-and-data-for-guests). Migrate hub and hotels. Update the hub first. The new TV app is needed for the PIN and viewing figures.
+- Branch `one-platform` joins the products: [one line of time, automations, a live network map](CONSOLE.md#what-happened), and a [security rating, policy review and 90 days of stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic). Migrate hotel databases first.
+- PR #28 (`console-design`, merged) rebuilt the console menu and added the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
+- PR #30 (`advanced-platform`, merged) added [history, a live casting wall, casting rules, live TV pause and a monthly report](CONSOLE.md#history-on-every-overview), and one-to-one addresses. Migrate hotel and hub databases first. Deploy the hub before the hotels.
+- PR #29 (`fleet-organisation`, merged) added the hub's [tree, standards, device search and alert rules](FLEET.md#regions-clients-brands-and-hotels), and at the hotel [data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures](CONSOLE.md#speed-and-data-for-guests). Migrate hub and hotels. Update the hub first. The new TV app is needed for the PIN and viewing figures.
 - PR #27 added a [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop), so TVs, Chromecasts, guest Wi-Fi, security and ports can be tried on a laptop. It is not part of the appliance.
 - `product-console` (PR #26, merged) groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
 - PRs #1 to #22, #24 (security gateway), #25 (fleet gateways and front panel), #26 and #27 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). Its last stage added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
@@ -47,6 +48,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- Anything new that staff should see in **What happened**, or start an automation with, goes in `backend/src/events.ts` with the permission it needs, and gets its name in `cms/app/lib/events.ts`. A test compares the two.
 - New readings go at the end of `METRICS` in `backend/src/trends.ts`. Its order is the order in the database.
 - `month.ts` must not import `trends.ts`. Whether that loop breaks the start depends on the import order, and no test noticed it.
 - After changing the gateway rules run `network-config-service/test/enterprise.sh`. It checks them on a real kernel in 30 seconds.
@@ -95,6 +97,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-24: Merged PRs #28 to #30. Added the rating, timeline, automations, traffic history and live map.
 - 2026-12-24: Added the hub tree, standards, device search and alert rules, and hotel channel packages, line history and connected devices.
 - 2026-12-24: Added the TV headend, service areas, SSL inspection, room orders and lobby screens (`console-design`).
 - 2026-12-24: Added the local appliance simulator.

@@ -9,6 +9,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import GatewayTools from "../GatewayTools";
 import s from "../gateway.module.css";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
+import LiveMap from "./LiveMap";
 import { Panel, Table, WithPlan } from "./kit";
 
 const label = (p: Port) => "Port " + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
@@ -20,7 +21,7 @@ export function NetworkMap() {
   const router = useRouter();
   const { state } = useGateway();
   const live = useLive(4000);
-  return <WithPlan>{() => <div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div>}</WithPlan>;
+  return <WithPlan>{() => <><LiveMap plan={(live.current ?? state!).config} live={live.current ?? state!} stale={live.stale} /><div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div></>}</WithPlan>;
 }
 /** Management → Test and capture. Nothing here changes the network. */
 export function Tools() {
@@ -188,7 +189,7 @@ function Topology({ current, previous, stale, open }: { current: State; previous
   return (
     <section className={s.map}>
       <div className={s.bar}>
-        <h2>Active network</h2>
+        <h2>Every port</h2>
         <span>
           {current.sampledAt && new Date(current.sampledAt).toLocaleTimeString()},{" "}
           {stale ? "Updates paused, retrying" : "Refreshes every 4 s"}

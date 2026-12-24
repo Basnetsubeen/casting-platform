@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { usePoll } from "../console/bits";
+import { useRating } from "./Rating";
 import { ArrowDown, ArrowUp, Plus } from "lucide-react";
-import { bytes, lines, lineName, nameOf, networksOf, serviceText, type Rule } from "../../lib/gateway";
+import { bytes, decide, lines, lineName, nameOf, networksOf, serviceText, type Plan, type Rule, type Service } from "../../lib/gateway";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 
@@ -15,7 +17,7 @@ export default function Policies() {
 }
 function PolicyList() {
   const { plan, state, update, locked } = useGateway();
-  const live = useLiveSecurity();
+  const live = useLiveSecurity(), rating = useRating();
   const edit = useEditing<number>();
   const d = plan!, i = edit.key ?? -1, r = d.rules[i];
   const inside = netOptions(d), guest = (id: string) => networksOf(d).find((n) => n.id === id)?.role === "HOTSPOT";
@@ -24,6 +26,7 @@ function PolicyList() {
   const toInternet = (v: Rule) => lines(d).some((p) => p.portId === v.to);
   // Counters belong to the running order, so they are only shown for a policy that hasn't changed or moved.
   const hits = (v: Rule, k: number) => JSON.stringify(state!.config.rules[k]) !== JSON.stringify(v) ? "Not applied" : v.off ? "Off" : !live?.policies ? "—" : live.policies[k] ? live.policies[k].packets.toLocaleString() + ", " + bytes(live.policies[k].bytes) : "0";
+  const found = (v: Rule, k: number) => (JSON.stringify(state!.config.rules[k]) === JSON.stringify(v) ? rating?.policies.find((p) => p.index === k) : undefined);
   const move = (k: number, by: number) => update((x) => { const [v] = x.rules.splice(k, 1); x.rules.splice(k + by, 0, v); });
   const open = networksOf(d).filter((n) => n.internet), shut = networksOf(d).filter((n) => !n.internet && n.role !== "PMS");
   return <>
@@ -31,13 +34,14 @@ function PolicyList() {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
       <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty="No policies yet. The rules below still apply.">
         {d.rules.map((v, k) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
-          <td>{k + 1}</td><td><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open></td>
+          <td>{k + 1}</td><td><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open>{found(v, k) && <small className="cx-hint cx-warn">{found(v, k)!.text}</small>}</td>
           <td>{nameOf(d, v.from)}{v.sourceList && <small className="cx-hint">{v.sourceList}</small>}</td><td>{toInternet(v) ? "Internet" : nameOf(d, v.to)}{v.destinationList && <small className="cx-hint">{v.destinationList}</small>}</td>
           <td>{serviceText(v)}</td><td><span className={"status " + (v.off ? "" : v.action === "accept" ? "status-online" : "status-offline")}>{v.off ? "Off" : v.action === "accept" ? "Allow" : "Block"}</span></td><td>{hits(v, k)}</td>
           <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons"><button type="button" className="icon-btn" disabled={locked || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
             <button type="button" className="icon-btn" disabled={locked || k === d.rules.length - 1} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " down"} onClick={() => move(k, 1)}><ArrowDown size={16} /></button></div></td></tr>)}
       </Table>
     </Panel>
+    <Finder plan={d} />
     <Panel title="Always on" note="These apply after your policies. They can’t be deleted.">
       <Table head={["From", "To", "Action", "Why"]} empty="">{[
         ["Internet", "This device and every network", "Block", "Except port forwards and the VPN you add"],
@@ -83,4 +87,14 @@ function AddressLists() {
       <List label="Addresses and networks" wide mono value={l.entries} placeholder="10.10.60.10, 10.10.60.16/28" onChange={(v) => update((x) => { x.addressLists![i].entries = v; })} />
     </Editor>}
   </>;
+}
+
+/** Answers "why can or can’t this get through" without sending anything. */
+function Finder({ plan }: { plan: Plan }) {
+  const nets = netOptions(plan), [from, setFrom] = useState(nets[0]?.[0] ?? ""), [to, setTo] = useState(""), [service, setService] = useState<Service>({ protocol: "tcp", port: 443 });
+  if (!nets.length) return null;
+  const answer = decide(plan, from, to, service), rule = answer.rule === null ? null : plan.rules[answer.rule];
+  return <Panel title="Which policy decides?" note="For the settings on this page, saved or not."><div className="cx-pad"><div className="form-grid cx-finder">
+    <Pick label="From" value={from} options={nets} onChange={setFrom} /><Pick label="To" none="Internet" value={to} options={nets.filter(([id]) => id !== from)} onChange={setTo} /><ServicePick value={service} onChange={setService} /></div>
+    <p role="status" className="cx-answer"><span className={"status " + (answer.allow ? "status-online" : "status-offline")}>{answer.allow ? "Allowed" : "Blocked"}</span> {rule ? <>by {rule.name || "policy " + (answer.rule! + 1)}.</> : answer.why}{!!answer.maybe.length && <small className="cx-hint">Some addresses are decided earlier, by {answer.maybe.map((i) => plan.rules[i].name || "policy " + (i + 1)).join(", ")}.</small>}</p></div></Panel>;
 }

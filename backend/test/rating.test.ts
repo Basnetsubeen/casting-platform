@@ -41,6 +41,12 @@ describe("security rating", () => {
     expect(state(rate({ ...good, security: { ...good.security!, state: "down" } }), "threats")).toBe("bad");
     expect(state(rate({ ...good, security: { ...good.security!, policy: { ...good.security!.policy, threats: "watch" } } }), "threats")).toBe("part");
   });
+  it("says what to do about inspection that is switched on but not running", () => {
+    const threats = (state: string) => rate({ ...good, security: { ...good.security!, state: state as "down" } }).checks.find((c) => c.id === "threats")!;
+    expect(threats("starting")).toMatchObject({ state: "unknown", now: "Starting" });
+    expect(threats("down").fix).not.toContain("Turn on");
+    expect(threats("off").fix).toContain("Turn on");
+  });
   it("finds what is open to the whole internet", () => {
     const f = { name: "Cameras", port: 8443 };
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [{ ...f, sources: ["203.0.113.4"] }] } }), "open")).toBe("good");

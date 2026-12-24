@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Score, useRating } from "../security/Rating";
 import { useState } from "react";
 import { useCastSessions } from "../../hooks/useCastSessions";
 import { useDevices } from "../../hooks/useDeviceManager";
@@ -161,15 +162,9 @@ export function SecurityOverview(_: P) {
   const live = useLive(), d = state?.config;
   const found = threats?.events.threats.reduce((n, t) => n + t.count, 0) ?? 0, s = threats?.status;
   const day = attacks ? Object.values(attacks.day).reduce((n, v) => n + v, 0) : null;
-  const inward = [...(d?.forwards ?? []), ...(d?.mappings ?? []).filter((m) => m.tcp || m.udp)], open = inward.filter((f) => !f.sources?.length), wans = d ? lines(d) : [];
-  const checks: [string, boolean | null, string, string][] = [
-    ["Threat protection", !s ? null : s.state === "running" && s.policy.threats === "block", !s ? "Not known" : s.state === "off" || s.policy.threats === "off" ? "Off. Traffic isn’t inspected" : s.state !== "running" ? "Not running" : s.policy.threats === "block" ? "Blocks harmful traffic" : "Reports threats but doesn’t block them", "/security/threats"],
-    ["Threat rules", !s || s.state === "off" ? null : !s.rules.error && !!s.rules.updated && Date.now() - s.rules.updated < 7 * 86_400_000, !s ? "Not known" : s.state === "off" ? "Not in use" : s.rules.error ? "The last update failed" : s.rules.updated ? s.rules.count.toLocaleString() + " rules, updated " + new Date(s.rules.updated).toLocaleDateString() : "Never updated", "/security/threats"],
-    ["Firewall", attacks ? attacks.sample.firewall === "unknown" ? null : attacks.sample.firewall === "drop" : null, !attacks || attacks.sample.firewall === "unknown" ? "Not measured" : attacks.sample.firewall === "drop" ? "Blocks everything that isn’t allowed" : "Changed outside this console", "/security/policies"],
-    ["Open from the internet", d ? !open.length : null, !d ? "Not known" : open.length ? open.length + " open to anyone on the internet" : inward.length ? "Limited to addresses you chose" : "None. Nothing inside can be reached", "/security/nat"],
-    ["Sign-in key", attacks ? !attacks.weakKey : null, !attacks ? "Not known" : attacks.weakKey ? "Missing or too short. Set a new JWT_SECRET" : "Strong", "/security/attacks"],
-  ];
+  const wans = d ? lines(d) : [], rating = useRating();
   return <>
+    <Panel title="Security rating" action={<Link className="btn btn-sm" href="/security/rating">See every check</Link>}>{rating ? <Score r={rating} short /> : <div className="empty">{rating === null ? "The rating can’t be read right now." : "Checking every part…"}</div>}</Panel>
     <div className="kpis">
       <Tile label="Threats found, 7 days" value={threats && (threats.status.state === "off" ? "Off" : found)} tone={found ? "warn" : undefined} href="/security/threats" note={s?.state === "off" ? "Turn on threat protection" : found ? "Open the list to see each one" : "None"} day={trend?.threats} />
       <Tile label="Attacks on this server, 24 hours" value={attacks === null ? null : attacks && day} tone={day ? "warn" : undefined} href="/security/attacks" note={(attacks?.blocked.length ?? 0) + " devices blocked now"} />
@@ -177,7 +172,6 @@ export function SecurityOverview(_: P) {
       <Tile label="Policies" value={d && d.rules.filter((r) => !r.off).length} href="/security/policies" note={d ? networksOf(d).length + " networks" : undefined} />
     </div>
     {system && <TrendPanel title="Threats over time" views={THREATS} note="New threats in each five minutes." />}
-    <Panel title="Protection" note={`${checks.filter((c) => c[1]).length} of ${checks.length} are good.`}><Table head={["", "Check", "Now", ""]} empty="">{checks.map(([name, ok, text, href]) => <tr key={name} style={still}><td><span className={"status " + (ok === null ? "" : ok ? "status-online" : "status-degraded")}>{ok === null ? "Not known" : ok ? "Good" : "Check this"}</span></td><td><strong>{name}</strong></td><td style={{ whiteSpace: "normal" }}>{text}</td><td><Link className="btn btn-sm" href={href}>Open</Link></td></tr>)}</Table></Panel>
     {!!threats?.events.threats.length && <Panel title="Most seen threats, 7 days" action={<Link className="btn btn-sm" href="/security/threats">See all</Link>}><Ranked rows={[...threats.events.threats.reduce((m, t) => { const x = m.get(t.title) ?? { name: t.title, value: 0, blocked: 0 }; x.value += t.count; if (t.blocked) x.blocked += t.count; return m.set(t.title, x); }, new Map<string, { name: string; value: number; blocked: number }>()).values()].map((t) => ({ name: t.name, value: t.value, note: t.blocked === t.value ? "Blocked" : t.blocked ? "Part blocked" : "Allowed" }))} unit={["time", "times"]} empty="" /></Panel>}
     {!!wans.length && <Panel title="Internet lines" action={<Link className="btn btn-sm" href="/security/sd-wan">SD-WAN</Link>}><Table head={["Line", "State"]} empty="">{wans.map((p) => { const [tone, text] = lineState(live.current, live.stale, p.portId); return <tr key={p.portId} style={still}><td><strong>{lineName(p)}</strong><small className="cx-hint">{ROLES[p.role]}</small></td><td><span className={"status " + tone}>{text}</span></td></tr>; })}</Table></Panel>}
   </>;
