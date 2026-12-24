@@ -20,7 +20,7 @@ export class SystemCommandRunner implements CommandRunner {
       execFile(
         cmd,
         args,
-        { encoding: "buffer", timeout: options.timeoutMs ?? 10_000, maxBuffer: 32 * 1024 * 1024 },
+        { encoding: "buffer", timeout: options.timeoutMs ?? 10_000, maxBuffer: 256 * 1024 * 1024 },
         (error, stdout, stderr) => {
           const err = error as (NodeJS.ErrnoException & { killed?: boolean; code?: unknown }) | null;
           resolve({

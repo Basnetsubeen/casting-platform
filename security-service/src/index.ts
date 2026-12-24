@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -12,6 +13,7 @@ import { RULES_URL } from "./threats.js";
 
 const socketPath = process.env.SECURITY_SERVICE_SOCKET_PATH ?? "/tmp/security-service/security.sock";
 const eventsPath = process.env.SECURITY_EVENTS_SOCKET_PATH ?? EVENTS_SOCKET_DEFAULT;
+const openedPath = process.env.SECURITY_TLS_SOCKET_PATH ?? path.join(path.dirname(eventsPath), "tls.sock");
 const portsPath = process.env.PORTS_CONFIG_PATH ?? "/etc/network-config-service/ports.json";
 const stateDir = process.env.SECURITY_STATE_DIR ?? "/var/lib/security-service";
 const rulesUrl = process.env.SECURITY_RULES_URL ?? RULES_URL;
@@ -46,6 +48,18 @@ const dry: CommandRunner = { run: async (cmd, args) => {
   return { code: 0, stdout: Buffer.from(""), stderr: "", timedOut: false, missing: false };
 } };
 
+function follow(onLine: (text: string) => void) {
+  let child: ReturnType<typeof spawn> | null = null, stopped = false;
+  const start = () => {
+    if (stopped) return;
+    child = spawn("conntrack", ["-E", "-e", "DESTROY", "-f", "ipv4", "-o", "extended", "-b", "8388608"], { stdio: ["ignore", "pipe", "ignore"] });
+    createInterface({ input: child.stdout! }).on("line", onLine);
+    child.on("error", () => undefined).on("close", () => setTimeout(start, 5_000));
+  };
+  start();
+  return () => { stopped = true; child?.kill(); };
+}
+
 async function fresh(file: string) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.rm(file, { force: true });
@@ -53,7 +67,7 @@ async function fresh(file: string) {
 
 async function main() {
   const runner = dryRun ? dry : new SystemCommandRunner();
-  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath });
+  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath, ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.
   const events = net.createServer((client) => {
@@ -66,12 +80,21 @@ async function main() {
     let work = Promise.resolve();
     createInterface({ input: client }).on("line", (text) => { engine ||= text.includes('"event_type":"stats"'); work = work.then(() => inspector.onEvent(text)).catch((e: Error) => console.error(`Could not record an event: ${e.message}`)); });
   });
-  await fresh(eventsPath);
-  await new Promise<void>((resolve, reject) => events.once("error", reject).listen(eventsPath, resolve));
-  if (!dryRun) {
-    const owner = await runner.run("chgrp", ["security-engine", eventsPath]);
-    if (owner.code !== 0) throw Error("The security-engine group is missing");
-    await fs.chmod(eventsPath, 0o660);
+  // So does the process that opens encrypted connections, with its own socket.
+  const opened = net.createServer((client) => {
+    const send = (line: string) => client.write(line);
+    inspector.opener.connected(send);
+    client.on("error", () => undefined).on("close", () => inspector.opener.connected(null));
+    let line = 0;
+    client.on("data", (part) => { const end = part.lastIndexOf(10); line = end < 0 ? line + part.length : part.length - end; if (line > 64 * 1024) client.destroy(); });
+    createInterface({ input: client }).on("line", (text) => inspector.onOpened(text)).on("error", () => undefined);
+  });
+  for (const [server, at, group] of [[events, eventsPath, "security-engine"], [opened, openedPath, "security-tls"]] as const) {
+    await fresh(at);
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(at, resolve));
+    if (dryRun) continue;
+    if ((await runner.run("chgrp", [group, at])).code !== 0) throw Error(`The ${group} group is missing`);
+    await fs.chmod(at, 0o660);
   }
 
   const app = buildApp(inspector);
@@ -83,7 +106,7 @@ async function main() {
 
   const failed = (error: unknown) => console.error(`security: ${(error as Error).message}`);
   void inspector.start().catch(failed);
-  const timers = [setInterval(() => void inspector.tick().catch(failed), 30_000), setInterval(() => void inspector.persist().catch(failed), 60_000)];
+  const timers = [setInterval(() => void inspector.tick().catch(failed), 30_000), setInterval(() => void inspector.measure().catch(failed), 30_000), setInterval(() => void inspector.persist().catch(failed), 60_000)];
 
   const shutdown = async () => {
     timers.forEach(clearInterval);

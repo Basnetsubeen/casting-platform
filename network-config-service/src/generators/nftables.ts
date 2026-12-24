@@ -1,5 +1,5 @@
 import { numberOf, range } from "../plan.js";
-import { LINE_MASK, lineMark, MANAGEMENT_SUBNET, networks, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { LINE_MASK, lineMark, MANAGEMENT_SUBNET, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
@@ -45,6 +45,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       const { start, end } = range(n.subnet);
       return numberOf(address) >= start && numberOf(address) <= end;
     })!.id;
+  /** The gateway's own address on a network, which it uses for connections it carries on for that network. */
+  const own = (subnet: string) => {
+    const n = range(subnet).start + 1;
+    return [24, 16, 8, 0].map((bits) => Math.floor(n / 2 ** bits) % 256).join(".");
+  };
   const flood = (iif: string) =>
     `    iifname "${iif}" ct state new add @guest_sources { ip saddr limit rate over 200/second burst 1000 packets } drop;`;
 
@@ -73,6 +78,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
+  // Opened connections end here instead of passing the forward chain, so the same policies are applied to them.
+  if (managed) lines.push(`    meta mark and ${OPENED_MARK} != 0 jump opened;`);
   lines.push("    tcp dport 22 ct state new add @ssh_sources { ip saddr limit rate over 60/minute burst 60 packets } drop;");
   for (const guest of guests) lines.push(flood(guest.interfaceName));
   // Dedicated overlay only. The relay also enforces engineer, site, port and expiry.
@@ -124,6 +131,17 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     );
   lines.push("  }");
   lines.push("");
+  if (managed) {
+    lines.push("  chain opened {");
+    // Only internet connections are opened, so policies between hotel networks can't match.
+    for (const [i, rule] of (config.rules ?? []).entries()) {
+      if (rule.off || inside.some((n) => n.id === rule.to)) continue;
+      const target = list(rule.destinationList);
+      lines.push(`    iifname "${rule.from}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`);
+    }
+    for (const n of inside) if (n.internet) lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} accept;`);
+    lines.push("    drop;", "  }", "");
+  }
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
@@ -201,6 +219,20 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       lines.push(`    iifname "${s.from}" ct state new${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} ct mark set ${mark} meta mark set ${mark} accept;`);
     }
     lines.push(`    iifname != ${oneOf(wans)} meta mark set ct mark and ${LINE_MASK};`, "  }", "");
+    if (config.steering?.length) {
+      // Opened connections go on from the gateway's own address on their network. They keep to the same lines.
+      lines.push("  chain lines_opened {", "    type route hook output priority -150; policy accept;");
+      for (const s of config.steering)
+        lines.push(`    ip saddr ${own(find(s.from).subnet)} ct state new${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} ct mark set ${lineMark(s.wan)} meta mark set ${lineMark(s.wan)} accept;`);
+      lines.push(`    ip saddr { ${[...new Set(config.steering.map((s) => own(find(s.from).subnet)))].join(", ")} } ct mark and ${LINE_MASK} != 0 meta mark set ct mark and ${LINE_MASK};`, "  }", "");
+      const only = config.steering.filter((s) => s.only);
+      if (only.length) {
+        lines.push("  chain lines_only {", "    type filter hook postrouting priority 90; policy accept;");
+        for (const s of only)
+          lines.push(`    oifname ${oneOf(wans.filter((w) => w.portId !== s.wan))} ip saddr ${own(find(s.from).subnet)}${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} drop;`);
+        lines.push("  }", "");
+      }
+    }
   }
   lines.push("  chain output {");
   lines.push("    type filter hook output priority 0; policy accept;");

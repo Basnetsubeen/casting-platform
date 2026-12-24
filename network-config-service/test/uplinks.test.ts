@@ -42,7 +42,8 @@ it("pins probes, isolates guest networks and blocks the selected service through
   }
   const rules = generateNftablesRuleset(c, z);
   expect(rules).toContain('iifname "port6" oifname "port2" drop');
-  expect(rules.match(/tcp dport 445 counter drop/g)).toHaveLength(2);
+  // Once for each line, and once for connections opened by SSL inspection.
+  expect(rules.match(/tcp dport 445 counter drop/g)).toHaveLength(3);
   expect(rules.match(/masquerade/g)).toHaveLength(2);
 });
 it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () => {

@@ -7,7 +7,12 @@ export interface PortEntry {
   tags?: { id: number; subnet: string; service?: string; name?: string }[];
 }
 /** One hotel network whose internet traffic can be inspected. The id is its interface name. */
-export interface Network { id: string; role: string; subnet: string; name?: string }
+export interface Network { id: string; role: string; subnet: string; name?: string;
+  /** Set while SSL inspection is on here: this network's addresses on the loopback interface. */
+  inner?: string }
+
+/** Only networks whose devices belong to the hotel. A guest's own traffic is never opened, whatever the request says. */
+export const mayOpen = (n: Network) => (n.role === "CORPORATE" || n.role === "LAN") && Number(n.subnet.split("/")[1]) >= 16;
 
 /** network-config-service's defaults, used when ports.json or a subnet is missing. */
 export const DEFAULT_PORTS: PortEntry[] = [

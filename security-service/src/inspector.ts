@@ -1,14 +1,19 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { appRules } from "./apps.js";
+import { deviceOf, INNER_PORT, innerNet, inside } from "./address.js";
+import { appRules, SEEN_SID } from "./apps.js";
 import { CATALOG } from "./catalog.js";
 import { engineConfig, EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
-import { networksOf, type Network, type PortEntry } from "./networks.js";
+import { FILE_SID, FILE_TYPES, fileRules } from "./files.js";
+import { mayOpen, networksOf, type Network, type PortEntry } from "./networks.js";
 import { nftRuleset } from "./nft.js";
+import { Opener, openerState } from "./opener.js";
 import { DEFAULT_POLICY, inspects, policySchema, type Policy } from "./policy.js";
 import { text, type CommandRunner } from "./runner.js";
-import { RULE_FILES, threatRules } from "./threats.js";
+import { Traffic, trafficState } from "./traffic.js";
+import { GROUPS } from "./tls/groups.js";
+import { actionOf, CATEGORIES, RULE_FILES, signaturesOf, threatRules, type Signature } from "./threats.js";
 
 const ENGINE = "/opt/suricata/bin/suricata";
 const UNIT = "security-engine.service";
@@ -22,16 +27,19 @@ const KEEP_EVENTS = 7 * DAY, MAX_EVENTS = 500;
 export interface Threat {
   id: number; at: number; last: number; count: number; sid: number; title: string; category: string; severity: string;
   blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string; port: number | null;
+  /** The website, known only where SSL inspection is on. */
+  host?: string | null;
 }
 interface Isolated { mac: string; ip: string | null; until: number; by: "staff" | "automatic"; reason: string }
 const label = z.array(z.string().max(100)).optional();
 const alertEvent = z.object({
-  src_ip: z.ipv4(), dest_ip: z.ipv4(), dest_port: z.number().int().optional(),
+  src_ip: z.ipv4(), src_port: z.number().int().optional(), dest_ip: z.ipv4(), dest_port: z.number().int().optional(), proto: z.string().max(12).optional(),
   alert: z.object({
     action: z.string(), signature_id: z.number().int(), signature: z.string().max(300), category: z.string().max(200),
-    metadata: z.object({ app: label, net: label, signature_severity: label, confidence: label }).optional(),
+    metadata: z.object({ app: label, net: label, seen: label, file: label, signature_severity: label, confidence: label }).optional(),
   }),
 });
+const dropEvent = alertEvent.omit({ alert: true });
 const statsEvent = z.object({ stats: z.object({
   decoder: z.object({ pkts: z.number(), bytes: z.number() }),
   ips: z.object({ blocked: z.number() }).optional(),
@@ -42,17 +50,13 @@ const saved = z.object({
   threats: z.array(z.custom<Threat>()).catch(() => []),
   apps: z.record(z.string(), z.number()).catch(() => ({})),
   isolated: z.array(z.custom<Isolated>()).catch(() => []),
-  rules: z.object({ count: z.number(), updated: z.number().nullable(), error: z.string().nullable() }).catch(() => ({ count: 0, updated: null, error: null })),
+  tls: openerState,
+  traffic: trafficState,
+  rules: z.object({ count: z.number(), blocking: z.number().default(0), updated: z.number().nullable(), error: z.string().nullable() }).catch(() => ({ count: 0, blocking: 0, updated: null, error: null })),
 });
 
 export class NotFound extends Error {}
 export class Invalid extends Error {}
-
-function inside(ip: string, subnet: string) {
-  const number = (a: string) => a.split(".").reduce((n, part) => n * 256 + Number(part), 0);
-  const [base, bits] = subnet.split("/"), size = 2 ** (32 - Number(bits));
-  return Math.floor(number(ip) / size) === Math.floor(number(base) / size);
-}
 
 export class Inspector {
   private state = saved.parse({});
@@ -69,10 +73,19 @@ export class Inspector {
   private revived = 0;
   private automatic: number[] = [];
   private readonly queues: number;
+  readonly opener: Opener;
+  private readonly flows: Traffic;
+  private measuring = false;
+  private unfollow: (() => void) | null = null;
+  private known: { at: number; list: Signature[] } | null = null;
 
   constructor(private readonly runner: CommandRunner, private readonly readPorts: () => Promise<PortEntry[]>, private readonly opts: {
     stateDir: string; now: () => number; download: () => Promise<Buffer>; cpus: number; socket?: string;
+    /** Follows connections as they end, one line each. Returns how to stop. */
+    follow?: (line: (text: string) => void) => () => void;
   }) {
+    this.opener = new Opener(runner, path.join(opts.stateDir, "tls"), opts.now);
+    this.flows = new Traffic(runner, opts.now);
     this.queues = Math.min(8, Math.max(1, Math.floor(opts.cpus / 2)));
   }
 
@@ -112,10 +125,17 @@ export class Inspector {
 
   private get on() { return inspects(this.state.policy, this.networks.map((n) => n.id)); }
 
+  /** The gateway's networks now, with a place on the loopback interface for those whose connections are opened. */
+  private async plan() {
+    const { networks, wans } = networksOf(await this.readPorts());
+    return { wans, networks: networks.map((n, i) => (mayOpen(n) && this.state.policy.tls.networks.includes(n.id) ? { ...n, inner: innerNet(i) } : n)) };
+  }
+
   /** Makes the engine and the firewall match the policy. Runs inside serial(). */
   private async apply() {
     try {
-      ({ networks: this.networks, wans: this.wans } = networksOf(await this.readPorts()));
+      ({ networks: this.networks, wans: this.wans } = await this.plan());
+      const opens = this.networks.some((n) => n.inner);
       if (!this.on) {
         await this.firewall();
         if (this.active || await this.engineUp())
@@ -124,7 +144,15 @@ export class Inspector {
         this.stats = this.reload = null;
       } else {
         await this.engine();
+        if (opens) await this.opener.start(this.networks, this.state.policy.tls);
         await this.firewall();
+      }
+      if (!opens) await this.opener.stop();
+      if (this.state.policy.traffic !== this.measuring) {
+        this.unfollow?.();
+        this.unfollow = this.state.policy.traffic ? this.opts.follow?.((line) => this.flows.ended(line, this.state.traffic, this.networks)) ?? null : null;
+        if (this.state.policy.traffic) await this.flows.start(); else this.flows.reset();
+        this.measuring = this.state.policy.traffic;
       }
       this.error = null;
     } catch (error) {
@@ -143,6 +171,7 @@ export class Inspector {
       "suricata.yaml": engineConfig(this.networks, policy, live, this.opts.socket ?? EVENTS_SOCKET_DEFAULT),
       "apps.rules": appRules(policy, this.networks),
       "threats.rules": threats,
+      "files.rules": fileRules(policy, this.networks),
       env: `QUEUES=0:${this.queues - 1}\n`,
     };
     const changed: string[] = [];
@@ -151,7 +180,7 @@ export class Inspector {
     for (const name of changed) await fs.writeFile(path.join(check, name), next[name as keyof typeof next]);
     // The engine tests each changed file itself before anything live is replaced.
     const config = path.join(changed.includes("suricata.yaml") ? check : live, "suricata.yaml");
-    const rules = ["apps.rules", "threats.rules"].filter((name) => changed.includes(name));
+    const rules = ["apps.rules", "threats.rules", "files.rules"].filter((name) => changed.includes(name));
     for (const name of rules.length || !changed.length ? rules : ["apps.rules"])
       await this.must(ENGINE, ["-T", "-c", config, "-S", path.join(changed.includes(name) ? check : live, name)], 120_000);
     for (const name of changed) await fs.rename(path.join(check, name), path.join(live, name));
@@ -187,8 +216,8 @@ export class Inspector {
   private async buildThreats(mode: "watch" | "block"): Promise<string> {
     if (!this.state.rules.updated) await this.fetchRules().catch(() => undefined);
     if (!this.state.rules.updated) return "";
-    const { text: rules, count } = threatRules(await this.unpack("rules.tar.gz"), mode, this.state.policy.ignored);
-    this.state.rules.count = count;
+    const { text: rules, count, blocking } = threatRules(await this.unpack("rules.tar.gz"), mode, this.state.policy);
+    Object.assign(this.state.rules, { count, blocking });
     return rules;
   }
   private async unpack(name: string) {
@@ -199,15 +228,34 @@ export class Inspector {
     this.lastTry = this.opts.now();
     try {
       await fs.writeFile(this.file("rules.new"), await this.opts.download());
-      const { count } = threatRules(await this.unpack("rules.new"), "watch", []);
+      const { count } = threatRules(await this.unpack("rules.new"), "watch", { ignored: [], categories: {}, signatures: {} });
       if (count < MIN_RULES) throw Error(`only ${count} usable rules arrived`);
       await fs.rename(this.file("rules.new"), this.file("rules.tar.gz"));
-      this.state.rules = { count, updated: this.opts.now(), error: null };
+      this.state.rules = { count, blocking: 0, updated: this.opts.now(), error: null };
     } catch (error) {
       this.state.rules.error = `Update failed: ${(error as Error).message}. ${this.state.rules.updated ? "The previous rules were kept." : "No threat rules are loaded yet."}`;
       throw error;
     } finally { await this.save(); }
   }
+
+  /** Looks through every signature. Reading them takes a second or two, so the list stays in memory for a while. */
+  async signatures(find: { q?: string; category?: string; action?: string; page?: number }) {
+    if (!this.state.rules.updated) return { total: 0, items: [], categories: [] };
+    if (this.known?.at !== this.state.rules.updated) this.known = { at: this.state.rules.updated, list: signaturesOf(await this.unpack("rules.tar.gz")) };
+    const { policy } = this.state, mode = policy.threats === "off" ? "watch" : policy.threats, ignored = new Set(policy.ignored);
+    const all = this.known.list.map((s) => ({ ...s, action: ignored.has(s.sid) ? ("off" as const) : actionOf(s, mode, { ...policy, ignored: [] }), changed: ignored.has(s.sid) || !!policy.signatures[s.sid] }));
+    const words = (find.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const found = all.filter((s) => (!find.category || s.category === find.category) && (!find.action || (find.action === "changed" ? s.changed : s.action === find.action))
+      && words.every((w) => `${s.sid} ${s.title} ${s.cve ?? ""}`.toLowerCase().includes(w)));
+    const start = (find.page ?? 0) * 50;
+    return { total: found.length, items: found.slice(start, start + 50), categories: CATEGORIES.map(({ id }) => {
+      const mine = all.filter((s) => s.category === id);
+      return { id, total: mine.length, watch: mine.filter((s) => s.action === "watch").length, block: mine.filter((s) => s.action === "block").length };
+    }) };
+  }
+  traffic() { return { on: this.state.policy.traffic, ...this.flows.view(this.state.traffic) }; }
+  /** Every 30 seconds while staff want traffic counted. */
+  async measure() { if (this.measuring) await this.flows.sample(this.state.traffic, this.networks); }
 
   updateRules() {
     return this.serial(async () => {
@@ -221,6 +269,9 @@ export class Inspector {
     if (!parsed.success) throw new Invalid(parsed.error.issues.map((i) => i.message).join("; "));
     const unknown = Object.keys(parsed.data.networks).filter((id) => !this.networks.some((n) => n.id === id) && !this.state.policy.networks[id]);
     if (unknown.length) throw new Invalid("Unknown network: " + unknown.join(", "));
+    // Checked here and again each time the settings are applied, in case a network later becomes a guest network.
+    const closed = this.networks.filter((n) => parsed.data.tls.networks.includes(n.id) && !mayOpen(n));
+    if (closed.length) throw new Invalid("SSL inspection is only for staff and private networks of /16 or smaller. Guest and TV networks are never opened.");
     this.state.policy = parsed.data;
     await this.save();
     // Loading the rules can take most of a minute, so the caller watches status instead of waiting.
@@ -232,11 +283,11 @@ export class Inspector {
   /** Every 30 seconds: follow port changes, put back a removed table and refresh old rules. */
   async tick() {
     await this.serial(async () => {
-      const { networks, wans } = networksOf(await this.readPorts());
+      const { networks, wans } = await this.plan();
       const moved = JSON.stringify([networks, wans]) !== JSON.stringify([this.networks, this.wans]);
       // systemd restarts a crashed engine five times. After that, one try every ten minutes.
       const now = this.opts.now();
-      const revive = this.status().state === "down" && now - this.revived >= 10 * 60_000 && !(await this.engineUp());
+      const revive = (this.opener.state === "down" || (this.status().state === "down" && !(await this.engineUp()))) && now - this.revived >= 10 * 60_000;
       if (revive) this.revived = now;
       if (moved || revive || (await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"])).code !== 0) await this.apply();
       const before = this.state.isolated.length;
@@ -302,11 +353,40 @@ export class Inspector {
       }
       return;
     }
+    if (data?.event_type === "drop") {
+      const packet = dropEvent.safeParse(data).data;
+      if (packet) this.opener.close(packet.src_ip, packet.src_port, packet.dest_ip, packet.dest_port);
+      return;
+    }
     if (data?.event_type !== "alert") return;
     const parsed = alertEvent.safeParse(data);
     if (!parsed.success) return;
-    const { src_ip, dest_ip, dest_port, alert } = parsed.data, now = this.opts.now();
+    const { alert } = parsed.data, now = this.opts.now();
+    let { src_ip, dest_ip, dest_port } = parsed.data, host: string | null = null, home: { port: number; to: number } | null = null;
+    if (dest_port === INNER_PORT || parsed.data.src_port === INNER_PORT) {
+      // An opened connection. Name the device and the website, not their places on the loopback interface.
+      const out = dest_port === INNER_PORT, site = out ? this.opener.origin(src_ip, parsed.data.src_port) : this.opener.origin(dest_ip, dest_port);
+      const device = deviceOf(out ? src_ip : dest_ip, this.networks), far = site?.address ?? "0.0.0.0";
+      host = site?.host ?? null;
+      home = site;
+      [src_ip, dest_ip, dest_port] = out ? [device, far, site?.to] : [far, device, site?.to];
+    }
     const app = alert.metadata?.app?.[0], net = alert.metadata?.net?.[0];
+    if (alert.signature_id >= SEEN_SID && alert.signature_id < 9_000_000) {
+      const seen = alert.metadata?.seen?.[0], { src_port, proto } = parsed.data;
+      if (seen && src_port && dest_port && proto && CATALOG.some((a) => a.id === seen)) this.flows.name(src_ip, home?.port ?? src_port, dest_ip, home ? home.to : dest_port, proto, seen);
+      return;
+    }
+    const file = alert.signature_id >= FILE_SID && alert.signature_id < SEEN_SID ? FILE_TYPES.find((f) => f.id === alert.metadata?.file?.[0]) : undefined;
+    if (file) {
+      const at = this.networks.find((n) => n.id === net);
+      if (!at) return;
+      const key = [Math.floor(now / DAY), at.id, "file:" + file.id].join(" ");
+      this.state.apps[key] = (this.state.apps[key] ?? 0) + 1;
+      // Only the hotel's own devices are listed one by one.
+      if (!mayOpen(at)) return;
+      Object.assign(alert, { signature: "Blocked download: " + file.name.toLowerCase(), category: "File control" });
+    }
     if (alert.signature_id >= 9_000_000) {
       // Totals only. Which guest tried which app is nobody's business.
       if (app && net && (app === "site" || app === "other" || CATALOG.some((a) => a.id === app)) && this.networks.some((n) => n.id === net)) {
@@ -325,7 +405,7 @@ export class Inspector {
     if (same) { same.count++; same.last = now; }
     else {
       this.state.threats.unshift({ id: now * 1000 + (this.state.threats.length % 1000), at: now, last: now, count: 1, sid: alert.signature_id, title: alert.signature, category: alert.category,
-        severity, blocked, outgoing: !!outgoing, network: network.id, device: { ip, mac }, remote: outgoing ? dest_ip : src_ip, port: dest_port ?? null });
+        severity, blocked, outgoing: !!outgoing, network: network.id, device: { ip, mac }, remote: outgoing ? dest_ip : src_ip, port: dest_port ?? null, ...(host ? { host } : {}) });
       this.state.threats = this.state.threats.filter((t) => now - t.last < KEEP_EVENTS).slice(0, MAX_EVENTS);
     }
     // Only a device that is itself reaching out to something harmful, and only a few times an hour.
@@ -336,6 +416,10 @@ export class Inspector {
       await this.isolate({ ip, mac }, 60, "automatic", alert.signature);
     }
   }
+  onOpened(line: string) { this.opener.onReport(line, this.state.tls, (ip) => this.networks.find((n) => n.inner && inside(ip, n.subnet))?.id); }
+  /** Replaces the certificate devices trust. */
+  newCertificate() { return this.serial(() => this.opener.newCertificate()); }
+
   /** Events arrive one at a time and are saved together. */
   persist() { return this.save(); }
 
@@ -359,8 +443,10 @@ export class Inspector {
     const state = !this.on ? "off" : reporting ? "running" : this.stats ? "down" : this.pending || now - this.startedAt < START_LIMIT ? "starting" : "down";
     return {
       state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload, error: this.error,
-      policy, networks: this.networks, catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
+      policy, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
+      categories: CATEGORIES.map(({ id, name, note }) => ({ id, name, note })), fileTypes: FILE_TYPES.map(({ id, name, note }) => ({ id, name, note })),
       traffic: reporting ? this.stats : null, rules,
+      tls: { ...this.opener.summary(this.state.tls), groups: GROUPS.map(({ id, name, note, domains }) => ({ id, name, note, domains })) },
       infected: new Set(threats.filter((t) => t.outgoing && now - t.last < HOUR && ["Major", "Critical"].includes(t.severity)).map((t) => t.device.mac ?? t.device.ip)).size,
       isolated: this.state.isolated.filter((d) => d.until > now),
     };

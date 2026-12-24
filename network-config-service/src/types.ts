@@ -107,6 +107,8 @@ export function networks(config: Pick<PortsConfig, "ports">): HotelNetwork[] {
 }
 /** Marks a connection with its internet line, so replies and routing stay on it. */
 export const LINE_MASK = "0x07000000";
+/** security-service puts this on connections it opens to read (its own nft.ts and `ip rule`). Only this computer can set it. */
+export const OPENED_MARK = "0x20000000";
 export const lineMark = (portId: string) => "0x0" + portId.slice(4) + "000000";
 export const VPN_INTERFACE = "wg-hotel";
 export const VPN_KEY = "/etc/network-config-service/vpn.key";

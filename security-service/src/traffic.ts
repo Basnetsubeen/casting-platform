@@ -1,0 +1,131 @@
+import { z } from "zod";
+import { gatewayOf, inside } from "./address.js";
+import { mayOpen, type Network } from "./networks.js";
+import { text, type CommandRunner } from "./runner.js";
+
+/** Bytes to and from the internet for one connection, as the kernel counts them. */
+export interface Flow { key: string; proto: string; device: string; remote: string; port: number; up: number; down: number }
+
+/** Reads `conntrack -L -o extended`. Each line gives the way out first, then the way back. */
+export function parseFlows(out: string): Flow[] {
+  const flows: Flow[] = [];
+  for (const line of out.split("\n")) {
+    const m = /^(?:\s*\[DESTROY\]\s+)?ipv4\s+\d+\s+(\w+)\s.*?src=(\S+) dst=(\S+)(?: sport=(\d+) dport=(\d+))?.*? bytes=(\d+) .*? bytes=(\d+)/.exec(line);
+    if (m) flows.push({ key: `${m[1]} ${m[2]}:${m[4] ?? 0} ${m[3]}:${m[5] ?? 0}`, proto: m[1], device: m[2], remote: m[3], port: Number(m[5] ?? 0), up: Number(m[6]), down: Number(m[7]) });
+  }
+  return flows;
+}
+const DAY = 86_400_000, STEP = 5 * 60_000, KEEP_STEPS = 288, MAX_NAMES = 100_000;
+const SERVICES: Record<string, string> = { "tcp 443": "web", "udp 443": "web", "tcp 80": "web", "udp 53": "names", "tcp 53": "names", "tcp 25": "mail", "tcp 465": "mail", "tcp 587": "mail", "tcp 993": "mail", "tcp 995": "mail" };
+
+export const trafficState = z.object({
+  /** "day network app" to [down, up] in bytes. */
+  apps: z.record(z.string(), z.tuple([z.number(), z.number()])).catch(() => ({})),
+  /** For each network, [time, down, up] in bytes for every five minutes of the last day. */
+  history: z.record(z.string(), z.array(z.tuple([z.number(), z.number(), z.number()]))).catch(() => ({})),
+}).prefault({ apps: {}, history: {} });
+type State = z.infer<typeof trafficState>;
+interface Device { ip: string; network: string; down: number; up: number; connections: number; apps: string[] }
+
+/** Totals for each network and app. Only hotel-owned networks also list devices; guests are never listed. */
+export class Traffic {
+  private seen = new Map<string, { up: number; down: number }>();
+  private names = new Map<string, string>();
+  private at = 0;
+  private now: { networks: { id: string; devices: number; connections: number; down: number; up: number }[]; devices: Device[] } = { networks: [], devices: [] };
+  error: string | null = null;
+  constructor(private readonly runner: CommandRunner, private readonly clock: () => number) {}
+
+  /** Short connections come and go between two looks, so each one's last count arrives here as it ends. */
+  ended(line: string, state: State, networks: Network[]) {
+    const [f] = parseFlows(line), net = f && this.home(f, networks);
+    if (!net) return;
+    const before = this.seen.get(f.key), known = before && f.down >= before.down && f.up >= before.up ? before : { down: 0, up: 0 };
+    this.seen.delete(f.key);
+    // Connections older than the first look were never counted, so their total would be too much.
+    if (!this.at) return;
+    const app = this.appOf(f), down = f.down - known.down, up = f.up - known.up;
+    this.add(state, net, app, down, up);
+    this.names.delete(f.key);
+    if (this.late.length < 50_000) this.late.push({ net, device: f.device, app, down, up });
+  }
+  /** Ended since the last look, for the speeds shown next. */
+  private late: { net: Network; device: string; app: string; down: number; up: number }[] = [];
+  private home(f: Flow, networks: Network[]) {
+    const net = networks.find((n) => inside(f.device, n.subnet));
+    // The gateway goes on from its own address when it opens a connection, which would count it twice.
+    return !net || f.device === gatewayOf(net.subnet) || networks.some((n) => inside(f.remote, n.subnet)) ? undefined : net;
+  }
+  private appOf = (f: Flow) => this.names.get(f.key) ?? SERVICES[`${f.proto} ${f.port}`] ?? "unknown";
+  private add(state: State, net: Network, app: string, down: number, up: number) {
+    if (!(down + up)) return;
+    const sum = (state.apps[[Math.floor(this.clock() / DAY), net.id, app].join(" ")] ??= [0, 0]);
+    sum[0] += down; sum[1] += up;
+  }
+
+  /** The engine recognised an app on this connection. */
+  name(device: string, port: number, remote: string, remotePort: number, proto: string, app: string) {
+    if (this.names.size >= MAX_NAMES) this.names.delete(this.names.keys().next().value!);
+    this.names.set(`${proto.toLowerCase()} ${device}:${port} ${remote}:${remotePort}`, app);
+  }
+
+  async start() { await this.runner.run("sysctl", ["-qw", "net.netfilter.nf_conntrack_acct=1"]); this.reset(); }
+  reset() { this.seen.clear(); this.names.clear(); this.late = []; this.at = 0; this.now = { networks: [], devices: [] }; }
+
+  async sample(state: State, networks: Network[]) {
+    const result = await this.runner.run("conntrack", ["-L", "-f", "ipv4", "-o", "extended"], { timeoutMs: 20_000 });
+    this.error = result.code === 0 ? null : "Traffic could not be measured.";
+    if (this.error) return;
+    const now = this.clock(), seconds = this.at ? (now - this.at) / 1000 : 0, day = Math.floor(now / DAY), step = Math.floor(now / STEP) * STEP;
+    const next = new Map<string, { up: number; down: number }>(), totals = new Map(networks.map((n) => [n.id, { devices: new Set<string>(), connections: 0, down: 0, up: 0 }])), devices = new Map<string, Device>();
+    const tally = (net: Network, ip: string, app: string, down: number, up: number) => {
+      const total = totals.get(net.id)!, d = devices.get(ip) ?? { ip, network: net.id, down: 0, up: 0, connections: 0, apps: [] };
+      total.devices.add(ip); total.down += down; total.up += up;
+      if (mayOpen(net)) devices.set(ip, d);
+      d.down += down; d.up += up;
+      if (!d.apps.includes(app)) d.apps.push(app);
+      return d;
+    };
+    for (const f of parseFlows(text(result))) {
+      const net = this.home(f, networks);
+      if (!net) continue;
+      next.set(f.key, { up: f.up, down: f.down });
+      const before = this.seen.get(f.key), total = totals.get(net.id)!;
+      // A reused address and port starts counting again. The first look has nothing to compare with.
+      const grown = (a: number, b?: number) => (!this.at ? 0 : b === undefined || a < b ? a : a - b);
+      const down = grown(f.down, before?.down), up = grown(f.up, before?.up), app = this.appOf(f);
+      this.add(state, net, app, down, up);
+      total.connections++;
+      tally(net, f.device, app, down, up).connections++;
+    }
+    for (const l of this.late) if (totals.has(l.net.id)) tally(l.net, l.device, l.app, l.down, l.up);
+    this.late = [];
+    for (const key of this.names.keys()) if (!next.has(key) && this.seen.has(key)) this.names.delete(key);
+    const mbps = (bytes: number) => (seconds ? Math.round((bytes * 8) / seconds / 10_000) / 100 : 0);
+    this.now = {
+      networks: [...totals].map(([id, t]) => ({ id, devices: t.devices.size, connections: t.connections, down: mbps(t.down), up: mbps(t.up) })),
+      devices: [...devices.values()].map((d) => ({ ...d, down: mbps(d.down), up: mbps(d.up), apps: d.apps.slice(0, 6) })).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 100),
+    };
+    for (const [id, t] of totals) {
+      const list = (state.history[id] ??= []), last = list.at(-1);
+      if (last?.[0] === step) { last[1] += t.down; last[2] += t.up; } else list.push([step, t.down, t.up]);
+      list.splice(0, Math.max(0, list.length - KEEP_STEPS));
+    }
+    for (const id of Object.keys(state.history)) if (!totals.has(id)) delete state.history[id];
+    for (const key of Object.keys(state.apps)) if (Number(key.split(" ")[0]) <= day - 7) delete state.apps[key];
+    this.seen = next;
+    this.at = now;
+  }
+
+  view(state: State) {
+    const sums = new Map<string, [number, number]>();
+    for (const [key, [down, up]] of Object.entries(state.apps)) {
+      const [, network, app] = key.split(" "), sum = sums.get(network + " " + app) ?? [0, 0];
+      sums.set(network + " " + app, [sum[0] + down, sum[1] + up]);
+    }
+    return {
+      measured: this.at || null, error: this.error, ...this.now, history: state.history,
+      apps: [...sums].map(([key, [down, up]]) => ({ network: key.split(" ")[0], app: key.split(" ")[1], down, up })).sort((a, b) => b.down + b.up - a.down - a.up),
+    };
+  }
+}

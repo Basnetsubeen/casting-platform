@@ -16,21 +16,38 @@ export function buildApp(inspector: Inspector): FastifyInstance {
 
   // The watchdog restarts this service from /health. The engine's own state is in /status.
   app.get("/health", async () => ({ ok: true }));
-  app.get("/status", async () => inspector.status());
+  const status = async () => {
+    const { pem, ...certificate } = (await inspector.opener.certificate()) ?? { pem: null };
+    return { ...inspector.status(), certificate: pem ? certificate : null };
+  };
+  app.get("/status", status);
+  // The certificate only. Its key never leaves this service.
+  app.get("/certificate", async (_req, reply) => {
+    const found = await inspector.opener.certificate();
+    return found ? { pem: found.pem } : reply.notFound("Turn on SSL inspection first.");
+  });
+  app.post("/certificate", async () => { await inspector.newCertificate(); return status(); });
   app.get("/events", async () => inspector.events());
-  app.put("/policy", async (req) => { await inspector.setPolicy(req.body); return inspector.status(); });
+  app.get("/traffic", async () => inspector.traffic());
+  const search = z.object({ q: z.string().max(100).optional(), category: z.string().max(20).optional(), action: z.enum(["off", "watch", "block", "changed"]).optional(), page: z.coerce.number().int().min(0).max(2000).optional() });
+  app.get("/signatures", async (req) => {
+    const find = search.safeParse(req.query);
+    if (!find.success) throw new Invalid("Invalid search");
+    return inspector.signatures(find.data);
+  });
+  app.put("/policy", async (req) => { await inspector.setPolicy(req.body); return status(); });
   app.post("/rules/update", async (_req, reply) => { void inspector.updateRules(); return reply.code(202).send({ ok: true }); });
   app.post("/isolate", async (req) => {
     const body = isolation.safeParse(req.body);
     if (!body.success) throw new Invalid(body.error.issues[0].message);
     await inspector.isolate(body.data, body.data.minutes);
-    return inspector.status();
+    return status();
   });
   app.delete("/isolate/:mac", async (req) => {
     const parsed = mac.safeParse((req.params as { mac: string }).mac);
     if (!parsed.success) throw new Invalid("Invalid device address");
     await inspector.release(parsed.data);
-    return inspector.status();
+    return status();
   });
   return app;
 }

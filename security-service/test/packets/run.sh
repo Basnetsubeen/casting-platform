@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps", "threats" or "speed".
+# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files" or "speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -10,13 +10,29 @@ ip -n net addr add 198.51.100.10/24 dev e0; sysctl -qw net.ipv4.ip_forward=1
 mkdir -p /etc/network-config-service
 echo '{"ports":[{"role":"WAN","interfaceName":"port1"},{"role":"HOTSPOT","interfaceName":"port2"},{"role":"CORPORATE","interfaceName":"port5"}]}' > /etc/network-config-service/ports.json
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=test 2>/dev/null
+if [ "$1" = tls ] || [ "$1" = files ]; then
+  # The test internet's own authority, trusted by the opener as if it were a public one.
+  curl -sf -m 60 -o /tmp/probe.tar.gz https://rules.emergingthreats.net/open/suricata-8.0.0/emerging.rules.tar.gz || echo "FAIL could not download the rules"
+  EVIL=$(tar xzOf /tmp/probe.tar.gz rules/emerging-malware.rules | python3 -c '
+import re,sys
+for l in sys.stdin:
+    m=re.match(r"alert http \$HOME_NET any -> \$EXTERNAL_NET any \(msg:\"[^\"]*\"; flow:established,to_server; http\.host; (?:dotprefix; )?content:\"\.?([a-z0-9-]+\.[a-z0-9.-]+)\"; (?:(?:bsize:\d+|endswith|fast_pattern|nocase|isdataat:!1,relative); )*(?:reference|classtype).*confidence High.*signature_severity (Major|Critical)", l)
+    if m: print(m[1]); break')
+  [ -n "$EVIL" ] || echo "FAIL no test address in the rules"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/ck.pem -out /tmp/root.pem -days 2 -subj "/CN=Test internet" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/r.pem -subj /CN=site 2>/dev/null
+  echo "subjectAltName=DNS:www.example.org,DNS:www.paypal.com,DNS:www.netflix.com,DNS:${EVIL:-missing.example}" > /tmp/san
+  openssl x509 -req -in /tmp/r.pem -CA /tmp/root.pem -CAkey /tmp/ck.pem -CAcreateserial -days 2 -extfile /tmp/san -out /tmp/c.pem 2>/dev/null
+  mkdir -p /etc/systemd/system/security-tls.service.d; printf '[Service]\nEnvironment=TLS_TEST_ROOTS=/etc/test-root.pem\n' > /etc/systemd/system/security-tls.service.d/test.conf; cp /tmp/root.pem /etc/test-root.pem; chmod 644 /etc/test-root.pem
+fi
 ip netns exec net /venv/bin/python3 $T/servers.py & sleep 1.5
 page() { ip netns exec $1 curl -sk -m ${3:-3} -o /dev/null -w '%{http_code}' --connect-to ::198.51.100.9 "$2"; }
 quic() { ip netns exec $1 /venv/bin/python3 $T/quic.py "$2" 2>/dev/null; }
+opened() { ip netns exec office curl -s --cacert "${3:-/tmp/hotel.pem}" -m 5 -o /tmp/body -w '%{http_code} %{certs}' --connect-to ::198.51.100.9 "$2" "${@:4}" >/tmp/out; code=$(head -c3 /tmp/out); by=$(grep -m1 Issuer: /tmp/out | sed 's/.*CN *= *//'); [ "$1" = code ] && echo "$code" || echo "$code $by"; }
 settle() { for _ in $(seq 60); do s=$(get /status 'd["applying"], d["state"]'); [ "$s" = "False $1" ] && return; sleep .5; done; echo "FAIL state is $s, want $1: $(get /status 'd["error"]')"; FAILED=1; journalctl -u security-engine -u security-service --no-pager | tail -20; }
 policy() { api PUT /policy "$1" >/dev/null; settle "${2:-running}"; }
 
-cp /opt/security-service/deploy/*.service /etc/systemd/system/; systemctl daemon-reload; systemctl start security-service; sleep 2
+cp /opt/security-service/deploy/*.service /opt/security-service/deploy/*.socket /etc/systemd/system/; systemctl daemon-reload; systemctl start security-service; sleep 2
 if [ "$1" = speed ]; then
   # Real packet sizes: without this the kernel hands the engine 64 KB blocks and every figure is far too good.
   for d in port1 port2; do ethtool -K $d gro off gso off tso off >/dev/null 2>&1; done
@@ -73,6 +89,77 @@ want "service restart: same engine keeps running" "$(systemctl show -p MainPID -
 want "service restart: still blocking" "$(page guest https://www.tiktok.com/)" 000
 sleep 1; want "blocked apps are counted" "$(get /events 'sorted({a["app"] for a in d["apps"]})')" "['netflix', 'other', 'site', 'tiktok']"
 want "blocked apps never name a device" "$(api GET /events | grep -c '10\.10')" 0
+
+elif [ "$1" = files ]; then
+got() { : > /tmp/body; ip netns exec $1 curl -sk ${3:+--cacert /tmp/hotel.pem} -m 4 -o /tmp/body --connect-to ::198.51.100.9 "$2"; wc -c < /tmp/body | tr -d ' '; }
+policy '{"traffic":true,"files":{"port2":["programs"],"port5":["programs"]},"tls":{"networks":["port5"]}}'; STARTED=$(date +%s)
+api GET /certificate | python3 -c "import json,sys; print(json.load(sys.stdin)['pem'])" > /tmp/hotel.pem; sleep 1
+want "guest: program over HTTP is stopped" "$(got guest http://www.example.org/setup.exe)" 0
+want "guest: and under another name" "$(got guest http://www.example.org/holiday.jpg)" 0
+want "guest: other files work" "$(got guest http://www.example.org/big)" 3000000
+want "guest: HTTPS is never opened, so files in it pass" "$(got guest https://www.example.org/setup.exe)" 20132
+want "office: program inside HTTPS is stopped" "$(got office https://www.example.org/setup.exe y)" 0
+want "office: other files inside HTTPS work" "$(got office https://www.example.org/big y)" 3000000
+sleep 1; want "office: the report names the device and the website" "$(get /events "sorted({(t['device']['ip'], t.get('host'), t['title']) for t in d['threats']})")" "[('10.10.40.50', 'www.example.org', 'Blocked download: programs')]"
+want "guests are only counted" "$(get /events "[a['count'] > 0 for a in d['apps'] if a['network'] == 'port2' and a['app'] == 'file:programs']")" "[True]"
+page guest https://www.netflix.com/ >/dev/null; got guest http://www.netflix.com/big >/dev/null
+while [ "$(get /traffic 'd["measured"] is None')" = True ] && [ $(( $(date +%s) - STARTED )) -lt 40 ]; do sleep 1; done
+got guest http://www.netflix.com/big >/dev/null; got office https://www.example.org/big y >/dev/null; A=$(get /traffic 'd["measured"]')
+for _ in $(seq 40); do [ "$(get /traffic 'd["measured"]')" = "$A" ] || break; sleep 1; done
+want "traffic: apps are named, with their size" "$(get /traffic "sorted((a['network'], a['app']) for a in d['apps'] if a['down'] > 2900000)")" "[('port2', 'netflix'), ('port5', 'web')]"
+want "traffic: an opened download is counted once" "$(get /traffic "[a['down'] < 4000000 for a in d['apps'] if a['network'] == 'port5' and a['app'] == 'web']")" "[True]"
+want "traffic: only the hotel's own devices are listed" "$(get /traffic "[v['ip'] for v in d['devices']]")" "['10.10.40.50']"
+cp /tmp/probe.tar.gz /tmp/keep.tar.gz; policy '{"threats":"block","depth":"full","categories":{"malware":"watch"}}'
+want "full depth: large downloads work" "$(got guest http://www.example.org/big)" 3000000
+want "a category set to report only blocks nothing" "$(page guest "http://$EVIL/")" 200
+SID=$(tar xzOf /tmp/probe.tar.gz rules/emerging-malware.rules | grep '^alert http' | grep -F "$EVIL\"" | sed 's/.*[ ;]sid:\([0-9]*\);.*/\1/')
+want "that signature can be found by its number" "$(api GET "/signatures?q=$(echo $SID | cut -d' ' -f1)" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["total"], d["items"][0]["action"])')" "1 watch"
+policy "{\"threats\":\"block\",\"depth\":\"full\",\"categories\":{\"malware\":\"watch\"},\"signatures\":{$(for s in $SID; do printf '"%s":"block",' $s; done | sed 's/,$//')}}"
+want "one signature set to block still does" "$(page guest "http://$EVIL/")" 000
+
+elif [ "$1" = tls ]; then
+# An office device that trusts the hotel's certificate, and says who signed what it got.
+api GET /status >/dev/null
+OPEN='"tls":{"networks":["port5"]}'
+want "guest networks are refused" "$(api PUT /policy '{"tls":{"networks":["port2"]}}' | grep -c 'only for staff')" 1
+policy "{$OPEN}"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(get /status 'd["tls"]["state"]')" = running ] && break; sleep .5; done
+want "opener runs as its own user" "$(ps -o user= -p "$(systemctl show -p MainPID --value security-tls)" | tr -d ' ')" security-tls
+want "opener has no privileges" "$(grep CapEff /proc/$(systemctl show -p MainPID --value security-tls)/status | awk '{print $2}')" 0000000000000000
+api GET /certificate | python3 -c "import json,sys; print(json.load(sys.stdin)['pem'])" > /tmp/hotel.pem; cat /tmp/hotel.pem /tmp/root.pem > /tmp/both.pem
+want "office: ordinary site is opened" "$(opened who https://www.example.org/ | sed 's/ [0-9A-F]*$//')" "200 Hotel network security"
+want "office: large download works" "$(opened code https://www.example.org/big)" 200
+want "office: bank stays closed" "$(opened who https://www.paypal.com/ /tmp/both.pem)" "200 Test internet"
+want "office: false certificate is refused" "$(opened code https://www.wrong.example/)" 000
+want "office: device without the certificate is refused by itself" "$(opened code https://www.example.org/ /tmp/root.pem)" 000
+want "office: QUIC is refused" "$(quic office www.example.org)" 0
+want "office: no name stays closed" "$(ip netns exec office curl -sk -m 3 -o /dev/null -w '%{http_code}' https://198.51.100.9/)" 200
+want "guest: never opened" "$(ip netns exec guest curl -s --cacert /tmp/root.pem -m 3 -o /dev/null -w '%{http_code}' --connect-to ::198.51.100.9 https://www.example.org/)" 200
+want "guest: QUIC works" "$(quic guest www.example.org)" 200000
+sleep .5; want "only failed sites are listed" "$(get /status 'sorted((p["host"], p["action"]) for p in d["tls"]["problems"])')" "[('www.example.org', 'refused'), ('www.wrong.example', 'bad_certificate')]"
+A=$(systemctl show -p MainPID --value security-tls)
+policy "{\"tls\":{\"networks\":[\"port5\"],\"sites\":[\"example.org\"]}}"; sleep .5
+want "office: a site added to the list stays closed" "$(opened who https://www.example.org/ /tmp/both.pem)" "200 Test internet"
+want "the change cut nobody off" "$(systemctl show -p MainPID --value security-tls)" "$A"
+policy "{$OPEN,\"networks\":{\"port5\":{\"mode\":\"block\",\"apps\":[\"netflix\"],\"sites\":[]}}}"
+want "office: a blocked app shows a page" "$(opened code https://www.netflix.com/) $(grep -c 'This page was blocked' /tmp/body)" "403 1"
+want "office: and shows it every time" "$(opened code https://www.netflix.com/) $(opened code https://www.netflix.com/)" "403 403"
+policy "{$OPEN,\"networks\":{\"port5\":{\"mode\":\"allow\",\"apps\":[],\"sites\":[\"paypal.com\"]}}}"
+want "office: allow-only blocks an opened site" "$(opened code https://www.example.org/)" 403
+want "office: allow-only passes a listed closed site" "$(opened code https://www.paypal.com/ /tmp/both.pem)" 200
+policy "{$OPEN,\"threats\":\"block\"}"
+want "office: ordinary site works with every threat rule" "$(opened code https://www.example.org/)" 200
+want "office: harmful address inside HTTPS is blocked" "$(opened code "https://$EVIL/")" 403
+sleep 1; want "the report names the device and the website" "$(get /events "sorted({(t['device']['ip'], t['host'], t['remote'], t['blocked']) for t in d['threats']})")" "[('10.10.40.50', '$EVIL', '198.51.100.9', True)]"
+api POST /isolate '{"ip":"10.10.40.50","minutes":5}' >/dev/null; want "isolated: opened connections stop too" "$(opened code https://www.example.org/)" 000
+api DELETE "/isolate/$(get /status 'd["isolated"][0]["mac"]')" >/dev/null; want "released: works again" "$(opened code https://www.example.org/)" 200
+systemctl kill -s KILL security-tls; sleep 2.5; want "opener crashed: it comes back" "$(opened who https://www.example.org/ | sed 's/ [0-9A-F]*$//')" "200 Hotel network security"
+systemctl stop security-tls.socket security-tls.service; want "opener gone: connections go on closed" "$(opened who https://www.example.org/ /tmp/both.pem)" "200 Test internet"
+api PUT /policy "{$OPEN,\"onFailure\":\"stop\"}" >/dev/null; settle running; systemctl stop security-tls.socket security-tls.service
+want "opener gone, hotel chose to block: no HTTPS" "$(opened code https://www.example.org/ /tmp/both.pem)" 000
+api PUT /policy '{}' >/dev/null; settle off
+want "turned off: connections are closed again" "$(opened who https://www.example.org/ /tmp/both.pem)" "200 Test internet"
+want "turned off: the opener stopped" "$(systemctl is-active security-tls.socket)" inactive
 
 else
 curl -sf -m 60 -o /tmp/probe.tar.gz https://rules.emergingthreats.net/open/suricata-8.0.0/emerging.rules.tar.gz || echo "FAIL could not download the rules"

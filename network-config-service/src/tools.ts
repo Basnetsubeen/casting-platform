@@ -100,5 +100,5 @@ export function parseHits(json: string): Record<number, { packets: number; bytes
   return hits;
 }
 export async function policyHits(runner: CommandRunner) {
-  return runner.run("nft", ["-j", "list", "chain", "inet", "hotelgw", "forward"]).then((r) => parseHits(r.stdout), () => null);
+  return runner.run("nft", ["-j", "list", "table", "inet", "hotelgw"]).then((r) => parseHits(r.stdout), () => null);
 }

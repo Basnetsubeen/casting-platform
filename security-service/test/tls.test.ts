@@ -2,6 +2,8 @@ import { createPrivateKey, X509Certificate } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
 import { afterEach, describe, expect, test } from "vitest";
+import { deviceOf, gatewayOf, innerSource, isPublic } from "../src/address.js";
+import { matcher } from "../src/tls/groups.js";
 import { readHello } from "../src/tls/hello.js";
 import { startProxy, type TlsReport } from "../src/tls/proxy.js";
 import { issue, makeAuthority } from "../src/tls/x509.js";
@@ -29,7 +31,7 @@ async function gateway(to: number, over: Partial<Parameters<typeof startProxy>[0
     inner: { host: "127.0.0.1", port: 0, source: () => "127.0.0.1", tap: (d) => plain.push(d) }, ...over,
   });
   open.push(proxy);
-  return { port: (outer.address() as net.AddressInfo).port, reports, plain: () => Buffer.concat(plain).toString("latin1") };
+  return { port: (outer.address() as net.AddressInfo).port, reports, stop: proxy.stop, plain: () => Buffer.concat(plain).toString("latin1") };
 }
 const visit = (port: number, host: string, over: tls.ConnectionOptions = {}, say = "GET /secret") => new Promise<{ body: string; issuer: string; alpn: unknown }>((resolve, reject) => {
   let body = "";
@@ -132,10 +134,47 @@ describe("inspection", () => {
     expect(g.plain()).toContain("plain words");
     expect(g.reports).toMatchObject([{ action: "bypassed", reason: "not_tls", host: null }]);
   });
+  test("when the engine stops a request, the browser gets a page that says so", async () => {
+    const g = await gateway(await site("shop.example", internet, { ALPNProtocols: ["http/1.1"] }, () => undefined));
+    const page = visit(g.port, "shop.example", { ALPNProtocols: ["http/1.1"] });
+    await expect.poll(() => g.reports.length).toBe(1);
+    g.stop(g.reports[0].inner!);
+    expect((await page).body).toMatch(/^HTTP\/1\.1 403 [^]*This page was blocked/);
+  });
+  test("a download stopped half way is cut off, never finished with a page", async () => {
+    const g = await gateway(await site("shop.example", internet, { ALPNProtocols: ["http/1.1"] }, (s) => { s.on("data", () => s.write("half")); }));
+    let body = "";
+    await new Promise<void>((resolve) => {
+      const c = tls.connect({ port: g.port, host: "127.0.0.1", servername: "shop.example", ca: [hotel.cert], ALPNProtocols: ["http/1.1"] }, () => c.write("GET"));
+      c.on("data", (d) => { body += d; g.stop(g.reports[0].inner!); }).on("close", () => resolve()).on("error", () => undefined);
+    });
+    expect(body).toBe("half");
+  });
   test("a stranger can't join the readable side", async () => {
     let inner = 0;
     await gateway(await site("shop.example"), { inner: { host: "127.0.0.1", port: 0, source: () => "127.0.0.1", ready: (p: number) => (inner = p) } });
     const closed = await new Promise<boolean>((resolve) => { const c = net.connect(inner, "127.0.0.1"); c.on("close", () => resolve(true)); c.on("error", () => undefined); setTimeout(() => resolve(false), 3000); });
     expect(closed).toBe(true);
+  });
+});
+
+describe("sites that stay closed", () => {
+  test("cover their subdomains, not look-alikes, and staff's own list wins", () => {
+    const why = matcher(["banking", "government"], ["intranet.example"]);
+    expect(["www.paypal.com", "paypal.com", "tax.service.gov.uk", "my.intranet.example"].map(why)).toEqual(["banking", "banking", "government", "listed"]);
+    expect(["notpaypal.com", "paypal.com.evil.example", "icloud.com", "gov.example"].map(why)).toEqual([null, null, null, null]);
+  });
+});
+describe("addresses", () => {
+  const networks = [{ id: "port2", role: "HOTSPOT", subnet: "10.10.20.0/24" }, { id: "port5", role: "CORPORATE", subnet: "172.20.0.0/16" }];
+  test("a device keeps its own address on the readable side", () => {
+    expect(innerSource(1, "172.20.7.9")).toBe("127.65.7.9");
+    expect(deviceOf("127.65.7.9", networks)).toBe("172.20.7.9");
+    expect(deviceOf("203.0.113.4", networks)).toBe("203.0.113.4");
+    expect(gatewayOf("172.20.0.0/16")).toBe("172.20.0.1");
+  });
+  test("only the internet is ever opened", () => {
+    expect(["198.51.100.9", "8.8.8.8", "172.32.0.1"].every(isPublic)).toBe(true);
+    for (const a of ["10.0.0.1", "127.0.0.1", "169.254.169.254", "172.31.0.1", "192.168.1.1", "100.64.0.1", "224.0.0.1", "255.255.255.255", "0.0.0.0"]) expect(isPublic(a), a).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { INNER_NET, INNER_PORT, OPENED_MARK, OPENER_PORT, PRIVATE, TLS_PORTS } from "./address.js";
 import type { Network } from "./networks.js";
 import { inspects, type Policy } from "./policy.js";
 
@@ -25,7 +26,38 @@ export function nftRuleset({ networks, wans, queues, policy, isolated }: {
     const inside = quoted(networks.map((n) => n.id)), outside = quoted(wans);
     // `bypass` lets packets through when no engine is listening.
     const queue = `queue ${policy.onFailure === "continue" ? "flags bypass " : ""}to ${queues > 1 ? "0-" + (queues - 1) : "0"}`;
+    const opened = networks.filter((n) => n.inner), ports = `{ ${TLS_PORTS.join(", ")} }`;
+    if (opened.length)
+      lines.push(
+        "  chain open {",
+        // After the internet line is chosen (-150) and before port forwarding.
+        "    type filter hook prerouting priority -140; policy accept;",
+        "    ether saddr @isolated accept",
+        `    ip daddr { ${PRIVATE.join(", ")} } accept`,
+        "    fib daddr type local accept",
+        // With nothing listening this rule doesn't match, and the connection goes on closed.
+        ...opened.map((n) => `    iifname "${n.id}" ip saddr ${n.subnet} tcp dport ${ports} tproxy ip to 127.0.0.1:${OPENER_PORT} meta mark set meta mark or ${OPENED_MARK} accept`),
+        "  }",
+        "  chain opened {",
+        "    type filter hook input priority 10; policy accept;",
+        `    iifname != "lo" accept`,
+        `    ip saddr != ${INNER_NET} ip daddr != ${INNER_NET} accept`,
+        `    ct mark and ${DONE_MARK} != 0 accept`,
+        `    tcp dport ${INNER_PORT} ${queue}`,
+        `    tcp sport ${INNER_PORT} ${queue}`,
+        "  }",
+        "  chain opened_done {",
+        "    type filter hook input priority 11; policy accept;",
+        `    iifname "lo" meta mark and ${DONE_MARK} != 0 ct mark set ct mark or ${DONE_MARK}`,
+        "  }",
+      );
     lines.push("  chain inspect {", "    type filter hook forward priority 10; policy accept;");
+    if (opened.length) {
+      const from = `iifname ${quoted(opened.map((n) => n.id))} oifname ${outside}`;
+      // QUIC can't be opened. Browsers use ordinary HTTPS at once when it is refused.
+      lines.push(`    ${from} udp dport 443 reject`);
+      if (policy.onFailure === "stop") lines.push(`    ${from} ip daddr != { ${PRIVATE.join(", ")} } tcp dport ${ports} drop`);
+    }
     for (const n of networks)
       if (policy.networks[n.id]?.mode === "allow")
         lines.push(
