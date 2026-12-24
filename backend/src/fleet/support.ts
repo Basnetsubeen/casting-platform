@@ -36,13 +36,14 @@ const change = z.discriminatedUnion("action", [
     .strict(),
   z.object({ action: z.literal("revoke"), serial: z.number().int().positive() }).strict(),
 ]);
-type Site = { id: string; siteGroup: string; brand: string | null; region: string };
+type Site = { id: string; siteGroup: string; brand: string | null; region: string; units?: string[] };
 export function eligible(u: UserRecord | null | undefined, h: Site, port: number) {
   if (!u?.active || (u.lockedUntil && +u.lockedUntil > Date.now())) return false;
   return (
     u.role === "ADMINISTRATOR" ||
     (port === 443 &&
       u.role === "IT_TECHNICIAN" &&
+      (!u.fleetUnits.length || u.fleetUnits.some((v) => h.units?.includes(v))) &&
       (!u.fleetGroups.length || u.fleetGroups.includes(h.siteGroup)) &&
       (!u.fleetSites.length || u.fleetSites.includes(h.id)) &&
       (!u.fleetBrands.length || (h.brand !== null && u.fleetBrands.includes(h.brand))) &&
@@ -91,7 +92,7 @@ export async function manifest(app: FastifyInstance, db: PrismaClient) {
   });
   const hotels = await db.fleetHotel.findMany({
     where: { keyHash: { not: null }, id: { in: peers.filter((p) => p.site).map((p) => p.hotelId) } },
-    select: { id: true, siteGroup: true, brand: true, region: true },
+    select: { id: true, siteGroup: true, brand: true, region: true, units: true },
   });
   const sites = new Map(hotels.map((h) => [h.id, h]));
   const relays = new Map(peers.filter((p) => p.site && sites.has(p.hotelId)).map((p) => [p.hotelId, p]));
@@ -136,7 +137,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       const ids = rows.map((p) => p.hotelId);
       const hotels = await tx.fleetHotel.findMany({
         where: { keyHash: { not: null }, id: { in: ids } },
-        select: { id: true, name: true, region: true, brand: true, siteGroup: true },
+        select: { id: true, name: true, region: true, brand: true, siteGroup: true, units: true },
       });
       const appliances = await tx.supportPeer.findMany({ where: { site: { in: ids }, revoked: false } });
       const locations = new Map(hotels.map((h) => [h.id, h]));

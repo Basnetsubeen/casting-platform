@@ -10,6 +10,7 @@ type Row = { guideId: string; startsAt: Date; endsAt: Date; title: string; descr
 let store: Row[];
 
 const db = {
+  siteConfig: { findUnique: async () => null },
   iptvChannel: { findMany: async () => [{ id: "c1", guideId: "bbc1.uk" }] },
   iptvGuideProgramme: {
     findMany: async () => store,

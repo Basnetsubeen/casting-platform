@@ -276,3 +276,21 @@ it("takes a line out of service when it answers too slowly, and still shows the 
   await manager.refresh(c);
   expect(manager.snapshot().links.map((l) => [l.id, l.healthy, l.latency])).toEqual([["port1", false, 250], ["port4", true, 15]]);
 });
+it("keeps a line in use while our own speed test slows it, but not when its cable is pulled", async () => {
+  const c = dual();
+  let answer: number | null | "down" = 10;
+  const manager = new Uplinks({ run: async () => ({ stdout: "", stderr: "" }) }, async (ports) => ports.map((p) => (p.portId === "port1" ? answer : 15)));
+  const healthy = () => manager.snapshot().links.find((l) => l.id === "port1")!.healthy;
+  await manager.refresh(c);
+  manager.held = "port1"; answer = null;
+  for (let i = 0; i < 5; i++) await manager.refresh(c);
+  expect(healthy()).toBe(true);
+  expect(manager.take().get("port1")).toEqual({ checks: 1, lost: 0, total: 10 });
+  answer = "down"; await manager.refresh(c);
+  expect(healthy()).toBe(false);
+  manager.held = null; answer = 10;
+  for (let i = 0; i < 3; i++) await manager.refresh(c);
+  answer = null; await manager.refresh(c); await manager.refresh(c);
+  expect(healthy()).toBe(false);
+  expect(manager.take().get("port1")).toEqual({ checks: 6, lost: 3, total: 30 });
+});

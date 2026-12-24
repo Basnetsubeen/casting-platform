@@ -1,13 +1,16 @@
 import { INNER_NET, INNER_PORT, OPENED_MARK, OPENER_PORT, PRIVATE, TLS_PORTS } from "./address.js";
 import type { Network } from "./networks.js";
 import { inspects, type Policy } from "./policy.js";
+import { locks } from "./safesearch.js";
 
 /** Marks a connection the engine has finished with. Bit 31 is unused by portal-service's SITE_MARK. */
 export const DONE_MARK = "0x80000000";
 const quoted = (names: string[]) => `{ ${names.map((n) => `"${n}"`).join(", ")} }`;
 
-export function nftRuleset({ networks, wans, queues, policy, isolated }: {
+export function nftRuleset({ networks, wans, queues, policy, isolated, blocked = [] }: {
   networks: Network[]; wans: string[]; queues: number; policy: Policy; isolated: { mac: string; seconds: number }[];
+  /** Address blocks of the chosen countries. */
+  blocked?: string[];
 }): string {
   const lines = [
     "table inet hotelgw_security {}",
@@ -22,6 +25,39 @@ export function nftRuleset({ networks, wans, queues, policy, isolated }: {
     "    ether saddr @isolated drop",
     "  }",
   ];
+  const all = networks.map((n) => n.id), guests = networks.filter((n) => n.role === "HOTSPOT").map((n) => n.id);
+  const decoys = networks.filter((n) => policy.decoys[n.id]);
+  if (blocked.length && wans.length)
+    lines.push(
+      "  set countries {", "    type ipv4_addr; flags interval; auto-merge;", `    elements = { ${blocked.join(", ")} }`, "  }",
+      "  counter country_in {}", "  counter country_out {}",
+      "  chain countries {",
+      // Before SSL inspection takes a connection over (-140). The gateway's own connections still get their replies.
+      "    type filter hook prerouting priority -148; policy accept;",
+      `    iifname ${quoted(wans)} ct state new ip saddr @countries counter name country_in drop`,
+      ...(all.length ? [`    iifname ${quoted(all)} ip daddr @countries counter name country_out drop`] : []),
+      "  }",
+    );
+  if (decoys.length)
+    lines.push(
+      "  set decoy_hits {", "    type ether_addr . ipv4_addr . ipv4_addr . inet_service; flags dynamic,timeout; size 4096; timeout 5m;", "  }",
+      "  chain decoys {",
+      // Pings are answered, so a scan finds it. Nothing else of the gateway may answer there.
+      "    type filter hook prerouting priority -149; policy accept;",
+      ...decoys.flatMap((n) => [
+        `    iifname "${n.id}" ip daddr ${policy.decoys[n.id]} meta l4proto { tcp, udp } update @decoy_hits { ether saddr . ip saddr . ip daddr . th dport } drop`,
+        `    ip daddr ${policy.decoys[n.id]} meta l4proto != icmp drop`,
+      ]),
+      "  }",
+    );
+  if (locks(policy.safeSearch) && guests.length)
+    lines.push(
+      // Whatever DNS server a guest's device was given, the gateway answers.
+      "  chain own_dns {", "    type nat hook prerouting priority -111; policy accept;",
+      `    iifname ${quoted(guests)} meta l4proto { tcp, udp } th dport 53 redirect`, "  }",
+      "  chain hidden_dns {", "    type filter hook forward priority -19; policy accept;",
+      `    iifname ${quoted(guests)} meta l4proto { tcp, udp } th dport 853 reject`, "  }",
+    );
   if (wans.length && networks.length && inspects(policy, networks.map((n) => n.id))) {
     const inside = quoted(networks.map((n) => n.id)), outside = quoted(wans);
     // `bypass` lets packets through when no engine is listening.

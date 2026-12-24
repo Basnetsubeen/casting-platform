@@ -187,9 +187,7 @@
   color: var(--accent);
 }
 .auth-screen .auth-property {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 1.6px;
+  font-size: 14px;
 }
 .auth-screen .auth-title {
   font-size: clamp(26px, 3vw, 34px);

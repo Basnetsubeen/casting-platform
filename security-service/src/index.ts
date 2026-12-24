@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import { resolve4 } from "node:dns/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { buildApp } from "./app.js";
+import { COUNTRIES_URL, downloadRegistry } from "./countries.js";
 import { EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
 import { Inspector } from "./inspector.js";
 import { DEFAULT_PORTS, type PortEntry } from "./networks.js";
@@ -16,6 +18,8 @@ const eventsPath = process.env.SECURITY_EVENTS_SOCKET_PATH ?? EVENTS_SOCKET_DEFA
 const openedPath = process.env.SECURITY_TLS_SOCKET_PATH ?? path.join(path.dirname(eventsPath), "tls.sock");
 const portsPath = process.env.PORTS_CONFIG_PATH ?? "/etc/network-config-service/ports.json";
 const stateDir = process.env.SECURITY_STATE_DIR ?? "/var/lib/security-service";
+const registryUrl = process.env.SECURITY_COUNTRIES_URL ?? COUNTRIES_URL;
+const namesDir = process.env.GUEST_NAMES_DIR;
 const rulesUrl = process.env.SECURITY_RULES_URL ?? RULES_URL;
 // Development only, like portal-service: runs no commands, and listens on TCP because Docker Desktop can't mount a host socket.
 const dryRun = process.env.SECURITY_DRY_RUN === "1";
@@ -67,7 +71,7 @@ async function fresh(file: string) {
 
 async function main() {
   const runner = dryRun ? dry : new SystemCommandRunner();
-  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath, ...(dryRun ? {} : { follow }) });
+  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.
   const events = net.createServer((client) => {

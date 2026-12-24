@@ -7,6 +7,7 @@ Last updated: 2026-12-24
 ## Current state
 
 - Branch `console-design` (not merged) rebuilds the console menu and adds the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
+- Branch `fleet-organisation` (on top of `console-design`, PR #28) adds the hub's [tree, standards, device search and alert rules](FLEET.md#regions-clients-brands-and-hotels), and at the hotel [data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures](CONSOLE.md#speed-and-data-for-guests). Migrate hub and hotels. Update the hub first. The new TV app is needed for the PIN and viewing figures.
 - PR #27 added a [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop), so TVs, Chromecasts, guest Wi-Fi, security and ports can be tried on a laptop. It is not part of the appliance.
 - `product-console` (PR #26, merged) groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
 - PRs #1 to #22, #24 (security gateway), #25 (fleet gateways and front panel), #26 and #27 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). Its last stage added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
@@ -30,6 +31,8 @@ Last updated: 2026-12-24
 
 | Decision | Reason |
 |---|---|
+| Channel packages use the channel group and sit in site settings, not in the TV class | One screen for every class, and no new publish step |
+| Viewing is counted per channel and day only | Nobody needs to know what a room watched |
 | HTTP discovery instead of multicast | The multicast responder exposed guest session IDs |
 | New devices are matched at the hotel, never by the hub | Works offline, and hardware numbers stay at the hotel |
 | One quiet TV never raises an alert | Guests switch TVs off |
@@ -43,6 +46,11 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- `portal-service` and `security-service` share `/var/lib/guest-names`. Safe search on guest networks needs that folder in both.
+- After changing guest speed rules run `portal-service/test/shaping.sh`. After changing the firewall run `security-service/test/packets.sh` with each of `fence`, `apps`, `threats`, `tls` and `files`, one at a time. On a Mac set `DOCKER_DEFAULT_PLATFORM=linux/arm64`.
+- Alert rules send from the automation loop, so they stay silent while Automation is off.
+- A test database that stands in for Prisma needs `siteConfig` for any channel route, because channel packages are read there.
+- Open Live TV in a browser with `?view=iptv&room=101&tile=<tile id>`. Without the tile you get the home screen.
 - `cms/Dockerfile` runs the development server, so building it proves nothing about `next build`. `Dockerfile.appliance` is the shipped console: 47 MB instead of 800 MB. The appliance simulator overlay uses it.
 - SSL inspection must stay impossible on guest and TV networks. The service refuses it, not only the console.
 - A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
@@ -83,6 +91,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-24: Added the hub tree, standards, device search and alert rules, and hotel channel packages, line history and connected devices.
 - 2026-12-24: Added the TV headend, service areas, SSL inspection, room orders and lobby screens (`console-design`).
 - 2026-12-24: Added the local appliance simulator.
 - 2026-12-24: Grouped both consoles by product and gave hotel staff device checks on the hub.

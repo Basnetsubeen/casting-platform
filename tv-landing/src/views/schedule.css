@@ -86,6 +86,13 @@
 .air-prompt small { color: #cdc3ff; }
 .air-prompt button { font: inherit; cursor: pointer; background: transparent; border: 0; color: white; border-radius: .44em; padding: .6em 1em; }
 .air-prompt button:focus { background: #e4dfff; color: #181425; }
+.air-pin { width: 22em; }
+.air-pin output { display: flex; justify-content: center; gap: .9em; padding: .4em 0; }
+.air-pin output i { width: .8em; height: .8em; border: 2px solid #cdc3ff; border-radius: 50%; }
+.air-pin output i[data-on=true] { background: #cdc3ff; }
+.air-pin div { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4em; }
+.air-pin p { margin: 0; font-size: .9em; }
+.air-lock { margin-left: .7em; padding: .1em .5em; border: 1px solid currentColor; border-radius: .3em; font-size: .7em; font-style: normal; }
 @media (prefers-reduced-motion: no-preference) {
   .air[data-motion=true] .schedule { animation: channel-in .24s ease-out; }
 }

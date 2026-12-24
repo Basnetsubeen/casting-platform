@@ -42,6 +42,7 @@ describe("guestNetFrom", () => {
   });
   it("lets unsigned guests reach named websites without rebuilding what was learned",()=>{
     const named=guestNetFrom([ports[0],{...ports[1],preAuthSites:["login.example.com","pay.example.net"]}]);
+    expect(dnsmasqConf(named, "/s", "/n").split("\n")).toEqual(expect.arrayContaining(["hostsdir=/n/hosts", "servers-file=/n/servers"]));
     const conf=dnsmasqConf(named).split("\n");
     expect(conf).toContain("nftset=/login.example.com/4#inet#hotelgw_sites#sites");
     expect(conf).toContain("nftset=/pay.example.net/4#inet#hotelgw_sites#sites");
@@ -197,9 +198,19 @@ describe("tc commands", () => {
     const joined = tcAddDevice(net, A).map((c) => c.join(" "));
     expect(joined).toContain("tc class add dev port2 parent 1: classid 1:25 htb rate 10000kbit ceil 10000kbit");
     expect(joined).toContain("tc qdisc add dev port2 parent 1:25 fq_codel");
-    expect(joined).toContain("tc filter add dev port2 parent 1: protocol ip prio 37 u32 match ip dst 10.10.20.37/32 flowid 1:25");
+    expect(joined).toContain("tc filter add dev port2 parent 1: protocol ip prio 2 handle 2:25:1 u32 ht 2:25: match ip dst 10.10.20.37/32 flowid 1:25");
     expect(joined).toContain("tc class add dev ifb-guest parent 1: classid 1:25 htb rate 5000kbit ceil 5000kbit");
-    expect(joined).toContain("tc filter add dev ifb-guest parent 1: protocol ip prio 37 u32 match ip src 10.10.20.37/32 flowid 1:25");
+    expect(joined).toContain("tc filter add dev ifb-guest parent 1: protocol ip prio 2 handle 2:25:1 u32 ht 2:25: match ip src 10.10.20.37/32 flowid 1:25");
+  });
+
+  it("looks a device up by the last part of its address instead of trying every device", () => {
+    const joined = tcSetupCommands(net).map((c) => c.join(" "));
+    expect(joined).toContain("tc filter add dev port2 parent 1: protocol ip prio 2 handle 2: u32 divisor 256");
+    expect(joined).toContain("tc filter add dev port2 parent 1: protocol ip prio 2 u32 match u32 0 0 hashkey mask 0x000000ff at 16 link 2:");
+    expect(joined).toContain("tc filter add dev ifb-guest parent 1: protocol ip prio 2 u32 match u32 0 0 hashkey mask 0x000000ff at 12 link 2:");
+    // Same last part, another /24 of a large network: same bucket, its own entry.
+    const big = { ...net, subnet: "10.10.0.0/16", gatewayIp: "10.10.0.1" };
+    expect(tcAddDevice(big, A)[2].join(" ")).toContain("handle 2:25:15 u32 ht 2:25: match ip dst 10.10.20.37/32 flowid 1:1425");
   });
 
   it("changes a device's rate in place", () => {
@@ -213,9 +224,9 @@ describe("tc commands", () => {
   it("removes a device's filters and classes", () => {
     const joined = tcDelDevice(net, A.ip).map((c) => c.join(" "));
     expect(joined).toEqual([
-      "tc filter del dev port2 parent 1: prio 37",
+      "tc filter del dev port2 parent 1: protocol ip prio 2 handle 2:25:1 u32",
       "tc class del dev port2 classid 1:25",
-      "tc filter del dev ifb-guest parent 1: prio 37",
+      "tc filter del dev ifb-guest parent 1: protocol ip prio 2 handle 2:25:1 u32",
       "tc class del dev ifb-guest classid 1:25",
     ]);
   });

@@ -3,6 +3,7 @@ import { TemporaryPortalError, type AllowEntry, type PortalClient } from "./port
 import type { WifiStore } from "./wifi-store.js";
 import { localDay, type WifiSession } from "./wifi.js";
 
+import { limitsFor } from "./fair-use.js";
 import { inGuestSubnet } from "./guest-network.js";
 
 type Log = { error: (obj: unknown, msg?: string) => void; info: (obj: unknown, msg?: string) => void };
@@ -52,6 +53,22 @@ export class WifiReconciler {
     return ok;
   }
 
+  private reading: { at: number; bytes: Map<string, { down: number; up: number }> } | null = null;
+  private rates = new Map<string, { downKbps: number; upKbps: number }>();
+  /** What each device uses now, by MAC: the gateway's counters against the reading before. */
+  async live(): Promise<Map<string, { downKbps: number; upKbps: number }>> {
+    const at = this.now().getTime(), last = this.reading;
+    if (last && at - last.at < 4000) return this.rates;
+    const bytes = new Map((await this.client.counters()).map((c) => [c.mac, { down: c.down, up: c.up }]));
+    this.reading = { at, bytes };
+    // An old reading would give an average over minutes, not a speed now.
+    this.rates = !last || at - last.at > 60_000 ? new Map() : new Map([...bytes].flatMap(([mac, b]) => {
+      const was = last.bytes.get(mac), kbps = (n: number) => Math.max(0, Math.round((n * 8) / (at - last.at)));
+      return was ? [[mac, { downKbps: kbps(b.down - was.down), upKbps: kbps(b.up - was.up) }] as const] : [];
+    }));
+    return this.rates;
+  }
+
   /** Debounced runOnce, for right after a sign-in or staff change. */
   kick(): void {
     if (this.kickTimer) clearTimeout(this.kickTimer);
@@ -84,6 +101,7 @@ export class WifiReconciler {
 
     const byIp = new Map<string, WifiSession>();
     const apply = async (retryOf?: Set<string>) => {
+      const limits = await limitsFor(this.store, active, now);
       byIp.clear();
       // Newest session wins an IP: two sign-ins at once can both commit, and one repeated IP
       // would make portal-service refuse the whole list.
@@ -91,7 +109,8 @@ export class WifiReconciler {
         const held = byIp.get(s.ip);
         if (inGuestSubnet(s.ip) && (!held || s.startedAt > held.startedAt)) byIp.set(s.ip, s);
       }
-      const entries = new Map<string, AllowEntry>([...byIp].map(([ip, { mac, downKbps, upKbps }]) => [ip, { mac, ip, downKbps, upKbps }]));
+      const entries = new Map<string, AllowEntry>([...byIp].map(([ip, s]) => { const { downKbps, upKbps } = limits.get(s.id)!; return [ip, { mac: s.mac, ip, downKbps, upKbps }]; }));
+      // shortcut: usage is read once a minute, so a device can pass its allowance by up to a minute.
       // A listed printer or phone keeps its address even if a guest session claims the same one.
       for (const d of await this.fixedDevices()) entries.set(d.ip, d);
       if (entries.size) this.mayHaveGrants = true;
@@ -143,7 +162,9 @@ export class WifiReconciler {
   /** Listed devices at their fixed address, or the one they lease now; devices not on the network are skipped. */
   private async fixedDevices(): Promise<AllowEntry[]> {
     const out: AllowEntry[] = [];
+    const blocked = new Set((await this.store.deviceRules()).filter((r) => r.blocked).map((r) => r.mac));
     for (const d of await this.store.allowedDevices()) {
+      if (blocked.has(d.mac)) continue;
       let ip = d.ip;
       try {
         ip ??= (await this.client.ipOf?.(d.mac)) ?? null;
@@ -158,9 +179,14 @@ export class WifiReconciler {
   /** Ends expired sessions and those on revoked or ended codes; returns the ones still active. */
   private async endFinished(now: Date): Promise<WifiSession[]> {
     const still: WifiSession[] = [];
-    for (const s of await this.store.activeSessions()) {
-      const code = s.codeId ? await this.store.getCode(s.codeId) : null;
-      if (code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
+    await this.store.endDeviceRules(now);
+    const sessions = await this.store.activeSessions();
+    const blocked = new Set((await this.store.deviceRules()).filter((r) => r.blocked).map((r) => r.mac));
+    const codes = new Map((await this.store.codesById([...new Set(sessions.flatMap((s) => s.codeId ?? []))])).map((c) => [c.id, c]));
+    for (const s of sessions) {
+      const code = s.codeId ? codes.get(s.codeId) : null;
+      if (blocked.has(s.mac)) await this.store.endSession(s.id, "DISCONNECTED", now);
+      else if (code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
       else if (s.expiresAt <= now || (code?.kind === "SHARED" && code.validUntil && code.validUntil <= now)) {
         await this.store.endSession(s.id, "EXPIRED", now);
       } else still.push(s);

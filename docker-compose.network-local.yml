@@ -1,6 +1,7 @@
 # Optional local appliance simulator. No network adapter, host paths or elevated capabilities.
 services:
   gateway-simulator:
+    restart: unless-stopped
     build:
       context: ./network-config-service
       dockerfile: Dockerfile.simulator

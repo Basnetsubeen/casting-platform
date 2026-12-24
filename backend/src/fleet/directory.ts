@@ -84,12 +84,22 @@ type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 export function registerDirectory(app: FastifyInstance, db: PrismaClient, read: Check) {
   const root = "/api/fleet/hotels/portfolio/";
   app.get(root + "tree", { preHandler: read }, async (req) => {
-    const rows = await db.fleetHotel.findMany({
-      where: visibility(req.account!).where,
-      select: { id: true, name: true, region: true, siteGroup: true, brand: true },
+    const access = visibility(req.account!);
+    const found = await db.fleetHotel.findMany({
+      where: access.where,
+      select: { id: true, name: true, region: true, siteGroup: true, brand: true, unitId: true, units: true },
       orderBy: [{ region: "asc" }, { siteGroup: "asc" }, { brand: "asc" }, { name: "asc" }, { id: "asc" }],
     });
-    return { rows, staff: req.account!.role !== "VIEWER" };
+    const all = await db.fleetUnit.findMany({ select: { id: true, parentId: true, name: true, kind: true }, orderBy: { name: "asc" } });
+    // A limited account learns only the parts it may see and the path down to them.
+    const parents = new Map(all.map((u) => [u.id, u.parentId])), known = new Set(found.flatMap((h) => h.units));
+    const path = (id: string) => { const ids: string[] = []; for (let at: string | null | undefined = id; at && parents.has(at); at = parents.get(at)) ids.push(at); return ids; };
+    const granted = new Set(req.account!.fleetUnits);
+    for (const u of all) { const up = path(u.id); if (up.some((id) => granted.has(id))) for (const id of up) known.add(id); }
+    const people = req.account!.role === "ADMINISTRATOR" ? await app.users.list() : null;
+    const units = all.filter((u) => !access.restricted || known.has(u.id))
+      .map((u) => (people ? { ...u, accounts: people.filter((p) => p.fleetUnits.includes(u.id)).length } : u));
+    return { rows: found.map(({ units: _, ...h }) => h), units, staff: req.account!.role !== "VIEWER" };
   });
   // The part of the tree below one site. Counts only: room records come from resources.
   app.get(root + "rooms", { preHandler: read }, async (req, reply) => {

@@ -1,10 +1,6 @@
-main.fl-wrap:has(.dt-layout) {
-  width: min(1660px, 96%);
-  padding-top: 22px;
-}
 .dt-layout {
   display: grid;
-  grid-template-columns: 265px minmax(0, 1fr);
+  grid-template-columns: 264px minmax(0, 1fr);
   align-items: start;
   gap: 22px;
 }
@@ -14,31 +10,19 @@ main.fl-wrap:has(.dt-layout) {
 .dt-tree {
   background: #fff;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 16px 12px;
+  border-radius: 8px;
+  padding: 12px;
   position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 32px);
+  top: 76px;
+  max-height: calc(100vh - 92px);
   overflow-y: auto;
 }
-.dt-tree h2,
-.dt-head,
-.dt-tabs,
-.dt-tabs button,
 .dt-node,
 .dt-node button,
 .dt-all {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.dt-tree h2 {
-  font-size: 16px;
-  letter-spacing: -0.3px;
-  margin: 2px 5px 15px;
-}
-.dt-tree h2 svg {
-  color: var(--accent);
 }
 .dt-tree input,
 .dt-results input {
@@ -64,8 +48,7 @@ main.fl-wrap:has(.dt-layout) {
   border-left: 1px solid var(--line);
   padding-left: 6px;
 }
-.dt-tree button,
-.dt-tabs button {
+.dt-tree button {
   font: inherit;
   border: 0;
   cursor: pointer;
@@ -77,8 +60,7 @@ main.fl-wrap:has(.dt-layout) {
   font-size: 13px;
   text-align: left;
 }
-.dt-tree button:hover,
-.dt-tabs button:hover {
+.dt-tree button:hover {
   background: #f0f2f6;
 }
 .dt-tree .dt-all {
@@ -101,8 +83,7 @@ main.fl-wrap:has(.dt-layout) {
   color: #042166;
   font-weight: 650;
 }
-.dt-tree button[aria-pressed="true"],
-.dt-tabs button[aria-pressed="true"] {
+.dt-tree button[aria-pressed="true"] {
   background: #dfe5f3;
   color: #001b5a;
   font-weight: 650;
@@ -121,30 +102,6 @@ main.fl-wrap:has(.dt-layout) {
 }
 .dt-main {
   min-width: 0;
-}
-.dt-head {
-  min-height: 42px;
-  gap: 12px;
-  color: #49536c;
-  overflow-wrap: anywhere;
-}
-.dt-head strong {
-  flex: 1;
-}
-.dt-head .fl-btn {
-  padding: 8px;
-}
-.dt-tabs {
-  margin: 8px 0 22px;
-  gap: 4px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 9px;
-}
-.dt-tabs button {
-  padding: 8px 11px;
-  color: #424c62;
-  font-weight: 560;
 }
 .dt-results {
   padding: 20px;
@@ -190,32 +147,23 @@ main.fl-wrap:has(.dt-layout) {
 .dt-main .fl-metrics {
   grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
 }
-@media (max-width: 1120px) {
+@media (max-width: 1240px) {
   .dt-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .dt-tree {
     position: static;
-    max-height: 300px;
+    max-height: 340px;
   }
   .dt-tree nav {
     margin-top: 6px;
   }
-  .dt-tree h2 {
-    margin-bottom: 8px;
-  }
-  .dt-tree {
+    .dt-tree {
     padding: 10px;
   }
 }
 @media (max-width: 640px) {
-  main.fl-wrap:has(.dt-layout) {
-    width: 92%;
-  }
-  .dt-tabs button {
-    padding: 6px;
-  }
   .dt-results {
     padding: 12px;
   }
@@ -231,3 +179,61 @@ main.fl-wrap:has(.dt-layout) {
 .dt-inside small {
   white-space: nowrap;
 }
+
+/* Where this page is in the organisation, then its name and records */
+.dt-crumbs { display: flex; flex-wrap: wrap; margin: 0 0 6px; padding: 0; list-style: none; font-size: 13.5px; }
+.dt-crumbs li:not(:last-child)::after { content: "/"; margin: 0 8px; color: #9a9db0; }
+.dt-crumbs button { padding: 2px 0; border: 0; background: none; color: var(--accent); cursor: pointer; }
+.dt-crumbs button:hover { text-decoration: underline; }
+.dt-title { align-items: flex-start; }
+.dt-tabs button { min-height: 42px; padding: 10px 1px; margin-bottom: -1px; border: 0; border-bottom: 3px solid transparent; background: none; color: #44465a; font-size: 14.5px; font-weight: 550; cursor: pointer; }
+.dt-tabs button:hover { border-color: #b3c4ec; }
+.dt-tabs button[aria-current="page"] { border-color: var(--accent); color: var(--accent); }
+.cx-tabs.dt-tabs { gap: 0 22px; }
+
+/* The organisation editor */
+.fo .panel-head .input { max-width: 340px; }
+.fo-name { display: flex; align-items: center; gap: 9px; min-height: 32px; }
+.fo-name svg { flex: none; color: #55617a; }
+.fo-name .icon-btn { width: 26px; height: 26px; border: 0; background: none; }
+.fo-name .icon-btn:hover { background: #e8ebf3; }
+.fo-gap { flex: 0 0 26px; }
+.fo-name input { flex: none; width: 18px; height: 18px; margin: 0 4px; accent-color: var(--accent); }
+.fo .fo-hotel { color: var(--ink); font-weight: 450; }
+.fo .dtable td { padding-block: 6px; }
+.fo [data-picked] td { background: var(--accent-soft); }
+.fo-act { text-align: right; }
+.fo-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fo-move { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 20px; border-block: 1px solid #b9c7e6; background: #f3f7ff; }
+.fo-move .input { width: auto; min-width: 220px; max-width: 100%; flex: 0 1 340px; }
+.fo-delete { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
+@media (pointer: coarse) { .dt-tree button, .fo-name .icon-btn, .dt-crumbs button { min-height: 44px; } }
+
+/* The hub's frame. The hotel console has a search box in the middle of its bar. */
+.fl-topbar.cx-top { grid-template-columns: 1fr auto; }
+.fl-topbar .cx-brand { justify-self: start; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.fl-topbar .account-button { border: 0; background: none; color: #fff; }
+.fl-topbar .account-button span { color: inherit; }
+.fl-topbar .account-menu { color: var(--ink); }
+
+/* Standards: places on the left, the rules of one place on the right */
+.st { display: grid; grid-template-columns: 290px minmax(0, 1fr); align-items: start; gap: 20px; }
+.st-places { padding: 14px 8px; }
+.st-places .input { width: calc(100% - 12px); margin: 0 6px 10px; }
+.st-places ul { max-height: 70vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.st-places button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 6px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
+.st-places button:hover { background: #eef1f8; }
+.st-places button[aria-current] { background: var(--accent-soft); color: #16347c; font-weight: 600; }
+.st-places svg { flex: none; color: #55617a; }
+.st-places button span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.st-places small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.st-places em { color: var(--accent); font-size: 12px; font-style: normal; font-weight: 580; white-space: nowrap; }
+.st-main { min-width: 0; }
+.st-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 16px; }
+.st-title h2 { margin: 0; font-size: 20px; }
+.st-counts { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; }
+.st-one { max-width: 360px; }
+.st-save { position: sticky; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 16px; border: 1px solid #b9c7e6; border-radius: 8px; background: #fff; box-shadow: 0 6px 24px rgb(20 35 64 / 16%); }
+.st-save span { flex: 1 1 220px; font-size: 14px; }
+@media (max-width: 1000px) { .st { grid-template-columns: minmax(0, 1fr); } .st-places ul { max-height: 230px; } }
+@media (pointer: coarse) { .st-places button { min-height: 44px; } }

@@ -32,7 +32,7 @@ it("only exposes the published Cast shortcut and preserves room and TV via the r
   const view = render(<IptvView {...props} />);
   const channel = await screen.findByRole("button", { name: /News/ });
   for (const endpoint of ["channels", "guide"]) {
-    expect(request.mock.calls.some(([url]) => url.endsWith("/api/iptv/" + endpoint + "?room=2%20B"))).toBe(true);
+    expect(request.mock.calls.some(([url]) => url.endsWith("/api/iptv/" + endpoint + "?room=2%20B&tv=tv%2F1"))).toBe(true);
   }
   expect(screen.queryByText("Cast to this TV")).toBeNull();
   view.rerender(<IptvView {...props} castTile={{ ...tile, type: "cast" }} />);

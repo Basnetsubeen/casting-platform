@@ -216,8 +216,7 @@ export function GuestHistory({ admin }: { admin: boolean }) {
       )}
       <div className={css.head}>
         <div>
-          <span className={css.tag}>Guest experience · History</span>
-          <h1>Hotel performance</h1>
+          <h1>Guest experience history</h1>
         </div>
         <div className={css.actions}>
           {result && (

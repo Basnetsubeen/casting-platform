@@ -22,7 +22,12 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
     && act(() => call("/api/security/isolate", "POST", { ...(t.device.mac ? { mac: t.device.mac } : {}), ip: t.device.ip, minutes: 60 }));
   const ignore = (t: Threat) => confirm(`Stop checking for “${t.title}” on every network?`) && now((p) => ({ ignored: [...p.ignored, t.sid] }));
 
+  // Head office's rules are enforced already. Say so, or staff can't tell why something is blocked.
+  const asked = status.standard, one = view === "apps" && network ? asked?.[network.role === "HOTSPOT" ? "guests" : "hotel"] : null;
+  const extra = one ? [...one.apps.map(appName), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
   return <>
+    {view === "threats" && asked && asked.threats !== "off" && <p className="notice">Head office asks for at least “{asked.threats === "block" ? "Block" : "Report only"}”. A weaker choice here has no effect.</p>}
+    {extra.length > 0 && <p className="notice">Head office also blocks these on {nameOf(network.id)}: {extra.join(", ")}.</p>}
     {view === "threats" && <section className="panel">
       <div className="panel-head">
         <div><h2 className="panel-title">Inspection</h2>
@@ -34,7 +39,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
         <p className="muted" style={{ fontSize: 13 }}>{policy.threats === "off" ? "Malware, attacks and phishing are not checked."
           : policy.threats === "watch" ? "Threats are listed below but not stopped. Start here for a few days, then choose Block."
           : "High-confidence threats are stopped. Less certain ones are listed below."}</p>
-        {policy.threats !== "off" && <Check label="Isolate infected devices for one hour" hint="Only for high-confidence malware. At most three devices an hour." checked={policy.autoIsolate} onChange={(autoIsolate) => edit({ autoIsolate })} />}
+        {(policy.threats !== "off" || Object.keys(policy.decoys ?? {}).length > 0) && <Check label="Isolate infected devices for one hour" hint="Only for high-confidence malware, or a scan of a decoy address. At most three devices an hour." checked={policy.autoIsolate} onChange={(autoIsolate) => edit({ autoIsolate })} />}
         <Choice label="How much of each connection to read" value={policy.depth} options={[["start", "First megabyte"], ["full", "Everything"]]} onChange={(depth) => edit({ depth })} />
         <p className="muted" style={{ fontSize: 13 }}>{policy.depth === "start" ? "Nearly every threat shows at the start. This keeps large downloads and video fast." : "Finds threats deep inside long downloads. It needs much more processor time, so watch the speed on busy evenings."}</p>
         <Choice label="If inspection stops working" value={policy.onFailure} options={[["continue", "Keep internet on"], ["stop", "Cut internet"]]} onChange={(onFailure) => edit({ onFailure })} />

@@ -34,7 +34,11 @@ export const PRODUCTS: Product[] = [
         { id: "waiting", label: "Waiting actions", note: "Do something when a TV is next on, or at a quiet hour.", perm: SEE, words: "schedule queue pending restart later offline" },
         { id: "models", label: "Models and firmware", note: "The TV models and firmware approved for this property.", perm: "config.manage", words: "clone bundle" },
       ] },
-      { pages: [{ id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" }] },
+      { label: "Channels", pages: [
+        { id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" },
+        { id: "packages", label: "Packages", note: "Which channel groups each TV class gets, and which ask for a PIN.", perm: CONTENT, words: "parental control adult lock pin bouquet tier vip suite premium" },
+        { id: "viewing", label: "What guests watch", note: "Time watched and tune-ins for each channel.", perm: CONTENT, words: "popular channels statistics ratings usage audience report" },
+      ] },
       { label: "Headend", pages: [
         { id: "headend", label: "Signals", note: "TV from the aerial, dish, cable or a provider, with live checks on each signal.", perm: [CONTENT, "config.manage"], words: "headend dvb tuner satellite antenna mux transponder scan strength snr" },
         { id: "headend-channels", label: "Channels", note: "Pick channels from your signals, give them a backup, and send them to the TVs.", perm: [CONTENT, "config.manage"], words: "headend services lineup backup failover m3u xspf xmltv export" },
@@ -88,7 +92,7 @@ export const PRODUCTS: Product[] = [
         { id: "", label: "Overview", note: "Guests online now, and each area’s sign-in page.", perm: [GUESTS, NET] },
         { id: "areas", label: "Service areas", note: "Give rooms, meeting rooms and public areas their own networks, sign-in page, plans and codes.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
-        { id: "plans", label: "Plans", note: "Speed, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
+        { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass conference" },
       ] },
       { label: "Billing", pages: [
@@ -96,7 +100,8 @@ export const PRODUCTS: Product[] = [
         { id: "promotions", label: "Promotions", note: "Codes that lower the price of a plan.", perm: [GUESTS, NET], words: "discount coupon promo" },
       ] },
       { label: "Guest devices", pages: [
-        { id: "devices", label: "Online now", note: "Who is online. Change a speed or sign a device out.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
+        { id: "devices", label: "Online now", note: "Every signed-in device, what it uses now and what limits it.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
+        { id: "limits", label: "Limits", note: "Busy hours for every plan, and speeds, data and blocks for single devices.", perm: [GUESTS, NET], words: "fair use quota throttle bandwidth schedule peak block ban device speed data cap" },
         { id: "allowed", label: "Allowed devices", note: "Printers, phones and scanners that skip the sign-in page.", perm: NET, words: "whitelist allowlist voip mac bypass" },
       ] },
       { label: "Reports", pages: [
@@ -124,6 +129,7 @@ export const PRODUCTS: Product[] = [
         { id: "traffic", label: "Live traffic", note: "What each network uses now and over the last week, by app.", perm: NET, words: "bandwidth usage top apps analytics netflow connections" },
         { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
         { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
+        { id: "boundaries", label: "Countries and search", note: "Block whole countries, lock safe search for guests and catch devices that look around.", perm: NET, words: "geo ip country region safe search youtube restricted family adult decoy honeypot scan" },
         { id: "sd-wan", label: "SD-WAN", note: "Internet line health, failover and which traffic uses which line.", perm: NET, words: "sdwan wan failover load balance uplink steering" },
         { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard remote access site to site tunnel" },
         { id: "attacks", label: "Attacks on this server", note: "Devices blocked for attacking this server.", perm: NET, words: "shield brute force scan blocked protection" },
@@ -135,7 +141,9 @@ export const PRODUCTS: Product[] = [
     id: "network", label: "Network", icon: "network",
     groups: [{ pages: [
       { id: "", label: "Overview", note: "Live state of every port, line and network.", perm: NET, words: "network map topology diagram" },
+      { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
+      { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
       { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },
       { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
       { id: "routes", label: "Static routes", note: "Networks reached through another router.", perm: NET, words: "routing next hop" },

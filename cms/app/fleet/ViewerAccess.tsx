@@ -3,9 +3,11 @@ import { ShieldCheck, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { PublicUser } from "../lib/permissions";
 
-import type { Site } from "./Directory";
+import { indexTree, type Tree } from "./tree";
 type Choice = {
-  mode: "" | "limited" | "all";
+  /** "units" limits by parts of the organisation. "limited" is the older filter by name. */
+  mode: "" | "units" | "limited" | "all";
+  units: string[];
   brands: string[];
   regions: string[];
   groups: string[];
@@ -17,11 +19,13 @@ export function initialChoice(user?: PublicUser): Choice {
   const regions = user?.fleetRegions ?? [];
   const groups = user?.fleetGroups ?? [],
     sites = user?.fleetSites ?? [];
+  const units = user?.fleetUnits ?? [];
   return {
+    units,
     mode:
       user?.role !== "VIEWER" && user?.role !== "IT_TECHNICIAN"
         ? ""
-        : brands.length || regions.length || groups.length || sites.length
+        : units.length ? "units" : brands.length || regions.length || groups.length || sites.length
           ? "limited"
           : "all",
     brands,
@@ -31,25 +35,23 @@ export function initialChoice(user?: PublicUser): Choice {
   };
 }
 
-export function accessLabel(user: PublicUser) {
+/** `names` turns organisation parts into words. Without it they are only counted. */
+export function accessLabel(user: PublicUser, names?: Map<string, string>) {
   if (user.role === "ADMINISTRATOR") return "All hotels";
-  if (user.role === "SITE_STAFF") return (user.fleetHotels?.length ?? 0) + " assigned · Site staff";
+  if (user.role === "SITE_STAFF") return "Site staff at " + (user.fleetHotels?.length ?? 0) + (user.fleetHotels?.length === 1 ? " hotel" : " hotels");
   if (user.role !== "VIEWER" && user.role !== "IT_TECHNICIAN") return "No fleet access";
-  const { brands, regions, groups, sites } = initialChoice(user);
-  return (
-    [
-      groups.length ? "Group · " + groups.join(", ") : "",
-      sites.length ? "Sites · " + sites.join(", ") : "",
-      brands.length ? "Brand · " + brands.join(", ") : "",
-      regions.length ? "Region · " + regions.join(", ") : "",
-    ]
-      .filter(Boolean)
-      .join(" / ") || "All hotels"
-  );
+  const { units, brands, regions, groups, sites } = initialChoice(user);
+  if (units.length) return names ? units.map((id) => names.get(id) ?? "A removed part").join(", ") : units.length + " parts of the organisation";
+  return [["Regions", regions], ["Clients", groups], ["Brands", brands], ["Hotels", sites]].filter(([, v]) => v.length)
+    .map(([label, v]) => label + ": " + (v as string[]).join(", ")).join("; ") || "All hotels";
 }
 
-export function accessBody(value: Choice) {
-  return { fleetAccess: value.mode === "all" ? { mode: "all" } : value };
+/** A limit with nothing chosen can't be saved. */
+export const accessEmpty = ({ mode, units, brands, regions, groups, sites }: Choice) =>
+  mode === "units" ? !units.length : mode === "limited" && !brands.length && !regions.length && !groups.length && !sites.length;
+
+export function accessBody({ mode, units, ...names }: Choice) {
+  return { fleetAccess: mode === "all" ? { mode } : mode === "units" ? { mode, units } : { mode, ...names } };
 }
 
 export function Picker({
@@ -114,16 +116,17 @@ export function ViewerAccess({
   value: Choice;
   change: (next: Choice) => void;
 }) {
-  const [groups, setGroups] = useState<Site[]>();
+  const [tree, setTree] = useState<Tree>();
+  const groups = tree?.rows, index = tree && indexTree(tree);
   const [error, setError] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
     let current = true;
-    setGroups(undefined);
+    setTree(undefined);
     setError(false);
-    api<{ rows: Site[] }>(token, "/api/fleet/hotels/portfolio/tree")
-      .then(({ rows }) => {
-        if (current) setGroups(rows);
+    api<Tree>(token, "/api/fleet/hotels/portfolio/tree")
+      .then((found) => {
+        if (current) setTree(found);
       })
       .catch(() => {
         if (current) setError(true);
@@ -134,11 +137,12 @@ export function ViewerAccess({
   }, [token, attempt]);
 
   const { brands, regions, groups: chains, sites, mode } = value;
-  const empty = !brands.length && !regions.length && !chains.length && !sites.length;
+  const empty = accessEmpty(value);
   const matches = groups?.filter(
     (row) =>
       mode === "all" ||
-      ((!brands.length || (row.brand !== null && brands.includes(row.brand))) &&
+      (mode === "units" ? index!.path(row.unitId).some((u) => value.units.includes(u.id)) :
+      (!brands.length || (row.brand !== null && brands.includes(row.brand))) &&
         (!regions.length || regions.includes(row.region)) &&
         (!chains.length || chains.includes(row.siteGroup)) &&
         (!sites.length || sites.includes(row.id))),
@@ -156,7 +160,8 @@ export function ViewerAccess({
           <option value="" disabled>
             {groups ? "Choose access" : "Loading hotels…"}
           </option>
-          {groups && <option value="limited">Limit by region, group, brand or site</option>}
+          {groups && <option value="units">Parts of the organisation</option>}
+          {groups && <option value="limited">Chosen hotels, or a name filter</option>}
           {groups && <option value="all">All hotels</option>}
         </select>
       </label>
@@ -168,6 +173,10 @@ export function ViewerAccess({
           </button>
         </div>
       )}
+      {index && mode === "units" && <>
+        <Picker label="Part" options={index.places.map(([id]) => id)} display={new Map(index.places)} selected={value.units} change={(units) => change({ ...value, units })} />
+        <small>{empty ? "Choose at least one region, client, brand or unit." : "Includes everything inside each part, now and later."}</small>
+      </>}
       {groups && mode === "limited" && (
         <>
           <div className="fa-pickers">
@@ -178,7 +187,7 @@ export function ViewerAccess({
               change={(regions) => change({ ...value, regions })}
             />
             <Picker
-              label="Group"
+              label="Client"
               options={[...new Set(groups.map((g) => g.siteGroup))].sort()}
               selected={chains}
               change={(groups) => change({ ...value, groups })}
@@ -190,17 +199,17 @@ export function ViewerAccess({
               change={(brands) => change({ ...value, brands })}
             />
             <Picker
-              label="Site"
+              label="Hotel"
               options={groups.map((g) => g.id)}
-              display={new Map(groups.map((g) => [g.id, g.name + " · " + g.id]))}
+              display={new Map(groups.map((g) => [g.id, g.name + " (" + g.id + ")"]))}
               selected={sites}
               change={(sites) => change({ ...value, sites })}
             />
           </div>
           <small>
             {empty
-              ? "Choose a region, group, brand or site."
-              : "Sites must match every selected level. Leave a level empty to include all values at that level."}
+              ? "Choose a hotel, region, client or brand."
+              : "Hotels must match every list you use. Leave a list empty to allow all of it."}
           </small>
         </>
       )}
@@ -209,9 +218,9 @@ export function ViewerAccess({
           <ShieldCheck aria-hidden size={21} />
           <div>
             <strong>
-              {matches?.toLocaleString()} {matches === 1 ? "hotel" : "hotels"} · Read only
+              {matches?.toLocaleString()} {matches === 1 ? "hotel" : "hotels"}, read only
             </strong>
-            <small>Access follows new sites and changes to their placement.</small>
+            <small>Access follows when hotels are added or moved.</small>
           </div>
         </div>
       )}

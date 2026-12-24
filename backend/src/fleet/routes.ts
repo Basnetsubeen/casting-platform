@@ -11,7 +11,11 @@ import { history,historySearch,saveHours } from "./history.js";
 import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
+import { registerAlertRules } from "./alert-rules.js";
+import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
+import { fingerprint, registerStandards, standardFor } from "./standards.js";
+import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import { branch, visibility } from "./access.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
@@ -33,10 +37,13 @@ const registration = z
     id: hotelId,
     name: z.string().trim().min(1).max(100),
     brand: brandName.optional(),
-    region: regionName,
+    region: regionName.optional(),
     siteGroup: groupName.optional(),
+    unitId: unitId.optional(),
   })
-  .strict();
+  .strict()
+  // A place in the organisation, or the older text form of one.
+  .refine((v) => (v.unitId ? !v.region && !v.siteGroup && !v.brand : !!v.region));
 const search = z
   .object({
     brand: brandName.optional(),
@@ -112,6 +119,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     reply.header("cache-control", "no-store");
   });
   registerDirectory(app,db,guard(false));
+  registerDevices(app, db, guard(false));
+  registerUnits(app, db, guard(true));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`
       SELECT brand, region, count(*)::int AS count FROM "FleetHotel"
@@ -121,15 +130,20 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const info = registration.safeParse(req.body);
     if (!info.success) return reply.badRequest("Enter a hotel name, region and a lowercase hotel ID.");
     const key = randomBytes(32).toString("hex");
-    const result = await db.$transaction(async tx=>{
+    const { id, name, unitId: unit, region, siteGroup, brand } = info.data;
+    const result = await locked(db, async (tx, units)=>{
+      if (unit && !units.has(unit)) return null;
+      if (await tx.fleetHotel.count({ where: { id } })) return { count: 0 };
+      const place = unit ? placement(units, unit) : await findPlace(tx, units, { region: region!, siteGroup, brand });
       const added=await tx.fleetHotel.createMany({
-        data: [{ ...info.data, keyHash: hash(key) }],skipDuplicates: true,
+        data: [{ id, name, ...place, keyHash: hash(key) }],skipDuplicates: true,
       });
       if(added.count && process.env.FLEET_REQUIRE_LICENSE==="1")
         await tx.siteLicense.create({data:{hotelId:info.data.id,revision:0,term:"pending",
           expires:new Date(0),actor:req.account!.username}});
       return added;
     });
+    if (!result) return reply.badRequest("Choose where the hotel belongs.");
     if (!result.count) return reply.conflict("Hotel ID already registered.");
     return reply.code(201).send({ id: info.data.id, key });
   });
@@ -137,7 +151,10 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const id = site(req);
     const info = z.object({ brand: brandName, region: regionName.optional(), siteGroup: groupName.optional() }).strict().safeParse(req.body);
     if (!info.success || !hotelId.safeParse(id).success) return reply.badRequest("Invalid hotel or brand.");
-    const changed = await db.fleetHotel.updateMany({ where: { id }, data: info.data });
+    const changed = await locked(db, async (tx, units) => {
+      const old = await tx.fleetHotel.findUnique({ where: { id }, select: { region: true, siteGroup: true } });
+      return old ? tx.fleetHotel.updateMany({ where: { id }, data: await findPlace(tx, units, { ...old, ...info.data }) }) : { count: 0 };
+    });
     if (!changed.count) return reply.notFound("Hotel not found.");
     req.log.info({ hotelId: id, actor: req.account!.id, ...info.data }, "Site placement updated");
     return { id, brand: info.data.brand };
@@ -221,10 +238,13 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerAutomation(app,db,guard(true));
   registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
+  registerStandards(app, db, guard(true), sender);
+  registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");
+    const applied = z.string().regex(/^(?:none|[a-z0-9]{3,64})(?:!security)?$/).safeParse(req.headers["x-standards"]);
     const captured = new Date(parsed.data.captured);
     const received = new Date();
     const age = received.getTime() - captured.getTime();
@@ -277,14 +297,16 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       }
       const result = await tx.fleetHotel.updateMany({
         where: { id, keyHash },
-        data: { ...counts, inventory:inventoryData, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
+        data: { ...counts, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
-      return { count: result.count, license };
+      const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
+      return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])) };
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
+    if ("standards" in updated) reply.header("x-standards", updated.standards);
     return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 

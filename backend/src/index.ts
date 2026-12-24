@@ -33,6 +33,7 @@ import { observe, JourneyMeter } from "./alerts/quality.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
+import { registerKnownDevices } from "./known-devices.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { startCastFollow } from "./cast-follow.js";
 import { registerLogExport } from "./log-export.js";
@@ -81,6 +82,8 @@ import { registerIptvSettings } from "./iptv/settings.js";
 import { registerIptvGuide } from "./iptv/guide.js";
 import { registerIptvPlayback, IptvPlaybackDiagnostics } from "./iptv/playback.js";
 import { registerIptvExport } from "./iptv/export.js";
+import { registerChannelPackages } from "./iptv/packages.js";
+import { ChannelViewing, registerChannelViewing } from "./iptv/viewing.js";
 import { registerHeadend } from "./iptv/headend.js";
 import { registerIptvHls } from "./iptv/hls-routes.js";
 
@@ -391,6 +394,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 });
 
 registerNetworkRoutes(app, networkConfigSocketPath);
+registerKnownDevices(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const deviceTasks = registerDeviceTasks(app, prisma, deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }));
 registerSecurityRoutes(app, securityService);
@@ -451,6 +455,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 registerIptvExport(app, prisma);
+registerChannelPackages(app, prisma);
 registerHeadend(app, prisma, headendService, () => void iptvHealth.refreshTargets().catch(() => {})).start();
 const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
 registerLogExport(app, prisma, async (path) => {
@@ -477,8 +482,11 @@ startReporter(
     if (status !== 200) throw Error("Not available");
     return body;
   }),
+  async (rules) => (await hostSecurity.call("/standard", "PUT", rules)).status === 200,
 );
-registerIptvPlayback(app, prisma, iptvHealth, playerReports);
+const channelViewing = new ChannelViewing(prisma);
+registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);
+registerChannelViewing(app, prisma, channelViewing);
 registerIptvSettings(app, prisma, iptvHealth);
 registerIptvGuide(app, prisma, Date.now, manualGuide);
 const guideSync = registerGuideSync(app, prisma);

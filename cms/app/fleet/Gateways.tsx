@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, RefreshCw, Router } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import type { Client } from "./Dashboard";
 import "./security.css";
 import "./gateways.css";
@@ -106,7 +106,7 @@ export function Gateways({ call, showHotel }: { call: Client; showHotel: (id: st
   }, [call, q, page, filter, version]);
   return <section className="sg">
     <div className="fl-flex">
-      <h1><Router size={28} /> Gateways</h1>
+      <h1>Gateways</h1>
       <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button>
     </div>
     <p>What each hotel’s gateway reports, what is probably wrong and what to check first.</p>

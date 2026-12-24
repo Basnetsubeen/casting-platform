@@ -1,0 +1,45 @@
+import { randomUUID } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { registerFleet } from "../src/fleet/routes.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+const url = process.env.FLEET_SCOPE_TEST_URL, db = url ? new PrismaClient({ datasourceUrl: url }) : null!, tag = "d" + randomUUID().slice(0, 7);
+describe.skipIf(!url)("devices across hotels", () => {
+  let ctx: Awaited<ReturnType<typeof buildTestApp>>, admin: { authorization: string };
+  const get = (query: Record<string, string>, headers = admin) => ctx.app.inject({ method: "GET", url: "/api/fleet/devices?" + new URLSearchParams(query), headers });
+  const now = new Date();
+  const hotel = async (name: string, region: string, received: Date) => {
+    const tv = (room: string, status: string, firmware: string) => ({ id: randomUUID(), room, kind: "tv", platform: "lg-webos", status, checked: null, seen: null, brand: "LG", model: "55" + tag, firmware });
+    await db.fleetHotel.create({ data: { id: tag + name, name: "Hotel " + name, region, keyHash: randomUUID(), received, inventory: { devices: [tv("101", "online", "1.0"), tv("102", "offline", "2.0"), { ...tv("103", "online", ""), kind: "cast-dongle", model: "Cast" + tag }] } } });
+  };
+  beforeAll(async () => {
+    ctx = await buildTestApp((a) => registerFleet(a, db)); admin = bearer((await ctx.tokenFor("ADMINISTRATOR")).token);
+    await hotel("a", "R" + tag, now); await hotel("b", "S" + tag, now); await hotel("c", "S" + tag, new Date(+now - 3_600_000));
+    await db.fleetHotel.create({ data: { id: tag + "empty", name: "Never reported", region: "R" + tag } });
+  });
+  afterAll(async () => { await db.fleetHotel.deleteMany({ where: { id: { startsWith: tag } } }); await ctx.app.close(); await db.$disconnect(); });
+
+  it("finds devices in every hotel, faults first, and never trusts a hotel that went quiet", async () => {
+    const all = (await get({ q: tag })).json();
+    expect(all.total).toBe(9);
+    expect(all.counts).toEqual({ online: 4, offline: 2, unknown: 3 });
+    expect(all.rows.slice(0, 2)).toMatchObject([{ id: tag + "a", room: "102", status: "offline" }, { id: tag + "b", room: "102", status: "offline" }]);
+  });
+  it("shows which versions a model runs, and filters by them", async () => {
+    const { models } = (await get({ q: tag, kind: "tv" })).json();
+    expect(models).toEqual([{ model: "LG 55" + tag, firmware: "1.0", devices: 3, hotels: 3, faults: 0 }, { model: "LG 55" + tag, firmware: "2.0", devices: 3, hotels: 3, faults: 2 }]);
+    expect((await get({ q: tag, model: "LG 55" + tag, firmware: "2.0", status: "offline" })).json().total).toBe(2);
+    expect((await get({ q: tag, region: "R" + tag })).json().total).toBe(3);
+  });
+  it("shows a limited account only its own hotels, and refuses bad filters and guests", async () => {
+    const { token, user } = await ctx.tokenFor("VIEWER");
+    user.fleetRegions = ["R" + tag];
+    const mine = (await get({ q: tag }, bearer(token))).json();
+    expect([mine.total, new Set(mine.rows.map((r: { id: string }) => r.id))]).toEqual([3, new Set([tag + "a"])]);
+    // Asking for another region narrows nothing open.
+    expect((await get({ q: tag, region: "S" + tag }, bearer(token))).json().total).toBe(0);
+    expect((await get({ page: "0" })).statusCode).toBe(400);
+    expect((await get({}, { authorization: "" })).statusCode).toBe(401);
+  });
+});

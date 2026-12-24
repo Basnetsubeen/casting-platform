@@ -169,6 +169,12 @@ export class Gateway {
   close() {
     this.uplinks.close();
   }
+  checks() {
+    return this.uplinks.take();
+  }
+  hold(portId: string | null) {
+    this.uplinks.held = portId;
+  }
   monitorPeriod() {
     return this.uplinks.snapshot().links.length ? 250 : 2000;
   }

@@ -10,7 +10,7 @@ const refreshTargets = vi.fn(async () => {});
 
 async function setup() {
   const { app, tokenFor } = await buildTestApp((a) =>
-    registerIptvRoutes(a, { iptvChannel: channels } as unknown as PrismaClient, { ...noHealth, refreshTargets }));
+    registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient, { ...noHealth, refreshTargets }));
   return { app, h: bearer((await tokenFor("CONTENT_EDITOR")).token), tokenFor };
 }
 beforeEach(() => { vi.resetAllMocks(); refreshTargets.mockResolvedValue(); });
@@ -236,7 +236,7 @@ it("only directs a live switch with recent, opposite probe readings on a working
   const primary = { status: "unhealthy" as const, checkedAt };
   const backup = { status: "healthy" as const, checkedAt };
   let found = true;
-  const { app } = await buildTestApp(a => registerIptvRoutes(a, { iptvChannel: channels } as unknown as PrismaClient,
+  const { app } = await buildTestApp(a => registerIptvRoutes(a, { iptvChannel: channels, siteConfig: { findUnique: async () => null } } as unknown as PrismaClient,
     { ...noHealth, interfaceFound: () => found, view: () => ({ primary, backup, preferred: "backup" }) }));
   channels.findMany.mockResolvedValue([{ ...body, id: "c1", backupSource: "udp://239.1.1.6:1234" }]);
   const read = async () => (await app.inject({ url: "/api/iptv/channels" })).json()[0];

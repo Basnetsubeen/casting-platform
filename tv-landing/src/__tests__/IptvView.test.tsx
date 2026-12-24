@@ -444,3 +444,64 @@ describe("programme schedule", () => {
     expect(f.tuner.tune).not.toHaveBeenCalled();
   });
 });
+
+describe("locked channels", () => {
+  const locked = ch(2, { source: "", backupSource: null, locked: true });
+  function answerPin(status: number, body: object) {
+    const calls: { url: string; headers: Record<string, string>; body?: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ url, headers, body: init?.body as string });
+      if (url.includes("/unlock")) return new Response(JSON.stringify(body), { status });
+      if (init?.method === "POST") return new Response(null, { status: 204 });
+      return new Response(JSON.stringify(url.includes("/guide") ? {} : headers["X-Live-Unlock"] ? [ch(1), ch(2), ch(3)] : [ch(1), locked, ch(3)]), { status: 200 });
+    }));
+    return calls;
+  }
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+  it("asks for the PIN with arrows and OK only, then plays and keeps the channel open", async () => {
+    const calls = answerPin(200, { token: "t1", source: "udp://239.1.1.2:1234", backupSource: "udp://239.2.1.2:1234" });
+    const f = await open();
+    key("ArrowDown"); key("Enter");
+    expect(screen.getByRole("dialog", { name: "PIN for Channel 2" })).toBeTruthy();
+    expect(f.tuner.tune).not.toHaveBeenCalled();
+    key("Enter"); key("Enter"); key("Enter"); key("ArrowUp"); key("Enter"); // 5 5 5 2
+    key("ArrowDown"); key("ArrowDown"); key("ArrowDown"); key("ArrowRight"); key("Enter"); // OK
+    await settle();
+    expect(JSON.parse(calls.find((c) => c.url.includes("/unlock"))!.body!)).toEqual({ channelId: "c2", pin: "5552" });
+    expect(f.tuner.tune).toHaveBeenCalledWith("udp://239.1.1.2:1234");
+    await f.emit({ type: "playing" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    expect(calls.at(-1)!.headers["X-Live-Unlock"]).toBe("t1");
+    expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current channel on while asking, and channel up moves past the locked one", async () => {
+    answerPin(403, { message: "That PIN isn’t right. Reception can help." });
+    const f = await open();
+    key("Enter");
+    await f.emit({ type: "playing" });
+    key("ChannelUp");
+    for (const d of "1234") key(d);
+    key("Enter");
+    await settle();
+    expect(screen.getByRole("alert").textContent).toContain("isn’t right");
+    expect(document.activeElement?.textContent).toBe("5"); // arrows and OK still have a place to start
+    expect(f.tuner.tune).toHaveBeenCalledTimes(1);
+    key("ChannelUp");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(f.tuner.tune).toHaveBeenLastCalledWith("udp://239.1.1.3:1234");
+  });
+});
+
+it("says it is still watching every five minutes while a channel plays", async () => {
+  const f = await open();
+  key("Enter");
+  await f.emit({ type: "playing" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(11 * 60_000); });
+  expect(posts.filter((p) => p.event === "watching")).toEqual([1, 2].map(() => ({ event: "watching", channelId: "c1", source: "primary" })));
+  key("Escape");
+  await act(async () => { await vi.advanceTimersByTimeAsync(11 * 60_000); });
+  expect(posts.filter((p) => p.event === "watching")).toHaveLength(2);
+});

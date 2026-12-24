@@ -189,8 +189,8 @@ export function GuestJourneys({ open }: { open: Open }) {
       )}
       <div className={css.head}>
         <div>
-          <span className={css.tag}>Guest experience · Last 15 minutes</span>
-          <h1>{id ? (hotel?.name ?? "Hotel details") : "Compare guest journeys"}</h1>
+          <h1>{id ? (hotel?.name ?? "Hotel details") : "Guest experience"}</h1>
+          <p>The last 15 minutes at each hotel</p>
         </div>
         <div className={css.actions}>
           <button

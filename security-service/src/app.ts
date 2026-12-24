@@ -36,6 +36,7 @@ export function buildApp(inspector: Inspector): FastifyInstance {
     return inspector.signatures(find.data);
   });
   app.put("/policy", async (req) => { await inspector.setPolicy(req.body); return status(); });
+  app.put("/standard", async (req) => { await inspector.setStandard(req.body); return { ok: true }; });
   app.post("/rules/update", async (_req, reply) => { void inspector.updateRules(); return reply.code(202).send({ ok: true }); });
   app.post("/isolate", async (req) => {
     const body = isolation.safeParse(req.body);

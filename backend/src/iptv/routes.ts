@@ -9,6 +9,7 @@ import { fromGuestWifi } from "../guest-network.js";
 import { zodMessage } from "../zod-message.js";
 import { parseM3u, type ImportRow } from "./m3u.js";
 import { getIptvSettings } from "./settings.js";
+import { tvRules } from "./packages.js";
 import type { PlaysOn } from "./plays.js";
 import { parseSource } from "./source.js";
 
@@ -99,7 +100,8 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
   app.get("/api/iptv/channels", async (req, reply) => {
     if (guard(req, reply)) return reply;
     reply.header("Cache-Control", "no-store");
-    const rows = await channels.findMany({ where: { isActive: true, ...await channelScope(db, req.query) }, orderBy, select: publicFields });
+    const rules = await tvRules(db, req);
+    const rows = (await channels.findMany({ where: { isActive: true, ...await channelScope(db, req.query) }, orderBy, select: publicFields })).filter(rules.offers);
     // Initial tune may try an unchecked source. Interrupt a live programme only
     // when both readings are conclusive and within a sweep plus polling time.
     const now = Date.now();
@@ -109,6 +111,8 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
       return age >= 0 && age <= 7 * 60_000;
     };
     return rows.map(row => {
+      // The address is the key to a locked channel: the TV gets it for the PIN, not before.
+      if (rules.locked(row)) return { ...row, source: "", backupSource: null, preferred: "primary", locked: true };
       const { primary, backup, preferred, qualitySwitch } = health.view(row);
       let switchTo: "primary" | "backup" | undefined;
       if (canSwitch && row.backupSource && backup && recent(primary) && recent(backup)) {

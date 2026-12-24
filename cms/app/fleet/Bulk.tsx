@@ -223,7 +223,7 @@ function Picker({
     );
   return (
     <section className="fl-panel bp-card">
-      <h2>01 &nbsp; {wireless ? "Hotels" : "Hotels & rooms"}</h2>
+      <h2>{wireless ? "Hotels" : "Hotels & rooms"}</h2>
       <BrandFilter brands={brands} value={brand} change={v => { load(undefined); setBrand(v); go(1); }} />
       {brand && targets.length > 0 && <p>Filtering keeps previous selections. Review all selected hotels below.</p>}
       <input
@@ -583,11 +583,8 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
     (mode.landing !== 1 || page.title.trim());
   return (
     <div className="bp">
-      <div className="fl-title fl-flex">
-        <div>
-          <div className="fl-region">Distribution</div>
-          <h1>{wireless ? "Guest Wi-Fi" : "Bulk publishing"}</h1>
-        </div>
+      <div className="fl-flex bp-title">
+        <h1>{wireless ? "Guest Wi-Fi" : "Bulk publishing"}</h1>
         <div className="fl-actions">
           <button disabled={busy} className="fl-btn" onClick={() => start("edit")}>
             <Layers size={17} />
@@ -608,7 +605,7 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
         <div className="bp-grid">
           <Picker wireless={wireless} pick={pick} open={open} call={call} targets={targets} update={update} />
           <section className="fl-panel bp-card">
-            <h2>02 &nbsp; {wireless ? "Hotel-wide publication" : "Guest experience"}</h2>
+            <h2>{wireless ? "Hotel-wide publication" : "Guest experience"}</h2>
             <label>
               Publication name
               <input
@@ -743,8 +740,7 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
       )}
       {batch && (view === "preview" || view === "detail") && (
         <section className="fl-panel bp-card">
-          <div className="fl-region">{view === "preview" ? "Review before sending" : "Delivery results"}</div>
-          <h2>{batch.title}</h2>
+          <h2>{view === "preview" ? "Review before sending" : "Delivery results"}: {batch.title}</h2>
           <p>
             {batch.plan.hotels.length} {batch.plan.hotels.length === 1 ? "hotel" : "hotels"} · {batch.plan.changes.wifi ? "Hotel-wide Wi-Fi" : count(batch) + (count(batch) === 1 ? " room" : " rooms")} · {batch.actor} {at(batch.submitted)}
           </p>

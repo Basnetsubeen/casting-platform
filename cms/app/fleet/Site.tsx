@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Globe2, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { SITE_RIGHTS, type SiteRight } from "../lib/permissions";
 import { Badge, type Client, type Detail } from "./Dashboard";
+import { FleetTop } from "./FleetShell";
 import { SiteContent } from "./SiteContent";
 import { SiteDevices } from "./SiteDevices";
 import { SiteWifi } from "./SiteWifi";
@@ -38,22 +39,15 @@ export function SiteConsole({ token, account }: { token: string; account: ReactN
   useEffect(() => { load(); }, [load]);
   const hotel = hotels?.find(h => h.id === id);
 
-  return <div className="fleet">
-    <header className="fl-top">
-      <div className="fl-wrap fl-flex">
-        <button className="fl-brand" onClick={() => show("")}><Globe2 size={26} /> Hotel fleet</button>
-        <nav />
-        {account}
-      </div>
-    </header>
-    <main className="fl-wrap">
+  return <div className="console fleet">
+    <FleetTop home={() => show("")}>{account}</FleetTop>
+    <main className="cx-main">
       {hotel && (hotels?.length ?? 0) > 1 &&
-        <button className="fl-link fl-back" onClick={() => show("")}><ArrowLeft size={16} /> Your hotels</button>}
-      <div className="fl-flex fl-title">
+        <nav aria-label="Location"><ol className="dt-crumbs"><li><button type="button" onClick={() => show("")}>Your hotels</button></li></ol></nav>}
+      <div className="fl-flex cx-head">
         <div>
-          <div className="fl-region">{hotel ? hotel.region : "Site staff"}</div>
           <h1>{hotel ? hotel.name : "Your hotels"}</h1>
-          {hotel && <div className="fl-sub"><Badge status={hotel.status} /> {hotel.id}</div>}
+          {hotel && <div className="fl-sub"><Badge status={hotel.status} /><span>ID {hotel.id}</span></div>}
         </div>
         <div className="fl-actions">
           <button className="fl-btn" aria-label="Refresh" onClick={load}><RefreshCw size={16} /></button>

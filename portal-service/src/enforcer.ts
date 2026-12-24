@@ -21,6 +21,7 @@ import { GUEST_SUBNET, IFB, type AllowEntry, type GuestNet, type PortRoleEntry }
 export interface EnforcerPaths {
   nftPath: string;
   dnsmasqConfPath: string;
+  namesDir?: string;
   leasesPath: string;
   stateDir: string;
 }
@@ -119,40 +120,45 @@ export class Enforcer implements EnforcerLike {
       await this.loadNft(net, []);
       await this.setup(net);
     }
-    // Remove revoked sessions first. Keep new or changing grants closed until
-    // both traffic classes exist, even when a previous attempt partially ran.
-    const unchanged = entries.filter((e) => {
-      const old = this.shaped.get(e.ip);
-      return old?.mac === e.mac && old.downKbps === e.downKbps && old.upKbps === e.upKbps;
-    });
-    await this.loadNft(net, unchanged);
+    // Remove revoked sessions first. New devices stay closed until both traffic classes exist. A device whose
+    // speed changes keeps its classes meanwhile, so it stays online: busy hours change every guest at once.
+    const open = entries.filter((e) => this.shaped.get(e.ip)?.mac === e.mac);
+    await this.loadNft(net, open);
 
-    const next = new Map(entries.map((e) => [e.ip, e]));
-    const failed: string[] = [];
-    for (const ip of [...this.shaped.keys()]) {
-      if (next.has(ip)) continue;
-      await this.runAll(tcDelDevice(this.network(ip)!, ip), true);
-      this.shaped.delete(ip);
-    }
+    const next = new Set(entries.map((e) => e.ip));
+    const gone = [...this.shaped.keys()].filter((ip) => !next.has(ip));
+    await this.runAll(gone.flatMap((ip) => tcDelDevice(this.network(ip)!, ip)), true);
+    for (const ip of gone) this.shaped.delete(ip);
+
+    const work: AllowEntry[] = [];
     for (const e of entries) {
       const prev = this.shaped.get(e.ip);
-      if (prev && prev.downKbps === e.downKbps && prev.upKbps === e.upKbps) {
-        this.shaped.set(e.ip, e);
-        continue;
+      if (prev && prev.downKbps === e.downKbps && prev.upKbps === e.upKbps) this.shaped.set(e.ip, e);
+      else work.push(e);
+    }
+    const add = (e: AllowEntry) => tcAddDevice(this.network(e.ip)!, e);
+    const change = (e: AllowEntry) => tcChangeDevice(this.network(e.ip)!, e);
+    const remove = (e: AllowEntry) => this.runAll(tcDelDevice(this.network(e.ip)!, e.ip), true);
+    // Many at once go as one batch. If the kernel refuses any of it, each device is set on its own.
+    const batched = work.length > 8;
+    const done = batched && (await this.runAll(work.flatMap((e) => (this.shaped.has(e.ip) ? change(e) : add(e))), false));
+    const failed: string[] = [];
+    for (const e of work) {
+      const had = this.shaped.has(e.ip);
+      let ok = done || (had && (await this.runAll(change(e), false)));
+      if (!ok) {
+        if (had || batched) await remove(e);
+        ok = await this.runAll(add(e), false);
       }
-      const ok = await this.runAll(
-        prev ? tcChangeDevice(this.network(e.ip)!, e) : tcAddDevice(this.network(e.ip)!, e),
-        false,
-      );
       if (ok) this.shaped.set(e.ip, e);
       else {
         failed.push(e.ip);
-        await this.runAll(tcDelDevice(this.network(e.ip)!, e.ip), true);
+        await remove(e);
         this.shaped.delete(e.ip);
       }
     }
     const admitted = entries.filter((e) => this.shaped.has(e.ip));
-    if (admitted.length !== unchanged.length) await this.loadNft(net, admitted);
+    if (failed.length || admitted.length !== open.length) await this.loadNft(net, admitted);
     if (confirmed && !failed.length) this.firstApplyDone = true;
     // Temp file then rename, so a power loss leaves the old list or the new one, never half.
     await fs.writeFile(`${this.savedPath}.tmp`, JSON.stringify(admitted));
@@ -219,7 +225,9 @@ export class Enforcer implements EnforcerLike {
     await fs.mkdir(path.dirname(this.paths.dnsmasqConfPath), {
       recursive: true,
     });
-    await fs.writeFile(this.paths.dnsmasqConfPath, dnsmasqConf(net, this.paths.stateDir), "utf8");
+    // dnsmasq refuses to start without this folder, whether or not security-service has written to it.
+    if (this.paths.namesDir) await fs.mkdir(path.join(this.paths.namesDir, "hosts"), { recursive: true });
+    await fs.writeFile(this.paths.dnsmasqConfPath, dnsmasqConf(net, this.paths.stateDir, this.paths.namesDir), "utf8");
     await this.nft(this.paths.nftPath + ".sites", sitesRuleset(net));
     const restart = await this.runner.run("systemctl", ["restart", "dnsmasq"], {
       timeoutMs: 20_000,
@@ -247,8 +255,14 @@ export class Enforcer implements EnforcerLike {
     if (res.code !== 0) throw new Error(`nft refused the portal ruleset: ${res.stderr.trim()}`);
   }
 
-  /** Runs every command; returns false if any non-best-effort one failed. */
+  /** Runs every tc command, many of them as one batch; returns false if any non-best-effort one failed. */
   private async runAll(cmds: string[][], bestEffort: boolean): Promise<boolean> {
+    if (cmds.length > 48) {
+      const file = path.join(this.paths.stateDir, "shaping.batch");
+      await fs.writeFile(file, cmds.map((c) => c.slice(1).join(" ") + "\n").join(""), "utf8");
+      const res = await this.runner.run("tc", [...(bestEffort ? ["-force"] : []), "-batch", file], { timeoutMs: 60_000 });
+      return bestEffort || res.code === 0;
+    }
     let ok = true;
     for (const cmd of cmds) {
       const res = await this.runner.run(cmd[0], cmd.slice(1));

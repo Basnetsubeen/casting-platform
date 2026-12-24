@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
-import { report } from "../utils/playbackReport";
+import { report, WATCHING_MS } from "../utils/playbackReport";
 import { createHlsTuner } from "../tuner/hls";
 import type { IptvGuide } from "../types/tvHome";
 import "@fontsource/dm-sans/latin-400.css";
@@ -40,6 +40,7 @@ export function PhoneLiveView() {
   const [t, tick] = useState(Date.now);
   const [current, setCurrent] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [onAir, setOnAir] = useState<string | null>(null);
   const [query, search] = useState("");
   const [kind, filter] = useState("All");
   const mount = useRef<HTMLDivElement>(null);
@@ -48,12 +49,19 @@ export function PhoneLiveView() {
   useEffect(() => {
     const t = (tuner.current = createHlsTuner({ mount: mount.current ?? undefined, controls: true }));
     const off = t.subscribe((e) => {
+      setOnAir(e.type === "playing" && e.source ? e.source : null);
       setProblem(e.type === "failed" ? t.lastMessage || "This channel isn't available right now." : null);
       if (e.type === "playing" && e.source) report({ event: "started", traceId: e.traceId, channelId: e.source, source: "primary" });
       else if (e.type === "failed" && e.source) report({ event: "unavailable", traceId: e.traceId, channelId: e.source, source: "primary", reason: e.reason });
     });
     return () => { off(); t.stop(); };
   }, []);
+
+  useEffect(() => {
+    if (!onAir || onAir !== current) return;
+    const timer = window.setInterval(() => { if (!mount.current?.querySelector("video")?.paused) report({ event: "watching", channelId: onAir, source: "primary" }); }, WATCHING_MS);
+    return () => window.clearInterval(timer);
+  }, [onAir, current]);
 
   useEffect(() => {
     const timer = window.setInterval(() => tick(Date.now()), 10_000);

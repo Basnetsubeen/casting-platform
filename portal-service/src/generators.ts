@@ -198,7 +198,8 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[]): s
   return [...lines, ...forward, "  }", ...redirect, "  }", "}", ""].join("\n");
 }
 
-export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_DEFAULT): string {
+/** `namesDir`: where security-service puts names it locks, such as search with safe search on. Read again on SIGHUP. */
+export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_DEFAULT, namesDir?: string): string {
   const nets = Array.isArray(input) ? input : [input];
   const lines = [
     "# Written by portal-service; changes are overwritten.",
@@ -222,6 +223,7 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
       ...(net.extras?.reserved ?? []).map((d) => `dhcp-host=${d.mac},${d.address}`),
     );
   }
+  if (namesDir) lines.push(`hostsdir=${namesDir}/hosts`, `servers-file=${namesDir}/servers`);
   const dns = nets[0].dns;
   if (dns?.servers?.length) lines.push("no-resolv", ...dns.servers.map((ip) => "server=" + ip));
   for (const { name, address } of dns?.names ?? []) lines.push(`host-record=${name},${address}`);
@@ -268,7 +270,7 @@ export function tcSetupCommands(net: GuestNet): string[][] {
     // Bound the scheduler turn even at the high unmetered rate.
     tc("class", "add", "dev", dev, "parent", "1:", "classid", "1:1", "htb", "rate", "10gbit", "quantum", "65536"),
   ];
-  // Hotel TV (backend :4000 on the appliance) isn't plan-limited. prio 1 beats device filters (prio = host part >= 2).
+  // Hotel TV (backend :4000 on the appliance) isn't plan-limited. prio 1 beats the device filters (prio 2).
   const hotelTv = tc(
     "filter",
     "add",
@@ -293,11 +295,18 @@ export function tcSetupCommands(net: GuestNet): string[][] {
     "flowid",
     "1:1",
   );
+  // One lookup by the last part of the guest's address. One filter per guest would be tried in turn for every packet.
+  // Not the "flow" classifier: it reads addresses inside tunnels, which a guest chooses.
+  const lookup = (dev: string, at: "16" | "12") => [
+    tc("filter", "add", "dev", dev, "parent", "1:", "protocol", "ip", "prio", "2", "handle", "2:", "u32", "divisor", "256"),
+    tc("filter", "add", "dev", dev, "parent", "1:", "protocol", "ip", "prio", "2", "u32", "match", "u32", "0", "0", "hashkey", "mask", "0x000000ff", "at", at, "link", "2:"),
+  ];
   return [
     ["ip", "link", "add", net.ifb ?? IFB, "type", "ifb"],
     ["ip", "link", "set", net.ifb ?? IFB, "up"],
     ...root(net.guestIf),
     hotelTv,
+    ...lookup(net.guestIf, "16"),
     tc("qdisc", "del", "dev", net.guestIf, "ingress"),
     tc("qdisc", "add", "dev", net.guestIf, "handle", "ffff:", "ingress"),
     tc(
@@ -322,6 +331,7 @@ export function tcSetupCommands(net: GuestNet): string[][] {
       net.ifb ?? IFB,
     ),
     ...root(net.ifb ?? IFB),
+    ...lookup(net.ifb ?? IFB, "12"),
   ];
 }
 
@@ -379,9 +389,16 @@ function classArgs(
   );
 }
 
+/** A device's place in the lookup table: the bucket is the last part of its address, the entry the part before. */
+function slot(minor: number) {
+  const bucket = (minor & 255).toString(16);
+  return { bucket: `2:${bucket}:`, handle: `2:${bucket}:${((minor >> 8) + 1).toString(16)}` };
+}
+
 export function tcAddDevice(net: GuestNet, e: AllowEntry): string[][] {
   const minor = classMinor(e.ip, net.subnet);
   const hex = minor.toString(16);
+  const { bucket, handle } = slot(minor);
   const side = (dev: string, kbps: number, dir: "dst" | "src") => [
     classArgs(net, e, "add", dev, hex, kbps),
     tc("qdisc", "add", "dev", dev, "parent", `1:${hex}`, "fq_codel"),
@@ -395,8 +412,12 @@ export function tcAddDevice(net: GuestNet, e: AllowEntry): string[][] {
       "protocol",
       "ip",
       "prio",
-      String(minor),
+      "2",
+      "handle",
+      handle,
       "u32",
+      "ht",
+      bucket,
       "match",
       "ip",
       dir,
@@ -420,7 +441,7 @@ export function tcDelDevice(net: GuestNet, ip: string): string[][] {
   const minor = classMinor(ip, net.subnet);
   const hex = minor.toString(16);
   return [net.guestIf, net.ifb ?? IFB].flatMap((dev) => [
-    tc("filter", "del", "dev", dev, "parent", "1:", "prio", String(minor)),
+    tc("filter", "del", "dev", dev, "parent", "1:", "protocol", "ip", "prio", "2", "handle", slot(minor).handle, "u32"),
     tc("class", "del", "dev", dev, "classid", `1:${hex}`),
   ]);
 }

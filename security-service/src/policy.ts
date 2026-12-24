@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { CATALOG } from "./catalog.js";
+import { ALWAYS_ALLOWED, CATALOG } from "./catalog.js";
 import { FILE_IDS } from "./files.js";
+import type { Network } from "./networks.js";
+import { country } from "./countries.js";
 import { CATEGORY_IDS } from "./threats.js";
 import { GROUP_IDS } from "./tls/groups.js";
 
@@ -39,6 +41,12 @@ export const policySchema = z.strictObject({
   categories: z.partialRecord(z.enum(CATEGORY_IDS), z.enum(["off", "watch", "block"])).default({}),
   /** Single signatures staff turned on, whatever their category. `ignored` turns them off. */
   signatures: z.record(z.string().regex(/^2\d{6}$/), z.enum(["watch", "block"])).refine((r) => Object.keys(r).length <= 1000, "At most 1,000 signatures can be changed").default({}),
+  /** Countries nothing may come from or go to, on every network. */
+  countries: z.array(country).max(250).default([]),
+  /** Locks search and YouTube on guest networks. */
+  safeSearch: z.strictObject({ search: z.boolean().default(false), youtube: z.enum(["off", "moderate", "strict"]).default("off") }).prefault({}),
+  /** An unused address on a network. Nothing has a reason to call it, so whatever does is looking around. */
+  decoys: z.record(z.string().regex(/^[a-z0-9]{1,15}$/), z.ipv4()).default({}),
   /** Threat rules staff have silenced after a false alarm. */
   ignored: z.array(z.number().int().positive()).max(1000).default([]),
 });
@@ -49,3 +57,41 @@ export const DEFAULT_POLICY: Policy = policySchema.parse({});
 /** True when anything needs the engine. A blocking list with nothing on it does not. */
 export const inspects = (p: Policy, ids: string[]) =>
   p.threats !== "off" || p.traffic || ids.some((id) => p.files[id]?.length) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length > 0);
+
+const RANK = { off: 0, watch: 1, block: 2 }, YOUTUBE = ["off", "moderate", "strict"] as const;
+/** What head office blocks on one kind of network. Apps and files this version doesn't know yet are skipped, not refused. */
+const blocked = z.object({
+  apps: z.array(z.string().max(40)).max(500).default([]).transform((l) => l.filter((id) => known.has(id))),
+  sites: z.array(site).max(2000).default([]),
+  files: z.array(z.string().max(40)).max(50).default([]).transform((l) => l.filter((id) => (FILE_IDS as readonly string[]).includes(id))),
+}).prefault({});
+/** Rules from the hub. They add to the hotel's own policy and never change what is saved here. */
+export const standardSchema = z.object({ threats: z.enum(["off", "watch", "block"]).default("off"), guests: blocked, hotel: blocked,
+  countries: z.array(country).max(250).default([]), safeSearch: policySchema.shape.safeSearch });
+export type Standard = z.infer<typeof standardSchema>;
+const union = <T>(a: T[], b: T[]) => [...new Set([...a, ...b])];
+
+/** The policy that is enforced: the hotel's own, plus everything head office asks for. */
+export function withStandard(own: Policy, standard: Standard, nets: Network[]): Policy {
+  const stronger = RANK[standard.threats] > RANK[own.threats];
+  const p: Policy = {
+    ...own,
+    threats: stronger ? standard.threats : own.threats,
+    // Turning a category down locally would undo the standard.
+    categories: Object.fromEntries(Object.entries(own.categories).filter(([, mode]) => RANK[mode!] >= RANK[standard.threats])),
+    networks: { ...own.networks }, files: { ...own.files },
+    countries: union(own.countries, standard.countries),
+    safeSearch: { search: own.safeSearch.search || standard.safeSearch.search, youtube: YOUTUBE[Math.max(YOUTUBE.indexOf(own.safeSearch.youtube), YOUTUBE.indexOf(standard.safeSearch.youtube))] },
+  };
+  for (const { id, role } of nets) {
+    const add = role === "HOTSPOT" ? standard.guests : standard.hotel, mine = own.networks[id];
+    if (add.files.length) p.files[id] = union(own.files[id] ?? [], add.files) as Policy["files"][string];
+    if (!add.apps.length && !add.sites.length) continue;
+    if (mine?.mode !== "allow") { p.networks[id] = { mode: "block", apps: union(mine?.apps ?? [], add.apps), sites: union(mine?.sites ?? [], add.sites) }; continue; }
+    const names = [...add.sites, ...CATALOG.filter((a) => add.apps.includes(a.id)).flatMap((a) => a.domains ?? [])];
+    const apps = mine.apps.filter((a) => !add.apps.includes(a)), sites = mine.sites.filter((s) => !names.some((n) => s === n || s.endsWith("." + n)));
+    // An empty allow list would let everything through, so one harmless name keeps it closed.
+    p.networks[id] = { mode: "allow", apps, sites: apps.length || sites.length ? sites : [ALWAYS_ALLOWED[0]] };
+  }
+  return p;
+}

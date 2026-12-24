@@ -8,6 +8,7 @@ import AuditPanel from "../components/AuditPanel";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { Dashboard, type Client } from "./Dashboard";
 import { SiteConsole } from "./Site";
+import "../shell.css";
 import "./fleet.css";
 
 function Console() {

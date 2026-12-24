@@ -2,6 +2,7 @@ import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
 import { LINE_MASK, lineMark, type PortsConfig } from "./types.js";
 import { checkPlan } from "./plan.js";
+import type { Tally } from "./lines.js";
 
 type Reading = {
   id: string;
@@ -35,6 +36,9 @@ export class Uplinks {
   private cleaned = false;
   private sampler = new Sampler();
   private auditAt = 0;
+  private tally: Tally = new Map();
+  /** The line a speed test is filling, if any. */
+  held: string | null = null;
   constructor(
     private runner: CommandRunner,
     private probe: Probe = this.sampler.sample,
@@ -42,6 +46,12 @@ export class Uplinks {
   ) {}
   close() {
     this.sampler.close();
+  }
+  /** What was checked since the last call. */
+  take() {
+    const seen = this.tally;
+    this.tally = new Map();
+    return seen;
   }
   snapshot() {
     return { links: this.state, error: this.error, lastChange: this.lastChange };
@@ -90,6 +100,10 @@ export class Uplinks {
     const measured = ports.map((p, i) => {
       const old = this.state.find((x) => x.id === p.portId);
       const latency = typeof samples[i] === "number" ? samples[i] : null;
+      // Our own speed test makes a line slow. Only a lost link counts against it then.
+      if (this.held === p.portId && samples[i] !== "down" && old) return { ...old, latency, checked: Date.now(), active: false };
+      const t = this.tally.get(p.portId) ?? { checks: 0, lost: 0, total: 0 };
+      this.tally.set(p.portId, { checks: t.checks + 1, lost: t.lost + Number(latency === null), total: t.total + (latency ?? 0) });
       // Too slow counts as not answering, but the reading is still shown.
       const failed = latency === null || latency > (p.uplink.maxMs ?? Infinity);
       const successes = failed ? 0 : (old?.successes ?? 0) + 1;

@@ -6,6 +6,8 @@ import { projectDirectory } from "./directory.js";
 import { storeGrant } from "./licensing.js";
 import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
+import { StandardsClient } from "./standards-client.js";
+import type { StandardSettings } from "./standards.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
@@ -91,6 +93,7 @@ export function startReporter(
   healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
   outcomes?: () => Report["quality"],
   gateway?: () => Promise<Gateway | undefined>,
+  security?: (rules: Pick<StandardSettings, "threats" | "guests" | "hotel">) => Promise<boolean>,
 ) {
   let config;
   try {
@@ -170,6 +173,14 @@ export function startReporter(
     if (path === "/next") await receiveLicense(res.headers.get("x-fleet-license"));
     return res.status === 204 ? null : res.json();
   };
+  // Head office's rules follow the same opt-in as every other change from the hub.
+  const standards = enabled && app.wifi ? new StandardsClient({
+    wifi: app.wifi,
+    load: async () => (await db.siteConfig.findUnique({ where: { id: "fleet-standards" } }))?.payload,
+    save: async (payload) => void (await db.siteConfig.upsert({ where: { id: "fleet-standards" }, create: { id: "fleet-standards", payload }, update: { payload } })),
+    fetch: () => request("/standards", {}),
+    security: async (rules) => (await security?.(rules)) ?? false,
+  }) : null;
   // Remember only artwork verified by this appliance on a successful publish.
   // A restart drops this optimisation. A failed delivery requests fresh bytes next time.
   let knownArt: string[] = [];
@@ -323,13 +334,14 @@ export function startReporter(
         redirect: "error",
         signal: AbortSignal.timeout(10000),
         headers: { ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
-          "x-license-revision": String(receivedRevision) },
+          "x-license-revision": String(receivedRevision), ...(standards && { "x-standards": standards.answer }) },
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
       if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
+      await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
@@ -355,6 +367,7 @@ export function startReporter(
     }
   }
   app.addHook("onReady", async () => {
+    await standards?.start().catch(() => app.log.warn("Head office's rules could not be applied yet."));
     if (enabled) pollTimer = setTimeout(poll, 1000).unref();
     timer = setTimeout(send, Math.random() * 10000).unref();
   });

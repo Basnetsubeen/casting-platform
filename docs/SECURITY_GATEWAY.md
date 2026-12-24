@@ -11,6 +11,9 @@ App control and threat blocking for every network that reaches the internet thro
 | Threats, report only | Lists attacks and devices that behave as if infected. Blocks nothing. Start here for a week |
 | Threats, block | Also stops traffic that matches a serious threat rule |
 | Isolate a device | Cuts one device off the internet for a set time. It can be automatic for serious, high-confidence signs of infection (60 minutes) |
+| Countries | Blocks traffic to and from chosen countries, on every network |
+| Safe search | Locks strict results on Google, Bing and DuckDuckGo, and restricted YouTube, for guests |
+| Decoy addresses | Unused addresses nobody should contact. A device that tries one is reported, and can be isolated |
 | SSL inspection | Reads inside encrypted connections on hotel-owned networks. See below |
 | Signatures | Changes what one signature or a whole category does |
 | Downloads | Stops chosen file types on each network: programs, scripts, Office files with macros, archives, disk images, Android apps |
@@ -52,6 +55,12 @@ From public documentation only. No vendor firmware was taken apart.
 | [FortiGate](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/505842) | Certificate inspection reads the start of an encrypted connection. Deep inspection decrypts with a certificate installed on each device | Both. Deep inspection is for hotel-owned networks only, because guests' own devices must not get such a certificate |
 | [Juniper Encrypted Traffic Insights](https://www.juniper.net/documentation/us/en/software/atp-cloud/atp-cloud-admin-guide/topics/concept/atp-cloud-encrypted-traffic-insights-overview.html) | Finds threats from certificates and connection patterns, without decrypting | Threat rules that match certificates and names. No connection scoring |
 | [Meraki MX250](https://documentation.meraki.com/SASE_and_SD-WAN/MX/Product_Information/Overviews_and_Datasheets/MX250_Datasheet) | Its own detection and prevention rules, managed from the cloud | Suricata, managed from the hotel console |
+
+## Countries and safe search
+
+- A country means where an address is registered, not where the server stands. Large services use addresses from many countries.
+- The address file is about 55 MB. It is only fetched when a country is chosen. Set `SECURITY_COUNTRIES_URL` to use a mirror.
+- Safe search answers name lookups with the safe address. Encrypted DNS on its usual port is refused on those networks. A VPN, or DNS hidden inside web traffic, still avoids it unless **Hidden traffic** is blocked too.
 
 ## Limits
 

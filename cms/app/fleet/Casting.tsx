@@ -61,7 +61,7 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
   return (
     <section className={quality.scope}>
       <header className="fl-flex">
-        <div><h1>Casting</h1><p>The last seven complete days against the seven before · UTC days</p></div>
+        <div><h1>Casting</h1><p>The last seven complete UTC days against the seven before</p></div>
         <div className={quality.tools}>
           <input type="search" value={q} maxLength={100} placeholder="Hotel, brand or region" aria-label="Find hotels"
             onChange={(e) => { search(e.target.value); go(1); }} />

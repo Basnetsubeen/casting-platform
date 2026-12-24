@@ -19,7 +19,7 @@
 .summary {color:#1e4497;font-weight:550}
 .summary strong {color:#835113;margin-left:auto}
 .filters button,.flags button {font:inherit;cursor:pointer;background:white;border:1px solid #ced3de;border-radius:8px;padding:9px 12px;color:inherit}
-.filters button[aria-pressed=true] {background:#d9f4e9;border-color:#62b9a2;color:#1a3d88}
+.filters button[aria-pressed=true] {background:#e0e7f6;border-color:#2451bd;color:#16347c}
 .filters b {margin-left:6px}
 .tools input,.tools select {border:1px solid #cbd0da;background:white;color:inherit;border-radius:8px;padding:10px;font:inherit;min-width:0}
 .help p {font-weight:600;color:inherit}

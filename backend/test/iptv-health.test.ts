@@ -309,7 +309,7 @@ it("binds compact signal lookups to the published pair, with expiry and guest is
   const channels={findMany:vi.fn(async()=>[row])};
   const h=new ProbeHealth({socketPath:"",now:()=>now,fetchResults:async()=>({
     interfaceFound:true,results:{[P]:{status:"unhealthy",checkedAt:new Date(now).toISOString()},[B]:{status:"healthy",checkedAt:new Date(now).toISOString()}}})});
-  const {app}=await buildTestApp(a=>registerIptvRoutes(a,{iptvChannel:channels} as unknown as PrismaClient,h));
+  const {app}=await buildTestApp(a=>registerIptvRoutes(a,{iptvChannel:channels,siteConfig:{findUnique:async()=>null}} as unknown as PrismaClient,h));
   try {
     await h.poll();
     const ref=async()=>"/api/iptv/signal/"+(await app.inject("/api/iptv/channels")).json()[0].signalId;

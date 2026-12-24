@@ -4,7 +4,8 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `console-design`: new console menu, [TV headend](HEADEND.md), service areas and sign-in page designer, [SSL inspection, signatures, downloads and log export](SECURITY_GATEWAY.md), [room orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No pull request yet
+- [ ] `console-design`: new console menu, [TV headend](HEADEND.md), service areas and sign-in page designer, [SSL inspection, signatures, downloads and log export](SECURITY_GATEWAY.md), [room orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. [Pull request 28](https://github.com/Basnetsubeen/casting-platform/pull/28)
+- [ ] `fleet-organisation` (on top of `console-design`): organisation tree, standards, device search and alert rules on the [hub](FLEET.md#regions-clients-brands-and-hotels). Data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures at the [hotel](CONSOLE.md#speed-and-data-for-guests)
 
 PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
 
@@ -45,6 +46,10 @@ PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_A
 - [x] App control, threat blocking and device isolation, with a console page and monitoring (`security-gateway`). See [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md)
 - [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
 - [ ] Test a Xeon D server's 25 Gb ports. The image already includes `firmware-misc-nonfree` and `intel-microcode`
+- [x] Country blocking, safe search and decoy addresses (`fleet-organisation`)
+- [ ] Measure upload limits and fair sharing on the test unit. Docker on a Mac lacks the kernel parts
+- [ ] Run a speed test on a gateway with two real internet lines
+- [ ] Send an alert rule to a real Slack, Teams and mail server
 - [ ] Security totals for each hotel on the hub
 - [x] Send threat reports to a central log system (`console-design`)
 - [ ] Try log export against a real TLS log server
@@ -74,6 +79,9 @@ PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_A
 
 - [x] Tuner and network inputs, channel scan, backup sources and output to the TVs, tested on generated signals (`console-design`). See [HEADEND.md](HEADEND.md)
 - [ ] Connect a real tuner, aerial, dish and decoder card
+- [x] Channel groups for each TV class, a PIN lock and viewing figures (`fleet-organisation`)
+- [ ] Try the PIN pad with real LG, Samsung and Android TV remotes
+- [ ] Pause and catch-up for live TV
 - [ ] Order from a real room TV and iPad, and post the charge to a real property system
 - [ ] Pair a real lobby screen
 - [ ] Paid films, SMS, kitchen printers and card payments

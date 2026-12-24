@@ -12,6 +12,7 @@ export const allowedDeviceBody = z.object({
   downKbps: kbps,
   upKbps: kbps,
 }).strict();
+export const dataMb = z.number().int().min(10).max(10_000_000);
 export const planBody = z.object({
   name: z.string().trim().min(1).max(60),
   downKbps: kbps,
@@ -21,9 +22,32 @@ export const planBody = z.object({
   /** On the room bill, in the hotel's currency. 0 is free. */
   priceCents: z.number().int().min(0).max(1_000_000).optional(),
   description: z.string().trim().max(160).optional(),
+  dataMb: dataMb.nullable().optional(),
+  dataPer: z.enum(["DAY", "STAY"]).optional(),
+  slowDownKbps: kbps.optional(),
+  slowUpKbps: kbps.optional(),
   isFreePlan: z.boolean().optional(),
   active: z.boolean().optional(),
 });
+export const mac = z.string().trim().regex(/^[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}$/, "Enter a MAC address like aa:bb:cc:dd:ee:ff").transform((m) => m.toLowerCase().replaceAll("-", ":"));
+/** Limits for up to 500 devices at once. Leaving a field out keeps what each device has. */
+export const deviceRulesBody = z.object({
+  macs: z.array(mac).min(1).max(500),
+  label: z.string().trim().max(60).optional(),
+  downKbps: kbps.nullable().optional(),
+  upKbps: kbps.nullable().optional(),
+  dataMb: dataMb.nullable().optional(),
+  blocked: z.boolean().optional(),
+  unlimited: z.boolean().optional(),
+  until: z.coerce.date().nullable().optional(),
+}).strict();
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 18:30");
+export const fairUseBody = z.object({
+  busy: z.array(z.object({
+    days: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day").max(7), from: time, to: time,
+    percent: z.number().int().min(5).max(95), planIds: z.array(z.string().max(64)).max(50),
+  }).strict().refine((w) => w.from !== w.to, "The two times must differ")).max(10),
+}).strict();
 export const portalBody = z
   .object({
     termsIntro: z.string().trim().min(1).max(64),

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "speed" or "tls-speed".
+# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "speed" or "tls-speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -106,6 +106,52 @@ want "service restart: same engine keeps running" "$(systemctl show -p MainPID -
 want "service restart: still blocking" "$(page guest https://www.tiktok.com/)" 000
 sleep 1; want "blocked apps are counted" "$(get /events 'sorted({a["app"] for a in d["apps"]})')" "['netflix', 'other', 'site', 'tiktok']"
 want "blocked apps never name a device" "$(api GET /events | grep -c '10\.10')" 0
+
+elif [ "$1" = fence ]; then
+# Countries, safe search and decoys work without the engine. The real registry file and Google's real address need the internet.
+REAL=$(python3 -c "import socket; print(socket.gethostbyname('forcesafesearch.google.com'))")
+ip -n net addr add 203.0.113.7/24 dev e0; ip route add 203.0.113.0/24 via 198.51.100.9
+# The test internet's DNS answers every name with one address, and a guest may ask it directly.
+ip netns exec net dnsmasq --conf-file=/dev/null --port=53 --no-resolv --no-hosts --bind-interfaces --listen-address=198.51.100.9 --pid-file=/tmp/wan.pid --address=/#/198.51.100.9
+mkdir -p /var/lib/guest-names/hosts
+printf 'interface=port2\nbind-dynamic\nno-resolv\nserver=198.51.100.9\nhostsdir=/var/lib/guest-names/hosts\nservers-file=/var/lib/guest-names/servers\n' > /tmp/gw.conf
+printf '[Service]\nExecStart=/usr/sbin/dnsmasq -k --conf-file=/tmp/gw.conf\n' > /etc/systemd/system/dnsmasq.service; systemctl daemon-reload; systemctl start dnsmasq; sleep 1
+ask() { ip netns exec guest dig +time=2 +tries=1 "@$1" "$2" | awk '/status:/{s=$6} /ANSWER SECTION/{f=1;next} /^$/{f=0} f{a=$5} END{print (a ? a : s)}'; }
+from() { ip netns exec guest curl -sk -m 3 -o /dev/null -w '%{http_code}' "https://$1/"; }
+want "before: a guest reaches the site" "$(from 198.51.100.9)" 200
+dot() { ip netns exec guest timeout 2 bash -c 'echo > /dev/tcp/198.51.100.9/853' 2>/dev/null && echo open || echo closed; }
+ip netns exec net python3 -m http.server 853 >/dev/null 2>&1 & sleep 1
+want "before: encrypted DNS gets out" "$(dot)" open
+want "before: search has its ordinary address" "$(ask 10.10.20.1 www.google.com)" 198.51.100.9
+fence() { api PUT /policy "$1" >/dev/null; for _ in $(seq 200); do [ "$(get /status 'd["applying"]')" = False ] && return; sleep .5; done; echo "FAIL never finished: $(get /status 'd["error"]')"; FAILED=1; }
+# 8.8.8.0/24 is registered in the US and belongs to a DNS service; the test internet pretends to be it, and 1.0.0.1 (AU).
+ip -n net addr add 8.8.8.8/32 dev e0; ip -n net addr add 1.0.0.1/32 dev e0; ip route add 8.8.8.8 via 198.51.100.9; ip route add 1.0.0.1 via 198.51.100.9
+S=$(date +%s); fence '{"countries":["US"]}'; echo "NOTE first country in force after $(( $(date +%s) - S )) s, $(nft list set inet hotelgw_security countries | grep -oE '[0-9.]+-[0-9.]+' | wc -l) ranges"
+want "a guest can't reach a blocked country" "$(ip netns exec guest ping -c1 -W1 8.8.8.8 >/dev/null 2>&1 && echo open || echo blocked)" blocked
+want "a guest reaches other countries" "$(ip netns exec guest ping -c1 -W1 1.0.0.1 >/dev/null 2>&1 && echo open || echo blocked)" open
+want "a blocked country can't reach the gateway" "$(ip netns exec net ping -c1 -W1 -I 8.8.8.8 198.51.100.1 >/dev/null 2>&1 && echo open || echo blocked)" blocked
+want "the gateway itself still gets its answers" "$(ping -c1 -W1 8.8.8.8 >/dev/null 2>&1 && echo open || echo blocked)" open
+want "the engine isn't needed" "$(systemctl is-active security-engine)" inactive
+for _ in $(seq 70); do N=$(get /status 'min(d["countries"]["stopped"].values())'); [ "$N" -gt 0 ] && break; sleep .5; done
+want "stopped connections are counted" "$([ "$N" -gt 0 ] && echo yes)" yes
+fence '{"safeSearch":{"search":true,"youtube":"strict"}}'; sleep 1
+want "search is locked" "$(ask 10.10.20.1 www.google.com)" "$REAL"
+want "search in another country is locked" "$(ask 10.10.20.1 www.google.com.au)" "$REAL"
+want "mail isn't touched" "$(ask 10.10.20.1 mail.google.com)" 198.51.100.9
+want "asking another DNS server gives the locked address" "$(ask 198.51.100.9 www.google.com)" "$REAL"
+want "browsers are told to use this network's DNS" "$(ask 10.10.20.1 use-application-dns.net)" NXDOMAIN,
+want "encrypted DNS is refused" "$(dot)" closed
+fence '{}'; sleep 1
+want "search is unlocked again" "$(ask 10.10.20.1 www.google.com)" 198.51.100.9
+fence '{"decoys":{"port2":"10.10.20.5"}}'
+want "the decoy answers a ping" "$(ip netns exec guest ping -c1 -W1 10.10.20.5 >/dev/null 2>&1 && echo yes)" yes
+want "nothing of the gateway answers on the decoy" "$(ask 10.10.20.5 www.google.com)" ""
+want "the gateway still answers on its own address" "$(ask 10.10.20.1 www.google.com)" 198.51.100.9
+ip netns exec guest timeout 1 bash -c 'echo > /dev/tcp/10.10.20.5/445' 2>/dev/null
+for _ in $(seq 70); do [ "$(get /events 'len(d["threats"])')" != 0 ] && break; sleep .5; done
+want "the device that called it is reported" "$(get /events "[(t['category'], t['device']['ip'], t['remote'], t['device']['mac'] is not None) for t in d['threats']]")" "[('Decoy', '10.10.20.50', '10.10.20.5', True)]"
+fence '{}'
+want "the decoy's address is taken back" "$(ip -4 addr show port2 | grep -c 10.10.20.5/)" 0
 
 elif [ "$1" = files ]; then
 got() { : > /tmp/body; ip netns exec $1 curl -sk ${3:+--cacert /tmp/hotel.pem} -m 4 -o /tmp/body --connect-to ::198.51.100.9 "$2"; wc -c < /tmp/body | tr -d ' '; }

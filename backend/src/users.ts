@@ -3,7 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import { hashPassword } from "./passwords.js";
 import { permissionsFor, ROLE_LABEL, type Permission, type Role } from "./permissions.js";
 
-export type FleetScope = { fleetSites: string[]; fleetGroups: string[]; fleetBrands: string[]; fleetRegions: string[]; fleetHotels: string[]; siteRights: string[] };
+export type FleetScope = { fleetUnits: string[]; fleetSites: string[]; fleetGroups: string[]; fleetBrands: string[]; fleetRegions: string[]; fleetHotels: string[]; siteRights: string[] };
 export type UserRecord = FleetScope & {
   id: string;
   username: string;
@@ -81,7 +81,7 @@ export type PublicUser = Partial<FleetScope> & {
 
 export function toPublicUser(u: UserRecord): PublicUser {
   return {
-    ...((u.role === "VIEWER" || u.role === "IT_TECHNICIAN") ? { fleetSites: u.fleetSites, fleetGroups: u.fleetGroups, fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
+    ...((u.role === "VIEWER" || u.role === "IT_TECHNICIAN") ? { fleetUnits: u.fleetUnits, fleetSites: u.fleetSites, fleetGroups: u.fleetGroups, fleetBrands: u.fleetBrands, fleetRegions: u.fleetRegions } : {}),
     ...(u.role === "SITE_STAFF" ? { fleetHotels: u.fleetHotels, siteRights: u.siteRights } : {}),
     id: u.id,
     username: u.username,
@@ -144,7 +144,7 @@ export class MemoryUserStore implements UserStore {
     const username = normalizeUsername(data.username);
     if (this.users.some((u) => u.username === username || (data.email && u.email === data.email))) throw new DuplicateUsernameError(username);
     const user: UserRecord = {
-      fleetSites: [], fleetGroups: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
+      fleetUnits: [], fleetSites: [], fleetGroups: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
       email: null, passwordLogin: true, ssoProvider: null, ssoSubject: null,
       ...data,
       username,

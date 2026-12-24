@@ -1,43 +1,24 @@
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  Network,
-  Activity,
-  BedDouble,
-  Building2,
-  ChevronDown,
-  ChevronRight,
-  Globe2,
-  Layers,
-  Server,
-  Monitor,
-  Tablet,
-  Users,
-  ScrollText,
-  Bell,
-  LayoutDashboard,
-  RefreshCw,
-  PanelLeft,
-} from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { BedDouble, ChevronDown, ChevronRight, Layers, PanelLeft, RefreshCw, Server } from "lucide-react";
 import { byFloor } from "../lib/rooms";
 import type { Client } from "./Dashboard";
+import { UNIT_ICON } from "./Organisation";
+import { indexTree, KINDS, placeOf, type Index, type Site, type Tree } from "./tree";
 import "./directory.css";
 
-export type Site = { id: string; name: string; region: string; siteGroup: string; brand: string | null };
-export type Branch = { region?: string; group?: string; brand?: string; site?: string };
-type Tree = { rows: Site[]; staff: boolean };
+export type Branch = { unit?: string; site?: string };
 const tabs = {
-  overview: ["Overview", LayoutDashboard],
-  servers: ["Servers", Server],
-  checks: ["Server logs", Activity],
-  rooms: ["Rooms", BedDouble],
-  devices: ["Devices", Monitor],
-  tablets: ["iPads", Tablet],
-  alerts: ["Alerts", Bell],
-  users: ["Site users", Users],
-  logs: ["Site logs", ScrollText],
+  overview: "Overview",
+  servers: "Servers",
+  checks: "Server logs",
+  rooms: "Rooms",
+  devices: "Devices",
+  tablets: "iPads",
+  alerts: "Alerts",
+  users: "Site users",
+  logs: "Site logs",
 } as const;
 type Tab = keyof typeof tabs;
-const locationOf = (h: Site) => ({ region: h.region, group: h.siteGroup, brand: h.brand ?? "", site: h.id });
 type Place = { site: string; room: string };
 type SiteRoomData = {
   live: boolean;
@@ -62,7 +43,7 @@ function SiteRooms({ site, call, place, enter, revision }: { site: string; call:
     <>
       {!data.live && <p>Not reporting. Showing the last known rooms.</p>}
       {data.setup && data.setup.expected + data.setup.waiting > 0 && (
-        <p>{data.setup.expected} waiting to join · {data.setup.waiting} new, not in a room</p>
+        <p>{data.setup.expected} waiting to join, {data.setup.waiting} new and not in a room</p>
       )}
       {!data.rooms.length && <p>No rooms reported.</p>}
       <ul>
@@ -105,86 +86,29 @@ function SiteRooms({ site, call, place, enter, revision }: { site: string; call:
     </>
   );
 }
-function Branches({
-  rows,
-  branch,
-  select,
-  searching,
-  inside,
-  parent = {},
-  level = 0,
-}: {
-  rows: Site[];
-  branch: Branch;
-  select: (b: Branch) => void;
-  searching: boolean;
-  inside: (site: Site) => ReactNode;
-  parent?: Branch;
-  level?: number;
+/** The organisation as a tree of buttons, down to each hotel's floors and rooms. */
+function Branches({ index, parent, focus, select, open, toggle, only, inside }: {
+  index: Index; parent: string | null; focus: Branch; select: (b: Branch) => void; open: Set<string>; toggle: (id: string) => void;
+  /** While searching: the parts and hotels to show. */
+  only?: Set<string>; inside: (site: Site) => ReactNode;
 }) {
-  const [open, expand] = useState<Set<string>>(new Set());
-  const field = (["region", "group", "brand", "site"] as const)[level];
-  const Icon = [Globe2, Layers, Building2, Server][level];
-  const groups = new Map<string, Site[]>();
-  for (const h of rows) {
-    const name = locationOf(h)[field];
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name)!.push(h);
-  }
+  const units = index.children(parent).filter((u) => !only || only.has(u.id));
+  const hotels = index.hotels(parent).filter((h) => !only || only.has(h.id));
+  const node = (id: string, label: string, Mark: typeof Server, shown: boolean, active: boolean, choose: () => void, extra: ReactNode, body: ReactNode, title = label) => (
+    <li key={id}>
+      <div className="dt-node" data-path={active}>
+        <button aria-expanded={shown} aria-label={(shown ? "Collapse " : "Expand ") + label} onClick={() => toggle(id)}>{shown ? <ChevronDown /> : <ChevronRight />}</button>
+        <button aria-pressed={active} title={title} onClick={() => { if (!shown) toggle(id); choose(); }}><Mark /><span>{label}</span>{extra}</button>
+      </div>
+      {shown && body}
+    </li>
+  );
   return (
     <ul>
-      {Array.from(groups, ([key, sites]) => {
-        const leaf = level === 3;
-        const next = { ...parent, [field]: key };
-        const label = leaf ? sites[0].name : key || "Unassigned";
-        const active = Object.entries(next).every(([k, v]) => branch[k as keyof Branch] === v);
-        const shown = (searching && !leaf) || open.has(key);
-        function toggle() {
-          const s = new Set(open);
-          if (shown) s.delete(key);
-          else s.add(key);
-          expand(s);
-        }
-        return (
-          <li key={key}>
-            <div className="dt-node" data-path={active}>
-              {(leaf || !searching) && (
-                <button
-                  aria-expanded={shown}
-                  aria-label={(shown ? "Collapse " : "Expand ") + label}
-                  onClick={toggle}
-                >
-                  {shown ? <ChevronDown /> : <ChevronRight />}
-                </button>
-              )}
-              <button
-                aria-pressed={active && Object.keys(branch).length === level + 1}
-                title={leaf ? sites[0].id : label}
-                onClick={() => {
-                  if (!shown) toggle();
-                  select(next);
-                }}
-              >
-                <Icon />
-                <span>{label}</span>
-                {!leaf && <small>{sites.length}</small>}
-              </button>
-            </div>
-            {!leaf && shown && (
-              <Branches
-                rows={sites}
-                level={level + 1}
-                branch={branch}
-                parent={next}
-                select={select}
-                searching={searching}
-                inside={inside}
-              />
-            )}
-            {leaf && shown && <div className="dt-inside">{inside(sites[0])}</div>}
-          </li>
-        );
-      })}
+      {units.map((u) => node(u.id, u.name, UNIT_ICON[u.kind], !!only || open.has(u.id), !focus.site && focus.unit === u.id, () => select({ unit: u.id }),
+        <small title={KINDS[u.kind]}>{index.count(u.id)}</small>,
+        <Branches index={index} parent={u.id} focus={focus} select={select} open={open} toggle={toggle} only={only} inside={inside} />))}
+      {hotels.map((h) => node(h.id, h.name, Server, open.has(h.id), focus.site === h.id, () => select({ unit: h.unitId ?? undefined, site: h.id }), null, <div className="dt-inside">{inside(h)}</div>, h.id))}
     </ul>
   );
 }
@@ -260,10 +184,10 @@ function cells(kind: Resource, row: Row, now: number) {
     case "servers":
       return [
         (x.host?.release ?? "Unknown") +
-          (x.host?.slot ? " · " + x.host.slot : "") +
-          (x.simulated ? " · Test" : ""),
-        "Disk " + percent(x.host?.diskFree) + " · RAM " + percent(x.host?.memoryFree),
-        state || (x.issues ? "Attention" : "Online") + (x.score != null ? " · " + x.score + "/100" : ""),
+          (x.host?.slot ? ", slot " + x.host.slot : "") +
+          (x.simulated ? " (test)" : ""),
+        "Disk " + percent(x.host?.diskFree) + ", memory " + percent(x.host?.memoryFree),
+        state || (x.issues ? "Attention" : "Online") + (x.score != null ? ", " + x.score + "/100" : ""),
         date(row.received),
       ];
     case "rooms":
@@ -275,11 +199,11 @@ function cells(kind: Resource, row: Row, now: number) {
       ];
     case "checks":
       return [
-        x.score + "/100" + (x.simulated ? " · Test" : ""),
+        x.score + "/100" + (x.simulated ? " (test)" : ""),
         [...(x.failed ?? []).map((s) => s + " down"), ...(x.degraded ?? []).map((s) => s + " warning")].join(
           ", ",
         ) || "None reported",
-        (x.faults ?? 0) + " faults · " + (x.overdue ?? 0) + " iPads overdue",
+        (x.faults ?? 0) + " faults, " + (x.overdue ?? 0) + " iPads overdue",
         date(x.at),
       ];
     case "users":
@@ -327,7 +251,7 @@ function Resources({
     [q, search] = useState("");
   const [result, set] = useState<{ path: string; data: Page } | null>(),
     [failed, fail] = useState(false);
-  const path = "/portfolio/resources?" + new URLSearchParams({ ...branch, ...(room && { room }), kind, page: String(page), q });
+  const path = "/portfolio/resources?" + new URLSearchParams({ ...(branch.site ? { site: branch.site } : branch.unit ? { unit: branch.unit } : {}), ...(room && { room }), kind, page: String(page), q });
   useEffect(() => {
     const ac = new AbortController();
     const timer = setTimeout(async () => {
@@ -354,11 +278,11 @@ function Resources({
   return (
     <section className="fl-panel dt-results">
       <div className="fl-flex">
-        <h2>{tabs[kind][0]}</h2>
+        <h2>{tabs[kind]}</h2>
         <input
           type="search"
-          aria-label={"Search " + tabs[kind][0]}
-          placeholder="Search this branch"
+          aria-label={"Search " + tabs[kind].toLowerCase()}
+          placeholder="Search here"
           maxLength={100}
           value={q}
           onChange={(e) => {
@@ -376,12 +300,12 @@ function Resources({
               ? "Local console accounts. Manage central accounts under Users."
               : kind === "alerts"
                 ? "Open service incidents from the latest reports."
-                : "Last reported inventory. Select a site to open its operations view."}
+                : "Last reported inventory. Choose a hotel to open it."}
         {coverage && (
           <span>
             {" "}
-            · {coverage.reporting} of {coverage.total} enrolled sites reporting this data
-            {kind === "users" && coverage.truncated ? " · Lists limited to 500 accounts per site" : ""}
+            {coverage.reporting} of {coverage.total} registered hotels report this.
+            {kind === "users" && coverage.truncated ? " Lists stop at 500 accounts per hotel." : ""}
           </span>
         )}
       </p>
@@ -395,7 +319,7 @@ function Resources({
             <table>
               <thead>
                 <tr>
-                  <th>Site</th>
+                  <th>Hotel</th>
                   {headings[kind].map((h) => (
                     <th key={h}>{h}</th>
                   ))}
@@ -409,7 +333,7 @@ function Resources({
                         {r.name}
                       </button>
                       <small>
-                        {r.region} · {r.siteGroup} · {r.brand || "Unassigned"}
+                        {placeOf(r)}
                       </small>
                       {(!r.registered || !r.received || data.now - Date.parse(r.received) > 180000) && (
                         <small>Last known data</small>
@@ -423,7 +347,7 @@ function Resources({
               </tbody>
             </table>
           </div>
-          {!data.rows.length && <p className="fl-empty">No matching records for this branch.</p>}
+          {!data.rows.length && <p className="fl-empty">Nothing matches here.</p>}
           <div className="fl-flex">
             <button className="fl-btn" disabled={page === 1} onClick={() => go(page - 1)}>
               Previous
@@ -439,161 +363,68 @@ function Resources({
   );
 }
 
-export function Directory({
-  demo,
-  call,
-  branch,
-  select,
-  children,
-  revision,
-  refresh,
-  details,
-}: {
-  demo?: boolean;
-  call: Client;
-  branch: Branch;
-  select: (b: Branch) => void;
-  children: ReactNode;
-  revision: number;
-  refresh: () => void;
-  details: string;
+/** The hotels of one place: the tree beside it, the way back up above it, and its records below. */
+export function Directory({ demo, call, tree, branch, select, children, revision, refresh, details, name, sub, actions }: {
+  demo?: boolean; call: Client; tree: Tree | null | undefined; branch: Branch; select: (b: Branch) => void; children: ReactNode; revision: number; refresh: () => void;
+  details: string; name?: string; sub?: ReactNode; actions?: ReactNode;
 }) {
-  const [tab, change] = useState<Tab>("overview"),
-    [q, search] = useState(""),
-    [tree, set] = useState<Tree | null>(),
-    [hidden, hide] = useState(false),
-    [place, setPlace] = useState<Place>();
-  useEffect(() => {
-    const ac = new AbortController();
-    if (demo) return;
-    call("/portfolio/tree", undefined, ac.signal)
-      .then((r) => {
-        if (!ac.signal.aborted) set(r as unknown as Tree);
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) set(null);
-      });
-    return () => ac.abort();
-  }, [revision, call, demo]);
-  if (demo) return <>{children}</>;
-  const match = q.trim().toLowerCase();
-  const rows =
-    tree?.rows.filter((h) =>
-      [h.region, h.siteGroup, h.brand, h.name, h.id].some((v) => v?.toLowerCase().includes(match)),
-    ) ?? [];
+  const [tab, change] = useState<Tab>("overview"), [q, search] = useState(""), [open, setOpen] = useState<Set<string>>(new Set());
+  const [hidden, hide] = useState(false), [place, setPlace] = useState<{ site: string; room: string }>();
+  const index = useMemo(() => tree && indexTree(tree), [tree]);
+  // A narrow screen starts on the hotels, with the tree one button away.
+  useEffect(() => { if (window.matchMedia("(max-width: 1240px)").matches) hide(true); }, []);
   const hotel = tree?.rows.find((r) => r.id === details);
-  const focus = hotel ? locationOf(hotel) : details ? { ...branch, site: details } : branch;
+  const focus: Branch = details ? { unit: hotel?.unitId ?? undefined, site: details } : branch;
+  const trail = index?.path(focus.unit) ?? [];
+  // Whatever is chosen is visible in the tree.
+  const above = trail.map((u) => u.id).join();
+  useEffect(() => { if (above) setOpen((s) => new Set([...s, ...above.split(",")])); }, [above]);
   const room = place && place.site === focus.site ? place.room : undefined;
-  function choose(next: Branch) {
-    setPlace(undefined);
-    select(next);
-  }
-  const labels = [
-    focus.region,
-    focus.group,
-    focus.brand === "" ? "Unassigned" : focus.brand,
-    hotel?.name ?? (focus.site && tree?.rows.find((r) => r.id === focus.site)?.name),
-    room && "Room " + room,
-  ].filter(Boolean);
+  const choose = (next: Branch) => { setPlace(undefined); select(next); };
+  const match = q.trim().toLowerCase();
+  const only = useMemo(() => {
+    if (!match || !tree || !index) return undefined;
+    const found = new Set<string>(), up = (id?: string | null) => index.path(id).forEach((u) => found.add(u.id));
+    for (const h of tree.rows) if ([h.name, h.id, ...index.path(h.unitId).map((u) => u.name)].some((v) => v.toLowerCase().includes(match))) { found.add(h.id); up(h.unitId); }
+    for (const u of tree.units) if (u.name.toLowerCase().includes(match)) up(u.id);
+    return found;
+  }, [match, tree, index]);
   const active = !tree?.staff && (tab === "logs" || tab === "users") ? "overview" : tab;
+  const crumbs: [string, Branch][] = [["All hotels", {}], ...trail.map((u): [string, Branch] => [u.name, { unit: u.id }])];
+  if (details) crumbs.push([hotel?.name ?? name ?? details, focus]);
+  if (room) crumbs.push(["Room " + room, focus]);
+  const title = crumbs.pop()![0];
+  const head = <header className="cx-head">
+    {!demo && crumbs.length > 0 && <nav aria-label="Location"><ol className="dt-crumbs">{crumbs.map(([label, to], i) => <li key={i}><button type="button" onClick={() => choose(to)}>{label}</button></li>)}</ol></nav>}
+    <div className="fl-flex dt-title"><h1>{demo && details ? name ?? details : title}</h1><div className="fl-actions">
+      {!demo && <button type="button" className="fl-btn" aria-expanded={!hidden} onClick={() => hide(!hidden)}><PanelLeft size={17} aria-hidden /> {hidden ? "Show" : "Hide"} directory</button>}
+      {active === "overview" ? actions : <button type="button" className="fl-btn" aria-label="Refresh" onClick={refresh}><RefreshCw size={16} /></button>}</div></div>
+    {active === "overview" && sub}
+    {!demo && <nav className="cx-tabs dt-tabs" aria-label="Records">{(Object.keys(tabs) as Tab[]).filter((t) => tree?.staff || (t !== "users" && t !== "logs"))
+      .map((t) => <button type="button" key={t} aria-current={active === t ? "page" : undefined} onClick={() => change(t)}>{tabs[t]}</button>)}</nav>}
+  </header>;
+  if (demo) return <>{head}{children}</>;
   return (
     <div className="dt-layout" data-hidden={hidden}>
       {!hidden && (
-        <aside className="dt-tree">
-          <h2>
-            <Network size={18} /> Site directory
-          </h2>
-          <input
-            placeholder="Find site or brand"
-            aria-label="Search site tree"
-            type="search"
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
-          <nav aria-label="Organisation tree">
-            <button
-              className="dt-all"
-              aria-pressed={!labels.length}
-              onClick={() => {
-                search("");
-                choose({});
-              }}
-            >
-              All sites<span>{tree?.rows.length}</span>
-            </button>
-            {!tree ? (
-              <p>{tree === null ? "Couldn’t load sites." : "Loading sites…"}</p>
-            ) : !rows.length ? (
-              <p>No matching sites</p>
-            ) : (
-              <Branches
-                rows={rows}
-                branch={focus}
-                select={choose}
-                searching={!!match}
-                inside={(h) => (
-                  <SiteRooms
-                    site={h.id}
-                    call={call}
-                    place={place}
-                    revision={revision}
-                    enter={(room) => {
-                      select(locationOf(h));
-                      setPlace({ site: h.id, room });
-                      change("devices");
-                    }}
-                  />
-                )}
-              />
+        <aside className="dt-tree" aria-label="Directory">
+          <input placeholder="Find a hotel, brand or region" aria-label="Find in the directory" type="search" value={q} onChange={(e) => search(e.target.value)} />
+          <nav aria-label="Organisation">
+            <button className="dt-all" aria-pressed={!focus.unit && !focus.site} onClick={() => { search(""); choose({}); }}>All hotels<span>{tree?.rows.length}</span></button>
+            {!tree || !index ? <p>{tree === null ? "Couldn’t load the directory." : "Loading…"}</p> : only && !only.size ? <p>Nothing matches.</p> : (
+              <Branches index={index} parent={null} focus={focus} select={choose} open={open} only={only}
+                toggle={(id) => setOpen((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; })}
+                inside={(h) => <SiteRooms site={h.id} call={call} place={place} revision={revision}
+                  enter={(room) => { select({ unit: h.unitId ?? undefined, site: h.id }); setPlace({ site: h.id, room }); change("devices"); }} />} />
             )}
           </nav>
         </aside>
       )}
       <section className="dt-main">
-        <div className="dt-head">
-          <button
-            className="fl-btn"
-            aria-label="Toggle site directory"
-            aria-expanded={!hidden}
-            onClick={() => hide(!hidden)}
-          >
-            <PanelLeft size={17} />
-          </button>
-          <strong>{labels.length ? labels.join("  /  ") : "All sites"}</strong>
-          {active !== "overview" && (
-            <button className="fl-btn" aria-label="Refresh directory" onClick={refresh}>
-              <RefreshCw size={16} />
-            </button>
-          )}
-        </div>
-        <nav className="dt-tabs" aria-label="Site records">
-          {(Object.keys(tabs) as Tab[])
-            .filter((t) => tree?.staff || (t !== "users" && t !== "logs"))
-            .map((t) => {
-              const [label, Icon] = tabs[t];
-              return (
-                <button key={t} aria-pressed={active === t} onClick={() => change(t)}>
-                  <Icon size={16} />
-                  {label}
-                </button>
-              );
-            })}
-        </nav>
-        {active === "overview" ? (
-          children
-        ) : (
-          <Resources
-            key={active + JSON.stringify([focus, room])}
-            room={active === "devices" || active === "rooms" || active === "tablets" ? room : undefined}
-            branch={focus}
-            call={call}
-            kind={active}
-            revision={revision}
-            open={(h) => {
-              choose(locationOf(h));
-              change("overview");
-            }}
-          />
+        {head}
+        {active === "overview" ? children : (
+          <Resources key={active + JSON.stringify([focus, room])} room={active === "devices" || active === "rooms" || active === "tablets" ? room : undefined}
+            branch={focus} call={call} kind={active} revision={revision} open={(h) => { choose({ site: h.id }); change("overview"); }} />
         )}
       </section>
     </div>

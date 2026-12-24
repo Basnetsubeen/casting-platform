@@ -93,7 +93,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
     {editing!==null && <HotelGuestSettings initial={editing} close={()=>configure(null)} onSave={refresh}/>}
     <section className="fa">
     <div className="fl-flex">
-      <div><h1>Incident response</h1><p>Service forecasts, guest alerts and reporting gaps {result && " · Updated "+result.at.toLocaleTimeString()}</p></div>
+      <div><h1>Incident response</h1><p>Service forecasts, guest alerts and reporting gaps {result && ", updated "+result.at.toLocaleTimeString()}</p></div>
       <div className="fl-actions">
         <button type="button" className="fl-btn" onClick={refresh} aria-label="Refresh incidents"><RefreshCw size={16}/></button>
         <button className="fl-btn fl-primary" disabled={!data || !!draft || busy}

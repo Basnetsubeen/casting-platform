@@ -163,6 +163,29 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 }
 .console .page-title { font-family: inherit; font-weight: 640; }
 
+/* a long list with search, filters and things to do to several rows */
+.cx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.cx-tools > input[type="search"] { flex: 1 1 220px; max-width: 340px; }
+.cx-tools .segmented { flex-wrap: wrap; }
+.cx-tools > .btn[aria-pressed="true"] { border-color: var(--accent); background: #e0e7f6; color: #16347c; }
+.cx-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0; font-size: 14px; }
+.cx-chips + .cx-chips { margin-top: 12px; }
+.cx-chips strong { font-weight: 580; }
+.cx-chips span:not([data-plain]) { padding: 4px 10px; border: 1px solid #b9c7e6; border-radius: 5px; background: #f3f7ff; }
+.cx-chips span[data-from] { border-color: var(--line); background: #f5f5f8; color: var(--ink-soft); }
+.cx-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 14px; margin-top: 20px; }
+.cx-picks legend { grid-column: 1 / -1; }
+.cx-sort { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted); font-size: 13px; }
+.cx-sort .input { width: auto; }
+.cx-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: 14px; }
+.cx-hit { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px; cursor: pointer; }
+.cx-hit input { width: 18px; height: 18px; accent-color: var(--accent); }
+.cx-warn { display: block; color: #8a4300; font-size: 13px; font-weight: 580; }
+.cx-meter { display: grid; gap: 5px; min-width: 130px; }
+.cx-meter i { display: block; height: 5px; border-radius: 3px; background: #e3e3ec; overflow: hidden; }
+.cx-meter b { display: block; height: 100%; background: #2451bd; }
+.cx-meter[data-full="true"] b { background: #b4530a; }
+
 /* Two pieces of text in one cell never share a line without a gap. */
 .dtable td > :is(strong, .cx-open, a) + :is(small, .muted) { display: block; margin-top: 2px; }
 .dtable td { line-height: 1.4; }

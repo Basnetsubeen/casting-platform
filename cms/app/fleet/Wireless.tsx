@@ -7,7 +7,8 @@ import type { Client, Detail } from "./Dashboard";
 import "./wireless.css";
 
 type Design = Partial<Omit<PortalSettings, "hotelName" | "networkName" | "roomPlanId">>;
-type Template = Omit<Plan, "id" | "active" | "isFreePlan" | "priceCents" | "description"> & { use: "free" | "room" | "code" };
+// Prices and data allowances stay each hotel's own.
+type Template = Omit<Plan, "id" | "active" | "isFreePlan" | "priceCents" | "description" | "dataMb" | "dataPer" | "slowDownKbps" | "slowUpKbps"> & { use: "free" | "room" | "code" };
 export type Wireless = { design: Design; plans: Template[] };
 export type Snapshot = { portal: PortalSettings; plans: Plan[]; revision: number };
 export type Transition = { before: Snapshot; after: Snapshot };

@@ -302,6 +302,7 @@ enum Role {
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
   fleetGroups String[] @default([])
+  fleetUnits  String[] @default([])
   fleetSites String[] @default([])
   fleetBrands  String[] @default([])
   fleetRegions String[] @default([])
@@ -353,6 +354,12 @@ model WifiPlan {
   /// On the room bill, in the hotel's currency. 0 is free.
   priceCents      Int      @default(0)
   description     String   @default("")
+  /// Data before the speed drops, for each guest code or device. Null means no limit.
+  dataMb          Int?
+  /// DAY or STAY
+  dataPer         String   @default("DAY")
+  slowDownKbps    Int      @default(1000)
+  slowUpKbps      Int      @default(1000)
   /// The plan guests get by accepting the terms; at most one.
   isFreePlan      Boolean  @default(false)
   active          Boolean  @default(true)
@@ -374,6 +381,8 @@ model WifiCode {
   downKbps    Int?
   upKbps      Int?
   maxDevices  Int?
+  /// Instead of the plan's allowance.
+  dataMb      Int?
   validFrom   DateTime?
   validUntil  DateTime?
   firstUsedAt DateTime?
@@ -508,6 +517,30 @@ model WifiAllowedDevice {
   createdAt DateTime @default(now())
 }
 
+/// What staff set for one guest device: a speed, an allowance or a block. It outlives a sign-in.
+model WifiDeviceRule {
+  mac       String    @id
+  /// Staff name for it ("Bar till"); never a guest's name.
+  label     String    @default("")
+  downKbps  Int?
+  upKbps    Int?
+  dataMb    Int?
+  blocked   Boolean   @default(false)
+  /// No allowance and no busy hours.
+  unlimited Boolean   @default(false)
+  until     DateTime?
+  updatedBy String
+  updatedAt DateTime  @updatedAt
+}
+
+/// Equipment staff recognise on the hotel's own networks. Never a guest's device.
+model KnownDevice {
+  mac       String   @id
+  name      String
+  updatedBy String
+  updatedAt DateTime @updatedAt
+}
+
 /// Bytes per device per local day (and code; "" for accept-terms). Kept 90 days.
 model WifiUsageDaily {
   day       String
@@ -558,6 +591,19 @@ model IptvChannel {
   convert      Boolean         @default(true)
   version      Int             @default(1)
   category     String?
+  days         IptvChannelDay[]
+}
+
+/// Tune-ins and minutes for each channel and local day. No room, device or guest.
+model IptvChannelDay {
+  channelId String
+  channel   IptvChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  day       String
+  starts    Int         @default(0)
+  minutes   Int         @default(0)
+
+  @@id([channelId, day])
+  @@index([day])
 }
 
 model IptvGuideProgramme {
@@ -665,8 +711,44 @@ model SurveyResponse {
   @@unique([surveyId, stayKey])
 }
 
+enum FleetUnitKind {
+  REGION
+  CLIENT
+  BRAND
+  GROUP
+}
+
+/// One part of the organisation on the hub. Parts nest in any order.
+model FleetUnit {
+  id       String        @id
+  parentId String?
+  parent   FleetUnit?    @relation("inside", fields: [parentId], references: [id], onDelete: Restrict)
+  children FleetUnit[]   @relation("inside")
+  name     String
+  kind     FleetUnitKind
+  hotels   FleetHotel[]
+
+  @@index([parentId])
+}
+
+/// Rules for every hotel under one part of the organisation. "all" is the whole organisation.
+model FleetStandard {
+  unitId    String   @id
+  settings  Json
+  updatedBy String
+  updatedAt DateTime
+}
+
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.
+  standard String?
+  unitId String?
+  unit   FleetUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  /// Every unit above this hotel, from the top. Access limits and filters read it.
+  units  String[]   @default([])
+  @@index([unitId])
+  @@index([units], type: Gin)
   guestPolicy HotelGuestPolicy?
   journeyHours JourneyHour[]
   siteGroup String @default("Generic")
@@ -810,8 +892,46 @@ model FleetIncident {
   attempted DateTime?
   taskId String?
   status String
+  sends FleetAlertSend[]
   @@index([closed, escalated, opened])
   @@index([hotelId, service, attempted])
+}
+
+/// Who is told about which hub incidents.
+model FleetAlertRule {
+  id         String    @id @default(cuid())
+  name       String
+  enabled    Boolean
+  /// A part of the organisation, or "all".
+  unitId     String
+  topics     String[]
+  urgentOnly Boolean
+  /// email, chat or teams.
+  channel    String
+  /// Email addresses, or a web address sealed with the hub's key.
+  target     String
+  /// Incidents from before this are not sent.
+  since      DateTime
+  nextAt     DateTime
+  failures   Int       @default(0)
+  error      String?
+  sent       Int       @default(0)
+  sentAt     DateTime?
+  updatedBy  String
+  updatedAt  DateTime  @updatedAt
+  sends      FleetAlertSend[]
+}
+
+model FleetAlertSend {
+  ruleId     String
+  incidentId String
+  /// new, told or done.
+  state      String
+  rule       FleetAlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  incident   FleetIncident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@id([ruleId, incidentId])
+  @@index([state])
 }
 
 model FleetPolicy {

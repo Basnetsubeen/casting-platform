@@ -652,3 +652,22 @@ body { margin: 0; }
 .portal-block img { flex: none; width: 76px; height: 60px; object-fit: cover; border-radius: 8px; }
 .portal-block > span { display: grid; gap: 2px; min-width: 0; }
 a.portal-block:focus-visible, .portal-quiet:focus-visible, .portal-language:focus-visible { outline: 2px solid var(--brand-ink); outline-offset: 2px; }
+
+.portal-data {
+  width: 100%;
+}
+
+.portal-meter {
+  display: block;
+  height: 6px;
+  margin: 6px 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--portal-line);
+}
+
+.portal-meter i {
+  display: block;
+  height: 100%;
+  background: var(--brand-ink);
+}

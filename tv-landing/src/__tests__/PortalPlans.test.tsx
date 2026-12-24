@@ -82,3 +82,10 @@ it("shows the hotel's offers once online", async () => {
   expect(screen.getByText("This week")).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Pool/ })).toBeNull();
 });
+
+it("shows the data used, and why the internet got slower", async () => {
+  serve(config, { "/api/portal/status": [[200, { ...online, data: { usedMb: 2100, totalMb: 2000, per: "DAY", slowed: true } }]] });
+  render(<PortalView />);
+  expect(await screen.findByText("2.1 GB of 2 GB used today")).toBeTruthy();
+  expect(screen.getByText("You’re still online, at a lower speed until midnight.")).toBeTruthy();
+});

@@ -17,9 +17,9 @@ export function WithPlan({ children }: { children: (plan: Plan) => React.ReactNo
     <p role="alert">{error || "The gateway hasn’t answered."}</p><button type="button" className="btn" onClick={load}>Try again</button></>}</div></section>;
 }
 
-export function Text({ label, value, onChange, hint, placeholder, wide, mono }: { label: string; value: string; onChange: (v: string) => void; hint?: React.ReactNode; placeholder?: string; wide?: boolean; mono?: boolean }) {
+export function Text({ label, value, onChange, hint, placeholder, wide, mono, required }: { label: string; value: string; onChange: (v: string) => void; hint?: React.ReactNode; placeholder?: string; wide?: boolean; mono?: boolean; required?: boolean }) {
   return <label className={"field" + (wide ? " span-2" : "")}><span>{label}</span>
-    <input className={"input" + (mono ? " mono" : "")} value={value} placeholder={placeholder} spellCheck={false} onChange={(e) => onChange(e.target.value)} />
+    <input className={"input" + (mono ? " mono" : "")} value={value} placeholder={placeholder} spellCheck={false} required={required} onChange={(e) => onChange(e.target.value)} />
     {hint && <small className="cx-hint">{hint}</small>}</label>;
 }
 export function Num({ label, value, onChange, hint, min, max, wide }: { label: string; value?: number; onChange: (v: number) => void; hint?: React.ReactNode; min?: number; max?: number; wide?: boolean }) {

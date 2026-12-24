@@ -10,6 +10,7 @@ const threat = (sid: number) => `alert tcp $HOME_NET any -> $EXTERNAL_NET any (m
 const feed = (n: number) => Array.from({ length: n }, (_, i) => threat(2_000_001 + i)).join("\n");
 const blockNetflix = { networks: { port2: { mode: "block", apps: ["netflix"], sites: [] } } };
 
+let hits = "", counters = "", google: string[] = [], registry: string[] = [];
 let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, up: Set<string>, inspector: Inspector;
 const make = () => new Inspector({
   run: async (cmd, args) => {
@@ -17,10 +18,11 @@ const make = () => new Inspector({
     calls.push(line);
     const code = fail?.test(line) || (line.includes("is-active") && !args.slice(2).every((u) => up.has(u))) ? 1 : 0;
     if (!code && cmd === "systemctl") for (const unit of args.slice(1)) /^(re)?start$/.test(args[0]) ? up.add(unit) : args[0] === "stop" && up.delete(unit);
-    const stdout = cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "";
+    const stdout = hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "";
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
-}, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, cpus: 4 });
+}, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, cpus: 4,
+  leastBlocks: 2, registry: async () => (async function* () { if (!registry.length) throw Error("offline"); yield* registry; })(), resolve: async () => google });
 const ran = (what: string) => calls.filter((c) => c.includes(what)).length;
 const firewall = () => readFileSync(path.join(dir, "security.nft"), "utf8");
 const stats = (reload = "first") => JSON.stringify({ event_type: "stats", stats: { decoder: { pkts: 10, bytes: 1000 }, ips: { blocked: 1 }, detect: { engines: [{ last_reload: reload, rules_loaded: 5, rules_failed: 0 }] } } });
@@ -28,6 +30,7 @@ const alert = (over: object = {}, inner: object = {}) => JSON.stringify({ event_
   alert: { action: "blocked", signature_id: 2_000_001, signature: "ET MALWARE T", category: "A Network Trojan was detected", metadata: { signature_severity: ["Major"], confidence: ["High"] }, ...inner } });
 
 beforeEach(async () => {
+  hits = counters = ""; google = ["216.239.38.120"]; registry = ["2|nro|header", "ripencc|XA|ipv4|203.0.113.0|128|20200101|allocated|x", "ripencc|XA|ipv4|203.0.113.128|128|20200101|assigned|x", "apnic|XB|ipv4|198.51.100.0|256|20200101|assigned|x", "iana|ZZ|ipv4|0.0.0.0|256|20200101|reserved|x"];
   dir = mkdtempSync(path.join(tmpdir(), "sec-")); calls = []; fail = null; now = 1_800_000_000_000; rules = feed(6000); downloads = 0; up = new Set();
   ports = [{ role: "WAN", interfaceName: "port1" }, { role: "HOTSPOT", interfaceName: "port2", subnet: "10.10.20.0/24" }];
   inspector = make();
@@ -71,6 +74,20 @@ describe("applying a policy", () => {
     expect(readFileSync(live, "utf8")).toBe(before);
     expect(ran("security-engine")).toBe(0);
     expect(inspector.status().error).toMatch(/kept/);
+  });
+  test("head office's rules apply without touching the hotel's own, and come off again", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle();
+    await inspector.setStandard({ guests: { apps: ["tiktok"] } }); await inspector.idle();
+    const live = () => readFileSync(path.join(dir, "engine/apps.rules"), "utf8");
+    expect(live()).toContain("tiktok\\.com"); expect(live()).toContain("netflix\\.com");
+    expect(inspector.status()).toMatchObject({ policy: { networks: { port2: { apps: ["netflix"] } } }, standard: { guests: { apps: ["tiktok"] } } });
+    // Kept across a restart, and sending the same thing again does nothing.
+    inspector = make(); await inspector.start(); calls = [];
+    await inspector.setStandard({ guests: { apps: ["tiktok"] } }); await inspector.idle();
+    expect(ran("security-engine")).toBe(0);
+    await inspector.setStandard({}); await inspector.idle();
+    expect(live()).not.toContain("tiktok\\.com");
+    expect(live()).toContain("netflix\\.com");
   });
   test("turning everything off frees traffic before stopping the engine", async () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle(); calls = [];
@@ -279,5 +296,59 @@ describe("SSL inspection", () => {
     expect(tls.counts).toEqual({ port5: { inspected: 1, bypassed: 1, refused: 2 } });
     await inspector.persist();
     expect(readFileSync(path.join(dir, "state.json"), "utf8")).not.toMatch(/files\.example|bank\.example|guest\.example/);
+  });
+});
+
+describe("countries, safe search and decoys", () => {
+  const names = () => readFileSync(path.join(dir, "names/hosts/search"), "utf8");
+  test("blocks a country both ways without starting the engine, and joins neighbouring blocks", async () => {
+    await inspector.setPolicy({ countries: ["XA"] }); await inspector.idle(); await new Promise((r) => setTimeout(r, 50)); await inspector.idle();
+    expect(firewall()).toContain("elements = { 203.0.113.0-203.0.113.255 }");
+    expect([ran("start security-engine"), inspector.status().state]).toEqual([0, "off"]);
+    counters = JSON.stringify({ nftables: [{ counter: { name: "country_in", packets: 4 } }, { counter: { name: "country_out", packets: 2 } }] });
+    await inspector.tick();
+    expect(inspector.status().countries).toMatchObject({ stopped: { in: 4, out: 2 }, error: null });
+  });
+  test("says so when the country list can't be fetched, and doesn't pretend to block", async () => {
+    registry = [];
+    await inspector.setPolicy({ countries: ["XA"] }); await inspector.idle(); await new Promise((r) => setTimeout(r, 20));
+    expect(firewall()).not.toContain("countries");
+    expect(inspector.status().countries).toMatchObject({ updated: null, error: expect.stringMatching(/aren’t blocked yet/) });
+  });
+  test("locks search on guest networks only, by exact name, and unlocks it again", async () => {
+    await inspector.setPolicy({ safeSearch: { search: true, youtube: "strict" } }); await inspector.idle();
+    expect(names()).toContain("216.239.38.120 www.google.com.au\n");
+    expect(names()).toContain("216.239.38.120 www.youtube.com\n");
+    expect(names()).not.toMatch(/ (google\.com|mail\.google\.com)$/m);
+    expect(firewall()).toMatch(/iifname \{ "port2" \} meta l4proto \{ tcp, udp \} th dport 53 redirect/);
+    expect(ran("HUP dnsmasq")).toBeGreaterThan(0);
+    await inspector.setPolicy({}); await inspector.idle();
+    expect(names().trim()).toBe("");
+    expect(firewall()).not.toContain("redirect");
+  });
+  test("names what it couldn't lock", async () => {
+    google = [];
+    await inspector.setPolicy({ safeSearch: { search: true } }); await inspector.idle();
+    expect(inspector.status().safeSearch).toEqual({ on: true, missing: ["forcesafesearch.google.com", "strict.bing.com", "safe.duckduckgo.com"] });
+  });
+  const touch = (...ports: number[]) => JSON.stringify({ nftables: [{ metainfo: {} }, { set: { name: "decoy_hits", elem: ports.map((p) => ({ elem: { val: { concat: ["02:00:00:00:00:50", "10.10.20.50", "10.10.20.5", p] }, timeout: 300 } })) } }] });
+  test("reports a device that calls the decoy, and isolates only one that scans it", async () => {
+    await inspector.setPolicy({ autoIsolate: true, decoys: { port2: "10.10.20.5" } }); await inspector.idle();
+    expect(ran("ip addr replace 10.10.20.5/32 dev port2")).toBe(1);
+    hits = touch(80); await inspector.tick();
+    expect(inspector.events().threats).toMatchObject([{ category: "Decoy", count: 1, device: { ip: "10.10.20.50", mac: "02:00:00:00:00:50" }, remote: "10.10.20.5" }]);
+    expect(inspector.status().isolated).toEqual([]);
+    hits = touch(22, 80, 443); await inspector.tick();
+    expect(inspector.events().threats).toHaveLength(1);
+    expect(inspector.status().isolated).toMatchObject([{ mac: "02:00:00:00:00:50", by: "automatic" }]);
+    expect(firewall()).toContain("02:00:00:00:00:50 timeout");
+    hits = ""; await inspector.setPolicy({}); await inspector.idle();
+    expect(ran("ip addr del 10.10.20.5/32 dev port2")).toBe(1);
+  });
+  test("refuses a decoy that a device could be using", async () => {
+    ports = [ports[0], { ...ports[1], pool: { start: "10.10.20.10", end: "10.10.20.200" } }]; await inspector.tick();
+    for (const [ip, why] of [["10.10.20.1", /gateway/], ["10.10.30.5", /inside/], ["10.10.20.99", /given out/], ["10.10.20.255", /inside/]] as const)
+      await expect(inspector.setPolicy({ decoys: { port2: ip } })).rejects.toThrow(why);
+    await expect(inspector.setPolicy({ decoys: { port9: "10.10.20.5" } })).rejects.toThrow(/Unknown network/);
   });
 });
