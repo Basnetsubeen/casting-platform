@@ -95,7 +95,8 @@ export const PRODUCTS: Product[] = [
         { id: "areas", label: "Service areas", note: "Give rooms, meeting rooms and public areas their own networks, sign-in page, plans and codes.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
         { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
-        { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass conference" },
+        { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass" },
+        { id: "events", label: "Meetings and events", note: "A week of conferences and parties. Each gets its own Wi-Fi that opens and closes with it.", perm: GUESTS, words: "conference meeting room calendar booking function diary banquet poster" },
       ] },
       { label: "Billing", pages: [
         { id: "charges", label: "Room charges", note: "Wi-Fi and room orders, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
@@ -148,6 +149,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "The network now, or at any time in the last day.", perm: NET, words: "network map live topology diagram" },
       { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
+      { id: "equipment", label: "Switches and access points", note: "What works, what is faulty, and which socket every device is plugged into.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
       { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
       { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },
@@ -162,7 +164,11 @@ export const PRODUCTS: Product[] = [
     id: "system", label: "System", icon: "configuration",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"], words: "management" }] },
-      { pages: [{ id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary sla uptime availability statistics month" }] },
+      { label: "Reports", pages: [
+        { id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary statistics month" },
+        { id: "availability", label: "Availability", note: "How much of the time each service, switch and access point worked, against its target.", perm: "system.view", words: "sla slo uptime downtime target service level" },
+        { id: "reports", label: "Scheduled reports", note: "Reports emailed every day, week or month to the people you choose.", perm: "config.manage", words: "email weekly daily manager summary" },
+      ] },
       { pages: [
         { id: "timeline", label: "What happened", note: "Security, internet, TV, casting, guests and staff on one line of time.", perm: "system.view", words: "timeline events log history incident investigate" },
         { id: "automations", label: "Automations", note: "When something happens in one product, act in another.", perm: "config.manage", words: "automation rules trigger playbook soar response webhook workflow stitch" },

@@ -8,6 +8,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { mbps } from "../wifi/shared";
+import { plugged, usePlugged } from "./Equipment";
 import { useGateway } from "./GatewayProvider";
 import { Open, Panel, Pick, Table, Text, WithPlan } from "./kit";
 
@@ -36,6 +37,7 @@ function Devices() {
   const security = usePoll<Security>("/api/security" + q, 30_000), traffic = usePoll<Traffic>("/api/security/traffic", 30_000);
   const [find, setFind] = useState(""), [net, setNet] = useState(""), [sort, setSort] = useState<"all" | Sort>("all"), [shown, more] = useState(PAGE), [picked, pick] = useState<string[]>([]);
   const [editing, edit] = useState<Row | null>(null), [name, setName] = useState(""), [busy, setBusy] = useState(false), [note, say] = useState<{ text: string; bad?: boolean }>();
+  const socket = usePlugged(editing?.mac);
   if (!heard) return <Panel title="Devices"><div className="empty">{heard === null ? <p role="alert">The gateway can’t say what is connected right now.</p> : "Loading…"}</div></Panel>;
 
   const by = <T extends { mac?: string }>(list: T[] | null | undefined) => new Map((list ?? []).flatMap((v) => (v.mac ? [[v.mac.toLowerCase(), v] as const] : [])));
@@ -80,7 +82,7 @@ function Devices() {
       {list.length > shown && <div className="cx-tools"><span className="cx-hint">{shown} of {list.length.toLocaleString()}</span><span className="cx-grow" /><button type="button" className="btn btn-sm" onClick={() => more(shown + PAGE)}>Show more</button></div>}
     </section>
     {editing && <Drawer title={editing.name} onClose={() => edit(null)}>
-      <dl className="facts">{[["Network", nameOf(d, editing.net)], ["IP address", editing.address], ["MAC address", editing.mac], ["About", editing.about]].map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <dl className="facts">{[["Network", nameOf(d, editing.net)], ["IP address", editing.address], ["MAC address", editing.mac], ["About", editing.about], ...(socket ? [["Plugged into", plugged(socket)]] : [])].map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role="alert">{note.text}</p>}
       {(editing.sort === "unknown" || editing.named) && <form onSubmit={(e) => { e.preventDefault(); void run(() => post("/api/network/known-devices", { devices: [{ mac: editing.mac, name }] }), `Saved as ${name.trim()}.`); }}>
         <Text label="Name" value={name} onChange={setName} required placeholder="Bar till" hint={madeUp(editing.mac) ? "This device made up its address, so the name may stop matching when it changes." : "Name it if it belongs to the hotel. It then stops showing as not recognised."} />

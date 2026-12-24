@@ -2,11 +2,12 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `one-platform` joins the products: [one line of time, automations, a live network map](CONSOLE.md#what-happened), and a [security rating, policy review and 90 days of stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic). Migrate hotel databases first, and update the hub before the hotels: an older hub refuses reports that carry a rating.
+- Branch `network-equipment` adds [switches and access points, meetings and events, availability and scheduled reports](CONSOLE.md#switches-and-access-points), [availability across hotels](FLEET.md#availability-across-hotels) and a line per app. It adds the `net-snmp` package to `device-manager`. Migrate hotel databases first, and update the hub before the hotels.
+- PR #31 (`one-platform`, merged) joins the products: [one line of time, automations, a live network map](CONSOLE.md#what-happened), and a [security rating, policy review and 90 days of stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic). Migrate hotel databases first, and update the hub before the hotels: an older hub refuses reports that carry a rating.
 - PR #28 (`console-design`, merged) rebuilt the console menu and added the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
 - PR #30 (`advanced-platform`, merged) added [history, a live casting wall, casting rules, live TV pause and a monthly report](CONSOLE.md#history-on-every-overview), and one-to-one addresses. Migrate hotel and hub databases first. Deploy the hub before the hotels.
 - PR #29 (`fleet-organisation`, merged) added the hub's [tree, standards, device search and alert rules](FLEET.md#regions-clients-brands-and-hotels), and at the hotel [data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures](CONSOLE.md#speed-and-data-for-guests). Migrate hub and hotels. Update the hub first. The new TV app is needed for the PIN and viewing figures.
@@ -86,6 +87,11 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - dnsmasq applies only the closest matching `nftset` line to a name. List every set on each name's line, including the sets of its parent names.
+- `registerMonitor` runs its last argument after every round. Service records, alert email and scheduled reports all hang on it, so a slow or throwing step there delays the others.
+- `nameSet` exists in both `network-config-service` and `portal-service`, because one makes the firewall set and the other fills it. Both tests pin the same name.
+- `cms/app/lib/app-catalog.json` must match `security-service/src/catalog.ts`, names included. `standard.test.ts` checks it.
+- Reading a switch twice within ten seconds keeps the last speed. A shorter gap gave speeds above the socket's own.
+- Pages that refresh add a `v=` field to the address. A new GET route must not refuse unknown fields.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).
 
 - Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
@@ -97,6 +103,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-25: Added switch monitoring, events, availability targets, scheduled reports and app line rules.
 - 2026-12-24: Merged PRs #28 to #30. Added the rating, timeline, automations, traffic history and live map.
 - 2026-12-24: Added the hub tree, standards, device search and alert rules, and hotel channel packages, line history and connected devices.
 - 2026-12-24: Added the TV headend, service areas, SSL inspection, room orders and lobby screens (`console-design`).

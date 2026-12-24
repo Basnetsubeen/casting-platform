@@ -19,7 +19,10 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **DHCP options** (Network → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device.
 - **Policies** are checked from top to bottom and the first match decides. Networks stay closed to each other unless a policy opens them.
 - **Source NAT** (Security → NAT and port forwarding) sends a network out from its own public address.
-- **SD-WAN** chooses which internet line a network or service uses. A rule can fall back to another line or never leave the chosen one. It needs two or more internet lines.
+- **SD-WAN** chooses which internet line a network or service uses. A rule can fall back to another line or never leave the chosen one. It needs two or more internet lines. On a guest network a rule can name apps and websites, such as films on the cheaper line. The guest DNS learns their addresses as devices look them up, so:
+  - an app rule always falls back to another line, and takes up to five minutes to act fully after a network change
+  - a device that uses its own private DNS is not matched
+  - two apps that share an address use the same line
 - **VPN** uses WireGuard on UDP 51821. Create one profile for each person and device, and choose the networks it can reach. The private key is shown once. **Linked sites** join another hotel or a head office. IPsec and shared-key VPNs are not supported.
 - **Pre-login HTTPS passthrough** permits TCP 443 to explicit public IPv4 addresses on the guest WAN path before authentication. Leave it blank unless a dedicated endpoint is needed. Shared IPs permit access to all services on that address and port, outside plan limits. This does not open other room networks. Wi-Fi plans and per-device shaping still govern authenticated clients.
 - **Routing** can distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.

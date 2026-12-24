@@ -372,6 +372,56 @@ enum WifiCodeKind {
   SHARED
 }
 
+/// How one service did on one day of the hotel's own time, counted in 30-second checks. Slow still counts as up.
+model ServiceDay {
+  day     String
+  service String
+  name    String
+  up      Int    @default(0)
+  down    Int    @default(0)
+  unknown Int    @default(0)
+
+  @@id([day, service])
+}
+
+/// A report that is emailed every day, week or month.
+model ReportPlan {
+  id         String    @id @default(cuid())
+  name       String    @unique
+  /// day, week or month
+  every      String
+  weekday    Int       @default(1)
+  hour       Int       @default(7)
+  sections   String[]
+  recipients String[]
+  on         Boolean   @default(true)
+  /// The day the last finished period ended. It never sends the same one twice.
+  done       String
+  tries      Int       @default(0)
+  tryAt      DateTime?
+  sentAt     DateTime?
+  error      String?
+}
+
+/// A conference or party with its own Wi-Fi code, for as long as it lasts.
+model Meeting {
+  id          String   @id @default(cuid())
+  title       String
+  /// Where it is, as guests read it on the lobby screens.
+  place       String   @default("")
+  startsAt    DateTime
+  endsAt      DateTime
+  /// How long before the start the code begins to work.
+  openMinutes Int      @default(30)
+  /// Holds the plan, areas, devices and speed.
+  codeId      String   @unique
+  onScreens   Boolean  @default(true)
+  createdBy   String
+  createdAt   DateTime @default(now())
+
+  @@index([endsAt])
+}
+
 /// Access code. GUEST: clock starts at first use. SHARED: valid between two dates.
 model WifiCode {
   id          String       @id @default(cuid())
@@ -1055,6 +1105,8 @@ model ScreenShow {
   items   Json
   ticker  String?
   clock   Boolean       @default(true)
+  /// Shows today's events between the pictures.
+  events  Boolean       @default(false)
   screens LobbyScreen[]
 }
 

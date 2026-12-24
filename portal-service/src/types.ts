@@ -13,7 +13,10 @@ export interface DhcpPool {
   options?: { code: number; value: string }[];
   reserved?: { name: string; mac: string; address: string }[];
 }
+/** A line rule of network-config-service. Only the ones that name websites concern this service. */
+export interface LineRule { sites?: string[] }
 export interface GuestNet {
+  lineSites?: string[][];
   extras?: Pick<DhcpPool, "domain" | "options" | "reserved">;
   ifb?: string;
   wanIfs?: string[];
@@ -40,6 +43,7 @@ export interface AllowEntry {
 }
 
 export interface PortRoleEntry {
+  lineSites?: string[][];
   qos?: QoS;
   role: string;
   preAuthHttps?: string[];

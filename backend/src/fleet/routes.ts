@@ -5,6 +5,7 @@ import { registerGateways } from "./assistant.js";
 import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
 import { readCasting, searchCasting } from "./casting.js";
+import { readUptime, searchUptime } from "./uptime.js";
 import { registerFleetTrends, saveUsage } from "./trends.js";
 import { detailJourneys, journeySearch, listJourneys } from "./journeys.js";
 import { readQuality, searchQuality } from "./quality.js";
@@ -233,6 +234,10 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if(!filters.success) return reply.badRequest("Invalid casting filters.");
     return readCasting(db,req.account!,filters.data);
   });
+  app.get("/api/fleet/uptime", read, async (req, reply) => {
+    const filters = searchUptime.safeParse(req.query);
+    return filters.success ? readUptime(db, req.account!, filters.data) : reply.badRequest("Invalid availability filters.");
+  });
   registerSupport(app,db,guard(true),guard(false));
   registerSecurity(app, db, guard(false));
   registerGateways(app, db, guard(false));
@@ -270,8 +275,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const current = sec && +received-sec.at <= 90000 && sec.at <= +received+10000;
       const scored = parsed.data.casting ? { ...scores.healthReport, casting: { ...parsed.data.casting,
         ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scores.healthReport;
+      const known = parsed.data.uptime ? { ...scored, uptime: { ...parsed.data.uptime, ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scored;
       const gate = parsed.data.gateway;
-      const withGateway = gate && +received-gate.at <= 90000 && gate.at <= +received+10000 ? { ...scored, gateway: gate } : scored;
+      const withGateway = gate && +received-gate.at <= 90000 && gate.at <= +received+10000 ? { ...known, gateway: gate } : known;
       const reportBase = current ? { ...withGateway, security: sec } : withGateway;
       const baseHealth=recent ? {...reportBase,quality:{...sample,
         ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
@@ -312,7 +318,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
     if ("standards" in updated) reply.header("x-standards", updated.standards);
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

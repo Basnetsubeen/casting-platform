@@ -20,10 +20,12 @@
     "@fastify/sensible": "^6.0.3",
     "fastify": "^5.0.0",
     "multicast-dns": "^7.2.5",
+    "net-snmp": "^3.29.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/multicast-dns": "^7.2.4",
+    "@types/net-snmp": "^3.23.0",
     "@types/node": "^22.7.5",
     "tsx": "^4.19.1",
     "typescript": "^5.6.2",

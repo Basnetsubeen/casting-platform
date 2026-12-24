@@ -11,7 +11,7 @@ export type Level = (typeof LEVELS)[number];
 export type Product = "security" | "gateway" | "tv" | "casting" | "guests" | "system";
 /** Everything that can happen, from every product, and who may see it. */
 export const KINDS = {
-  alert: "system.view", "alert.cleared": "system.view", threat: "network.manage", "device.unknown": "network.manage", "line.down": "network.manage", "line.up": "network.manage",
+  alert: "system.view", "alert.cleared": "system.view", threat: "network.manage", "device.unknown": "network.manage", "line.down": "network.manage", "line.up": "network.manage", "equipment.down": "devices.view", "equipment.up": "devices.view", "equipment.restarted": "devices.view",
   "device.offline": "devices.view", "device.online": "devices.view", "device.action": "devices.view", "guest.arrived": "guests.manage", "guest.left": "guests.manage", "guest.request": "guests.manage", "guest.order": "guests.manage",
   "signin.failed": "network.manage", change: "users.manage",
 } as const satisfies Record<string, Permission>;
@@ -31,10 +31,11 @@ export interface HotelEvent {
 
 type DmEvent = { id: string; at: string; deviceId?: string; level: "info" | "warn" | "error"; type: string; message: string };
 type DmDevice = { id: string; name: string; platform: string; castBuiltIn?: boolean; roomNumber?: string; mac?: string };
+type Gear = { id: string; at: number; kind: "down" | "up" | "restarted"; equipment: string; name: string; minutes?: number };
 type Line = { id: string; day: (number | null)[][] };
 export interface EventSources {
   security: (path: string) => Promise<unknown>; gateway: (path?: string) => Promise<unknown>; lines: () => Promise<{ lines: Line[] }>;
-  devices: () => Promise<DmDevice[]>; deviceEvents: () => Promise<DmEvent[]>;
+  devices: () => Promise<DmDevice[]>; deviceEvents: () => Promise<DmEvent[]>; equipment: () => Promise<Gear[]>;
 }
 const threatRow = z.looseObject({ sid: z.number(), at: z.number(), last: z.number(), count: z.number(), title: z.string(), category: z.string(), severity: z.string(), blocked: z.boolean(), outgoing: z.boolean(), network: z.string(),
   device: z.looseObject({ ip: z.string(), mac: z.string().nullish() }), remote: z.string(), port: z.number().nullable(), host: z.string().nullish() });
@@ -77,6 +78,8 @@ export function registerEvents(app: FastifyInstance, db: PrismaClient, from: Eve
         return [{ id: "device:" + e.id, at: Date.parse(e.at), kind, product: d.platform === "chromecast" || d.castBuiltIn ? "casting" : "tv", level: kind === "device.offline" ? "medium" : "info", title: `${d.name}: ${e.message}`, room: d.roomNumber, device: { id: d.id, name: d.name, mac: d.mac?.toLowerCase() } }];
       });
     } },
+    { name: "Switches and access points", kinds: ["equipment.down", "equipment.up", "equipment.restarted"], read: async () => (await from.equipment()).map((e) => ({ id: "equipment:" + e.id, at: e.at, kind: `equipment.${e.kind}` as const, product: "gateway", level: e.kind === "down" ? "high" : e.kind === "up" ? "info" : "medium",
+      title: e.name + (e.kind === "down" ? " stopped answering" : e.kind === "up" ? " is back" : " restarted"), detail: e.minutes ? `It was away for ${e.minutes} ${e.minutes === 1 ? "minute" : "minutes"}.` : undefined, device: { id: e.equipment, name: e.name } })) },
     { name: "New devices", kinds: ["device.unknown"], read: async (at) => (await db.deviceSighting.findMany({ where: { firstSeen: at, baseline: false }, orderBy: { firstSeen: "desc" }, take: MAX })).map((s) => ({ id: "seen:" + s.mac + ":" + +s.firstSeen, at: +s.firstSeen, kind: "device.unknown", product: "security", level: "medium", title: "A device nobody named joined a hotel network", detail: `${s.address}, ${s.mac}`, network: s.network, outgoing: true, device: { mac: s.mac, ip: s.address } })) },
     { name: "Guests", kinds: ["guest.arrived", "guest.left"], read: async (at) => (await db.pmsEvent.findMany({ where: { at, result: "APPLIED", type: { in: ["checkIn", "checkOut"] } }, orderBy: { at: "desc" }, take: MAX })).map((e) => ({ id: "pms:" + e.id, at: +e.at, kind: e.type === "checkIn" ? "guest.arrived" : "guest.left", product: "guests", level: "info", title: e.type === "checkIn" ? "A guest checked in" : "A guest checked out", room: e.room ?? undefined })) },
     { name: "Guest requests", kinds: ["guest.request"], read: async (at) => (await db.roomRequest.findMany({ where: { createdAt: at, source: { not: "automation" } }, include: { room: { select: { roomNumber: true } } }, orderBy: { createdAt: "desc" }, take: MAX })).map((r) => ({ id: "request:" + r.id, at: +r.createdAt, kind: "guest.request", product: "guests", level: "info", title: r.title, room: r.room.roomNumber })) },

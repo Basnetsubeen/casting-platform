@@ -11,7 +11,7 @@ import { when } from "../wifi/shared";
 import s from "./screens.module.css";
 
 type Item = { mediaId: string; seconds: number };
-type Show = { id: string; name: string; items: Item[]; ticker: string | null; clock: boolean };
+type Show = { id: string; name: string; items: Item[]; ticker: string | null; clock: boolean; events: boolean };
 type Slot = { days: number[]; from: number; to: number; showId: string };
 type Screen = { id: string; name: string; showId: string | null; schedule: Slot[]; paired: boolean; lastSeen: string | null; playing: string | null };
 type Media = { id: string; title: string; type: string; uploaded: boolean; url: string };
@@ -30,7 +30,7 @@ export default function Screens() {
   const { screens, shows, alert } = data, media = (library?.items ?? []).filter((m) => m.uploaded && (m.type === "IMAGE" || m.type === "VIDEO"));
   const showName = (id: string | null | undefined) => shows.find((x) => x.id === id)?.name ?? "Nothing";
   const saveScreen = async () => { const { id, name, showId, schedule } = screen!; if (await act(id ? "PUT" : "POST", "/api/screens" + (id ? "/" + id : ""), { name, showId: showId || null, schedule }, "Saved. The screen follows within half a minute.")) setScreen(null); };
-  const saveShow = async () => { const { id, name, items, ticker, clock } = show!; if (await act(id ? "PUT" : "POST", "/api/screen-shows" + (id ? "/" + id : ""), { name, items, ticker: ticker?.trim() || null, clock }, "Saved. Screens playing it follow within half a minute.")) setShow(null); };
+  const saveShow = async () => { const { id, name, items, ticker, clock, events } = show!; if (await act(id ? "PUT" : "POST", "/api/screen-shows" + (id ? "/" + id : ""), { name, items, ticker: ticker?.trim() || null, clock, events: !!events }, "Saved. Screens playing it follow within half a minute.")) setShow(null); };
   const remove = async (path: string, name: string, close: () => void) => { if (confirm(`Delete “${name}”?`) && await act("DELETE", path, undefined, "Deleted.")) close(); };
   const connect = async (x: Screen) => { const r = await act<{ code: string; codeUntil: string }>("POST", `/api/screens/${x.id}/code`, {}); if (r) setCode({ name: x.name, ...r }); };
   const items = show?.items ?? [], setItems = (next: Item[]) => setShow({ ...show, items: next });
@@ -57,13 +57,14 @@ export default function Screens() {
     {show && <Drawer title={show.id ? "Edit show" : "New show"} onClose={() => setShow(null)}><Said said={said} />
       <div className="form-grid"><Text label="Name" wide value={show.name ?? ""} onChange={(name) => setShow({ ...show, name })} placeholder="Lobby daytime" />
         <Text label="Moving line along the bottom (optional)" wide value={show.ticker ?? ""} onChange={(ticker) => setShow({ ...show, ticker: ticker.slice(0, 300) })} />
+        <Tick label="Show today’s events" hint="A list of what is on and where, from Guest gateway, Meetings and events." checked={!!show.events} onChange={(events) => setShow({ ...show, events })} />
         <Tick label="Show the time" checked={show.clock ?? true} onChange={(v) => setShow({ ...show, clock: v })} />
         <Pick label="Add from the media library" wide value="" none={library === null ? "The library can’t be read" : media.length ? "Choose a picture or video" : "Upload pictures or videos to the media library first"} options={media.map((m) => [m.id, m.title + (m.type === "VIDEO" ? " (video)" : "")])} onChange={(id) => id && setItems([...items, { mediaId: id, seconds: 10 }])} /></div>
       <ol className={s.items} style={{ marginTop: 16 }}>{items.map((it, i) => { const m = media.find((x) => x.id === it.mediaId), name = m?.title ?? "Removed from the library"; return <li key={i} className={s.item}>
         {m?.type === "IMAGE" ? <img src={fileUrl(m)} alt="" /> : <span data-kind>{m ? "Video" : "Missing"}</span>}
         <div><p>{name}</p>{m?.type === "IMAGE" ? <label className="cx-hint">For <input className="input" style={{ width: 70, display: "inline-block" }} type="number" min={3} max={600} aria-label={"Seconds for " + name} value={it.seconds} onChange={(e) => setItems(items.map((x, n) => (n === i ? { ...x, seconds: Number(e.target.value) } : x)))} /> seconds</label> : <small className="cx-hint">Plays to the end</small>}</div>
         <div className="cx-buttons"><button type="button" className="btn btn-sm" disabled={!i} aria-label={"Move " + name + " up"} onClick={() => swap(i, i - 1)}>Up</button><button type="button" className="btn btn-sm" disabled={i === items.length - 1} aria-label={"Move " + name + " down"} onClick={() => swap(i, i + 1)}>Down</button><button type="button" className="btn btn-sm btn-danger" aria-label={"Remove " + name} onClick={() => setItems(items.filter((_, n) => n !== i))}>Remove</button></div></li>; })}</ol>
-      <div className="cx-actions">{show.id && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => remove("/api/screen-shows/" + show.id, show.name!, () => setShow(null))}>Delete</button>}<span className="cx-grow" /><button type="button" className="btn btn-primary" disabled={busy || !show.name?.trim() || !items.length} onClick={saveShow}>Save</button></div></Drawer>}
+      <div className="cx-actions">{show.id && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => remove("/api/screen-shows/" + show.id, show.name!, () => setShow(null))}>Delete</button>}<span className="cx-grow" /><button type="button" className="btn btn-primary" disabled={busy || !show.name?.trim() || (!items.length && !show.events)} onClick={saveShow}>Save</button></div></Drawer>}
 
     {screen && <Drawer title={screen.id ? "Edit screen" : "New screen"} onClose={() => setScreen(null)}><Said said={said} />
       <div className="form-grid"><Text label="Name" value={screen.name ?? ""} onChange={(name) => setScreen({ ...screen, name })} placeholder="Lobby, by the lifts" /><Pick label="Usually plays" value={screen.showId ?? ""} none="Nothing" options={shows.map((x) => [x.id, x.name])} onChange={(showId) => setScreen({ ...screen, showId })} /></div>

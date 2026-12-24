@@ -8,6 +8,7 @@ export type ProductId = keyof typeof PRODUCT;
 /** Everything that can set off an automation, in the order staff read it. */
 export const KINDS = {
   threat: "A threat is found", "device.unknown": "An unknown device joins a hotel network", "line.down": "An internet line stops", "line.up": "An internet line works again",
+  "equipment.down": "A switch or access point stops answering", "equipment.up": "A switch or access point comes back", "equipment.restarted": "A switch or access point restarts",
   "device.offline": "A TV or Chromecast goes offline", "device.online": "A TV or Chromecast comes back", "device.action": "Someone controls a TV or Chromecast", alert: "A fault starts", "alert.cleared": "A fault ends",
   "guest.arrived": "A guest checks in", "guest.left": "A guest checks out", "guest.request": "A guest asks for something", "guest.order": "A guest orders", "signin.failed": "A console sign-in fails", change: "Staff change a setting",
 } as const;
@@ -19,6 +20,7 @@ export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): str
   if (e.kind === "threat") return "/security/threats";
   if (e.kind === "device.unknown") return "/network/connected";
   if (e.kind === "line.down" || e.kind === "line.up") return "/network/lines";
+  if (e.kind.startsWith("equipment.")) return "/network/equipment" + (e.device?.id ? "?id=" + encodeURIComponent(e.device.id) : "");
   if (e.kind.startsWith("device.")) return "/rooms/devices" + (e.device?.id ? "?device=" + encodeURIComponent(e.device.id) : "");
   if (e.kind === "guest.order") return "/rooms/orders";
   if (e.kind === "guest.request") return "/rooms/requests";

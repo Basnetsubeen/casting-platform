@@ -83,6 +83,12 @@ With 1,000 made-up hotels and 1.44 million readings on a laptop, every chart and
 
 Hotels send daily counts only, never rooms, guests, devices or titles. Upgrade the hub first; reporters add the section once the hub accepts it. Each hotel needs migration `20261223120000_cast_stay`. Sessions from before it are not counted as casting stays.
 
+## Availability across hotels
+
+**Fleet → Operations → Availability** shows which hotels met their own [targets](CONSOLE.md#availability-and-scheduled-reports) over the last 30 days, which switches or access points are down, and which service most often missed its target. A service that fails at several hotels points at the service, not at one hotel.
+
+Hotels send the eight worst parts and counts. Names of equipment are included, addresses and serial numbers are not. A hotel with no current report is left out of every total. Upgrade the hub first.
+
 ## Launch a hub
 
 1. Use a separate database, origin, signing key and admin account for the hub. The standalone Compose project provides a dedicated PostgreSQL volume. Back it up independently of the hotel appliances. Supply these values through your deployment secret store or a restricted environment file outside version control.

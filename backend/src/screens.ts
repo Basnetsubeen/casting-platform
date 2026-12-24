@@ -5,13 +5,14 @@ import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { requirePermission } from "./auth.js";
 import { fromGuestWifi } from "./guest-network.js";
+import { eventsToday } from "./meetings.js";
 import { hashToken } from "./guest-services/token.js";
 import { zodMessage } from "./zod-message.js";
 
 const id = z.string().min(1).max(80), minute = z.number().int().min(0).max(1439);
 const name = z.string().trim().min(1, "Enter a name").max(60);
 const show = z.object({
-  name, ticker: z.string().trim().max(300).nullable(), clock: z.boolean(),
+  name, ticker: z.string().trim().max(300).nullable(), clock: z.boolean(), events: z.boolean().default(false),
   items: z.array(z.object({ mediaId: id, seconds: z.number().int().min(3).max(600) }).strict()).max(100),
 }).strict();
 const slot = z.object({ days: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day").max(7), from: minute, to: minute, showId: id }).strict();
@@ -148,6 +149,6 @@ export function registerScreens(app: FastifyInstance, db: PrismaClient) {
     if (!s.lastSeen || now.getTime() - s.lastSeen.getTime() > 60_000) await db.lobbyScreen.updateMany({ where: { id: s.id }, data: { lastSeen: now } });
     const showId = showAt({ showId: s.showId, schedule: s.schedule as Slot[] }, now);
     const [playing, urgent] = await Promise.all([showId ? db.screenShow.findUnique({ where: { id: showId } }) : null as ScreenShow | null, readAlert(now)]);
-    return { name: s.name, now, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, alert: urgent?.text ?? null, ticker: playing?.ticker ?? null, clock: playing?.clock ?? true, items: playing ? await playable(playing.items as Item[]) : [] };
+    return { name: s.name, now, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, alert: urgent?.text ?? null, ticker: playing?.ticker ?? null, clock: playing?.clock ?? true, ...(playing?.events && { events: await eventsToday(db, now) }), items: playing ? await playable(playing.items as Item[]) : [] };
   });
 }

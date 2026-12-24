@@ -10,7 +10,7 @@ export type PlanPatch = Partial<Omit<WifiPlan, "id" | "createdAt" | "updatedAt">
 export type CodeCreate = { kind: WifiCodeKind; planId: string; createdBy: string } & Partial<
   Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "dataMb" | "validFrom" | "validUntil" | "note" | "roomNumber" | "areaIds">
 >;
-export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validUntil">>;
+export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validFrom" | "validUntil" | "planId" | "areaIds" | "maxDevices" | "downKbps" | "upKbps" | "note">>;
 export type SessionStart = Pick<
   WifiSession,
   "mac" | "ip" | "method" | "planId" | "codeId" | "downKbps" | "upKbps" | "startedAt" | "expiresAt"

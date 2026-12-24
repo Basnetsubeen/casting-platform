@@ -197,7 +197,7 @@ const schema = z
     steering: z
       .array(
         z
-          .object({ name: label, from: network, destinationList: listName.optional(), protocol: z.enum(["tcp", "udp", "any"]).optional(), ...service, wan: id, only: z.boolean().optional() })
+          .object({ name: label, from: network, destinationList: listName.optional(), sites: z.array(host).min(1).max(100).optional(), protocol: z.enum(["tcp", "udp", "any"]).optional(), ...service, wan: id, only: z.boolean().optional() })
           .strict(),
       )
       .max(64)
@@ -523,6 +523,13 @@ export function checkPlan(c: PortsConfig): string[] {
     if (!find(s.from)) fail("Choose an inside network");
     if (!wans.some((w) => w.portId === s.wan)) fail("Choose an internet line");
     if (!listed(s.destinationList)) fail("Choose an address list that exists");
+    if (s.sites) {
+      // Their addresses are learned from the gateway's own DNS, which only guests always use.
+      if (find(s.from)?.role !== "HOTSPOT") fail("Apps and websites can only be matched on a guest network");
+      if (s.destinationList) fail("Choose an address list or apps and websites, not both");
+      // Until a name has been looked up its address isn't known, so the traffic can't be promised to one line.
+      if (s.only) fail("Apps and websites may need to use another line");
+    }
     const problem = badPorts(s);
     if (problem) fail(problem);
   }

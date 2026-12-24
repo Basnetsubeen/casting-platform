@@ -1,3 +1,4 @@
+import { nameSet } from "../src/types.js";
 import { describe, expect, it } from "vitest";
 import { firstBootPlan } from "../src/gateway.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
@@ -134,6 +135,21 @@ describe("internet line rules", () => {
     const c = twoLines({ forwards: [{ name: "Camera", protocol: "tcp", port: 8443, to: "10.10.40.10", toPort: 443, wan: "port4" }] });
     expect(checkPlan(c)).toEqual([]);
     expect(rules(c)).toContain('iifname "port4" oifname "port5" ip daddr 10.10.40.10 tcp dport 443 ct status dnat accept;');
+  });
+  it("sends an app through a line by the names it looks up", () => {
+    const app = { name: "Films on line two", from: "port2", wan: "port4", sites: ["nflxvideo.net", "netflix.com"] };
+    const c = twoLines({ steering: [app] });
+    expect(checkPlan(c)).toEqual([]);
+    // portal-service makes the same name, because it fills the set.
+    expect(nameSet(["example.com"])).toBe("names_a379a6f6ee");
+    expect(rules(c)).toContain(`set ${nameSet(app.sites)} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
+    expect(rules(c)).toContain(`iifname "port2" ct state new ip daddr @${nameSet(app.sites)} ct mark set 0x04000000 meta mark set 0x04000000 accept;`);
+    expect(nameSet([...app.sites].reverse())).toBe(nameSet(app.sites));
+    const refuse = (change: object) => checkPlan(twoLines({ steering: [{ ...app, ...change }] })).join();
+    expect(refuse({ from: "port5" })).toMatch(/guest network/);
+    expect(refuse({ only: true })).toMatch(/another line/);
+    expect(refuse({ sites: ["netflix.com/4#inet#x#y"] })).not.toBe("");
+    expect(refuse({ destinationList: "Banks" })).toMatch(/not both/);
   });
   it("adds nothing with one line, and refuses rules that need two", () => {
     expect(rules(base()).join()).not.toContain("ct mark");

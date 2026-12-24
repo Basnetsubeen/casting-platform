@@ -1,0 +1,129 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../../lib/api";
+import { KIND, span, tree, worked, type Days, type Item, type Kind, type Node, type Port, type View, type Where } from "../../lib/equipment";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { Spark } from "../charts";
+import { Tile, usePoll } from "../console/bits";
+import Drawer from "../Drawer";
+import { mbps } from "../wifi/shared";
+import { Num, Open, Panel, Pick, Table, Text } from "./kit";
+
+type Detail = Item & { list: Port[] };
+const STATUS = { online: ["Working", "status-online"], offline: ["Not answering", "status-offline"], unknown: ["Not read yet", ""] } as const;
+const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const share = (n: number | null) => (n === null ? "No checks yet" : n + "%");
+const speed = (p: Port) => (!p.up ? "—" : p.mbps >= 1000 ? p.mbps / 1000 + " Gbps" : p.mbps ? p.mbps + " Mbps" : "Up");
+const kbit = (v: number | null) => (v === null ? "—" : mbps(v * 1000));
+
+/** Network → Switches and access points. Reads them over SNMP and changes nothing on them. */
+export default function Equipment() {
+  const { token } = useCmsAuth(), [turn, again] = useState(0), q = "?n=" + turn;
+  const view = usePoll<View>("/api/dm/equipment" + q, 30_000), days = usePoll<Days>("/api/dm/equipment/days?days=30&n=" + turn, 300_000);
+  const [open, setOpen] = useState<string | null>(null), [form, setForm] = useState<Item | "new" | null>(null), [busy, setBusy] = useState(""), [note, say] = useState<{ text: string; bad?: boolean }>();
+  useEffect(() => { setOpen(new URLSearchParams(window.location.search).get("id")); }, []);
+  const close = useCallback(() => setOpen(null), []), done = useCallback(() => setForm(null), []);
+  if (!view) return <Panel title="Switches and access points"><div className="empty">{view === null ? <p role="alert">The service that reads switches isn’t answering. Update this server, or look at it under System, Services.</p> : "Loading…"}</div></Panel>;
+  const { items, suggested } = view, off = items.filter((i) => i.status === "offline"), unread = items.filter((i) => i.status === "unknown"), faults = items.flatMap((i) => i.issues.map((f) => ({ ...f, item: i })));
+  const attention = [...off.map((item) => ({ id: "off", level: "critical" as const, text: `Stopped answering ${when(item.since)}. Check its power and the cable to it.`, item })), ...faults.sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical")), ...unread.filter((i) => i.problem).map((item) => ({ id: "unread", level: "warning" as const, text: item.problem!, item }))];
+  const accept = async (address: string) => {
+    setBusy(address); say(undefined);
+    try { const i = await api<Item>(token!, "/api/dm/equipment/found", { method: "POST", body: { address } }); say(i.status === "online" ? { text: `${i.name} added and working.` } : { text: `${i.name} added, but it can’t be read yet. ${i.problem ?? ""}`, bad: true }); }
+    catch (e) { say({ text: (e as Error).message, bad: true }); }
+    again((n) => n + 1); setBusy("");
+  };
+  const chosen = items.find((i) => i.id === open);
+  return <>
+    {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
+    {items.length > 0 && <div className="kpis">
+      <Tile label="Working" value={items.filter((i) => i.status === "online").length} of={items.length} note={unread.length ? `${unread.length} not read yet` : "Read every minute"} href="#list" tone={off.length ? "bad" : undefined} />
+      <Tile label="Not answering" value={off.length} note={off.length ? off.map((i) => i.name).slice(0, 2).join(", ") : "None"} href="#attention" tone={off.length ? "bad" : undefined} />
+      <Tile label="Faults found" value={faults.length} note={faults.length ? "Cables, power and full sockets" : "None"} href="#attention" tone={faults.length ? "warn" : undefined} />
+      <Tile label="Sockets in use" value={items.reduce((n, i) => n + (i.ports?.up ?? 0), 0)} of={items.reduce((n, i) => n + (i.ports?.total ?? 0), 0)} note="On everything that works" href="#list" />
+    </div>}
+    {attention.length > 0 && <Panel id="attention" title="Needs attention"><Table head={["Equipment", "What is wrong"]} empty="">{attention.map((f) => <tr key={f.item.id + f.id} onClick={() => setOpen(f.item.id)}>
+      <td><Open onClick={() => setOpen(f.item.id)}>{f.item.name}</Open></td><td className="eq-text"><span className={"status " + (f.level === "critical" ? "status-offline" : "status-degraded")}>{f.level === "critical" ? "Critical" : "Warning"}</span> {f.text}</td></tr>)}</Table></Panel>}
+    {suggested.length > 0 && <Panel title="Found on your network" note="Other equipment named these as neighbours. Adding one uses the same sign-in.">
+      <Table head={["Name", "Address", "Plugged into", ""]} empty="">{suggested.map((s) => <tr key={s.address} style={{ cursor: "default" }}><td>{s.name}<small className="cx-hint">{KIND[s.kind]}</small></td><td className="mono">{s.address}</td><td>{s.on}, {s.port}</td>
+        <td className="cx-num"><button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => void accept(s.address)}>{busy === s.address ? "Reading it…" : "Add"}</button></td></tr>)}</Table></Panel>}
+    <Panel id="list" title="All equipment" action={<button type="button" className="btn btn-primary" onClick={() => setForm("new")}>Add equipment</button>}>
+      <Table head={["Name", "State", "Model", "Sockets in use", "Last 30 days", "Running for"]} empty={<><p>Add your main switch first. The equipment connected to it is then found for you.</p><p className="cx-hint">It needs a read-only SNMP user on the switch.</p></>}>
+        {items.map((i) => <tr key={i.id} onClick={() => setOpen(i.id)}><td><Open onClick={() => setOpen(i.id)}>{i.name}</Open><small className="cx-hint">{[KIND[i.kind], i.place].filter(Boolean).join(", ")}</small></td>
+          <td><span className={"status " + (i.issues.length ? "status-degraded" : STATUS[i.status][1])}>{i.issues.length ? (i.issues.length === 1 ? "1 fault" : i.issues.length + " faults") : STATUS[i.status][0]}</span></td>
+          <td>{i.system?.model || "—"}{i.system?.software && <small className="cx-hint">{i.system.software}</small>}</td><td className="cx-num">{i.ports ? `${i.ports.up} of ${i.ports.total}` : "—"}</td>
+          <td><Strip days={days?.[i.id]} /></td><td className="cx-num">{i.system ? span(i.system.uptime) : "—"}</td></tr>)}</Table></Panel>
+    {items.length > 0 && <div className="overview-grid"><Panel title="How it is connected" note="Each line is a cable. The names are the sockets at its ends."><Tree nodes={tree(items, view.links)} onOpen={setOpen} /></Panel><Finder onOpen={setOpen} /></div>}
+    {chosen && !form && <Details key={chosen.id + turn} item={chosen} days={days?.[chosen.id]} onClose={close} onEdit={() => setForm(chosen)} onGone={(text) => { setOpen(null); say({ text }); again((n) => n + 1); }} />}
+    {form && <Form item={form === "new" ? undefined : form} onClose={done} onSaved={(i) => { setForm(null); say(i.status === "online" ? { text: `${i.name} saved and working.` } : { text: `${i.name} saved, but it can’t be read yet. ${i.problem ?? ""}`, bad: true }); again((n) => n + 1); }} />}
+  </>;
+}
+
+/** One bar for each of the last 30 days: full when every check was answered. */
+function Strip({ days }: { days?: Days[string] }) {
+  const by = new Map((days ?? []).map((d) => [d[0], d])), all = Array.from({ length: 30 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 29 + i); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  return <div className="eq-days"><span aria-hidden>{all.map((d) => { const v = by.get(d), part = v && v[1] ? v[2] / v[1] : null; return <i key={d} data-state={part === null ? "none" : part >= 0.999 ? "ok" : part >= 0.95 ? "some" : "bad"} title={d + ": " + (part === null ? "not measured" : Math.floor(part * 10_000) / 100 + "%")} />; })}</span><small>{share(worked(days))}</small></div>;
+}
+
+function Tree({ nodes, onOpen }: { nodes: Node[]; onOpen: (id: string) => void }) {
+  return <ul className="eq-tree">{nodes.map((n, i) => <li key={(n.id ?? n.name) + i}><div>{n.port && <small>{n.port}{n.back ? " to " + n.back : ""}</small>}{n.id ? <Open onClick={() => onOpen(n.id!)}>{n.name}</Open> : <span>{n.name}</span>}<em>{n.id ? KIND[n.kind as Kind] : "Not added"}</em></div>{n.under.length > 0 && <Tree nodes={n.under} onOpen={onOpen} />}</li>)}</ul>;
+}
+
+/** Which socket a device is plugged into, from its hardware address. */
+export function usePlugged(mac?: string) {
+  const good = mac && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac) ? mac.toUpperCase() : null;
+  const found = usePoll<Where>(good && "/api/dm/equipment/where?mac=" + good, 60_000);
+  return good && found ? found[good] ?? null : found === null ? null : undefined;
+}
+export const plugged = (w: Where[string]) => `${w.name}, socket ${w.port}${w.label ? ` (${w.label})` : ""}${w.through ? `, through ${w.through}` : ""}`;
+function Finder({ onOpen }: { onOpen: (id: string) => void }) {
+  const [typed, setTyped] = useState(""), mac = (typed.replace(/[^0-9a-f]/gi, "").match(/.{1,2}/g) ?? []).join(":").toUpperCase(), full = mac.length === 17, found = usePlugged(full ? mac : undefined);
+  return <Panel title="Find a device’s socket" note="Type the MAC address from the device’s label or settings."><div className="cx-pad"><Text label="MAC address" mono value={typed} onChange={setTyped} placeholder="AA:BB:CC:DD:EE:FF" />
+    <p className="cx-hint" role="status" style={{ marginTop: 12 }}>{!full ? "Every TV, Chromecast and printer has one." : found === undefined ? "Looking…" : found === null ? "No switch has heard from that address in the last few minutes." : <Open onClick={() => onOpen(found.equipment)}>{plugged(found)}</Open>}</p></div></Panel>;
+}
+
+function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: Days[string]; onClose: () => void; onEdit: () => void; onGone: (text: string) => void }) {
+  const { token } = useCmsAuth(), [turn, again] = useState(0), at = "/api/dm/equipment/" + encodeURIComponent(item.id), d = usePoll<Detail>(at + "?n=" + turn, 30_000) ?? undefined, [picked, pick] = useState<number | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const run = async (work: () => Promise<unknown>) => { setBusy(true); setError(""); try { await work(); } catch (e) { setError((e as Error).message); } setBusy(false); };
+  const now = d ?? item, s = now.system, port = d?.list.find((p) => p.index === picked);
+  const facts = ([["State", STATUS[now.status][0]], ["Address", now.address], ["Place", now.place || s?.location], ["Model", s?.model || s?.description], ["Serial number", s?.serial], ["Software", s?.software], ["Running for", s && span(s.uptime)], ["Last 30 days", share(worked(days))],
+    ["Power for devices", now.power.map((p) => `${p.used} of ${p.budget} W`).join(", ")], ["Read with", now.version === "3" ? "Encrypted SNMPv3" : "SNMP v2c, not encrypted"]] as [string, string | null | undefined][]).filter(([, v]) => v);
+  return <Drawer title={item.name} onClose={onClose}>
+    {now.problem && <p className="notice notice-error" role="alert">{now.problem}</p>}{error && <p className="notice notice-error" role="alert">{error}</p>}
+    {now.issues.map((i) => <p key={i.id} className="notice notice-error">{i.text}</p>)}
+    <dl className="facts">{facts.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+    {d && d.list.length > 0 && <><h3 className="eq-h">Sockets</h3>
+      <div className="eq-face" role="group" aria-label="Sockets">{d.list.map((p) => { const bad = now.issues.some((i) => i.id.endsWith(":" + p.index) && !i.id.startsWith("power")); return <button key={p.index} type="button" aria-pressed={picked === p.index} data-state={bad ? "bad" : p.up ? "up" : p.enabled ? "empty" : "off"} aria-label={`${p.name}, ${bad ? "fault" : p.up ? speed(p) : p.enabled ? "nothing plugged in" : "switched off"}`} onClick={() => pick(picked === p.index ? null : p.index)}>{p.name.replace(/^.*?(\d+(?:\/\d+)*)$/, "$1").split("/").pop()!.slice(0, 5)}</button>; })}</div>
+      <ul className="eq-key"><li data-state="up">In use</li><li data-state="empty">Empty</li><li data-state="off">Switched off</li><li data-state="bad">Fault</li></ul>
+      {port ? <dl className="facts">{([["Socket", port.name + (port.label ? `, ${port.label}` : "")], ["Speed", speed(port)], ["Connected to", port.neighbour], ["Devices heard", String(port.devices)], ["Into the switch", kbit(port.inMbps)], ["Out of the switch", kbit(port.outMbps)], ["Faulty packets a minute", port.errors === null ? "—" : port.errors.toLocaleString()]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
+        {port.history.length > 1 && <div style={{ display: "contents" }}><dt>Last hour</dt><dd className="eq-spark"><Spark values={port.history.map((h) => h[1] + h[2])} /></dd></div>}</dl> : <p className="cx-hint">Choose a socket to see what it carries.</p>}</>}
+    <div className="cx-actions"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => confirm(`Stop watching ${item.name}? Its history is deleted. The equipment itself is not changed.`) && void run(async () => { await api(token!, at, { method: "DELETE" }); onGone(item.name + " removed."); })}>Remove</button><span className="cx-grow" />
+      <button type="button" className="btn" disabled={busy} onClick={() => void run(async () => { await api(token!, at + "/check", { method: "POST" }); again((n) => n + 1); })}>{busy ? "Working…" : "Read it now"}</button><button type="button" className="btn btn-primary" onClick={onEdit}>Change</button></div>
+  </Drawer>;
+}
+
+function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; onSaved: (i: Item) => void }) {
+  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), put = (more: Partial<typeof v>) => set({ ...v, ...more }), keep = item && item.version === v.version && item.address === v.address.trim() ? "Leave empty to keep the one in use." : undefined;
+  const save = async () => {
+    setBusy(true); setError("");
+    const { name, kind, place, address, port, version, user, auth, authKey, priv, privKey, community } = v;
+    const body = { name, kind, place, address, port, version, ...(version === "3" ? { user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
+    try { onSaved(await api<Item>(token!, "/api/dm/equipment" + (item ? "/" + encodeURIComponent(item.id) : ""), { method: item ? "PATCH" : "POST", body })); } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+  const secret = (label: string, key: "authKey" | "privKey" | "community", hint?: string) => <label className="field"><span>{label}</span><input className="input" type="password" autoComplete="new-password" value={v[key]} required={!keep} minLength={key === "community" ? 1 : 8} onChange={(e) => put({ [key]: e.target.value })} />{(keep ?? hint) && <small className="cx-hint">{keep ?? hint}</small>}</label>;
+  return <Drawer title={item ? "Change " + item.name : "Add equipment"} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <div className="form-grid">
+      <Text label="Name" value={v.name} onChange={(name) => put({ name })} required placeholder="Core switch" /><Pick label="Kind" value={v.kind} options={Object.entries(KIND)} onChange={(kind) => put({ kind: kind as Kind })} />
+      <Text label="Place" value={v.place} onChange={(place) => put({ place })} placeholder="Floor 3 riser" /><Text label="IP address" mono value={v.address} onChange={(address) => put({ address })} required placeholder="10.10.10.2" />
+      <Pick label="SNMP version" value={v.version} options={[["3", "3, encrypted"], ["2c", "2c, not encrypted"]]} onChange={(version) => put({ version: version as "3" })} /><Num label="Port" value={v.port} min={1} max={65535} onChange={(port) => put({ port })} />
+      {v.version === "3" ? <><Text label="User name" value={v.user} onChange={(user) => put({ user })} required wide />
+        <Pick label="Sign-in type" value={v.auth} options={[["sha256", "SHA-256"], ["sha512", "SHA-512"], ["sha", "SHA-1"]]} onChange={(auth) => put({ auth })} />{secret("Sign-in password", "authKey", "At least 8 characters.")}
+        <Pick label="Encryption" value={v.priv} options={[["aes", "AES-128"], ["aes256r", "AES-256 (Cisco)"], ["aes256b", "AES-256 (others)"]]} onChange={(priv) => put({ priv })} />{secret("Encryption password", "privKey", "At least 8 characters.")}</>
+        : secret("Community name", "community", "Anyone on the same network can read it. Use version 3 if the equipment has it.")}
+    </div>
+    <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway never changes a setting on the equipment.</p>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? "Reading it…" : item ? "Save" : "Add"}</button></div>
+  </form></Drawer>;
+}

@@ -60,8 +60,8 @@ function reason(error: unknown, s: EmailSettings): string {
   return (message || "The mail server refused the message.").slice(0, 300);
 }
 
-const escape = (t: string) => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-function lasted(ms: number) {
+export const escape = (t: string) => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+export function lasted(ms: number) {
   const m = Math.max(0, Math.round(ms / MIN));
   return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} days`;
 }
@@ -151,6 +151,16 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
     return deliver(s, compose(s, subject, [{ title: subject, lines }]), now);
   }
 
+  /** One message to people the hotel chose, apart from the alert list and its hourly limit. Says in words why it could not go out. */
+  async function mail(to: string[], build: (s: EmailSettings) => Message): Promise<{ sent: boolean; error: string | null }> {
+    const s = { ...await load(db), recipients: to };
+    if (!ready(s)) return { sent: false, error: "Set the hotel name, mail server and From address under System, Alert email first." };
+    try {
+      const refused = await send(s, build(s));
+      return { sent: refused.length < to.length, error: refused.length ? "Refused by the mail server: " + refused.join(", ") : null };
+    } catch (error) { return { sent: false, error: reason(error, s) }; }
+  }
+
   const guard = requirePermission("config.manage");
   const opts = { onRequest: guard, preHandler: guard };
   const path = "/api/admin/alerts/email";
@@ -184,5 +194,5 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
     } catch (error) { return reply.badGateway(reason(error, s)); }
     return { ok: true };
   });
-  return { run, notify };
+  return { run, notify, mail };
 }

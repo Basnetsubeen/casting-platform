@@ -34,7 +34,7 @@ test("skips apps and settings this version doesn't know, and changes nothing wit
 });
 test("the hub offers the same apps and file types as this service", () => {
   const hub = JSON.parse(readFileSync(new URL("../../cms/app/lib/app-catalog.json", import.meta.url), "utf8"));
-  expect(hub.apps).toEqual(CATALOG.map(({ id, name, group }) => ({ id, name, group })));
+  expect(hub.apps).toEqual(CATALOG.map(({ id, name, group, domains }) => ({ id, name, group, ...(domains && { domains }) })));
   expect(hub.files).toEqual(FILE_TYPES.map(({ id, name }) => ({ id, name })));
 });
 test("countries and safe search add up to the stricter of the two", () => {

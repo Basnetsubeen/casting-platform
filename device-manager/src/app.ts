@@ -3,6 +3,7 @@ import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { ADAPTERS, UnknownActionError } from "./adapters/index.js";
 import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
+import { equipmentBody, equipmentChange, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
 import { castRules, type CastLive } from "./cast-live.js";
 import { assignBody, expectedBody, ignoreBody, networksBody, SetupError, type Setup } from "./setup.js";
@@ -14,6 +15,7 @@ export interface BuildAppOptions {
   monitor: Monitor;
   setup?: Setup;
   casting?: CastLive;
+  equipment?: Equipment;
   discover?: (windowMs?: number) => Promise<DiscoveredCastDevice[]>;
   logger?: boolean;
 }
@@ -56,7 +58,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   const resolveId = (ref: string) => store.resolve(ref)?.id;
 
-  app.get("/health", async () => ({ ok: true }));
+  app.get("/health", async () => ({ ok: true, ...(options.equipment && { equipment: options.equipment.health() }) }));
 
   app.get("/adapters", async () =>
     ADAPTERS.map((a) => ({ id: a.id, label: a.label })),
@@ -199,7 +201,33 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     return results;
   });
 
-  const { setup, casting } = options;
+  const { setup, casting, equipment } = options;
+  if (equipment) {
+    const days = (req: { query: unknown }) => Math.min(Math.max(Math.trunc(Number((req.query as { days?: string }).days)) || 31, 1), 366);
+    /** Parses what was sent, does the work, and turns a refusal into words for staff. */
+    const act = async <T>(reply: FastifyReply, schema: z.ZodType<T>, sent: unknown, run: (v: T) => Promise<unknown>, code = 200) => {
+      const parsed = schema.safeParse(sent);
+      if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
+      try {
+        const result = await run(parsed.data);
+        return result ? reply.code(code).send(result) : reply.notFound("That equipment is no longer on the list.");
+      } catch (error) {
+        if (error instanceof EquipmentError) return error.taken ? reply.conflict(error.message) : reply.badRequest(error.message);
+        throw error;
+      }
+    };
+    const idOf = (req: { params: unknown }) => (req.params as { id: string }).id;
+    app.get("/equipment", async () => equipment.view());
+    app.get("/equipment/events", async () => equipment.events());
+    app.get("/equipment/days", async (req) => equipment.days(days(req)));
+    app.get("/equipment/where", async (req, reply) => act(reply, whereQuery, req.query, async ({ mac }) => equipment.where(mac)));
+    app.get("/equipment/:id", async (req, reply) => equipment.detail(idOf(req)) ?? reply.notFound("That equipment is no longer on the list."));
+    app.post("/equipment", (req, reply) => act(reply, equipmentBody, req.body, (v) => equipment.add(v), 201));
+    app.post("/equipment/found", (req, reply) => act(reply, z.strictObject({ address: z.string().max(45) }), req.body, ({ address }) => equipment.accept(address), 201));
+    app.post("/equipment/:id/check", (req, reply) => act(reply, z.unknown(), null, () => equipment.recheck(idOf(req))));
+    app.patch("/equipment/:id", (req, reply) => act(reply, equipmentChange, req.body, (v) => equipment.change(idOf(req), v)));
+    app.delete("/equipment/:id", async (req, reply) => ((await equipment.remove(idOf(req))) ? reply.code(204).send() : reply.notFound("That equipment is no longer on the list.")));
+  }
   if (casting) {
     app.get("/casting/live", async () => casting.view());
     app.get("/casting/rules", async () => casting.rules);

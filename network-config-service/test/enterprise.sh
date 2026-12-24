@@ -48,6 +48,8 @@ ask() { ip netns exec $1 python3 /ask.py $2 $3; }
 is "staff web leaves on line one with its own address" "$(ask staff 192.0.2.80 80)" "line1 198.51.100.5"
 is "staff secure web is sent to line two" "$(ask staff 192.0.2.80 443)" "line2 203.0.113.2"
 is "guests use the shared address" "$(ask guest 192.0.2.80 443)" "line1 198.51.100.2"
+$G nft add element inet hotelgw names_a379a6f6ee "{ 192.0.2.80 }"
+is "guests use line two for an app once its name was looked up" "$(ask guest 192.0.2.80 443)" "line2 203.0.113.2"
 is "conference guests are online" "$(ask conf 192.0.2.80 80)" "line1 198.51.100.2"
 is "staff mail is blocked by policy" "$(ask staff 192.0.2.80 25)" "blocked"
 is "steered traffic for a network inside stays inside" "$(ask staff 10.30.0.50 443)" "phone 10.10.40.10"

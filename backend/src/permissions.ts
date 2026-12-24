@@ -64,5 +64,6 @@ export function dmPermission(method: string, path: string): Permission {
   if (method === "POST" && (/^devices\/[^/]+\/(actions\/[^/]+|refresh|diagnostics)$/.test(p) || p === "devices/bulk")) {
     return "devices.control";
   }
-  return "devices.manage";
+  // Switches and access points are part of the network, so the people who run it look after them.
+  return /^equipment(\/|$)/.test(p) ? "network.manage" : "devices.manage";
 }

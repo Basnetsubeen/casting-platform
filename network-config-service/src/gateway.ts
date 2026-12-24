@@ -440,8 +440,10 @@ export class Gateway {
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
     // Record the scope before any side effects. A full installation may fail
     // before the new ports file is written, so never infer scope during recovery.
+    // The guest DNS learns the addresses of these names, so it has to read a new list.
+    const names = (c: PortsConfig) => (c.steering ?? []).flatMap((s) => (s.sites ? [s.sites] : []));
     const guestsUntouched = previous.version === 2 && next.version === 2 &&
-      isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.guestDns, next.guestDns);
+      isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.guestDns, next.guestDns) && isDeepStrictEqual(names(previous), names(next));
     const marker = {
       guestsUntouched,
       firewallOnly: guestsUntouched && isDeepStrictEqual(generateNetworkdFiles(previous, this.zones), generateNetworkdFiles(next, this.zones)),

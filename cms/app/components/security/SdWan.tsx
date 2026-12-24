@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { lineName, lines, nameOf, networksOf, portNumber, serviceText, type LineRule, type State } from "../../lib/gateway";
+import { appsIn, LINE_APPS, namesText, withApp } from "../../lib/line-apps";
 import { LineHealth } from "../gateway/Interfaces";
 import { useGateway, useLive } from "../gateway/GatewayProvider";
-import { Editor, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
+import { Editor, lineOptions, List, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 
 /** What one internet line is doing now, in words. Unknown is never shown as healthy. */
 export function lineState(state: State | undefined, stale: boolean, id: string): [string, string] {
@@ -46,21 +47,32 @@ function LineRules() {
   const { plan, update, locked } = useGateway();
   const edit = useEditing<number>();
   const d = plan!, list = d.steering ?? [], i = edit.key ?? -1, r = list[i], many = lines(d).length > 1;
+  const guest = (id: string) => networksOf(d).find((n) => n.id === id)?.role === "HOTSPOT";
   const set = (change: (v: LineRule) => void) => update((x) => change(x.steering![i]));
   return <>
-    <Panel title="Line rules" note="Send a network or a service through the line you choose. The first match decides."
+    <Panel title="Line rules" note="Send a network, a service or an app through the line you choose. The first match decides."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !many} onClick={() => edit.add((x) => { (x.steering ??= []).push({ name: "", from: networksOf(x)[0]?.id ?? "", wan: lines(x)[0].portId }); }, list.length)}><Plus size={15} /> Add line rule</button>}>
       <Table head={["Name", "From", "Traffic", "Uses", "If that line fails"]} empty={many ? "No line rules. Traffic is shared by priority and share." : "Line rules need two internet lines."}>
-        {list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New line rule"}</Open></td><td>{nameOf(d, v.from)}</td><td>{serviceText(v)}{v.destinationList && <small className="cx-hint">to {v.destinationList}</small>}</td><td>{nameOf(d, v.wan)}</td><td>{v.only ? "Stops" : "Uses another line"}</td></tr>)}
+        {list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New line rule"}</Open></td><td>{nameOf(d, v.from)}</td><td>{serviceText(v)}{(v.destinationList || v.sites) && <small className="cx-hint">to {v.destinationList ?? namesText(v.sites!)}</small>}</td><td>{nameOf(d, v.wan)}</td><td>{v.only ? "Stops" : "Uses another line"}</td></tr>)}
       </Table>
     </Panel>
     {r && <Editor title={r.name || "New line rule"} edit={edit} onRemove={() => update((x) => { x.steering!.splice(i, 1); if (!x.steering!.length) delete x.steering; })}>
       <Text label="Name" wide value={r.name} placeholder="Payments on fibre" onChange={(v) => set((x) => { x.name = v; })} />
-      <Pick label="From" wide value={r.from} options={netOptions(d)} onChange={(v) => set((x) => { x.from = v; })} />
-      <Pick label="Only to these addresses" wide none="Anywhere" value={r.destinationList ?? ""} options={listOptions(d)} onChange={(v) => set((x) => { if (v) x.destinationList = v; else delete x.destinationList; })} />
+      <Pick label="From" wide value={r.from} options={netOptions(d)} onChange={(v) => set((x) => { x.from = v; if (!guest(v)) delete x.sites; })} />
+      <Pick label="Only to" wide none="Anywhere" value={r.sites ? "*" : r.destinationList ?? ""} options={[...(guest(r.from) ? [["*", "Apps and websites you choose"] as [string, string]] : []), ...listOptions(d)]} hint={guest(r.from) ? undefined : "Apps can be chosen for guest networks, because guests look names up through this device."}
+        onChange={(v) => set((x) => { delete x.destinationList; delete x.sites; if (v === "*") { x.sites = []; delete x.only; } else if (v) x.destinationList = v; })} />
+      {r.sites && <Names sites={r.sites} onChange={(v) => set((x) => { x.sites = v; })} />}
       <ServicePick key={i} value={r} onChange={(v) => set((x) => { delete x.protocol; delete x.port; delete x.portEnd; if (v.protocol !== "any") Object.assign(x, v); })} />
       <Pick label="Use this line" wide value={r.wan} options={lineOptions(d)} onChange={(v) => set((x) => { x.wan = v; })} />
-      <Tick label="Never use another line" checked={!!r.only} hint="This traffic stops when the line is down." onChange={(on) => set((x) => { if (on) x.only = true; else delete x.only; })} />
+      {!r.sites && <Tick label="Never use another line" checked={!!r.only} hint="This traffic stops when the line is down." onChange={(on) => set((x) => { if (on) x.only = true; else delete x.only; })} />}
     </Editor>}
   </>;
+}
+
+/** The apps and websites of one rule. An app is kept as the names it looks up. */
+function Names({ sites, onChange }: { sites: string[]; onChange: (v: string[]) => void }) {
+  const { apps, rest } = appsIn(sites), names = apps.flatMap((a) => a.domains), groups = [...new Set(LINE_APPS.map((a) => a.group))];
+  return <><fieldset className="cx-plain span-2"><legend className="cx-label">Apps</legend>{groups.map((g) => <div key={g} className="ln-apps"><small>{g}</small>{LINE_APPS.filter((a) => a.group === g).map((a) =>
+    <label key={a.id}><input type="checkbox" checked={apps.includes(a)} onChange={(e) => onChange(withApp(sites, a.id, e.target.checked))} /> {a.name}</label>)}</div>)}</fieldset>
+    <List label="Other websites" wide value={rest} placeholder="video.example.com" hint="Each name covers everything under it. Traffic follows the rule once a guest’s device has looked the name up. A device that uses its own private DNS is not matched." onChange={(v) => onChange([...names, ...v.map((s) => s.trim().toLowerCase())])} /></>;
 }

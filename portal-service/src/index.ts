@@ -4,7 +4,7 @@ import { buildApp, buildResponder } from "./app.js";
 import { Enforcer } from "./enforcer.js";
 import { guestEntries, guestNetFrom } from "./generators.js";
 import { SystemCommandRunner, type CommandRunner, type RunResult } from "./runner.js";
-import { DEFAULT_PORTS, RESPONDER_PORT, STATE_DIR_DEFAULT, type GuestDns, type PortRoleEntry } from "./types.js";
+import { DEFAULT_PORTS, RESPONDER_PORT, STATE_DIR_DEFAULT, type GuestDns, type LineRule, type PortRoleEntry } from "./types.js";
 
 const socketPath = process.env.PORTAL_SERVICE_SOCKET_PATH ?? "/tmp/portal-service/portal.sock";
 const portsPath = process.env.PORTS_CONFIG_PATH ?? "/etc/network-config-service/ports.json";
@@ -21,9 +21,10 @@ async function readPorts(): Promise<PortRoleEntry[]> {
     const config = JSON.parse(await fs.readFile(portsPath, "utf8")) as {
       ports?: PortRoleEntry[];
       guestDns?: GuestDns;
+      steering?: LineRule[];
     };
-    const { ports = DEFAULT_PORTS, guestDns } = config;
-    return guestEntries(ports, guestDns);
+    const { ports = DEFAULT_PORTS, guestDns, steering } = config;
+    return guestEntries(ports, guestDns, steering);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_PORTS;
     throw error;

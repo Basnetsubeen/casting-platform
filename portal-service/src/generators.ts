@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   GUEST_SUBNET,
   IFB,
@@ -7,6 +8,7 @@ import {
   type DhcpPool,
   type GuestDns,
   type GuestNet,
+  type LineRule,
   type PortRoleEntry,
 } from "./types.js";
 
@@ -35,13 +37,14 @@ export function inSubnet(ip: string, subnet: string): boolean {
 }
 
 /** Guest VLANs as entries of their own, in port order, which network-config-service checks when a change is applied. */
-export function guestEntries(ports: PortRoleEntry[], dns?: GuestDns): PortRoleEntry[] {
+export function guestEntries(ports: PortRoleEntry[], dns?: GuestDns, lines: LineRule[] = []): PortRoleEntry[] {
+  const lineSites = lines.flatMap((l) => (l.sites ? [l.sites] : []));
   return ports
     .flatMap(({ tags, ...port }) => [
       port,
       ...(tags ?? []).filter((t) => t.service === "GUEST").map(({ id, service: _, ...tag }) => ({ ...tag, role: "HOTSPOT", interfaceName: "vlan" + id })),
     ])
-    .map((p) => (dns && p.role === "HOTSPOT" ? { ...p, dns } : p));
+    .map((p) => (p.role === "HOTSPOT" ? { ...p, ...(dns && { dns }), ...(lineSites.length && { lineSites }) } : p));
 }
 /** These go into dnsmasq's config, so the values network-config-service allowed are checked again here. */
 function dhcpExtras({ domain, options, reserved }: DhcpPool, subnet: string) {
@@ -80,7 +83,7 @@ export function guestNetFrom(
   if (!wan) throw new Error("No port has the WAN role");
   const { base, bits } = parseSubnet(subnet);
   const size = 2 ** (32 - bits);
-  const { pool, preAuthHttps, preAuthSites, dns } = guest;
+  const { pool, preAuthHttps, preAuthSites, dns, lineSites } = guest;
   if (
     pool &&
     (![pool.start, pool.end].every((ip) => intToIp(ipToInt(ip)) === ip) ||
@@ -93,7 +96,7 @@ export function guestNetFrom(
   )
     throw Error("Invalid guest DHCP scope");
   if (preAuthHttps?.some((ip) => intToIp(ipToInt(ip)) !== ip)) throw Error("Invalid pre-login host");
-  if ([...(preAuthSites ?? []), ...(dns?.names ?? []).map((n) => n.name)].some((name) => !hostname.test(name)))
+  if ([...(preAuthSites ?? []), ...(lineSites ?? []).flat(), ...(dns?.names ?? []).map((n) => n.name)].some((name) => !hostname.test(name)))
     throw Error("Invalid website name");
   if ([...(dns?.servers ?? []), ...(dns?.names ?? []).map((n) => n.address)].some((ip) => intToIp(ipToInt(ip)) !== ip))
     throw Error("Invalid DNS address");
@@ -111,6 +114,7 @@ export function guestNetFrom(
     ...(preAuthHttps?.length ? { preAuthHttps } : {}),
     ...(preAuthSites?.length ? { preAuthSites } : {}),
     ...(dns ? { dns } : {}),
+    ...(lineSites ? { lineSites } : {}),
     portalUrl: `http://${gatewayIp}:5173/?view=portal`,
   };
 }
@@ -128,6 +132,8 @@ export function classMinor(ip: string, subnet: string): number {
 const hostname = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 /** "SITE". Marks a packet to a listed website for the sign-in table, which must not own the learned addresses. */
 const SITE_MARK = "0x53495445";
+/** The set network-config-service made for a line rule. It works out the same name. */
+const nameSet = (names: string[]) => "names_" + createHash("sha256").update([...new Set(names)].sort().join()).digest("hex").slice(0, 10);
 const siteSet = (index: number) => (index ? "sites_" + index : "sites");
 
 /**
@@ -227,13 +233,13 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
   const dns = nets[0].dns;
   if (dns?.servers?.length) lines.push("no-resolv", ...dns.servers.map((ip) => "server=" + ip));
   for (const { name, address } of dns?.names ?? []) lines.push(`host-record=${name},${address}`);
-  const sites = [...new Set(nets.flatMap((n) => n.preAuthSites ?? []))];
-  // dnsmasq uses only the closest match for a name, so each line carries every network that allows it.
+  // Every firewall set that wants the addresses of some names: websites open before sign-in, and line rules.
+  const wanted = [...nets.flatMap((n, i) => (n.preAuthSites ? [{ names: n.preAuthSites, set: "hotelgw_sites#" + siteSet(i) }] : [])), ...(nets[0].lineSites ?? []).map((names) => ({ names, set: "hotelgw#" + nameSet(names) }))];
+  const sites = [...new Set(wanted.flatMap((w) => w.names))];
+  // dnsmasq uses only the closest match for a name, so each line carries every set that covers it.
   for (const site of sites) {
-    const sets = nets.flatMap((n, i) =>
-      n.preAuthSites?.some((s) => s === site || site.endsWith("." + s)) ? ["4#inet#hotelgw_sites#" + siteSet(i)] : [],
-    );
-    lines.push(`nftset=/${site}/${sets.join(",")}`);
+    const sets = new Set(wanted.flatMap(({ names, set }) => (names.some((s) => s === site || site.endsWith("." + s)) ? ["4#inet#" + set] : [])));
+    lines.push(`nftset=/${site}/${[...sets].join(",")}`);
   }
   // Answers from its cache don't renew an address in the firewall, so they must be short-lived.
   if (sites.length) lines.push("max-cache-ttl=300");

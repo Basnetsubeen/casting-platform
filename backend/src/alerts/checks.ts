@@ -56,6 +56,14 @@ async function hostReport(now: number): Promise<Host | null> {
   } catch { return null; }
 }
 
+const equipmentHealth = z.object({ total: z.number(), offline: z.number(), faults: z.number(), unknown: z.number() });
+/** Counts only: names and addresses stay on the page itself. */
+export function equipmentWarning(e?: z.infer<typeof equipmentHealth>): string | undefined {
+  if (!e || !(e.offline || e.faults)) return;
+  const of = ` of ${e.total} switches and access points `, fault = (n: number) => (n === 1 ? "has a fault." : "have a fault.");
+  return [e.offline && e.offline + of + "stopped answering.", e.faults && e.faults + (e.offline ? " " : of) + fault(e.faults)].filter(Boolean).join(" ") + " Open Network, Switches and access points.";
+}
+
 type Endpoint = { name: string; socket?: string; url?: string; path: string };
 const streaming = z.object({
   running: z.number(), encoderReason: z.string().optional(),
@@ -65,7 +73,8 @@ const streaming = z.object({
 const checks: Record<string, z.ZodTypeAny> = {
   "network-config-service": gateway,
   "casting-proxy": z.object({ ok: z.literal(true) }),
-  "device-manager": z.object({ ok: z.literal(true) }),
+  // Absent from an older device manager.
+  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional() }),
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
   "security-service": z.object({ state: z.enum(["off", "starting", "running", "down"]), error: z.string().nullable(),
@@ -116,6 +125,10 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       const own = (parsed.data as { problems: { id: string; level: string; what: string }[] }).problems.filter(p => /^(port:|heat:|internet$|disk$|memory$)/.test(p.id));
       if (own.length) return row(own.some(p => p.level !== "attention") ? "down" : "warning",
         own.slice(0, 3).map(p => p.what + ".").join(" ") + (own.length > 3 ? ` ${own.length - 3} more.` : "") + " Open Configuration, Device and ports.");
+    }
+    if (e.name === "device-manager") {
+      const warning = equipmentWarning((parsed.data as { equipment?: z.infer<typeof equipmentHealth> }).equipment);
+      if (warning) return row("warning", warning);
     }
     if (e.name === "headend-service") {
       // Counts only: names and addresses stay on the headend page.
