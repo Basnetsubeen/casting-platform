@@ -475,10 +475,10 @@ registerLogExport(app, prisma, async (path) => {
   if (status !== 200) throw new Error("security-service answered " + status);
   return body;
 }).start();
-const trends = registerTrends(app, prisma, hotelReadings({
+const trends = registerTrends(app, prisma, [...hotelReadings({
   db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
-}));
+}), async () => ({ rating: await rating.score() })]);
 /** The answer of a host service. Anything but success counts as not known. */
 const answered = async (work: Promise<{ status: number; body: unknown }>) => {
   const { status, body } = await work;
@@ -486,7 +486,7 @@ const answered = async (work: Promise<{ status: number; body: unknown }>) => {
   return body;
 };
 const askGateway = (path?: string) => answered(gatewayRequest(networkConfigSocketPath, undefined, path)), askSecurity = (path: string) => answered(hostSecurity.call(path)), askDevices = <T,>(path: string) => answered(callDevices("GET", path)) as Promise<T>;
-registerRating(app, prisma, {
+const rating = registerRating(app, prisma, {
   gateway: askGateway, security: () => askSecurity("/status"), devices: () => askDevices("devices"), weakKey: () => weakKey, firewall: async () => (await securitySample(prisma, Date.now())).firewall,
   backup: async () => {
     const path = process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now = Date.now(), s = await readStatus(path, now);

@@ -78,18 +78,20 @@ describe.skipIf(!url)("history", () => {
     const now = Date.now(), hour = Math.floor(now / HOUR) * HOUR;
     for (const [i, id] of hotels.entries()) await db.fleetHotel.create({ data: { id, name: id, region: "Trend " + i } });
     await saveUsage(db, "trend-a", { at: hour + 1000, values: { guests: 10, tvs: 4 } }, { score: 90, delay: null }, false);
-    await saveUsage(db, "trend-a", { at: hour + 2000, values: { guests: 12, tvs: 4 } }, { score: 80, delay: 20 }, false);
+    await saveUsage(db, "trend-a", { at: hour + 2000, values: { guests: 12, tvs: 4, rating: 90 } }, { score: 80, delay: 20 }, false);
     await saveUsage(db, "trend-a", { at: hour + 1500, values: { guests: 1 } }, { score: 1, delay: 1 }, false);
-    await saveUsage(db, "trend-b", { at: hour + 1000, values: { guests: 5 } }, { score: 60, delay: 40 }, true);
+    await saveUsage(db, "trend-b", { at: hour + 1000, values: { guests: 5, rating: 50 } }, { score: 60, delay: 40 }, true);
     await saveUsage(db, "trend-b", { at: now - 110 * DAY, values: { guests: 5 } }, { score: 60, delay: 40 }, true);
     let who: object = {};
     const { app } = await buildTestApp((a) => registerFleetTrends(a, db, async (req) => { req.account = { role: "VIEWER", fleetGroups: [], fleetSites: hotels, fleetBrands: [], fleetRegions: [], fleetUnits: [], ...who } as never; }));
     const last = async (q = "") => { const b = (await app.inject("/api/fleet/trends?range=24h" + q)).json(); return [b.hotels.at(-1), b.series.guests.at(-1), b.series.score.at(-1), b.series.delay.at(-1), b.series.tvs.at(-1), b.series.casting.at(-1)]; };
     expect(await last()).toEqual([2, 17, 70, 30, 4, null]);
     expect(await last("&site=trend-b")).toEqual([1, 5, 60, 40, null, null]);
+    // Ratings are averaged. Two hotels never add up to 140 out of 100.
+    expect((await app.inject("/api/fleet/trends?range=24h")).json().series.rating.at(-1)).toBe(70);
     const month = async (q = "") => (await app.inject("/api/fleet/month?month=" + new Date(hour).toISOString().slice(0, 7) + q)).json();
     const both = await month();
-    expect(both).toMatchObject({ hotels: 2, now: { figures: { guests: 17, score: 70, threats: null } }, peaks: { guests: { value: 17, at: hour } } });
+    expect(both).toMatchObject({ hotels: 2, now: { figures: { guests: 17, score: 70, rating: 70, threats: null } }, peaks: { guests: { value: 17, at: hour } } });
     expect(both.worst.map((h: { id: string; score: number }) => [h.id, h.score])).toEqual([["trend-b", 60], ["trend-a", 80]]);
     expect(await month("&site=trend-b")).toMatchObject({ hotels: 1, name: "trend-b", worst: [], now: { figures: { guests: 5 } } });
     expect((await month("&zone=Mars/Base")).statusCode).toBe(400);

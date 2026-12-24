@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { TrendPanel, type View } from "../charts";
 import { usePoll } from "../console/bits";
 import { Panel, Table } from "../gateway/kit";
 
@@ -23,12 +24,14 @@ export function Score({ r, short }: { r: RatingData; short?: boolean }) {
 }
 
 /** Security → Security rating. */
+const VIEW: View[] = [{ id: "rating", label: "Security rating", lines: [["Rating", "rating"]] }];
 export default function Rating() {
   const r = useRating();
   if (!r) return <section className="panel"><div className="empty">{r === null ? <p role="alert">The rating can’t be read right now.</p> : "Checking every part…"}</div></section>;
   const areas = [...new Set(r.checks.map((c) => c.area))];
   return <>
     <Panel title="Security rating" note="Checks that matter more weigh more. What can’t be read is left out of the score, and never counted as safe."><Score r={r} /></Panel>
+    <TrendPanel title="Rating over time" views={VIEW} />
     {areas.map((a) => { const mine = r.checks.filter((c) => c.area === a); return <Panel key={a} title={a} note={`${mine.filter((c) => c.state === "good").length} of ${mine.length} are good.`}><Table head={["State", "Check", "Now", "What to do"]} empty="">
       {mine.map((c) => <tr key={c.id} style={still}><td><span className={"status " + STATE[c.state][1]}>{STATE[c.state][0]}</span></td><td><Link href={c.href}>{c.name}</Link></td><td style={{ whiteSpace: "normal" }}>{c.now}</td>
         <td style={{ whiteSpace: "normal" }}>{c.state === "good" ? <span className="muted">Nothing</span> : c.state === "unknown" ? <span className="muted">Check that the service behind it is running</span> : <>{c.fix}{!!c.gain && <span className="muted"> Adds {c.gain}.</span>}</>}</td></tr>)}</Table></Panel>; })}

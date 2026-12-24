@@ -5,6 +5,7 @@ import { serviceId } from "../alerts/signals.js";
 import { security, securityFindings } from "../alerts/security.js";
 import { visibility } from "./access.js";
 import { hotelId } from "./report.js";
+import { latestRatings } from "./trends.js";
 
 const guides = {
   firewall: "Compare the live gateway rules with the approved plan from the local console. Escalate unexpected changes before applying a rollback.",
@@ -125,8 +126,9 @@ export function registerSecurity(app: FastifyInstance, db: PrismaClient, read: C
     const matches=filter==="review"?review:filter==="missing"?missing:rows;
     matches.sort((a,b)=>Number(b.critical)-Number(a.critical)||b.findings.length-a.findings.length||
       b.faults.length-a.faults.length||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+    const shown=matches.slice((page-1)*50,page*50), ratings=await latestRatings(db,shown.map(r=>r.id),now);
     return {total:rows.length,review:review.length,missing:missing.length,matched:matches.length,
-      rows:matches.slice((page-1)*50,page*50),local:configured()};
+      rows:shown.map(r=>({...r,rating:ratings.get(r.id) ?? null})),local:configured()};
   });
   app.post(root+":id/triage",{preHandler:read},async(req,reply)=>{
     reply.header("Cache-Control","no-store");
