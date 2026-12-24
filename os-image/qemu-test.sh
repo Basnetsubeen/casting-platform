@@ -619,9 +619,10 @@ for i in $(seq 24); do ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-sock
 sleep 10
 reboot_and_wait_for_new_boot hold_button 18000
 RESET=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+# SSH can answer before the erase is done. These services start only after it.
+for i in $(seq 36); do systemctl is-active --quiet docker network-config-service portal-service device-status && break; sleep 5; done
 [ ! -e /var/lib/portal-service/reset-marker ] && [ ! -e /var/lib/docker/reset-marker ] && [ ! -e /var/lib/device-status/factory-reset ] && echo erased
 [ -s /opt/casting-platform/.env ] && [ -s /root/.ssh/authorized_keys ] && [ "$(cat /root/persistence-marker)" = persisted-ok ] && echo kept
-for i in $(seq 36); do systemctl is-active --quiet docker network-config-service portal-service device-status && break; sleep 5; done
 systemctl is-active --quiet docker network-config-service portal-service device-status && echo running
 EOF
 )
