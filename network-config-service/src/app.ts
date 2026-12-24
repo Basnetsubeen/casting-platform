@@ -1,9 +1,12 @@
-import { Gateway, type GatewayOptions } from "./gateway.js";
+import path from "node:path";
+import { Gateway, inventory, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { reach, reachSchema, ReachError } from "./reach.js";
 import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
+import { LineLog, type LineOptions } from "./lines.js";
+import { speedTest } from "./speed.js";
 import { ensureVpnKey, newKeys, peers } from "./vpn.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
@@ -19,6 +22,7 @@ export interface BuildAppOptions {
   runner?: CommandRunner;
   captureCommand?: string;
   resolve?: (name: string) => Promise<string[]>;
+  lines?: Partial<LineOptions>;
 }
 
 const portUpdateSchema = z.object({
@@ -80,6 +84,33 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       clearTimeout(timer);
       await queue;
       gateway.close();
+    });
+    const simulation = options.gateway.simulation, config = () => loadPortsConfig(options.paths.portsConfigPath);
+    const lines = new LineLog({
+      file: path.join(path.dirname(options.paths.portsConfigPath), "lines.json"),
+      counters: async (id) => { const c = (await inventory(false)).find((p) => p.portId === id)?.counters; return c ? [c.rx, c.tx] : null; },
+      take: () => gateway.checks(), hold: (id) => gateway.hold(id),
+      test: (address) => speedTest({ base: process.env.SPEED_TEST_URL || "https://speed.cloudflare.com", address }),
+      ...options.lines,
+    });
+    if (!simulation) {
+      const minute = setInterval(() => void config().then((c) => lines.record(c)).catch((error) => app.log.error({ error }, "Line history not saved")), 60_000).unref();
+      app.addHook("onClose", async () => clearInterval(minute));
+    }
+    // Not in serial(): a test takes a quarter of a minute, and failover must go on.
+    app.get("/lines", async () => lines.read(await config()));
+    app.post("/lines", async (req, reply) => {
+      const parsed = z.union([z.strictObject({ test: z.string().max(20) }), z.strictObject({ nightly: z.boolean() })]).safeParse(req.body);
+      if (!parsed.success) return reply.badRequest("Choose an internet line.");
+      if (simulation) return reply.conflict("The local simulator has no internet line to test.");
+      const c = await config();
+      if ("nightly" in parsed.data) await lines.nightly(parsed.data.nightly);
+      else {
+        const no = await lines.refusal(c, parsed.data.test);
+        if (no) return reply.conflict(no);
+        void lines.run(c, parsed.data.test).catch((error) => app.log.error({ error }, "Speed test not saved"));
+      }
+      return lines.read(c);
     });
     app.get("/gateway", () => serial(() => gateway.state()));
     app.post("/gateway", async (req, reply) => {
