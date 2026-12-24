@@ -8,15 +8,29 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 
 | Product | Pages |
 |---|---|
-| **Casting** | Chromecasts, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
+| **Casting** | Live, Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
 | **TV and IPTV** | TVs, rooms, channels, channel packages, what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | Service areas, sign-in pages, plans, access codes, room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Policies, address lists, protection, countries and search, signatures, downloads, SSL inspection, live traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
 | **Network** | Connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, static routes, DNS, test and capture, change history |
-| **System** | Service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
+| **System** | Monthly report, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
+
+### History on every overview
+
+Each overview shows the last day beside its numbers, and a chart for up to a year. The hotel saves a reading every five minutes and keeps 400 days. Readings are counts and speeds, never a room, guest or device. A gap means nothing could be read. **Show as a table** also downloads the readings.
+
+### Live casting and rules
+
+**Casting → Live** shows every room and the app each Chromecast has open, within about a second. Staff can change the volume, mute or stop it. Titles and guests are never shown.
+
+**Casting → Rules** sets which apps guests may cast, a volume limit, quieter nights and how long an app may stay open. Groups of rooms can have rules of their own. A Chromecast can't refuse an app, so one that isn't allowed closes about a second after it opens. At checkout, whatever is still cast is closed.
+
+### Monthly report
+
+**System → Monthly report** puts one month next to the month before: devices online, casting, Wi-Fi use, threats and occupied rooms. **Print or save as PDF** prints only the report. Amounts are compared by the day, so an unfinished month is fair. When readings cover less than the whole month, the report says how much was measured.
 
 ### Service areas
 
@@ -37,6 +51,12 @@ Limits come from the plan, then the access code, then the device. The most speci
 ### Line use and speed
 
 **Network → Line use and speed** keeps 24 hours of delay, loss and use, and 13 months of totals for each internet line. A speed test runs when staff press the button, or nightly if they turn that on. It uses up to 3 GB and contacts `speed.cloudflare.com`. Set `SPEED_TEST_URL` to use another server.
+
+### Pause and go back in live TV
+
+Set **TV and IPTV → Channels → Streaming to TVs and phones → Pause and go back** to 5, 15 or 30 minutes. It starts switched off. It works on TVs that play through the appliance (Samsung and Android TV) and on phones. LG TVs tune the network stream themselves, so they can't pause.
+
+On a remote, OK pauses, left and right skip 30 seconds, and up returns to live. The minutes are kept in memory, without recording to disk. When memory runs short the oldest minutes go first, and a new channel always comes before going back. One HD channel at 8 Mbps needs about 900 MB for 15 minutes. All channels together get 3 GB at most, or 40% of the shared memory folder if that is less, so with many busy channels guests can go back less far than the setting says.
 
 ### Channel packages and the PIN
 

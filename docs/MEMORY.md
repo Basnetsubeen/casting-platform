@@ -7,6 +7,7 @@ Last updated: 2026-12-24
 ## Current state
 
 - Branch `console-design` (not merged) rebuilds the console menu and adds the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
+- Branch `advanced-platform` (on top of `fleet-organisation`) adds [history, a live casting wall, casting rules, live TV pause and a monthly report](CONSOLE.md#history-on-every-overview), and one-to-one addresses. Migrate hotel and hub databases first. Deploy the hub before the hotels.
 - Branch `fleet-organisation` (on top of `console-design`, PR #28) adds the hub's [tree, standards, device search and alert rules](FLEET.md#regions-clients-brands-and-hotels), and at the hotel [data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures](CONSOLE.md#speed-and-data-for-guests). Migrate hub and hotels. Update the hub first. The new TV app is needed for the PIN and viewing figures.
 - PR #27 added a [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop), so TVs, Chromecasts, guest Wi-Fi, security and ports can be tried on a laptop. It is not part of the appliance.
 - `product-console` (PR #26, merged) groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
@@ -46,6 +47,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- New readings go at the end of `METRICS` in `backend/src/trends.ts`. Its order is the order in the database.
+- `month.ts` must not import `trends.ts`. Whether that loop breaks the start depends on the import order, and no test noticed it.
+- After changing the gateway rules run `network-config-service/test/enterprise.sh`. It checks them on a real kernel in 30 seconds.
 - `portal-service` and `security-service` share `/var/lib/guest-names`. Safe search on guest networks needs that folder in both.
 - After changing guest speed rules run `portal-service/test/shaping.sh`. After changing the firewall run `security-service/test/packets.sh` with each of `fence`, `apps`, `threats`, `tls` and `files`, one at a time. On a Mac set `DOCKER_DEFAULT_PLATFORM=linux/arm64`.
 - Alert rules send from the automation loop, so they stay silent while Automation is off.

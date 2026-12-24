@@ -62,6 +62,10 @@ From public documentation only. No vendor firmware was taken apart.
 - The address file is about 55 MB. It is only fetched when a country is chosen. Set `SECURITY_COUNTRIES_URL` to use a mirror.
 - Safe search answers name lookups with the safe address. Encrypted DNS on its usual port is refused on those networks. A VPN, or DNS hidden inside web traffic, still avoids it unless **Hidden traffic** is blocked too.
 
+## One device with its own public address
+
+**Security → NAT and port forwarding → One-to-one addresses** gives a phone system or property server a public address from your provider's block, in both directions. Nothing answers from outside until you list ports. Leave **Allowed from** empty only if anyone may connect. With two internet lines the device keeps to the line of its address, unless a line rule for its network says otherwise. If SSL inspection covers that network, inspected connections leave with the network's address instead, so leave the partner's website out of inspection.
+
 ## Limits
 
 - On guest and TV networks it cannot read inside encrypted traffic, which is most of it. No product can without a certificate on the device.

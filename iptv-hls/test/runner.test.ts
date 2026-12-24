@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,8 +40,8 @@ describe("Runner", () => {
   let root: string;
   let stubborn: boolean;
   let withStderr: boolean;
-  const make = (o: { arrival?: ConstructorParameters<typeof Runner>[0]["arrival"]; maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
-    root, arrival: o.arrival, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { arrival?: ConstructorParameters<typeof Runner>[0]["arrival"]; maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; rewindBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
+    root, arrival: o.arrival, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, rewindBytes: o.rewindBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); if (withStderr) p.stderr = new PassThrough(); procs.push(p); return p; },
   });
 
@@ -74,6 +74,19 @@ describe("Runner", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(runner.playlist("a")).toBeUndefined();
     expect(runner.file("a", "index.m3u8")).not.toBeNull();
+    await runner.stopAll();
+  });
+
+  it("never keeps more than its share of memory, whatever is free", async () => {
+    const runner = make({ rewindBytes: () => 1000 });
+    runner.setRewind(30);
+    runner.start("a", tv(A));
+    const feed = procs[0];
+    for (let n = 0; n < 40; n++) { feed.segment(n, 4); await vi.advanceTimersByTimeAsync(1000); rmSync(path.join(feed.outDir, `seg${n - 1}.ts`), { force: true }); }
+    const kept = readdirSync(path.join(feed.outDir, "past")).map((f) => readFileSync(path.join(feed.outDir, "past", f)).length);
+    expect(kept.length).toBeGreaterThan(1);
+    expect(kept.length).toBeLessThan(40);
+    expect(kept.reduce((a, b) => a + b, 0) - kept.at(-1)!).toBeLessThanOrEqual(1000);
     await runner.stopAll();
   });
 

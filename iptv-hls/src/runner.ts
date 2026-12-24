@@ -67,6 +67,7 @@ export class Runner {
   private testInput: boolean;
   private minFreeBytes: number;
   private freeBytes: () => number;
+  private rewindBytes: () => number;
   private encoder: Encoder;
   private cores: number;
   private maxConversions: number | "auto" = "auto";
@@ -75,7 +76,7 @@ export class Runner {
   private stopping = new Map<string, Promise<void>>();
 
   constructor(opts: { arrival?: typeof watchArrival; spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
-    ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number;
+    ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number; rewindBytes?: () => number;
     encoder?: Encoder; maxStandbys?: number; cores?: number }) {
     this.spawn = opts.spawn ?? realSpawn;
     this.arrival = opts.arrival ?? (!opts.spawn && !opts.testInput && process.platform === "linux" ? watchArrival : undefined);
@@ -91,6 +92,8 @@ export class Runner {
     this.encoder = opts.encoder ?? { encoder: "software" };
     this.cores = opts.cores ?? os.availableParallelism();
     this.freeBytes = opts.freeBytes ?? (() => { mkdirSync(this.root, { recursive: true }); const f = statfsSync(this.root); return f.bavail * f.bsize; });
+    // Other services share this memory, and the unit's MemoryMax counts it.
+    this.rewindBytes = opts.rewindBytes ?? (() => { const f = statfsSync(this.root); return Math.min(3072 * MIB, f.blocks * f.bsize * 0.4); });
   }
 
   start(id: string, req: StartRequest): "started" | "running" | "busy" | "no-interface" {
@@ -217,7 +220,9 @@ export class Runner {
   /** Lets go of the oldest minutes, from the channel that keeps most, until `need` bytes are free. */
   private shed(need: number): void {
     const kept = [...this.channels.values()].flatMap((c) => (c.rewind ? [c.rewind] : []));
-    while (kept.length && this.freeBytes() < need) {
+    if (!kept.length) return;
+    const cap = this.rewindBytes();
+    while (this.freeBytes() < need || kept.reduce((n, r) => n + r.held().bytes, 0) > cap) {
       const most = kept.reduce((a, b) => (b.held().bytes > a.held().bytes ? b : a));
       if (!most.held().bytes || !most.drop()) return;
     }

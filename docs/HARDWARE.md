@@ -9,7 +9,7 @@ What to buy to run every service on one appliance: casting, IPTV, guest Wi-Fi, g
 | Six Ethernet ports at most | The software names `port1` to `port6`. More ports stay unused |
 | Intel network chips | i226 and X710 work with the current image. It also has the drivers for Realtek chips, for trying it on a spare computer |
 | x86-64 processor with SSSE3, at least 8 threads | The inspection engine uses half the threads, up to eight |
-| 32 GB memory | The engine may use 3 GB and TV conversion 10 GB. 16 GB is enough without TV conversion |
+| 32 GB memory | The engine may use 3 GB, TV conversion 10 GB and pausing live TV 3 GB. 16 GB is enough without TV conversion |
 | 1 TB NVMe disk with good endurance | Two system slots, database, images and logs |
 | TPM 2.0 | Unlocks the encrypted data disk. See [APPLIANCE_SECURITY.md](APPLIANCE_SECURITY.md) |
 
