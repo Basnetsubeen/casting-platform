@@ -27,6 +27,8 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "iptv/tvs": page(devices, { view: "list", only: "tv" }),
   "iptv/assignments": page(content, {}, "Assignments"),
   "iptv/clone": page(() => import("../tv/ClonePanel")),
+  "iptv/waiting": page(() => import("../screens/Waiting")),
+  "iptv/screens": page(() => import("../screens/Screens")),
   "iptv/models": page(content, {}, "Models"),
   "iptv/troubleshoot": page(() => import("./RoomCheck"), { kind: "tv" }),
   "iptv/classes": page(content, { kind: "class" }, "TvDesign"),
@@ -44,6 +46,9 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "iptv/media": page(content, {}, "Media"),
 
   "rooms/": page(overview, {}, "RoomsOverview"),
+  "rooms/board": page(() => import("../rooms/Board")),
+  "rooms/orders": page(() => import("../rooms/Orders")),
+  "rooms/messages": page(() => import("../rooms/Messages")),
   "rooms/floors": page(devices, { view: "rooms" }),
   "rooms/guests": page(content, {}, "Guests"),
   "rooms/tablets": page(() => import("../RoomTablets")),

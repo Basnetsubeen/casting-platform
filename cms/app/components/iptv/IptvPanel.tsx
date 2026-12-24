@@ -16,6 +16,7 @@ type Channel = {
   source: string;
   backupSource: string | null;
   guideId: string | null;
+  category: string | null;
   isActive: boolean;
   convert: boolean;
   version: number;
@@ -24,12 +25,12 @@ type Channel = {
 };
 type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number };
 type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; autoMaxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
-type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; isActive: boolean; convert: boolean };
+type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; category: string; isActive: boolean; convert: boolean };
 type ImportRow = { number: number; name: string };
 type Preview = { create: ImportRow[]; update: ImportRow[]; rejected: { line: number; text: string; reason: string }[] };
 type PlaybackRow = { id: string; number: number; name: string; starts: number; backupStarts: number; fallbackSwitches: number; unavailable: number; lastSourceError: { source: string; reason: string; at: string } | null };
 
-const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSource: "", guideId: "", isActive: false, convert: true };
+const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSource: "", guideId: "", category: "", isActive: false, convert: true };
 const LABEL = { healthy: "Healthy", unhealthy: "Unhealthy", unchecked: "Not checked" } as const;
 const PLAYS_ON: Record<PlaysOn, string> = { all: "All screens", "lg-only-mpeg2": "LG only (MPEG-2 video)", "lg-only-h265": "LG only (H.265 video)", "lg-only-unknown": "LG only (unknown video)", "all-converted": "All screens (converted)", "lg-only-mpeg2-off": "LG only (MPEG-2 video, conversion off)", "lg-only-h265-off": "LG only (H.265 video, conversion off)", unchecked: "Not checked yet" };
 const REASON = { tune_failed: "Tune failed", no_signal: "No signal" } as Record<string, string>;
@@ -101,14 +102,14 @@ export default function IptvPanel() {
 
   function edit(c: Channel | null) {
     setEditing(c);
-    setFields(c ? { ...c, backupSource: c.backupSource ?? "", guideId: c.guideId ?? "" } : empty);
+    setFields(c ? { ...c, backupSource: c.backupSource ?? "", guideId: c.guideId ?? "", category: c.category ?? "" } : empty);
     setRemove(null); setError(""); setNotice("");
   }
 
   function save(event: FormEvent) {
     event.preventDefault();
-    const { number, name, kind, source, backupSource, guideId, isActive, convert } = fields;
-    const body = { number, name, kind, source, backupSource: backupSource.trim() || null, guideId: guideId.trim() || null, isActive, ...(kind === "TV" ? { convert } : {}) };
+    const { number, name, kind, source, backupSource, guideId, category, isActive, convert } = fields;
+    const body = { number, name, kind, source, backupSource: backupSource.trim() || null, guideId: guideId.trim() || null, category: category.trim() || null, isActive, ...(kind === "TV" ? { convert } : {}) };
     void run(async () => {
       if (editing) await api(token!, `/api/admin/iptv/channels/${editing.id}`, { method: "PUT", body: { ...body, version: editing.version } });
       else await api(token!, "/api/admin/iptv/channels", { method: "POST", body });
@@ -147,6 +148,11 @@ export default function IptvPanel() {
   }
 
   const channels = lineup?.channels;
+  const groups = [...new Set((channels ?? []).flatMap((c) => c.category ?? []))].sort();
+  // Two channels may share a name or address on purpose, so this only points it out.
+  const twins = (c: Channel) => (channels ?? []).flatMap((o) => o.id === c.id ? [] : [
+    ...(o.name.trim().toLowerCase() === c.name.trim().toLowerCase() ? [`Same name as channel ${o.number}`] : []),
+    ...([o.source, o.backupSource].includes(c.source) || (c.backupSource && [o.source, o.backupSource].includes(c.backupSource)) ? [`Same address as channel ${o.number}`] : [])]);
   const current = lineup?.interfaceName ?? "";
   // The probe can only join on an interface with an IPv4 address: WAN, CORPORATE, IPTV and the TV VLANs. Never guest ones.
   const options = [
@@ -186,7 +192,7 @@ export default function IptvPanel() {
               {channels.map((c) => (
                 <tr key={c.id}>
                   <td>{c.number}</td>
-                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && ` · backup ${c.backupSource}`}</div>{c.guideId && <div className="muted">Guide ID · {c.guideId}</div>}</td>
+                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && ` · backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
                   <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
@@ -219,6 +225,7 @@ export default function IptvPanel() {
           <label className="field"><span>Channel number</span><input className="input" type="number" min={1} max={9999} required value={Number.isNaN(fields.number) ? "" : fields.number} onChange={(e) => setFields({ ...fields, number: e.target.valueAsNumber })} /></label>
           <label className="field"><span>Name</span><input className="input" required maxLength={80} value={fields.name} onChange={(e) => setFields({ ...fields, name: e.target.value })} /></label>
           <label className="field"><span>Type</span><select className="select" value={fields.kind} onChange={(e) => setFields({ ...fields, kind: e.target.value === "RADIO" ? "RADIO" : "TV" })}><option value="TV">TV</option><option value="RADIO">Radio</option></select></label>
+          <label className="field"><span>Group (optional)</span><input className="input" list="channel-groups" maxLength={40} placeholder="News" value={fields.category} onChange={(e) => setFields({ ...fields, category: e.target.value })} /><datalist id="channel-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></label>
           <label className="field"><span>Guide ID</span><input className="input" maxLength={128} value={fields.guideId} onChange={(e) => setFields({ ...fields, guideId: e.target.value })} /></label>
           <label className="field"><span>Multicast address</span><input className="input" required maxLength={2048} placeholder="udp://239.1.1.5:1234" value={fields.source} onChange={(e) => setFields({ ...fields, source: e.target.value })} /></label>
           <label className="field"><span>Backup address</span><input className="input" maxLength={2048} placeholder="udp://239.1.1.5:1234" value={fields.backupSource} onChange={(e) => setFields({ ...fields, backupSource: e.target.value })} /></label>

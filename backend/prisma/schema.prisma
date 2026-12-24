@@ -40,6 +40,7 @@ model Room {
   menuItems        MenuItem[]
   tvClassId        String?
   tvClass          TvClass?      @relation(fields: [tvClassId], references: [id], onDelete: Restrict)
+  orders           RoomOrder[]
 }
 
 model TvTheme {
@@ -164,6 +165,12 @@ model HotelMenu {
   sortOrder   Int             @default(0)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
+  /// Guests order from the TV or iPad, and it goes on the room bill.
+  ordering     Boolean @default(false)
+  /// Minutes after midnight, hotel time. Null is always open.
+  opensAt      Int?
+  closesAt     Int?
+  readyMinutes Int     @default(30)
 }
 
 model MenuItemEntry {
@@ -178,6 +185,8 @@ model MenuItemEntry {
   isAvailable Boolean   @default(true)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+  /// What ordering costs, in the hotel's currency. Null can't be ordered.
+  priceCents  Int?
 }
 
 model Announcement {
@@ -483,6 +492,7 @@ model WifiCharge {
 
   @@index([state, nextTry])
   @@index([createdAt])
+  kind          String    @default("WIFI")
 }
 
 model WifiAllowedDevice {
@@ -547,6 +557,7 @@ model IptvChannel {
   isActive     Boolean         @default(false)
   convert      Boolean         @default(true)
   version      Int             @default(1)
+  category     String?
 }
 
 model IptvGuideProgramme {
@@ -891,4 +902,85 @@ model GuestDelivery {
   @@index([state,due])
   @@index([hotelId,updated])
   @@index([updated])
+}
+
+model RoomOrder {
+  id            String    @id @default(cuid())
+  number        Int       @unique @default(autoincrement())
+  roomId        String
+  room          Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  /// The stay it was ordered in, so the next guest never sees it or pays for it.
+  stayId        String
+  reservationId String?
+  source        String
+  lines         Json
+  note          String?
+  totalCents    Int
+  currency      String
+  state         String    @default("NEW")
+  createdAt     DateTime  @default(now())
+  dueAt         DateTime
+  doneAt        DateTime?
+  handledBy     String?
+
+  @@index([state, createdAt])
+  @@index([roomId, createdAt])
+}
+
+/// What a lobby screen plays: pictures and videos in order.
+model ScreenShow {
+  id      String        @id @default(cuid())
+  name    String        @unique
+  items   Json
+  ticker  String?
+  clock   Boolean       @default(true)
+  screens LobbyScreen[]
+}
+
+model LobbyScreen {
+  id        String      @id @default(cuid())
+  name      String      @unique
+  showId    String?
+  show      ScreenShow? @relation(fields: [showId], references: [id], onDelete: Restrict)
+  /// Shows that replace the usual one on some days and hours.
+  schedule  Json        @default("[]")
+  codeHash  String?     @unique
+  codeUntil DateTime?
+  tokenHash String?     @unique
+  lastSeen  DateTime?
+}
+
+/// An action for a TV that is off, or for later.
+model DeviceTask {
+  id         String    @id @default(cuid())
+  deviceId   String
+  deviceName String
+  roomNumber String?
+  action     String
+  label      String
+  args       Json      @default("{}")
+  runAt      DateTime
+  expiresAt  DateTime
+  state      String    @default("WAITING")
+  tries      Int       @default(0)
+  message    String?
+  createdBy  String
+  createdAt  DateTime  @default(now())
+  doneAt     DateTime?
+
+  @@index([state, runAt])
+}
+
+model MessageTemplate {
+  id    String @id @default(cuid())
+  name  String @unique
+  title String
+  body  String
+}
+
+/// Guests who travel together. Holds stays, not rooms, so the next guest in a room is never in it.
+model GuestGroup {
+  id    String   @id @default(cuid())
+  name  String   @unique
+  stays String[] @default([])
 }

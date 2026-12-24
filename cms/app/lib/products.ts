@@ -31,6 +31,7 @@ export const PRODUCTS: Product[] = [
         { id: "tvs", label: "All TVs", note: "Every TV and set-top box, with its status and remote control.", perm: SEE, words: "samsung lg philips television inventory" },
         { id: "assignments", label: "Room assignments", note: "Which class each room and TV uses.", perm: CONTENT, words: "assign" },
         { id: "clone", label: "Clone a setup", note: "Copy one room’s setup to other rooms.", perm: CONTENT, words: "copy duplicate usb" },
+        { id: "waiting", label: "Waiting actions", note: "Do something when a TV is next on, or at a quiet hour.", perm: SEE, words: "schedule queue pending restart later offline" },
         { id: "models", label: "Models and firmware", note: "The TV models and firmware approved for this property.", perm: "config.manage", words: "clone bundle" },
       ] },
       { pages: [{ id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" }] },
@@ -52,6 +53,7 @@ export const PRODUCTS: Product[] = [
         { id: "events", label: "Events", note: "Schedules and events shown to guests.", perm: CONTENT, words: "schedule calendar" },
         { id: "media", label: "Media library", note: "Images, videos and playlists used across TVs and pages.", perm: CONTENT, words: "photo video upload vod gallery" },
       ] },
+      { pages: [{ id: "screens", label: "Lobby screens", note: "Pictures, videos and urgent messages on screens outside the rooms.", perm: CONTENT, words: "signage display digital sign presentation public announcement" }] },
       { pages: [{ id: "troubleshoot", label: "Troubleshoot a TV", note: "Check a TV and its channels, with the next step for each problem.", perm: SEE, words: "diagnostics no signal fix help" }] },
     ],
   },
@@ -60,6 +62,7 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [
         { id: "", label: "Overview", note: "Rooms, in-room iPads and guest requests.", perm: [GUESTS, SEE, CONTENT] },
+        { id: "board", label: "Room board", note: "Every room at a glance: guests, TVs, casting, orders and requests.", perm: "system.view", words: "grid status live occupancy" },
         { id: "floors", label: "Rooms by floor", note: "Every device in every room.", perm: SEE, words: "tree" },
         { id: "guests", label: "Guests and rooms", note: "Check guests in and out, and set the name on the TV.", perm: GUESTS, words: "check in check out stay" },
       ] },
@@ -69,6 +72,8 @@ export const PRODUCTS: Product[] = [
         { id: "activity", label: "Device activity", note: "Status changes, actions and who ran them.", perm: SEE, words: "log events" },
       ] },
       { pages: [
+        { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV or iPad, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
+        { id: "messages", label: "Messages", note: "Write to one room, a group or everyone checked in.", perm: GUESTS, words: "template group tour conference announcement send" },
         { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "requests", label: "Guest requests", note: "What guests can ask for from the iPad.", perm: CONTENT, words: "housekeeping towels service" },
         { id: "wake-ups", label: "Wake-up calls", note: "Today’s calls, and any that were not answered.", perm: GUESTS, words: "alarm" },
@@ -87,7 +92,7 @@ export const PRODUCTS: Product[] = [
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass conference" },
       ] },
       { label: "Billing", pages: [
-        { id: "charges", label: "Room charges", note: "Wi-Fi guests bought, and whether it reached their bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
+        { id: "charges", label: "Room charges", note: "Wi-Fi and room orders, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
         { id: "promotions", label: "Promotions", note: "Codes that lower the price of a plan.", perm: [GUESTS, NET], words: "discount coupon promo" },
       ] },
       { label: "Guest devices", pages: [
@@ -152,7 +157,7 @@ export const PRODUCTS: Product[] = [
       { pages: [{ id: "hardware", label: "Ports, light and console", note: "The front panel, cable checks and the reset button.", perm: NET, words: "status light led serial console reset button cable" }] },
       { label: "Hotel settings", pages: [
         { id: "pms", label: "Property system", note: "The link to the hotel’s PMS.", perm: "system.view", words: "pms opera fias ohip integration" },
-        { id: "location", label: "Location and weather", note: "Weather, time and flights shown to guests.", perm: "config.manage", words: "airport local info" },
+        { id: "location", label: "Location, time and weather", note: "The hotel’s time zone, and the weather and flights shown to guests.", perm: "config.manage", words: "airport local info" },
         { id: "alerts", label: "Alert email", note: "Who is told when something fails.", perm: "config.manage", words: "smtp notification" },
       ] },
       { label: "Users and access", pages: [

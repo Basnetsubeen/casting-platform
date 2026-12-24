@@ -53,7 +53,8 @@ export const CHARGE_STATES = ["WAITING", "SENDING", "POSTED", "REFUSED", "MANUAL
 export type ChargeState = (typeof CHARGE_STATES)[number];
 export type Charge = {
   id: string; number: number; codeId: string; planId: string; planName: string; areaId: string | null; areaName: string; roomNumber: string; reservationId: string | null;
-  amountCents: number; currency: string; promo: string | null; state: ChargeState; attempts: number; nextTry: Date; message: string | null; createdAt: Date; doneAt: Date | null; doneBy: string | null;
+  /** A room order is billed the same way as Wi-Fi. */
+  kind?: "WIFI" | "ORDER"; amountCents: number; currency: string; promo: string | null; state: ChargeState; attempts: number; nextTry: Date; message: string | null; createdAt: Date; doneAt: Date | null; doneBy: string | null;
 };
 export type ChargeInput = Pick<Charge, "codeId" | "planId" | "planName" | "areaId" | "areaName" | "roomNumber" | "reservationId" | "amountCents" | "currency" | "promo" | "state">;
 

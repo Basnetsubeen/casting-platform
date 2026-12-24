@@ -38,7 +38,12 @@ import { startCastFollow } from "./cast-follow.js";
 import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
 import { registerApplianceRoutes } from "./appliance-routes.js";
-import { registerDeviceRoutes } from "./device-routes.js";
+import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
+import { registerDeviceTasks } from "./device-tasks.js";
+import { registerHotelTime, useHotelTime } from "./hotel-time.js";
+import { registerScreens, showMedia } from "./screens.js";
+import { registerGuestMessages } from "./guest-services/messages.js";
+import { registerOrders } from "./guest-services/orders.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
 import { registerConnectivity } from "./connectivity.js";
@@ -387,6 +392,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const deviceTasks = registerDeviceTasks(app, prisma, deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }));
 registerSecurityRoutes(app, securityService);
 registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
@@ -397,16 +403,24 @@ registerServices(app);
 registerTvRoutes(app, prisma);
 app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch, loadAirports()));
 registerLocalInfoRoutes(app);
-const roomDevices = registerTablets(app, prisma);
+registerHotelTime(app, prisma);
+registerScreens(app, prisma);
+const currency = async () => (await portalSettings(app)).currency;
+const roomDevices = registerTablets(app, prisma, currency);
 registerTvPairing(app, prisma);
-registerTvRoom(app, prisma);
+registerTvRoom(app, prisma, currency);
 registerGuestStaffRoutes(app, prisma);
+registerGuestMessages(app, prisma);
+registerOrders(app, prisma, async () => {
+  const [{ adapter }, code] = await Promise.all([app.pmsStore.settings(), currency()]);
+  return { currency: code, posts: adapter === "fias" || adapter === "ohip" };
+});
 
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
-registerMediaRoutes(app, { dir: MEDIA_DIR, castSlides: async ()=>(await readCastProgram(prisma)).slides });
+registerMediaRoutes(app, { dir: MEDIA_DIR, castSlides: async ()=>(await readCastProgram(prisma)).slides, screens: () => showMedia(prisma) });
 const iptvHealth = new ProbeHealth({
   socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
   url: process.env.IPTV_PROBE_URL || undefined,
@@ -660,12 +674,17 @@ const menuSchema = z.object({
   category: z.string().optional(),
   sortOrder: z.number().optional(),
   isActive: z.boolean().optional(),
+  ordering: z.boolean().optional(),
+  opensAt: z.number().int().min(0).max(1439).nullable().optional(),
+  closesAt: z.number().int().min(0).max(1439).nullable().optional(),
+  readyMinutes: z.number().int().min(5).max(240).optional(),
 });
 
 const menuItemSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
   price: z.string().optional(),
+  priceCents: z.number().int().min(0).max(10_000_000).nullable().optional(),
   imageUrl: z.string().optional(),
   sortOrder: z.number().optional(),
   isAvailable: z.boolean().optional(),
@@ -679,6 +698,8 @@ app.get("/api/menus", async () => {
     orderBy: { sortOrder: "asc" },
   });
 });
+
+app.get("/api/menus/currency", { preHandler: requirePermission("content.manage") }, async () => ({ currency: await currency() }));
 
 // The console also needs what is switched off.
 app.get("/api/admin/menus", { preHandler: requirePermission("content.manage") }, async () => {
@@ -1059,6 +1080,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
   .then((created) => {
     if (created) app.log.info(`Created the first Administrator account "${adminUsername}"`);
   })
+  .then(() => useHotelTime(prisma).catch((err) => app.log.error(err, "Could not read the hotel's time zone")))
   .then(() => adoptDesigns(app.wifi).catch((err) => app.log.error(err, "Could not move the older sign-in pages into areas")))
   .then(() => app.listen({ port, host: "0.0.0.0" }))
   .then(() => {
@@ -1075,6 +1097,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       app.pmsSync.start();
       app.charges = new ChargePoster(app.wifi, app.pmsClient, { warn: (m) => app.log.warn(m) });
       app.charges.start();
+      deviceTasks.start();
     }
   })
   .catch((err) => {

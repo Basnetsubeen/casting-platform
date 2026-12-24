@@ -12,9 +12,9 @@ udp://@239.1.1.3:1234
 `);
   expect(rejected).toEqual([]);
   expect(channels).toEqual([
-    { number: 1, name: "News One", kind: "TV", source: "udp://239.1.1.1:1234", guideId: "news.hk" },
-    { number: 2, name: "Film", kind: "TV", source: "rtp://239.1.1.2:5000", guideId: "film" },
-    { number: 900, name: "Jazz FM", kind: "RADIO", source: "udp://239.1.1.3:1234", guideId: "jazz" },
+    { number: 1, name: "News One", kind: "TV", source: "udp://239.1.1.1:1234", guideId: "news.hk", category: "News" },
+    { number: 2, name: "Film", kind: "TV", source: "rtp://239.1.1.2:5000", guideId: "film", category: "Movies" },
+    { number: 900, name: "Jazz FM", kind: "RADIO", source: "udp://239.1.1.3:1234", guideId: "jazz", category: "Radio" },
   ]);
 });
 

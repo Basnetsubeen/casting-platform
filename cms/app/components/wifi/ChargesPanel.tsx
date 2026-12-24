@@ -13,7 +13,7 @@ const STATE: Record<Charge["state"], [tone: string, text: string]> = {
 };
 const TODO: Charge["state"][] = ["MANUAL", "REFUSED", "UNSURE"];
 
-/** Guest gateway → Room charges: Wi-Fi guests bought, and whether it reached their bill. */
+/** Guest gateway → Room charges: Wi-Fi and room orders guests bought, and whether it reached their bill. */
 export default function ChargesPanel() {
   const { token } = useCmsAuth();
   const [version, setVersion] = useState(0), [error, setError] = useState(""), [busy, setBusy] = useState(false), [find, setFind] = useState("");
@@ -30,14 +30,14 @@ export default function ChargesPanel() {
     {actions && <td><div className="cx-buttons">
       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => act(c, "done")}>It’s on the bill</button>
       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => act(c, "send", c.state === "UNSURE" ? `Send it again? Room ${c.roomNumber} is charged twice if the first one did arrive. Check the bill first.` : undefined)}>Send again</button>
-      <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => act(c, "cancel", `Cancel this charge for room ${c.roomNumber}? The guest keeps the Wi-Fi they have.`)}>Cancel</button></div></td>}</tr>;
+      <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => act(c, "cancel", `Cancel this charge for room ${c.roomNumber}? The guest keeps what they bought.`)}>Cancel</button></div></td>}</tr>;
   const q = find.trim(), todo = charges?.filter((c) => TODO.includes(c.state)) ?? [], rest = charges?.filter((c) => !TODO.includes(c.state) && (!q || c.roomNumber === q)) ?? [];
   const waiting = charges === null ? "Can’t be read right now." : charges ? "" : "Loading…";
   return <>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     <Panel title="Needs you" note="A charge is never sent twice by itself. When the property system doesn’t confirm one, check the guest’s bill and say what you found.">
-      <Table head={["Room", "Plan", "Amount", "Bought", "State", ""]} empty={waiting || "Nothing to do. Every charge has reached its bill."}>{todo.map((c) => row(c, true))}</Table></Panel>
+      <Table head={["Room", "Item", "Amount", "When", "State", ""]} empty={waiting || "Nothing to do. Every charge has reached its bill."}>{todo.map((c) => row(c, true))}</Table></Panel>
     <Panel title="All charges" action={<input type="search" className="input" aria-label="Room number" placeholder="Room number" value={find} onChange={(e) => setFind(e.target.value)} />}>
-      <Table head={["Room", "Plan", "Amount", "Bought", "State"]} empty={waiting || (q ? "No charges for this room." : "No plans bought yet.")}>{rest.slice(0, 200).map((c) => row(c, false))}</Table></Panel>
+      <Table head={["Room", "Item", "Amount", "When", "State"]} empty={waiting || (q ? "No charges for this room." : "Nothing bought yet.")}>{rest.slice(0, 200).map((c) => row(c, false))}</Table></Panel>
   </>;
 }

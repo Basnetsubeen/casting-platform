@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { usePoll } from "./components/console/bits";
+import { money } from "./components/wifi/shared";
 import { Panel, Table, Text } from "./components/gateway/kit";
 import { api } from "./lib/api";
 
@@ -9,6 +11,7 @@ type MenuItem = {
   name: string;
   description?: string | null;
   price?: string | null;
+  priceCents?: number | null;
   imageUrl?: string | null;
   sortOrder: number;
   isAvailable?: boolean;
@@ -21,6 +24,10 @@ type HotelMenu = {
   category: string;
   sortOrder: number;
   isActive?: boolean;
+  ordering?: boolean;
+  opensAt?: number | null;
+  closesAt?: number | null;
+  readyMinutes?: number;
   items: MenuItem[];
 };
 
@@ -45,6 +52,7 @@ export default function MenuEditor({
   >({});
 
   const [error, setError] = useState<string | null>(null);
+  const currency = usePoll<{ currency: string }>("/api/menus/currency", 300_000)?.currency;
 
   /** Runs one change and reloads; on failure shows the server's own message instead of doing nothing. */
   const run = async (method: string, path: string, body?: unknown): Promise<boolean> => {
@@ -122,10 +130,11 @@ export default function MenuEditor({
         <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteMenu(menu.id)}>Delete menu</button></div>}>
       <Table head={["Dish", "Description", "Price", "State", ""]} empty="No dishes yet.">
         {(menu.items ?? []).map((it) => { const out = it.isAvailable === false; return <tr key={it.id} className={out ? "cx-off" : undefined} style={{ cursor: "default" }}>
-          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
+          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
           <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={out ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: out })}>{out ? "Available again" : "Sold out"}</button>
             <button type="button" className="btn btn-sm btn-danger" aria-label={`Remove ${it.name}`} onClick={() => deleteItem(it.id)}>Remove</button></div></td></tr>; })}
       </Table>
+      <Ordering key={[menu.ordering, menu.opensAt, menu.closesAt, menu.readyMinutes].join()} menu={menu} unpriced={menu.items.filter((i) => i.priceCents == null).length} onSave={(body) => update(`/api/menus/${menu.id}`, body)} />
       <form className="cx-sub cx-add" onSubmit={(e) => { e.preventDefault(); void addItem(menu.id); }}>
         <Text label="New dish" value={form(menu.id).name} onChange={(name) => type(menu.id, { name })} placeholder="Club sandwich" />
         <Text label="Description" value={form(menu.id).description} onChange={(description) => type(menu.id, { description })} />
@@ -134,4 +143,30 @@ export default function MenuEditor({
       </form>
     </Panel>)}
   </>;
+}
+
+const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+const minute = (v: string) => { const [h, m] = v.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
+
+/** The price guests pay. What was typed before as text is offered as a start, never used without saving. */
+function Price({ item, currency, onSave }: { item: MenuItem; currency?: string; onSave: (body: object) => Promise<boolean> }) {
+  const was = item.priceCents != null ? (item.priceCents / 100).toFixed(2) : "", [value, setValue] = useState(was || (/\d+([.,]\d{1,2})?/.exec(item.price ?? "")?.[0].replace(",", ".") ?? ""));
+  const cents = value.trim() === "" ? null : Math.round(Number(value) * 100), ok = cents === null || (Number.isFinite(cents) && cents >= 0 && cents <= 10_000_000);
+  return <form className="cx-buttons" onSubmit={(e) => { e.preventDefault(); void onSave({ priceCents: cents, ...(cents !== null && currency ? { price: money(cents, currency) } : {}) }); }}>
+    <input className="input" style={{ width: 92 }} inputMode="decimal" aria-label={`Price of ${item.name}` + (currency ? ` in ${currency}` : "")} value={value} onChange={(e) => setValue(e.target.value)} />
+    {value !== was && <button className="btn btn-sm btn-primary" disabled={!ok || !currency}>Save price</button>}</form>;
+}
+
+function Ordering({ menu, unpriced, onSave }: { menu: HotelMenu; unpriced: number; onSave: (body: object) => Promise<boolean> }) {
+  const [v, setV] = useState({ ordering: !!menu.ordering, hours: menu.opensAt != null && menu.closesAt != null, opensAt: menu.opensAt ?? 420, closesAt: menu.closesAt ?? 1320, readyMinutes: menu.readyMinutes ?? 30 });
+  const next = { ordering: v.ordering, opensAt: v.hours ? v.opensAt : null, closesAt: v.hours ? v.closesAt : null, readyMinutes: v.readyMinutes };
+  const same = next.ordering === !!menu.ordering && next.opensAt === (menu.opensAt ?? null) && next.closesAt === (menu.closesAt ?? null) && next.readyMinutes === (menu.readyMinutes ?? 30);
+  return <form className="cx-sub cx-pad" onSubmit={(e) => { e.preventDefault(); void onSave(next); }}>
+    <label className="cx-tick"><input type="checkbox" checked={v.ordering} onChange={(e) => setV({ ...v, ordering: e.target.checked })} /><span>Guests can order from this menu<small className="cx-hint">On the room’s TV and iPad. Orders appear under Room orders and go on the room bill when they are delivered.</small></span></label>
+    {v.ordering && <><div className="form-grid">
+      <label className="field"><span>Ready in (minutes)</span><input className="input" type="number" min={5} max={240} value={v.readyMinutes} onChange={(e) => setV({ ...v, readyMinutes: Number(e.target.value) })} /></label>
+      <label className="cx-tick"><input type="checkbox" checked={v.hours} onChange={(e) => setV({ ...v, hours: e.target.checked })} /><span>Only at certain hours</span></label>
+      {v.hours && <><label className="field"><span>From</span><input className="input" type="time" value={clock(v.opensAt)} onChange={(e) => setV({ ...v, opensAt: minute(e.target.value) })} /></label><label className="field"><span>To</span><input className="input" type="time" value={clock(v.closesAt)} onChange={(e) => setV({ ...v, closesAt: minute(e.target.value) })} /></label></>}</div>
+      {menu.ordering && unpriced > 0 && <p className="cx-hint">{unpriced} {unpriced === 1 ? "dish has" : "dishes have"} no saved price yet, so guests can see {unpriced === 1 ? "it" : "them"} but not order.</p>}</>}
+    {!same && <div className="cx-actions"><span className="cx-grow" /><button className="btn btn-primary">Save ordering</button></div>}</form>;
 }

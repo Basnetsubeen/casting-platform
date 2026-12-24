@@ -1,0 +1,25 @@
+.floor { padding: 4px 20px 20px; }
+.floor h3 { margin: 16px 0 10px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px; }
+.room { display: grid; align-content: start; gap: 6px; min-height: 104px; padding: 12px; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.room:hover { border-color: var(--muted); }
+.room[data-tone="bad"] { border-left: 3px solid var(--danger); padding-left: 10px; }
+.room[data-tone="warn"] { border-left: 3px solid #b7832f; padding-left: 10px; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.head strong { font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.head span { font-size: 12px; color: var(--muted); }
+.facts { margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.5; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lane { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; align-items: start; }
+.lane > section { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.lane h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.order { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
+.order[data-late] { border-left: 3px solid var(--danger); padding-left: 10px; }
+.order ul { margin: 0; padding: 0; list-style: none; }
+.order li { display: flex; gap: 10px; }
+.order li b { min-width: 1.6em; font-weight: 500; font-variant-numeric: tabular-nums; }
+.note { margin: 0; padding: 8px 10px; background: var(--bg); border-radius: 6px; font-size: 13px; }
+.quiet { margin: 0; color: var(--muted); font-size: 13px; }
+.pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px 12px; max-height: 260px; overflow: auto; }
+@media (max-width: 900px) { .lane { grid-template-columns: minmax(0, 1fr); } }
+.plain { margin: 0 0 16px; padding: 0; list-style: none; line-height: 1.7; }

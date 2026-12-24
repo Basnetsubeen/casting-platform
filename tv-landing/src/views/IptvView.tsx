@@ -57,7 +57,7 @@ export function IptvView({
     () =>
       hls
         ? // The appliance lineup has no sources: the channel id is what gets tuned.
-          getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO" }[]>(
+          getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO"; category?: string | null }[]>(
             "/api/iptv/hls/channels" + scope,
           ).then((rows) =>
             rows.map((r): IptvChannel => ({ ...r, source: r.id, backupSource: null, preferred: "primary" })),
@@ -67,10 +67,14 @@ export function IptvView({
     [scope, hls],
   );
   const guide = useLiveData(() => getJson<IptvGuide>((hls ? "/api/iptv/hls/guide" : "/api/iptv/guide") + scope), 30_000, [scope, hls]);
-  const [filter, setFilter] = useState<"All" | "TV" | "RADIO">("All");
+  const [filter, setFilter] = useState("All");
   const all = useMemo(() => [...(lineup.data ?? [])].sort((a, b) => a.number - b.number), [lineup.data]);
+  const groups = useMemo(() => [...new Set(all.flatMap((c) => c.category ?? []))].slice(0, 6), [all]);
   const channels = useMemo(
-    () => (filter === "All" ? all : all.filter((c) => c.kind === filter)),
+    () => {
+      const shown = all.filter((c) => filter === "All" || c.kind === filter || "group:" + c.category === filter);
+      return shown.length ? shown : all; // the hotel removed the group while it was open
+    },
     [all, filter],
   );
   const [time, setTime] = useState(Date.now);
@@ -523,6 +527,11 @@ export function IptvView({
             >
               {k === "RADIO" ? "Radio" : k === "TV" ? "TV" : "All channels"}{" "}
               <span>{k === "All" ? all.length : all.filter((c) => c.kind === k).length}</span>
+            </button>
+          ))}
+          {groups.map((g) => (
+            <button key={g} aria-pressed={filter === "group:" + g} onClick={() => { setFocus(0); setFilter("group:" + g); }}>
+              {g} <span>{all.filter((c) => c.category === g).length}</span>
             </button>
           ))}
           {hasSchedule && (

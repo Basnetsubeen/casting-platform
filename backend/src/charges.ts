@@ -6,7 +6,7 @@ const HOUR = 3_600_000;
 /** After this many tries over about a day, a charge that never left goes to the front desk. */
 const MAX_TRIES = 30;
 
-/** Puts Wi-Fi bought by guests on their room bill. A charge that may already be there is never sent again by itself. */
+/** Puts Wi-Fi and room orders on the guest's room bill. A charge that may already be there is never sent again by itself. */
 export class ChargePoster {
   private running: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -38,7 +38,7 @@ export class ChargePoster {
     const attempts = c.attempts + 1;
     if (!(await this.store.moveCharge(c.id, ["WAITING"], { state: "SENDING", attempts }))) return;
     try {
-      const r = await this.pms.charge({ number: c.number, room: c.roomNumber, reservationId: c.reservationId, amountCents: c.amountCents, currency: c.currency, text: ("Wi-Fi " + c.planName).slice(0, 40) });
+      const r = await this.pms.charge({ number: c.number, room: c.roomNumber, reservationId: c.reservationId, amountCents: c.amountCents, currency: c.currency, text: (c.kind === "ORDER" ? c.planName : "Wi-Fi " + c.planName).slice(0, 40) });
       const message = r.message ?? null;
       if (r.result === "posted") await this.store.moveCharge(c.id, ["SENDING"], { state: "POSTED", message: null, doneAt: this.now(), doneBy: "PMS" });
       else if (r.result === "refused") await this.store.moveCharge(c.id, ["SENDING"], { state: "REFUSED", message });

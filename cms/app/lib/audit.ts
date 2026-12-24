@@ -3,6 +3,9 @@ const text = (v: string) => { try { return decodeURIComponent(v); } catch { retu
 
 // First match wins. A sentence starting with "+" gets the verb for its method.
 const NAMES: [RegExp, string][] = [
+  [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
+  [/^\/screens\/[^/]+\/code/, "Made a code for a lobby screen"], [/^\/screens/, "+ a lobby screen"], [/^\/screen-shows/, "+ a lobby show"], [/^\/screen-alert/, "Changed the urgent message on lobby screens"],
+  [/^\/device-tasks/, "+ a waiting TV action"], [/^\/hotel-time/, "Changed the hotel’s time zone"],
   [/^\/auth\/login$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],
   [/^\/users\/[^/]+\/mfa\/reset$/, "Reset a user’s authenticator"], [/^\/users\/[^/]+\/password$/, "Set a user’s password"], [/^\/users\/[^/]+\/unlock$/, "Unlocked a user"], [/^\/users/, "+ a user"],
   [/^\/rooms\/([^/]+)\/guest$/, "Changed the guest in room $1"], [/^\/rooms\/([^/]+)\/end-session$/, "Disconnected phones from room $1"], [/^\/rooms$/, "+ a room"], [/^\/sessions\/[^/]+\/end$/, "Disconnected a guest’s phone"],

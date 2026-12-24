@@ -151,7 +151,7 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   const none = vi.fn().mockResolvedValue([]);
   Object.assign(db, { siteConfig: { findUnique: vi.fn().mockResolvedValue(null) }, hotelMenu: { findMany: none },
     hotelService: { findMany: none }, announcement: { findMany: none }, iptvChannel: { findMany: none },
-    roomRequest: { findMany: none }, requestOption: { findMany: vi.fn().mockResolvedValue([{ title: "Water" }]) } });
+    roomOrder: { findMany: none }, roomRequest: { findMany: none }, requestOption: { findMany: vi.fn().mockResolvedValue([{ title: "Water" }]) } });
   const read = async () => (await app.inject({ url: "/api/tablet", headers: { cookie: "hotelTablet=" + "f".repeat(64) } })).json();
   call = { at, snoozedUntil: null, answeredAt: null };
   const plain = await read();

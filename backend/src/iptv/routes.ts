@@ -37,6 +37,7 @@ const channel = z.object({
   source: source.pipe(normalised),
   backupSource: source.pipe(normalised).nullable().optional(),
   guideId: z.string().trim().min(1).max(128).nullable().optional(),
+  category: z.string().trim().max(40).nullable().optional().transform((v) => v || null),
   isActive: z.boolean(),
   convert: z.boolean().optional(),
 });
@@ -45,7 +46,7 @@ const version = z.number().int().min(1).max(2_147_483_647);
 const update = channel.extend({ version, backupSource: channel.shape.backupSource.default(null), guideId: channel.shape.guideId.default(null) });
 const deletion = z.object({ version: z.coerce.number().pipe(version) });
 const orderBy = { number: "asc" } as const;
-const publicFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true } as const;
+const publicFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true, category: true } as const;
 const duplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 const STALE = "This channel changed or was removed. Reload the lineup.";
 

@@ -54,7 +54,7 @@ export function parseRange(header: string | undefined, size: number): { start: n
   return { start, end: Math.min(end, size - 1) };
 }
 
-export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; castSlides?:()=>Promise<{url:string}[]> }) {
+export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; castSlides?:()=>Promise<{url:string}[]>; screens?: () => Promise<{ name: string; ids: string[] }[]> }) {
   // Own plugin scope, so the octet-stream parser and error handler don't reach other routes.
   app.register(async (app) => {
     const { dir } = opts;
@@ -65,6 +65,7 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; c
       const lines=mediaUsage(target, { items, playlists, classes, themes });
       if(target.kind==="item" && opts.castSlides && (await opts.castSlides()).some(s=>s.url==="/media/files/"+target.id))
         lines.push("Casting page");
+      if (target.kind === "item") for (const s of (await opts.screens?.()) ?? []) if (s.ids.includes(target.id)) lines.push(`Lobby show "${s.name}"`);
       return lines;
     };
     const inUse = (reply: FastifyReply, lines: string[]) => reply.code(409).send({ message: "Still in use: " + lines.join("; "), usedBy: lines });

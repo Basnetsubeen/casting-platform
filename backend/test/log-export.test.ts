@@ -19,10 +19,12 @@ describe("log lines", () => {
       "CEF:0|Hotel gateway|Console|1|2000001|Bad \\| thing <13>1 forged|10|rt=1798074123004 act=blocked cat=a\\=b src=10.10.40.5 dpt=443");
   });
   it("carry their length over TCP", async () => {
-    let got = ""; const server = net.createServer((c) => c.on("data", (d) => (got += d)).on("end", () => c.end()));
+    let got = "", ended = () => {}; const all = new Promise<void>((r) => (ended = r));
+    const server = net.createServer((c) => c.on("data", (d) => (got += d)).on("end", () => { c.end(); ended(); }));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const port = (server.address() as AddressInfo).port;
     await deliver({ transport: "tcp", host: "127.0.0.1", port } as LogExport, ["één", "two"]);
+    await all; // closing any sooner drops a connection the server hasn't picked up yet
     await new Promise<void>((r) => server.close(() => r()));
     expect(got).toBe("5 één3 two");
     await expect(deliver({ transport: "tcp", host: "127.0.0.1", port } as LogExport, ["x"])).rejects.toMatchObject({ code: "ECONNREFUSED" });

@@ -8,6 +8,8 @@ const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
 const PhoneLiveView = lazy(() => import("./views/PhoneLiveView").then((m) => ({ default: m.PhoneLiveView })));
 const PortalView = lazy(() => import("./views/PortalView").then((m) => ({ default: m.PortalView })));
 
+const LobbyScreen = lazy(() => import("./views/LobbyScreen").then((m) => ({ default: m.LobbyScreen })));
+
 // The Wi-Fi sign-in page runs before the guest is online; it must not start the TV app's fetches. Neither does the phone TV page.
 const { page, phoneViewport } = entryFor(window.location.search);
 
@@ -19,6 +21,6 @@ if (phoneViewport) {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <Suspense fallback={null}>{page === "portal" ? <PortalView /> : page === "live" ? <PhoneLiveView /> : <App />}</Suspense>
+    <Suspense fallback={null}>{page === "portal" ? <PortalView /> : page === "live" ? <PhoneLiveView /> : page === "screen" ? <LobbyScreen /> : <App />}</Suspense>
   </React.StrictMode>
 );

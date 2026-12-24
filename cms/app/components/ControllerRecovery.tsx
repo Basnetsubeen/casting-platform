@@ -79,7 +79,7 @@ export function ControllerRecovery({ initial, close }: { initial: string; close:
         ) : (
           <>
             <span>
-              Open Fleet → Site access for <b>{code.site}</b>. Approve <b>{code.username}</b> before{" "}
+              Open Fleet, then Site access, for <b>{code.site}</b>. Approve <b>{code.username}</b> before{" "}
               {new Date(code.expires).toLocaleTimeString()}.
             </span>
             <label className="field">

@@ -66,7 +66,7 @@ export default function CodesPanel() {
         </div>
       </div>
       {error && <p className="notice notice-error" style={{ margin: 16 }}>{error}</p>}
-      {codes && plans.length === 0 && <p className="notice" style={{ margin: 16 }}>No Wi-Fi plans yet. An IT technician adds them under Guest gateway → Plans.</p>}
+      {codes && plans.length === 0 && <p className="notice" style={{ margin: 16 }}>No Wi-Fi plans yet. An IT technician adds them under Guest gateway, Plans.</p>}
       <div className="table-wrap">
         <table className="dtable">
           <thead>

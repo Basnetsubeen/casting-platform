@@ -56,6 +56,7 @@ const EXPECTED: Record<string, string> = {
   "POST /api/landing-page/instructions": "content.manage",
   "PUT /api/landing-page/instructions/:id": "content.manage",
   "DELETE /api/landing-page/instructions/:id": "content.manage",
+  "GET /api/menus/currency": "content.manage",
   "POST /api/menus": "content.manage",
   "PUT /api/menus/:id": "content.manage",
   "DELETE /api/menus/:id": "content.manage",

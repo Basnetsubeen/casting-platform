@@ -1,23 +1,10 @@
-import type { CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
+import { useRemoteRows } from "../guest/useRemoteRows";
+import { useRoomState } from "../guest/useRoomState";
 import type { LandingPageData } from "../types/landing";
-import type { HomeTile, ThemeJson } from "../types/tvHome";
+import type { HomeTile, PublicMenu, PublicMenuItem, ThemeJson } from "../types/tvHome";
 import { themeVars } from "../utils/theme";
 import { imageSrc } from "../utils/mediaUrl";
-
-type MenuItem = {
-  id: string;
-  name: string;
-  description?: string | null;
-  price?: string | null;
-};
-
-type HotelMenu = {
-  id: string;
-  name: string;
-  description?: string | null;
-  category: string;
-  items: MenuItem[];
-};
 
 type Props = {
   landing: LandingPageData;
@@ -28,7 +15,46 @@ type Props = {
 };
 
 export function MenusView({ landing, roomNumber, tile, theme, tv }: Props) {
-  const menus = tile.items as HotelMenu[];
+  const menus = tile.items as PublicMenu[];
+  const room = useRoomState();
+  // A new stay starts with an empty basket.
+  return <Menus key={room.state?.stay ?? ""} {...{ landing, roomNumber, theme, tv, menus, room }} />;
+}
+
+const STATE = { NEW: "Sent to the kitchen", PREPARING: "Being prepared", ON_THE_WAY: "On its way", DELIVERED: "Delivered", CANCELLED: "Cancelled" };
+const clock = (at: Date) => at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: Omit<Props, "tile"> & { menus: PublicMenu[]; room: ReturnType<typeof useRoomState> }) {
+  const [basket, setBasket] = useState<Record<string, number>>({});
+  const [review, setReview] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sure, setSure] = useState<string | null>(null); // the order whose cancel was pressed once
+  const busy = useRef(false);
+  const root = useRef<HTMLElement>(null);
+  const currency = state?.occupied ? state.currency : null;
+  const money = (cents: number, code = currency!) => new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(cents / 100);
+  const forSale = (m: PublicMenu, i: PublicMenuItem) => Boolean(currency && m.ordering && m.open && i.priceCents != null);
+  const chosen = menus.flatMap((m) => m.items.filter((i) => forSale(m, i) && basket[i.id]).map((i) => ({ ...i, qty: basket[i.id] })));
+  const total = chosen.reduce((sum, i) => sum + i.qty * i.priceCents!, 0);
+  const count = chosen.reduce((n, i) => n + i.qty, 0);
+  const step = (id: string, by: number) => { setNote(null); setBasket((b) => ({ ...b, [id]: Math.min(20, Math.max(0, (b[id] ?? 0) + by)) })); };
+  const reviewing = review && count > 0;
+  useRemoteRows(root, () => { if (!reviewing) return false; setReview(false); return true; });
+  async function order() {
+    if (busy.current) return;
+    busy.current = true;
+    const r = await act({ type: "order", lines: chosen.map((i) => ({ id: i.id, qty: i.qty })), totalCents: total });
+    busy.current = false;
+    if ("error" in r) return setNote({ ok: false, text: r.error });
+    setBasket({});
+    setReview(false);
+    setNote({ ok: true, text: "Your order is with the kitchen. It goes on your room bill when it arrives." });
+  }
+  async function cancel(id: string) {
+    const r = await act({ type: "cancel-order", id });
+    setNote("error" in r ? { ok: false, text: r.error } : { ok: true, text: "Order cancelled. Nothing was charged." });
+  }
+  const orders = (state?.orders ?? []).filter((o) => o.state !== "CANCELLED");
   const homeHref = `?view=tv&room=${encodeURIComponent(roomNumber)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
   const accent = landing.primaryColor?.trim() || "#8a6a2f";
 
@@ -49,18 +75,52 @@ export function MenusView({ landing, roomNumber, tile, theme, tv }: Props) {
         </div>
       </header>
 
-      <main className="mv-main">
+      <main className="mv-main" ref={root}>
         <div className="mv-hero-title">
           <h1 className="mv-h1">Dining &amp; menus</h1>
           <p className="mv-sub">Room {roomNumber}</p>
         </div>
 
-        {menus.length === 0 ? (
+        {note && <p className={"mv-notice" + (note.ok ? "" : " is-error")} role={note.ok ? "status" : "alert"}>{note.text}</p>}
+        {reviewing ? (
+          <section className="mv-section" aria-label="Your order">
+            <h2 className="mv-h2">Your order</h2>
+            {chosen.map((i) => (
+              <div className="mv-line" key={i.id}>
+                <span className="mv-dish">{i.name}</span>
+                <button type="button" className="mv-step" data-row={i.id} aria-label={"One less " + i.name} onClick={() => step(i.id, -1)}>−</button>
+                <span className="mv-qty">{i.qty}</span>
+                <button type="button" className="mv-step" data-row={i.id} aria-label={"One more " + i.name} onClick={() => step(i.id, 1)}>+</button>
+                <span className="mv-price">{money(i.qty * i.priceCents!)}</span>
+              </div>
+            ))}
+            <div className="mv-bar">
+              <button type="button" className="mv-action is-main" data-row="send" data-autofocus onClick={() => void order()}>Order for {money(total)} on the room bill</button>
+              <button type="button" className="mv-action" data-row="send" onClick={() => setReview(false)}>Add more</button>
+            </div>
+          </section>
+        ) : menus.length === 0 ? (
           <div className="mv-empty">
             <p>Menus are not available right now. Please call the front desk.</p>
           </div>
         ) : (
           <div className="mv-sections">
+            {count > 0 && (
+              <div className="mv-bar"><button type="button" className="mv-action is-main" data-row="review" onClick={() => setReview(true)}>Review {count} {count === 1 ? "item" : "items"}, {money(total)}</button></div>
+            )}
+            {orders.length > 0 && (
+              <section className="mv-section" aria-label="Your orders">
+                <h2 className="mv-h2">Your orders</h2>
+                {orders.slice(0, 3).map((o) => (
+                  <div className="mv-line" key={o.id}>
+                    <span className="mv-dish">{o.lines.map((l) => (l.qty > 1 ? `${l.qty} × ` : "") + l.name).join(", ")}</span>
+                    <span>{STATE[o.state]}{o.state === "NEW" || o.state === "PREPARING" ? `, ready about ${clock(new Date(o.dueAt))}` : ""}</span>
+                    {o.state === "NEW" && <button type="button" className="mv-step" data-row={o.id} aria-label={sure === o.id ? undefined : "Cancel order " + o.number} onBlur={() => setSure(null)} onClick={() => (sure === o.id ? void cancel(o.id) : setSure(o.id))}>{sure === o.id ? "Press again to cancel" : "Cancel"}</button>}
+                    <span className="mv-price">{money(o.totalCents, o.currency)}</span>
+                  </div>
+                ))}
+              </section>
+            )}
             {menus.map((menu) => (
               <section key={menu.id} className="mv-section">
                 <div className="mv-section-head">
@@ -70,20 +130,26 @@ export function MenusView({ landing, roomNumber, tile, theme, tv }: Props) {
                     <p className="mv-desc">{menu.description}</p>
                   ) : null}
                 </div>
+                {menu.ordering && currency && (
+                  <p className="mv-desc">{menu.open ? `Order here with OK. Ready in about ${menu.readyMinutes} minutes.` : `Orders are taken from ${clock(new Date(2000, 0, 1, 0, menu.opensAt ?? 0))} to ${clock(new Date(2000, 0, 1, 0, menu.closesAt ?? 0))}.`}</p>
+                )}
                 <div className="mv-grid">
-                  {menu.items?.map((item) => (
-                    <article key={item.id} className="mv-card">
-                      <div className="mv-card-top">
-                        <h3 className="mv-dish">{item.name}</h3>
-                        {item.price ? (
-                          <span className="mv-price">{item.price}</span>
-                        ) : null}
-                      </div>
-                      {item.description ? (
-                        <p className="mv-dish-desc">{item.description}</p>
-                      ) : null}
-                    </article>
-                  ))}
+                  {menu.items?.map((item, n) => {
+                    const body = (
+                      <>
+                        <span className="mv-card-top">
+                          <span className="mv-dish">{item.name}</span>
+                          {currency && item.priceCents != null ? <span className="mv-price">{money(item.priceCents)}</span> : item.price ? <span className="mv-price">{item.price}</span> : null}
+                        </span>
+                        {item.description ? <span className="mv-dish-desc">{item.description}</span> : null}
+                        {basket[item.id] && forSale(menu, item) ? <span className="mv-added">{basket[item.id]} added</span> : null}
+                      </>
+                    );
+                    // Two cards a row, so the remote moves the way the screen looks.
+                    return forSale(menu, item)
+                      ? <button key={item.id} type="button" className="mv-card is-order" data-row={menu.id + (n >> 1)} onClick={() => step(item.id, 1)}>{body}</button>
+                      : <article key={item.id} className="mv-card" tabIndex={0} data-row={menu.id + (n >> 1)}>{body}</article>;
+                  })}
                 </div>
               </section>
             ))}

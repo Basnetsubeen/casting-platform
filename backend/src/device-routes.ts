@@ -10,21 +10,33 @@ export interface DeviceManagerTarget {
   url?: string;
 }
 
+export type DeviceManagerCall = (method: string, path: string, body?: unknown, actor?: string) => Promise<{ status: number; body: unknown }>;
+
+/** Calls the device manager over its socket. Throws when it can't be reached. */
+export function deviceManager(app: FastifyInstance, target: DeviceManagerTarget): DeviceManagerCall {
+  const base = target.url?.replace(/\/$/, "") || "http://localhost";
+  let agent: Agent | null = null;
+  app.addHook("onClose", async () => { await agent?.close(); });
+  return async (method, path, body, actor = "backend") => {
+    if (!target.url) agent ??= new Agent({ connect: { socketPath: target.socketPath } });
+    const res = await fetch(`${base}/${path}`, {
+      method,
+      headers: { "x-actor": actor, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      dispatcher: agent ?? undefined,
+      signal: AbortSignal.timeout(60_000),
+    });
+    const raw = await res.text();
+    try { return { status: res.status, body: raw ? JSON.parse(raw) : null }; } catch { return { status: res.status, body: raw }; }
+  };
+}
+
 /**
  * Admin-only pass-through to device-manager: `/api/dm/<path>` → `<path>` on the service.
  * The service owns validation; this layer adds authentication and records which user acted.
  */
 export function registerDeviceRoutes(app: FastifyInstance, target: DeviceManagerTarget) {
-  const base = target.url?.replace(/\/$/, "") || "http://localhost";
-  let agent: Agent | null = null;
-  app.addHook("onClose", async () => {
-    await agent?.close();
-  });
-  const dispatcher = () => {
-    if (target.url) return undefined;
-    agent ??= new Agent({ connect: { socketPath: target.socketPath } });
-    return agent;
-  };
+  const call = deviceManager(app, target);
 
   app.route({
     method: ["GET", "POST", "PATCH", "DELETE"],
@@ -36,24 +48,10 @@ export function registerDeviceRoutes(app: FastifyInstance, target: DeviceManager
 
       const hasBody = req.method !== "GET" && req.method !== "DELETE" && req.body !== undefined;
       try {
-        const res = await fetch(`${base}/${rest}${query}`, {
-          method: req.method,
-          headers: {
-            "x-actor": `console:${req.account!.username}`,
-            ...(hasBody ? { "content-type": "application/json" } : {}),
-          },
-          body: hasBody ? JSON.stringify(req.body) : undefined,
-          dispatcher: dispatcher(),
-          signal: AbortSignal.timeout(60_000),
-        });
-        const raw = await res.text();
+        const res = await call(req.method, rest + query, hasBody ? req.body : undefined, `console:${req.account!.username}`);
         reply.code(res.status);
-        if (!raw) return reply.send();
-        try {
-          return reply.send(JSON.parse(raw));
-        } catch {
-          return reply.type("text/plain").send(raw);
-        }
+        if (res.body === null) return reply.send();
+        return typeof res.body === "string" ? reply.type("text/plain").send(res.body) : reply.send(res.body);
       } catch (error) {
         req.log.error({ error }, "device-manager unreachable");
         return reply.badGateway("Device manager service unavailable");
