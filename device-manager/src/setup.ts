@@ -30,9 +30,9 @@ function span(cidr: string): [number, number] {
   const start = Math.floor(toNumber(ip) / size) * size;
   return [start, start + size - 1];
 }
-const inside = (ip: string, cidr: string) => { const [a, b] = span(cidr); const n = toNumber(ip); return n >= a && n <= b; };
+export const inside = (ip: string, cidr: string) => { const [a, b] = span(cidr); const n = toNumber(ip); return n >= a && n <= b; };
 const overlap = (x: string, y: string) => { const [a, b] = span(x), [c, d] = span(y); return a <= d && c <= b; };
-const isPrivate = (cidr: string) => ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].some((p) => { const [a, b] = span(p), [c, d] = span(cidr); return c >= a && d <= b; });
+export const isPrivate = (cidr: string) => ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].some((p) => { const [a, b] = span(p), [c, d] = span(cidr); return c >= a && d <= b; });
 
 const network = z.string().regex(/^(\d{1,3}\.){3}\d{1,3}\/(1[6-9]|2\d|30)$/, "Use a network such as 10.10.30.0/24")
   .refine((v) => v.split("/")[0].split(".").every((n) => Number(n) <= 255) && isPrivate(v), "Use a private network such as 10.10.30.0/24");

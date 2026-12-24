@@ -3,6 +3,7 @@ import path from "node:path";
 import { buildApp } from "./app.js";
 import { CastLive } from "./cast-live.js";
 import { discoverCastDevices } from "./discovery.js";
+import { Equipment } from "./equipment.js";
 import { identify } from "./identify.js";
 import { Monitor } from "./monitor.js";
 import { SystemCommandRunner } from "./runner.js";
@@ -33,7 +34,9 @@ async function main(): Promise<void> {
   });
   const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"));
   await casting.load();
-  const app = buildApp({ store, monitor, setup, casting });
+  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH) });
+  await equipment.load();
+  const app = buildApp({ store, monitor, setup, casting, equipment });
 
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.unlink(socketPath).catch((error) => {
@@ -43,16 +46,18 @@ async function main(): Promise<void> {
   // Same policy as network-config-service: root only. The backend container runs as root and
   // reaches the socket through a bind mount; the CLI is run by root over SSH.
   await fs.chmod(socketPath, 0o600);
-  const tcpApp = tcpPort ? buildApp({ store, monitor, setup, casting }) : null;
+  const tcpApp = tcpPort ? buildApp({ store, monitor, setup, casting, equipment }) : null;
   if (tcpApp) await tcpApp.listen({ port: tcpPort, host: tcpHost });
   monitor.start(pollIntervalMs);
   setup.start(60_000);
   casting.start();
+  equipment.start();
 
   const shutdown = async () => {
     monitor.stop();
     setup.stop();
     await casting.stop();
+    await equipment.stop();
     await app.close();
     await tcpApp?.close();
     process.exit(0);

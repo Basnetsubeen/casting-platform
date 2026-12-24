@@ -51,7 +51,7 @@ export function loudest({ maxVolume, quiet }: CastRule, at: Date) {
   const on = !!quiet && (from < to ? now >= from && now < to : now >= from || now < to);
   return Math.min(maxVolume ?? 100, on ? quiet!.maxVolume : 100);
 }
-const dayOf = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+export const dayOf = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
 
 const SILENT = 20_000, LONGEST = 60_000, MAX_BYTES = 1_000_000;
 /** One standing connection to a receiver. It says at once when an app opens, closes or changes volume. */
