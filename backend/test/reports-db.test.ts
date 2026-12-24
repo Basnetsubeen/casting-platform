@@ -108,8 +108,13 @@ describe.skipIf(!url)("availability and scheduled reports on PostgreSQL", () => 
     expect(of("Availability").note).toBe("2 of 3 missed their target.");
     expect(of("Incidents").rows).toContainEqual({ label: "Channel 5 has no signal", value: "45 min", bad: true });
     expect(of("Guests and casting").rows).toContainEqual({ label: "Signed-in devices, on average", value: "40", before: "20" });
+    expect(of("Guests and casting").rows).toContainEqual({ label: "TVs online", value: "No reading" });
     expect(of("Internet").rows).toContainEqual({ label: "Fibre, last speed test", value: "900 down, 400 up Mbps" });
     expect(of("Meetings and events").rows).toEqual([]);
+    now = day(25); // Nothing was recorded on the 24th or the day before.
+    const blank = (await req("GET", `/api/reports/${id}/preview`)).json().sections.find((s: { title: string }) => s.title === "Security");
+    expect(blank).toEqual({ title: "Security", note: "Nothing was recorded in this time.", rows: [] });
+    now = day(14);
     expect((await req("POST", `/api/reports/${id}/send`)).statusCode).toBe(200);
     expect(sent[0].m.html).toContain("Core &#60;switch&#62;"); expect(sent[0].m.text).toContain("Channel 5 has no signal: 45 min");
     expect((await req("POST", `/api/reports/${id}/send`)).statusCode).toBe(429);

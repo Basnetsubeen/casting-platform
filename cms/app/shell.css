@@ -453,6 +453,13 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .mt-row button[data-clash] { border-color: #b4530a; background: #fdf0e4; color: #6b3105; }
 .mt-row button:focus-visible { z-index: 1; outline: 3px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 760px) { .mt { display: none; } }
+.av-used { display: block; width: 120px; height: 6px; margin-top: 5px; border-radius: 3px; background: #e3e5ee; overflow: hidden; }
+.av-used i { display: block; height: 100%; background: #2451bd; }
+.av-used[data-over] i { background: #b3261e; }
+.rp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rp-table th, .rp-table td { padding: 8px 12px 8px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; overflow-wrap: anywhere; }
+.rp-table th { width: 50%; }
+.rp-table strong { color: #a3211a; }
 .eq-text .status { margin-right: 8px; }
 .eq-days { display: grid; gap: 4px; width: 148px; }
 .eq-days > span { display: flex; gap: 2px; height: 18px; }

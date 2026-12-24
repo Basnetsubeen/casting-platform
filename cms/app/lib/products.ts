@@ -164,7 +164,11 @@ export const PRODUCTS: Product[] = [
     id: "system", label: "System", icon: "configuration",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"], words: "management" }] },
-      { pages: [{ id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary sla uptime availability statistics month" }] },
+      { label: "Reports", pages: [
+        { id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary statistics month" },
+        { id: "availability", label: "Availability", note: "How much of the time each service, switch and access point worked, against its target.", perm: "system.view", words: "sla slo uptime downtime target service level" },
+        { id: "reports", label: "Scheduled reports", note: "Reports emailed every day, week or month to the people you choose.", perm: "config.manage", words: "email weekly daily manager summary" },
+      ] },
       { pages: [
         { id: "timeline", label: "What happened", note: "Security, internet, TV, casting, guests and staff on one line of time.", perm: "system.view", words: "timeline events log history incident investigate" },
         { id: "automations", label: "Automations", note: "When something happens in one product, act in another.", perm: "config.manage", words: "automation rules trigger playbook soar response webhook workflow stitch" },

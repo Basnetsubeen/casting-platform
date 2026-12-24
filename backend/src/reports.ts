@@ -44,6 +44,8 @@ async function build(db: PrismaClient, src: Sources, sections: readonly string[]
     mine = of(rows.filter((r) => r.at >= from)); was = of(rows.filter((r) => r.at < from));
   }
   const row = (key: string, label: string, unit = "") => ({ label, value: num(mine[key], unit), ...(was[key] != null && { before: num(was[key], unit) }) });
+  /** One figure nobody could read is said on its line. When none could be read, one sentence says it. */
+  const figured = (title: string, rows: Section["rows"]): Section => (rows.some((r) => r.value !== "No reading" || r.before) ? { title, rows } : { title, note: "Nothing was recorded in this time.", rows: [] });
   const make: Record<(typeof SECTIONS)[number], () => Promise<Section>> = {
     availability: async () => {
       const { items, equipment } = await readAvailability(db, src.equipment, from, to, now), known = items.filter((i) => i.percent !== null), missed = known.filter((i) => !i.met).length, blind = items.length - known.length;
@@ -55,12 +57,13 @@ async function build(db: PrismaClient, src: Sources, sections: readonly string[]
       return { title: "Incidents", note: all.length ? `${all.length} in all, ${urgent} critical.` + (all.length > 15 ? " The first 15 are listed." : "") : "None.",
         rows: all.slice(0, 15).map((a) => ({ label: a.title, value: a.clearedAt && a.clearedAt <= to ? lasted(+a.clearedAt - +a.openedAt) : "Still open at the end", ...(a.severity === "critical" && { bad: true as const }) })) };
     },
-    usage: async () => ({ title: "Guests and casting", rows: [row("guests", "Signed-in devices, on average"), row("casting", "TVs casting at once, on average"), row("phones", "Paired phones, on average"), row("tvs", "TVs online", "%"), row("casts", "Chromecasts online", "%"), row("channels", "Channels with a signal", "%"), row("occupied", "Occupied rooms, on average")] }),
+    usage: async () => figured("Guests and casting", [row("guests", "Signed-in devices, on average"), row("casting", "TVs casting at once, on average"), row("phones", "Paired phones, on average"), row("tvs", "TVs online", "%"), row("casts", "Chromecasts online", "%"), row("channels", "Channels with a signal", "%"), row("occupied", "Occupied rooms, on average")]),
     internet: async () => {
       const lines = await src.lines().catch(() => null);
-      return { title: "Internet", ...(!lines && { note: "The internet lines could not be read." }), rows: [row("downGb", "Downloaded", " GB"), row("upGb", "Uploaded", " GB"), ...(lines ?? []).map((l) => ({ label: `${l.name}, last speed test`, value: `${num(l.down)} down, ${num(l.up)} up Mbps` }))] };
+      const s = figured("Internet", [row("downGb", "Downloaded", " GB"), row("upGb", "Uploaded", " GB"), ...(lines ?? []).map((l) => ({ label: `${l.name}, last speed test`, value: `${num(l.down)} down, ${num(l.up)} up Mbps` }))]);
+      return lines ? s : { ...s, note: [s.note, "The internet lines could not be read."].filter(Boolean).join(" ") };
     },
-    security: async () => ({ title: "Security", rows: [row("rating", "Security rating out of 100, on average"), row("threats", "Threats found"), row("blocked", "Threats blocked")] }),
+    security: async () => figured("Security", [row("rating", "Security rating out of 100, on average"), row("threats", "Threats found"), row("blocked", "Threats blocked")]),
     events: async () => {
       const events = await db.meeting.findMany({ where: { startsAt: { lt: to }, endsAt: { gt: from } }, orderBy: { startsAt: "asc" }, take: 50 }), used = await db.wifiSession.findMany({ where: { codeId: { in: events.map((e) => e.codeId) } }, select: { codeId: true, mac: true }, distinct: ["codeId", "mac"] });
       return { title: "Meetings and events", ...(!events.length && { note: "None." }), rows: events.map((e) => ({ label: e.title + (e.place && ", " + e.place), value: `${used.filter((u) => u.codeId === e.codeId).length} devices used its Wi-Fi` })) };

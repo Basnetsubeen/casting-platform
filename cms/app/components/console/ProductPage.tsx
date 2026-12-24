@@ -116,6 +116,8 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "system/hardware": page(() => import("../DevicePanel")),
   "system/server": page(content, {}, "Server"),
   "system/report": page(() => import("../MonthlyReport")),
+  "system/availability": page(() => import("./Availability")),
+  "system/reports": page(() => import("./Reports")),
   "system/backups": page(() => import("../BackupStatusPanel")),
   "system/pms": page(() => import("../pms/PmsPanel")),
   "system/location": page(() => import("../localinfo/LocalInfoPanel")),
