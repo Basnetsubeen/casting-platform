@@ -26,7 +26,7 @@ export default function Boundaries() {
           <p className="cx-hint">An address counts for the country it is registered in. Someone using a VPN appears wherever the VPN is.</p>
         </div>
       </Panel>
-      <Panel title="Safe search for guests" note="Leaves adult results out of search and YouTube on guest networks. Guests can’t turn it off.">
+      <Panel title="Safe search for guests" note="Leaves adult results out of search and YouTube on guest networks, whatever a guest chooses on the site.">
         <div className={s.body}>
           {!guests && <p className="cx-hint">There is no guest network yet.</p>}
           <Check label="Lock Google, Bing and DuckDuckGo to safe results" checked={safe.search || asked.search} disabled={asked.search} hint={asked.search ? "Head office asks for this." : undefined} onChange={(search) => edit({ safeSearch: { ...safe, search } })} />
