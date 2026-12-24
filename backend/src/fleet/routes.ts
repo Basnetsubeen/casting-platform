@@ -11,6 +11,7 @@ import { history,historySearch,saveHours } from "./history.js";
 import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
+import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
@@ -117,6 +118,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     reply.header("cache-control", "no-store");
   });
   registerDirectory(app,db,guard(false));
+  registerDevices(app, db, guard(false));
   registerUnits(app, db, guard(true));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`
