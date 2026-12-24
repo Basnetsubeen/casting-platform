@@ -1,6 +1,6 @@
 # Property service monitoring
 
-Open **Management → Service monitor**. Start with Failed, then Degraded. Expand a service and move the minute slider to see when the issue began. Follow the diagnostic link if your account has access. Search open incidents by text or operator, or narrow them to critical incidents. Resolved shows the latest 40 resolutions.
+Open **System → Service monitor**. Start with Failed, then Degraded. Expand a service and move the minute slider to see when the issue began. Follow the diagnostic link if your account has access. Search open incidents by text or operator, or narrow them to critical incidents. Resolved shows the latest 40 resolutions.
 
 The property API checks every 30 seconds. Each bar records the worst observation in that minute. Empty minutes have no sample. The last hour lives in memory and resets on restart. The incident log lives in PostgreSQL and resolved incidents are pruned after 90 days. If checks are more than 90 seconds old, current readings become unverified and feed totals disappear.
 
@@ -8,7 +8,7 @@ Viewing requires `system.view`. Acknowledging requires `devices.control` or `con
 
 ## Guest journeys
 
-On the [local service monitor](http://localhost:3000/management/monitor), expand a journey under **Guest experience**. Staff with `system.view` can see aggregate results in `GET /api/ops/monitor` under `diagnostics.journeys`. Review the time of the last check before acting. Stale reports hide journey results.
+On the [local service monitor](http://localhost:3000/system/monitor), expand a journey under **Guest experience**. Staff with `system.view` can see aggregate results in `GET /api/ops/monitor` under `diagnostics.journeys`. Review the time of the last check before acting. Stale reports hide journey results.
 
 | Journey | Confirmation | Limits |
 |---|---|---|
@@ -148,7 +148,7 @@ The scheduler stores status and a time-limited work claim in PostgreSQL. Network
 
 ## Guest experience and channel quality
 
-In **Management → Service monitor**, expand Casting, Guest Wi-Fi or TV home. Compare page requests with pairing, sign-in, room actions, proxy authorisation, Wi-Fi status and channel lists. These are API measurements. A slow request took at least two seconds. Refusals are tracked separately from server errors. Low traffic and missing readings limit what can be inferred.
+In **System → Service monitor**, expand Casting, Guest Wi-Fi or TV home. Compare page requests with pairing, sign-in, room actions, proxy authorisation, Wi-Fi status and channel lists. These are API measurements. A slow request took at least two seconds. Refusals are tracked separately from server errors. Low traffic and missing readings limit what can be inferred.
 
 Channel quality compares the latest 15 minutes with the preceding 15. Starts and unavailable events count as attempts. Failover events are shown separately. Open **Needs review** to inspect signal checks, success rates, fallback frequency and listing expiry. Three or more failures or fallbacks affecting at least 20% of attempts warrant review. A five percentage point increase in failures also qualifies with at least ten attempts in both windows and two current failures. Signal trouble points to the headend or probe. A healthy signal with poor starts warrants checking conversion capacity, codecs and the TV network.
 
@@ -156,7 +156,7 @@ Aggregate request windows and bounded playback history reset on process restart.
 
 ## Stream quality and automatic switching
 
-Open **Management → Service monitor → Channel quality**. Select **Needs review**, then expand a channel. Compare sample times, loss, jitter, picture and sound for both feeds. **Preferred** identifies the recommended source. Check streaming status for the source actually serving HLS. The player may still be buffering or using a different source.
+Open **System → Service monitor → Channel quality**. Select **Needs review**, then expand a channel. Compare sample times, loss, jitter, picture and sound for both feeds. **Preferred** identifies the recommended source. Check streaming status for the source actually serving HLS. The player may still be buffering or using a different source.
 
 Deploy the backend, TV landing app, CMS and both host services (`iptv-probe`, `iptv-hls`) together. The probe needs FFmpeg on PATH with MPEG-TS decoding and the blackdetect, freezedetect, silencedetect, showinfo and ashowinfo filters. Configure the headend interface, active channel type and a distinct backup carrying the same programme. Without a live interface or running probe, the console cannot establish media quality.
 

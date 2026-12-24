@@ -34,6 +34,11 @@ services:
       DEVICE_STATUS_SOCKET_PATH: /run/appliance-local/status.sock
     volumes:
       - appliance-socket:/run/appliance-local:ro
+  # The console the appliance ships. The development server needs far more memory and stays down after a crash.
+  cms:
+    build:
+      dockerfile: Dockerfile.appliance
+    restart: unless-stopped
 volumes:
   appliance-socket:
   appliance-state:

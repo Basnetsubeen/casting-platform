@@ -41,7 +41,7 @@ The internet port only accepts SSH with your key. From your laptop, with the add
 ssh -L 3000:localhost:3000 -L 4000:localhost:4000 root@ADDRESS
 ```
 
-Leave it open and go to `http://localhost:3000/management`. With three or more ports, a laptop on the staff port can open the console on that port's own address instead. The menu lists it.
+Leave it open and go to `http://localhost:3000/system`. With three or more ports, a laptop on the staff port can open the console on that port's own address instead. The menu lists it.
 
 ## 5. What to try
 

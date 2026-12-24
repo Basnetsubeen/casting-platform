@@ -4,7 +4,9 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-Nothing. PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
+- [ ] `console-design`: new console menu, [TV headend](HEADEND.md), service areas and sign-in page designer, [SSL inspection, signatures, downloads and log export](SECURITY_GATEWAY.md), [room orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No pull request yet
+
+PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
 
 ## Before deploying
 
@@ -44,7 +46,10 @@ Nothing. PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](
 - [ ] Approve and order one test unit from [HARDWARE.md](HARDWARE.md), then measure real inspected speed
 - [ ] Test a Xeon D server's 25 Gb ports. The image already includes `firmware-misc-nonfree` and `intel-microcode`
 - [ ] Security totals for each hotel on the hub
-- [ ] Send threat reports to a central log system such as Microsoft Sentinel
+- [x] Send threat reports to a central log system (`console-design`)
+- [ ] Try log export against a real TLS log server
+- [ ] Measure SSL inspection on the test unit, and try it with real staff laptops and phones
+- [ ] Upload the hotel's own certificate authority, and custom signatures
 - [ ] Watch traffic between local devices through a mirrored switch port
 - [ ] Adult content list, with a licence that allows commercial use
 
@@ -65,8 +70,17 @@ Nothing. PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](
 - [ ] Try VPN, SD-WAN rules and VLANs on real network hardware and a real switch
 - [ ] Connect a real phone and a laptop to the staff VPN
 
+## TV headend and guest services
+
+- [x] Tuner and network inputs, channel scan, backup sources and output to the TVs, tested on generated signals (`console-design`). See [HEADEND.md](HEADEND.md)
+- [ ] Connect a real tuner, aerial, dish and decoder card
+- [ ] Order from a real room TV and iPad, and post the charge to a real property system
+- [ ] Pair a real lobby screen
+- [ ] Paid films, SMS, kitchen printers and card payments
+
 ## Not tested yet
 
+- [ ] An appliance image built from `console-design`, which adds DVBlast and two services
 - [ ] Real room TVs and iPads
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
 - [x] Images built from `main` passed the same 57 checks on 2026-12-23, at `48b42ab` (PRs #1 to #20) and `71f2421` (PRs #1 to #22). The second also passed a check that a hotel website saves, refuses unsafe addresses and reaches a guest device. Its emulator had 1.25 GB of memory
@@ -96,7 +110,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
 - [x] Port forwarding with more than one internet line (`product-console`)
 - [ ] One-to-one address mapping, and IPsec for sites with other brands
-- [ ] Log export to a hotel's own log server
+- [x] Log export to a hotel's own log server (`console-design`)
 - [ ] Bonded network ports
 - [ ] Passpoint sign-in
 - [ ] Secure Boot on certified hardware

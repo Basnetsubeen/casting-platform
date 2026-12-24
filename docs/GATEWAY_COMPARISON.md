@@ -41,4 +41,4 @@ Casting, live TV, room tablets, guest sign-in linked to the hotel booking system
 ## Not covered
 
 - **Switches and access points of other brands.** We don't set or read them, so there is no Wi-Fi heatmap, radio view, rogue access point search, switch port schedule or cable map. The switch name on each port comes from what the switch announces. Use the brand's own console beside ours.
-- **Order to build next:** log export to the hotel's own server, a hotspot as backup internet, one-to-one address mapping, IPsec, then gateway settings sent from the hub.
+- **Order to build next:** a hotspot as backup internet, one-to-one address mapping, IPsec, then gateway settings sent from the hub.

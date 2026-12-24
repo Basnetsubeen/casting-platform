@@ -6,6 +6,7 @@ Last updated: 2026-12-24
 
 ## Current state
 
+- Branch `console-design` (not merged) rebuilds the console menu and adds the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
 - PR #27 added a [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop), so TVs, Chromecasts, guest Wi-Fi, security and ports can be tried on a laptop. It is not part of the appliance.
 - `product-console` (PR #26, merged) groups [both consoles by product](CONSOLE.md) and adds policies, source NAT, SD-WAN, WireGuard VPN, DHCP options and private VLANs. An image built from it at `ed2b7ba` passed all 65 checks on 2026-12-24.
 - PRs #1 to #22, #24 (security gateway), #25 (fleet gateways and front panel), #26 and #27 are merged, including all four stages of [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md). Its last stage added the guest Wi-Fi allowed-device list (printers, VoIP phones and scanners). Migrate hotel databases first. PR #17 lets site staff upload images from the hub. The upgraded TV app is needed to show uploaded casting and TV images.
@@ -42,6 +43,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- `cms/Dockerfile` runs the development server, so building it proves nothing about `next build`. `Dockerfile.appliance` is the shipped console: 47 MB instead of 800 MB. The appliance simulator overlay uses it.
+- SSL inspection must stay impossible on guest and TV networks. The service refuses it, not only the console.
 - A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
 - systemd-networkd 252 crashes on `SendOption=43`. Vendor data goes through `SendVendorOption`.
 - `network-config-service/test/enterprise.sh` and `dhcp-options.sh` check the generated rules against a real kernel in a container. Unit tests alone missed faults there.
@@ -80,6 +83,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-24: Added the TV headend, service areas, SSL inspection, room orders and lobby screens (`console-design`).
 - 2026-12-24: Added the local appliance simulator.
 - 2026-12-24: Grouped both consoles by product and gave hotel staff device checks on the hub.
 - 2026-12-23: Combined `staff-alerts` with main, with one code screen for all hub accounts.
