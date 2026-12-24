@@ -4,8 +4,8 @@ Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `network-equipment`: [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
-- [ ] `lag-igmp` (on top of `network-equipment`): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image
+- [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
+- [ ] `lag-igmp`: joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image
 
 PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
