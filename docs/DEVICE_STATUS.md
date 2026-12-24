@@ -50,7 +50,8 @@ The **Device and ports** page and the console menu show each port as working, ne
 
 These raise a problem:
 
-- A port that had a cable loses its link
+- A port that had a cable loses its link. For [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag), one lost cable needs attention and losing all of them is a fault
+- The switch has not joined a port that should work with others
 - The link is slower than 1 Gbps or only runs one way at a time
 - The link keeps dropping, or packets arrive damaged
 - A fibre module receives weak light

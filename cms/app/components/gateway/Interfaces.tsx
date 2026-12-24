@@ -61,7 +61,7 @@ function Ports() {
         <p className="cx-hint span-2">Internet access, DHCP and sign-in are under <Link href="/network/networks">Networks and VLANs</Link>.</p>
       </>}
       {p.role === "VLAN_TRUNK" && <Join p={p} free={freePorts(plan!)} set={set} />}
-      {p.tags && <div className="span-2"><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan}, {n.name}, <span className="mono">{n.subnet}</span></li>)}</ul>
+      {p.tags && <div className="span-2" style={{ lineHeight: 1.7 }}><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan}, {n.name}, <span className="mono">{n.subnet}</span></li>)}</ul>
         <Link href="/network/networks">Edit networks and VLANs</Link></div>}
     </Editor>}
     {locked && <p className="cx-hint">Editing is paused while a change waits to be kept.</p>}
