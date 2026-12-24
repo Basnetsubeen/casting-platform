@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { accessBody, accessLabel, initialChoice, ViewerAccess } from "../fleet/ViewerAccess";
+import { accessBody, accessEmpty, accessLabel, initialChoice, ViewerAccess } from "../fleet/ViewerAccess";
+import { indexTree, type Tree } from "../fleet/tree";
 import { initialSite, SiteStaffAccess, siteBody } from "../fleet/SiteStaffAccess";
 import { api } from "../lib/api";
 import { ROLE_DESCRIPTION, ROLE_LABEL, type PublicUser, type Role } from "../lib/permissions";
@@ -41,6 +42,10 @@ export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
   useEffect(() => {
     load();
   }, [load]);
+  const [places, setPlaces] = useState<Map<string, string>>();
+  useEffect(() => {
+    if (fleet && token) api<Tree>(token, "/api/fleet/hotels/portfolio/tree").then((t) => setPlaces(new Map(indexTree(t).places)), () => {});
+  }, [fleet, token, users]);
 
   return (
     <section className="panel">
@@ -73,11 +78,11 @@ export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
                 <tr key={u.id} onClick={() => setSelected(u)}>
                   <td style={{ fontWeight: 500 }}>
                     {u.displayName}
-                    {u.id === me?.id && <span className="muted"> · you</span>}
+                    {u.id === me?.id && <span className="muted"> (you)</span>}
                   </td>
                   <td className="mono">{u.username}</td>
                   <td>{u.roleLabel}</td>
-                  {fleet && <td className="fa-label">{accessLabel(u)}</td>}
+                  {fleet && <td className="fa-label">{accessLabel(u, places)}</td>}
                   <td><span className={`status ${st.cls}`}>{st.label}</span></td>
                   <td className="muted">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : "never"}</td>
                 </tr>
@@ -161,7 +166,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
   const [passwordLogin, setPasswordLogin] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length && !access.groups.length && !access.sites.length) ||
+  const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && accessEmpty(access)) ||
     (role === "SITE_STAFF" && !site.hotels.length));
 
   async function submit(e: React.FormEvent) {
@@ -238,7 +243,7 @@ function EditUserDrawer({
   const [passwordLogin, setPasswordLogin] = useState(user.passwordLogin ?? true);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && access.mode === "limited" && !access.brands.length && !access.regions.length && !access.groups.length && !access.sites.length) ||
+  const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && accessEmpty(access)) ||
     (role === "SITE_STAFF" && !site.hotels.length));
 
   async function run(label: string, fn: () => Promise<PublicUser | void>) {

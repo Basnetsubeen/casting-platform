@@ -1,6 +1,9 @@
 import { Security } from "./Security";
 import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
+import { FleetShell, HASH } from "./FleetShell";
+import { Organisation } from "./Organisation";
+import { indexTree, placeOf, useTree, type Tree } from "./tree";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
 import { GuestJourneys } from "./GuestJourneys";
@@ -10,11 +13,11 @@ import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
 import { AlertsDetail, type HotelAlert } from "./Alerts";
-import { BrandFilter, brandParams, brandTitle, type Brand } from "./BrandFilter";
+import { BrandFilter, brandParams, type Brand } from "./BrandFilter";
 import { Bulk, type BatchResponse } from "./Bulk";
 import { Controls, type Configuration, type Task } from "./Controls";
 import { StaffRights } from "./Site";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -23,7 +26,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  Globe2,
   Monitor,
   Plus,
   RefreshCw,
@@ -376,7 +378,7 @@ export function Inventory({
                               onClick={() => change("Devices", r.number)}
                             >
                               {items.length} {items.length === 1 ? "device" : "devices"}
-                              {bad && live(hotel) ? " · " + bad + (bad === 1 ? " fault" : " faults") : ""}{" "}
+                              {bad && live(hotel) ? ", " + bad + (bad === 1 ? " fault" : " faults") : ""}{" "}
                               <ChevronRight size={15} />
                             </button>
                           ) : (
@@ -400,28 +402,21 @@ export function Inventory({
   );
 }
 
-/** The hub's products and their pages, in the same order as the hotel console. */
-const MENU: [product: string, pages: string[]][] = [
-  ["Hotels", ["Hotels"]],
-  ["Casting", ["Casting"]],
-  ["Guest gateway", ["Guest Wi-Fi", "Guest experience"]],
-  ["Security", ["Security", "Gateways"]],
-  ["Operations", ["Service quality", "Automation", "Bulk publish"]],
-  ["Management", ["Site access", "My VPN", "Users", "Audit log"]],
-];
-const HASH: Record<string, string> = { "Guest experience": "#journeys", Security: "#security", Gateways: "#gateways", "My VPN": "#vpn", "Site access": "#access",
-  "Service quality": "#quality", Casting: "#casting", "Guest Wi-Fi": "#wifi", Automation: "#automation" };
 const VIEWER = ["Hotels", "Guest experience", "Casting", "Service quality"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
 
-type Operation = { action: "register" | "rotate" | "revoke" | "brand"; id?: string; region?: string; siteGroup?: string; brand?: string | null };
+type Operation = { action: "register" | "rotate" | "revoke" | "move"; id?: string; name?: string; unitId?: string | null };
 function Enrollment({
   call,
   op,
+  tree,
+  arrange,
   close,
   done,
 }: {
   call: Client;
   op: Operation;
+  tree: Tree | null | undefined;
+  arrange: () => void;
   close: () => void;
   done: () => void;
 }) {
@@ -432,8 +427,8 @@ function Enrollment({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  const add = op.action === "register";
-  const title = op.action === "brand" ? "Save placement" : add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
+  const add = op.action === "register", places = tree ? indexTree(tree).places : [];
+  const title = op.action === "move" ? "Move hotel" : add ? "Register hotel" : op.action === "rotate" ? "Rotate reporting key" : "Revoke reporting key";
   return (
     <dialog
       className="fl-dialog"
@@ -468,8 +463,8 @@ function Enrollment({
             const data = Object.fromEntries(new FormData(e.currentTarget));
             try {
               const r = (await call(
-                add ? "" : "/" + op.id + "/" + op.action,
-                data,
+                add ? "" : op.action === "move" ? "/portfolio/move" : "/" + op.id + "/" + op.action,
+                op.action === "move" ? { hotels: [op.id], ...data } : data,
                 AbortSignal.timeout(15000),
               )) as Key;
               done();
@@ -499,23 +494,16 @@ function Enrollment({
                 />
               </label>
             </>
-          ) : op.action === "brand" ? <p>Moving <b>{op.id}</b> changes who can see it. Check the branch before saving.</p> : (
+          ) : op.action === "move" ? <p>Moving <b>{op.name ?? op.id}</b> changes who can see it.</p> : (
             <p>The reporting key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new key is installed.</p>
           )}
-          {(add || op.action === "brand") && <>
-            <label>Region
-              <input name="region" list="dt-regions" maxLength={64} required defaultValue={op.region??""} placeholder="Select or enter region" />
-              <datalist id="dt-regions">{["APAC","EMEA","Europe","America"].map(v=><option key={v} value={v}/>)}</datalist>
-            </label>
-            <label>Group or organisation
-              <input name="siteGroup" list="dt-groups" maxLength={80} required defaultValue={op.siteGroup??""} placeholder="Select or enter group"/>
-              <datalist id="dt-groups">{["Accor","Marriott","IHG","Independent","Local","Generic","Hospitals","Schools"].map(v=><option key={v} value={v}/>)}</datalist>
-            </label>
-            <label>Brand
-              <datalist id="dt-brands">{["Sofitel","Mantra"].map(v=><option key={v} value={v}/>)}</datalist>
-              <input list="dt-brands" name="brand" maxLength={80} placeholder="Unassigned" defaultValue={op.brand ?? ""} />
-            </label>
-          </>}
+          {(add || op.action === "move") && <label>Where it belongs
+            <select name="unitId" required defaultValue={op.unitId ?? ""}>
+              <option value="" disabled>{tree ? (places.length ? "Choose a place" : "Nothing to choose yet") : "Loading…"}</option>
+              {places.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            <button type="button" className="fl-link" onClick={arrange}>Add a region, client or brand</button>
+          </label>}
           {error && <p role="alert">{error}</p>}
           <button className="fl-btn fl-primary" disabled={busy}>
             {busy ? "Saving…" : title}
@@ -529,22 +517,16 @@ function Enrollment({
 export function Dashboard({ call, admin, engineer, account, users, audit, demo }: Props) {
   const [drill, drillDown] = useState<Drill>({ section: "Rooms", filter: "" });
   const [area, setArea] = useState("Hotels");
+  const may = useCallback((page: string) => !!admin || (demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER).includes(page), [admin, demo, engineer]);
   useEffect(() => {
     const route = () => {
-      if (!demo && location.hash === "#journeys") setArea("Guest experience");
-      else if (!demo && location.hash === "#history") setArea("Guest history");
-      else if (!demo && location.hash === "#quality") setArea("Service quality");
-      else if (!demo && location.hash === "#casting") setArea("Casting");
-      else if (engineer && location.hash === "#security") setArea("Security");
-      else if (engineer && location.hash === "#gateways") setArea("Gateways");
-      else if (engineer && location.hash === "#vpn") setArea("My VPN");
-      else if (admin) setArea(location.hash === "#access" ? "Site access" : location.hash === "#wifi" ? "Guest Wi-Fi" : location.hash === "#automation" ? "Automation" : "Hotels");
-      else setArea("Hotels");
+      const page = Object.keys(HASH).find((p) => HASH[p] === location.hash);
+      setArea(page && may(page === "Guest history" ? "Guest experience" : page) ? page : "Hotels");
     };
     route();
     window.addEventListener("hashchange",route);
     return () => window.removeEventListener("hashchange",route);
-  },[admin,demo,engineer]);
+  },[may]);
   const [q, search] = useState(""),
     [filter, choose] = useState("all"),
     [brand, setBrand] = useState(""),
@@ -558,6 +540,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     [loading, load] = useState(false);
   const path = id ? "/" + id : "?" + new URLSearchParams({ q, ...(filter.startsWith("service:") ? {service:filter.slice(8)} : {filter}), page: String(page), ...branch, ...brandParams(brand) });
   const update = () => refresh((r) => r + 1);
+  const tree = useTree(call, revision, demo);
   useEffect(() => {
     if (area !== "Hotels") return;
     let disposed = false,
@@ -594,8 +577,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     };
   }, [id, path, call, revision, area]);
   const loaded = new URLSearchParams(data?.path);
-  const sameBranch = loaded.get("region")===(branch.region??null) && loaded.get("group")===(branch.group??null)
-    && loaded.get("brand")===(branch.brand??brandParams(brand).brand??null);
+  const sameBranch = loaded.get("unit")===(branch.unit??null) && loaded.get("brand")===(brandParams(brand).brand??null);
   const list = !id && sameBranch && data?.path.startsWith("?") ? (data.value as List) : undefined;
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
@@ -632,107 +614,37 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     const {site,...parent}=next;
     setBranch(parent);setBrand("");search("");setFilter("all");show(site??"");
   }
-  const allowed = admin ? null : demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER;
-  const menu = MENU.map(([name, pages]) => [name, allowed ? pages.filter((p) => allowed.includes(p)) : pages] as const).filter(([, pages]) => pages.length);
-  const onPage = area === "Guest history" ? "Guest experience" : area;
-  const here = menu.find(([, pages]) => pages.includes(onPage))?.[1];
-  const goTo = (page: string) => {
-    window.history.replaceState(window.history.state, "", location.pathname + (HASH[page] ?? ""));
-    if (page === "Hotels") home(); else setArea(page);
-  };
   return (
-    <div className="fleet">
-      <header className="fl-top">
-        <div className="fl-wrap fl-flex">
-          <button className="fl-brand" onClick={home}>
-            <Globe2 size={26} /> Hotel fleet
-          </button>
-          <nav>
-            {menu.map(([name, pages]) => (
-              <button key={name} aria-pressed={pages === here} onClick={() => goTo(pages[0])}>{name}</button>
-            ))}
-          </nav>
-          {demo ? <span>Interactive demo</span> : account}
-        </div>
-        {!!here && here.length > 1 && <nav className="fl-pages" aria-label="Pages"><div className="fl-wrap">
-          {here.map((t) => <button key={t} aria-current={t === onPage ? "page" : undefined} onClick={() => goTo(t)}>{t}</button>)}
-        </div></nav>}
-      </header>
-      <main className="fl-wrap">
+    <FleetShell page={area} allowed={may} home={home} account={demo ? <span>Interactive demo</span> : account}>
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
+        {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
         }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
-          <div className="fl-panel fl-admin">
-            <h1>{area}</h1>
-            {area === "Users" ? (
-              <>
-                <p>
-                  Administrators manage all sites. Assign IT managers and viewers to specific regions, groups, brands or sites.
-                </p>
-                {users}
-              </>
-            ) : (
-              audit
-            )}
-          </div>
-        ) : (
-          <Directory demo={demo} call={call} branch={branch} details={id} select={pick} refresh={update} revision={revision}>
           <>
-            {id && (
-              <button className="fl-link fl-back" onClick={() => show("")}>
-                <ArrowLeft size={16} /> Back to hotels
-              </button>
-            )}
-            <div className="fl-flex fl-title">
-              <div>
-                <div className="fl-region">{id ? (hotel ? [hotel.region,hotel.siteGroup,hotel.brand||"Unassigned"].filter(Boolean).join(" · ") : id) : brand ? "Brand · " + brandTitle(brand) : list?.restricted ? "Assigned hotels · Read only" : "Central operations"}</div>
-                <h1>{id ? hotel?.name || id : "Fleet overview"}</h1>
-                {hotel && (
-                  <div className="fl-sub">
-                    <Badge status={hotel.status} /> {id} · Last report {date(hotel.captured)}
-                  </div>
-                )}
-              </div>
-              <div className="fl-actions">
-                <span className="fl-note" role="status">
-                  {loading
-                    ? "Refreshing…"
-                    : error
-                      ? "Refresh failed"
-                      : data
-                        ? "Updated " + data.at.toLocaleTimeString()
-                        : ""}
-                </span>
-                <button className="fl-btn" aria-label="Refresh" onClick={update}>
-                  <RefreshCw size={16} />
-                </button>
-                {admin && !id && (
-                  <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", region:branch.region, siteGroup:branch.group, brand:branch.brand })}>
-                    <Plus size={17} /> Register hotel
-                  </button>
-                )}
-                {admin && hotel && (
-                  <>
-                    <button className="fl-btn" onClick={() => manage({ action: "brand", id, region:hotel.region, siteGroup:hotel.siteGroup, brand: hotel.brand })}>
-                      Edit placement
-                    </button>
-                    <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>
-                      Rotate key
-                    </button>
-                    {hotel.status !== "revoked" && (
-                      <button className="fl-btn" onClick={() => manage({ action: "revoke", id })}>
-                        Revoke key
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
+            <header className="cx-head"><h1>{area}</h1>
+              <p>{area === "Users" ? "Administrators manage every hotel. Limit IT managers and viewers to any part of the organisation." : "Every change made on the hub, newest first."}</p></header>
+            {area === "Users" ? users : audit}
+          </>
+        ) : (
+          <Directory demo={demo} call={call} tree={tree} branch={branch} details={id} name={hotel?.name} select={pick} refresh={update} revision={revision}
+            sub={hotel ? <div className="fl-sub"><Badge status={hotel.status} /><span>ID {id}</span><span>{demo ? placeOf(hotel) + ". " : ""}Last report {date(hotel.captured)}</span></div>
+              : list?.restricted ? <p>You see the hotels assigned to you, and can’t change them.</p> : null}
+            actions={<>
+              <span className="fl-note" role="status">{loading ? "Refreshing…" : error ? "Refresh failed" : data ? "Updated " + data.at.toLocaleTimeString() : ""}</span>
+              <button className="fl-btn" aria-label="Refresh" onClick={update}><RefreshCw size={16} /></button>
+              {demo && id && <button className="fl-btn" onClick={() => show("")}><ArrowLeft size={16} /> All hotels</button>}
+              {admin && !id && <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", unitId: branch.unit })}><Plus size={17} /> Register hotel</button>}
+              {admin && hotel && <>
+                <button className="fl-btn" onClick={() => manage({ action: "move", id, name: hotel.name, unitId: tree?.rows.find((r) => r.id === id)?.unitId })}>Move hotel</button>
+                <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>Rotate key</button>
+                {hotel.status !== "revoked" && <button className="fl-btn" onClick={() => manage({ action: "revoke", id })}>Revoke key</button>}
+              </>}
+            </>}>
+          <>
             {error && (
               <p className="fl-warning" role="alert">
                 {error}{" "}
@@ -741,8 +653,6 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </p>
             )}
-            {!error && summary && summary.scored!==undefined &&
-              <FleetHealth summary={summary as HealthTotals} filter={filter} choose={key=>{search("");setFilter(key);}}/>}
             {!error && hotel && <HotelHealth score={hotel.healthScore} report={hotel.healthReport}/>}
             {!error && current && (
               <div className="fl-metrics">
@@ -780,7 +690,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                   <BedDouble />
                   <span>Rooms</span>
                   <strong>{fmt(current.rooms)}</strong>
-                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : brand || branch.region ? "Across selected hotels" : "Across all hotels"}</small>
+                  <small>{hotel ? fmt(hotel.inactive) + " inactive" : brand || branch.unit ? "Across selected hotels" : "Across all hotels"}</small>
                 </button>
                 <button
                   type="button"
@@ -823,10 +733,6 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                     </button>
                   ))}
                 </div>
-                <RecoveryFilters counts={summary} current={filter} select={(key) => {
-                  search("");
-                  setFilter(key);
-                }} />
                 <section className="fl-panel">
                   <div className="fl-tools">
                     <h2>Hotels</h2>
@@ -838,7 +744,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                         go(1);
                       }}
                     />
-                    {branch.brand===undefined&&<BrandFilter brands={list.brands} value={brand} change={v => { setBrand(v); go(1); }} />}
+                    <BrandFilter brands={list.brands} value={brand} change={v => { setBrand(v); go(1); }} />
                     <select aria-label="Hotel status" value={filter} onChange={(e) => setFilter(e.target.value)}>
                       {[
                         "all",
@@ -865,7 +771,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                     <table>
                       <thead>
                         <tr>
-                          {["Hotel", "Region", "Status", ...(summary.scored===undefined?[]:["Health"]), "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
+                          {["Hotel", "Place", "Status", ...(summary.scored===undefined?[]:["Health"]), "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
                             (t) => (
                               <th key={t}>{t}</th>
                             ),
@@ -877,9 +783,9 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                           <tr key={h.id} className="fl-row" onClick={() => show(h.id)}>
                             <td>
                               <button className="fl-name">{h.name}</button>
-                              <small>{h.id} · {h.brand ?? "Unassigned"}</small>
+                              <small>{h.id}</small>
                             </td>
-                            <td>{h.region}<small>{h.siteGroup}</small></td>
+                            <td>{placeOf(h)}</td>
                             <td>
                               <Badge status={h.status} />
                               {h.managerDown && live(h) && <small>Manager unreachable</small>}
@@ -935,6 +841,8 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                   Totals include last known inventory. Faults and overdue counts cover reporting hotels only. A
                   hotel is offline after three minutes without a report.
                 </p>
+                {summary.scored !== undefined && <FleetHealth summary={summary as HealthTotals} filter={filter} choose={key => drillInto("", key)} />}
+                <RecoveryFilters counts={summary} current={filter} select={(key) => drillInto("", key)} />
               </>
             )}
             {!error && admin && hotel?.staffRights &&
@@ -963,8 +871,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
           </>
           </Directory>
         )}
-      </main>
-      {op && <Enrollment call={call} op={op} done={()=>{if(op.action==="brand"){setBranch({});setBrand("")}update()}} close={() => manage(undefined)} />}
-    </div>
+      {op && <Enrollment call={call} op={op} tree={tree} done={update} arrange={() => { manage(undefined); location.hash = HASH.Organisation; }} close={() => manage(undefined)} />}
+    </FleetShell>
   );
 }

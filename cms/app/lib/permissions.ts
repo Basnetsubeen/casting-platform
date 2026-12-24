@@ -59,6 +59,8 @@ export const SITE_ROLES: [name: string, rights: SiteRight[]][] = [
 export type PublicUser = {
   fleetHotels?: string[];
   siteRights?: SiteRight[];
+  /** Parts of the organisation this account is limited to. */
+  fleetUnits?: string[];
   fleetGroups?: string[];
   fleetSites?: string[];
   fleetBrands?: string[];
