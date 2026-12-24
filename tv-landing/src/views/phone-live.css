@@ -45,3 +45,7 @@ body:has(.phone-live) { margin: 0; background: #0b1724; }
 .phone-live-text progress { width: 100%; height: 4px; margin: 5px 0; border: none; border-radius: 8px; overflow: hidden; background: #31465a; accent-color: var(--gold); }
 .phone-live-text progress::-webkit-progress-bar { background: #31465a; }
 .phone-live-text progress::-webkit-progress-value { background: var(--gold); }
+.phone-shift { flex-wrap: wrap; padding-top: 0; }
+.phone-shift span { margin-right: auto; font-variant-numeric: tabular-nums; color: #c0d1df; }
+.phone-live .phone-shift button { border: 1px solid #ffffff42; border-radius: 10px; padding: 0 14px; }
+.phone-live .phone-shift button:disabled { opacity: .45; cursor: default; }

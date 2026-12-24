@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 import { HlsClient } from "../src/iptv/hls-client.js";
 
-const settings = { interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto" as const };
+const settings = { interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto" as const, rewindMinutes: 15 };
 
 async function fake() {
   const seen: unknown[] = [];
@@ -24,7 +24,7 @@ it("start sends sources in order with aac flags", async () => {
   const { app, seen, client } = await fake();
   const r = await client.start({ id: "c1", kind: "TV" }, ["udp://a", "udp://b"], (s) => s === "udp://b", settings, () => false);
   expect(r).toBe("started");
-  expect(seen[0]).toEqual({ kind: "TV", sources: [{ url: "udp://a", audioIsAac: false, video: "copy" }, { url: "udp://b", audioIsAac: true, video: "copy" }], interfaceName: "eth1", maxChannels: 8, maxConversions: "auto" });
+  expect(seen[0]).toEqual({ kind: "TV", sources: [{ url: "udp://a", audioIsAac: false, video: "copy" }, { url: "udp://b", audioIsAac: true, video: "copy" }], interfaceName: "eth1", maxChannels: 8, maxConversions: "auto", rewindMinutes: 15 });
   expect(await client.status()).toEqual({ running: 2, max: 8, channels: [] });
   await app.close();
 });

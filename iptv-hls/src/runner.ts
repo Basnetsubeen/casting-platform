@@ -7,6 +7,7 @@ import readline from "node:readline";
 import type { Readable } from "node:stream";
 import type { Encoder } from "./encoder.js";
 import { watchArrival } from "./arrival.js";
+import { Rewind } from "./rewind.js";
 import { Standby } from "./standby.js";
 import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
 
@@ -43,6 +44,9 @@ type Channel = {
   first?: NodeJS.Timeout;
   retiring?: Promise<void>;
   pair?: Standby;
+  /** The last minutes, when the hotel lets guests pause live TV. */
+  rewind?: Rewind;
+  seen?: Buffer;
   change?: (target: number) => void;
   resume?: number;
   retryAfter?: number;
@@ -66,6 +70,7 @@ export class Runner {
   private encoder: Encoder;
   private cores: number;
   private maxConversions: number | "auto" = "auto";
+  private rewindSeconds = 0;
   private channels = new Map<string, Channel>();
   private stopping = new Map<string, Promise<void>>();
 
@@ -103,8 +108,10 @@ export class Runner {
     const starting = [...this.channels.values()].filter((c) => c.state === "starting").length;
     const pairs = [...this.channels.values()].filter(c => c.pair);
     // Account for the private standby window including while it is still filling.
-    const available = this.freeBytes() - starting * 32 * MIB -
-      pairs.reduce((total, c) => total + standbyBytes(c.req), 0);
+    const reserved = starting * 32 * MIB + pairs.reduce((total, c) => total + standbyBytes(c.req), 0);
+    // Going back in time is a comfort. It never costs a guest a channel.
+    this.shed(this.minFreeBytes + reserved + standbyBytes(req));
+    const available = this.freeBytes() - reserved;
     if (this.running() >= this.max || (converts(req, 0) && this.converting() >= this.resolvedMaxConversions())
       || available < this.minFreeBytes) return "busy";
     if (existing) {
@@ -150,13 +157,14 @@ export class Runner {
 
   playlist(id: string) {
     const ch = this.channels.get(id);
-    return ch?.state === "ready" ? ch.pair?.playlist : undefined;
+    return ch?.state === "ready" ? ch.rewind?.playlist() ?? ch.pair?.playlist : undefined;
   }
 
   file(id: string, name: string): string | null {
-    if (!FILE.test(name) || !this.channels.has(id)) return null;
+    const ch = this.channels.get(id);
+    if (!FILE.test(name) || !ch) return null;
     const p = path.join(this.dir(id), name);
-    return existsSync(p) ? p : null;
+    return existsSync(p) ? p : ch.rewind?.file(name) ?? null;
   }
 
   async stop(id: string): Promise<void> {
@@ -186,8 +194,37 @@ export class Runner {
     this.maxConversions = n;
   }
 
+  setRewind(minutes: number): void {
+    this.rewindSeconds = minutes * 60;
+  }
+
+  /** Keeps the newest segments of a channel for guests who pause it. */
+  private remember(ch: Channel, text: string): void {
+    try {
+      if (!this.rewindSeconds) {
+        if (ch.rewind) while (ch.rewind.drop());
+        ch.rewind = undefined;
+        return;
+      }
+      (ch.rewind ??= new Rewind(this.dir(ch.id))).take(text, this.rewindSeconds);
+    } catch (err) {
+      ch.rewind = undefined; // live TV goes on without it
+      this.logLine(ch, `rewind stopped: ${String(err)}`);
+    }
+    this.shed(this.minFreeBytes * 4);
+  }
+
+  /** Lets go of the oldest minutes, from the channel that keeps most, until `need` bytes are free. */
+  private shed(need: number): void {
+    const kept = [...this.channels.values()].flatMap((c) => (c.rewind ? [c.rewind] : []));
+    while (kept.length && this.freeBytes() < need) {
+      const most = kept.reduce((a, b) => (b.held().bytes > a.held().bytes ? b : a));
+      if (!most.held().bytes || !most.drop()) return;
+    }
+  }
+
   status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number; autoMaxConversions: number;
-    channels: { id: string; state: string; source: string; converted: boolean; failover?: true }[] } {
+    channels: { id: string; state: string; source: string; converted: boolean; failover?: true; rewindSeconds?: number }[] } {
     return {
       running: this.running(),
       max: this.max,
@@ -199,7 +236,7 @@ export class Runner {
       channels: [...this.channels.values()].map((c) => {
         const i = Math.min(c.index, c.req.sources.length - 1);
         return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i),
-          ...(c.state !== "failed" && i > 0 ? { failover: true as const } : {}) };
+          ...(c.state !== "failed" && i > 0 ? { failover: true as const } : {}), ...(c.rewind ? { rewindSeconds: c.rewind.held().seconds } : {}) };
       }),
     };
   }
@@ -232,6 +269,7 @@ export class Runner {
   private launchPair(ch: Channel): void {
     const dir = this.dir(ch.id);
     rmSync(dir, { recursive: true, force: true });
+    ch.rewind = ch.seen = undefined;
     const pair = ch.pair = new Standby(dir, this.now(), this.spawn, (i, outDir) =>
       ffmpegArgs({ source: ch.req.sources[i].url, ifaceAddress: ch.addr, kind: ch.req.kind,
         audioIsAac: ch.req.sources[i].audioIsAac, testInput: this.testInput, standby: true, outDir }), kill, this.arrival?.(ch.req.sources[0].url, ch.addr));
@@ -247,6 +285,8 @@ export class Runner {
       if (result === "primary" || result === "backup") {
         ch.index = result === "backup" ? 1 : 0;
         ch.state = "ready";
+        // The snapshot is replaced only when a segment was added.
+        if (pair.playlist && pair.playlist !== ch.seen) this.remember(ch, (ch.seen = pair.playlist).toString());
         return;
       }
       this.clearTimers(ch);
@@ -266,6 +306,7 @@ export class Runner {
     const dir = this.dir(ch.id);
     if (ch.index >= ch.req.sources.length) {
       rmSync(dir, { recursive: true, force: true });
+      ch.rewind = undefined;
       ch.state = "failed";
       return;
     }
@@ -274,6 +315,7 @@ export class Runner {
     if (startNumber === undefined) {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
+      ch.rewind = undefined;
       ch.state = "starting";
     }
     const playlist = path.join(dir, "index.m3u8");
@@ -352,6 +394,7 @@ export class Runner {
       for (const [, number] of segments) newest = Math.max(newest, Number(number));
       if (newest <= last || !existsSync(path.join(dir, `seg${newest}.ts`))) return;
       last = newest;
+      this.remember(ch, text);
       if (!produced) {
         ch.state = "ready";
         produced = true;

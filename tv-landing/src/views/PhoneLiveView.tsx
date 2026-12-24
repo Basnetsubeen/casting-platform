@@ -4,6 +4,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
 import { report, WATCHING_MS } from "../utils/playbackReport";
 import { createHlsTuner } from "../tuner/hls";
+import { behindText, useShift } from "../utils/useShift";
 import type { IptvGuide } from "../types/tvHome";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/newsreader/latin-500.css";
@@ -45,6 +46,12 @@ export function PhoneLiveView() {
   const [kind, filter] = useState("All");
   const mount = useRef<HTMLDivElement>(null);
   const tuner = useRef<ReturnType<typeof createHlsTuner>>();
+  const [shift, readShift] = useShift(tuner.current, !!onAir && onAir === current);
+  const move = (what: "toggle" | "live" | -30 | 30) => {
+    const s = tuner.current?.shift;
+    if (typeof what === "number") s?.skip(what); else s?.[what]();
+    readShift();
+  };
 
   useEffect(() => {
     const t = (tuner.current = createHlsTuner({ mount: mount.current ?? undefined, controls: true }));
@@ -108,6 +115,12 @@ export function PhoneLiveView() {
         <strong>{channels?.find(c => c.id === current)?.name}</strong>
         {problem && <button onClick={() => pick(current)}>Retry</button>}
         <button onClick={stop}>Stop</button>
+      </div>}
+      {shift && <div className="phone-controls phone-shift" role="group" aria-label="Pause and go back">
+        <span role="status">{behindText(shift)}</span>
+        <button onClick={() => move(-30)} disabled={shift.back < 5}>Back 30 s</button>
+        <button onClick={() => move("toggle")}>{shift.paused ? "Play" : "Pause"}</button>
+        <button onClick={() => move("live")} disabled={!shift.behind && !shift.paused}>Go live</button>
       </div>}
       {problem && <p role="alert" className="phone-live-note">{problem}</p>}
       {blocked && <p role="alert" className="phone-live-note">{blocked}</p>}

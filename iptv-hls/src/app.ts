@@ -15,6 +15,7 @@ const body = z.object({
   maxChannels: z.number().int().min(1).max(64),
   // Optional so an older backend that doesn't send it still works.
   maxConversions: z.union([z.literal("auto"), z.number().int().min(0).max(32)]).default("auto"),
+  rewindMinutes: z.number().int().min(0).max(30).default(0),
 });
 
 export function buildApp(runner: Runner) {
@@ -27,9 +28,10 @@ export function buildApp(runner: Runner) {
   app.put<{ Params: { id: string } }>("/channels/:id", async (req, reply) => {
     const parsed = body.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("invalid channel");
-    const { maxChannels, maxConversions, ...start } = parsed.data;
+    const { maxChannels, maxConversions, rewindMinutes, ...start } = parsed.data;
     runner.setMax(maxChannels);
     runner.setMaxConversions(maxConversions);
+    runner.setRewind(rewindMinutes);
     return { result: runner.start(req.params.id, start) };
   });
   const source = z.string().refine(s => parseSource(s) !== null);

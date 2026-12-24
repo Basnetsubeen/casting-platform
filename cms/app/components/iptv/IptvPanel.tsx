@@ -23,7 +23,7 @@ type Channel = {
   health: { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
   playsOn: PlaysOn;
 };
-type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number };
+type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number; rewindMinutes?: number };
 type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; autoMaxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
 type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; category: string; isActive: boolean; convert: boolean };
 type ImportRow = { number: number; name: string };
@@ -280,11 +280,12 @@ export default function IptvPanel() {
       )}
 
       {manage && settings && (
-        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv, maxConversions: convText === "auto" ? "auto" : Number(convText) } })); }, "Saved."); }}>
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv, rewindMinutes: settings.rewindMinutes ?? 0, maxConversions: convText === "auto" ? "auto" : Number(convText) } })); }, "Saved."); }}>
           <fieldset disabled={busy} className="form-grid">
             <legend>Streaming to TVs and phones</legend>
             <label className="field"><span>Channels streaming at once</span><input className="input" type="number" min={1} max={64} required value={maxText} onChange={(e) => setMaxText(e.target.value)} /></label>
             <label className="field"><span>Converted channels at once</span><select className="input" value={convText} onChange={(e) => setConvText(e.target.value)}><option value="auto">{lineup?.streaming?.autoMaxConversions === undefined ? "Automatic" : `Automatic (${lineup.streaming.autoMaxConversions})`}</option>{Array.from({ length: 33 }, (_, n) => <option key={n} value={String(n)}>{n}</option>)}</select></label>
+            <label className="field"><span>Pause and go back</span><select className="input" value={settings.rewindMinutes ?? 0} onChange={(e) => setSettings({ ...settings, rewindMinutes: Number(e.target.value) })}><option value={0}>Off</option>{[5, 15, 30].map((n) => <option key={n} value={n}>Up to {n} minutes</option>)}</select><small className="muted">For Samsung and Android TVs and phones. Kept in memory, so busy hotels may get less.</small></label>
             <label className="toggle"><input type="checkbox" checked={settings.phoneLiveTv} onChange={(e) => setSettings({ ...settings, phoneLiveTv: e.target.checked })} /><span>Live TV on guests&apos; phones</span></label>
             <div><button className="btn btn-primary" type="submit">Save streaming settings</button></div>
           </fieldset>

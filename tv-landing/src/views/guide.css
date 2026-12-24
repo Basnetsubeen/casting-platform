@@ -380,3 +380,6 @@
     height: 1.3em;
   }
 }
+.live-shift { display: block; margin-top: 6px; }
+.live-shift b { display: block; font-variant-numeric: tabular-nums; }
+.live-shift small { display: block; font-size: .62em; opacity: .85; }

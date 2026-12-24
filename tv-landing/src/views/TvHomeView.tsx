@@ -144,7 +144,7 @@ export function TvHomeView({
   useEffect(() => {
     const node = film.current;
     if (!node || !video || !show.active || show.clock) return;
-    const check = mediaProgress(node, false);
+    const check = mediaProgress(node, () => false);
     const timer = window.setInterval(() => {
       if (check() === "stalled") setBadVideo(video);
     }, 1000);

@@ -3,7 +3,7 @@ import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import { unlockHeader } from "../utils/liveUnlock";
-import type { Tuner, TunerEvent } from "./types";
+import type { TimeShift, Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
 const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its first segment
@@ -11,8 +11,11 @@ const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its
 const FALLBACK_TIMEOUT_MS = 32_000;
 const APPLIANCE_TIMEOUT_MS = 20 * 60_000;
 const HEALTHY_TICKS = 60; // one minute of actual playback earns another recovery
+// A player stays about three segments behind on purpose. Up to here a picture counts as live.
+const LIVE_GAP = 14;
+const HOLD_MS = 20_000; // a paused player may stop asking for the playlist, and the appliance would end the channel
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean };
+type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean; rewind?: number };
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
@@ -26,8 +29,8 @@ async function watchTicket(channelId: string, measure: boolean, roomTv:boolean):
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, traceId, converted, hasFallback } = await res.json();
-  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true };
+  const { url, traceId, converted, hasFallback, rewind } = await res.json();
+  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true, rewind };
 }
 
 export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
@@ -40,12 +43,54 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   let hls: { destroy(): void; stopLoad(): void } | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let notice: HTMLElement | undefined;
+  let rewind = 0; // minutes the hotel lets a guest go back; 0 is off
+  let paused = false; // the guest paused on purpose, so a still picture is not a fault
+  let hold: ReturnType<typeof setInterval> | undefined;
+  let heldUrl: string | undefined;
+  const range = () => {
+    const s = video?.seekable;
+    return rewind && video && s?.length ? { v: video, start: s.start(0), end: Math.max(s.start(0), s.end(s.length - 1) - LIVE_GAP) } : null;
+  };
+  const resume = () => { paused = false; clearInterval(hold); void video?.play?.()?.catch(() => {}); };
+  const shift: TimeShift = {
+    read() {
+      const r = range();
+      if (!r) return null;
+      const behind = Math.round(r.end - r.v.currentTime);
+      return { paused, behind: behind > 6 ? behind : 0, back: Math.max(0, Math.round(r.v.currentTime - r.start)) };
+    },
+    toggle() {
+      const r = range();
+      if (!r) return;
+      if (paused) {
+        // It was paused for longer than the appliance keeps: go on from the oldest picture there is.
+        if (r.v.currentTime < r.start) r.v.currentTime = r.start + 2;
+        return resume();
+      }
+      paused = true;
+      r.v.pause();
+      clearInterval(hold);
+      const until = Date.now() + rewind * 60_000;
+      hold = setInterval(() => { if (Date.now() > until || !heldUrl) clearInterval(hold); else void fetch(heldUrl).catch(() => {}); }, HOLD_MS);
+    },
+    skip(seconds) {
+      const r = range();
+      if (r) r.v.currentTime = Math.min(r.end, Math.max(r.start + 2, r.v.currentTime + seconds));
+    },
+    live() {
+      const r = range();
+      if (!r) return;
+      r.v.currentTime = r.end;
+      resume();
+    },
+  };
   const clearReconnect = () => { clearTimeout(retry); notice?.remove(); notice = undefined; };
   const clearTimers = () => { clearReconnect(); clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
-  const teardown = () => { clearTimers(); hls?.destroy(); hls = null; video?.remove(); video = null; };
+  const teardown = () => { clearTimers(); clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
     lastMessage: null,
+    shift,
     tune(channelId) {
       const mine = ++generation;
       teardown();
@@ -78,7 +123,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         const initial = state === "tuning";
         state = "playing";
         clearInterval(watchdog);
-        const sample = mediaProgress(v, !!opts.controls);
+        const sample = mediaProgress(v, () => !!opts.controls || paused);
         let healthy = 0;
         watchdog = setInterval(() => {
           const progress = sample();
@@ -127,6 +172,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           if (typeof ticket !== "string") traceId ??= ticket.traceId;
           url = typeof ticket === "string" ? ticket : ticket.url;
           if (!alive()) return;
+          rewind = (typeof ticket !== "string" && ticket.rewind) || 0;
+          heldUrl = url;
           const budget = typeof ticket === "string" ? TUNE_TIMEOUT_MS
             : ticket.hasFallback ? FALLBACK_TIMEOUT_MS : ticket.converted ? CONVERTED_TIMEOUT_MS : TUNE_TIMEOUT_MS;
           if (retries) {
@@ -211,7 +258,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           state = "recovering";
           stale = true;
           hls?.stopLoad();
-          wasPaused = !!opts.controls && v.paused && !v.ended; // only a phone guest can pause; a TV must always resume
+          wasPaused = (!!opts.controls || paused) && v.paused && !v.ended; // only a guest pauses; otherwise a TV must always resume
           clearTimers();
           timer = setTimeout(failNow, deadline);
         }

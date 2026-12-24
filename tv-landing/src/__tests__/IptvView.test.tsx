@@ -49,6 +49,30 @@ describe("IptvView", () => {
     expect(posts).toEqual([{ event: "started", channelId: "c2", source: "primary" }]);
   });
 
+  it("pauses live TV with OK, skips with the arrows and returns to live with Up", async () => {
+    const f = fakeTuner();
+    let at = { paused: false, behind: 0, back: 600 };
+    const shift = { read: () => at, toggle: vi.fn(() => { at = { ...at, paused: !at.paused, behind: 65 }; }), skip: vi.fn(), live: vi.fn(() => { at = { paused: false, behind: 0, back: 600 }; }) };
+    render(<IptvView tile={tile} theme={theme} roomNumber="101" tv={null} tuner={{ ...f.tuner, shift }} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    key("Enter");
+    await f.emit({ type: "playing" });
+    expect(screen.getByRole("status").textContent).toContain("Live");
+    key("Enter");
+    expect(shift.toggle).toHaveBeenCalledOnce();
+    // The words stay for as long as it is paused.
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(screen.getByRole("status").textContent).toContain("Paused, 1:05 behind live");
+    key("ArrowLeft");
+    expect(shift.skip).toHaveBeenCalledWith(-30);
+    key("ArrowUp");
+    expect(shift.live).toHaveBeenCalledOnce();
+    // With the banner gone, OK shows it again before it pauses.
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    key("Enter");
+    expect(shift.toggle).toHaveBeenCalledOnce();
+  });
+
   it("tunes the backup first when preferred is backup", async () => {
     lineup = [ch(1, { preferred: "backup" })];
     const f = await open();
