@@ -17,6 +17,10 @@ function vpnRules(vpn: PortsConfig["vpn"], find: (id: string) => HotelNetwork): 
   );
 }
 
+/** The services of a one-to-one address that answer from outside. */
+const opened = (m: { tcp?: string[]; udp?: string[] }) =>
+  (["tcp", "udp"] as const).flatMap((p) => (m[p]?.length ? [[p, `{ ${m[p]!.join(", ")} }`]] : []));
+
 export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig): string {
   const wanPort = config.ports.find((p) => p.role === "WAN");
   const hotspotPort = config.ports.find((p) => p.role === "HOTSPOT");
@@ -193,6 +197,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       lines.push(
         `    iifname "${lineOf(f)}" oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${f.protocol} dport ${f.toPort} ct status dnat accept;`,
       );
+    for (const m of config.mappings ?? [])
+      for (const [protocol, ports] of opened(m))
+        lines.push(`    iifname "${lineOf(m)}" oifname "${behind(m.to)}"${from(m)} ip daddr ${m.to} ${protocol} dport ${ports} ct status dnat accept;`);
     lines.push(...vpnRules(config.vpn, find));
     for (const n of inside)
       if (n.internet)
@@ -218,6 +225,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       const mark = lineMark(s.wan);
       lines.push(`    iifname "${s.from}" ct state new${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} ct mark set ${mark} meta mark set ${mark} accept;`);
     }
+    // A line rule chosen for its network comes first.
+    for (const m of config.mappings ?? []) lines.push(`    iifname "${behind(m.to)}" ip saddr ${m.to} ct state new ct mark set ${lineMark(m.wan)} meta mark set ${lineMark(m.wan)} accept;`);
     lines.push(`    iifname != ${oneOf(wans)} meta mark set ct mark and ${LINE_MASK};`, "  }", "");
     if (config.steering?.length) {
       // Opened connections go on from the gateway's own address on their network. They keep to the same lines.
@@ -240,11 +249,13 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("}");
   lines.push("");
   lines.push("table ip hotelgw_nat {");
-  if (config.forwards?.length) {
+  if (config.forwards?.length || config.mappings?.length) {
     lines.push("  chain prerouting {");
     // Before Docker's own published ports, which use -100.
     lines.push("    type nat hook prerouting priority -110;");
-    for (const f of config.forwards)
+    for (const m of config.mappings ?? [])
+      for (const [protocol, ports] of opened(m)) lines.push(`    iifname "${lineOf(m)}" ip daddr ${m.address}${from(m)} ${protocol} dport ${ports} dnat to ${m.to};`);
+    for (const f of config.forwards ?? [])
       lines.push(
         `    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"}${from(f)} ${f.protocol} dport ${f.port} dnat to ${f.to}:${f.toPort};`,
       );
@@ -252,6 +263,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
+  for (const m of config.mappings ?? []) lines.push(`    oifname "${m.wan}" ip saddr ${m.to} snat to ${m.address};`);
   for (const n of config.nat ?? []) lines.push(`    oifname "${n.wan}" ip saddr ${find(n.from).subnet} snat to ${n.address};`);
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);
   lines.push("  }");

@@ -167,9 +167,9 @@ export function Controls({ id, name, enabled, managerDown, config, call, refresh
                 title: "Restart",
                 body:
                   name +
-                  " · " +
+                  ", " +
                   (d.room ? "Room " + d.room : "Unassigned") +
-                  " · " +
+                  ", " +
                   d.id +
                   ". This interrupts viewing and active casting.",
                 payload: { ...payload, kind: "restart", confirmed: true },
@@ -235,9 +235,9 @@ export function Controls({ id, name, enabled, managerDown, config, call, refresh
             : latest && (
                 <>
                   <b>
-                    {verbs[latest.kind]} · {latest.state}
+                    {verbs[latest.kind]}, {latest.state}
                   </b>{" "}
-                  {latest.target} · {latest.outcome || "Waiting for the hotel"}{" "}
+                  {latest.target}, {latest.outcome || "Waiting for the hotel"}{" "}
                   <small>{stamp(latest.created)}</small>
                 </>
               )}
@@ -432,7 +432,7 @@ export function Controls({ id, name, enabled, managerDown, config, call, refresh
                   {channels.map((c) => (
                     <tr key={c.id}>
                       <td>
-                        {c.number} · {c.name}
+                        {c.number}, {c.name}
                         <small>{c.guideId}</small>
                       </td>
                       <td>{c.kind}</td>

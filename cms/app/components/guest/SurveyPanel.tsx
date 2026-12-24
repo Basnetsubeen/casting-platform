@@ -59,7 +59,7 @@ export default function SurveyPanel({ token }: { token: string }) {
           <button className="btn btn-primary" disabled={busy || !valid}>Save survey</button></div>
       </form>
     </Panel>
-    <Panel title="Answers" note={"Last 30 days · " + data.results.responses + (data.results.responses === 1 ? " response" : " responses")}>
+    <Panel title="Answers" note={"Last 30 days, " + data.results.responses + (data.results.responses === 1 ? " response" : " responses")}>
       <Table head={["Question", "Average"]} empty="No survey yet.">{(data.survey?.questions ?? []).map((q, i) => { const a = data.results.averages[i]; return <tr key={i} style={{ cursor: "default" }}><td style={{ whiteSpace: "normal" }}>{q}</td><td>{a == null ? "No answers yet" : <strong>{a.toFixed(1)} of 5</strong>}</td></tr>; })}</Table>
     </Panel>
   </>;

@@ -1,3 +1,4 @@
+import { nameOf } from "../cast-live.js";
 import { activeApp, receiverRequest } from "../castv2.js";
 import { httpJson, tcpOpen } from "../net.js";
 import type { Device } from "../types.js";
@@ -63,7 +64,7 @@ export const castAdapter: Adapter = {
     try {
       const status = await receiverRequest(device.ip, { type: "GET_STATUS" });
       const app = activeApp(status);
-      result.state!.nowPlaying = app ? { appId: app.appId, title: app.displayName ?? app.appId, status: app.statusText } : null;
+      result.state!.nowPlaying = app ? { appId: app.appId, title: nameOf(app) } : null;
       result.state!.volume =
         status.volume && typeof status.volume.level === "number"
           ? { level: Math.round(status.volume.level * 100), muted: Boolean(status.volume.muted) }
@@ -72,7 +73,7 @@ export const castAdapter: Adapter = {
         id: "cast-protocol",
         label: "Cast protocol",
         ok: true,
-        detail: app ? `Receiver answered; now playing ${app.displayName ?? app.appId}.` : "Receiver answered; idle.",
+        detail: app ? `Receiver answered; ${nameOf(app)} is open.` : "Receiver answered; idle.",
       });
     } catch (error) {
       result.checks.push({

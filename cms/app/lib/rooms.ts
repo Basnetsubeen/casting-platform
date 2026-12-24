@@ -43,3 +43,27 @@ export function parseList(text: string): NewDevice[] {
     return [row];
   });
 }
+
+/** "101-120, 305" becomes each room. Null when a part can't be read or a range is far too long. */
+export function roomList(text: string): string[] | null {
+  const rooms = new Set<string>();
+  for (const part of text.split(/[\s,;]+/).filter(Boolean).join(",").replace(/,?[-–],?/g, "-").split(",").filter(Boolean)) {
+    const range = /^(\d{1,5})-(\d{1,5})$/.exec(part);
+    if (!range) { if (part.length > 20 || part.includes("-")) return null; rooms.add(part); continue; }
+    const from = Number(range[1]), to = Number(range[2]);
+    if (to < from || to - from > 999) return null;
+    for (let n = from; n <= to; n++) rooms.add(String(n).padStart(range[1].length, "0"));
+  }
+  return rooms.size ? [...rooms] : null;
+}
+/** The same list written short, for people: 101-120, 305. */
+export function roomText(rooms: string[]): string {
+  const out: string[] = [], sorted = [...rooms].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  for (let i = 0; i < sorted.length; i++) {
+    let j = i;
+    while (/^\d+$/.test(sorted[j]) && j + 1 < sorted.length && /^\d+$/.test(sorted[j + 1]) && sorted[j + 1].length === sorted[j].length && Number(sorted[j + 1]) === Number(sorted[j]) + 1) j++;
+    out.push(j > i + 1 ? sorted[i] + "-" + sorted[j] : sorted.slice(i, j + 1).join(", "));
+    i = j;
+  }
+  return out.join(", ");
+}

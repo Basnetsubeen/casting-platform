@@ -66,11 +66,11 @@ export function FleetHealth({summary, filter, choose}:{
     {(summary.impacts.length>0 || filter.startsWith("service:")) && <div className="fh-impacts">
       <strong>Services to inspect</strong>
       {summary.impacts.map(({service,count})=><button key={service} aria-pressed={filter==="service:"+service}
-        onClick={()=>toggle("service:"+service)}>{names(service)} · {count}</button>)}
+        onClick={()=>toggle("service:"+service)}>{names(service)}, {count}</button>)}
       {filter.startsWith("service:") && <button onClick={()=>choose("all")}>Clear service filter</button>}
     </div>}
     {!!summary.coverage?.length && <details>
-      <summary>All services · {summary.coverage.length}</summary>
+      <summary>All services, {summary.coverage.length}</summary>
       <div className="fl-scroll"><table aria-label="Service coverage">
         <thead><tr>{["Service","Online","Degraded","Failed","Unverified","No report","To inspect"].map(s=><th key={s}>{s}</th>)}</tr></thead>
         <tbody>{summary.coverage.map(s=><tr key={s.service}>
@@ -89,7 +89,7 @@ export function FleetHealth({summary, filter, choose}:{
     </details>
   </section>;
 }
-export const serviceFilterName = (filter:string) => names(filter.slice(8))+" · review";
+export const serviceFilterName = (filter:string) => names(filter.slice(8))+", review";
 
 export function HotelHealth({score,report}:{score?:number|null;report?:HealthReport|null}) {
   if (score===undefined) return null;
@@ -101,11 +101,11 @@ export function HotelHealth({score,report}:{score?:number|null;report?:HealthRep
   return <section className="fh fl-panel" aria-label="Hotel health">
     <div className="fh-report">
       <div><strong><Activity size={17}/> Hotel health</strong><Score value={score}/>
-        <small>{report.simulated?"Simulated service checks · ":""}Updated {time(report.at)}</small></div>
+        <small>{report.simulated?"Simulated service checks, ":""}Updated {time(report.at)}</small></div>
       <div><strong>Recent scores</strong>
         <div className="fh-chart" aria-label="Score history">{timeline.map(p=>
-          <i key={p.at} data-low={p.score<80} title={time(p.at)+" · "+p.score+"/100"} style={{height:Math.max(4,p.score)+"%"}}/>)}</div>
-        <small>{timeline.length} readings · {time(timeline[0].at)} – {time(report.at)}</small>
+          <i key={p.at} data-low={p.score<80} title={time(p.at)+", "+p.score+"/100"} style={{height:Math.max(4,p.score)+"%"}}/>)}</div>
+        <small>{timeline.length} readings, {time(timeline[0].at)} – {time(report.at)}</small>
       </div>
       <div><strong>Score deductions</strong>
         {score===100 && <small>No points deducted</small>}
@@ -115,9 +115,9 @@ export function HotelHealth({score,report}:{score?:number|null;report?:HealthRep
     <h3><TrendingDown size={17}/> Early warnings</h3>
     {predictions.length===0 && <p>{learning?"Gathering independent readings for trend detection.":"No recent patterns met the warning thresholds."}</p>}
     {predictions.map(p=><div className="fh-signal" key={p.id+p.reason}>
-      <strong>{names(p.id)} · {p.reason}</strong><span>{p.evidence}</span>
+      <strong>{names(p.id)}, {p.reason}</strong><span>{p.evidence}</span>
       <p>{actions[p.id]?.[1]}</p></div>)}
-    <details><summary>Service checks · {services.filter(s=>s.state==="up").length} of {services.length} online</summary>
+    <details><summary>Service checks, {services.filter(s=>s.state==="up").length} of {services.length} online</summary>
       <div className="fh-services">{ranked.map(s=><div key={s.id} data-state={s.state}>
         {names(s.id)} <b>{state[s.state]}</b>
         {["warning","down"].includes(s.state) && <small>{actions[s.id]?.[1]}</small>}</div>)}</div>

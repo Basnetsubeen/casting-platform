@@ -146,7 +146,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
         </button>
         <button onClick={() => show("cast")}>
           <CalendarDays />
-          Short casting attempts · {days} days<strong>{short}</strong>
+          Short casting attempts, {days} days<strong>{short}</strong>
         </button>
       </div>
       <section className={s.grid}>
@@ -181,8 +181,8 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
           <div className={s.bars}>
             {series.map((r) => (
               <button
-                aria-label={r.day + " · " + value(r)}
-                title={r.day + " · " + value(r)}
+                aria-label={r.day + ", " + value(r)}
+                title={r.day + ", " + value(r)}
                 key={r.day}
                 aria-pressed={d.day === r.day}
                 onClick={() => select(r.day)}
@@ -193,7 +193,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
           </div>
           <div className={s.axis}>
             <span>{series[0].day}</span>
-            <span>UTC · select a day</span>
+            <span>UTC, select a day</span>
             <span>{series[series.length - 1].day}</span>
           </div>
           <p>
@@ -203,7 +203,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
           </p>
         </div>
         <aside>
-          <small>{d.day} · UTC</small>
+          <small>{d.day}, UTC</small>
           <h2>{mode === "wifi" ? "Access methods" : "Room activity"}</h2>
           {metrics.map(([k, v]) => (
             <div className={s.line} key={k}>
@@ -250,7 +250,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
                 <input
                   required
                   maxLength={80}
-                  placeholder="Conference · Ballroom"
+                  placeholder="Conference, Ballroom"
                   value={draft.name}
                   onChange={(e) => edit({ ...draft, name: e.target.value })}
                 />
@@ -314,7 +314,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
                 ) : (
                   <>
                     <strong>
-                      {forecast.limit >= draft.seats ? "Within budget" : "Over budget"} · {forecast.overlap}{" "}
+                      {forecast.limit >= draft.seats ? "Within budget" : "Over budget"}, {forecast.overlap}{" "}
                       overlapping passes
                     </strong>
                     <p>
@@ -358,11 +358,11 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
           >
             <fieldset disabled={busy || !can("network.manage")}>
               <label>
-                Down · Mbps
+                Down, Mbps
                 <input name="down" type="number" required min={1} max={100000} defaultValue={budget?.down} />
               </label>
               <label>
-                Up · Mbps
+                Up, Mbps
                 <input name="up" type="number" required min={1} max={100000} defaultValue={budget?.up} />
               </label>
             </fieldset>

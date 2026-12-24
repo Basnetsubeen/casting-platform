@@ -64,6 +64,14 @@ Apply both fleet health migrations and `20261217200000_fleet_automation`, upgrad
 
 Reports with a monitor sample older than 90 seconds or more than ten seconds ahead of the hub clock do not receive a score. No usable report, key rotation, revocation, backward timestamps, a switch between simulated and real data or a gap longer than three minutes breaks the prediction history. On a reporter restart, allow one handshake and three independent checks for fresh warnings. The normal report interval is about a minute. The console refreshes every 30 seconds.
 
+## History and the monthly report
+
+The hub keeps one reading an hour for each hotel, for 100 days. **Hotels** charts health, devices online, casting, guests and internet use for the whole fleet, a region, a brand or one hotel. Hotels need the new reporter. Until then their charts stay empty.
+
+**Hotels → Monthly report** covers the part of the fleet chosen under **Hotels**, and lists up to 50 hotels with the lowest health first. A hotel that sent nothing is at the top. **Print or save as PDF** prints only the report. The hub can't add up threats, because it keeps one reading in twelve.
+
+With 1,000 made-up hotels and 1.44 million readings on a laptop, every chart and report took less than half a second. The database used 271 MB.
+
 ## Casting across hotels
 
 **Fleet → Casting** compares the last seven complete UTC days with the seven before, for the hotels your account can see. It shows casts per day, the most used apps, and how many current stays have cast. Hotels are flagged when casting falls by more than 30%, or stops, after a week with at least 20 casts.

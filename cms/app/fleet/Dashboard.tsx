@@ -2,6 +2,9 @@ import { Security } from "./Security";
 import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { FleetShell, HASH } from "./FleetShell";
+import MonthlyReport from "../components/MonthlyReport";
+import { FLEET, Spark, TrendPanel, type View } from "../components/charts";
+import { usePoll } from "../components/console/bits";
 import { Organisation } from "./Organisation";
 import { Devices } from "./Devices";
 import { AlertRules } from "./AlertRules";
@@ -405,7 +408,16 @@ export function Inventory({
   );
 }
 
-const VIEWER = ["Hotels", "Devices", "Guest experience", "Casting", "Service quality"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
+const VIEWS: View[] = [
+  { id: "score", label: "Health", lines: [["Average health score", "score"]] },
+  { id: "online", label: "Devices online", unit: "%", lines: [["TVs", ["tvsUp", "tvs"]], ["Chromecasts", ["castsUp", "casts"]]] },
+  { id: "casting", label: "Casting", lines: [["TVs casting", "casting"], ["Phones paired", "phones"]] },
+  { id: "guests", label: "Guest devices", lines: [["Signed in", "guests"]] },
+  { id: "use", label: "Internet use", unit: "Mbps", lines: [["Download", "down"], ["Upload", "up"]] },
+  { id: "delay", label: "Response time", unit: "ms", lines: [["Average", "delay"]] },
+  { id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] },
+];
+const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
 
 type Operation = { action: "register" | "rotate" | "revoke" | "move"; id?: string; name?: string; unitId?: string | null };
 function Enrollment({
@@ -584,6 +596,9 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
   const list = !id && sameBranch && data?.path.startsWith("?") ? (data.value as List) : undefined;
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
+  // The part of the fleet chosen in the directory, for charts and the monthly report.
+  const scope = id ? "&site=" + encodeURIComponent(id) : [["unit", branch.unit], ["brand", brandParams(brand).brand]].map(([k, v]) => v ? `&${k}=${encodeURIComponent(v)}` : "").join("");
+  const days = usePoll<Record<string, (number | null)[]>>(!demo && list?.rows.length ? "/api/fleet/trends/hotels?ids=" + list.rows.map((h) => h.id).join(",") : null, 300_000);
   const show = (roomId: string) => {
     drillDown({ section: "Rooms", filter: "" });
     select(roomId);
@@ -624,7 +639,9 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
         {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
-        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
+        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
+          <MonthlyReport key={scope} path="/api/fleet/month" keep={3} name={!scope ? "All hotels" : tree?.units.find((u) => u.id === branch.unit)?.name ?? brand} query={scope + "&zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)} showHotel={show} />
+          {scope && <p className="mr-tools"><button type="button" className="fl-btn" onClick={() => pick({})}>Report on all hotels</button></p>}</> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
         ) : area !== "Hotels" ? (
           <>
@@ -640,6 +657,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
               <span className="fl-note" role="status">{loading ? "Refreshing…" : error ? "Refresh failed" : data ? "Updated " + data.at.toLocaleTimeString() : ""}</span>
               <button className="fl-btn" aria-label="Refresh" onClick={update}><RefreshCw size={16} /></button>
               {demo && id && <button className="fl-btn" onClick={() => show("")}><ArrowLeft size={16} /> All hotels</button>}
+              {!demo && <a className="fl-btn" href="#report">Monthly report</a>}
               {admin && !id && <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", unitId: branch.unit })}><Plus size={17} /> Register hotel</button>}
               {admin && hotel && <>
                 <button className="fl-btn" onClick={() => manage({ action: "move", id, name: hotel.name, unitId: tree?.rows.find((r) => r.id === id)?.unitId })}>Move hotel</button>
@@ -716,12 +734,13 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                   <span>Device endpoints</span>
                   <strong>{fmt(current.devices)}</strong>
                   <small>
-                    {fmt(current.faults)} {current.faults === 1 ? "fault" : "faults"} · {fmt(current.unknown)}{" "}
-                    unknown
+                    {fmt(current.faults)} {current.faults === 1 ? "fault" : "faults"}, {fmt(current.unknown)} unknown
                   </small>
                 </button>
               </div>
             )}
+            {!error && current && !demo && <TrendPanel key={id || "all"} title={hotel ? "This hotel over time" : "The fleet over time"} path={FLEET} views={hotel ? VIEWS : VIEWS.slice(0, 5)} ranges={["24h", "7d", "30d", "60d"]}
+              query={scope} />}
             {!error && summary && list && (
               <>
                 <div className="fl-alerts">
@@ -788,12 +807,12 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                               <button className="fl-name">{h.name}</button>
                               <small>{h.id}</small>
                             </td>
-                            <td>{placeOf(h)}</td>
+                            <td className="fl-wrap">{placeOf(h)}</td>
                             <td>
                               <Badge status={h.status} />
                               {h.managerDown && live(h) && <small>Manager unreachable</small>}
                             </td>
-                            {summary.scored!==undefined && <td><Score value={h.healthScore}/>{h.healthSimulated && live(h) && <small>Simulated</small>}
+                            {summary.scored!==undefined && <td className="fl-day">{live(h) ? <Score value={h.healthScore}/> : "—"}{!demo && <Spark values={days?.[h.id]} max={100} />}{h.healthSimulated && live(h) && <small>Simulated</small>}
                               {!!h.forecastKeys?.length && <small className="fl-fault">Early warning</small>}
                             </td>}
                             <td>{h.captured ? fmt(h.rooms) : "—"}</td>

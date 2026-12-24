@@ -7,6 +7,7 @@ import { report, WATCHING_MS } from "../utils/playbackReport";
 import { unlockHeader } from "../utils/liveUnlock";
 import { useLiveData } from "../utils/useLiveData";
 import { getTuner, type Tuner } from "../tuner";
+import { behindText, useShift } from "../utils/useShift";
 import { getHlsTuner } from "../tuner/hls";
 import { tileHref } from "../utils/theme";
 import { CastBrandIcon } from "../components/NavIcons";
@@ -40,6 +41,9 @@ function nowNext(programmes: IptvProgramme[] | undefined, now: number) {
 function keyName(e: KeyboardEvent): string {
   if (e.keyCode === 427) return "ChannelUp";
   if (e.keyCode === 428) return "ChannelDown";
+  // Samsung sends numbers for its play, pause and skip keys.
+  const media = ({ 19: "MediaPause", 415: "MediaPlay", 10252: "MediaPlayPause", 412: "MediaRewind", 417: "MediaFastForward" } as Record<number, string>)[e.keyCode];
+  if (media) return media;
   return e.key === "PageUp" ? "ChannelUp" : e.key === "PageDown" ? "ChannelDown" : e.key;
 }
 
@@ -104,6 +108,7 @@ export function IptvView({
   const focus = Math.max(0, Math.min(rawFocus, channels.length - 1));
   const [banner, setBanner] = useState(false);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [shift, readShift] = useShift(tuner, phase === "playing");
   const [typed, setTyped] = useState("");
   const box = useRef<HTMLDivElement>(null);
   // One attempt: the sources to try in order, and which one is on the air.
@@ -256,6 +261,14 @@ export function IptvView({
         return true;
       }
       if (current) start(current);
+    } else if (phase === "playing" && shift && tuner.shift && (/^(Media(PlayPause|Play|Pause|Rewind|FastForward)|Arrow(Left|Right|Up))$/.test(key) || (key === "Enter" && (banner || shift.paused)))) {
+      const s = tuner.shift;
+      if (key === "ArrowLeft" || key === "MediaRewind") s.skip(-30);
+      else if (key === "ArrowRight" || key === "MediaFastForward") s.skip(30);
+      else if (key === "ArrowUp") { if (!shift.behind && !shift.paused) return false; s.live(); }
+      else if (!(key === "MediaPlay" && !shift.paused) && !(key === "MediaPause" && shift.paused)) s.toggle();
+      readShift();
+      flashBanner();
     } else if ((phase === "playing" || phase === "tuning") && key === "Enter") {
       if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".air-preview"))
         document.activeElement.click();
@@ -498,12 +511,16 @@ export function IptvView({
             </div>
           </div>
         )}
-        {!typed && (banner || phase === "tuning") && (
+        {!typed && (banner || phase === "tuning" || shift?.paused) && (
           <p className="iptv-live-banner" role="status">
             {current?.number} {current?.name}
             {phase === "tuning" ? " · Tuning…" : ""}
             {attempt.current?.order[attempt.current.i] === "backup" ? " · Backup feed" : ""}
             {sleep ? " · Sleep in " + sleepLabel : ""}
+            {shift && <span className="live-shift">
+              <b>{behindText(shift)}</b>
+              <small>{shift.paused ? "OK to play" : "OK to pause"}. Left and right skip 30 seconds.{shift.behind || shift.paused ? " Up for live." : ""}</small>
+            </span>}
           </p>
         )}
         {typedBanner}

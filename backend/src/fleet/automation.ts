@@ -1,6 +1,7 @@
 import { hotelPlan,reportingService,reportLifetime,defaultSilence,overdue,simulationOnly,type HotelRules } from "./guest-policy.js";
 import { notifyGuest,runGuestMail } from "./guest-mail.js";
 import {problem,pruneHours} from "./history.js";
+import { pruneUsage } from "./trends.js";
 import {summary} from "./journeys.js";
 import { deliver } from "./alert-rules.js";
 import { enqueue,dispatch,mailReady } from "./notifications.js";
@@ -393,7 +394,7 @@ export function startAutomation(app:FastifyInstance, db:PrismaClient) {
   const run=async()=>{
     if (running) return;
     running=true;
-    try {await sweep(db,new Date(),Date.now()>=readyAt);await pruneHours(db,Date.now());} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
+    try {await sweep(db,new Date(),Date.now()>=readyAt);await pruneHours(db,Date.now());await pruneUsage(db,Date.now());} catch {app.log.error("Fleet automation cycle incomplete. Retrying next cycle.");}
     finally {running=false;}
   };
   let mailing=false;

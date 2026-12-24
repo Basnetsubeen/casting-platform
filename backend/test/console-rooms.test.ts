@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { byFloor, floorOf, parseList } from "../../cms/app/lib/rooms.js";
+import { byFloor, floorOf, parseList, roomList, roomText } from "../../cms/app/lib/rooms.js";
 
 it("reads the floor from a room number", () => {
   expect(["1401", "321", "1401A", "012", "12", "Lobby", "Gym 2"].map(floorOf)).toEqual([14, 3, 14, 0, null, null, null]);
@@ -16,4 +16,11 @@ it("reads a pasted list from a spreadsheet or a text file", () => {
   ]);
   // Rows with no number still go to the server, which names the row that needs fixing.
   expect(parseList("1403, TV")).toEqual([{ roomNumber: "1403", kind: "tv" }]);
+});
+
+it("reads rooms and ranges, and writes them short again", () => {
+  expect(roomList("101-103, 305 ; Suite1")).toEqual(["101", "102", "103", "305", "Suite1"]);
+  expect(roomList("0101 - 0103")).toEqual(["0101", "0102", "0103"]);
+  for (const wrong of ["", "110-101", "1-5000", "101-", "a-b"]) expect(roomList(wrong), wrong).toBeNull();
+  expect(roomText(["305", "102", "101", "103", "Suite1", "306"])).toBe("101-103, 305, 306, Suite1");
 });

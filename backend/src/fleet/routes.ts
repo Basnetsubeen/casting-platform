@@ -5,6 +5,7 @@ import { registerGateways } from "./assistant.js";
 import { issue } from "./licensing.js";
 import { registerSupport } from "./support.js";
 import { readCasting, searchCasting } from "./casting.js";
+import { registerFleetTrends, saveUsage } from "./trends.js";
 import { detailJourneys, journeySearch, listJourneys } from "./journeys.js";
 import { readQuality, searchQuality } from "./quality.js";
 import { history,historySearch,saveHours } from "./history.js";
@@ -235,6 +236,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerSupport(app,db,guard(true),guard(false));
   registerSecurity(app, db, guard(false));
   registerGateways(app, db, guard(false));
+  registerFleetTrends(app, db, guard(false));
   registerAutomation(app,db,guard(true));
   registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
@@ -300,6 +302,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
         data: { ...counts, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
+      const newest = parsed.data.usage;
+      if (newest && newest.at <= +received + 10000 && +received - newest.at <= 600000)
+        await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, !!parsed.data.signals?.simulated);
       const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
       return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])) };
     });
@@ -307,7 +312,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
     if ("standards" in updated) reply.header("x-standards", updated.standards);
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

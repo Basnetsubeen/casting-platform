@@ -22,7 +22,7 @@ export function SiteStaffAccess({ token, value, change }: { token: string; value
       .catch(() => { if (current) setError(true); });
     return () => { current = false; };
   }, [token, attempt]);
-  const names = new Map(hotels?.map(h => [h.id, h.name + " · " + h.region]));
+  const names = new Map(hotels?.map(h => [h.id, h.name + ", " + h.region]));
   const toggle = (right: SiteRight, on: boolean) =>
     change({ ...value, rights: SITE_RIGHTS.map(([r]) => r).filter(r => r === right ? on : value.rights.includes(r)) });
   return <section className="fa-scope" aria-label="Site access">

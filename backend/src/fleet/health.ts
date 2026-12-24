@@ -35,7 +35,7 @@ function predict(window: Point[]) {
       comparable && c.at-a.at >= 90000 && c.score >= 80 && a.score-c.score >= 5 &&
       slope>0 && minutes<=10) {
     findings.push({id:trigger, reason:"Score may fall below 80",
-      evidence:[a.score,b.score,c.score].join(" → ") + " · About " + minutes +
+      evidence:[a.score,b.score,c.score].join(", then ") + ". About " + minutes +
         (minutes===1 ? " minute" : " minutes") + " if the decline continues"});
   }
   for (const id of end.verified) {
@@ -60,7 +60,7 @@ function predict(window: Point[]) {
         ![a,b,c].every(p => p.verified.includes(id)) || c.failed.includes(id)) continue;
     if (a[field] < b[field] && b[field] < c[field] && (c[field]-a[field])/c[total] >= 0.05)
       findings.push({ id, reason: field === "faults" ? "Device faults rising" : "More iPads overdue",
-        evidence: [a,b,c].map(p=>p[field]).join(" → ") + " of " + c[total] + " over 3 checks" });
+        evidence: [a,b,c].map(p=>p[field]).join(", then ") + " of " + c[total] + " over 3 checks" });
   }
   return findings;
 }

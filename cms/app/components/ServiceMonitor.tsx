@@ -103,7 +103,7 @@ function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; 
     {!stale && (report.diagnostics ? <GuestDiagnostics data={report.diagnostics} at={report.checkedAt??0}/> :
       <p role="status">Guest diagnostics unavailable. Retrying on the next check.</p>)}
     <PropertyQuality sample={stale?undefined:report.quality}/>
-    <div className={styles.heading}><h2>Service checks</h2><span>Last hour · One minute per bar</span></div>
+    <div className={styles.heading}><h2>Service checks</h2><span>Last hour, One minute per bar</span></div>
     <div className={styles.filters} role="group" aria-label="Filter service checks">
       {(["all",...order] as const).map(key=><button key={key} data-level={key} aria-pressed={filter===key}
         onClick={()=>{setFilter(key);setExpanded("");}}>
@@ -126,15 +126,15 @@ function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; 
             <span className={styles.status}><Icon size={16} aria-hidden/>{states[s.state]}</span>
             <span className={styles.bars} aria-hidden>{values.map((v,i)=>
               <i key={i} data-state={v ?? ""} data-selected={open && position===i}
-                title={shortTime(start+i*60000)+" · "+(v ? states[v] : "No reading")}/>)}</span>
+                title={shortTime(start+i*60000)+", "+(v ? states[v] : "No reading")}/>)}</span>
             <ChevronDown aria-hidden size={16}/>
           </button>
           {(!open && !stale && (s.state==="down" || s.state==="warning")) && <p>{s.detail}</p>}
           {open && <div className={styles.expanded}>
             <strong>{stale?"Live check unavailable":s.detail}</strong>
             {values.length===60 && <>
-              <p>{values.filter(Boolean).length} of 60 minutes recorded · {values.filter(v=>v==="down").length} with failures · {values.filter(v=>v==="warning").length} degraded</p>
-              <label>Inspect minute <output>{shortTime(start+position*60000)} · {point ? states[point] : "No reading"}</output>
+              <p>{values.filter(Boolean).length} of 60 minutes recorded, {values.filter(v=>v==="down").length} with failures, {values.filter(v=>v==="warning").length} degraded</p>
+              <label>Inspect minute <output>{shortTime(start+position*60000)}, {point ? states[point] : "No reading"}</output>
                 <input type="range" aria-label={"Inspect "+s.name+" minute"} min={0} max={59} value={position}
                   aria-valuetext={shortTime(start+position*60000)+" "+(point ? states[point] : "No reading")}
                   onChange={e=>setSelected(start+Number(e.target.value)*60000)}/>
@@ -200,7 +200,7 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
   return <section className={styles.monitor}>
     <header>
       <div>
-        <p>{report?.checkedAt ? "Last check " + format(report.checkedAt) : "Waiting for a reading"} · Every 30 seconds</p>
+        <p>{report?.checkedAt ? "Last check " + format(report.checkedAt) : "Waiting for a reading"}, Every 30 seconds</p>
       </div>
       <div className={styles.controls}>
         <button onClick={toggle} aria-pressed={notify}><Bell size={16}/> Browser alerts {notify ? "on" : "off"}</button>
@@ -228,9 +228,9 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
         {!incidents.length && <p>{search || critical ? "No matches for these filters." : section === "Open" ? "No open incidents recorded." : "No recent resolutions."}</p>}
         {incidents.map(i => <article key={i.id} data-level={i.clearedAt ? "resolved" : i.severity}>
           <div><strong>{i.title}</strong><p>{i.detail}</p><small>First seen {format(i.openedAt)}
-            {i.reopenCount > 0 && " · Reopened " + i.reopenCount + "×"}
-            {i.ackBy && i.ackAt && " · Acknowledged by " + i.ackBy + " at " + format(i.ackAt)}
-            {i.clearedAt && " · Resolved " + format(i.clearedAt)}</small></div>
+            {i.reopenCount > 0 && ", Reopened " + i.reopenCount + "×"}
+            {i.ackBy && i.ackAt && ", Acknowledged by " + i.ackBy + " at " + format(i.ackAt)}
+            {i.clearedAt && ", Resolved " + format(i.clearedAt)}</small></div>
           {!i.ackAt && !i.clearedAt && (can("devices.control") || can("config.manage")) &&
             <button disabled={!!busy || !!stale} onClick={() => acknowledge(i)}>{busy === i.id ? "Saving…" : "Acknowledge"}</button>}
         </article>)}

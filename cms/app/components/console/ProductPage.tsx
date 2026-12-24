@@ -17,6 +17,8 @@ const devices: Load = () => import("../DevicesWorkspace"), overview: Load = () =
 const headend: Load = () => import("../iptv/Headend");
 const PAGES: Record<string, React.ComponentType<object>> = {
   "casting/": page(overview, {}, "CastingOverview"),
+  "casting/live": page(() => import("../casting/LiveWall")),
+  "casting/rules": page(() => import("../casting/Rules")),
   "casting/chromecasts": page(devices, { view: "list", only: "cast" }),
   "casting/paired": page(() => import("./Paired")),
   "casting/discovery": page(devices, { view: "discover" }),
@@ -107,6 +109,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "system/services": page(() => import("../ServiceCatalog")),
   "system/hardware": page(() => import("../DevicePanel")),
   "system/server": page(content, {}, "Server"),
+  "system/report": page(() => import("../MonthlyReport")),
   "system/backups": page(() => import("../BackupStatusPanel")),
   "system/pms": page(() => import("../pms/PmsPanel")),
   "system/location": page(() => import("../localinfo/LocalInfoPanel")),

@@ -31,19 +31,19 @@ const num=(n:number)=>n.toLocaleString();
 function Appliance({host}:{host?:Host|null}){
   if(!host)return <span>OS data unavailable</span>;
   return <div className={css.host}>
-    <strong>{host.release?"OS "+host.release:"Release unknown"} {host.slot && " · Slot "+host.slot}</strong>
+    <strong>{host.release?"OS "+host.release:"Release unknown"} {host.slot && ", Slot "+host.slot}</strong>
     <span>{host.confirmed==null?"Boot unverified":host.confirmed?"Boot confirmed":"Awaiting confirmation"}
-      {host.uptime!=null && " · Up "+(host.uptime<3600?Math.floor(host.uptime/60)+"m":Math.floor(host.uptime/3600)+"h")}</span>
+      {host.uptime!=null && ", Up "+(host.uptime<3600?Math.floor(host.uptime/60)+"m":Math.floor(host.uptime/3600)+"h")}</span>
     <span>Disk free <b data-low={host.diskFree!=null && host.diskFree<10}>{percent(host.diskFree)}</b>
-      {" · "}Memory available <b data-low={host.memoryFree!=null && host.memoryFree<10}>{percent(host.memoryFree)}</b></span>
+      {", "}Memory available <b data-low={host.memoryFree!=null && host.memoryFree<10}>{percent(host.memoryFree)}</b></span>
   </div>;
 }
 function Outcome({value,previous,service}:{value:Counts;previous?:Counts|null;service:Key}){
   if(!total(value)) return <span>No activity</span>;
   return <div className={css.outcome}>
-    <strong>{rate(value)} {service==="playback"?"started":"accepted"} · {num(total(value))} reports</strong>
-    <span>{num(value.failed)} failed {service!=="playback" && " · "+num(value.refused)+" refused · "+num(value.slow)+" slow"}</span>
-    {previous && total(previous)>0 && <span>Previous 15 min · {rate(previous)}</span>}
+    <strong>{rate(value)} {service==="playback"?"started":"accepted"}, {num(total(value))} reports</strong>
+    <span>{num(value.failed)} failed {service!=="playback" && ", "+num(value.refused)+" refused, "+num(value.slow)+" slow"}</span>
+    {previous && total(previous)>0 && <span>Previous 15 min, {rate(previous)}</span>}
   </div>;
 }
 function Metrics({rates,selected,choose}:{rates:Rates;selected:Key;choose:(k:Key)=>void}){
@@ -72,7 +72,7 @@ export function PropertyQuality({sample}:{sample?:Quality}){
   return <section className={css.scope}>
     <h2>Guest service quality</h2>
     {!sample?<p>Waiting for a current service report.</p>:<>
-      <p>Last 15 minutes · Updated {time(sample.at)}{sample.minutes<15 && " · Partial window"}</p>
+      <p>Last 15 minutes, Updated {time(sample.at)}{sample.minutes<15 && ", Partial window"}</p>
       <Metrics rates={sample.current} selected={selected} choose={choose}/>
       <div className={css.local}>
         <div><h3>{services[selected][0]}</h3><Outcome value={sample.current[selected]} previous={sample.minutes>=30?sample.previous[selected]:null} service={selected}/></div>
@@ -124,18 +124,18 @@ export function FleetQuality({showHotel}:{showHotel:(id:string)=>void}){
     <div className={css.filters}>{filters.map(([key,title,n])=>
       <button key={key} aria-pressed={filter===key} onClick={()=>{select(key);go(1);}}>{title} <b>{n??"…"}</b></button>)}</div>
     {data?<><div className={css.summary}>
-      <CheckCircle2 size={17}/>{num(data.reporting)} of {num(data.complete)} reporting · {num(data.active)} with activity in this view
+      <CheckCircle2 size={17}/>{num(data.reporting)} of {num(data.complete)} reporting, {num(data.active)} with activity in this view
       {data.includedSimulations>0 && <strong>Includes simulated hotels</strong>}
     </div>
     <Metrics rates={data.rates} selected={service} choose={k=>{choose(k);go(1);}}/>
     {data.groupCount>0 && <details className={css.table}>
-      <summary>Compare OS releases · {services[service][0]}</summary>
+      <summary>Compare OS releases, {services[service][0]}</summary>
       <p>All search matches with a known release, before status and release filters. Select a release to inspect its hotels.
         {data.groupCount>25 && " Showing the 25 largest groups."}</p>
       {data.cohorts.map(g=><article key={g.release+String(g.simulated)}>
         <div><button className="fl-name" onClick={()=>{version(g.release);select(g.simulated?"simulated":"live");go(1);}}>
           OS {g.release} <ArrowRight size={15}/></button>
-          <small>{g.simulated?"Simulated":"Live"} · {g.hotels} {g.hotels===1?"hotel":"hotels"}</small></div>
+          <small>{g.simulated?"Simulated":"Live"}, {g.hotels} {g.hotels===1?"hotel":"hotels"}</small></div>
         <Outcome value={g.current} service={service}/>
         <div>{g.confirmed} of {g.hotels} boots confirmed<small>{g.pressure} low on capacity</small></div>
         <strong>{g.faults} flagged for {services[service][0]}</strong>
@@ -143,12 +143,12 @@ export function FleetQuality({showHotel}:{showHotel:(id:string)=>void}){
       <p>Different hardware, traffic and network conditions can affect these rates.</p>
     </details>}
     <div className={css.table}>
-      <h2>{services[service][0]} · {num(data.total)} {data.total===1?"hotel":"hotels"}</h2>
+      <h2>{services[service][0]}, {num(data.total)} {data.total===1?"hotel":"hotels"}</h2>
       {!data.total && <p>No hotels match these filters.</p>}
       {data.rows.map(row=><article key={row.id}>
         <div><button className="fl-name" onClick={()=>showHotel(row.id)}>{row.name} <ArrowRight size={15}/></button>
-          <small>{[row.brand,row.region].filter(Boolean).join(" · ")}</small>
-          <small>{row.simulated?"Simulated · ":""}{row.at?time(row.at):"No current report"}{row.minutes!=null && row.minutes<15?" · Partial window":""}</small></div>
+          <small>{[row.brand,row.region].filter(Boolean).join(", ")}</small>
+          <small>{row.simulated?"Simulated, ":""}{row.at?time(row.at):"No current report"}{row.minutes!=null && row.minutes<15?", Partial window":""}</small></div>
         {row.current?<Outcome service={service} value={row.current} previous={row.previous}/>:<span>Unknown</span>}
         <Appliance host={row.host}/>
         <div className={css.flags}>

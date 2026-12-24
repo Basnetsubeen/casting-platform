@@ -145,7 +145,7 @@ export default function LocalInfoPanel() {
             {nearby.map((a) => (
               <label key={a.iata} style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="radio" name="airport" checked={iata === a.iata} onChange={() => setIata(a.iata)} />
-                {a.name}, {a.city} ({a.iata}) · {a.distanceKm} km
+                {a.name}, {a.city} ({a.iata}), {a.distanceKm} km
               </label>
             ))}
           </fieldset>

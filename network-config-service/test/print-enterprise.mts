@@ -35,6 +35,7 @@ c.rules = [
   { name: "No mail from staff", from: "port5", to: "port1", protocol: "tcp", port: 25, action: "drop" },
 ];
 c.nat = [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }];
+c.mappings = [{ name: "Switchboard", wan: "port1", address: "198.51.100.7", to: "10.30.0.50", tcp: ["440-443"], sources: ["198.51.100.0/28"] }, { name: "Server", wan: "port4", address: "203.0.113.7", to: "10.10.40.20", udp: ["5060"] }];
 c.steering = [
   { name: "Staff secure web on line two", from: "port5", protocol: "tcp", port: 443, wan: "port4" },
   { name: "Conference only on line one", from: "vlan120", wan: "port1", only: true },

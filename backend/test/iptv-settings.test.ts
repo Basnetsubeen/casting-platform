@@ -17,7 +17,7 @@ const url = "/api/admin/iptv/settings";
 
 it("defaults", async () => {
   const { app, h } = await setup();
-  expect((await app.inject({ method: "GET", url, headers: h })).json()).toEqual({ interfaceName: null, maxChannels: 16, phoneLiveTv: false, maxConversions: "auto" });
+  expect((await app.inject({ method: "GET", url, headers: h })).json()).toEqual({ interfaceName: null, maxChannels: 16, phoneLiveTv: false, maxConversions: "auto", rewindMinutes: 0 });
 });
 
 it("rejects maxChannels out of range", async () => {
@@ -28,7 +28,7 @@ it("rejects maxChannels out of range", async () => {
 it("a partial PUT keeps stored fields; null clears the interface", async () => {
   const { app, h } = await setup({ interfaceName: "eth1", maxChannels: 8 });
   const res = await app.inject({ method: "PUT", url, headers: h, payload: { phoneLiveTv: true } });
-  expect(res.json()).toEqual({ interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto" });
+  expect(res.json()).toEqual({ interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto", rewindMinutes: 0 });
   expect((await app.inject({ method: "PUT", url, headers: h, payload: { interfaceName: null } })).json().interfaceName).toBeNull();
 });
 
@@ -44,4 +44,11 @@ it("maxConversions defaults to auto, accepts 0..32 and auto, rejects 33 and -1 w
     expect(res.statusCode).toBe(400);
     expect(res.json().message).toContain("Choose Automatic or a whole number from 0 to 32");
   }
+});
+
+it("lets guests go back 5, 15 or 30 minutes, and starts switched off", async () => {
+  const { app, h } = await setup({ rewindMinutes: 7 });
+  expect((await app.inject({ method: "GET", url, headers: h })).json().rewindMinutes).toBe(0);
+  expect((await app.inject({ method: "PUT", url, headers: h, payload: { rewindMinutes: 15 } })).json().rewindMinutes).toBe(15);
+  for (const rewindMinutes of [7, -5, "15"]) expect((await app.inject({ method: "PUT", url, headers: h, payload: { rewindMinutes } })).statusCode).toBe(400);
 });

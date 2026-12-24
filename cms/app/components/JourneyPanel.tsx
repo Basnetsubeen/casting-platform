@@ -33,7 +33,7 @@ export function JourneyPanel({ report }: { report: JourneyReport }) {
   return (
     <div className={css.panel}>
       <div className={css.intro}>
-        <b>Guest journeys · Last 15 minutes</b>
+        <b>Guest journeys, Last 15 minutes</b>
         <span data-active={report.retryEnabled}>
           Automatic retries {report.retryEnabled ? "enabled" : "paused"}
         </span>
@@ -77,7 +77,7 @@ export function JourneyPanel({ report }: { report: JourneyReport }) {
             </dl>
             <p>{p.advice}</p>
             <p>
-              <b>Recovery</b> · {actions[p.id]}
+              <b>Recovery</b>, {actions[p.id]}
             </p>
           </details>
         );

@@ -82,7 +82,7 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
                 </li>
               ))}
             </ul>
-            <div className={css.weeks}><span data-prior="true">Week before · {num(data.prior)}</span><span>This week · {num(data.week)}</span></div>
+            <div className={css.weeks}><span data-prior="true">Week before, {num(data.prior)}</span><span>This week, {num(data.week)}</span></div>
           </div>
           <div className={css.panel}>
             <h2>Guests who cast</h2>
@@ -90,7 +90,7 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
               <strong className={css.big}>{share(data.stays)}</strong>
               <meter value={data.stays.cast} max={data.stays.occupied} aria-label="Stays that have cast" />
               <p>{num(data.stays.cast)} of {num(data.stays.occupied)} rooms occupied now have cast during this stay
-                {data.stays.hotels < data.reporting && " · Known for " + data.stays.hotels + " of " + data.reporting + " reporting hotels"}</p>
+                {data.stays.hotels < data.reporting && ", Known for " + data.stays.hotels + " of " + data.reporting + " reporting hotels"}</p>
             </> : <p>No checked-in guests reported. This needs guest names or reservations from the hotel’s booking system.</p>}
           </div>
           <div className={css.panel}>
@@ -104,16 +104,16 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
         <div className={quality.filters}>{filters.map(([key, title, n]) =>
           <button key={key} aria-pressed={filter === key} onClick={() => { select(key); go(1); }}>{title} <b>{n}</b></button>)}</div>
         <div className={quality.table}>
-          <h2>{num(data.total)} {data.total === 1 ? "hotel" : "hotels"}{data.simulated > 0 && " · Includes simulated hotels"}</h2>
+          <h2>{num(data.total)} {data.total === 1 ? "hotel" : "hotels"}{data.simulated > 0 && ", Includes simulated hotels"}</h2>
           {!data.total && <p>No hotels match.</p>}
           {data.rows.map((r) => (
             <article key={r.id}>
               <div><button className="fl-name" onClick={() => showHotel(r.id)}>{r.name} <ArrowRight size={15} /></button>
-                <small>{[r.brand, r.region, r.simulated && "Simulated"].filter(Boolean).join(" · ")}</small></div>
+                <small>{[r.brand, r.region, r.simulated && "Simulated"].filter(Boolean).join(", ")}</small></div>
               <div>{r.week === null ? "Unknown" : <><strong>{num(r.week)} casts</strong><small>{change(r.week, r.prior!)}</small></>}</div>
               <div>{r.week !== null && <>
                 {r.stays ? share(r.stays) + " of current stays have cast" : "Current stays unknown"}
-                <small>{r.apps?.length ? r.apps.map(([app, n]) => app + " " + num(n)).join(" · ") : "No app reports"}</small></>}</div>
+                <small>{r.apps?.length ? r.apps.map(([app, n]) => app + " " + num(n)).join(", ") : "No app reports"}</small></>}</div>
               <div className={quality.flags}>{r.flag && <strong data-flag={r.flag}>{flags[r.flag]}</strong>}</div>
             </article>
           ))}

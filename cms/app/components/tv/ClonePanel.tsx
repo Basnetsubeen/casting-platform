@@ -46,7 +46,7 @@ export default function ClonePanel({ token }: { token: string }) {
     {message && <p className={"notice " + (message.ok ? "notice-ok" : "notice-error")} role={message.ok ? "status" : "alert"}>{message.text}</p>}
     <Panel title="Copy a room" note={<>Rooms share the class, so a later change to it reaches all of them. To change them separately, duplicate the class under <Link href="/iptv/classes">Classes</Link> first.</>}>
       <div className="cx-pad"><div className="form-grid">
-        <label className="field"><span>Copy from room</span><select className="input" value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Choose a room</option>{data.rooms.map((r) => <option key={r.roomNumber} value={r.roomNumber}>{r.roomNumber} · {nameOf(r.tvClassId)}</option>)}</select>
+        <label className="field"><span>Copy from room</span><select className="input" value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Choose a room</option>{data.rooms.map((r) => <option key={r.roomNumber} value={r.roomNumber}>{r.roomNumber}, {nameOf(r.tvClassId)}</option>)}</select>
           {cls && <small className="cx-hint">{cls.published ? "Shows “" + cls.name + "”." : "“" + cls.name + "” isn’t published yet, so these rooms would show the default."}</small>}</label>
         <label className="field"><span>To rooms</span><input className="input" value={text} placeholder="401-420, 512, 6*" onChange={(e) => setText(e.target.value)} /><small className="cx-hint">Numbers, ranges, or 6* for every room starting with 6.</small></label>
         {!!own.length && <Tick label={`Also replace the class set on ${own.length} single ${own.length === 1 ? "TV" : "TVs"} in these rooms`} checked={single} onChange={setSingle} />}</div>

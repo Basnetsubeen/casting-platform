@@ -42,6 +42,8 @@ import { registerApplianceRoutes } from "./appliance-routes.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
+import { registerTrends } from "./trends.js";
+import { hotelReadings } from "./hotel-readings.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerOrders } from "./guest-services/orders.js";
@@ -396,7 +398,12 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerKnownDevices(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
-const deviceTasks = registerDeviceTasks(app, prisma, deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }));
+const callDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
+app.decorate("castEnded", async (room: string) => {
+  const { status } = await callDevices("POST", "casting/ended", { room });
+  if (status !== 200) throw new Error("device-manager answered " + status);
+});
 registerSecurityRoutes(app, securityService);
 registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
@@ -463,6 +470,10 @@ registerLogExport(app, prisma, async (path) => {
   if (status !== 200) throw new Error("security-service answered " + status);
   return body;
 }).start();
+const trends = registerTrends(app, prisma, hotelReadings({
+  db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
+  devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
+}));
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },
@@ -483,6 +494,7 @@ startReporter(
     return body;
   }),
   async (rules) => (await hostSecurity.call("/standard", "PUT", rules)).status === 200,
+  () => { const now = trends.latest(); return now && { at: now.at, values: now.reading }; },
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);

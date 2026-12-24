@@ -16,9 +16,11 @@ export const PRODUCTS: Product[] = [
     id: "casting", label: "Casting", icon: "cast",
     groups: [{ pages: [
       { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
+      { id: "live", label: "Live", note: "What every Chromecast shows right now, room by room.", perm: SEE, words: "now playing wall volume mute stop app" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
       { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },
+      { id: "rules", label: "Rules", note: "Which apps guests may cast, how loud, and what happens when they leave.", perm: SEE, words: "block app allow volume limit quiet hours checkout policy mirroring" },
       { id: "landing", label: "Casting page", note: "The welcome message, artwork and pairing steps shown on the TV.", perm: CONTENT, words: "landing page customise backdrop qr code" },
       { id: "troubleshoot", label: "Troubleshoot a room", note: "Check a room step by step, from the Chromecast to the guest’s phone.", perm: SEE, words: "diagnostics fix cannot cast help" },
     ] }],
@@ -156,6 +158,7 @@ export const PRODUCTS: Product[] = [
     id: "system", label: "System", icon: "configuration",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"], words: "management" }] },
+      { pages: [{ id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary sla uptime availability statistics month" }] },
       { label: "Health", pages: [
         { id: "monitor", label: "Service monitor", note: "Live checks, incidents and automatic recovery.", perm: "system.view", words: "alerts incidents health" },
         { id: "services", label: "Services", note: "The parts of this server and what each does.", perm: "system.view", words: "containers docker" },

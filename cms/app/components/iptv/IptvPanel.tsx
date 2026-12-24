@@ -23,7 +23,7 @@ type Channel = {
   health: { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
   playsOn: PlaysOn;
 };
-type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number };
+type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number; rewindMinutes?: number };
 type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; autoMaxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
 type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; category: string; isActive: boolean; convert: boolean };
 type ImportRow = { number: number; name: string };
@@ -34,7 +34,7 @@ const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSourc
 const LABEL = { healthy: "Healthy", unhealthy: "Unhealthy", unchecked: "Not checked" } as const;
 const PLAYS_ON: Record<PlaysOn, string> = { all: "All screens", "lg-only-mpeg2": "LG only (MPEG-2 video)", "lg-only-h265": "LG only (H.265 video)", "lg-only-unknown": "LG only (unknown video)", "all-converted": "All screens (converted)", "lg-only-mpeg2-off": "LG only (MPEG-2 video, conversion off)", "lg-only-h265-off": "LG only (H.265 video, conversion off)", unchecked: "Not checked yet" };
 const REASON = { tune_failed: "Tune failed", no_signal: "No signal" } as Record<string, string>;
-const time = (iso: string | null) => (iso ? ` · ${new Date(iso).toLocaleTimeString()}` : "");
+const time = (iso: string | null) => (iso ? `, ${new Date(iso).toLocaleTimeString()}` : "");
 
 function SourceHealth({ label, health }: { label: string; health: Health }) {
   return <div><strong>{label}</strong> {LABEL[health.status]}{time(health.checkedAt)}</div>;
@@ -192,7 +192,7 @@ export default function IptvPanel() {
               {channels.map((c) => (
                 <tr key={c.id}>
                   <td>{c.number}</td>
-                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && ` · backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
+                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
                   <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
@@ -271,7 +271,7 @@ export default function IptvPanel() {
             <span>Network interface</span>
             <select className="select" value={current} onChange={(e) => void run(async () => { await api(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: e.target.value || null } }); }, "Saved.")}>
               <option value="">Not set</option>
-              {missing && <option disabled value={current}>{current} · Check assignment</option>}
+              {missing && <option disabled value={current}>{current}, Check assignment</option>}
               {options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           </label>
@@ -280,11 +280,12 @@ export default function IptvPanel() {
       )}
 
       {manage && settings && (
-        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv, maxConversions: convText === "auto" ? "auto" : Number(convText) } })); }, "Saved."); }}>
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setSettings(await api<Settings>(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: settings.interfaceName, maxChannels: Number(maxText), phoneLiveTv: settings.phoneLiveTv, rewindMinutes: settings.rewindMinutes ?? 0, maxConversions: convText === "auto" ? "auto" : Number(convText) } })); }, "Saved."); }}>
           <fieldset disabled={busy} className="form-grid">
             <legend>Streaming to TVs and phones</legend>
             <label className="field"><span>Channels streaming at once</span><input className="input" type="number" min={1} max={64} required value={maxText} onChange={(e) => setMaxText(e.target.value)} /></label>
             <label className="field"><span>Converted channels at once</span><select className="input" value={convText} onChange={(e) => setConvText(e.target.value)}><option value="auto">{lineup?.streaming?.autoMaxConversions === undefined ? "Automatic" : `Automatic (${lineup.streaming.autoMaxConversions})`}</option>{Array.from({ length: 33 }, (_, n) => <option key={n} value={String(n)}>{n}</option>)}</select></label>
+            <label className="field"><span>Pause and go back</span><select className="input" value={settings.rewindMinutes ?? 0} onChange={(e) => setSettings({ ...settings, rewindMinutes: Number(e.target.value) })}><option value={0}>Off</option>{[5, 15, 30].map((n) => <option key={n} value={n}>Up to {n} minutes</option>)}</select><small className="muted">For Samsung and Android TVs and phones. Kept in memory, so busy hotels may get less.</small></label>
             <label className="toggle"><input type="checkbox" checked={settings.phoneLiveTv} onChange={(e) => setSettings({ ...settings, phoneLiveTv: e.target.checked })} /><span>Live TV on guests&apos; phones</span></label>
             <div><button className="btn btn-primary" type="submit">Save streaming settings</button></div>
           </fieldset>
@@ -301,7 +302,7 @@ export default function IptvPanel() {
               {playback.map((r) => (
                 <tr key={r.id}>
                   <td>{r.number} {r.name}</td><td>{r.starts}</td><td>{r.backupStarts}</td><td>{r.fallbackSwitches}</td><td>{r.unavailable}</td>
-                  <td>{r.lastSourceError ? `${r.lastSourceError.source === "backup" ? "Backup" : "Primary"} · ${REASON[r.lastSourceError.reason] ?? r.lastSourceError.reason}${time(r.lastSourceError.at)}` : "None"}</td>
+                  <td>{r.lastSourceError ? `${r.lastSourceError.source === "backup" ? "Backup" : "Primary"}, ${REASON[r.lastSourceError.reason] ?? r.lastSourceError.reason}${time(r.lastSourceError.at)}` : "None"}</td>
                 </tr>
               ))}
             </tbody>

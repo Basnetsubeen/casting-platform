@@ -29,7 +29,7 @@ export class HlsClient {
     try {
       const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {
         method: "PUT",
-        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions },
+        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions, rewindMinutes: settings.rewindMinutes },
       });
       if (res.status < 200 || res.status > 299) {
         await res.body?.cancel();

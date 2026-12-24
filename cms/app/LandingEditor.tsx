@@ -83,7 +83,7 @@ function CastingPreview({ draft }: { draft: LandingPayload }) {
       }}>{open ? "Hide preview" : "Preview casting page"}</button>
       {open && <>
         <p style={{ color: "var(--muted)" }}>{ready
-          ? "Draft preview · Live room codes and guest details are hidden."
+          ? "Draft preview, Live room codes and guest details are hidden."
           : "Waiting for the TV app. Check the TV service if the preview stays blank."}</p>
         <div style={{ position: "relative", width: "100%", aspectRatio: "16/9", overflow: "hidden", background: "#101820", borderRadius: 12 }}>
           <iframe ref={frame} title="Casting draft" src={origin + "/?view=cast&preview=1&room=Preview"}
@@ -247,7 +247,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         </select></label>
         <p style={{margin:0}}>Photos and silent videos play in order. Set a time limit for each clip. Leave the list empty to use the main image.</p>
         {program.slides.map((slide,i)=><div key={i} style={{display:"grid",gap:10,padding:14,borderLeft:"3px solid var(--accent,#007470)",background:"var(--canvas)"}}>
-          <strong>{i+1} · {library.find(file=>file.url===slide.url)?.title ?? (slide.type==="VIDEO"?"Video":"Photo")}</strong>
+          <strong>{i+1}, {library.find(file=>file.url===slide.url)?.title ?? (slide.type==="VIDEO"?"Video":"Photo")}</strong>
           <label className="field"><span>Upload or HTTPS URL</span><input className="input" value={slide.url} onChange={e=>editSlides(rows=>rows[i].url=e.target.value)} placeholder="https://…"/></label>
           <div style={{display:"flex",alignItems:"end",flexWrap:"wrap",gap:10}}>
             <label className="field"><span>Seconds</span><input className="input" style={{ maxWidth: 96 }} type="number" min={4} max={180} value={slide.seconds} onChange={e=>editSlides(rows=>rows[i].seconds=Number(e.target.value))}/></label>
@@ -259,7 +259,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           const file=library[Number(e.target.value)];if(file) editSlides(rows=>rows.push({type:file.type,url:file.url,seconds:file.type==="VIDEO"?30:10}));
         }}>
           <option value="">{library.length?"Add from media library…":"Upload photos or video in the media library to pick them here"}</option>
-          {library.map((a,i)=><option key={a.url} value={i}>{a.title} · {a.type}</option>)}
+          {library.map((a,i)=><option key={a.url} value={i}>{a.title}, {a.type}</option>)}
         </select>
         <div style={{display:"flex",gap:10}}>
           {(["IMAGE","VIDEO"] as const).map(type=><button className="btn" type="button" key={type} disabled={program.slides.length>=16} onClick={()=>editSlides(rows=>rows.push({type,url:"",seconds:type==="VIDEO"?30:10}))}>

@@ -129,7 +129,7 @@ export default function AssignmentsPanel({ token, canViewDevices }: { token: str
         <label className="cx-tick"><input type="checkbox" checked={allShownTicked} onChange={() => setTicked(allShownTicked ? new Set() : new Set(shown.map((r) => r.roomNumber)))} /><span>Tick all shown</span></label></div>
       <Table head={["Tick", "Room", "Class", "Shows"]} empty="No rooms.">
         {shown.map((r) => <tr key={r.roomNumber} style={{ cursor: "default" }}><td><input type="checkbox" aria-label={`Tick room ${r.roomNumber}`} checked={ticked.has(r.roomNumber)} onChange={() => tick(r.roomNumber)} /></td>
-          <td><strong>{r.roomNumber}</strong>{!r.isActive && <span className="muted"> · Not in use</span>}</td><td>{className(r.tvClassId)}</td><td><span className={"status " + (unpublished(r.tvClassId) ? "status-degraded" : "status-online")}>{unpublished(r.tvClassId) ? "The default, until this class is published" : "This class"}</span></td></tr>)}
+          <td><strong>{r.roomNumber}</strong>{!r.isActive && <span className="muted">, Not in use</span>}</td><td>{className(r.tvClassId)}</td><td><span className={"status " + (unpublished(r.tvClassId) ? "status-degraded" : "status-online")}>{unpublished(r.tvClassId) ? "The default, until this class is published" : "This class"}</span></td></tr>)}
       </Table>
     </Panel>
     <Panel title="Single TVs" note="Use this for a TV that differs from its room, such as one in a suite’s lounge.">

@@ -55,7 +55,7 @@ function Ports() {
         <Text label="Network" wide mono value={p.subnet} placeholder="10.10.50.0/24" onChange={(v) => set((x) => { x.subnet = v; })} hint={/\/\d+$/.test(p.subnet) ? <>This device answers on {address(p.subnet, 1)}.</> : undefined} />
         <p className="cx-hint span-2">Internet access, DHCP and sign-in are under <Link href="/network/networks">Networks and VLANs</Link>.</p>
       </>}
-      {p.tags && <div className="span-2"><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan} · {n.name} · <span className="mono">{n.subnet}</span></li>)}</ul>
+      {p.tags && <div className="span-2"><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan}, {n.name}, <span className="mono">{n.subnet}</span></li>)}</ul>
         <Link href="/network/networks">Edit networks and VLANs</Link></div>}
     </Editor>}
     {locked && <p className="cx-hint">Editing is paused while a change waits to be kept.</p>}

@@ -45,7 +45,7 @@ export default function UsagePanel() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{usage ? `${bytes(total)} in this range · kept for 90 days` : "Kept for 90 days"}</div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{usage ? `${bytes(total)} in this range, kept for 90 days` : "Kept for 90 days"}</div>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input className="input" type="date" aria-label="From" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />

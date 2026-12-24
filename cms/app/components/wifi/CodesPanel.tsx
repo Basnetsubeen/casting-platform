@@ -181,7 +181,7 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
           <span>Plan</span>
           <select className="input" required value={planId} onChange={(e) => setPlanId(e.target.value)}>
             {plans.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} · {mbps(p.downKbps)} down · {p.maxDevices} devices</option>
+              <option key={p.id} value={p.id}>{p.name}, {mbps(p.downKbps)} down, {p.maxDevices} devices</option>
             ))}
           </select>
         </label>
@@ -284,7 +284,7 @@ function CodeDrawer({ token, code, areas, plans, onClose, onChanged }: { token: 
         {(code.downKbps || code.upKbps) && (
           <>
             <dt>Speed</dt>
-            <dd>{code.downKbps ? mbps(code.downKbps) : "plan"} down · {code.upKbps ? mbps(code.upKbps) : "plan"} up</dd>
+            <dd>{code.downKbps ? mbps(code.downKbps) : "plan"} down, {code.upKbps ? mbps(code.upKbps) : "plan"} up</dd>
           </>
         )}
         {code.dataMb && (

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,8 +40,8 @@ describe("Runner", () => {
   let root: string;
   let stubborn: boolean;
   let withStderr: boolean;
-  const make = (o: { arrival?: ConstructorParameters<typeof Runner>[0]["arrival"]; maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
-    root, arrival: o.arrival, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
+  const make = (o: { arrival?: ConstructorParameters<typeof Runner>[0]["arrival"]; maxStandbys?: number; maxChannels?: number; idleMs?: number; freeBytes?: () => number; rewindBytes?: () => number; encoder?: { encoder: "hardware" | "software"; reason?: string }; cores?: number } = {}) => new Runner({
+    root, arrival: o.arrival, maxStandbys: o.maxStandbys ?? 0, freeBytes: o.freeBytes, rewindBytes: o.rewindBytes, maxChannels: o.maxChannels ?? 4, idleMs: o.idleMs, encoder: o.encoder, cores: o.cores, ifaceAddress: (n) => (n === "eth1" ? "10.0.0.2" : null),
     spawn: (args) => { const p = new FakeProc(args, stubborn); if (withStderr) p.stderr = new PassThrough(); procs.push(p); return p; },
   });
 
@@ -53,6 +53,44 @@ describe("Runner", () => {
     root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-"));
   });
   afterEach(() => vi.useRealTimers());
+
+  it("lets a paused guest go on where they stopped, and gives the memory back for a new channel", async () => {
+    let free = 1e9;
+    const runner = make({ freeBytes: () => free });
+    runner.setRewind(15);
+    runner.start("a", tv(A));
+    const feed = procs[0];
+    for (let n = 0; n < 5; n++) { feed.segment(n, 4); await vi.advanceTimersByTimeAsync(1000); rmSync(path.join(feed.outDir, `seg${n - 1}.ts`), { force: true }); }
+    expect(runner.playlist("a")!.toString().match(/seg\d+\.ts/g)).toEqual(["seg0.ts", "seg1.ts", "seg2.ts", "seg3.ts", "seg4.ts"]);
+    expect(readFileSync(runner.file("a", "seg0.ts")!, "utf8")).toContain(":0");
+    expect(runner.status().channels[0].rewindSeconds).toBe(16);
+    // Memory is short: what is kept goes first, and the live picture stays.
+    free = 0;
+    expect(runner.start("b", tv(B))).toBe("busy");
+    expect(runner.playlist("a")!.toString().match(/seg\d+\.ts/g)).toEqual(["seg4.ts"]);
+    free = 1e9;
+    runner.setRewind(0);
+    feed.segment(5, 4);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runner.playlist("a")).toBeUndefined();
+    expect(runner.file("a", "index.m3u8")).not.toBeNull();
+    await runner.stopAll();
+  });
+
+  it("never keeps more than its share of memory, whatever is free", async () => {
+    // A segment holds its folder's path, which is far shorter on Linux than on a Mac.
+    const cap = () => 10 * `${procs[0].outDir}:10`.length;
+    const runner = make({ rewindBytes: cap });
+    runner.setRewind(30);
+    runner.start("a", tv(A));
+    const feed = procs[0];
+    for (let n = 0; n < 40; n++) { feed.segment(n, 4); await vi.advanceTimersByTimeAsync(1000); rmSync(path.join(feed.outDir, `seg${n - 1}.ts`), { force: true }); }
+    const kept = readdirSync(path.join(feed.outDir, "past")).map((f) => readFileSync(path.join(feed.outDir, "past", f)).length);
+    expect(kept.length).toBeGreaterThan(1);
+    expect(kept.length).toBeLessThan(15);
+    expect(kept.reduce((a, b) => a + b, 0) - kept.at(-1)!).toBeLessThanOrEqual(cap());
+    await runner.stopAll();
+  });
 
   it.each(["TV", "RADIO"] as const)("starts %s from the second fresh segment on observed silence", async kind => {
     const close = vi.fn();

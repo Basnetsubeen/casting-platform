@@ -13,7 +13,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | VLANs, address pools, DHCP options, reserved addresses, DNS, static routes | Yes | Yes | Yes |
 | OSPF, BGP | Yes | Yes | No. A hotel gateway rarely needs them |
 | Firewall between networks | Yes | Yes, by zones | Yes. Ordered policies with hit counts. Networks are closed to each other unless opened |
-| Port forwarding, source NAT | Yes | Yes | Yes, for each internet line. No one-to-one address mapping |
+| Port forwarding, source NAT, one-to-one addresses | Yes | Yes | Yes, for each internet line |
 | App control, threat blocking, isolation | Yes | Yes | Yes. [Security gateway](SECURITY_GATEWAY.md) |
 | Speed limits | Yes | Yes | Yes, per device, code, plan and port, with data allowances and busy hours |
 | Speed test, monthly use of each line | Yes | Yes | Yes. [Line use and speed](CONSOLE.md#line-use-and-speed) |
@@ -45,4 +45,4 @@ Casting, live TV, room tablets, guest sign-in linked to the hotel booking system
 ## Not covered
 
 - **Switches and access points of other brands.** We don't set or read them, so there is no Wi-Fi heatmap, radio view, rogue access point search, switch port schedule or cable map. The switch name on each port comes from what the switch announces. Use the brand's own console beside ours.
-- **Order to build next:** a hotspot as backup internet, one-to-one address mapping, IPsec, then gateway settings sent from the hub.
+- **Order to build next:** a hotspot as backup internet, IPsec, then gateway settings sent from the hub.

@@ -7,7 +7,7 @@ export function AlertsDetail({ alerts, live }: { alerts: HotelAlert[]; live: boo
   return <section className="fl-recovery fr-detail" aria-label="Open alerts">
     <div className="fr-legend">
       <strong><BellRing size={18} aria-hidden /> Open alerts</strong>
-      {!live ? <small>Historical · no current report</small>
+      {!live ? <small>Historical, no current report</small>
         : <span className={"fr-badge " + (critical ? "fr-incident" : alerts.length ? "fr-untested" : "fr-verified")}>
           {alerts.length ? alerts.length + " open" + (critical ? ", " + critical + " critical" : "") : "None open"}</span>}
     </div>
@@ -15,7 +15,7 @@ export function AlertsDetail({ alerts, live }: { alerts: HotelAlert[]; live: boo
       {alerts.map((a, i) => <li key={i}>
         <span className={"fr-badge " + (a.severity === "critical" ? "fr-incident" : "fr-untested")}>{a.severity === "critical" ? "Critical" : "Warning"}</span>
         <strong>{a.title}</strong>
-        <small>Since {new Date(a.since).toLocaleString()}{a.acknowledged && " · Acknowledged"}</small>
+        <small>Since {new Date(a.since).toLocaleString()}{a.acknowledged && ", Acknowledged"}</small>
       </li>)}
     </ul>}
   </section>;

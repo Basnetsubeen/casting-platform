@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { ShieldCheck, ArrowRight, RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
+import { FLEET, TrendPanel, type View } from "../components/charts";
 import type { Client } from "./Dashboard";
 import "./security.css";
+import "./gateways.css";
 
 type Site = {
   id: string; name: string; region: string; simulated: boolean;
@@ -12,15 +14,17 @@ type Site = {
 type Result = { rows:Site[]; total:number; review:number; missing:number; matched:number; local:boolean };
 type Advice = { source:string; steps:{key:string; text:string}[] };
 const sources:Record<string,string> = {
-  local:"Prioritized by local Gemma", rules:"Standard checklist", busy:"Local model busy · Standard checklist",
-  unavailable:"Model unavailable · Standard checklist", policy:"Priority set by safety rules",
+  local:"Prioritized by local Gemma", rules:"Standard checklist", busy:"Local model busy. Standard checklist",
+  unavailable:"Model unavailable. Standard checklist", policy:"Priority set by safety rules",
 };
 
 function Review({ site, call, local, open }: { site:Site; call:Client; local:boolean; open:()=>void }) {
   const [advice, setAdvice] = useState<Advice>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const sample = site.sample;
+  const [more, show] = useState(false);
+  const sample = site.sample, n = (v?: number | null) => v == null ? <span className="muted">Not known</span> : v ? <b>{v.toLocaleString()}</b> : 0;
+  const [tone, state] = site.critical ? ["red", "Urgent"] : site.findings.length ? ["amber", "Review"] : site.partial ? ["none", "Not complete"] : ["green", "Nothing found"];
   async function review() {
     setBusy(true);
     setError(false);
@@ -30,35 +34,35 @@ function Review({ site, call, local, open }: { site:Site; call:Client; local:boo
       setError(true);
     } finally { setBusy(false); }
   }
-  return <article className="fl-panel sg-site">
-    <div className="fl-flex">
-      <div><small>{site.region} · {site.id}{site.simulated && " · Simulation"}</small><h2>{site.name}</h2></div>
-      <button className="fl-btn" onClick={open}>Open hotel <ArrowRight size={16}/></button>
-    </div>
-    <div className="sg-readings">
-      {Object.entries({"Failed sign-ins":sample?.login,"Denied actions":sample?.denied,"SSH failures":sample?.ssh,
-        "Devices blocked":sample?.blocked,"Changed system files":sample?.changed,"Suspicious programs":sample?.suspicious,
-        "Firewall policy":sample?.firewall==="drop"?"Default drop":sample?.firewall==="changed"?"Changed":null})
-        .map(([k,v])=><div key={k}>{k}<strong>{v??"Unknown"}</strong></div>)}
-    </div>
-    {site.findings.map(f=><p key={f.title} className="sg-attention"><b>{f.severity==="critical"?"Urgent":"Review"}</b> · {f.title}</p>)}
-    {site.faults.length>0 && <p>Service issues · {site.faults.map(s=>s.id+" ("+s.state+")").join(", ")}</p>}
-    <div className="fl-flex">
-      <small>{site.partial?"Incomplete coverage":site.findings.length?"Review required":"No thresholds crossed"}
-        {sample?" · Checked "+new Date(sample.at).toLocaleTimeString():" · No current security sample"}</small>
-      {!!site.steps.length && !advice && <button disabled={busy} className="fl-btn fl-primary" onClick={review}>
-        {busy?"Checking…":local?"Prioritize checks":"Show checklist"}</button>}
-    </div>
-    {error && <p role="alert">Review unavailable. Refresh the report and retry.</p>}
-    {advice && <div className="sg-plan" role="status">
-      <strong>{sources[advice.source]} · Advisory only</strong>
-      <ol>{advice.steps.map(step=><li key={step.key}>{step.text}</li>)}</ol>
-      {!advice.steps.length && <p>No outstanding checks.</p>}
-      <button className="fl-btn" onClick={()=>setAdvice(undefined)}>Close checklist</button>
-    </div>}
-  </article>;
+  return <tbody>
+    <tr className="fl-row" onClick={() => show(!more)}>
+      <td><button className="fl-name" aria-expanded={more} onClick={(e) => { e.stopPropagation(); show(!more); }}>{site.name}</button><small>{site.region}{site.simulated && ", simulation"}</small></td>
+      <td><span className="gw-state"><i data-colour={tone} aria-hidden />{state}</span></td>
+      <td>{n(sample?.login)}</td><td>{n(sample?.denied)}</td><td>{n(sample?.ssh)}</td><td>{n(sample?.blocked)}</td><td className="fl-wrap">{sample?.changed == null || sample.suspicious == null ? n(null) : sample.changed + sample.suspicious === 0 ? "None" : <b className="sg-attention">{[[sample.suspicious, "suspicious program"], [sample.changed, "changed file"]].flatMap(([v, name]) => v ? [`${v} ${name}${v === 1 ? "" : "s"}`] : []).join(", ")}</b>}</td>
+      <td>{sample?.firewall === "drop" ? "Blocks by default" : sample?.firewall === "changed" ? <b>Changed</b> : <span className="muted">Not known</span>}</td>
+      <td><ChevronDown size={17} data-open={more} aria-hidden /></td>
+    </tr>
+    {more && <tr className="gw-more"><td colSpan={9}><div>
+      <div className="fl-actions">{!!site.steps.length && !advice && <button disabled={busy} className="fl-btn fl-primary" onClick={review}>{busy ? "Checking…" : local ? "Put checks in order" : "Show checklist"}</button>}<button className="fl-btn" onClick={open}>Open hotel</button></div>
+      {site.findings.map((f) => <p key={f.title} className="sg-attention"><b>{f.severity === "critical" ? "Urgent" : "Review"}:</b> {f.title}</p>)}
+      {!!site.faults.length && <p>Services with a problem: {site.faults.map((s) => s.id + " (" + s.state + ")").join(", ")}</p>}
+      <p className="muted">{sample ? "Checked at " + new Date(sample.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "." : "No current reading."}</p>
+      {site.partial && <p>Some checks did not report, so this hotel can’t be called safe.</p>}
+      {!site.partial && !site.findings.length && <p>No reading crossed its limit in the last five minutes.</p>}
+      {error && <p role="alert">The checklist can’t be made right now. Refresh and try again.</p>}
+      {advice && <div className="sg-plan" role="status">
+        <strong>{sources[advice.source]}. Advice only.</strong>
+        <ol>{advice.steps.map((step) => <li key={step.key}>{step.text}</li>)}</ol>
+        {!advice.steps.length && <p>No outstanding checks.</p>}
+        <button className="fl-btn" onClick={() => setAdvice(undefined)}>Close checklist</button>
+      </div>}
+    </div></td></tr>}
+  </tbody>;
 }
 
+const VIEWS: View[] = [{ id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] }];
+/** Hotels on one page, as the hub sends them. */
+const SIZE = 50;
 export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>void}) {
   const [filter,setFilter]=useState("all"), [q,search]=useState(""), [page,go]=useState(1);
   const [version,refresh]=useState(0);
@@ -81,31 +85,23 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
     const timer=setTimeout(load,200);
     return ()=>{ac.abort();clearTimeout(timer);clearTimeout(poll);};
   },[call,q,page,filter,version]);
-  return <section className="sg">
-    <div className="fl-flex">
-      <h1>Security review</h1>
-      <button className="fl-btn" onClick={()=>refresh(v=>v+1)}><RefreshCw size={16}/> Refresh</button>
-    </div>
-    <p>Five-minute activity windows. A spike warrants investigation. It does not establish a breach.</p>
-    <div className="fl-flex sg-bar">
-      <div className="fl-actions">
-        {[["all","Hotels",data?.total],["review","Review",data?.review],["missing","Incomplete",data?.missing]].map(([key,title,count])=>
-          <button key={key} className="fl-btn" aria-pressed={key===filter} onClick={()=>{setFilter(String(key));go(1);}}>
-            {title} · {count??"…"}</button>)}
+  return <>
+    <header className="cx-head fl-flex"><div><h1>Security</h1><p>The last five minutes at each hotel. A high number needs a look. It does not prove a break-in.</p></div>
+      <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button></header>
+    <TrendPanel title="Threats at all hotels" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
+    <section className="fl-panel">
+      <div className="fl-tools">
+        <div className="fl-actions" role="group" aria-label="Show">{([["all", "All", data?.total], ["review", "To review", data?.review], ["missing", "Not complete", data?.missing]] as const).map(([key, title, count]) =>
+          <button key={key} className="fl-btn" aria-pressed={key === filter} onClick={() => { setFilter(key); go(1); }}>{title} ({count?.toLocaleString() ?? "…"})</button>)}</div>
+        <label className="fl-search"><input type="search" aria-label="Search security reports" placeholder="Hotel name, ID or region" maxLength={100} value={q} onChange={(e) => { search(e.target.value); go(1); }} /></label>
       </div>
-      <input type="search" aria-label="Search security reports" placeholder="Hotel name, ID or region" maxLength={100}
-        value={q} onChange={e=>{search(e.target.value);go(1);}}/>
-    </div>
-    {error?<p role="alert">Security reports unavailable. Refresh to retry.</p>:!data?<p>Checking reports…</p>:<>
-      <p>{data.local?"Local Gemma can prioritize approved checks on request. It receives counts and service states only.":"Operator checklists use predefined rules."} Reviews are logged and never change a site.</p>
-      {!data.rows.length && <p>No matching hotels.</p>}
-      {data.rows.map(site=><Review key={site.id+JSON.stringify([site.steps,site.faults,site.findings,site.partial])}
-        site={site} local={data.local} call={call} open={()=>showHotel(site.id)} />)}
-      {(page>1||data.matched>20) && <div className="fl-flex">
-        <button className="fl-btn" disabled={page===1} onClick={()=>go(page-1)}>Previous</button>
-        Page {page}
-        <button className="fl-btn" disabled={page*20>=data.matched} onClick={()=>go(page+1)}>Next</button>
-      </div>}
-    </>}
-  </section>;
+      {error ? <p className="fl-empty" role="alert">Security reports are unavailable. Refresh to retry.</p> : !data ? <p className="fl-empty">Checking reports…</p> : !data.rows.length ? <p className="fl-empty">No matching hotels.</p>
+        : <div className="fl-scroll"><table><thead><tr>{["Hotel", "State", "Failed sign-ins", "Denied actions", "SSH failures", "Devices blocked", "On the server", "Firewall"].map((h) => <th key={h}>{h}</th>)}<th aria-label="Details" /></tr></thead>
+          {data.rows.map((site) => <Review key={site.id + JSON.stringify([site.steps, site.faults, site.findings, site.partial])} site={site} local={data.local} call={call} open={() => showHotel(site.id)} />)}</table></div>}
+      {data && (page > 1 || data.matched > SIZE) && <footer className="fl-flex fl-pager"><span>{((page - 1) * SIZE + 1).toLocaleString()} to {Math.min(page * SIZE, data.matched).toLocaleString()} of {data.matched.toLocaleString()}</span><div>
+        <button className="fl-btn" disabled={page === 1} onClick={() => go(page - 1)}>Previous</button>
+        <button className="fl-btn" disabled={page * SIZE >= data.matched} onClick={() => go(page + 1)}>Next</button></div></footer>}
+    </section>
+    {data && <p className="fl-note">{data.local ? "A local model can put approved checks in order. It gets counts and service states only." : "Checklists come from fixed rules."} Each review is logged and never changes a hotel.</p>}
+  </>;
 }

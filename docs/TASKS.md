@@ -6,6 +6,7 @@ Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 - [ ] `console-design`: new console menu, [TV headend](HEADEND.md), service areas and sign-in page designer, [SSL inspection, signatures, downloads and log export](SECURITY_GATEWAY.md), [room orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. [Pull request 28](https://github.com/Basnetsubeen/casting-platform/pull/28)
 - [ ] `fleet-organisation` (on top of `console-design`): organisation tree, standards, device search and alert rules on the [hub](FLEET.md#regions-clients-brands-and-hotels). Data allowances, busy hours, countries, safe search, line history, connected devices, channel packages and viewing figures at the [hotel](CONSOLE.md#speed-and-data-for-guests)
+- [ ] `advanced-platform` (on top of `fleet-organisation`): live casting wall and [casting rules](CONSOLE.md#live-casting-and-rules), history on every overview, [pause in live TV](CONSOLE.md#pause-and-go-back-in-live-tv), one-to-one addresses and a [monthly report](CONSOLE.md#monthly-report). One migration, for hotels and hub
 
 PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_AND_TESTING.md#local-appliance-simulator-on-docker-desktop).
 
@@ -81,7 +82,9 @@ PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_A
 - [ ] Connect a real tuner, aerial, dish and decoder card
 - [x] Channel groups for each TV class, a PIN lock and viewing figures (`fleet-organisation`)
 - [ ] Try the PIN pad with real LG, Samsung and Android TV remotes
-- [ ] Pause and catch-up for live TV
+- [x] Pause and go back in live TV (`advanced-platform`), tried with FFmpeg and Chrome
+- [ ] Try pausing with real Samsung and Android TV remotes, and measure memory with 16 busy channels
+- [ ] Watch yesterday's programmes (needs recording to disk and the broadcaster's permission)
 - [ ] Order from a real room TV and iPad, and post the charge to a real property system
 - [ ] Pair a real lobby screen
 - [ ] Paid films, SMS, kitchen printers and card payments
@@ -89,6 +92,7 @@ PRs #1 to #27 are merged. PR #27 added the [local appliance simulator](RUNNING_A
 ## Not tested yet
 
 - [ ] An appliance image built from `console-design`, which adds DVBlast and two services
+- [ ] Casting rules, volume and the live wall on real Chromecasts. They were tested against 120 pretend ones over the real protocol
 - [ ] Real room TVs and iPads
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
 - [x] Images built from `main` passed the same 57 checks on 2026-12-23, at `48b42ab` (PRs #1 to #20) and `71f2421` (PRs #1 to #22). The second also passed a check that a hotel website saves, refuses unsafe addresses and reaches a guest device. Its emulator had 1.25 GB of memory
@@ -117,7 +121,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] A mobile or Wi-Fi hotspot as backup internet, and a choice of line per app
 - [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
 - [x] Port forwarding with more than one internet line (`product-console`)
-- [ ] One-to-one address mapping, and IPsec for sites with other brands
+- [x] One-to-one address mapping (`advanced-platform`)
+- [ ] IPsec for sites with other brands
 - [x] Log export to a hotel's own log server (`console-design`)
 - [ ] Bonded network ports
 - [ ] Passpoint sign-in

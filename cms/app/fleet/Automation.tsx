@@ -64,7 +64,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
   const data=result?.data;
   if(!active) return data && (data.open>0 || !data.settings.enabled) ?
     <button className="fa-banner" onClick={open}><BellRing size={18}/>
-      {!data.settings.enabled && "Automation paused · "}{data.open} open {data.open===1?"incident":"incidents"} · {data.urgent} urgent
+      {!data.settings.enabled && "Automation paused, "}{data.open} open {data.open===1?"incident":"incidents"}, {data.urgent} urgent
       <span>Review alerts <ArrowRight size={16}/></span></button> : null;
 
   async function send(path:string,body:unknown,success:string){
@@ -104,8 +104,8 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
     {error && <p role="alert">{error}</p>}
     {settings && data && <div className="fa-mode"><ShieldCheck size={18}/>
       {settings.enabled ? settings.services.length ? "Recovery enabled for "+settings.services.length+(settings.services.length===1?" service":" services") : "Alerts only" : "Automation paused"}
-      <span>Rule v{data.version} · {data.actor}</span>
-      <span>{settings.enabled && (view==="reporting" ? "Reporting gaps · Alerts only" : "Forecast score ≤ "+settings.threshold+" · Escalate at ≤ "+settings.urgent+" or after "+settings.delay+" min")}</span>
+      <span>Rule v{data.version}, {data.actor}</span>
+      <span>{settings.enabled && (view==="reporting" ? "Reporting gaps, Alerts only" : "Forecast score ≤ "+settings.threshold+", Escalate at ≤ "+settings.urgent+" or after "+settings.delay+" min")}</span>
     </div>}
     {draft && <form className="fl-panel" onSubmit={save}>
       <div className="fl-flex"><h2>Fleet rules</h2>
@@ -115,7 +115,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
       <div className="fa-fields">{fields.map(([k,title,min,max])=>
         <label key={k}>{title}<input name={k} type="number" required min={min} max={max} defaultValue={draft.settings[k]}/></label>)}</div>
       <h3>Automatic recovery</h3>
-      <p>Guest experience uses hotel thresholds and routing under History & trends → Alerts & reports. Only selected services can run repairs. Each hotel must also allow recovery. All other predictions receive alerts only.</p>
+      <p>Guest experience uses hotel thresholds and routing under History & trends, Alerts & reports. Only selected services can run repairs. Each hotel must also allow recovery. All other predictions receive alerts only.</p>
       <div className="fa-options">{Object.entries(actions).map(([id,label])=>
         <label key={id}><input name="services" type="checkbox" value={id} defaultChecked={draft.settings.services.includes(id)}/>{label}</label>)}</div>
       <div className="fa-mail"><label>Email delivery
@@ -146,12 +146,12 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
         data.rows.map(i=><article key={i.id}>
           <div><b className="fa-tag" data-urgent={!!i.escalated && !i.closed && !i.ackBy}>
             {i.closed?"Closed":i.ackBy?"Acknowledged":i.escalated?"Urgent":"Open"}</b>
-            <small>{i.simulated?"Simulation · ":""}{i.service==="fleet-reporting"?"No score":"Score "+i.score+"/100"}</small></div>
+            <small>{i.simulated?"Simulation, ":""}{i.service==="fleet-reporting"?"No score":"Score "+i.score+"/100"}</small></div>
           <div><button className="fl-name" onClick={()=>showHotel(i.hotelId)}>{i.name} <ArrowRight size={15}/></button>
-            <small>{names(i.service)} · {i.reason}</small>
+            <small>{names(i.service)}, {i.reason}</small>
             {!i.closed && (i.service==="fleet-reporting" || i.service.startsWith("guest-")) &&
               <button type="button" className="fl-link" aria-label={"Alert settings for "+i.name} onClick={()=>configure(i.hotelId)}>Alert settings</button>}</div>
-          <div><strong>{i.status}</strong><small>{i.service==="fleet-reporting"?"Alert only":i.attempts+" repair "+(i.attempts===1?"attempt":"attempts")} {i.ackBy && " · Seen by "+i.ackBy}</small></div>
+          <div><strong>{i.status}</strong><small>{i.service==="fleet-reporting"?"Alert only":i.attempts+" repair "+(i.attempts===1?"attempt":"attempts")} {i.ackBy && ", Seen by "+i.ackBy}</small></div>
           <div><small>Opened {when(i.opened)}</small>
             {i.escalated && <small>Urgent {when(i.escalated)}</small>}{i.closed && <small>Closed {when(i.closed)}</small>}</div>
           {!i.closed && !i.ackBy && <button className="fl-btn" disabled={busy} onClick={()=>{

@@ -561,3 +561,10 @@
 .fs-image input:not([type=file]) { flex: 1; min-width: 0; }
 .fs-image .fl-btn { cursor: pointer; white-space: nowrap; }
 .fs-disabled { opacity: .5; pointer-events: none; }
+
+.fl-day .ch-spark { display: block; width: 90px; height: 22px; }
+.fl-metrics + .panel { margin-top: 20px; }
+.panel + .fl-panel, .panel + .fl-alerts { margin-top: 20px; }
+.fl-scroll th, .fl-scroll td { padding-left: 11px; padding-right: 11px; }
+.fl-scroll .fl-wrap { white-space: normal; min-width: 130px; }
+.fl-scroll tr.fl-row > td { padding-top: 11px; padding-bottom: 11px; }

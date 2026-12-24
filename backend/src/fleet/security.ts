@@ -126,7 +126,7 @@ export function registerSecurity(app: FastifyInstance, db: PrismaClient, read: C
     matches.sort((a,b)=>Number(b.critical)-Number(a.critical)||b.findings.length-a.findings.length||
       b.faults.length-a.faults.length||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
     return {total:rows.length,review:review.length,missing:missing.length,matched:matches.length,
-      rows:matches.slice((page-1)*20,page*20),local:configured()};
+      rows:matches.slice((page-1)*50,page*50),local:configured()};
   });
   app.post(root+":id/triage",{preHandler:read},async(req,reply)=>{
     reply.header("Cache-Control","no-store");

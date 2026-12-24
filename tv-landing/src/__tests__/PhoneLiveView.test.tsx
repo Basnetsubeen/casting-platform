@@ -38,6 +38,27 @@ describe("PhoneLiveView", () => {
     expect(tuner.tune).toHaveBeenCalledWith("c2");
   });
 
+  it("offers no pause where the hotel doesn’t allow it", async () => {
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    act(() => subs.forEach((cb) => cb({ type: "playing", source: "c1" })));
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
+  it("pauses, goes back and returns to live", async () => {
+    const shift = { read: () => ({ paused: false, behind: 40, back: 300 }), toggle: vi.fn(), skip: vi.fn(), live: vi.fn() };
+    Object.assign(tuner, { shift });
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    act(() => subs.forEach((cb) => cb({ type: "playing", source: "c1" })));
+    expect(screen.getByText("0:40 behind live")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back 30 s" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go live" }));
+    expect([shift.toggle.mock.calls.length, shift.skip.mock.calls[0][0], shift.live.mock.calls.length]).toEqual([1, -30, 1]);
+    delete (tuner as { shift?: unknown }).shift;
+  });
+
   it("shows why playback failed and keeps the list", async () => {
     render(<PhoneLiveView />);
     fireEvent.click(await screen.findByRole("button", { name: /News/ }));

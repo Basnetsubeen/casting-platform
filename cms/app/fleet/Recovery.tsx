@@ -76,7 +76,7 @@ export function RecoveryDetail({ status, report, live }: {
   return <section className="fl-recovery fr-detail" aria-label="Backup and restore details">
     <div className="fr-legend">
       <strong><ArchiveRestore size={18} /> Backup &amp; restore</strong>
-      {live ? <RecoveryBadge status={status} /> : <small>Historical · no current report</small>}
+      {live ? <RecoveryBadge status={status} /> : <small>Historical, no current report</small>}
     </div>
     <div className="fr-body">
       <p>{live ? guidance(report) : "Reconnect the property to check current backup and restore status."}</p>
@@ -85,7 +85,7 @@ export function RecoveryDetail({ status, report, live }: {
         <div><dt>{report.runningSince ? "Backup started" : "Next deadline"}</dt>
           <dd>{when(report.runningSince ?? report.overdueAt)}</dd></div>
         <div><dt>Latest archive test</dt>
-          <dd>{report.restore === "untested" ? "No result" : report.restore + (report.testedAt ? " · " + when(report.testedAt) : "")}</dd></div>
+          <dd>{report.restore === "untested" ? "No result" : report.restore + (report.testedAt ? ", " + when(report.testedAt) : "")}</dd></div>
         <div><dt>Monitor checked</dt><dd>{when(report.observedAt)}</dd></div>
       </dl>}
     </div>

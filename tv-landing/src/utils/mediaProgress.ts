@@ -11,7 +11,7 @@ function frames(v: HTMLVideoElement): number | undefined {
 }
 
 /** Sample once per second. Radio and older TVs use the media clock alone. */
-export function mediaProgress(v: HTMLVideoElement, allowPause: boolean) {
+export function mediaProgress(v: HTMLVideoElement, allowPause: () => boolean) {
   let last = v.currentTime;
   let picture = frames(v);
   let clockTicks = 0;
@@ -19,7 +19,7 @@ export function mediaProgress(v: HTMLVideoElement, allowPause: boolean) {
   return () => {
     const now = v.currentTime;
     const current = frames(v);
-    const idle = document.hidden || v.seeking || (allowPause && v.paused);
+    const idle = document.hidden || v.seeking || (allowPause() && v.paused);
     clockTicks = !idle && now === last ? clockTicks + 1 : 0;
     imageTicks = !idle && current !== undefined && current === picture ? imageTicks + 1 : 0;
     last = now;

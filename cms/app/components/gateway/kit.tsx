@@ -59,7 +59,7 @@ export function ServicePick({ value, onChange }: { value: Partial<Service>; onCh
   </>;
 }
 
-export const netOptions = (d: Plan, keep: (n: Net) => boolean = () => true): [string, string][] => networksOf(d).filter(keep).map((n) => [n.id, n.name + " · " + n.subnet]);
+export const netOptions = (d: Plan, keep: (n: Net) => boolean = () => true): [string, string][] => networksOf(d).filter(keep).map((n) => [n.id, n.name + ", " + n.subnet]);
 export const lineOptions = (d: Plan): [string, string][] => lines(d).map((p) => [p.portId, lineName(p)]);
 export const listOptions = (d: Plan): [string, string][] => (d.addressLists ?? []).filter((l) => l.name).map((l) => [l.name, l.name]);
 

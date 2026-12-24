@@ -7,8 +7,8 @@
 .gw-ask h3 { font-size:16px;margin:16px 0 2px }
 .gw-pattern { border-left:3px solid #d02a1e }
 .gw-pattern p { margin:4px 0 }
-.gw-state { display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600 }
-.gw-state i { width:14px;height:14px;border-radius:50%;border:2px solid var(--lamp);background:var(--lamp) }
+.gw-state { display:inline-flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap }
+.gw-state i { width:11px;height:11px;border-radius:50%;border:2px solid var(--lamp);background:var(--lamp) }
 .gw-state i[data-colour=green] { --lamp:#2f8a4e }
 .gw-state i[data-colour=amber] { --lamp:#e08600 }
 .gw-state i[data-colour=red] { --lamp:#d02a1e }
@@ -22,8 +22,18 @@
 .gw-ports li[data-light=attention] { --mark:#e08600 }
 .gw-ports li[data-light=lost] { --mark:#d02a1e }
 .gw-ports small { display:block }
-.gw-facts { font-size:14px;color:var(--muted);margin:0 }
 .gw-findings { list-style:none;padding:0;margin:14px 0 0 }
 .gw-findings > li { display:grid;gap:4px;padding:12px 0;border-top:1px solid #dbdee6 }
 .gw-findings li[data-level=urgent] > strong { color:#932f1e }
 .gw-findings summary { cursor:pointer;padding:6px 0;color:#2451bd;font-weight:600 }
+.gw-findings ol { margin:4px 0 0;padding-left:20px }
+.gw-first small { display:block }
+.gw-first[data-level=urgent] { color:#932f1e;font-weight:600 }
+.gw-day .ch-spark { display:block;width:96px;height:22px }
+.fl-scroll .gw-more > td { max-width:none;background:#fafafc;padding:16px 20px;white-space:normal;cursor:default }
+.gw-more > td > div { max-width:900px;white-space:normal;overflow-wrap:anywhere }
+.gw-more p { margin:10px 0 0 }
+.fl-row svg[data-open=true] { transform:rotate(180deg) }
+.fl-tools .fl-btn[aria-pressed=true] { background:#e0e7f6;border-color:#2451bd;color:#16347c }
+.fl-tools .fl-actions { margin:0 }
+.fl-tools .fl-search { margin-left:auto }
