@@ -23,6 +23,12 @@ App control and threat blocking for every network that reaches the internet thro
 
 The page shows app totals for each network, never which device used an app. Threat reports name the device, because staff must be able to find it. They are kept for 7 days on the appliance.
 
+## Rating, review and stored traffic
+
+- **Security rating** scores 18 checks out of 100 and lists what to fix first, with the points each fix adds. What can't be read is left out and shown as not known. With less than half known there is no score. The hub shows each hotel's newest score and the average over time under **Security**.
+- **Firewall policies** marks policies that never apply, repeat another, open too much or had no traffic. **Which policy decides?** answers for any two networks and a service, before saving.
+- **Traffic → Explore** keeps traffic by hour, app, country and network for 90 days, and by device on the hotel's own networks. Guest devices are never stored. Choose any row to narrow the rest down. It needs traffic measuring to be on.
+
 ## How it works
 
 It needs no port of its own. The firewall sends the start of each internet connection to an inspection engine, [Suricata](https://docs.suricata.io/en/latest/setting-up-ipsinline-for-linux.html) 8.0.9, built from its checked source release. Once the engine has read what it can, the kernel forwards the rest directly. That covers encrypted connections after their first messages and other long flows after about 1 MB.

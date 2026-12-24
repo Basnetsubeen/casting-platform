@@ -10,7 +10,7 @@ import { Frame, useSecurity } from "./useSecurity";
 type Traffic = { on: boolean; measured: number | null; /** Time between the last two looks. 0 until there are two, so no speed is known. */ seconds: number; error: string | null; networks: { id: string; devices: number; connections: number; down: number; up: number }[]; devices: { ip: string; network: string; down: number; up: number; connections: number; apps: string[] }[];
   history: Record<string, [number, number, number][]>; apps: { network: string; app: string; down: number; up: number }[] };
 const still = { cursor: "default" } as const, STEP = 300;
-const size = (bytes: number) => { const units = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (bytes >= 1000 && i < 4) { bytes /= 1000; i++; } return (bytes >= 100 || !i ? Math.round(bytes) : bytes.toFixed(1)) + " " + units[i]; };
+export const size = (bytes: number) => { const units = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (bytes >= 1000 && i < 4) { bytes /= 1000; i++; } return (bytes >= 100 || !i ? Math.round(bytes) : bytes.toFixed(1)) + " " + units[i]; };
 const speed = (mbps: number) => (mbps >= 100 ? Math.round(mbps) : mbps.toFixed(1)) + " Mbps";
 
 /** Security → Live traffic. */

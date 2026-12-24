@@ -1,0 +1,62 @@
+
+// Mirrors backend/src/events.ts and automation.ts. The server checks everything; this gives it names.
+export const LEVELS = ["info", "low", "medium", "high", "critical"] as const;
+export type Level = (typeof LEVELS)[number];
+export const LEVEL: Record<Level, [text: string, status: string]> = { info: ["Information", ""], low: ["Low", ""], medium: ["Medium", "status-degraded"], high: ["High", "status-offline"], critical: ["Critical", "status-offline"] };
+export const PRODUCT = { security: "Security", gateway: "Internet", tv: "TV", casting: "Casting", guests: "Guests", system: "System" } as const;
+export type ProductId = keyof typeof PRODUCT;
+/** Everything that can set off an automation, in the order staff read it. */
+export const KINDS = {
+  threat: "A threat is found", "device.unknown": "An unknown device joins a hotel network", "line.down": "An internet line stops", "line.up": "An internet line works again",
+  "device.offline": "A TV or Chromecast goes offline", "device.online": "A TV or Chromecast comes back", "device.action": "Someone controls a TV or Chromecast", alert: "A fault starts", "alert.cleared": "A fault ends",
+  "guest.arrived": "A guest checks in", "guest.left": "A guest checks out", "guest.request": "A guest asks for something", "guest.order": "A guest orders", "signin.failed": "A console sign-in fails", change: "Staff change a setting",
+} as const;
+export type Kind = keyof typeof KINDS;
+export type HotelEvent = { id: string; at: number; kind: Kind; product: ProductId; level: Level; title: string; detail?: string; room?: string; network?: string; count?: number; guest?: boolean; device?: { mac?: string; id?: string; name?: string; ip?: string }; change?: { user: string; method: string; route: string; target: string | null; status: number } };
+
+/** Where staff look into it. */
+export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): string {
+  if (e.kind === "threat") return "/security/threats";
+  if (e.kind === "device.unknown") return "/network/connected";
+  if (e.kind === "line.down" || e.kind === "line.up") return "/network/lines";
+  if (e.kind.startsWith("device.")) return "/rooms/devices" + (e.device?.id ? "?device=" + encodeURIComponent(e.device.id) : "");
+  if (e.kind === "guest.order") return "/rooms/orders";
+  if (e.kind === "guest.request") return "/rooms/requests";
+  if (e.kind.startsWith("guest.")) return "/rooms/guests";
+  if (e.kind === "change" || e.kind === "signin.failed") return "/system/audit";
+  return e.product === "tv" ? "/iptv/channels" : "/system/monitor";
+}
+
+export type Action =
+  | { do: "isolate"; minutes: number } | { do: "restart" } | { do: "screen"; text: string; minutes: number }
+  | { do: "message"; title: string; body: string; rooms: "event" | "all" } | { do: "task"; title: string } | { do: "email" };
+export type Do = Action["do"];
+export type Rule = { name: string; on: boolean; trial: boolean; when: { kind: Kind; level?: Level; network?: string; text?: string; count: number; minutes: number; from?: number; to?: number }; actions: Action[]; cooldown: number; perHour: number };
+export const ACTIONS: Record<Do, { label: string; note: string; start: Action }> = {
+  isolate: { label: "Cut the device off", note: "Blocks it from every network for a while, then lets it back.", start: { do: "isolate", minutes: 60 } },
+  restart: { label: "Restart the device", note: "At most once in six hours, and never while a guest is casting.", start: { do: "restart" } },
+  screen: { label: "Show a message on lobby screens", note: "Never replaces an urgent message that is already showing.", start: { do: "screen", text: "", minutes: 30 } },
+  message: { label: "Message guests", note: "On the room’s TV and iPad. You can write {guest} and {room}.", start: { do: "message", title: "", body: "", rooms: "event" } },
+  task: { label: "Add a job for staff", note: "Appears with the guest requests for that room.", start: { do: "task", title: "" } },
+  email: { label: "Email the alert list", note: "The people chosen under Alert email. Never includes a guest’s room or device.", start: { do: "email" } },
+};
+const MANAGED: Kind[] = ["device.offline", "device.online", "device.action"], ROOM: Kind[] = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
+export const hasRoom = (k: Kind) => ROOM.includes(k);
+/** What can be done about this kind of event. */
+export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k === "device.unknown" : d === "restart" ? MANAGED.includes(k) : d === "task" ? hasRoom(k) : true);
+
+const rule = (name: string, when: Partial<Rule["when"]> & { kind: Kind }, actions: Action[], more: Partial<Rule> = {}): Rule => ({ name, on: true, trial: true, when: { count: 1, minutes: 10, ...when }, actions, cooldown: 60, perHour: 10, ...more });
+/** Starting points that join two products. All of them start on trial. */
+export const RECIPES: { rule: Rule; note: string }[] = [
+  { note: "Security and network", rule: rule("Cut off infected hotel devices", { kind: "threat", level: "high" }, [{ do: "isolate", minutes: 60 }, { do: "email" }]) },
+  { note: "Security and network", rule: rule("Hold unknown devices", { kind: "device.unknown" }, [{ do: "isolate", minutes: 60 }, { do: "email" }]) },
+  { note: "Casting and rooms", rule: rule("Look after offline Chromecasts", { kind: "device.offline" }, [{ do: "restart" }, { do: "task", title: "Check the Chromecast or TV" }], { cooldown: 720, perHour: 20 }) },
+  { note: "Internet and lobby screens", rule: rule("Tell guests when the internet is down", { kind: "line.down" }, [{ do: "screen", text: "Our internet connection has a fault. We are working on it.", minutes: 30 }, { do: "email" }]) },
+  { note: "Property system and TV", rule: rule("Welcome guests on their TV", { kind: "guest.arrived" }, [{ do: "message", title: "Welcome", body: "Welcome {guest}. Scan the code on this TV to play your own films and music.", rooms: "event" }], { perHour: 60 }) },
+  { note: "Console and email", rule: rule("Warn about password guessing", { kind: "signin.failed", count: 10, minutes: 10 }, [{ do: "email" }]) },
+];
+/** One sentence that says what an automation does. */
+export function describe(r: Rule, network: (id: string) => string) {
+  const w = r.when, clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  return KINDS[w.kind] + (w.count > 1 ? ` ${w.count} times in ${w.minutes} minutes` : "") + (w.level && w.level !== "info" ? `, ${w.level === "critical" ? "critical only" : LEVEL[w.level][0].toLowerCase() + " or worse"}` : "") + (w.network ? `, on ${network(w.network)}` : "") + (w.text ? `, with “${w.text}”` : "") + (w.from !== undefined && w.to !== undefined ? `, from ${clock(w.from)} to ${clock(w.to)}` : "");
+}

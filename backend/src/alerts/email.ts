@@ -144,6 +144,13 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
     } finally { running = false; }
   }
 
+  /** One message outside the alert list, within the same hourly limit. False when it could not go out. */
+  async function notify(subject: string, lines: string[], now = Date.now()) {
+    const s = await load(db);
+    if (!ready(s) || now < retryAt || now < pausedUntil) return false;
+    return deliver(s, compose(s, subject, [{ title: subject, lines }]), now);
+  }
+
   const guard = requirePermission("config.manage");
   const opts = { onRequest: guard, preHandler: guard };
   const path = "/api/admin/alerts/email";
@@ -177,5 +184,5 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
     } catch (error) { return reply.badGateway(reason(error, s)); }
     return { ok: true };
   });
-  return { run };
+  return { run, notify };
 }

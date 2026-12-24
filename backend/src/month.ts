@@ -10,7 +10,7 @@ export const monthQuery = {
 export type Readings = { rows: Prisma.Sql; names: readonly string[]; hotels: number; perHour: number; counted: boolean };
 /** A share of two readings, an average, or an amount over the whole month. */
 const SHARE = { tvs: ["tvsUp", "tvs"], casts: ["castsUp", "casts"], tablets: ["tabletsUp", "tablets"] } as const;
-const MEAN = ["casting", "phones", "guests", "occupied", "requests", "score", "delay"] as const;
+const MEAN = ["casting", "phones", "guests", "occupied", "requests", "score", "delay", "rating"] as const;
 type Hour = { day: string; at: Date; n: number } & Record<string, number | null>;
 export type Figures = Record<string, number | null>;
 
@@ -38,7 +38,7 @@ export async function readMonth(db: PrismaClient, src: Readings, month: string, 
   const first = Prisma.sql`${month + "-01"}::timestamp`, utc = (t: Prisma.Sql) => Prisma.sql`(${t} AT TIME ZONE ${zone} AT TIME ZONE 'UTC')`;
   const [edge] = await db.$queryRaw<{ before: Date; from: Date; to: Date }[]>`SELECT ${utc(Prisma.sql`(${first} - interval '1 month')`)} AS before, ${utc(first)} AS from, ${utc(Prisma.sql`(${first} + interval '1 month')`)} AS to`;
   // Hotels are added up inside each hour; one hotel's own readings are averaged.
-  const value = (k: string) => { const v = Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`); return Prisma.sql`${Prisma.raw(src.counted || k === "score" || k === "delay" ? "avg" : "sum")}(${v})::float8 AS ${Prisma.raw(`"${k}"`)}`; };
+  const value = (k: string) => { const v = Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`); return Prisma.sql`${Prisma.raw(src.counted || k === "score" || k === "delay" || k === "rating" ? "avg" : "sum")}(${v})::float8 AS ${Prisma.raw(`"${k}"`)}`; };
   const top = (k: string) => Prisma.sql`max(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Top"`)}`;
   const total = (k: string) => Prisma.sql`sum(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Sum"`)}`;
   // The hub keeps one reading in twelve, so it can't add up threats, and a peak is the busiest hour of all hotels together.

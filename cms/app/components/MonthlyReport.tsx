@@ -30,7 +30,7 @@ const SECTIONS: [title: string, rows: [key: string, label: string, unit: string]
   ["Casting", [["casts", "Chromecasts online", "%"], ["casting", "TVs casting at once, on average", ""], ["phones", "Paired phones, on average", ""]]],
   ["TV", [["tvs", "TVs online", "%"], ["channels", "Channels with a signal", "%"]]],
   ["Guest Wi-Fi", [["guests", "Signed-in devices, on average", ""], ["downGb", "Downloaded", "GB"], ["upGb", "Uploaded", "GB"]]],
-  ["Security", [["threats", "Threats found", ""], ["blocked", "Threats blocked", ""]]],
+  ["Security", [["rating", "Security rating out of 100, on average", ""], ["threats", "Threats found", ""], ["blocked", "Threats blocked", ""]]],
   ["Rooms", [["occupied", "Occupied rooms, on average", ""], ["tablets", "Room iPads online", "%"], ["requests", "Open requests, on average", ""]]],
 ];
 

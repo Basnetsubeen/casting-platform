@@ -213,3 +213,16 @@ export function freeVpnAddress(vpn: Vpn) {
   return address(vpn.subnet, i);
 }
 export const bytes = (n: number) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");
+
+/** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses. */
+export function decide(d: Plan, from: string, to: string, s: Service): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
+  const wans = lines(d).map((p) => p.portId), maybe: number[] = [], net = networksOf(d).find((n) => n.id === from);
+  if (net?.role === "HOTSPOT" && to) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
+  for (const [i, r] of d.rules.entries()) {
+    const service = r.protocol === "any" || (r.protocol === s.protocol && (!r.port || (!!s.port && s.port >= r.port && (s.portEnd ?? s.port) <= (r.portEnd ?? r.port))));
+    if (r.off || r.from !== from || (to ? r.to !== to : !wans.includes(r.to)) || !service) continue;
+    if (r.sourceList || r.destinationList) { maybe.push(i); continue; }
+    return { allow: r.action === "accept", rule: i, why: "", maybe };
+  }
+  return to ? { allow: false, rule: null, why: "because no policy allows it.", maybe } : { allow: !!net?.internet, rule: null, why: net?.internet ? "because this network may use the internet." : "because this network may not use the internet.", maybe };
+}

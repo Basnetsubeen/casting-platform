@@ -9,7 +9,7 @@ type Site = {
   id: string; name: string; region: string; simulated: boolean;
   sample: { at:number; login:number|null; denied:number|null; ssh:number|null; firewall:string; blocked?:number|null; changed?:number|null; suspicious?:number|null } | null;
   findings: {title:string;severity:string}[];
-  partial:boolean; critical:boolean; faults:{id:string;state:string}[]; steps:string[];
+  rating:number|null; partial:boolean; critical:boolean; faults:{id:string;state:string}[]; steps:string[];
 };
 type Result = { rows:Site[]; total:number; review:number; missing:number; matched:number; local:boolean };
 type Advice = { source:string; steps:{key:string; text:string}[] };
@@ -38,11 +38,12 @@ function Review({ site, call, local, open }: { site:Site; call:Client; local:boo
     <tr className="fl-row" onClick={() => show(!more)}>
       <td><button className="fl-name" aria-expanded={more} onClick={(e) => { e.stopPropagation(); show(!more); }}>{site.name}</button><small>{site.region}{site.simulated && ", simulation"}</small></td>
       <td><span className="gw-state"><i data-colour={tone} aria-hidden />{state}</span></td>
+      <td>{site.rating === null ? <span className="muted">Not known</span> : <><b>{Math.round(site.rating)}</b> <span className="muted">of 100</span></>}</td>
       <td>{n(sample?.login)}</td><td>{n(sample?.denied)}</td><td>{n(sample?.ssh)}</td><td>{n(sample?.blocked)}</td><td className="fl-wrap">{sample?.changed == null || sample.suspicious == null ? n(null) : sample.changed + sample.suspicious === 0 ? "None" : <b className="sg-attention">{[[sample.suspicious, "suspicious program"], [sample.changed, "changed file"]].flatMap(([v, name]) => v ? [`${v} ${name}${v === 1 ? "" : "s"}`] : []).join(", ")}</b>}</td>
       <td>{sample?.firewall === "drop" ? "Blocks by default" : sample?.firewall === "changed" ? <b>Changed</b> : <span className="muted">Not known</span>}</td>
       <td><ChevronDown size={17} data-open={more} aria-hidden /></td>
     </tr>
-    {more && <tr className="gw-more"><td colSpan={9}><div>
+    {more && <tr className="gw-more"><td colSpan={10}><div>
       <div className="fl-actions">{!!site.steps.length && !advice && <button disabled={busy} className="fl-btn fl-primary" onClick={review}>{busy ? "Checking…" : local ? "Put checks in order" : "Show checklist"}</button>}<button className="fl-btn" onClick={open}>Open hotel</button></div>
       {site.findings.map((f) => <p key={f.title} className="sg-attention"><b>{f.severity === "critical" ? "Urgent" : "Review"}:</b> {f.title}</p>)}
       {!!site.faults.length && <p>Services with a problem: {site.faults.map((s) => s.id + " (" + s.state + ")").join(", ")}</p>}
@@ -60,7 +61,7 @@ function Review({ site, call, local, open }: { site:Site; call:Client; local:boo
   </tbody>;
 }
 
-const VIEWS: View[] = [{ id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] }];
+const VIEWS: View[] = [{ id: "rating", label: "Average security rating", lines: [["Rating", "rating"]] }, { id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] }];
 /** Hotels on one page, as the hub sends them. */
 const SIZE = 50;
 export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>void}) {
@@ -88,7 +89,7 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
   return <>
     <header className="cx-head fl-flex"><div><h1>Security</h1><p>The last five minutes at each hotel. A high number needs a look. It does not prove a break-in.</p></div>
       <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button></header>
-    <TrendPanel title="Threats at all hotels" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
+    <TrendPanel title="Security at all hotels" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
     <section className="fl-panel">
       <div className="fl-tools">
         <div className="fl-actions" role="group" aria-label="Show">{([["all", "All", data?.total], ["review", "To review", data?.review], ["missing", "Not complete", data?.missing]] as const).map(([key, title, count]) =>
@@ -96,7 +97,7 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
         <label className="fl-search"><input type="search" aria-label="Search security reports" placeholder="Hotel name, ID or region" maxLength={100} value={q} onChange={(e) => { search(e.target.value); go(1); }} /></label>
       </div>
       {error ? <p className="fl-empty" role="alert">Security reports are unavailable. Refresh to retry.</p> : !data ? <p className="fl-empty">Checking reports…</p> : !data.rows.length ? <p className="fl-empty">No matching hotels.</p>
-        : <div className="fl-scroll"><table><thead><tr>{["Hotel", "State", "Failed sign-ins", "Denied actions", "SSH failures", "Devices blocked", "On the server", "Firewall"].map((h) => <th key={h}>{h}</th>)}<th aria-label="Details" /></tr></thead>
+        : <div className="fl-scroll"><table><thead><tr>{["Hotel", "State", "Rating", "Failed sign-ins", "Denied actions", "SSH failures", "Devices blocked", "On the server", "Firewall"].map((h) => <th key={h}>{h}</th>)}<th aria-label="Details" /></tr></thead>
           {data.rows.map((site) => <Review key={site.id + JSON.stringify([site.steps, site.faults, site.findings, site.partial])} site={site} local={data.local} call={call} open={() => showHotel(site.id)} />)}</table></div>}
       {data && (page > 1 || data.matched > SIZE) && <footer className="fl-flex fl-pager"><span>{((page - 1) * SIZE + 1).toLocaleString()} to {Math.min(page * SIZE, data.matched).toLocaleString()} of {data.matched.toLocaleString()}</span><div>
         <button className="fl-btn" disabled={page === 1} onClick={() => go(page - 1)}>Previous</button>

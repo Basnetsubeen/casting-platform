@@ -100,7 +100,7 @@ export class Inspector {
     this.opener = new Opener(runner, path.join(opts.stateDir, "tls"), opts.now);
     this.countries = new Countries(countriesFile(opts.stateDir), opts.now, opts.registry ?? (async () => { throw Error("no address is set for it"); }), opts.leastBlocks);
     this.safeSearch = new SafeSearch(opts.namesDir ?? path.join(opts.stateDir, "names"), opts.resolve ?? (async () => []), () => this.runner.run("systemctl", ["kill", "-s", "HUP", "dnsmasq"]));
-    this.flows = new Traffic(runner, opts.now);
+    this.flows = new Traffic(runner, opts.now, (ip) => this.countries.of(ip));
     this.queues = Math.min(8, Math.max(1, Math.floor(opts.cpus / 2)));
   }
 
@@ -329,6 +329,7 @@ export class Inspector {
     }) };
   }
   traffic() { return { on: this.policy.traffic, ...this.flows.view(this.state.traffic) }; }
+  trafficHours(after: number) { return { rows: this.policy.traffic ? this.flows.hours(this.state.traffic, after) : [] }; }
   /** Every 30 seconds while staff want traffic counted. */
   async measure() { if (this.measuring) await this.flows.sample(this.state.traffic, this.networks); }
 
@@ -399,6 +400,8 @@ export class Inspector {
       this.state.isolated = this.state.isolated.filter((d) => d.until > this.opts.now());
       if (before !== this.state.isolated.length) await this.save();
     });
+    // Traffic is measured by country too, but nobody waits for that list.
+    if (this.policy.traffic && !this.policy.countries.length && this.countries.due) void this.countries.refresh();
     if (this.policy.countries.length && this.countries.due && (await this.countries.refresh())) await this.serial(() => this.apply());
     const now = this.opts.now();
     if (this.policy.threats !== "off" && now - (this.state.rules.updated ?? 0) > DAY && now - this.lastTry > HOUR) await this.updateRules();

@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useCastSessions } from "../../hooks/useCastSessions";
-import { dm, timeAgo, useDevices, type DeviceEvent } from "../../hooks/useDeviceManager";
+import { timeAgo, useDevices } from "../../hooks/useDeviceManager";
 import { useSystemInfo } from "../../hooks/useSystemInfo";
 import { hrefOf, pagesFor } from "../../lib/products";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -14,6 +14,8 @@ import type { SessionRow } from "../wifi/shared";
 import { TrendPanel, useDay, type View } from "../charts";
 import { facts } from "../rooms/Board";
 import { inTrouble, Tile, Trouble, usePoll } from "./bits";
+import { Events } from "./Timeline";
+import type { HotelEvent } from "../../lib/events";
 import RoomWall, { type WallRoom } from "./RoomWall";
 import { uptime } from "./content";
 
@@ -33,8 +35,7 @@ export default function Home() {
   const { sessions, error: castError } = useCastSessions(system ? token : null);
   const { info, error: down } = useSystemInfo(system ? token : null);
   const online = usePoll<SessionRow[]>(wifi ? "/api/wifi/sessions?active=1" : null);
-  const [events, setEvents] = useState<DeviceEvent[]>();
-  useEffect(() => { if (token && see) dm<DeviceEvent[]>(token, "/events?limit=8").then(setEvents, () => setEvents([])); }, [token, see]);
+  const start = useMemo(() => Math.floor(Date.now() / 3_600_000) * 3_600_000, []), log = usePoll<{ events: HotelEvent[]; missing: string[] }>(system ? `/api/ops/timeline?from=${start - 24 * 3_600_000}&to=${start + 24 * 3_600_000}` : null, 30_000);
   const bad = devices.filter(inTrouble).length, up = devices.filter((d) => d.state.status === "online").length, n = (v: number) => error ? null : loaded ? v : undefined;
   const router = useRouter(), day = useDay(system)?.series;
   const wall = useMemo(() => {
@@ -45,7 +46,6 @@ export default function Home() {
       return { id: room, room, state: tone ?? (app ? "on" : own.every((d) => d.state.status === "unknown") ? "none" : "ok"), text: tone ? lines[0].replace("Chromecast ", "Cast ").replace("has a problem", "problem") : app ? app.title : own.every((d) => d.state.status === "unknown") ? "Not checked" : lines[0] ?? "Working" };
     });
   }, [devices]);
-  const names = new Map(devices.map((d) => [d.id, d.name]));
   return <>
     <header className="cx-head"><h1>Overview</h1><p>{see || system ? "What is working in this hotel, and what needs someone now." : `Signed in as ${user?.displayName}, ${user?.roleLabel}.`}</p></header>
     <div className="kpis">
@@ -58,8 +58,7 @@ export default function Home() {
     {system && <TrendPanel title="The hotel over time" views={VIEWS} />}
     {see && !!wall.length && <Panel title="Every room" note={`${wall.filter((r) => r.state === "on").length} casting, ${wall.filter((r) => r.state === "warn" || r.state === "bad").length} need attention. A TV that is switched off is normal.`} action={<Link className="btn btn-sm" href="/rooms/board">Room board</Link>}><div className="wall-scroll"><RoomWall rooms={wall} open={(room) => router.push("/rooms/board?room=" + encodeURIComponent(room))} empty="" /></div></Panel>}
     {see && <div className="overview-grid"><Trouble devices={devices} loaded={loaded} error={error} more="/rooms/devices?status=attention" />
-      <Panel title="Recent activity" action={<Link className="btn btn-sm" href="/rooms/activity">See all</Link>}><div style={{ padding: "0 20px" }}>{!events?.length ? <div className="empty">{events ? "Nothing yet." : "Loading…"}</div> : <ul className="events">{events.map((e) => <li key={e.id} style={{ gridTemplateColumns: "72px 1fr" }}><span className="muted">{timeAgo(e.at)}</span>
-        <span className={e.level === "warn" ? "ev-warn" : e.level === "error" ? "ev-error" : undefined}>{e.deviceId && names.has(e.deviceId) && <strong>{names.get(e.deviceId)}: </strong>}{e.message}</span></li>)}</ul>}</div></Panel></div>}
+      {system && <Panel title="What happened today" note={log?.missing.length ? "Not included: " + log.missing.join(", ") + "." : undefined} action={<Link className="btn btn-sm" href="/system/timeline">See all</Link>}>{log?.events.length ? <Events events={log.events.slice(0, 8)} /> : <div className="empty">{log === null ? "This can’t be read right now." : log ? "Nothing yet." : "Loading…"}</div>}</Panel>}</div>}
     {!see && !system && !wifi && <div className="cx-products">{pagesFor(can).map((p) => <section key={p.id} className="panel"><Link href={hrefOf(p, p.groups[0].pages[0])}><Icon name={p.icon} size={20} /><strong>{p.label}</strong></Link>
       <ul>{p.groups.flatMap((g) => g.pages).filter((v) => v.id).slice(0, 5).map((v) => <li key={v.id}><Link href={hrefOf(p, v)}>{v.label}</Link></li>)}</ul></section>)}</div>}
   </>;

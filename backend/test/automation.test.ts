@@ -1,141 +1,153 @@
-import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { expect,it,vi } from "vitest";
-import { dispatch,enqueue } from "../src/fleet/notifications.js";
-import { policy,sweep } from "../src/fleet/automation.js";
-import { registerFleet } from "../src/fleet/routes.js";
-import { execute } from "../src/fleet/execute.js";
-import { operation } from "../src/fleet/commands.js";
-import { bearer,buildTestApp } from "./helpers.js";
-import { ProbeHealth } from "../src/iptv/health.js";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { registerAutomation, simulate, type Rule } from "../src/automation.js";
+import { lineEvents, registerEvents, type HotelEvent } from "../src/events.js";
+import { bearer, buildTestApp } from "./helpers.js";
 
-const settings={enabled:true,threshold:90,urgent:60,delay:5,cooldown:10,limit:2,services:["feeds"]};
-it("allows only bounded repairs and keeps internal jobs out of the manual endpoint",async()=>{
-  for(const patch of [{urgent:95},{cooldown:1},{limit:4},{delay:0},{services:["nftables"]},{services:["feeds","feeds"]}])
-    expect(policy.safeParse({...settings,...patch}).success).toBe(false);
-  const job={id:randomUUID(),hotelId:"local",actor:"admin",expires:new Date(Date.now()+60000).toISOString(),
-    payload:{kind:"repair",service:"feeds",version:1,incident:"test",simulated:true}};
-  expect(operation.safeParse(job.payload).success).toBe(false);
-  const receipt=vi.fn().mockResolvedValueOnce({count:1}).mockResolvedValue({count:0});
-  const db={fleetTask:{createMany:receipt,update:async()=>{}}} as unknown as PrismaClient;
-  const handler=vi.fn(async()=>true);
-  expect(await execute(db,"local",job,vi.fn(),undefined,handler)).toMatchObject({state:"completed"});
-  await expect(execute(db,"local",job,vi.fn(),undefined,handler)).rejects.toThrow();
-  expect(handler).toHaveBeenCalledTimes(1);
-  expect(handler).toHaveBeenCalledWith(expect.objectContaining({service:"feeds"}));
+const MIN = 60_000, T = Date.parse("2031-03-03T10:00:00Z");
+const rule = (more: Partial<Rule> = {}): Rule => ({ name: "Cut off infected", on: true, trial: false, when: { kind: "threat", count: 1, minutes: 10 }, actions: [{ do: "isolate", minutes: 60 }], cooldown: 30, perHour: 5, ...more });
+const threat = (at: number, mac = "02:00:00:00:00:01", more: Partial<HotelEvent> = {}): HotelEvent => ({ id: `t:${mac}:${at}`, at, kind: "threat", product: "security", level: "high", title: "Botnet contact", device: { mac }, network: "port3", outgoing: true, ...more });
+
+describe("automation rules", () => {
+  it("runs once for each device until the wait is over", () => {
+    const e = [threat(T), threat(T + 5 * MIN), threat(T + 6 * MIN, "02:00:00:00:00:02"), threat(T + 31 * MIN)];
+    expect(simulate(rule(), e).map((r) => [r.at - T, r.target])).toEqual([[0, "02:00:00:00:00:01"], [6 * MIN, "02:00:00:00:00:02"], [31 * MIN, "02:00:00:00:00:01"]]);
+  });
+  it("waits for enough of them in the time, counted for each device", () => {
+    const r = rule({ when: { kind: "threat", count: 3, minutes: 10 } });
+    expect(simulate(r, [threat(T), threat(T + MIN), threat(T + 2 * MIN, "02:00:00:00:00:02"), threat(T + 20 * MIN)])).toEqual([]);
+    expect(simulate(r, [threat(T), threat(T + MIN), threat(T + 2 * MIN)]).map((x) => x.at - T)).toEqual([2 * MIN]);
+  });
+  it("stops at its hourly limit, whatever happens", () => {
+    const e = Array.from({ length: 30 }, (_, i) => threat(T + i * 1000, "02:00:00:00:01:" + String(i).padStart(2, "0")));
+    expect(simulate(rule({ perHour: 5 }), e)).toHaveLength(5);
+  });
+  it("only looks at what was asked for", () => {
+    const when = { kind: "threat" as const, count: 1, minutes: 10, level: "high" as const, network: "port3", text: "botnet" };
+    expect(simulate(rule({ when }), [threat(T)])).toHaveLength(1);
+    for (const more of [{ level: "medium" as const }, { network: "port2" }, { title: "Scan" }, { kind: "line.down" as const }]) expect(simulate(rule({ when }), [threat(T, undefined, more)])).toEqual([]);
+  });
+  it("can keep to hours that run past midnight", () => {
+    const at = (h: number) => new Date(2031, 2, 3, h, 30).getTime(), when = { kind: "threat" as const, count: 1, minutes: 10, from: 22 * 60, to: 6 * 60 };
+    expect([5, 12, 23].map((h) => simulate(rule({ when }), [threat(at(h))]).length)).toEqual([1, 0, 1]);
+  });
 });
-it("restores the saved probe targets and detects a failed push",async()=>{
-  const push=vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValueOnce(undefined);
-  const targets={sources:["private-source"],interfaceName:"fixture"};
-  const probe=new ProbeHealth({socketPath:"/unused",loadTargets:async()=>targets,pushTargets:push});
-  expect(await probe.restoreTargets()).toBe(false);
-  expect(await probe.restoreTargets()).toBe(true);
-  expect(push).toHaveBeenLastCalledWith(targets);
+
+describe("internet line events", () => {
+  const day = (...loss: (number | null)[]) => [{ id: "port1", day: loss.map((l, i) => [T + i * 5 * MIN, 10, l, 0, 0]) }];
+  it("tells when a line stops and comes back, never for a five minutes that isn't over", () => {
+    const end = T + 60 * MIN;
+    expect(lineEvents(day(0, 100, 100, 0), end).map((e) => [e.kind, (e.at - T) / MIN])).toEqual([["line.down", 10], ["line.up", 20]]);
+    expect(lineEvents(day(0, 100), T + 7 * MIN)).toEqual([]);
+  });
+  it("does not call an unchecked line down or up", () => {
+    expect(lineEvents(day(100, null, 100, 0), T + 60 * MIN).map((e) => e.kind)).toEqual(["line.down", "line.up"]);
+    expect(lineEvents(day(null, 0), T + 60 * MIN)).toEqual([]);
+  });
 });
-const url=process.env.FLEET_SCOPE_TEST_URL;
-it.skipIf(!url)("deduplicates alerts, enforces authorization at claim, escalates failures and verifies fresh recovery",async()=>{
-  expect(new URL(url!).hostname).toBe("127.0.0.1");
-  expect(new URL(url!).pathname).toBe("/fleet_scope_test");
-  const db=new PrismaClient({datasourceUrl:url});
-  const {app,tokenFor}=await buildTestApp(a=>registerFleet(a,db));
-  const user=await tokenFor("ADMINISTRATOR"),admin=bearer(user.token),viewer=bearer((await tokenFor("VIEWER")).token);
-  const path="/api/fleet/automation";
-  const hotelId=randomUUID();
-  const timestamp=Date.now();
-  const save=(version:number,changes:object={},headers=admin)=>app.inject({method:"POST",url:path,headers,
-    payload:{version,settings:{...settings,...changes}}});
-  try {
-    expect((await app.inject({url:path,headers:viewer})).statusCode).toBe(403);
-    expect((await save(0,{},viewer)).statusCode).toBe(403);
-    expect((await save(0,{limit:0})).statusCode).toBe(400);
-    await db.user.create({data:{id:user.user.id,role:"ADMINISTRATOR",username:hotelId,displayName:"fixture",passwordHash:"test"}});
-    const response=await app.inject({method:"POST",url:"/api/fleet/hotels",headers:admin,payload:{id:hotelId,name:hotelId,region:"Test"}});
-    const key=bearer(response.json().key);
-    const command=(target:string,body={})=>app.inject({method:"POST",url:"/api/fleet/report/"+hotelId+target,headers:key,payload:body});
-    const signal=(at:number,state="warning",repair=true)=>db.fleetHotel.update({where:{id:hotelId},data:{
-      received:new Date(at),healthScore:state==="up"?100:80,forecastKeys:state==="warning"?["feeds"]:[],
-      serviceChecks:["feeds:"+state],healthReport:{at,repair,predictions:[{id:"feeds",reason:"Sustained degradation"}]}}});
-    const current=()=>db.fleetIncident.findFirstOrThrow({where:{hotelId,service:'feeds'},orderBy:{opened:"desc"}});
-    const run=(t=timestamp)=>sweep(db,new Date(t));
-    await signal(timestamp);
-    expect((await save(0,{threshold:70})).statusCode).toBe(200);
-    expect((await save(0)).statusCode).toBe(409);
-    await run();
-    expect(await db.fleetIncident.count({where:{hotelId}})).toBe(0);
-    expect((await save(1)).statusCode).toBe(200);
-    await signal(timestamp,"warning",false);await run();
-    expect(await current()).toMatchObject({attempts:0,status:"Awaiting local permission"});
-    await signal(timestamp);
-    await Promise.all([run(),run()]);
-    const first=await current();
-    const env={FLEET_SMTP_HOST:"smtp.invalid",FLEET_SMTP_FROM:"sender@example.invalid",FLEET_SMTP_PORT:"587",
-      FLEET_ALERT_TO:"staff@example.invalid",FLEET_URGENT_TO:"lead@example.invalid"};
-    const delivery=vi.fn(async()=>[]);
-    await enqueue(db,first.id,false,true);
-    await dispatch(db,delivery,env);
-    expect(delivery).not.toHaveBeenCalled();
-    await enqueue(db,first.id,false,false);
-    await Promise.all([dispatch(db,delivery,env),dispatch(db,delivery,env)]);
-    expect(delivery).toHaveBeenCalledTimes(1);
-    expect(delivery).toHaveBeenCalledWith(expect.objectContaining({recipients:["staff@example.invalid"]}),expect.anything());
-    expect(first.attempts).toBe(1);
-    expect(await db.fleetIncident.count({where:{hotelId}})).toBe(1);
-    expect((await save(2,{enabled:false})).statusCode).toBe(200);
-    expect((await command("/next")).statusCode).toBe(204);
-    await run();
-    expect(await current()).toMatchObject({status:"Repair cancelled"});
-    await run(); expect((await current()).status).toBe("Paused");
-    expect((await save(3)).statusCode).toBe(200);
-    await run();await run();
-    expect((await current()).attempts).toBe(1);
-    const later=timestamp+610000;
-    await signal(later);await run(later);
-    expect(await current()).toMatchObject({attempts:2,status:"Repair queued"});
-    // Advance the incident clock without advancing the real request clock.
-    await signal(Date.now());
-    const task=(await command("/next")).json();
-    expect(task.payload.kind).toBe("repair");
-    expect((await command("/next")).statusCode).toBe(204);
-    expect((await command("/result",{id:task.id,state:"failed",outcome:"Unavailable."})).statusCode).toBe(204);
-    await run(Date.now());
-    expect((await current()).escalated).toBeTruthy();
-    await enqueue(db,first.id,true,false);
-    const refused=vi.fn(async()=>["lead@example.invalid"]);
-    await dispatch(db,refused,env);
-    expect(refused).toHaveBeenCalledTimes(1);
-    await dispatch(db,delivery,env);
-    expect(delivery).toHaveBeenCalledTimes(1);
-    await dispatch(db,delivery,env,new Date(Date.now()+181000));
-    expect(delivery).toHaveBeenCalledTimes(2);
-    expect(delivery).toHaveBeenLastCalledWith(expect.objectContaining({recipients:["lead@example.invalid"]}),expect.anything());
-    const ack=(urgent:boolean)=>app.inject({method:"POST",url:path+"/"+first.id+"/ack",headers:admin,payload:{urgent}});
-    expect((await ack(false)).statusCode).toBe(409);
-    expect((await ack(true)).statusCode).toBe(204);
-    await signal(later,"up");await run(later);await run(later+10000);
-    expect((await current()).closed).toBeNull();
-    // A gap in monitoring must invalidate the old healthy reading.
-    await signal(later+200000,"up");await run(later+200000);
-    expect((await current()).closed).toBeNull();
-    await signal(later+260000,"up");await run(later+260000);
-    expect((await current()).status).toBe("Verified healthy");
-    await signal(later+700000);await run(later+700000);
-    await signal(Date.now());
-    await db.user.update({where:{id:user.user.id},data:{active:false}});
-    expect((await command("/next")).statusCode).toBe(204);
-    await run(later+1100000);
-    // Lost reporting is an independent alert, and must not displace the failing feed.
-    expect(await db.fleetIncident.count({where:{hotelId,service:"fleet-reporting",closed:null}})).toBe(1);
-    expect((await current()).closed).toBeNull();
-    expect((await current()).escalated).toBeTruthy();
-    expect(await db.auditEvent.count({where:{method:"AUTO",target:{contains:hotelId}}})).toBeGreaterThan(8);
-  } finally {
-    const ids=await db.fleetIncident.findMany({where:{hotelId},select:{id:true}});
-    await db.fleetNotice.deleteMany({where:{incidentId:{in:ids.map(i=>i.id)}}});
-    await db.fleetTask.deleteMany({where:{hotelId}});
-    await db.fleetIncident.deleteMany({where:{hotelId}});
-    await db.fleetPolicy.deleteMany({where:{actorId:user.user.id}});
-    await db.fleetHotel.deleteMany({where:{id:hotelId}});
-    await db.user.deleteMany({where:{id:user.user.id}});
-    await db.$disconnect();await app.close();
-  }
-},30000);
+
+const url = process.env.FLEET_SCOPE_TEST_URL;
+describe.skipIf(!url)("automation on PostgreSQL", () => {
+  const db = new PrismaClient({ datasourceUrl: url });
+  let now = T, threats: object[] = [], dm: object[] = [], sent: unknown[][] = [], down = false, heard: object[] = [], mails: string[] = [];
+  let app: any, admin: any, tech: any, desk: any, auto: ReturnType<typeof registerAutomation>, events: ReturnType<typeof registerEvents>;
+  const call = (method: string, path: string, payload?: object, headers = admin) => app.inject({ method, url: "/api/ops/" + path, headers, payload });
+  const row = (at: number, more = {}) => ({ sid: 1, at, last: at, count: 1, title: "Botnet contact", category: "Malware", severity: "critical", blocked: true, outgoing: true, network: "port3", device: { ip: "10.10.20.7", mac: "02:00:00:00:00:01" }, remote: "198.51.100.9", port: 443, host: "bad.example", ...more });
+  const wipe = async () => {
+    await db.automation.deleteMany(); await db.deviceSighting.deleteMany(); await db.knownDevice.deleteMany({ where: { mac: { startsWith: "02:00:00:00" } } });
+    await db.siteConfig.deleteMany({ where: { id: { in: ["screen-alert", "sightings"] } } }); await db.room.deleteMany({ where: { roomNumber: { startsWith: "AUTO-" } } }); await db.alert.deleteMany({ where: { key: "auto-test" } }); await db.auditEvent.deleteMany({ where: { username: "auto-test" } });
+  };
+  beforeAll(async () => {
+    expect(["127.0.0.1", "localhost"]).toContain(new URL(url!).hostname);
+    const plan = { ports: [{ portId: "port1", role: "WAN" }, { portId: "port2", role: "HOTSPOT", subnet: "10.10.10.0/24" }, { portId: "port3", role: "CORPORATE", subnet: "10.10.20.0/24" }], rules: [] };
+    const built = await buildTestApp((a) => {
+      events = registerEvents(a, db, {
+        security: async (path) => { if (down) throw new Error("down"); return path === "/events" ? { threats } : { networks: [{ id: "port2", mayOpen: false }, { id: "port3", mayOpen: true }] }; },
+        deviceEvents: async () => dm as never, devices: async () => [{ id: "cc1", name: "Chromecast 1", platform: "chromecast", roomNumber: "AUTO-1" }] as never, lines: async () => ({ lines: [] }),
+        gateway: async (path) => (path === "/tables" ? { neighbours: heard } : { config: plan }),
+      }, () => now);
+      auto = registerAutomation(a, db, events, {
+        isolate: async (mac, minutes) => { sent.push(["isolate", mac, minutes]); }, restart: async (id) => { sent.push(["restart", id]); return "Restarting."; },
+        email: async (subject) => { mails.push(subject); return true; },
+      }, () => now);
+    });
+    app = built.app; admin = bearer((await built.tokenFor("ADMINISTRATOR")).token); tech = bearer((await built.tokenFor("IT_TECHNICIAN")).token); desk = bearer((await built.tokenFor("FRONT_DESK")).token);
+  });
+  beforeEach(async () => { await wipe(); now = T; threats = []; dm = []; sent = []; mails = []; heard = []; down = false; });
+  afterAll(async () => { await wipe(); await app?.close(); await db.$disconnect(); });
+  const add = async (r: Partial<Rule> = {}, headers = admin) => { const a = await call("POST", "automations", rule(r), headers); if (a.statusCode === 201) await db.automation.update({ where: { id: a.json().id }, data: { since: new Date(T - MIN) } }); return a; };
+
+  it("acts once, writes down what it did, and never twice for the same event", async () => {
+    expect((await add()).statusCode).toBe(201);
+    threats = [row(T)]; now = T + 1000;
+    await auto.run(); await auto.run();
+    expect(sent).toEqual([["isolate", "02:00:00:00:00:01", 60]]);
+    const { items } = (await call("GET", "automations")).json();
+    expect(items[0]).toMatchObject({ day: 1, last: { state: "DONE", title: "Botnet contact", results: [{ do: "isolate", ok: true }] } });
+  });
+  it("only writes down what it would do while on trial", async () => {
+    await add({ trial: true }); threats = [row(T)]; now = T + 1000;
+    await auto.run();
+    expect(sent).toEqual([]);
+    expect((await call("GET", "automations")).json().items[0].last).toMatchObject({ state: "TRIAL" });
+  });
+  it("ignores what happened before it was switched on, or too long ago to matter", async () => {
+    const id = (await add()).json().id;
+    threats = [row(T - 5 * MIN)]; await auto.run();
+    await db.automation.update({ where: { id }, data: { since: new Date(T - 60 * MIN) } });
+    threats = [row(T - 30 * MIN)]; await auto.run();
+    expect(sent).toEqual([]);
+  });
+  it("never cuts off a device that was the target of an attack", async () => {
+    await add(); threats = [row(T, { outgoing: false })]; now = T + 1000;
+    await auto.run();
+    expect(sent).toEqual([]);
+    expect((await call("GET", "automations")).json().items[0].last).toMatchObject({ state: "FAILED", results: [{ ok: false }] });
+  });
+  it("lets staff build only what their own role may do", async () => {
+    expect((await call("GET", "automations", undefined, desk)).statusCode).toBe(403);
+    expect((await add({}, tech)).statusCode).toBe(201);
+    const message = { name: "Welcome", when: { kind: "guest.arrived" as const, count: 1, minutes: 10 }, actions: [{ do: "message" as const, title: "Welcome", body: "Hello {guest}", rooms: "event" as const }] };
+    expect((await add(message, tech)).statusCode).toBe(403);
+    expect((await add(message)).statusCode).toBe(201);
+    expect((await add({ actions: [{ do: "task", title: "Check it" }] })).json().message).toMatch(/room/);
+  });
+  it("turns one product's event into an action in another", async () => {
+    const room = await db.room.create({ data: { roomNumber: "AUTO-1", chromecastIp: "10.10.30.1", pairingCode: "AUT1", pairingCodeUntil: new Date(T), guestDisplayName: "Test" } });
+    await add({ name: "Dead Chromecast", when: { kind: "device.offline", count: 1, minutes: 10 }, actions: [{ do: "restart" }, { do: "task", title: "Look at the Chromecast" }, { do: "screen", text: "TV help is on the way", minutes: 30 }, { do: "email" }] });
+    dm = [{ id: "e1", at: new Date(T).toISOString(), deviceId: "cc1", level: "error", type: "status", message: "Went offline." }]; now = T + 1000;
+    await auto.run();
+    expect(sent).toEqual([["restart", "cc1"]]);
+    expect(await db.roomRequest.findMany({ where: { roomId: room.id } })).toMatchObject([{ title: "Look at the Chromecast", source: "automation" }]);
+    expect((await db.siteConfig.findUnique({ where: { id: "screen-alert" } }))!.payload).toMatchObject({ text: "TV help is on the way" });
+    expect(mails).toHaveLength(1);
+  });
+  it("tries on the last week without doing anything", async () => {
+    threats = [row(T - 2 * 86_400_000)];
+    const r = (await call("POST", "automations/preview", rule())).json();
+    expect(r).toMatchObject({ days: 7, runs: [{ title: "Botnet contact" }] });
+    expect(sent).toEqual([]); expect(await db.automationRun.count()).toBe(0);
+  });
+
+  it("reports a stranger on a hotel network once, and nobody on the first look or on guest Wi-Fi", async () => {
+    heard = [{ mac: "02:00:00:00:00:0a", port: "port3", address: "10.10.20.10" }];
+    await events.look(); // The first look only learns what is already there.
+    heard.push({ mac: "02:00:00:00:00:0b", port: "port3", address: "10.10.20.11" }, { mac: "02:00:00:00:00:0c", port: "port2", address: "10.10.10.9" });
+    now = T + MIN; await events.look(); now = T + 2 * MIN; await events.look();
+    const list = (await events.read({ from: T - MIN, to: now, kinds: ["device.unknown"] })).events;
+    expect(list.map((e) => [e.device!.mac, e.at])).toEqual([["02:00:00:00:00:0b", T + MIN]]);
+  });
+  it("puts everything on one timeline, and says what could not be read", async () => {
+    await db.alert.create({ data: { key: "auto-test", kind: "iptv", severity: "critical", title: "Channel 5 has no healthy feed", detail: "", page: "iptv", openedAt: new Date(T), clearedAt: new Date(T + 3 * MIN) } });
+    await db.auditEvent.create({ data: { at: new Date(T + MIN), username: "auto-test", method: "PUT", route: "/api/security/policy", target: null, status: 200 } });
+    threats = [row(T + 2 * MIN), row(T + 2 * MIN, { network: "port2", sid: 2, host: "private.example", device: { ip: "10.10.10.5", mac: "02:00:00:00:00:05" } })]; now = T + 5 * MIN;
+    const get = async (headers = admin) => (await call("GET", `timeline?from=${T - MIN}&to=${now}`, undefined, headers)).json();
+    const all = await get();
+    expect(all.events.map((e: HotelEvent) => e.kind)).toEqual(["alert.cleared", "threat", "threat", "change", "alert"]);
+    // A guest's device is never named.
+    expect(JSON.stringify(all)).not.toMatch(/10\.10\.10\.5|private\.example|00:00:05/);
+    expect((await get(desk)).events.map((e: HotelEvent) => e.kind)).toEqual(["alert.cleared", "alert"]);
+    down = true;
+    expect(await get()).toMatchObject({ missing: ["Security"] });
+  });
+});

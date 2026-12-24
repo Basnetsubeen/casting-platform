@@ -65,12 +65,13 @@ it.skipIf(!url)("limits security reports and model review by role and brand and 
     const create=await app.inject({method:"POST",url:"/api/fleet/hotels",headers:bearer(admin.token),
       payload:{id,name:"Security QA",region:"APAC",brand:"Sofitel"}});
     const report=await app.inject({method:"POST",url:"/api/fleet/report/"+id,headers:bearer(create.json().key),
-      payload:{version:1,captured:new Date().toISOString(),security:{...sample,at:Date.now()},rooms:[],controls:[],devices:[]}});
+      payload:{version:1,captured:new Date().toISOString(),security:{...sample,at:Date.now()},usage:{at:Date.now(),values:{rating:63}},rooms:[],controls:[],devices:[]}});
     expect(report.statusCode).toBe(204);
     expect(report.headers["x-fleet-security"]).toBe("1");
     expect((await check(viewer.token)).statusCode).toBe(403);
     const hotel=await app.inject({url:base+id,headers:bearer(viewer.token)});
     expect(hotel.json().healthReport).not.toHaveProperty("security");
+    expect((await check(tech.token)).json().rows[0].rating).toBe(63);
     await store.update(tech.user.id,{fleetBrands:["Mantra"]});
     expect((await check(tech.token)).json().total).toBe(0);
     expect((await review({})).statusCode).toBe(404);

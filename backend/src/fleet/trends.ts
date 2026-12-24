@@ -14,9 +14,17 @@ export type Usage = z.infer<typeof usage>;
 const NAMES = ["score", "delay", ...METRICS] as const;
 type Name = (typeof NAMES)[number];
 /** How to combine hotels: a total, except where a total means nothing. */
-const MEAN = new Set<Name>(["score", "delay"]);
+const MEAN = new Set<Name>(["score", "delay", "rating"]);
 const RANGES = { "24h": [24, 1], "7d": [168, 1], "30d": [720, 3], "60d": [1440, 6] } as const;
 const col = (n: Name) => Prisma.raw(`"values"[${NAMES.indexOf(n) + 1}]`);
+
+/** Each hotel's newest security rating, unless it is over two hours old. */
+export async function latestRatings(db: PrismaClient, ids: string[], now: number) {
+  if (!ids.length) return new Map<string, number | null>();
+  const rows = await db.$queryRaw<{ id: string; v: number | null }[]>`SELECT DISTINCT ON ("hotelId") "hotelId" AS id, ${col("rating")}::float8 AS v FROM "FleetSample"
+    WHERE "hotelId" IN (${Prisma.join(ids)}) AND "at">${new Date(now - 2 * HOUR)} ORDER BY "hotelId","hour" DESC`;
+  return new Map(rows.map((r) => [r.id, r.v]));
+}
 
 /** One row an hour, holding the newest reading in it. A report that brings nothing new writes nothing. */
 export async function saveUsage(tx: Prisma.TransactionClient, id: string, u: Usage, hub: { score: number | null; delay: number | null }, simulated: boolean) {

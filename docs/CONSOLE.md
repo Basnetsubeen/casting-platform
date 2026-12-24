@@ -12,9 +12,9 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **TV and IPTV** | TVs, rooms, channels, channel packages, what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | Service areas, sign-in pages, plans, access codes, room charges, promotions, guest devices, allowed devices, reports |
-| **Security** | Policies, address lists, protection, countries and search, signatures, downloads, SSL inspection, live traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, static routes, DNS, test and capture, change history |
-| **System** | Monthly report, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
+| **Security** | Rating, policies, address lists, protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
+| **Network** | Live map, connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, static routes, DNS, test and capture, change history |
+| **System** | Monthly report, what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
 
@@ -27,6 +27,28 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 **Casting → Live** shows every room and the app each Chromecast has open, within about a second. Staff can change the volume, mute or stop it. Titles and guests are never shown.
 
 **Casting → Rules** sets which apps guests may cast, a volume limit, quieter nights and how long an app may stay open. Groups of rooms can have rules of their own. A Chromecast can't refuse an app, so one that isn't allowed closes about a second after it opens. At checkout, whatever is still cast is closed.
+
+### What happened
+
+**System → What happened** puts security, internet, TV, casting, guests and staff on one line of time, up to 31 days back. Each person sees only what their role allows. It names any source it couldn't read. A guest's device is never shown.
+
+### Automations
+
+**System → Automations** joins the products: when something happens in one, act in another. They run in the hotel, so they work without the internet.
+
+| When | Then |
+|---|---|
+| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off for a while, restart it, show a message on lobby screens, message guests, add a job for staff, or email the alert list |
+
+- New ones start on trial. They write down what they would do and do nothing. **Try it on the last 7 days** shows what would have happened.
+- Each has a wait before repeating and an hourly limit. One device is restarted at most every six hours.
+- A device under attack is never cut off, only one that causes the trouble.
+- Nobody can add an action that their own role doesn't allow. Automations never change network settings or retune TVs.
+- What they did is kept for 90 days.
+
+### Live map
+
+**Network → Overview** draws the internet lines, this device and every network. Links are as wide as their traffic. Move **Look back** to see the network at any five minutes of the last day, with what happened then. Traffic for each network needs **Security → Traffic → Live** switched on.
 
 ### Monthly report
 
