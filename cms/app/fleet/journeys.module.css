@@ -24,15 +24,6 @@
   color: var(--muted);
   font-size: 13px;
 }
-.tag {
-  display: block;
-  margin-bottom: 6px;
-  color: #122b67;
-  font-size: 12px;
-  font-weight: 750;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
 .view .demo {
   background: #fff3dd;
   color: #76450e;

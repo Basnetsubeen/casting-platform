@@ -24,11 +24,6 @@
 .fl-flex {
   justify-content: space-between;
 }
-.fl-title {
-  padding-bottom: 20px;
-  margin-bottom: 22px;
-  border-bottom: 1px solid #c3c9d6;
-}
 .fleet h1,
 .fleet h2 {
   font-family: inherit;
@@ -45,14 +40,6 @@
 .fleet h2 {
   font-size: 19px;
   letter-spacing: -0.5px;
-}
-.fl-region {
-  font-size: 11px;
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 1.7px;
-  font-weight: 750;
-  margin-bottom: 6px;
 }
 .fl-link,
 .fl-name,
@@ -315,9 +302,6 @@
   padding: 14px 20px;
   border-radius: 8px;
 }
-.fl-back {
-  margin-bottom: 14px;
-}
 .fl-dialog {
   width: min(465px, 95vw);
   padding: 24px;
@@ -485,12 +469,6 @@
   white-space: nowrap;
 }
 @media (max-width: 600px) {
-  .fl-title .fl-actions {
-    gap: 8px;
-  }
-  .fl-title .fl-actions .fl-note {
-    width: 100%;
-  }
 }
 
 .fl-tools .fl-brand-select {
@@ -500,9 +478,6 @@
 .bp-card .fl-brand-select {
   width: 100%;
   margin-bottom: 10px;
-}
-.fl-title .fl-region {
-  overflow-wrap: anywhere;
 }
 
 /* Backup coverage is calculated across reporting hotels in the selected brand. */

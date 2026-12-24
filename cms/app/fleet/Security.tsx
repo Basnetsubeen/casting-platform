@@ -83,7 +83,7 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
   },[call,q,page,filter,version]);
   return <section className="sg">
     <div className="fl-flex">
-      <h1><ShieldCheck size={28}/> Security review</h1>
+      <h1>Security review</h1>
       <button className="fl-btn" onClick={()=>refresh(v=>v+1)}><RefreshCw size={16}/> Refresh</button>
     </div>
     <p>Five-minute activity windows. A spike warrants investigation. It does not establish a breach.</p>

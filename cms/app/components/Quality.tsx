@@ -112,7 +112,7 @@ export function FleetQuality({showHotel}:{showHotel:(id:string)=>void}){
   ] as const;
   return <section className={css.scope}>
     <header className="fl-flex">
-      <div><h1>Service quality</h1><p>Guest outcomes · Last 15 minutes {data && result && " · Updated "+time(result.at)}</p></div>
+      <div><h1>Service quality</h1><p>Guest outcomes in the last 15 minutes{data && result && ", updated "+time(result.at)}</p></div>
       <div className={css.tools}>
         <input type="search" value={q} maxLength={100} placeholder="Hotel, brand or region" aria-label="Find hotels" onChange={e=>{search(e.target.value);go(1);}}/>
         <select value={release} aria-label="OS release" onChange={e=>{version(e.target.value);go(1);}}>
