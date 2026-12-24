@@ -12,11 +12,12 @@ const execFileAsync = promisify(execFile);
 
 // generateNetworkdFiles() only ever produces filenames matching these
 // patterns (10-<interface>.network for access/trunk-parent ports,
+// 15-lag<port>.netdev / .network for joined ports,
 // 20-vlan<id>.netdev / 20-vlan<id>.network for per-VLAN files). The sweep
 // below must only remove files this service actually owns, so it doesn't
 // clobber unrelated units (e.g. a WiFi AP's .network file) that happen to
 // live in the same directory.
-const OWNED_NETWORKD_FILE_PATTERNS = [/^10-port[1-6]\.network$/, /^20-vlan\d+\.(network|netdev)$/, /^30-wg-hotel\.(network|netdev)$/];
+const OWNED_NETWORKD_FILE_PATTERNS = [/^10-port[1-6]\.network$/, /^15-lag[1-6]\.(network|netdev)$/, /^20-vlan\d+\.(network|netdev)$/, /^30-wg-hotel\.(network|netdev)$/];
 
 function isOwnedNetworkdFile(filename: string): boolean {
   return OWNED_NETWORKD_FILE_PATTERNS.some((pattern) => pattern.test(filename));

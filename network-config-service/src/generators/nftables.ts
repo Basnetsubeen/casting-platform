@@ -119,6 +119,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(`    iifname "${iif}" ip protocol igmp accept comment "IGMP for IPTV health probe"`);
   }
   if (managed) {
+    const tv = config.multicast;
+    for (const n of new Set([...(tv?.networks ?? []), ...(tv?.from ? [tv.from] : [])]))
+      if (!tvInterfaces.includes(n) && !wans.some((w) => w.interfaceName === n)) lines.push(`    iifname "${n}" ip protocol igmp accept comment "IGMP";`);
     if (!wanPort.staticWan)
       lines.push(`    iifname "${wanPort.interfaceName}" udp sport 67 udp dport 68 accept`);
     for (const n of inside) if (n.pool && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
@@ -163,6 +166,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
   }
   lines.push("    ct state established,related accept;");
+  if (managed && config.multicast?.from) {
+    const { from: source, networks: to, channels } = config.multicast, others = to.filter((n) => n !== source);
+    lines.push(`    iifname "${source}" oifname ${others.length > 1 ? oneOf(others.map((interfaceName) => ({ interfaceName }))) : `"${others[0]}"`}${from(config.multicast)} ip daddr { ${channels!.join(", ")} } meta l4proto udp accept comment "TV channels";`);
+  }
   for (const guest of guests) lines.push(flood(guest.interfaceName));
   // Every app port is a Docker-published port, so by the time this chain sees the packet Docker
   // has DNATed it to a container IP; `ip daddr`/`tcp dport` would never match. Match the
