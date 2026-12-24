@@ -106,7 +106,7 @@ function dhcpServer(subnet: string, pool?: DhcpPool): string[] {
 function extraAddresses(config: PortsConfig, wan: PortConfig): string[] {
   const [own, bits] = wan.staticWan!.address.split("/");
   const first = config.ports.find((p) => p.role === "WAN")?.portId;
-  const used = [...(config.nat ?? []), ...(config.forwards ?? [])].flatMap((r) => (r.address && (r.wan ?? first) === wan.portId ? [r.address] : []));
+  const used = [...(config.nat ?? []), ...(config.mappings ?? []), ...(config.forwards ?? [])].flatMap((r) => (r.address && (r.wan ?? first) === wan.portId ? [r.address] : []));
   return [...new Set(used)].filter((a) => a !== own).map((a) => "Address=" + a + "/" + bits);
 }
 

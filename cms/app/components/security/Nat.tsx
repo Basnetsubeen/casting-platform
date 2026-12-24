@@ -6,7 +6,7 @@ import { useGateway } from "../gateway/GatewayProvider";
 import { Editor, lineOptions, List, netOptions, Num, Open, Panel, Pick, Table, Text, useEditing, WithPlan } from "../gateway/kit";
 
 export default function Nat() {
-  return <WithPlan>{() => <><Incoming /><Outgoing /></>}</WithPlan>;
+  return <WithPlan>{() => <><Incoming /><OneToOne /><Outgoing /></>}</WithPlan>;
 }
 function Incoming() {
   const { plan, update, locked } = useGateway();
@@ -31,6 +31,34 @@ function Incoming() {
       <Num label="Device port" value={f.toPort} min={1} max={65535} onChange={(v) => set((x) => { x.toPort = v; })} />
       <Text label="Another public address (optional)" wide mono value={f.address ?? ""} placeholder="Uses the line’s own address" hint="From the block your provider gave you." onChange={(v) => set((x) => { if (v.trim()) x.address = v.trim(); else delete x.address; })} />
       <List label="Allowed from" wide mono value={f.sources} placeholder="203.0.113.8" hint={f.sources?.length ? undefined : "Anyone on the internet can try this port. Add the addresses you connect from."} onChange={(v) => set((x) => { if (v.length) x.sources = v; else delete x.sources; })} />
+    </Editor>}
+  </>;
+}
+function OneToOne() {
+  const { plan, update, locked } = useGateway();
+  const edit = useEditing<number>();
+  const d = plan!, list = d.mappings ?? [], i = edit.key ?? -1, m = list[i], fixed = lines(d).filter((p) => p.staticWan);
+  const set = (change: (v: (typeof list)[number]) => void) => update((x) => change(x.mappings![i]));
+  const ports = (k: "tcp" | "udp" | "sources") => (v: string[]) => set((x) => { if (v.length) x[k] = v; else delete x[k]; });
+  return <>
+    <Panel title="One-to-one addresses" note="Gives one device its own public address, for traffic out and in. Use it for a phone system, a property management server or a partner’s equipment."
+      action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !fixed.length} onClick={() => edit.add((x) => { (x.mappings ??= []).push({ name: "", wan: fixed[0].portId, address: "", to: "" }); }, list.length)}><Plus size={15} aria-hidden /> Add address</button>}>
+      <Table head={["Name", "Public address", "Device", "Open from outside", "Allowed from"]} empty={fixed.length ? "No device has a public address of its own." : "To add one, give an internet port a fixed address first."}>
+        {list.map((v, k) => {
+          const open = [...(v.tcp?.length ? ["TCP " + v.tcp.join(", ")] : []), ...(v.udp?.length ? ["UDP " + v.udp.join(", ")] : [])];
+          return <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New address"}</Open></td><td><span className="mono">{v.address}</span>{fixed.length > 1 && ", " + nameOf(d, v.wan)}</td><td className="mono">{v.to}</td>
+            <td>{open.join("; ") || "Nothing"}</td><td>{!open.length ? "—" : v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>;
+        })}
+      </Table>
+    </Panel>
+    {m && <Editor title={m.name || "New one-to-one address"} edit={edit} onRemove={() => update((x) => { x.mappings!.splice(i, 1); if (!x.mappings!.length) delete x.mappings; })}>
+      <Text label="Name" wide value={m.name} placeholder="Phone system" onChange={(v) => set((x) => { x.name = v; })} />
+      <Pick label="Internet line" wide value={m.wan} options={fixed.map((p) => [p.portId, lineName(p)])} onChange={(v) => set((x) => { x.wan = v; })} />
+      <Text label="Public address" mono value={m.address} hint={"An unused address inside " + (fixed.find((p) => p.portId === m.wan)?.staticWan?.address ?? "the line’s block") + "."} onChange={(v) => set((x) => { x.address = v.trim(); })} />
+      <Text label="Device address" mono value={m.to} placeholder="10.10.60.10" hint="Reserve it under DHCP so it stays the same." onChange={(v) => set((x) => { x.to = v.trim(); })} />
+      <List label="Open TCP ports" mono value={m.tcp} placeholder="443, 8000-8010" onChange={ports("tcp")} />
+      <List label="Open UDP ports" mono value={m.udp} placeholder="5060" onChange={ports("udp")} />
+      <List label="Allowed from" wide mono value={m.sources} placeholder="203.0.113.8" hint={m.sources?.length || !(m.tcp || m.udp) ? "Leave the ports empty if the device only needs to go out with this address." : "Anyone on the internet can try these ports. Add the addresses that connect to it."} onChange={ports("sources")} />
     </Editor>}
   </>;
 }

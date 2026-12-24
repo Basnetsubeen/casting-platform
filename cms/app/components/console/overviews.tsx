@@ -161,12 +161,12 @@ export function SecurityOverview(_: P) {
   const live = useLive(), d = state?.config;
   const found = threats?.events.threats.reduce((n, t) => n + t.count, 0) ?? 0, s = threats?.status;
   const day = attacks ? Object.values(attacks.day).reduce((n, v) => n + v, 0) : null;
-  const open = d?.forwards?.filter((f) => !f.sources?.length) ?? [], wans = d ? lines(d) : [];
+  const inward = [...(d?.forwards ?? []), ...(d?.mappings ?? []).filter((m) => m.tcp || m.udp)], open = inward.filter((f) => !f.sources?.length), wans = d ? lines(d) : [];
   const checks: [string, boolean | null, string, string][] = [
     ["Threat protection", !s ? null : s.state === "running" && s.policy.threats === "block", !s ? "Not known" : s.state === "off" || s.policy.threats === "off" ? "Off. Traffic isn’t inspected" : s.state !== "running" ? "Not running" : s.policy.threats === "block" ? "Blocks harmful traffic" : "Reports threats but doesn’t block them", "/security/threats"],
     ["Threat rules", !s || s.state === "off" ? null : !s.rules.error && !!s.rules.updated && Date.now() - s.rules.updated < 7 * 86_400_000, !s ? "Not known" : s.state === "off" ? "Not in use" : s.rules.error ? "The last update failed" : s.rules.updated ? s.rules.count.toLocaleString() + " rules, updated " + new Date(s.rules.updated).toLocaleDateString() : "Never updated", "/security/threats"],
     ["Firewall", attacks ? attacks.sample.firewall === "unknown" ? null : attacks.sample.firewall === "drop" : null, !attacks || attacks.sample.firewall === "unknown" ? "Not measured" : attacks.sample.firewall === "drop" ? "Blocks everything that isn’t allowed" : "Changed outside this console", "/security/policies"],
-    ["Port forwards", d ? !open.length : null, !d ? "Not known" : open.length ? open.length + " open to anyone on the internet" : d.forwards?.length ? "Limited to addresses you chose" : "None. Nothing inside can be reached", "/security/nat"],
+    ["Open from the internet", d ? !open.length : null, !d ? "Not known" : open.length ? open.length + " open to anyone on the internet" : inward.length ? "Limited to addresses you chose" : "None. Nothing inside can be reached", "/security/nat"],
     ["Sign-in key", attacks ? !attacks.weakKey : null, !attacks ? "Not known" : attacks.weakKey ? "Missing or too short. Set a new JWT_SECRET" : "Strong", "/security/attacks"],
   ];
   return <>

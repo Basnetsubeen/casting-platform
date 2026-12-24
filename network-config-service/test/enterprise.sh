@@ -15,6 +15,7 @@ join c0 conf vlan120 10.20.0.50/24 10.20.0.1/24
 join s0 staff port5 10.10.40.10/24 10.10.40.1/24
 join p0 phone vlan130 10.30.0.50/24 10.30.0.1/24
 ip -n gw addr add 198.51.100.5/28 dev port1; ip -n gw addr add 198.51.100.6/28 dev port1
+ip -n gw addr add 198.51.100.7/28 dev port1; ip -n gw addr add 203.0.113.7/24 dev port4; ip -n staff addr add 10.10.40.20/24 dev s0
 for n in "guest 10.10.20.1" "conf 10.20.0.1" "staff 10.10.40.1" "phone 10.30.0.1"; do ip -n ${n% *} route add default via ${n#* }; done
 # The same "website" exists behind both lines, and says which line and address a visitor came from.
 for w in wan1 wan2; do ip -n $w addr add 192.0.2.80/32 dev lo; done
@@ -34,9 +35,9 @@ socketserver.ThreadingTCPServer.allow_reuse_address = True
 for port in map(int, sys.argv[2:]): threading.Thread(target=socketserver.ThreadingTCPServer(("0.0.0.0", port), H).serve_forever).start()
 PY
 cat > /ask.py <<'PY'
-import socket, sys
+import os, socket, sys
 try:
-    with socket.create_connection((sys.argv[1], int(sys.argv[2])), 2) as s: print(s.recv(99).decode())
+    with socket.create_connection((sys.argv[1], int(sys.argv[2])), 2, (os.environ["FROM"], 0) if "FROM" in os.environ else None) as s: print(s.recv(99).decode())
 except OSError: print("blocked")
 PY
 ip netns exec wan1 python3 /serve.py line1 25 80 443 & ip netns exec wan2 python3 /serve.py line2 25 80 443 &
@@ -58,6 +59,10 @@ is "conference guests cannot reach other guests" "$(ask conf 10.10.20.50 443)" "
 is "forwarded port answers on line two" "$(ask wan2 203.0.113.2 8443)" "staff 203.0.113.1"
 is "forwarded port on its own public address" "$(ask wan1 198.51.100.6 22)" "staff 198.51.100.1"
 is "that port stays closed on the main address" "$(ask wan1 198.51.100.2 8443)" "blocked"
+is "one-to-one address reaches its device" "$(ask wan1 198.51.100.7 443)" "phone 198.51.100.1"
+is "one-to-one address answers only on listed ports" "$(ask wan1 198.51.100.7 22)" "blocked"
+is "a mapped device leaves on its own line and address" "$(FROM=10.10.40.20 ask staff 192.0.2.80 80)" "line2 203.0.113.7"
+is "its neighbours keep the network's address" "$(ask staff 192.0.2.80 80)" "line1 198.51.100.5"
 HITS=$($G nft list chain inet hotelgw forward | grep -c 'counter packets [1-9].*policy')
 is "policies that matched were counted" "$HITS" "3"
 

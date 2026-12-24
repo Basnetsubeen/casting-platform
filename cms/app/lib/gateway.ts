@@ -22,6 +22,8 @@ export type Port = NetSettings & {
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
 export type Rule = Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
 export type Forward = { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string };
+/** One device with a public address of its own. */
+export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] };
 export type LineRule = Partial<Service> & { name: string; from: string; destinationList?: string; wan: string; only?: boolean };
 export type Vpn = {
   port: number; subnet: string;
@@ -33,7 +35,7 @@ export type Plan = {
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
-  rules: Rule[]; forwards?: Forward[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn;
+  rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn;
 };
 export type State = {
   sampledAt: number;
@@ -125,6 +127,7 @@ function references(d: Plan) {
     ...d.rules.flatMap((r, i) => (["from", "to"] as const).map((k) => ({ label: "Policy “" + (r.name || i + 1) + "”", at: r as Record<string, unknown>, k }))),
     ...(d.nat ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Source address “" + r.name + "”", at: r as Record<string, unknown>, k }))),
     ...(d.steering ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Line rule “" + r.name + "”", at: r as Record<string, unknown>, k }))),
+    ...(d.mappings ?? []).map((r) => ({ label: "One-to-one address “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...(d.forwards ?? []).map((r) => ({ label: "Port forward “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...d.routes.map((r) => ({ label: "Route " + r.destination, at: r as Record<string, unknown>, k: "portId" })),
     ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),

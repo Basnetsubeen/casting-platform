@@ -82,6 +82,39 @@ describe("address translation", () => {
   });
 });
 
+describe("one-to-one addresses", () => {
+  const one = { name: "PMS server", wan: "port1", address: "198.51.100.7", to: "10.10.40.20", tcp: ["443", "8000-8010"], udp: ["5060"] };
+  it("gives one device its own public address both ways, with only the listed ports open", () => {
+    const c = base({ mappings: [{ ...one, sources: ["192.0.2.0/24"] }], nat: [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }] });
+    expect(checkPlan(c)).toEqual([]);
+    const made = rules(c);
+    expect(made).toContain('iifname "port1" ip daddr 198.51.100.7 ip saddr { 192.0.2.0/24 } tcp dport { 443, 8000-8010 } dnat to 10.10.40.20;');
+    expect(made).toContain('iifname "port1" oifname "port5" ip saddr { 192.0.2.0/24 } ip daddr 10.10.40.20 udp dport { 5060 } ct status dnat accept;');
+    const own = made.indexOf('oifname "port1" ip saddr 10.10.40.20 snat to 198.51.100.7;');
+    expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThan(made.indexOf('oifname "port1" ip saddr 10.10.40.0/24 snat to 198.51.100.5;'));
+    expect(file(c, "10-port1.network")).toContain("Address=198.51.100.7/28");
+  });
+  it("opens nothing from outside until ports are listed, and keeps the device on its line", () => {
+    const c = twoLines({ mappings: [{ ...one, tcp: undefined, udp: undefined }] });
+    expect(checkPlan(c)).toEqual([]);
+    expect(rules(c).join()).not.toContain("dnat to");
+    expect(rules(c)).toContain('iifname "port5" ip saddr 10.10.40.20 ct state new ct mark set 0x01000000 meta mark set 0x01000000 accept;');
+  });
+  it.each([
+    ["the line's own address", { address: "198.51.100.2" }, /own address/],
+    ["an address another rule uses", { address: "198.51.100.5" }, /already used/],
+    ["a device on the guest network", { to: "10.10.20.20" }, /Choose a device/],
+    ["this device", { to: "10.10.40.1" }, /not this one/],
+    ["ports that overlap", { tcp: ["80-90", "85"] }, /port once/],
+    ["a backwards range", { tcp: ["90-80"] }, /low to high/],
+    ["a port that does not exist", { udp: ["70000"] }, /65535/],
+    ["words for a port", { tcp: ["https"] }, /443/],
+  ])("refuses %s", (_, change, message) => {
+    expect(checkPlan(base({ mappings: [{ ...one, ...change }], nat: [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }] })).join()).toMatch(message);
+  });
+});
+
 describe("internet line rules", () => {
   const steering = [{ name: "Staff on fibre", from: "port5", wan: "port4", protocol: "tcp" as const, port: 443 }];
   it("marks matching connections for a line and keeps their replies on it", () => {

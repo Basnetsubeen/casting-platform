@@ -76,6 +76,8 @@ const OWN_PORTS = { tcp: [22, 53, 3000, 4000, 4100, 5173, 8080], udp: [53, 67, 6
 /** Used by the support tunnel. */
 const SUPPORT_PORT = 51820;
 /** Never the guest network: guests' own devices must not be reachable from the internet. */
+/** Ports such as 443 or 10000-10020. */
+const ports = z.array(z.string().regex(/^[1-9]\d{0,4}(-[1-9]\d{0,4})?$/, "Enter ports such as 443 or 10000-10020")).min(1).max(32).optional();
 const FORWARD_TO = ["CORPORATE", "IPTV", "PMS", "LAN"];
 const schema = z
   .object({
@@ -187,6 +189,10 @@ const schema = z
           .strict(),
       )
       .max(128),
+    mappings: z
+      .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
+      .max(64)
+      .optional(),
     nat: z.array(z.object({ name: label, from: network, wan: id, address: ip }).strict()).max(32).optional(),
     steering: z
       .array(
@@ -270,7 +276,7 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
   };
 }
 const labels: Record<string, string> = {
-  ports: "Port", forwards: "Port forward", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
+  ports: "Port", forwards: "Port forward", mappings: "One-to-one address", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
 };
 /** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
 const where = (path: PropertyKey[]) =>
@@ -460,7 +466,17 @@ export function checkPlan(c: PortsConfig): string[] {
     (s.protocol ?? "any") === "any"
       ? s.port || s.portEnd ? "Leave the port empty for every service" : null
       : !s.port ? "Enter a port" : s.portEnd && s.portEnd <= s.port ? "Enter a port range from low to high" : null;
-  const { forwards = [], nat = [], steering = [], vpn } = parsed.data;
+  const { forwards = [], mappings = [], nat = [], steering = [], vpn } = parsed.data;
+  /** The device inside, and who may reach it. */
+  const reachable = (r: { to: string; sources?: string[] }, fail: (msg: string) => void) => {
+    const n = numberOf(r.to);
+    const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
+    if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
+    else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
+    const blocks = (r.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
+    if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
+      fail("Enter each allowed source once, as an address or a network");
+  };
   for (const [i, f] of forwards.entries()) {
     const fail = (msg: string) => errors.push("Port forward " + (i + 1) + " · " + msg);
     const wan = wanOf(f.wan);
@@ -473,13 +489,21 @@ export function checkPlan(c: PortsConfig): string[] {
     }
     if (own && (OWN_PORTS[f.protocol].includes(f.port) || (f.protocol === "udp" && f.port === vpn?.port)))
       fail("Port " + f.port + " is used by this device. Choose another outside port");
-    const n = numberOf(f.to);
-    const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
-    if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
-    else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
-    const blocks = (f.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
-    if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
-      fail("Enter each allowed source once, as an address or a network");
+    reachable(f, fail);
+  }
+  for (const [i, m] of mappings.entries()) {
+    const fail = (msg: string) => errors.push("One-to-one address " + (i + 1) + " · " + msg);
+    const wan = wans.find((w) => w.portId === m.wan);
+    once("one-to-one address for " + m.to + " on " + m.wan);
+    const problem = publicAddress(m.address, wan);
+    if (problem) fail(problem);
+    else if (m.address === wan!.staticWan!.address.split("/")[0]) fail("This is the line's own address. Choose another one from the block");
+    else if ([...mappings.filter((o) => o !== m), ...nat, ...forwards].some((o) => o.address === m.address)) fail(m.address + " is already used by another rule");
+    reachable(m, fail);
+    for (const list of [m.tcp, m.udp]) {
+      const open = (list ?? []).map((p) => p.split("-").map(Number)).map(([a, b = a]) => ({ a, b })).sort((x, y) => x.a - y.a);
+      if (open.some((p, k) => p.b > 65535 || p.b < p.a || (k && open[k - 1].b >= p.a))) fail("Enter each port once, from 1 to 65535, or a range from low to high");
+    }
   }
   for (const [i, n] of nat.entries()) {
     const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
