@@ -1,12 +1,12 @@
 # Tasks
 
-Updated 2026-12-24. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-- [ ] `one-platform`: [security rating, policy review and stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic), [one line of time, automations and a live network map](CONSOLE.md#what-happened). Two migrations. Not tried on a real gateway.
+- [ ] `network-equipment`: [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
 
-PRs #1 to #30 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
+PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
 ## Before deploying
 
@@ -36,7 +36,8 @@ PRs #1 to #30 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Check what each hotel TV model reports, and claim a room with a real iPad through device management
 - [ ] Build the iPad app in Xcode. The new code was only checked for syntax
 - [ ] Add expected devices from the hub
-- [ ] Show the switch port of each device, and warn when a TV is in the wrong room
+- [x] Show the switch port of each device (`network-equipment`)
+- [ ] Warn when a TV is in the wrong room
 - [ ] Firmware targets for each model, with a list of devices that are behind
 - [ ] Device certificates (802.1X), so a copied MAC address is not enough
 
@@ -116,7 +117,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Port forwarding, name lookup, device and route tables, packet recording and a day of internet history (`fleet-ai`)
 - [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
 - [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
-- [ ] A mobile or Wi-Fi hotspot as backup internet, and a choice of line per app
+- [x] A choice of line per app for guests (`network-equipment`)
+- [ ] A mobile or Wi-Fi hotspot as backup internet
 - [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
 - [x] Port forwarding with more than one internet line (`product-console`)
 - [x] One-to-one address mapping (`advanced-platform`)

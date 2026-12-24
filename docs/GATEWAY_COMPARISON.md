@@ -8,7 +8,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 |---|---|---|---|
 | Status light, port picture, port health | Yes | Yes | Yes. [Device and ports](DEVICE_STATUS.md) says what is wrong and what to try |
 | Internet speed of answer and loss over time | Yes | Yes | Yes, 24 hours in ten-minute steps |
-| Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port or address list, not for an app |
+| Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port, address list, or a guest’s app or website |
 | Mobile or Wi-Fi hotspot as backup | Yes | Yes | No |
 | VLANs, address pools, DHCP options, reserved addresses, DNS, static routes | Yes | Yes | Yes |
 | OSPF, BGP | Yes | Yes | No. A hotel gateway rarely needs them |
@@ -46,5 +46,5 @@ Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) sho
 
 ## Not covered
 
-- **Switches and access points of other brands.** We don't set or read them, so there is no Wi-Fi heatmap, radio view, rogue access point search, switch port schedule or cable map. The switch name on each port comes from what the switch announces. Use the brand's own console beside ours.
+- **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP but never change them, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
 - **Order to build next:** a hotspot as backup internet, IPsec, then gateway settings sent from the hub.

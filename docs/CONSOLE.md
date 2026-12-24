@@ -11,10 +11,10 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Casting** | Live, Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
 | **TV and IPTV** | TVs, rooms, channels, channel packages, what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), iPads, requests, wake-up calls, survey |
-| **Guest gateway** | Service areas, sign-in pages, plans, access codes, room charges, promotions, guest devices, allowed devices, reports |
+| **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Live map, connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, static routes, DNS, test and capture, change history |
-| **System** | Monthly report, what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
+| **Network** | Live map, [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, static routes, DNS, test and capture, change history |
+| **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
 
@@ -53,6 +53,35 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 ### Monthly report
 
 **System → Monthly report** puts one month next to the month before: devices online, casting, Wi-Fi use, threats and occupied rooms. **Print or save as PDF** prints only the report. Amounts are compared by the day, so an unfinished month is fair. When readings cover less than the whole month, the report says how much was measured.
+
+### Availability and scheduled reports
+
+**System → Reports → Availability** shows how much of the time each service, switch and access point worked, next to a target you set. The usual target is 99.5%, which allows 3.6 hours down in 30 days. Any part can have its own.
+
+- Services are checked every 30 seconds, and switches and access points every minute. Slow counts as working.
+- Time nobody could check counts as neither good nor bad. **Checked** shows how much of the time was measured.
+- Records start when you upgrade and are kept for 400 days.
+
+**Scheduled reports** emails a report every day, week or month to up to 20 people each. Choose what it holds: availability, incidents, guests and casting, internet, security, and meetings and events. Figures sit next to the same length of time before. **Look** shows the report without sending it. Reports hold counts and names of equipment, never a guest, room or device address.
+
+They use the mail server under **Alert email**. A failed email is tried every 15 minutes, up to eight times, then waits for the next report. The page shows the reason.
+
+### Meetings and events
+
+**Guest gateway → Meetings and events** is a week calendar. Each event gets its own Wi-Fi code, number of devices and speed, which open before it starts and close when it ends. Print a poster with a joining code, and show today’s events on a lobby screen.
+
+The page warns when two events share a place, or when events at the same time need more speed than the internet lines last measured. Changing an event changes everyone already online. Cancelling it ends its code.
+
+### Switches and access points
+
+**Network → Switches and access points** reads equipment of any brand that answers SNMP, version 2c or 3. It never changes a setting on it. Add one by its address, or pick one its neighbours announced.
+
+- See sockets, speed, errors, power over Ethernet, model and software, and 30 days of answers.
+- **How it is connected** draws the cables from what the switches announce.
+- **Find a device** says which socket a TV, Chromecast or any address is plugged into.
+- A switch or access point that stops answering for three checks raises an alert.
+
+Use an SNMP account that can only read. Prefer version 3, because version 2c sends its password unencrypted.
 
 ### Service areas
 
