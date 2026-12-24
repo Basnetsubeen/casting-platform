@@ -31,10 +31,10 @@ export function FleetUptime({ showHotel }: { showHotel: (id: string) => void }) 
         <div className={css.panel}><h2>Switches and access points</h2>{data.equipment.total ? <><strong className={css.big}>{data.equipment.offline ? data.equipment.offline + " down" : "None down"}</strong>
           <meter value={data.equipment.total - data.equipment.offline - data.equipment.unknown} max={data.equipment.total} aria-label="Switches and access points working" />
           <p>{data.equipment.total} watched{data.equipment.unknown > 0 && `, ${data.equipment.unknown} not checked yet`}</p></> : <p>No hotel has added its switches or access points yet. They are added at the hotel, under Network.</p>}</div>
-        <div className={css.panel}><h2>What most often missed</h2>{data.common.length ? <ol className={css.apps}>{data.common.map((c) => <li key={c.name}><span>{c.name}</span><meter value={c.hotels} max={data.common[0].hotels} aria-hidden="true" /><b>{many(c.hotels, "hotel", "hotels")}</b></li>)}</ol> : <p>No service missed its target.</p>}</div>
+        <div className={css.panel}><h2>What most often missed</h2>{data.common.length ? <ol className={css.apps}>{data.common.map((c) => <li key={c.name} style={{ gridTemplateColumns: "1fr auto" }}><span>{c.name}</span><b>{many(c.hotels, "hotel", "hotels")}</b></li>)}</ol> : <p>No service missed its target.</p>}</div>
       </div>
       <div className={quality.filters}>{filters.map(([key, title, n]) => <button key={key} aria-pressed={filter === key} onClick={() => { select(key); go(1); }}>{title} <b>{n}</b></button>)}</div>
-      <div className={quality.table}><h2>{many(data.total, "hotel", "hotels")}{data.simulated > 0 && ", Includes simulated hotels"}</h2>{!data.total && <p>No hotels match.</p>}
+      <div className={quality.table}><h2>{many(data.total, "hotel", "hotels")}{data.simulated > 0 && ", includes simulated hotels"}</h2>{!data.total && <p>No hotels match.</p>}
         {data.rows.map((r) => <article key={r.id}>
           <div><button className="fl-name" onClick={() => showHotel(r.id)}>{r.name} <ArrowRight size={15} /></button><small>{[r.brand, r.region, r.simulated && "Simulated"].filter(Boolean).join(", ")}</small></div>
           <div>{r.known === null ? "Unknown" : <><strong>{r.known - r.missed!} of {r.known} met</strong><small>{r.unknown ? r.unknown + " not checked" : "All checked"}</small></>}</div>
