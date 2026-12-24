@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { m3u } from "../src/iptv/export.js";
 import { parseM3u } from "../src/iptv/m3u.js";
 
 it("m3u: common export", () => {
@@ -14,8 +15,14 @@ udp://@239.1.1.3:1234
   expect(channels).toEqual([
     { number: 1, name: "News One", kind: "TV", source: "udp://239.1.1.1:1234", guideId: "news.hk", category: "News" },
     { number: 2, name: "Film", kind: "TV", source: "rtp://239.1.1.2:5000", guideId: "film", category: "Movies" },
-    { number: 900, name: "Jazz FM", kind: "RADIO", source: "udp://239.1.1.3:1234", guideId: "jazz", category: "Radio" },
+    { number: 900, name: "Jazz FM", kind: "RADIO", source: "udp://239.1.1.3:1234", guideId: "jazz" },
   ]);
+});
+
+it("m3u: our own export comes back with the same groups", () => {
+  const channel = { source: "udp://239.1.1.1:1234", guideId: null };
+  const text = m3u([{ ...channel, number: 1, name: "One", kind: "TV", category: "News" }, { ...channel, number: 2, name: "Two", kind: "TV", category: null }, { ...channel, number: 3, name: "Jazz", kind: "RADIO", category: "Music" }]);
+  expect(parseM3u(text).channels.map((c) => [c.name, c.kind, c.category])).toEqual([["One", "TV", "News"], ["Two", "TV", undefined], ["Jazz", "RADIO", undefined]]);
 });
 
 it("m3u: messy export", () => {

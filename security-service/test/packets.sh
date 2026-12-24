@@ -1,7 +1,7 @@
 #!/bin/bash
 # Real traffic through the real engine, service and units, in a container that acts as the gateway.
 # Guest and office networks reach a small "internet" through it. Needs Docker; downloads the current threat rules.
-#   npm run build && bash test/packets.sh [apps|threats|tls|files|speed]
+#   npm run build && bash test/packets.sh [apps|threats|tls|files|speed|tls-speed]
 set -eu
 cd "$(dirname "$0")/.."
 docker build -q --target test -t security-packets engine >/dev/null

@@ -47,8 +47,8 @@ export function parseM3u(text: string): { channels: ImportRow[]; rejected: Rejec
       kind: /radio/i.test(a["group-title"] ?? "") ? "RADIO" : "TV",
       source,
       guideId: a["tvg-id"]?.trim() || null,
-      // Left out when the file has none, so an import never clears a group staff chose.
-      ...(a["group-title"]?.trim() && { category: cut(a["group-title"].trim(), 40) }),
+      // Left out when the file has none, or only says TV or radio, so an import never clears a group staff chose.
+      ...(a["group-title"]?.trim() && !/^(tv|radio)$/i.test(a["group-title"].trim()) && { category: cut(a["group-title"].trim(), 40) }),
     });
   });
   dangling();

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files" or "speed".
+# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "speed" or "tls-speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -10,7 +10,7 @@ ip -n net addr add 198.51.100.10/24 dev e0; sysctl -qw net.ipv4.ip_forward=1
 mkdir -p /etc/network-config-service
 echo '{"ports":[{"role":"WAN","interfaceName":"port1"},{"role":"HOTSPOT","interfaceName":"port2"},{"role":"CORPORATE","interfaceName":"port5"}]}' > /etc/network-config-service/ports.json
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=test 2>/dev/null
-if [ "$1" = tls ] || [ "$1" = files ]; then
+if [ "$1" = tls ] || [ "$1" = files ] || [ "$1" = tls-speed ]; then
   # The test internet's own authority, trusted by the opener as if it were a public one.
   curl -sf -m 60 -o /tmp/probe.tar.gz https://rules.emergingthreats.net/open/suricata-8.0.0/emerging.rules.tar.gz || echo "FAIL could not download the rules"
   EVIL=$(tar xzOf /tmp/probe.tar.gz rules/emerging-malware.rules | python3 -c '
@@ -25,7 +25,7 @@ for l in sys.stdin:
   openssl x509 -req -in /tmp/r.pem -CA /tmp/root.pem -CAkey /tmp/ck.pem -CAcreateserial -days 2 -extfile /tmp/san -out /tmp/c.pem 2>/dev/null
   mkdir -p /etc/systemd/system/security-tls.service.d; printf '[Service]\nEnvironment=TLS_TEST_ROOTS=/etc/test-root.pem\n' > /etc/systemd/system/security-tls.service.d/test.conf; cp /tmp/root.pem /etc/test-root.pem; chmod 644 /etc/test-root.pem
 fi
-ip netns exec net /venv/bin/python3 $T/servers.py & sleep 1.5
+[ "$1" = tls-speed ] || { ip netns exec net /venv/bin/python3 $T/servers.py & sleep 1.5; }
 page() { ip netns exec $1 curl -sk -m ${3:-3} -o /dev/null -w '%{http_code}' --connect-to ::198.51.100.9 "$2"; }
 quic() { ip netns exec $1 /venv/bin/python3 $T/quic.py "$2" 2>/dev/null; }
 opened() { ip netns exec office curl -s --cacert "${3:-/tmp/hotel.pem}" -m 5 -o /tmp/body -w '%{http_code} %{certs}' --connect-to ::198.51.100.9 "$2" "${@:4}" >/tmp/out; code=$(head -c3 /tmp/out); by=$(grep -m1 Issuer: /tmp/out | sed 's/.*CN *= *//'); [ "$1" = code ] && echo "$code" || echo "$code $by"; }
@@ -47,6 +47,23 @@ if [ "$1" = speed ]; then
   measure "inspection off, TCP"
   policy "{$apps}"; measure "app rules, TCP"; measure "app rules, UDP" "-u -b 2000M -l 1300"
   policy "{\"threats\":\"block\",$apps}"; measure "all rules, TCP"; measure "all rules, UDP" "-u -b 2000M -l 1300"
+  exit 0
+fi
+if [ "$1" = tls-speed ]; then
+  # A server that is not the slow part: openssl sending one sparse file. Real packet sizes, as above.
+  for d in port1 port5; do ethtool -K $d gro off gso off tso off >/dev/null 2>&1; done
+  for n in office net; do ip netns exec $n ethtool -K e0 gro off gso off tso off >/dev/null 2>&1; done
+  mkdir /tmp/www; truncate -s 600M /tmp/www/big; echo ok > /tmp/www/small; cat /tmp/c.pem > /tmp/chain.pem
+  (cd /tmp/www && ip netns exec net openssl s_server -quiet -accept 198.51.100.9:443 -cert /tmp/chain.pem -key /tmp/k.pem -WWW >/dev/null 2>&1) & sleep 1
+  used() { n=0; for u in security-engine security-tls; do n=$((n + $(systemctl show -p CPUUsageNSec --value $u | grep -E '^[0-9]+$' || echo 0))); done; echo $n; }
+  measure() {
+    a=$(used); r=$(ip netns exec office curl -sk -m 25 -o /dev/null -w '%{speed_download} %{time_total} %{size_download}' --connect-to ::198.51.100.9 https://www.example.org/big); b=$(used)
+    t=$(date +%s%N); for _ in $(seq 60); do ip netns exec office curl -sk -m 5 -o /dev/null -w '%{http_code}\n' --connect-to ::198.51.100.9 https://www.example.org/small; done | sort | uniq -c > /tmp/visits; t=$(( ($(date +%s%N) - t) / 60000000 )); who=$(ip netns exec office curl -skv --connect-to ::198.51.100.9 https://www.example.org/small 2>&1 | grep -m1 'issuer:' | sed 's/.*CN=//')
+    python3 -c "s,t,n=map(float,'$r'.split()); print(f'$1: {s*8/1e6:.0f} Mbps on one download ({n/1e6:.0f} MB), {($b-$a)/1e9/t:.2f} cores, $t ms for each new visit, signed by $who, answers: $(xargs < /tmp/visits)')"
+  }
+  measure "not opened"
+  policy '{"tls":{"networks":["port5"]}}'; for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(get /status 'd["tls"]["state"]')" = running ] && break; sleep .5; done
+  measure "opened"
   exit 0
 fi
 want "off until someone turns it on" "$(get /status 'd["state"]')" off
