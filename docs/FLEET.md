@@ -96,7 +96,7 @@ FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 ```
 
 2. From the repository root, run `docker compose --env-file /secure/fleet.env -f docker-compose.fleet.yml up -d --build`. This is an independent project. Keep its volume and project name distinct from any property stack. The API runs migrations on startup and the initial account is created only in an empty user database. Change the password through the account menu. Changing the bootstrap variable does not reset an existing account.
-3. Use a trusted HTTPS origin. Forward `POST /api/fleet/report/<hotel-id>` and, for opted-in properties, POSTs to the same path with `/next` and `/result` appended to the API on loopback port 4080 with the original path and Authorization header. Allow up to 8 MiB per report. Forward the console, including `/casting-api/`, to loopback port 3080 on the management network. Restrict console access to central staff, including the alternate API paths proxied through the CMS. Enforce upload and request rate limits at ingress. Avoid logging credentials, request bodies or responses. Do not expose PostgreSQL. Both containers bind their published ports to loopback.
+3. Use a trusted HTTPS origin. Forward `POST /api/fleet/report/<hotel-id>` and, for opted-in properties, POSTs to the same path with `/next`, `/result` and `/standards` appended to the API on loopback port 4080 with the original path and Authorization header. Allow up to 8 MiB per report. Forward the console, including `/casting-api/`, to loopback port 3080 on the management network. Restrict console access to central staff, including the alternate API paths proxied through the CMS. Enforce upload and request rate limits at ingress. Avoid logging credentials, request bodies or responses. Do not expose PostgreSQL. Both containers bind their published ports to loopback.
 4. Open `/fleet`. Administrators can add hotels, manage credentials and central accounts, inspect the audit log and control every opted-in hotel. Viewers can read assigned hotels without changing settings. Review existing Viewer accounts after upgrade because they retain all-hotel access. Property staff should keep their local accounts.
 
 ### Authenticator codes
@@ -162,7 +162,7 @@ Design and later stages: [hub site access](superpowers/specs/2026-12-18-hub-site
 
 Deploy migration `20261218140000_fleet_directory` to both the hub and properties. Upgrade all hub replicas and the console before upgrading reporters. Disable restricted accounts before rolling back to an older hub. Older software cannot enforce group and site restrictions.
 
-The **Hotels** workspace opens the site directory. Choose a region, organisation, brand or site to narrow the overview, server details, server logs, rooms, devices, iPads, alerts, local users and site logs. Use **All sites** to clear the branch. The tree only contains registered sites within the signed-in account's scope. Existing sites keep their region and brand and start under **Generic**. Select **Edit placement** to move a site. A move changes who can read that site’s existing records. Use the same spelling and case across sites. Regions such as APAC, EMEA, Europe and America are separate labels and each site has one region. Groups can represent a chain, an independent operator, a hospital or a school. Suggestions can be replaced with custom names.
+**Hotels → All hotels** opens with the tree beside it. Choose a region, client, brand or hotel to narrow the overview, server details, server logs, rooms, devices, iPads, alerts, local users and site logs. Choose **All hotels** to clear it. The tree holds only hotels the signed-in account may see. To move one hotel, open it and choose **Move hotel**. To move several, tick them under **Hotels → Organisation**. A move changes who can read that hotel’s existing records.
 
 In **Users**, create an **IT manager / technician** or **Viewer**. Select **Limit by region, group, brand or site**. For an Accor IT manager overseeing all Sofitel hotels choose group **Accor** and brand **Sofitel**. Leave region and site empty for all matching locations, or add APAC to narrow access. Verify the matching count before saving. Each populated list must match. Values within a list are alternatives, with up to 100 per level. Multiple levels are intersected, so selecting two groups and two brands allows every matching combination. For a precise set of exceptions select individual site IDs. A brand-only grant matches that name in every group. A grant follows added sites and changes to placement. Changes apply on the next request and to VPN access on relay refresh. Only administrators can edit placement, manage central accounts, view fleet-wide audit logs, issue VPN grants or publish changes.
 
@@ -172,13 +172,39 @@ The accounts API requires explicit `fleetAccess` whenever a Viewer or IT technic
 
 Updated appliances send staff metadata after a successful capability handshake. Staff usernames, roles, account state, last login, action type, route template, time and status are included. Password hashes, raw request targets, request bodies and free-form system logs are excluded. To disable staff directory sharing set `FLEET_SHARE_DIRECTORY=0` on a property and restart the reporter. The next accepted inventory without directory data clears that site’s snapshot. The central account and audit records are independent of these snapshots. Check local privacy requirements and retention policies before rolling out.
 
+### Regions, clients, brands and hotels
+
+**Hotels → Organisation** builds a tree of any depth, such as APAC, Australia, a client, a brand and its hotels. Administrators add, rename, move and delete levels there. A level can be a region, a client, a brand or an organisational unit. A hotel's address, history and reports do not change when it moves. Account limits made by name before this change do not follow a rename. Edit the account after renaming.
+
+Migration `20261224200000_fleet_units` builds the first tree from the region, group and brand already stored.
+
+### Standards
+
+**Hotels → Standards** sets rules once for the whole company, a region, a client or a brand: blocked apps, sites, file types and countries, safe search, threat blocking and busy hours. A lower level adds to the level above it and cannot loosen it. Hotels collect their rules with the next report and show them as set by the hub. A hotel that has not confirmed them shows as waiting. Hotels need this version and the `/standards` address above.
+
+### Devices
+
+**Hotels → Devices** searches every TV, Chromecast and TV box by hotel, room, model or version. Devices of a hotel that stopped reporting show as unknown.
+
+### Alert rules
+
+**Operations → Alert rules** sends chosen problems for one level of the tree by email, Slack or Teams. Each rule sends one message for everything new or fixed since the last one, at most every two minutes. A failed send waits longer each time, up to 30 minutes.
+
+- Rules only send while **Automation** is on. Email uses the [fleet email](#optional-fleet-email) settings.
+- Slack and Teams addresses must be public HTTPS addresses. They are stored encrypted with `FLEET_MFA_KEY` and never shown again.
+- Messages name the hotel and the problem. They hold no guest, room or network address.
+
+### Tested size
+
+Measured on one laptop with 5,000 made-up hotels and 538,854 devices: hotel list 11 ms, tree 27 ms, device search under 0.7 seconds, and 701 reports a second where 84 are needed. When all 5,000 hotels fail at once, 200 rules send 199 messages in 4 seconds. Real hotels and a slow network were not tested.
+
 ### Floors, rooms and devices
 
 Expand a hotel in the site directory to see its floors and rooms. Choose a room to list its devices with brand, model and firmware. See [automatic device setup](DEVICE_SETUP.md).
 
 ### Hotel brands
 
-Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties start unassigned. Administrators can set a brand during registration or use **Hotels → hotel → Edit placement**. Clear the field to remove a brand. Use consistent capitalisation. Brand names are exact after whitespace and Unicode normalisation.
+Apply the hub migration `20261213220000_fleet_hotel_brand`. Existing properties start unassigned. Administrators choose a place in the tree during registration, or later with **Move hotel**. The brand follows from that place. Use consistent capitalisation. Brand names are exact after whitespace and Unicode normalisation.
 
 **All brands** filters the overview totals, hotel list and status counts. Search and status narrow the table within that brand. Bulk publish and Guest Wi-Fi have independent brand filters. Filtering keeps explicitly selected targets across pages and brands. Review the full target list before submitting. Brand filtering does not restrict account access.
 

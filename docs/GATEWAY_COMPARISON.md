@@ -15,7 +15,10 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Firewall between networks | Yes | Yes, by zones | Yes. Ordered policies with hit counts. Networks are closed to each other unless opened |
 | Port forwarding, source NAT | Yes | Yes | Yes, for each internet line. No one-to-one address mapping |
 | App control, threat blocking, isolation | Yes | Yes | Yes. [Security gateway](SECURITY_GATEWAY.md) |
-| Speed limits | Yes | Yes | Yes, per guest and per port |
+| Speed limits | Yes | Yes | Yes, per device, code, plan and port, with data allowances and busy hours |
+| Speed test, monthly use of each line | Yes | Yes | Yes. [Line use and speed](CONSOLE.md#line-use-and-speed) |
+| Country blocking, safe search, decoy addresses | Yes, no decoys | Yes | Yes |
+| Every device in one list, unknown ones marked | Yes | Yes | Yes, without the maker of each device |
 | Ping, route trace, name lookup, device and route tables | Yes | Yes | Yes |
 | Packet recording | Yes, full packets | Yes | Headers only, because this is guest traffic |
 | VPN between sites, VPN for staff | Yes | Yes | Yes, with WireGuard. No IPsec, so a site with another brand needs WireGuard too |
@@ -29,7 +32,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Feature | Meraki | UniFi | Here |
 |---|---|---|---|
 | All sites in one place, limited per person | Yes | Yes | Yes |
-| Settings sent to many sites | Templates | Yes | Guest Wi-Fi, TV channels and images. Not gateway settings |
+| Settings sent to many sites | Templates | Yes | Guest Wi-Fi, TV channels, images and [security standards](FLEET.md#standards). Not ports or addresses |
+| Alerts by region or client to email, Slack or Teams | Yes | Yes | Yes. [Alert rules](FLEET.md#alert-rules) |
 | Updates to a few sites first | Yes | Yes | Settings yes, system updates no |
 | Faults with one cause across sites | Internet outage page | Partly | Yes. Region, version and hub faults |
 | AI help | Yes | Yes | Yes. [Gateways](FLEET.md#gateways-and-the-assistant), with evidence for each answer. It can't change anything |
