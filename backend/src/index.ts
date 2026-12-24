@@ -49,6 +49,7 @@ import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
 import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
+import { registerMeetings } from "./meetings.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerOrders } from "./guest-services/orders.js";
@@ -421,6 +422,7 @@ app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch,
 registerLocalInfoRoutes(app);
 registerHotelTime(app, prisma);
 registerScreens(app, prisma);
+registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lines: { tests: { down: number | null }[] }[] }).lines);
 const currency = async () => (await portalSettings(app)).currency;
 const roomDevices = registerTablets(app, prisma, currency);
 registerTvPairing(app, prisma);

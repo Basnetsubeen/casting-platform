@@ -439,6 +439,20 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 
 /* Switches and access points */
 .cx-main .dtable td.eq-text { white-space: normal; min-width: 220px; line-height: 1.5; }
+.mt { padding: 6px 20px 14px; border-bottom: 1px solid var(--line); }
+.mt-days, .mt-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); }
+.mt-days { grid-template-columns: 150px repeat(7, minmax(0, 1fr)); padding: 8px 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.mt-days [data-today] { color: var(--accent); font-weight: 600; }
+.mt-row { border-top: 1px solid var(--line); }
+.mt-row > span { padding: 14px 12px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.mt-row > div { position: relative; overflow: hidden; background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px calc(100% / 7)); }
+.mt-row button { position: absolute; height: 44px; padding: 4px 8px; overflow: hidden; border: 1px solid #2451bd; border-left-width: 4px; border-radius: 4px; background: #e8eefc; color: #14285c; font: 13px/1.3 var(--font-sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.mt-row button b, .mt-row button small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.mt-row button b { font-weight: 600; }
+.mt-row button[data-past] { border-color: #8b93a8; background: #f0f1f5; color: #44465a; }
+.mt-row button[data-clash] { border-color: #b4530a; background: #fdf0e4; color: #6b3105; }
+.mt-row button:focus-visible { z-index: 1; outline: 3px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 760px) { .mt { display: none; } }
 .eq-text .status { margin-right: 8px; }
 .eq-days { display: grid; gap: 4px; width: 148px; }
 .eq-days > span { display: flex; gap: 2px; height: 18px; }

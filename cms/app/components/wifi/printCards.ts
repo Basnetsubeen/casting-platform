@@ -7,8 +7,8 @@ function validity(c: CodeRow, planMinutes: number | undefined): string {
   return planMinutes ? `${duration(planMinutes)} from first sign-in` : "";
 }
 
-/** Prints one card per code, two columns on A4, from a hidden frame (no pop-up to block). */
-export function printCards(codes: CodeRow[], info: { hotelName: string; networkName: string }, planMinutes: Map<string, number>) {
+/** Prints a page from a hidden frame, so there is no pop-up to block. */
+function printPage(html: string) {
   document.getElementById("wifi-print-frame")?.remove();
   const frame = document.createElement("iframe");
   frame.id = "wifi-print-frame";
@@ -16,6 +16,14 @@ export function printCards(codes: CodeRow[], info: { hotelName: string; networkN
   frame.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
   document.body.appendChild(frame);
   const win = frame.contentWindow!;
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  win.print();
+}
+
+/** Prints one card per code, two columns on A4. */
+export function printCards(codes: CodeRow[], info: { hotelName: string; networkName: string }, planMinutes: Map<string, number>) {
   const cards = codes
     .map(
       (c) => `<div class="card">
@@ -27,7 +35,7 @@ export function printCards(codes: CodeRow[], info: { hotelName: string; networkN
 </div>`,
     )
     .join("");
-  win.document.write(`<!doctype html><html><head><title>Wi-Fi codes</title><style>
+  printPage(`<!doctype html><html><head><title>Wi-Fi codes</title><style>
 @page { size: A4; margin: 12mm; }
 body { margin: 0; font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
@@ -38,7 +46,19 @@ body { margin: 0; font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; c
 .code { font: 600 26px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.12em; margin: 2mm 0 3mm; }
 .small { font-size: 12px; color: #555; }
 </style></head><body><div class="grid">${cards}</div></body></html>`);
-  win.document.close();
-  win.focus();
-  win.print();
+}
+
+/** One A4 page for the door of a meeting room. `qr` is a drawing this app made. */
+export function printPoster(p: { hotel: string; network: string; title: string; place: string; time: string; code: string; qr: string }) {
+  printPage(`<!doctype html><html><head><title>${esc(p.title)}</title><style>
+@page { size: A4; margin: 18mm; }
+body { margin: 0; font: 20px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; }
+h1 { margin: 22mm 0 4mm; font-size: 52px; line-height: 1.1; font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; }
+p { margin: 0; }
+.wifi { display: flex; align-items: center; gap: 14mm; margin-top: 22mm; padding-top: 12mm; border-top: 2px solid #111; }
+.wifi svg { width: 58mm; height: 58mm; flex: none; }
+.code { margin: 2mm 0 6mm; font: 600 44px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.06em; overflow-wrap: anywhere; }
+.name { font-weight: 600; }
+</style></head><body><p>${esc(p.hotel)}</p><h1>${esc(p.title)}</h1><p>${esc(p.place)}</p><p>${esc(p.time)}</p>
+<div class="wifi">${p.qr}<div>${p.network ? `<p>1. Join the Wi-Fi</p><p class="name">${esc(p.network)}</p><br><p>2. Enter this code</p>` : "<p>Wi-Fi code</p>"}<p class="code">${esc(p.code)}</p></div></div></body></html>`);
 }
