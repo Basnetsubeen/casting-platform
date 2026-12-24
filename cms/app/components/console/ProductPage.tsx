@@ -65,6 +65,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "gateway/plans": page(() => import("../wifi/PlansPanel")),
   "gateway/codes": page(() => import("../wifi/CodesPanel")),
   "gateway/devices": page(() => import("../wifi/OnlinePanel")),
+  "gateway/limits": page(() => import("../wifi/FairUsePanel")),
   "gateway/allowed": page(() => import("../wifi/AllowedDevicesPanel")),
   "gateway/usage": page(() => import("../wifi/UsagePanel")),
   "gateway/activity": page(() => import("../wifi/Connectivity")),

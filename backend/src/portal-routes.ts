@@ -19,6 +19,7 @@ import {
   type WifiCode,
   type WifiPlan,
 } from "./wifi.js";
+import { limitsFor } from "./fair-use.js";
 import { DuplicateCodeError } from "./wifi-store.js";
 import { hotelWebsite } from "./hotel-website.js";
 
@@ -95,6 +96,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     return list;
   };
 
+  const isBlocked = async (mac: string) => (await app.wifi.deviceRules()).some((r) => r.mac === mac && r.blocked && !(r.until && r.until <= new Date()));
   const identify = async (ip: string, reply: FastifyReply): Promise<string | null> => {
     let mac: string | null = null;
     try {
@@ -103,6 +105,10 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       app.log.error({ error }, "portal-service lookup failed");
     }
     if (!mac) reply.badRequest("We couldn't identify your device. Reconnect to the Wi-Fi and try again.");
+    else if (await isBlocked(mac)) {
+      reply.forbidden("This device can't use the Wi-Fi. Ask the front desk.");
+      return null;
+    }
     return mac;
   };
 
@@ -133,7 +139,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     const { area, free, allows } = await signInFor(app, req.ip), now = new Date();
     if (!area?.rememberDays || !free || !allows("terms")) return { online: false };
     const mac = await app.portal.lookup(req.ip).catch(() => null), last = mac ? await app.wifi.lastSession(mac, area.id) : null;
-    if (!mac || last?.method !== "TERMS" || last.planId !== free.id || last.endReason === "DISCONNECTED" || now.getTime() - last.startedAt.getTime() > area.rememberDays * 86_400_000) return { online: false };
+    if (!mac || last?.method !== "TERMS" || last.planId !== free.id || last.endReason === "DISCONNECTED" || now.getTime() - last.startedAt.getTime() > area.rememberDays * 86_400_000 || (await isBlocked(mac))) return { online: false };
     const expiresAt = termsExpiry(free, now);
     await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: free.id, codeId: null, areaId: area.id, ...resolveRate(free), startedAt: now, expiresAt });
     app.reconciler.kick();
@@ -149,13 +155,15 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
   app.get("/api/portal/status", async (req) => {
     const session = await activeGuestSession(app, req.ip);
     if (!session) return { online: false };
-    const plan = await app.wifi.getPlan(session.planId);
+    const plan = await app.wifi.getPlan(session.planId), limit = (await limitsFor(app.wifi, [session], new Date())).get(session.id)!;
     return {
       online: true,
       planName: plan?.name ?? "",
       expiresAt: session.expiresAt,
-      downKbps: session.downKbps,
-      upKbps: session.upKbps,
+      downKbps: limit.downKbps,
+      upKbps: limit.upKbps,
+      /** The guest's own allowance. Null when there is none. */
+      data: limit.dataMb === null ? null : { usedMb: Math.floor(limit.usedBytes! / 1_000_000), totalMb: limit.dataMb, per: plan?.dataPer ?? "DAY", slowed: limit.reason === "data" },
       liveTv: !!db && session.method === "CODE" && (await getIptvSettings(db)).phoneLiveTv,
     };
   });

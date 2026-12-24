@@ -87,7 +87,7 @@ export type PortalConfig = {
   freePlan?: { name: string; durationMinutes: number; downKbps?: number; upKbps?: number } | null;
 };
 
-type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number; liveTv?: boolean };
+type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number; liveTv?: boolean; data?: { usedMb: number; totalMb: number; per: "DAY" | "STAY"; slowed: boolean } | null };
 
 // Bundled stacks only: a guest who isn't online yet can't download web fonts.
 const FONT_STACK: Record<PortalConfig["font"], string> = {
@@ -120,6 +120,10 @@ export function freeFor(minutes: number): string {
 /** "Up to 10 Mbps"; tc limits are in kbit/s. */
 export function speed(kbps: number): string {
   return `Up to ${+(kbps / 1000).toFixed(1)} Mbps`;
+}
+
+function gb(mb: number): string {
+  return mb >= 1000 ? `${+(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
 function until(iso: string): string {
@@ -376,6 +380,11 @@ export function PortalView() {
               <p className="portal-online-plan">{status.planName}</p>
               <p className="portal-muted">{until(status.expiresAt)}</p>
               {showSpeed && status.downKbps ? <p className="portal-muted">{speed(status.downKbps)}</p> : null}
+              {status.data && <div className="portal-data">
+                <p className="portal-muted">{gb(status.data.usedMb)} of {gb(status.data.totalMb)} used{status.data.per === "DAY" ? " today" : ""}</p>
+                <span className="portal-meter" aria-hidden="true"><i style={{ width: Math.min(100, (100 * status.data.usedMb) / status.data.totalMb) + "%" }} /></span>
+                {status.data.slowed && <p className="portal-small">{status.data.per === "DAY" ? "You’re still online, at a lower speed until midnight." : "You’re still online, at a lower speed for the rest of your stay."}</p>}
+              </div>}
               {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
               {status.liveTv && config.welcomeTv !== false && <a className="portal-button" aria-disabled={preview} href={preview ? undefined : "?view=live"}>{config.tvHeading || "Watch hotel TV"}</a>}
               <HotelWebsite url={config.websiteUrl} auto={justSignedIn} button="portal-button" stay="portal-link" />

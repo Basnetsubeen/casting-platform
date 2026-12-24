@@ -9,6 +9,10 @@ export type Plan = {
   durationMinutes: number;
   priceCents: number;
   description: string;
+  dataMb: number | null;
+  dataPer: "DAY" | "STAY";
+  slowDownKbps: number;
+  slowUpKbps: number;
   isFreePlan: boolean;
   active: boolean;
 };
@@ -25,6 +29,7 @@ export type CodeRow = {
   downKbps: number | null;
   upKbps: number | null;
   maxDevices: number | null;
+  dataMb: number | null;
   validFrom: string | null;
   validUntil: string | null;
   firstUsedAt: string | null;
@@ -37,7 +42,19 @@ export type CodeRow = {
   devicesOnline: number;
 };
 
+export type DeviceRule = { mac: string; label: string; downKbps: number | null; upKbps: number | null; dataMb: number | null; blocked: boolean; unlimited: boolean; until: string | null; updatedBy: string };
+export type BusyWindow = { days: number[]; from: string; to: string; percent: number; planIds: string[] };
+type Speed = { downKbps: number; upKbps: number };
 export type SessionRow = {
+  room: string | null;
+  area: string | null;
+  label: string;
+  dataPer: "DAY" | "STAY";
+  rule: DeviceRule | null;
+  /** The speed it gets now, and why it is slower than its plan. */
+  limit: (Speed & { usedBytes: number | null; dataMb: number | null; reason: "data" | "busy" | null }) | null;
+  /** What it uses now. Null while the gateway has no reading. */
+  now: Speed | null;
   id: string;
   mac: string;
   ip: string;

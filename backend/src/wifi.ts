@@ -10,6 +10,12 @@ export type WifiPlan = {
   /** On the room bill, in the hotel's currency. 0 is free. */
   priceCents: number;
   description: string;
+  /** Data before the speed drops, for each guest code or device. Null means no limit. */
+  dataMb: number | null;
+  /** DAY or STAY */
+  dataPer: string;
+  slowDownKbps: number;
+  slowUpKbps: number;
   isFreePlan: boolean;
   active: boolean;
   createdAt: Date;
@@ -26,6 +32,8 @@ export type WifiCode = {
   downKbps: number | null;
   upKbps: number | null;
   maxDevices: number | null;
+  /** Instead of the plan's allowance. */
+  dataMb: number | null;
   validFrom: Date | null;
   validUntil: Date | null;
   firstUsedAt: Date | null;

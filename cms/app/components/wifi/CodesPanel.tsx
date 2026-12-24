@@ -8,7 +8,7 @@ import Drawer from "../Drawer";
 import { Tick } from "../gateway/kit";
 import { Icon } from "../icons";
 import { printCards } from "./printCards";
-import { STATUS_CLASS, STATUS_LABEL, mbps, toKbps, when, type Area, type CodeRow, type Plan } from "./shared";
+import { STATUS_CLASS, STATUS_LABEL, bytes, mbps, toKbps, when, type Area, type CodeRow, type Plan } from "./shared";
 
 async function print(codes: CodeRow[], plans: Plan[]) {
   // Public endpoint: front desk can't read the full portal settings, only what guests see.
@@ -137,6 +137,7 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
   const [down, setDown] = useState("");
   const [up, setUp] = useState("");
   const [maxDevices, setMaxDevices] = useState("");
+  const [gb, setGb] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -152,6 +153,7 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
     if (validUntil) body.validUntil = new Date(validUntil).toISOString();
     if (down) body.downKbps = toKbps(down);
     if (up) body.upKbps = toKbps(up);
+    if (gb) body.dataMb = Math.round(parseFloat(gb) * 1000);
     if (maxDevices) body.maxDevices = parseInt(maxDevices, 10);
     try {
       onCreated(await api<CodeRow[]>(token, "/api/wifi/codes", { method: "POST", body }));
@@ -218,7 +220,7 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
           <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>For staff only. Don't enter guest names.</span>
         </label>
         <details>
-          <summary className="muted" style={{ cursor: "pointer", fontSize: 14 }}>Different speed or device limit from the plan</summary>
+          <summary className="muted" style={{ cursor: "pointer", fontSize: 14 }}>Different speed, data or device limit from the plan</summary>
           <div className="form-grid" style={{ marginTop: 12 }}>
             <label className="field">
               <span>Download (Mbps)</span>
@@ -231,6 +233,10 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
             <label className="field">
               <span>Devices</span>
               <input className="input mono" type="number" min={1} max={500} value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} placeholder={plan ? String(plan.maxDevices) : ""} />
+            </label>
+            <label className="field">
+              <span>Data at full speed (GB)</span>
+              <input className="input mono" type="number" min={0.01} step={0.01} value={gb} onChange={(e) => setGb(e.target.value)} placeholder={plan?.dataMb ? String(plan.dataMb / 1000) : "No limit"} />
             </label>
           </div>
         </details>
@@ -279,6 +285,12 @@ function CodeDrawer({ token, code, areas, plans, onClose, onChanged }: { token: 
           <>
             <dt>Speed</dt>
             <dd>{code.downKbps ? mbps(code.downKbps) : "plan"} down · {code.upKbps ? mbps(code.upKbps) : "plan"} up</dd>
+          </>
+        )}
+        {code.dataMb && (
+          <>
+            <dt>Data</dt>
+            <dd>{bytes(code.dataMb * 1e6)} at full speed</dd>
           </>
         )}
         <dt>Devices online</dt>

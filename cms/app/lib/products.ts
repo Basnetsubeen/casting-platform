@@ -88,7 +88,7 @@ export const PRODUCTS: Product[] = [
         { id: "", label: "Overview", note: "Guests online now, and each area’s sign-in page.", perm: [GUESTS, NET] },
         { id: "areas", label: "Service areas", note: "Give rooms, meeting rooms and public areas their own networks, sign-in page, plans and codes.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
-        { id: "plans", label: "Plans", note: "Speed, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
+        { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass conference" },
       ] },
       { label: "Billing", pages: [
@@ -96,7 +96,8 @@ export const PRODUCTS: Product[] = [
         { id: "promotions", label: "Promotions", note: "Codes that lower the price of a plan.", perm: [GUESTS, NET], words: "discount coupon promo" },
       ] },
       { label: "Guest devices", pages: [
-        { id: "devices", label: "Online now", note: "Who is online. Change a speed or sign a device out.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
+        { id: "devices", label: "Online now", note: "Every signed-in device, what it uses now and what limits it.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
+        { id: "limits", label: "Limits", note: "Busy hours for every plan, and speeds, data and blocks for single devices.", perm: [GUESTS, NET], words: "fair use quota throttle bandwidth schedule peak block ban device speed data cap" },
         { id: "allowed", label: "Allowed devices", note: "Printers, phones and scanners that skip the sign-in page.", perm: NET, words: "whitelist allowlist voip mac bypass" },
       ] },
       { label: "Reports", pages: [

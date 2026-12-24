@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AllowEntry, PortalClient } from "../src/portal-client.js";
 import { endRoomStay, registerPortalRoutes } from "../src/portal-routes.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
+import { localDay } from "../src/wifi.js";
 import { WifiReconciler } from "../src/wifi-reconcile.js";
 import { buildTestApp } from "./helpers.js";
 
@@ -329,5 +330,29 @@ describe("room number and surname sign-in", () => {
     store.rooms.set("101", { isActive: true, guestName: "Sam Lee" });
     expect((await signin({ method: "room", room: "101", surname: "Lee" })).statusCode).toBe(200);
     expect(store.codes.size).toBe(2);
+  });
+});
+
+describe("fair use for guests", () => {
+  const free = () => store.createPlan({ name: "Free", downKbps: 10_000, upKbps: 5000, maxDevices: 1, durationMinutes: 60, isFreePlan: true, dataMb: 500, slowDownKbps: 1500, slowUpKbps: 800 });
+
+  it("doesn't let a blocked device sign in, and lets it back when the block ends", async () => {
+    await free();
+    await store.saveDeviceRules([MAC], { blocked: true, updatedBy: "it" } as never);
+    const refused = await signin({ method: "terms" });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().message).toBe("This device can't use the Wi-Fi. Ask the front desk.");
+    expect(await store.activeSessions()).toEqual([]);
+    await store.removeDeviceRules([MAC]);
+    expect((await signin({ method: "terms" })).statusCode).toBe(200);
+  });
+
+  it("tells a guest how much data is used and that the speed is lower", async () => {
+    const plan = await free();
+    await signin({ method: "terms" });
+    const status = async () => (await app.inject({ url: "/api/portal/status", remoteAddress: GUEST_IP })).json();
+    expect(await status()).toMatchObject({ downKbps: 10_000, data: { usedMb: 0, totalMb: 500, per: "DAY", slowed: false } });
+    await store.addUsage(localDay(new Date()), MAC, "", plan.id, 400_000_000, 200_000_000);
+    expect(await status()).toMatchObject({ downKbps: 1500, upKbps: 800, data: { usedMb: 600, totalMb: 500, slowed: true } });
   });
 });

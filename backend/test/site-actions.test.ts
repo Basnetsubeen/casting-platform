@@ -27,7 +27,7 @@ async function hotel() {
   const store = new MemoryWifiStore();
   const built = await buildTestApp((a) => {
     a.decorate("wifi", store);
-    a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined } as unknown as WifiReconciler);
+    a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined, live: async () => new Map() } as unknown as WifiReconciler);
     registerAudit(a);
     registerWifiRoutes(a);
   });
@@ -45,7 +45,7 @@ describe("page and TV changes relayed to the hotel", () => {
     const { app } = await buildTestApp((a) => {
       a.decorate("wifi", store);
       a.decorate("tv", tv);
-      a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined } as unknown as WifiReconciler);
+      a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined, live: async () => new Map() } as unknown as WifiReconciler);
       registerWifiRoutes(a);
       registerTvRoutes(a);
     });
@@ -110,7 +110,7 @@ describe("images uploaded from the hub", () => {
       a.decorate("uploads", new Uploads(dir, { freeBytes: async () => 100 * 1024 ** 3 }));
       a.decorate("tv", new MemoryTvStore());
       a.decorate("wifi", wifi);
-      a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined } as unknown as WifiReconciler);
+      a.decorate("reconciler", { kick: () => {}, runOnce: async () => undefined, live: async () => new Map() } as unknown as WifiReconciler);
       registerAudit(a);
       registerMediaRoutes(a, { dir });
       registerWifiRoutes(a);

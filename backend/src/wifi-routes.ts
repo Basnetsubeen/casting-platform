@@ -8,7 +8,8 @@ import { DuplicateCodeError, DuplicateDeviceError } from "./wifi-store.js";
 import { codeExpiry, codeStatus, generateCode, normalizeCode, type WifiPlan } from "./wifi.js";
 import { zodMessage } from "./zod-message.js";
 
-import { allowedDeviceBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody } from "./wifi-schema.js";
+import { limitsFor } from "./fair-use.js";
+import { allowedDeviceBody, dataMb, deviceRulesBody, fairUseBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody } from "./wifi-schema.js";
 const codeBody = z
   .object({
     kind: z.enum(["GUEST", "SHARED"]),
@@ -19,6 +20,7 @@ const codeBody = z
     downKbps: kbps.optional(),
     upKbps: kbps.optional(),
     maxDevices: z.number().int().min(1).max(500).optional(),
+    dataMb: dataMb.optional(),
     note: z.string().trim().max(80).optional(),
     /** Areas it works in. Empty means everywhere. */
     areaIds: z.array(z.string().max(64)).max(50).default([]),
@@ -147,16 +149,27 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
   // ---- Sessions ----
   app.get("/api/wifi/sessions", either, async (req) => {
     const active = (req.query as { active?: string }).active === "1" ? true : undefined;
-    const plans = new Map((await app.wifi.listPlans()).map((p) => [p.id, p.name]));
-    const sessions = await app.wifi.listSessions({ active, limit: 1000 });
-    const codes = new Map<string, string>();
-    for (const s of sessions) {
-      if (s.codeId && !codes.has(s.codeId)) codes.set(s.codeId, (await app.wifi.getCode(s.codeId))?.code ?? "");
-    }
+    // The gateway takes at most 4096 devices, so everyone online fits on one list.
+    const sessions = await app.wifi.listSessions({ active, limit: active ? 4096 : 1000 });
+    const [plans, areas, rules, codes, limits, live] = await Promise.all([
+      app.wifi.listPlans().then((l) => new Map(l.map((p) => [p.id, p]))),
+      app.wifi.areas().then((l) => new Map(l.map((a) => [a.id, a.name]))),
+      app.wifi.deviceRules().then((l) => new Map(l.map((r) => [r.mac, r]))),
+      app.wifi.codesById([...new Set(sessions.flatMap((s) => s.codeId ?? []))]).then((l) => new Map(l.map((c) => [c.id, c]))),
+      limitsFor(app.wifi, sessions.filter((s) => !s.endedAt), new Date()),
+      active ? app.reconciler.live().catch(() => null) : null, // the list still helps while the gateway can't answer
+    ]);
     return sessions.map(({ lastDownCounter: _d, lastUpCounter: _u, ...s }) => ({
       ...s,
-      planName: plans.get(s.planId) ?? "",
-      code: s.codeId ? codes.get(s.codeId) ?? null : null,
+      planName: plans.get(s.planId)?.name ?? "",
+      code: s.codeId ? codes.get(s.codeId)?.code ?? "" : null,
+      room: s.codeId ? codes.get(s.codeId)?.roomNumber ?? null : null,
+      area: s.areaId ? areas.get(s.areaId) ?? null : null,
+      dataPer: plans.get(s.planId)?.dataPer ?? "DAY",
+      label: rules.get(s.mac)?.label ?? "",
+      rule: rules.get(s.mac) ?? null,
+      limit: limits.get(s.id) ?? null,
+      now: live?.get(s.mac) ?? null,
     }));
   });
 
@@ -175,6 +188,37 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
     const updated = await app.wifi.updateSession(s.id, parsed.data);
     app.reconciler.kick();
     return updated;
+  });
+
+  // ---- Lasting limits and blocks for single devices, and busy hours ----
+  app.get("/api/wifi/device-rules", either, async () => app.wifi.deviceRules());
+
+  app.post("/api/wifi/device-rules", either, async (req, reply) => {
+    const parsed = deviceRulesBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const { macs, ...patch } = parsed.data, now = new Date();
+    if (patch.until && patch.until <= now) return reply.badRequest("Choose an end in the future");
+    await app.wifi.saveDeviceRules([...new Set(macs)], { ...patch, updatedBy: req.account!.username });
+    app.reconciler.kick();
+    return { ok: true };
+  });
+
+  app.post("/api/wifi/device-rules/clear", either, async (req, reply) => {
+    const parsed = deviceRulesBody.pick({ macs: true }).safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    await app.wifi.removeDeviceRules(parsed.data.macs);
+    app.reconciler.kick();
+    return { ok: true };
+  });
+
+  app.get("/api/wifi/fair-use", either, async () => app.wifi.fairUse());
+
+  app.put("/api/wifi/fair-use", it, async (req, reply) => {
+    const parsed = fairUseBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    await app.wifi.saveFairUse(parsed.data);
+    app.reconciler.kick();
+    return parsed.data;
   });
 
   // ---- Usage ----

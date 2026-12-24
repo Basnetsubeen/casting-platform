@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Area, AreaInput, Charge, ChargeInput, ChargeState, Promo, SignInPage } from "./areas.js";
+import type { DeviceRule, FairUse } from "./fair-use.js";
 import type { PortalSettings, WifiCode, WifiCodeKind, WifiEndReason, WifiMethod, WifiPlan, WifiSession } from "./wifi.js";
 
 export type PlanCreate = Pick<WifiPlan, "name" | "downKbps" | "upKbps" | "maxDevices" | "durationMinutes"> &
-  Partial<Pick<WifiPlan, "isFreePlan" | "active" | "priceCents" | "description">>;
+  Partial<Pick<WifiPlan, "isFreePlan" | "active" | "priceCents" | "description" | "dataMb" | "dataPer" | "slowDownKbps" | "slowUpKbps">>;
 export type PlanPatch = Partial<Omit<WifiPlan, "id" | "createdAt" | "updatedAt">>;
 export type CodeCreate = { kind: WifiCodeKind; planId: string; createdBy: string } & Partial<
-  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "validFrom" | "validUntil" | "note" | "roomNumber" | "areaIds">
+  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "dataMb" | "validFrom" | "validUntil" | "note" | "roomNumber" | "areaIds">
 >;
 export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validUntil">>;
 export type SessionStart = Pick<
@@ -22,6 +23,9 @@ export type Asset = { id: string; mime: string; data: Buffer };
 
 export type RoomGuest = { isActive: boolean; guestName: string | null; lastName: string | null; vip: string | null; reservationId: string | null };
 export type ChargePatch = Partial<Pick<Charge, "state" | "attempts" | "nextTry" | "message" | "doneAt" | "doneBy">>;
+
+export type RulePatch = Partial<Omit<DeviceRule, "mac" | "updatedAt" | "updatedBy">> & { updatedBy: string };
+const NO_RULE = { label: "", downKbps: null, upKbps: null, dataMb: null, blocked: false, unlimited: false, until: null };
 
 export class DuplicateCodeError extends Error {}
 export class DuplicateDeviceError extends Error {}
@@ -40,6 +44,7 @@ export interface WifiStore {
   createCodes(codes: string[], data: CodeCreate): Promise<WifiCode[]>;
   findCode(code: string): Promise<WifiCode | null>;
   getCode(id: string): Promise<WifiCode | null>;
+  codesById(ids: string[]): Promise<WifiCode[]>;
   /** Newest first. */
   listCodes(filter: { q?: string; limit?: number }): Promise<WifiCode[]>;
   updateCode(id: string, patch: CodePatch): Promise<WifiCode>;
@@ -59,6 +64,17 @@ export interface WifiStore {
   /** Inclusive day range. */
   usage(fromDay: string, toDay: string): Promise<UsageRow[]>;
   purgeUsageBefore(day: string): Promise<void>;
+  /** Bytes by code, whenever it was used, and by device for sign-ins without a code since a time. */
+  stayUsage(codeIds: string[], macs: string[], since: Date): Promise<Map<string, number>>;
+
+  /** By MAC. */
+  deviceRules(): Promise<DeviceRule[]>;
+  saveDeviceRules(macs: string[], patch: RulePatch): Promise<void>;
+  removeDeviceRules(macs: string[]): Promise<void>;
+  /** Drops rules whose end date has passed. */
+  endDeviceRules(now: Date): Promise<void>;
+  fairUse(): Promise<FairUse>;
+  saveFairUse(settings: FairUse): Promise<void>;
 
   putAsset(mime: string, data: Buffer): Promise<{ id: string }>;
   getAsset(id: string): Promise<Asset | null>;
@@ -204,7 +220,7 @@ export class MemoryWifiStore implements WifiStore {
   }
   async createPlan(data: PlanCreate) {
     const now = new Date();
-    const plan: WifiPlan = { id: randomUUID(), isFreePlan: false, active: true, priceCents: 0, description: "", createdAt: now, updatedAt: now, ...data };
+    const plan: WifiPlan = { id: randomUUID(), isFreePlan: false, active: true, priceCents: 0, description: "", dataMb: null, dataPer: "DAY", slowDownKbps: 1000, slowUpKbps: 1000, createdAt: now, updatedAt: now, ...data };
     this.plans.set(plan.id, plan);
     return plan;
   }
@@ -229,6 +245,7 @@ export class MemoryWifiStore implements WifiStore {
         downKbps: null,
         upKbps: null,
         maxDevices: null,
+        dataMb: null,
         validFrom: null,
         validUntil: null,
         firstUsedAt: null,
@@ -248,6 +265,9 @@ export class MemoryWifiStore implements WifiStore {
   }
   async getCode(id: string) {
     return this.codes.get(id) ?? null;
+  }
+  async codesById(ids: string[]) {
+    return ids.flatMap((id) => this.codes.get(id) ?? []);
   }
   async listCodes({ q, limit = 2000 }: { q?: string; limit?: number }) {
     const needle = q?.trim().toUpperCase();
@@ -327,6 +347,35 @@ export class MemoryWifiStore implements WifiStore {
   }
   async purgeUsageBefore(day: string) {
     for (const [k, u] of this.usageRows) if (u.day < day) this.usageRows.delete(k);
+  }
+  async stayUsage(codeIds: string[], macs: string[], since: Date) {
+    const out = new Map<string, number>();
+    for (const s of this.sessions.values()) {
+      const key = s.codeId ? codeIds.includes(s.codeId) && s.codeId : macs.includes(s.mac) && s.startedAt >= since && s.mac;
+      if (key) out.set(key, (out.get(key) ?? 0) + s.bytesDown + s.bytesUp);
+    }
+    return out;
+  }
+
+  rules = new Map<string, DeviceRule>();
+  async deviceRules() {
+    return [...this.rules.values()].sort((a, b) => a.mac.localeCompare(b.mac));
+  }
+  async saveDeviceRules(macs: string[], patch: RulePatch) {
+    for (const mac of macs) this.rules.set(mac, { ...NO_RULE, ...this.rules.get(mac), ...patch, mac, updatedAt: new Date() });
+  }
+  async removeDeviceRules(macs: string[]) {
+    for (const mac of macs) this.rules.delete(mac);
+  }
+  async endDeviceRules(now: Date) {
+    for (const r of this.rules.values()) if (r.until && r.until <= now) this.rules.delete(r.mac);
+  }
+  fair: FairUse = { busy: [] };
+  async fairUse() {
+    return this.fair;
+  }
+  async saveFairUse(settings: FairUse) {
+    this.fair = settings;
   }
 
   async putAsset(mime: string, data: Buffer) {
@@ -471,6 +520,9 @@ export class PrismaWifiStore implements WifiStore {
   getCode(id: string) {
     return this.db.wifiCode.findUnique({ where: { id } });
   }
+  codesById(ids: string[]) {
+    return this.db.wifiCode.findMany({ where: { id: { in: ids } } });
+  }
   listCodes({ q, limit = 2000 }: { q?: string; limit?: number }) {
     const needle = q?.trim();
     return this.db.wifiCode.findMany({
@@ -541,6 +593,35 @@ export class PrismaWifiStore implements WifiStore {
   }
   async purgeUsageBefore(day: string) {
     await this.db.wifiUsageDaily.deleteMany({ where: { day: { lt: day } } });
+  }
+  async stayUsage(codeIds: string[], macs: string[], since: Date) {
+    const sum = { bytesDown: true, bytesUp: true } as const;
+    const [codes, devices] = await Promise.all([
+      this.db.wifiSession.groupBy({ by: ["codeId"], where: { codeId: { in: codeIds } }, _sum: sum }),
+      this.db.wifiSession.groupBy({ by: ["mac"], where: { codeId: null, mac: { in: macs }, startedAt: { gte: since } }, _sum: sum }),
+    ]);
+    const total = (s: { bytesDown: bigint | null; bytesUp: bigint | null }) => Number(s.bytesDown ?? 0) + Number(s.bytesUp ?? 0);
+    return new Map([...codes.map((r): [string, number] => [r.codeId!, total(r._sum)]), ...devices.map((r): [string, number] => [r.mac, total(r._sum)])]);
+  }
+
+  deviceRules() {
+    return this.db.wifiDeviceRule.findMany({ orderBy: { mac: "asc" } });
+  }
+  async saveDeviceRules(macs: string[], patch: RulePatch) {
+    await this.db.$transaction(macs.map((mac) => this.db.wifiDeviceRule.upsert({ where: { mac }, create: { ...patch, mac }, update: patch })));
+  }
+  async removeDeviceRules(macs: string[]) {
+    await this.db.wifiDeviceRule.deleteMany({ where: { mac: { in: macs } } });
+  }
+  async endDeviceRules(now: Date) {
+    await this.db.wifiDeviceRule.deleteMany({ where: { until: { lte: now } } });
+  }
+  async fairUse() {
+    const row = await this.db.siteConfig.findUnique({ where: { id: "fair-use" } });
+    return { busy: [], ...(row?.payload as Partial<FairUse> | undefined) };
+  }
+  async saveFairUse(settings: FairUse) {
+    await this.db.siteConfig.upsert({ where: { id: "fair-use" }, create: { id: "fair-use", payload: settings }, update: { payload: settings } });
   }
 
   async putAsset(mime: string, data: Buffer) {

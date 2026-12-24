@@ -4,6 +4,7 @@ import type { Role } from "../src/permissions.js";
 import type { WifiReconciler } from "../src/wifi-reconcile.js";
 import { registerWifiRoutes } from "../src/wifi-routes.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
+import { localDay } from "../src/wifi.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -16,7 +17,7 @@ beforeEach(async () => {
   kicks = 0;
   const built = await buildTestApp((a) => {
     a.decorate("wifi", store);
-    a.decorate("reconciler", { kick: () => void kicks++, runOnce: async () => undefined } as unknown as WifiReconciler);
+    a.decorate("reconciler", { kick: () => void kicks++, runOnce: async () => undefined, live: async () => { throw new Error("gateway down"); } } as unknown as WifiReconciler);
     registerWifiRoutes(a);
   });
   app = built.app;
@@ -267,4 +268,43 @@ it("keeps the free plan an area depends on", async () => {
   const free = await plan({ isFreePlan: true });
   await store.createArea({ name: "Lounge", kind: "PUBLIC", bindings: [], portalId: null, methods: ["terms"], freePlanId: null, roomPlanIds: [], vip: [], rememberDays: 0, landingUrl: null, password: null, secret: "s" });
   for (const change of [{ active: false }, { isFreePlan: false }]) expect((await as("IT_TECHNICIAN", "PATCH", "/api/wifi/plans/" + free.id, change)).json().message).toMatch(/Lounge/);
+});
+
+describe("limits for single devices", () => {
+  const macs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"];
+  it("limits several devices at once and keeps what each already had", async () => {
+    expect((await as("FRONT_DESK", "POST", "/api/wifi/device-rules", { macs: [macs[0]], label: "Bar till" })).statusCode).toBe(200);
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/device-rules", { macs, downKbps: 5000, upKbps: 2000 })).statusCode).toBe(200);
+    expect((await as("IT_TECHNICIAN", "GET", "/api/wifi/device-rules")).json()).toMatchObject([
+      { mac: macs[0], label: "Bar till", downKbps: 5000 }, { mac: macs[1], label: "", downKbps: 5000 },
+    ]);
+    expect(kicks).toBe(2);
+    expect((await as("FRONT_DESK", "POST", "/api/wifi/device-rules/clear", { macs })).statusCode).toBe(200);
+    expect(await store.deviceRules()).toEqual([]);
+  });
+  it("refuses bad addresses, past end dates and staff without the permission", async () => {
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/device-rules", { macs: ["nope"], blocked: true })).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/device-rules", { macs, until: "2020-01-01T00:00:00Z" })).statusCode).toBe(400);
+    expect((await as("VIEWER", "POST", "/api/wifi/device-rules", { macs, blocked: true })).statusCode).toBe(403);
+    expect((await as("CONTENT_EDITOR", "GET", "/api/wifi/device-rules")).statusCode).toBe(403);
+  });
+});
+
+it("saves busy hours, for IT only", async () => {
+  const body = { busy: [{ days: [5, 6], from: "18:00", to: "23:30", percent: 60, planIds: [] }] };
+  expect((await as("FRONT_DESK", "PUT", "/api/wifi/fair-use", body)).statusCode).toBe(403);
+  expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/fair-use", { busy: [{ ...body.busy[0], from: "25:00" }] })).statusCode).toBe(400);
+  expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/fair-use", body)).statusCode).toBe(200);
+  expect((await as("FRONT_DESK", "GET", "/api/wifi/fair-use")).json()).toEqual(body);
+});
+
+it("shows each device with its room, its allowance and why it is slower", async () => {
+  const p = await store.createPlan({ ...planBody, dataMb: 100, slowDownKbps: 1000, slowUpKbps: 1000 });
+  const [code] = await store.createCodes(["ROOM12"], { kind: "GUEST", planId: p.id, createdBy: "t", roomNumber: "1204" });
+  const now = new Date();
+  await store.startSession({ mac: "aa:bb:cc:dd:ee:01", ip: "10.10.20.5", method: "CODE", planId: p.id, codeId: code.id, downKbps: 10000, upKbps: 5000, startedAt: now, expiresAt: new Date(now.getTime() + 3_600_000) });
+  await store.addUsage(localDay(now), "aa:bb:cc:dd:ee:01", code.id, p.id, 150_000_000, 0);
+  expect((await as("FRONT_DESK", "GET", "/api/wifi/sessions?active=1")).json()).toMatchObject([
+    { room: "1204", now: null, limit: { reason: "data", downKbps: 1000, usedBytes: 150_000_000, dataMb: 100 } },
+  ]);
 });

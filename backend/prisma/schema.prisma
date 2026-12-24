@@ -354,6 +354,12 @@ model WifiPlan {
   /// On the room bill, in the hotel's currency. 0 is free.
   priceCents      Int      @default(0)
   description     String   @default("")
+  /// Data before the speed drops, for each guest code or device. Null means no limit.
+  dataMb          Int?
+  /// DAY or STAY
+  dataPer         String   @default("DAY")
+  slowDownKbps    Int      @default(1000)
+  slowUpKbps      Int      @default(1000)
   /// The plan guests get by accepting the terms; at most one.
   isFreePlan      Boolean  @default(false)
   active          Boolean  @default(true)
@@ -375,6 +381,8 @@ model WifiCode {
   downKbps    Int?
   upKbps      Int?
   maxDevices  Int?
+  /// Instead of the plan's allowance.
+  dataMb      Int?
   validFrom   DateTime?
   validUntil  DateTime?
   firstUsedAt DateTime?
@@ -507,6 +515,22 @@ model WifiAllowedDevice {
   upKbps    Int
   createdBy String
   createdAt DateTime @default(now())
+}
+
+/// What staff set for one guest device: a speed, an allowance or a block. It outlives a sign-in.
+model WifiDeviceRule {
+  mac       String    @id
+  /// Staff name for it ("Bar till"); never a guest's name.
+  label     String    @default("")
+  downKbps  Int?
+  upKbps    Int?
+  dataMb    Int?
+  blocked   Boolean   @default(false)
+  /// No allowance and no busy hours.
+  unlimited Boolean   @default(false)
+  until     DateTime?
+  updatedBy String
+  updatedAt DateTime  @updatedAt
 }
 
 /// Bytes per device per local day (and code; "" for accept-terms). Kept 90 days.

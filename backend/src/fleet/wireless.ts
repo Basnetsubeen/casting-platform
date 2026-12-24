@@ -8,8 +8,10 @@ import { planBody, portalBody } from "../wifi-schema.js";
 const nameKey = (name: string) => name.trim().toLowerCase();
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 export const assetId = z.string().regex(/^wf-[a-f0-9]{64}$/);
+/** Prices and data allowances stay each hotel's own, so hotels on an older version can still take a release. */
+const own = { priceCents: true, description: true, dataMb: true, dataPer: true, slowDownKbps: true, slowUpKbps: true } as const;
 const template = planBody
-  .omit({ isFreePlan: true, active: true, priceCents: true, description: true })
+  .omit({ isFreePlan: true, active: true, ...own })
   .extend({
     use: z.enum(["free", "room", "code"]),
   })
@@ -38,7 +40,7 @@ export const wireless = z
   });
 export type Wireless = z.infer<typeof wireless>;
 const savedPlan = planBody
-  .omit({ priceCents: true, description: true }) // prices stay each hotel's own
+  .omit(own)
   .required()
   .extend({ id: z.string().min(1).max(64) })
   .strict();
