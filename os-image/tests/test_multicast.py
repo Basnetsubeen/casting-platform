@@ -4,6 +4,7 @@ import importlib.util
 import json
 import struct
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -105,6 +106,26 @@ class Settings(unittest.TestCase):
 
     def test_any_sender_when_none_is_named(self):
         self.assertTrue(self.read({"multicast": {"networks": ["vlan1"], "from": "port1", "channels": ["239.1.1.1"]}}).sender("192.0.2.1"))
+
+
+
+class Floods(unittest.TestCase):
+    def test_one_message_can_only_name_what_fits_in_a_packet(self):
+        w = m.Wanted({"vlan1": "10.20.1.1"})
+        w.heard("vlan1", TV, v3(*[(4, f"239.1.{i // 250}.{i % 250}", []) for i in range(400)]), 0)
+        self.assertEqual(len(w.until), m.RECORDS)
+
+    def test_a_device_that_never_stops_sending_cannot_stop_the_questions(self):
+        class Flood:
+            end = time.monotonic() + 5
+
+            def recvmsg(self, *_):
+                assert time.monotonic() < self.end, "it kept reading"
+                return bytes([0x45]) + bytes(8) + b"\x02" + bytes(10) + v2(0x16, G), [], 0, (TV, 0)
+
+        router = m.Router.__new__(m.Router)
+        router.raw, router.by_index, router.wanted = Flood(), {}, m.Wanted({})
+        router.receive(0)
 
 
 if __name__ == "__main__":

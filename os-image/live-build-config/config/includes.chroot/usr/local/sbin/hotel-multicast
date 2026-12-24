@@ -19,6 +19,7 @@ ASK_EVERY, ANSWER_WITHIN, LAST_CHANCE = 60, 10, 2
 KEEP = 2 * ASK_EVERY + ANSWER_WITHIN
 OTHER_ASKS = 255  # RFC 2236: how long another router that asks is trusted to go on
 MOST = 512        # channels wanted on one network, so one device can't fill the memory
+RECORDS = 200     # more than fit in one packet, so a huge made-up message costs little
 NOISE = {"239.255.255.250"}  # device discovery, not a channel
 FIRST = ipaddress.ip_address("224.0.1.0")  # lower addresses never leave their own network
 
@@ -76,7 +77,7 @@ class Wanted:
 
     def records(self, net, data, now):
         ask, at = [], 8
-        for _ in range(struct.unpack("!H", data[6:8])[0]):
+        for _ in range(min(RECORDS, struct.unpack("!H", data[6:8])[0])):
             if at + 8 > len(data):
                 break
             kind, extra, count, raw = struct.unpack("!BBH4s", data[at:at + 8])
@@ -217,7 +218,9 @@ class Router:
             self.routes[sender, group] = to
 
     def receive(self, now):
-        while True:
+        # A device that never stops sending must not hold up the questions and the report.
+        stop = time.monotonic() + 0.3
+        while time.monotonic() < stop:
             try:
                 data, extra, _, (sender, _) = self.raw.recvmsg(65535, 256)
             except BlockingIOError:
