@@ -453,6 +453,10 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .mt-row button[data-clash] { border-color: #b4530a; background: #fdf0e4; color: #6b3105; }
 .mt-row button:focus-visible { z-index: 1; outline: 3px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 760px) { .mt { display: none; } }
+.ln-apps { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.ln-apps small { flex-basis: 100%; color: var(--muted); }
+.ln-apps label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+@media (pointer: coarse) { .ln-apps label { min-height: 44px; } }
 .av-used { display: block; width: 120px; height: 6px; margin-top: 5px; border-radius: 3px; background: #e3e5ee; overflow: hidden; }
 .av-used i { display: block; height: 100%; background: #2451bd; }
 .av-used[data-over] i { background: #b3261e; }

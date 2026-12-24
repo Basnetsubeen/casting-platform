@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 export const PORT_ROLES = [
   "WAN",
   "HOTSPOT",
@@ -76,7 +77,7 @@ export interface PortsConfig {
   /** Source NAT: a network that leaves with its own public address. */
   nat?: { name: string; from: string; wan: string; address: string }[];
   /** Which internet line a network or service uses. `only` never falls back to another line. */
-  steering?: (Partial<Service> & { name: string; from: string; destinationList?: string; wan: string; only?: boolean })[];
+  steering?: (Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean })[];
   vpn?: {
     port: number;
     subnet: string;
@@ -108,6 +109,8 @@ export function networks(config: Pick<PortsConfig, "ports">): HotelNetwork[] {
   );
 }
 /** Marks a connection with its internet line, so replies and routing stay on it. */
+/** The firewall set with the addresses of these names. portal-service makes the same name, and its DNS fills the set. */
+export const nameSet = (sites: string[]) => "names_" + createHash("sha256").update([...new Set(sites)].sort().join()).digest("hex").slice(0, 10);
 export const LINE_MASK = "0x07000000";
 /** security-service puts this on connections it opens to read (its own nft.ts and `ip rule`). Only this computer can set it. */
 export const OPENED_MARK = "0x20000000";

@@ -1,5 +1,5 @@
 import { numberOf, range } from "../plan.js";
-import { LINE_MASK, lineMark, MANAGEMENT_SUBNET, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
@@ -41,6 +41,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const wans = config.ports.filter((p) => p.role === "WAN");
   const lineOf = (f: { wan?: string }) => wans.find((w) => w.portId === f.wan)?.interfaceName ?? wanPort.interfaceName;
   const list = (name?: string) => (name ? "{ " + config.addressLists!.find((l) => l.name === name)!.entries.join(", ") + " }" : null);
+  /** Where a line rule sends traffic: a list of addresses, or the ones the guest DNS found for its names. */
+  const bound = (s: { destinationList?: string; sites?: string[] }) => (s.destinationList ? " ip daddr " + list(s.destinationList) : s.sites ? " ip daddr @" + nameSet(s.sites) : "");
   const local = config.ports.find((p) => p.role === "MGMT")?.interfaceName;
 
   const from = (f: { sources?: string[] }) => (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
@@ -73,6 +75,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // One address can't exhaust SSH or fill the connection table for everyone. Normal use stays far below both.
   lines.push("  set ssh_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
+  // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
+  for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   if (managed)
@@ -181,7 +185,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const s of config.steering ?? []) {
       const others = wans.filter((w) => w.portId !== s.wan);
       if (s.only && others.length)
-        lines.push(`    iifname "${s.from}" oifname ${oneOf(others)}${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} drop;`);
+        lines.push(`    iifname "${s.from}" oifname ${oneOf(others)}${bound(s)}${portMatch(s)} drop;`);
     }
     for (const [i, rule] of (config.rules ?? []).entries()) {
       if (rule.off) continue;
@@ -223,7 +227,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" ct state new ct mark set ${lineMark(wan.portId)};`);
     for (const s of config.steering ?? []) {
       const mark = lineMark(s.wan);
-      lines.push(`    iifname "${s.from}" ct state new${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} ct mark set ${mark} meta mark set ${mark} accept;`);
+      lines.push(`    iifname "${s.from}" ct state new${bound(s)}${portMatch(s)} ct mark set ${mark} meta mark set ${mark} accept;`);
     }
     // A line rule chosen for its network comes first.
     for (const m of config.mappings ?? []) lines.push(`    iifname "${behind(m.to)}" ip saddr ${m.to} ct state new ct mark set ${lineMark(m.wan)} meta mark set ${lineMark(m.wan)} accept;`);
@@ -232,13 +236,13 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       // Opened connections go on from the gateway's own address on their network. They keep to the same lines.
       lines.push("  chain lines_opened {", "    type route hook output priority -150; policy accept;");
       for (const s of config.steering)
-        lines.push(`    ip saddr ${own(find(s.from).subnet)} ct state new${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} ct mark set ${lineMark(s.wan)} meta mark set ${lineMark(s.wan)} accept;`);
+        lines.push(`    ip saddr ${own(find(s.from).subnet)} ct state new${bound(s)}${portMatch(s)} ct mark set ${lineMark(s.wan)} meta mark set ${lineMark(s.wan)} accept;`);
       lines.push(`    ip saddr { ${[...new Set(config.steering.map((s) => own(find(s.from).subnet)))].join(", ")} } ct mark and ${LINE_MASK} != 0 meta mark set ct mark and ${LINE_MASK};`, "  }", "");
       const only = config.steering.filter((s) => s.only);
       if (only.length) {
         lines.push("  chain lines_only {", "    type filter hook postrouting priority 90; policy accept;");
         for (const s of only)
-          lines.push(`    oifname ${oneOf(wans.filter((w) => w.portId !== s.wan))} ip saddr ${own(find(s.from).subnet)}${s.destinationList ? " ip daddr " + list(s.destinationList) : ""}${portMatch(s)} drop;`);
+          lines.push(`    oifname ${oneOf(wans.filter((w) => w.portId !== s.wan))} ip saddr ${own(find(s.from).subnet)}${bound(s)}${portMatch(s)} drop;`);
         lines.push("  }", "");
       }
     }

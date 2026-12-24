@@ -3,6 +3,7 @@ import {
   inSubnet,
   classMinor,
   dnsmasqConf,
+  guestEntries,
   guestNetFrom,
   guestNetworks,
   nftRuleset,
@@ -78,6 +79,15 @@ describe("guestNetFrom", () => {
       {role:"HOTSPOT",interfaceName:"port4",subnet:"10.20.0.0/24",preAuthSites:["a.example.com"]}]);
     expect(dnsmasqConf(nets)).toContain("nftset=/a.example.com/4#inet#hotelgw_sites#sites,4#inet#hotelgw_sites#sites_1");
     expect(dnsmasqConf(nets).split("\n")).toContain("nftset=/example.com/4#inet#hotelgw_sites#sites");
+  });
+  it("learns addresses for line rules that name an app, next to the sign-in websites",()=>{
+    const rules=[{sites:["example.com"]},{sites:["b.example.com","example.net"]},{}];
+    const conf=dnsmasqConf(guestNetworks(guestEntries([ports[0],{...ports[1],preAuthSites:["example.com"]}],undefined,rules))).split("\n");
+    // The same name in network-config-service, which owns the set.
+    expect(conf).toContain("nftset=/example.com/4#inet#hotelgw_sites#sites,4#inet#hotelgw#names_a379a6f6ee");
+    expect(conf.find((l)=>l.startsWith("nftset=/b.example.com/"))).toMatch(/#sites,4#inet#hotelgw#names_a379a6f6ee,4#inet#hotelgw#names_[0-9a-f]{10}$/);
+    expect(conf).toContain("max-cache-ttl=300");
+    expect(()=>guestNetworks(guestEntries([ports[0],ports[1]],undefined,[{sites:["x/4#inet#hotelgw_portal#allowed"]}]))).toThrow(/website/);
   });
   it("uses the hotel's DNS servers and local names",()=>{
     const conf=dnsmasqConf(guestNetFrom([ports[0],{...ports[1],dns:{servers:["9.9.9.9"],names:[{name:"tv.hotel.example",address:"10.50.0.5"}]}}])).split("\n");
