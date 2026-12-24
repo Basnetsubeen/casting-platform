@@ -210,7 +210,8 @@ cp -r "$REPO_ROOT/security-service/dist" \
       "$REPO_ROOT/security-service/package-lock.json" \
       "$LB_DIR/config/includes.chroot/opt/security-service/"
 npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/security-service"
-cp "$REPO_ROOT/security-service/deploy/"security-{service,engine}.service \
+cp "$REPO_ROOT/security-service/deploy/"security-{service,engine,tls}.service \
+   "$REPO_ROOT/security-service/deploy/security-tls.socket" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/"
 
 echo "==> Building and staging device-status"
@@ -289,7 +290,7 @@ test -x "$stage/opt/suricata/bin/suricata"
 mkdir -p "$stage/usr/local/bin"
 docker run --rm --network none --platform linux/amd64 --entrypoint cat casting-platform/backend:appliance /usr/local/bin/node > "$stage/usr/local/bin/node"
 chmod 755 "$stage/usr/local/bin/node" "$stage/opt/device-manager/dist/cli.js"
-for svc in network-config-service device-manager portal-service pms-service security-service device-status iptv-probe iptv-hls headend-service; do
+for svc in network-config-service device-manager portal-service pms-service security-service security-tls device-status iptv-probe iptv-hls headend-service; do
   unit="$stage/etc/systemd/system/$svc.service"
   sed 's|=/usr/bin/node |=/usr/local/bin/node |' "$unit" > "$unit.new"
   mv "$unit.new" "$unit"

@@ -275,12 +275,16 @@ api http://localhost/health | grep -q '"ok":true' && echo health
 wait_for off && [ "$(queues)" = 0 ] && ! systemctl is-active --quiet security-engine && echo idle
 api -X PUT -H 'content-type: application/json' -d '{"networks":{"port2":{"mode":"block","apps":["netflix"],"sites":[]}}}' http://localhost/policy >/dev/null
 wait_for running && [ "$(queues)" -gt 0 ] && [ "$(ps -o user= -C Suricata-Main | sort -u)" = security-engine ] && echo running
+api -X PUT -H 'content-type: application/json' -d '{"traffic":true,"tls":{"networks":["port5"]}}' http://localhost/policy >/dev/null
+for i in $(seq 60); do api http://localhost/status | grep -q '"tls":{"state":"running"' && break; sleep 2; done
+[ "$(ps -o user= -p "$(systemctl show -p MainPID --value security-tls)" | tr -d ' ')" = security-tls ] && nft list table inet hotelgw_security | grep -q 'tproxy ip to 127.0.0.1:9443' \
+  && ip rule show priority 90 | grep -q fwmark && api http://localhost/certificate | grep -q 'BEGIN CERTIFICATE' && conntrack -L -f ipv4 >/dev/null 2>&1 && echo opened
 api -X PUT -H 'content-type: application/json' -d '{}' http://localhost/policy >/dev/null
-wait_for off && [ "$(queues)" = 0 ] && ! systemctl is-active --quiet security-engine && echo stopped
+wait_for off && [ "$(queues)" = 0 ] && ! systemctl is-active --quiet security-engine && ! systemctl is-active --quiet security-tls.socket && echo stopped
 EOF
 )
-[ "$(echo $SEC)" = "health idle running stopped" ] && echo "PASS: security-service is off by default, inspects when an app is blocked, and stops cleanly" \
-  || { echo "FAIL: security-service only reached '$(echo $SEC)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u security-service -u security-engine --no-pager -l | tail -40" >&2 || true; exit 1; }
+[ "$(echo $SEC)" = "health idle running opened stopped" ] && echo "PASS: security-service is off by default, inspects when an app is blocked, opens HTTPS for a staff network, and stops cleanly" \
+  || { echo "FAIL: security-service only reached '$(echo $SEC)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u security-service -u security-engine -u security-tls --no-pager -l | tail -40" >&2 || true; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"role\":\"HOTSPOT\",\"mode\":\"ACCESS\",\"vlanIds\":[20]}' http://localhost/ports/port2" >/dev/null \
   || { echo "FAIL: re-applying port2 via network-config-service failed" >&2; exit 1; }
 # Up to 3 looks, each reported, to tell a real gap in the set from a failed ssh call.

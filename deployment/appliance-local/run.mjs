@@ -151,14 +151,24 @@ const portal = spawn(process.execPath, ["portal-service/dist/index.js"], { stdio
 portal.on("exit", () => void stop(1));
 
 // ---- Traffic security. The engine's reports are made up; everything that reads them is real ----
+const KINDS = ["MALWARE", "PHISHING", "EXPLOIT", "WEB_SERVER", "MOBILE_MALWARE", "SCAN", "COINMINER", "ATTACK_RESPONSE", "WEB_CLIENT", "FTP"];
 const guests = Array.from({ length: 14 }, (_, i) => ({ dst: `10.10.20.${21 + i}`, dev: "port2", lladdr: `02:00:0a:0a:14:${(21 + i).toString(16)}` }));
-const rules = Array.from({ length: 6000 }, (_, i) => `alert tcp any any -> any any (msg:"SIMULATED rule"; metadata: signature_severity Major, confidence High; sid:${2_000_001 + i};)`).join("\n");
+// Connections as the kernel would list them: guests and three office devices, each growing at its own pace.
+const offices = [20, 21, 34].map((n) => ({ dst: `10.10.40.${n}`, dev: "port5" })), started = Date.now(), OPEN = [["youtube", 40], ["netflix", 25], ["microsoft365", 12], ["spotify", 6], [null, 9], [null, 3]];
+const flows = [...guests, ...offices].flatMap((d, i) => OPEN.filter((_, j) => (i + j) % 3).map(([app, pace], j) => ({ ip: d.dst, port: 40_000 + i * 10 + j, remote: `192.0.2.${20 + j}`, app, pace: pace * (0.5 + (i % 4) / 3) })));
+const connections = () => flows.map((f) => {
+  const down = Math.round(((Date.now() - started) / 1000) * f.pace * 12_500 * (1 + 0.3 * Math.sin(Date.now() / 200_000 + f.port)));
+  return `ipv4     2 tcp      6 431999 ESTABLISHED src=${f.ip} dst=${f.remote} sport=${f.port} dport=443 packets=9 bytes=${Math.round(down / 14)} src=${f.remote} dst=203.0.113.2 sport=443 dport=${f.port} packets=9 bytes=${down} [ASSURED] mark=0 use=1`;
+}).join("\n");
+const rules = Array.from({ length: 6000 }, (_, i) =>
+  `alert tcp any any -> any any (msg:"ET ${KINDS[i % KINDS.length]} SIMULATED rule ${i + 1}"; metadata: signature_severity ${i % 7 ? "Major" : "Informational"}, confidence ${i % 3 ? "High" : "Medium"}; sid:${2_000_001 + i};)`).join("\n");
 const securityDir = join(STATE, "security"), firstPolicy = !existsSync(join(securityDir, "state.json"));
 mkdirSync(securityDir, { recursive: true });
-const security = new Inspector({ run: async (cmd) => answer(cmd === "tar" ? rules : cmd === "ip" ? JSON.stringify(guests) : "") }, 
+const security = new Inspector({ run: async (cmd) => answer(cmd === "tar" ? rules : cmd === "ip" ? JSON.stringify(guests) : cmd === "conntrack" ? connections() : "") },
   // The gateway writes this file on its first change.
   async () => (existsSync(PORTS) ? JSON.parse(readFileSync(PORTS, "utf8")).ports : DEFAULT_PORTS),
   { stateDir: securityDir, now: Date.now, cpus: 2, download: async () => Buffer.from("simulated") });
+security.opener.connected(() => undefined);
 await security.start();
 await listen(securityApp(security), "security");
 const report = (event) => security.onEvent(JSON.stringify(event));
@@ -172,7 +182,7 @@ const attacks = [
   () => alert(guests[8].dst, "192.0.2.61", 443, "Outdated app reporting home", "Potentially Bad Traffic", 2_000_004, "Informational", "allowed"),
 ];
 if (firstPolicy) {
-  await security.setPolicy({ threats: "block" });
+  await security.setPolicy({ threats: "block", traffic: true, tls: { networks: ["port5"] } });
   await security.idle();
   for (const attack of attacks) await attack();
 }
@@ -184,12 +194,20 @@ async function traffic() {
   const pkts = Math.round(bytes / 900);
   await report({ event_type: "stats", stats: { decoder: { pkts, bytes }, ips: { blocked: Math.round(pkts / 90_000) },
     detect: { engines: [{ last_reload: "simulated-" + Math.floor(Date.now() / 20_000), rules_loaded: 6000, rules_failed: 0 }] } } });
+  for (const f of flows) if (f.app) await report({ event_type: "alert", src_ip: f.ip, src_port: f.port, dest_ip: f.remote, dest_port: 443, proto: "TCP",
+    alert: { action: "allowed", signature_id: 8_950_001, signature: "app", category: "", metadata: { seen: [f.app] } } });
+  if (security.status().policy.tls.networks.length) for (let i = some(3, 9); i; i--) {
+    const [action, reason, host] = [["inspected", null, "www.example.com"], ["inspected", null, "docs.example.org"], ["bypassed", "banking", "bank.example"], ["bypassed", "pinned", "phone.example"], ["refused", null, "printer-cloud.example"], ["bad_certificate", "CERT_HAS_EXPIRED", "old-supplier.example"]][some(0, 40) < 38 ? some(0, 3) : some(4, 5)];
+    security.onOpened(JSON.stringify({ client: offices[some(0, 2)].dst, port: some(40_000, 60_000), address: "192.0.2.10", to: 443, host, action, reason, inner: null }));
+  }
   for (let i = some(1, 4); i; i--) await report({ event_type: "alert", src_ip: guests[0].dst, dest_ip: "192.0.2.1",
     alert: { action: "blocked", signature_id: 9_000_001, signature: "app", category: "", metadata: { app: [apps[some(0, 7)]], net: ["port2"] } } });
 }
 await traffic();
 setInterval(() => void traffic().catch(failed), 10_000);
 setInterval(() => { if (security.status().policy.threats !== "off") void attacks[some(0, 1)]().catch(failed); }, 15 * 60_000);
+setInterval(() => void security.measure().catch(failed), 30_000);
+await security.measure();
 setInterval(() => void security.tick().then(() => security.persist()).catch(failed), 30_000);
 
 // ---- The box itself: ports, temperature and status light ----

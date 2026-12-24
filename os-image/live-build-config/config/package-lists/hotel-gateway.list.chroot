@@ -31,6 +31,7 @@
 docker-compose
 docker.io
 nftables
+conntrack
 avahi-daemon
 openssh-server
 nodejs

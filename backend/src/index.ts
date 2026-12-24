@@ -35,6 +35,7 @@ import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { startCastFollow } from "./cast-follow.js";
+import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
 import { registerApplianceRoutes } from "./appliance-routes.js";
 import { registerDeviceRoutes } from "./device-routes.js";
@@ -438,6 +439,11 @@ registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), 
 registerIptvExport(app, prisma);
 registerHeadend(app, prisma, headendService, () => void iptvHealth.refreshTargets().catch(() => {})).start();
 const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
+registerLogExport(app, prisma, async (path) => {
+  const { status, body } = await hostSecurity.call(path);
+  if (status !== 200) throw new Error("security-service answered " + status);
+  return body;
+}).start();
 startReporter(
   app, prisma,
   { socketPath: deviceManagerSocketPath, url: deviceManagerUrl },

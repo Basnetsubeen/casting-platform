@@ -32,7 +32,7 @@ export class Traffic {
   private seen = new Map<string, { up: number; down: number }>();
   private names = new Map<string, string>();
   private at = 0;
-  private now: { networks: { id: string; devices: number; connections: number; down: number; up: number }[]; devices: Device[] } = { networks: [], devices: [] };
+  private now: { seconds: number; networks: { id: string; devices: number; connections: number; down: number; up: number }[]; devices: Device[] } = { seconds: 0, networks: [], devices: [] };
   error: string | null = null;
   constructor(private readonly runner: CommandRunner, private readonly clock: () => number) {}
 
@@ -70,7 +70,7 @@ export class Traffic {
   }
 
   async start() { await this.runner.run("sysctl", ["-qw", "net.netfilter.nf_conntrack_acct=1"]); this.reset(); }
-  reset() { this.seen.clear(); this.names.clear(); this.late = []; this.at = 0; this.now = { networks: [], devices: [] }; }
+  reset() { this.seen.clear(); this.names.clear(); this.late = []; this.at = 0; this.now = { seconds: 0, networks: [], devices: [] }; }
 
   async sample(state: State, networks: Network[]) {
     const result = await this.runner.run("conntrack", ["-L", "-f", "ipv4", "-o", "extended"], { timeoutMs: 20_000 });
@@ -103,6 +103,7 @@ export class Traffic {
     for (const key of this.names.keys()) if (!next.has(key) && this.seen.has(key)) this.names.delete(key);
     const mbps = (bytes: number) => (seconds ? Math.round((bytes * 8) / seconds / 10_000) / 100 : 0);
     this.now = {
+      seconds,
       networks: [...totals].map(([id, t]) => ({ id, devices: t.devices.size, connections: t.connections, down: mbps(t.down), up: mbps(t.up) })),
       devices: [...devices.values()].map((d) => ({ ...d, down: mbps(d.down), up: mbps(d.up), apps: d.apps.slice(0, 6) })).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 100),
     };

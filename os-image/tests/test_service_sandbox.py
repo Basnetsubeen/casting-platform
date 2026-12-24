@@ -29,6 +29,16 @@ class ServiceSandbox(unittest.TestCase):
             with self.subTest(setting=setting):
                 self.assertIn(setting, lines)
 
+    def test_ssl_inspection_has_no_privileges_and_its_key_is_not_in_the_unit(self):
+        text = (ROOT / "security-service/deploy/security-tls.service").read_text()
+        for setting in ("User=security-tls", "CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict",
+                        "ProtectHome=yes", "PrivateTmp=yes", "PrivateDevices=yes"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, text.splitlines())
+        self.assertNotIn("ca.key", text)
+        # Reachable only through this computer's own firewall.
+        self.assertIn("ListenStream=127.0.0.1:9443", (ROOT / "security-service/deploy/security-tls.socket").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
