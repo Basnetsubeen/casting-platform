@@ -8,12 +8,12 @@ export const MENU: [product: string, icon: IconName, pages: string[]][] = [
   ["Casting", "cast", ["Casting"]],
   ["Guest gateway", "discover", ["Guest Wi-Fi", "Guest experience"]],
   ["Security", "shield", ["Security", "Gateways"]],
-  ["Operations", "operations", ["Service quality", "Automation", "Bulk publish"]],
+  ["Operations", "operations", ["Service quality", "Alert rules", "Automation", "Bulk publish"]],
   ["Management", "users", ["Site access", "My VPN", "Users", "Audit log"]],
 ];
 export const HASH: Record<string, string> = {
   Hotels: "#hotels", Devices: "#devices", Organisation: "#organisation", Standards: "#standards", Casting: "#casting", "Guest Wi-Fi": "#wifi", "Guest experience": "#journeys", "Guest history": "#history",
-  Security: "#security", Gateways: "#gateways", "Service quality": "#quality", Automation: "#automation", "Bulk publish": "#publish",
+  Security: "#security", Gateways: "#gateways", "Service quality": "#quality", "Alert rules": "#alerts", Automation: "#automation", "Bulk publish": "#publish",
   "Site access": "#access", "My VPN": "#vpn", Users: "#users", "Audit log": "#audit",
 };
 

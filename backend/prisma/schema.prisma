@@ -871,8 +871,46 @@ model FleetIncident {
   attempted DateTime?
   taskId String?
   status String
+  sends FleetAlertSend[]
   @@index([closed, escalated, opened])
   @@index([hotelId, service, attempted])
+}
+
+/// Who is told about which hub incidents.
+model FleetAlertRule {
+  id         String    @id @default(cuid())
+  name       String
+  enabled    Boolean
+  /// A part of the organisation, or "all".
+  unitId     String
+  topics     String[]
+  urgentOnly Boolean
+  /// email, chat or teams.
+  channel    String
+  /// Email addresses, or a web address sealed with the hub's key.
+  target     String
+  /// Incidents from before this are not sent.
+  since      DateTime
+  nextAt     DateTime
+  failures   Int       @default(0)
+  error      String?
+  sent       Int       @default(0)
+  sentAt     DateTime?
+  updatedBy  String
+  updatedAt  DateTime  @updatedAt
+  sends      FleetAlertSend[]
+}
+
+model FleetAlertSend {
+  ruleId     String
+  incidentId String
+  /// new, told or done.
+  state      String
+  rule       FleetAlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  incident   FleetIncident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@id([ruleId, incidentId])
+  @@index([state])
 }
 
 model FleetPolicy {

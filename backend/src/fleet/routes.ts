@@ -11,6 +11,7 @@ import { history,historySearch,saveHours } from "./history.js";
 import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
+import { registerAlertRules } from "./alert-rules.js";
 import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
@@ -238,6 +239,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerStandards(app, db, guard(true), sender);
+  registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);

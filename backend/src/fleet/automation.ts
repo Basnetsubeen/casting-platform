@@ -2,6 +2,7 @@ import { hotelPlan,reportingService,reportLifetime,defaultSilence,overdue,simula
 import { notifyGuest,runGuestMail } from "./guest-mail.js";
 import {problem,pruneHours} from "./history.js";
 import {summary} from "./journeys.js";
+import { deliver } from "./alert-rules.js";
 import { enqueue,dispatch,mailReady } from "./notifications.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type FleetIncident, type FleetTask } from "@prisma/client";
@@ -403,6 +404,7 @@ export function startAutomation(app:FastifyInstance, db:PrismaClient) {
       const config=await rules(db);
       const sent=await Promise.allSettled([
         runGuestMail(db,config.settings.enabled),
+        config.settings.enabled ? deliver(db) : Promise.resolve(),
         config.settings.enabled && config.settings.email!=="off" && mailReady() ? dispatch(db) : Promise.resolve()
       ]);
       if(sent.some(r=>r.status==="rejected"))app.log.error("Fleet mail cycle incomplete. Retrying next cycle.");
