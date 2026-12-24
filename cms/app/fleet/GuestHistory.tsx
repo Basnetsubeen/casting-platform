@@ -43,7 +43,7 @@ const summary = (p: Counts) =>
     format(p.slow) + " slow",
     format(p.recovered) + " auto-recovered",
     format(p.unconfirmed) + " unconfirmed",
-  ].join(" · ");
+  ].join(", ");
 
 function HotelTrend({
   site: r,
@@ -80,7 +80,7 @@ function HotelTrend({
               Alert settings
             </button>
           )}
-          <small>{[r.brand, r.region, r.simulated ? "Simulated" : "Live"].filter(Boolean).join(" · ")}</small>
+          <small>{[r.brand, r.region, r.simulated ? "Simulated" : "Live"].filter(Boolean).join(", ")}</small>
         </div>
         <div>
           <small>Confirmed</small>
@@ -102,10 +102,10 @@ function HotelTrend({
           <BellRing size={16} />
           <span>
             <b>
-              {i.ackAt ? "Acknowledged" : i.escalated ? "Urgent" : "Open"} ·{" "}
+              {i.ackAt ? "Acknowledged" : i.escalated ? "Urgent" : "Open"},{" "}
               {labels[i.service.slice(6) as keyof typeof labels]}
             </b>{" "}
-            · {i.reason} at opening · {stamp(i.opened)} UTC · {i.status}
+           , {i.reason} at opening, {stamp(i.opened)} UTC, {i.status}
           </span>
           {admin && (
             <button
@@ -125,9 +125,9 @@ function HotelTrend({
             time = start + i * width;
           const description =
             stamp(time) +
-            " UTC · " +
+            " UTC, " +
             (value === null ? "No completed journeys" : pct(value)) +
-            " · " +
+            ", " +
             summary(p);
           return (
             <button
@@ -145,16 +145,16 @@ function HotelTrend({
       </div>
       <div className={css.axis}>
         <span>{stamp(start)}</span>
-        <span>{width === 3600000 ? "Hourly" : "Daily"} · UTC</span>
+        <span>{width === 3600000 ? "Hourly" : "Daily"}, UTC</span>
         <span>{stamp(report.now)}</span>
       </div>
       <p aria-live="polite">
         {pick && selected !== null ? (
           <>
             <b>
-              {stamp(selected)} UTC · {pct(rate(pick))}
+              {stamp(selected)} UTC, {pct(rate(pick))}
             </b>{" "}
-            · {summary(pick)}
+           , {summary(pick)}
           </>
         ) : (
           summary(r.current)
@@ -165,8 +165,8 @@ function HotelTrend({
           <b>Recurring</b>
           {recurring.map((issue) => (
             <button key={issue.service + issue.problem} onClick={() => focus(issue.service)}>
-              {labels[issue.service]} · {issue.problem === "slow" ? "slow confirmations" : "failures"} in{" "}
-              {issue.hours} hours · latest {stamp(issue.last)} UTC
+              {labels[issue.service]}, {issue.problem === "slow" ? "slow confirmations" : "failures"} in{" "}
+              {issue.hours} hours, latest {stamp(issue.last)} UTC
             </button>
           ))}
         </div>
@@ -221,7 +221,7 @@ export function GuestHistory({ admin }: { admin: boolean }) {
         <div className={css.actions}>
           {result && (
             <span>
-              {result.total} hotel trends · Updated {stamp(result.now)} UTC
+              {result.total} hotel trends, Updated {stamp(result.now)} UTC
             </span>
           )}
           {admin && (

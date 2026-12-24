@@ -110,14 +110,11 @@ export class Monitor {
         lastChecked: now,
         ...(outcome.status !== "offline" ? { lastSeen: now } : {}),
       };
-      if (before !== outcome.status) {
-        const failed = outcome.checks.filter((c) => c.ok === false).map((c) => c.label);
-        this.store.log(data, {
-          deviceId: id,
-          type: "status",
-          level: outcome.status === "online" ? "info" : outcome.status === "degraded" ? "warn" : "error",
-          message: `${before} → ${outcome.status}${failed.length ? ` (${failed.join(", ")})` : ""}`,
-        });
+      // The first check of a device that works is not news.
+      if (before !== outcome.status && !(before === "unknown" && outcome.status === "online")) {
+        const failed = outcome.checks.filter((c) => c.ok === false).map((c) => c.label).join(", ");
+        const [level, said] = { online: ["info", "Back online"], degraded: ["warn", "Needs attention"], offline: ["error", "Went offline"], unknown: ["warn", "Can’t be checked"] }[outcome.status] as ["info" | "warn" | "error", string];
+        this.store.log(data, { deviceId: id, type: "status", level, message: said + (failed && outcome.status !== "online" ? ": " + failed : "") + "." });
       }
       return current;
     });

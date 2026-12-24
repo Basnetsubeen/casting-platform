@@ -142,7 +142,7 @@ export default function BackupStatusPanel({ token }: { token: string }) {
               <dd style={{ margin: 0 }}>{report.lastSuccessAt ? <Time value={report.lastSuccessAt} /> : "None yet"}</dd>
               <dt>Last completed attempt</dt>
               <dd style={{ margin: 0 }}>{report.lastAttempt ? (
-                <>{report.lastAttempt.outcome === "succeeded" ? "Succeeded" : "Failed"} · <Time value={report.lastAttempt.finishedAt} /></>
+                <>{report.lastAttempt.outcome === "succeeded" ? "Succeeded" : "Failed"}, <Time value={report.lastAttempt.finishedAt} /></>
               ) : "None yet"}</dd>
               <dt>Overdue threshold</dt>
               <dd style={{ margin: 0 }}><Time value={report.overdueAt} /></dd>
@@ -163,7 +163,7 @@ export default function BackupStatusPanel({ token }: { token: string }) {
                 <td>
                   {run.verification && <div role="status">
                     <strong>{verificationLabels[run.verification.status]}</strong>
-                    <div>Requested by {run.verification.actor.username} · <Time value={run.verification.requestedAt} /></div>
+                    <div>Requested by {run.verification.actor.username}, <Time value={run.verification.requestedAt} /></div>
                     {run.verification.finishedAt && <div>Finished <Time value={run.verification.finishedAt} /></div>}
                     {run.verification.message && <div>{run.verification.message}</div>}
                   </div>}

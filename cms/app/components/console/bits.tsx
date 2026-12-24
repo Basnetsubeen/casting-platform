@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import type { Device } from "../../hooks/useDeviceManager";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { Spark } from "../charts";
 import { StatusLabel } from "../DevicesWorkspace";
 import { Panel, Table } from "../gateway/kit";
 
@@ -27,10 +28,10 @@ export function usePoll<T>(path: string | null, every = 30_000) {
 
 export type Tone = "good" | "warn" | "bad";
 /** One reading. `value` undefined is still loading, null couldn't be read. */
-export function Tile({ label, value, of, note, href, tone }: { label: string; value: number | string | null | undefined; of?: number; note?: string; href: string; tone?: Tone }) {
+export function Tile({ label, value, of, note, href, tone, day }: { label: string; value: number | string | null | undefined; of?: number; note?: string; href: string; tone?: Tone; /** Its last 24 hours. */ day?: (number | null)[] }) {
   return <Link className="kpi" href={href} data-tone={value == null ? undefined : tone}><div className="kpi-label">{label}</div>
     <div className="kpi-value">{value ?? "—"}{of !== undefined && value != null && <span className="muted" style={{ fontSize: 16 }}> / {of}</span>}</div>
-    <div className="kpi-note">{value === null ? "Can’t be read right now" : value === undefined ? "Loading…" : note}</div></Link>;
+    <div className="kpi-note">{value === null ? "Can’t be read right now" : value === undefined ? "Loading…" : note}</div><Spark values={day} /></Link>;
 }
 
 export const inTrouble = (d: Device) => d.state.status === "degraded" || d.state.status === "offline";

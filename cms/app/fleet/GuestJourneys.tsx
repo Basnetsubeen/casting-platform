@@ -218,7 +218,7 @@ export function GuestJourneys({ open }: { open: Open }) {
       </div>
       {list?.simulated || sample?.simulated ? (
         <p className={css.demo}>
-          {id ? "Simulated hotel" : num(list!.simulated) + " simulated hotels included"} · Local test data
+          {id ? "Simulated hotel" : num(list!.simulated) + " simulated hotels included"}, Local test data
         </p>
       ) : null}
       <div className={css.controls}>
@@ -315,7 +315,7 @@ export function GuestJourneys({ open }: { open: Open }) {
                 <span>
                   <b>{r.name}</b>
                   <small>
-                    {[r.brand, r.region, r.simulated ? "Simulated" : ""].filter(Boolean).join(" · ")}
+                    {[r.brand, r.region, r.simulated ? "Simulated" : ""].filter(Boolean).join(", ")}
                   </small>
                 </span>
                 {r.at ? (
@@ -323,7 +323,7 @@ export function GuestJourneys({ open }: { open: Open }) {
                     <span>
                       <b>{rate(r)}</b>
                       <small>
-                        {num(r.confirmed)} confirmed · {num(r.pending)} pending
+                        {num(r.confirmed)} confirmed, {num(r.pending)} pending
                       </small>
                     </span>
                     <span data-label="Failed" data-state={r.failed ? "failed" : ""}>
@@ -381,13 +381,13 @@ export function GuestJourneys({ open }: { open: Open }) {
                 <b>{labels[p.id]}</b>
                 <strong>{rate(p)}</strong>
                 <span>
-                  {p.confirmed} confirmed · {p.failed} failed
+                  {p.confirmed} confirmed, {p.failed} failed
                 </span>
                 <span>
-                  {p.pending} pending · {p.unconfirmed} unconfirmed
+                  {p.pending} pending, {p.unconfirmed} unconfirmed
                 </span>
                 <span>
-                  P95 {elapsed(p.p95)} · {p.slow} slow
+                  P95 {elapsed(p.p95)}, {p.slow} slow
                 </span>
                 <span>
                   {p.restored} / {p.retried} retries succeeded

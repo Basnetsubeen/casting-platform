@@ -11,7 +11,7 @@ import s from "../gateway.module.css";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { Panel, Table, WithPlan } from "./kit";
 
-const label = (p: Port) => "Port " + portNumber(p.portId) + " · " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
+const label = (p: Port) => "Port " + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
 const describe = (p: Port) =>
   p.subnet || p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.0/24" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
 
@@ -98,10 +98,10 @@ function ConnectionTest({ token }: { token: string }) {
               <strong>
                 {result.received
                   ? result.received + " of " + result.sent + " replies" +
-                    (result.averageMs ? " · " + Math.round(result.averageMs * 10) / 10 + " ms average" : "")
+                    (result.averageMs ? ", " + Math.round(result.averageMs * 10) / 10 + " ms average" : "")
                   : "No reply"}
               </strong>{" "}
-              · {result.address}
+             , {result.address}
             </p>
             {!result.received && <p>Some hosts ignore these checks, so this alone does not prove a fault.</p>}
             <h3>Route</h3>
@@ -151,19 +151,19 @@ function Topology({ current, previous, stale, open }: { current: State; previous
           <b data-good={!stale && ["Routing", "Up", "Standby"].includes(status)}>{status}</b>
         </span>
         <span>
-          {describe(p)} {port?.speed && " · " + port.speed + " Mbps"}
+          {describe(p)} {port?.speed && ", " + port.speed + " Mbps"}
         </span>
         {p.uplink && (
           <span>
-            Tier {p.uplink.tier} · Weight {p.uplink.weight} · {p.uplink.target}:{p.uplink.port}
-            {!stale && link?.latency != null && age <= 10000 ? " · " + link.latency + " ms" : ""}
+            Tier {p.uplink.tier}, Weight {p.uplink.weight}, {p.uplink.target}:{p.uplink.port}
+            {!stale && link?.latency != null && age <= 10000 ? ", " + link.latency + " ms" : ""}
           </span>
         )}
         {p.role === "HOTSPOT" && p.subnet && (
           <span>
-            Portal · {address(p.subnet, 1)}
+            Portal, {address(p.subnet, 1)}
             <br />
-            DHCP · {p.pool?.start ?? address(p.subnet, 10)} – {p.pool?.end ?? address(p.subnet, -6)}
+            DHCP, {p.pool?.start ?? address(p.subnet, 10)} – {p.pool?.end ?? address(p.subnet, -6)}
           </span>
         )}
         {p.qos && (
@@ -173,13 +173,13 @@ function Topology({ current, previous, stale, open }: { current: State; previous
         )}
         {p.tags?.map((t) => (
           <span key={t.id}>
-            ↳ {t.name || "VLAN " + t.id} · {t.subnet}
+            ↳ {t.name || "VLAN " + t.id}, {t.subnet}
           </span>
         ))}
         {port?.mac && <span>{port.mac}</span>}
         {port?.counters && !current.simulation && (
           <span>
-            RX {rate("rx")} · TX {rate("tx")} Mbps · {port.counters.drops} drops
+            RX {rate("rx")}, TX {rate("tx")} Mbps, {port.counters.drops} drops
           </span>
         )}
       </button>
@@ -190,12 +190,12 @@ function Topology({ current, previous, stale, open }: { current: State; previous
       <div className={s.bar}>
         <h2>Active network</h2>
         <span>
-          {current.sampledAt && new Date(current.sampledAt).toLocaleTimeString()} ·{" "}
-          {stale ? "Updates paused · retrying" : "Refreshes every 4 s"}
+          {current.sampledAt && new Date(current.sampledAt).toLocaleTimeString()},{" "}
+          {stale ? "Updates paused, retrying" : "Refreshes every 4 s"}
         </span>
       </div>
       <p>
-        {current.simulation ? "Simulator · Physical traffic and health probes are unavailable. " : ""}Select a port to edit it.
+        {current.simulation ? "Simulator, Physical traffic and health probes are unavailable. " : ""}Select a port to edit it.
       </p>
       {current.uplinks?.error && <p role="alert">{current.uplinks.error}</p>}
       {current.uplinks &&
@@ -206,20 +206,20 @@ function Topology({ current, previous, stale, open }: { current: State; previous
           <div className={s.paths} role="status">
             {current.uplinks.links.some((l) => l.active) ? (
               <strong>
-                {current.uplinks.links.filter((l) => l.active).length} routing ·{" "}
+                {current.uplinks.links.filter((l) => l.active).length} routing,{" "}
                 {current.uplinks.links.filter((l) => !l.active && l.healthy).length} standby
               </strong>
             ) : (
               <strong role="alert">No healthy WAN path</strong>
             )}
             {!!current.uplinks.lastChange && (
-              <span>Last route change · {new Date(current.uplinks.lastChange).toLocaleString()}</span>
+              <span>Last route change, {new Date(current.uplinks.lastChange).toLocaleString()}</span>
             )}
           </div>
         )}
       <div className={s.links}>{current.config.ports.filter((p) => p.role === "WAN").map(branch)}</div>
       <div className={s.hub}>
-        <Network size={19} /> This gateway · {current.config.routes?.length ?? 0} static routes ·{" "}
+        <Network size={19} /> This gateway, {current.config.routes?.length ?? 0} static routes,{" "}
         {current.config.rules?.length ?? 0} policies
       </div>
       <div className={s.links}>

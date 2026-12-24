@@ -76,7 +76,7 @@ export default function GatewayTools({ token, ports }: { token: string; ports: {
         </div>
         <div role="status">
           {problem("lookup")}
-          {found && <p><strong>{found.addresses.length ? found.addresses.join(", ") : "No address found"}</strong> · {found.name} · {found.ms} ms</p>}
+          {found && <p><strong>{found.addresses.length ? found.addresses.join(", ") : "No address found"}</strong>, {found.name}, {found.ms} ms</p>}
         </div>
       </form>
 

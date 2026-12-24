@@ -85,7 +85,7 @@ function Screen({ page }: { page: Page }) {
         <p>{page.subtitle}</p>
       </div>
       <span>
-        {page.clock ? "18:30" : ""} {page.weather ? " · Weather" : ""}
+        {page.clock ? "18:30" : ""} {page.weather ? ", Weather" : ""}
       </span>
     </div>
   );
@@ -122,7 +122,7 @@ function RoomPicker({
   const chosen = new Set(selected);
   return (
     <div className="fl-panel bp-card">
-      <h2>Choose rooms · {target.name}</h2>
+      <h2>Choose rooms, {target.name}</h2>
       {error && <p role="alert">{error}</p>}
       <div className="fl-actions">
         <input
@@ -276,7 +276,7 @@ function Picker({
             <span>
               {h.name}
               <small>
-                {h.id} · {h.region}
+                {h.id}, {h.region}
               </small>
             </span>
             <small>{available.includes(h) ? h.rooms - h.inactive + " rooms" : h.status}</small>
@@ -293,7 +293,7 @@ function Picker({
           Next
         </button>
       </div>
-      <h3>Selected hotels · {targets.length}</h3>
+      <h3>Selected hotels, {targets.length}</h3>
       {!targets.length && <p>{wireless ? "Wi-Fi changes apply to the whole property." : "Select a hotel to include all its active rooms or choose individual rooms."}</p>}
       <div className="bp-list">
         {targets.map((t) => (
@@ -355,7 +355,7 @@ function Catalog({
   );
   return (
     <details>
-      <summary>Browse channels · {target.name}</summary>
+      <summary>Browse channels, {target.name}</summary>
       {error ? (
         <p role="alert">{error}</p>
       ) : !items ? (
@@ -388,7 +388,7 @@ function Catalog({
                     );
                   }}
                 >
-                  {c.number} · {c.name} · {c.kind}
+                  {c.number}, {c.name}, {c.kind}
                 </CheckBox>
               ))}
             {!items.length && <p>No active channels.</p>}
@@ -404,17 +404,17 @@ function Contents({ patch }: { patch: Patch }) {
       {patch.landing && <Screen page={patch.landing} />}
       {patch.lineup && (
         <p>
-          <b>Channels</b> · {patch.lineup.join(", ")}
+          <b>Channels</b>, {patch.lineup.join(", ")}
         </p>
       )}
       {patch.tablet && (
         <p>
-          <b>Room iPads</b> · Live TV {patch.tablet.tv ? "on" : "off"} · Radio {patch.tablet.radio ? "on" : "off"}{" "}
-          · Cast {patch.tablet.cast ? "on" : "off"}
+          <b>Room iPads</b>, Live TV {patch.tablet.tv ? "on" : "off"}, Radio {patch.tablet.radio ? "on" : "off"}{" "}
+         , Cast {patch.tablet.cast ? "on" : "off"}
         </p>
       )}
       {(Object.keys(labels) as Field[]).map(
-        (k) => patch[k] === null && <p key={k}>{labels[k]} · Use hotel defaults</p>,
+        (k) => patch[k] === null && <p key={k}>{labels[k]}, Use hotel defaults</p>,
       )}
     </div>
   );
@@ -720,10 +720,10 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
               <span>
                 <strong>{b.title}</strong>
                 <small>
-                  {b.actor} · {at(b.submitted)}
+                  {b.actor}, {at(b.submitted)}
                 </small>
               </span>
-              View results →
+              View results
             </button>
           ))}
           {!log?.rows.length && <p>No published batches yet.</p>}
@@ -742,7 +742,7 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
         <section className="fl-panel bp-card">
           <h2>{view === "preview" ? "Review before sending" : "Delivery results"}: {batch.title}</h2>
           <p>
-            {batch.plan.hotels.length} {batch.plan.hotels.length === 1 ? "hotel" : "hotels"} · {batch.plan.changes.wifi ? "Hotel-wide Wi-Fi" : count(batch) + (count(batch) === 1 ? " room" : " rooms")} · {batch.actor} {at(batch.submitted)}
+            {batch.plan.hotels.length} {batch.plan.hotels.length === 1 ? "hotel" : "hotels"}, {batch.plan.changes.wifi ? "Hotel-wide Wi-Fi" : count(batch) + (count(batch) === 1 ? " room" : " rooms")}, {batch.actor} {at(batch.submitted)}
           </p>
           {batch.plan.changes.wifi ? (
             <p>{batch.rollbackOf ? "Restore the prior portal and plan assignments. Newer changes and plans in use are protected." : "Review changes at each hotel. Local guest sessions and access codes are not sent to the fleet."}</p>
@@ -794,7 +794,7 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
           {view === "detail" && batch.hold !== undefined && (
             <div className="bp-hold" role="status">
               <strong>
-                {batch.plan.hotels.length - (batch.tasks?.length ?? 0)} waiting ·{" "}
+                {batch.plan.hotels.length - (batch.tasks?.length ?? 0)} waiting,{" "}
                 {batch.hold === null ? "The first hotels are healthy" : "Not ready to continue"}
               </strong>
               <p>{batch.hold ?? "You can now send this publication to the other hotels."}</p>
@@ -821,8 +821,8 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
           )}
           {!!batch.tasks?.length && (
             <p role="status">
-              {batch.tasks.filter((t) => t.state === "completed").length} completed ·{" "}
-              {batch.tasks.filter((t) => ["queued", "claimed"].includes(t.state)).length} pending ·{" "}
+              {batch.tasks.filter((t) => t.state === "completed").length} completed,{" "}
+              {batch.tasks.filter((t) => ["queued", "claimed"].includes(t.state)).length} pending,{" "}
               {batch.tasks.filter((t) => !["completed", "queued", "claimed"].includes(t.state)).length} need
               attention
             </p>
@@ -833,7 +833,7 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
               <div key={h.id} className="bp-result">
                 <div className="fl-flex">
                   <strong>
-                    {h.name} · {h.id} · {h.wifi ? "Guest Wi-Fi" : h.rooms.length + (h.rooms.length === 1 ? " room" : " rooms")}
+                    {h.name}, {h.id}, {h.wifi ? "Guest Wi-Fi" : h.rooms.length + (h.rooms.length === 1 ? " room" : " rooms")}
                   </strong>
                   {t && (
                     <span className="fl-actions">
@@ -852,14 +852,14 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
                 </div>
                 {t?.outcome && <p>{t.outcome}</p>}
                 {h.channels.length > 0 && (
-                  <p>{h.channels.map((c) => c.number + " " + c.name + " (" + c.kind + ")").join(" · ")}</p>
+                  <p>{h.channels.map((c) => c.number + " " + c.name + " (" + c.kind + ")").join(", ")}</p>
                 )}
                 {h.wifi ? <WirelessReview wifi={h.wifi}/> : <details open={batch.plan.hotels.length <= 4 && h.rooms.length <= 20}>
                   <summary>Room assignments</summary>
                   <p>{h.rooms.map((r) => r.number).join(", ")}</p>
                   <p>
-                    {h.rooms.filter((r) => r.lineupId).length} lineup overrides ·{" "}
-                    {h.rooms.filter((r) => r.landingId).length} TV overrides ·{" "}
+                    {h.rooms.filter((r) => r.lineupId).length} lineup overrides,{" "}
+                    {h.rooms.filter((r) => r.landingId).length} TV overrides,{" "}
                     {h.rooms.filter((r) => r.tabletId).length} iPad overrides before this action
                   </p>
                   {h.previous &&
@@ -867,9 +867,9 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
                       const prior = h.previous!.filter((r) => r[(k + "Id") as keyof Mark]);
                       return (
                         <p key={k}>
-                          <b>{labels[k as Field]}</b> · {h.previous!.length - prior.length} using hotel defaults
+                          <b>{labels[k as Field]}</b>, {h.previous!.length - prior.length} using hotel defaults
                           {prior.length > 0 &&
-                            " · Restore prior overrides in " + prior.map((r) => r.number).join(", ")}
+                            ", Restore prior overrides in " + prior.map((r) => r.number).join(", ")}
                         </p>
                       );
                     })}

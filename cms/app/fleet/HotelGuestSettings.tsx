@@ -186,11 +186,11 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
       <div className={css.summary}>
         <strong>{d.name}</strong>
         <span>
-          Revision {d.version} · {d.actor}
+          Revision {d.version}, {d.actor}
         </span>
       </div>
       {d.simulated && (
-        <p className={css.warning}>Simulation · Email is suppressed. Previews use test data.</p>
+        <p className={css.warning}>Simulation, Email is suppressed. Previews use test data.</p>
       )}
       {!d.smtpReady && (
         <p className={css.warning}>
@@ -261,7 +261,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
               type="number"
               min="1"
               max="1440"
-              placeholder={"Fleet · " + d.fleet.delay}
+              placeholder={"Fleet, " + d.fleet.delay}
               defaultValue={s.delay ?? ""}
             />
           </label>
@@ -272,7 +272,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
               type="number"
               min="0"
               max="100"
-              placeholder={"Fleet · " + d.fleet.urgent}
+              placeholder={"Fleet, " + d.fleet.urgent}
               defaultValue={s.urgent ?? ""}
             />
           </label>
@@ -284,9 +284,9 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
         <label>
           Alert email
           <select value={mode} onChange={(e) => route(e.target.value)}>
-            <option value="inherit">Fleet recipients · {d.fleet.email}</option>
+            <option value="inherit">Fleet recipients, {d.fleet.email}</option>
             <option value="off">Dashboard only</option>
-            <option value="hotel">Hotel recipients · opening and escalation</option>
+            <option value="hotel">Hotel recipients, opening and escalation</option>
           </select>
         </label>
         <div hidden={mode !== "hotel"}>
@@ -355,7 +355,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
         </p>
         {d.nextReport && (
           <p>
-            Saved schedule · Next run {when(d.nextReport, s.report.zone)} {s.report.zone}
+            Saved schedule, Next run {when(d.nextReport, s.report.zone)} {s.report.zone}
           </p>
         )}
         <button type="button" className="fl-btn" disabled={busy} onClick={previewReport}>
@@ -375,7 +375,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
             <span>{when(item.updated, s.report.zone)}</span>
             <strong>{item.kind}</strong>
             <span>
-              {item.state} · {item.attempts} {item.attempts === 1 ? "attempt" : "attempts"}
+              {item.state}, {item.attempts} {item.attempts === 1 ? "attempt" : "attempts"}
             </span>
           </div>
         ))}
@@ -486,7 +486,7 @@ export function HotelGuestSettings({
           {status && <p>{status}</p>}
           {hotels.map((h) => (
             <button className="fl-btn" key={h.id} onClick={() => pick(h.id)}>
-              {h.name} · {h.region} · {h.id}
+              {h.name}, {h.region}, {h.id}
             </button>
           ))}
         </div>

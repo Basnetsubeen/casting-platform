@@ -34,7 +34,7 @@ const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSourc
 const LABEL = { healthy: "Healthy", unhealthy: "Unhealthy", unchecked: "Not checked" } as const;
 const PLAYS_ON: Record<PlaysOn, string> = { all: "All screens", "lg-only-mpeg2": "LG only (MPEG-2 video)", "lg-only-h265": "LG only (H.265 video)", "lg-only-unknown": "LG only (unknown video)", "all-converted": "All screens (converted)", "lg-only-mpeg2-off": "LG only (MPEG-2 video, conversion off)", "lg-only-h265-off": "LG only (H.265 video, conversion off)", unchecked: "Not checked yet" };
 const REASON = { tune_failed: "Tune failed", no_signal: "No signal" } as Record<string, string>;
-const time = (iso: string | null) => (iso ? ` · ${new Date(iso).toLocaleTimeString()}` : "");
+const time = (iso: string | null) => (iso ? `, ${new Date(iso).toLocaleTimeString()}` : "");
 
 function SourceHealth({ label, health }: { label: string; health: Health }) {
   return <div><strong>{label}</strong> {LABEL[health.status]}{time(health.checkedAt)}</div>;
@@ -192,7 +192,7 @@ export default function IptvPanel() {
               {channels.map((c) => (
                 <tr key={c.id}>
                   <td>{c.number}</td>
-                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && ` · backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
+                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
                   <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
@@ -271,7 +271,7 @@ export default function IptvPanel() {
             <span>Network interface</span>
             <select className="select" value={current} onChange={(e) => void run(async () => { await api(token, "/api/admin/iptv/settings", { method: "PUT", body: { interfaceName: e.target.value || null } }); }, "Saved.")}>
               <option value="">Not set</option>
-              {missing && <option disabled value={current}>{current} · Check assignment</option>}
+              {missing && <option disabled value={current}>{current}, Check assignment</option>}
               {options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           </label>
@@ -301,7 +301,7 @@ export default function IptvPanel() {
               {playback.map((r) => (
                 <tr key={r.id}>
                   <td>{r.number} {r.name}</td><td>{r.starts}</td><td>{r.backupStarts}</td><td>{r.fallbackSwitches}</td><td>{r.unavailable}</td>
-                  <td>{r.lastSourceError ? `${r.lastSourceError.source === "backup" ? "Backup" : "Primary"} · ${REASON[r.lastSourceError.reason] ?? r.lastSourceError.reason}${time(r.lastSourceError.at)}` : "None"}</td>
+                  <td>{r.lastSourceError ? `${r.lastSourceError.source === "backup" ? "Backup" : "Primary"}, ${REASON[r.lastSourceError.reason] ?? r.lastSourceError.reason}${time(r.lastSourceError.at)}` : "None"}</td>
                 </tr>
               ))}
             </tbody>

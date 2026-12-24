@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
+import { FLEET, Spark, TrendPanel, type View } from "../components/charts";
 import type { Client } from "./Dashboard";
 import "./security.css";
 import "./gateways.css";
@@ -25,6 +26,8 @@ const NO_ANSWER: Record<string, string> = {
   declined: "Claude declined this question. Reword it to ask about the network.", unsupported: "Claude’s answer had no evidence in the readings, so it isn’t shown. Use the findings below.",
   unavailable: "Claude didn’t answer. Try again in a minute. The findings below don’t depend on it.", key: "Claude refused the hub’s key. Ask whoever runs the hub to check it.",
 };
+/** Hotels on one page, as the hub sends them. */
+const SIZE = 50;
 const EXAMPLES = ["What should I fix first?", "Do these faults have one cause?", "Why is the internet slow?"];
 
 function Ask({ call, hotel, close }: { call: Client; hotel?: Site; close: () => void }) {
@@ -64,30 +67,46 @@ function Ask({ call, hotel, close }: { call: Client; hotel?: Site; close: () => 
   </section>;
 }
 
+/** "4 working, 1 no link", worst first. */
+const portText = (ports: Port[]) => ["lost", "attention", "ok"].flatMap((l) => { const n = ports.filter((p) => p.light === l).length; return n ? [n + " " + PORT[l]] : []; }).join(", ") || "No cable";
+
 function Gateway({ site, open, ask }: { site: Site; open: () => void; ask?: () => void }) {
+  const [more, show] = useState(false);
   const g = site.gateway, [label, colour] = STATE[site.state] ?? STATE.unknown, silent = site.state === "silent";
-  const checks = g?.hours.reduce((n, h) => n + h.checks, 0) ?? 0, failed = g?.hours.reduce((n, h) => n + h.failed, 0) ?? 0;
-  return <article className="fl-panel sg-site">
-    <div className="fl-flex">
-      <div><small>{site.region} · {site.id}{site.simulated && " · Simulation"}</small>
-        <h2>{site.name}</h2><span className="gw-state"><i data-colour={colour} aria-hidden />{label}</span></div>
-      <div className="fl-actions">{ask && <button className="fl-btn" onClick={ask}>Ask about it</button>}<button className="fl-btn" onClick={open}>Open hotel <ArrowRight size={16} /></button></div>
-    </div>
-    {g && <>
-      <ul className="gw-ports" aria-label={silent ? "Ports in the last report" : "Ports"}>{g.ports.filter((p) => p.light !== "absent").map((p) => <li key={p.id} data-light={silent ? "off" : p.light}>
-        <b>{p.id.replace("port", "")}</b> {ROLE[p.role]}<small>{PORT[p.light]}{!!p.devices && ` · ${p.devices} devices`}</small></li>)}</ul>
-      <p className="gw-facts">{silent && "Last report: "}Internet {INTERNET[g.internet].toLowerCase()}{g.latencyMs !== null && ` (${g.latencyMs} ms)`} · {checks ? `${Math.round((1000 * failed) / checks) / 10}% of checks failed in 24 hours` : "No 24-hour history"} · Version {g.release ?? "not reported"} · On for {g.uptimeSeconds >= 172_800 ? Math.floor(g.uptimeSeconds / 86_400) + " days" : Math.floor(g.uptimeSeconds / 3600) + " hours"}{g.pendingChange && " · A network change waits for confirmation"}</p>
-    </>}
-    {site.state === "unknown" && <p>This hotel hasn’t sent gateway readings{site.received ? ". Update its software, or check that the device service runs." : " yet."}</p>}
-    {!!site.findings.length && <ul className="gw-findings">{site.findings.map((f) => <li key={f.id} data-level={f.level}>
-      <strong>{f.level === "urgent" ? "Urgent" : "Soon"} · {f.title}</strong>
-      <span>{f.because.join(" ")}</span>
-      {f.explainedBy ? <span>Caused by: {site.findings.find((x) => x.id === f.explainedBy)?.title.toLowerCase()}.</span>
-        : <details><summary>What to do</summary><ol>{f.checks.map((c) => <li key={c}>{c}</li>)}</ol></details>}
-    </li>)}</ul>}
-  </article>;
+  const checks = g?.hours.reduce((n, h) => n + h.checks, 0) ?? 0, failed = g?.hours.reduce((n, h) => n + h.failed, 0) ?? 0, first = site.findings[0];
+  return <tbody>
+    <tr className="fl-row" onClick={() => show(!more)}>
+      <td><button className="fl-name" aria-expanded={more} onClick={(e) => { e.stopPropagation(); show(!more); }}>{site.name}</button><small>{site.region}{site.simulated && ", simulation"}</small></td>
+      <td><span className="gw-state"><i data-colour={colour} aria-hidden />{label}</span></td>
+      <td className="fl-wrap">{first ? <span className="gw-first" data-level={first.level}>{first.title}{site.findings.length > 1 && <small>and {site.findings.length - 1} more</small>}</span> : site.state === "unknown" ? "Not known" : "None"}</td>
+      <td>{g && !silent ? <>{INTERNET[g.internet]}{g.latencyMs !== null && <small>{g.latencyMs} ms</small>}</> : "—"}</td>
+      <td className="gw-day">{g ? <><Spark values={g.hours.map((h) => h.ms)} /><small>{checks ? `${Math.round((1000 * failed) / checks) / 10}% failed` : "No history yet"}</small></> : "—"}</td>
+      <td className="fl-wrap">{g ? portText(g.ports) : "—"}{g?.pendingChange && !silent && <small>Change waiting for confirmation</small>}</td>
+      <td>{g?.release ?? "—"}</td>
+      <td><ChevronDown size={17} data-open={more} aria-hidden /></td>
+    </tr>
+    {more && <tr className="gw-more"><td colSpan={8}><div>
+      <div className="fl-actions">{ask && <button className="fl-btn" onClick={ask}>Ask about it</button>}<button className="fl-btn" onClick={open}>Open hotel</button></div>
+      {g && <ul className="gw-ports" aria-label={silent ? "Ports in the last report" : "Ports"}>{g.ports.filter((p) => p.light !== "absent").map((p) => <li key={p.id} data-light={silent ? "off" : p.light}>
+        <b>{p.id.replace("port", "")}</b> {ROLE[p.role]}<small>{PORT[p.light]}{!!p.devices && `, ${p.devices} devices`}</small></li>)}</ul>}
+      {silent && <p>This hotel stopped reporting. The readings above are from its last report.</p>}
+      {site.state === "unknown" && <p>This hotel hasn’t sent gateway readings{site.received ? ". Update its software, or check that the device service runs." : " yet."}</p>}
+      {g && !site.findings.length && <p>Nothing is wrong in the last report.</p>}
+      {!!site.findings.length && <ul className="gw-findings">{site.findings.map((f) => <li key={f.id} data-level={f.level}>
+        <strong>{f.level === "urgent" ? "Urgent" : "Soon"}: {f.title}</strong>
+        <span>{f.because.join(" ")}</span>
+        {f.explainedBy ? <span>Caused by: {site.findings.find((x) => x.id === f.explainedBy)?.title.toLowerCase()}.</span>
+          : <ol>{f.checks.map((c) => <li key={c}>{c}</li>)}</ol>}
+      </li>)}</ul>}
+    </div></td></tr>}
+  </tbody>;
 }
 
+const VIEWS: View[] = [
+  { id: "use", label: "Internet use", unit: "Mbps", lines: [["Download", "down"], ["Upload", "up"]] },
+  { id: "delay", label: "Response time", unit: "ms", lines: [["Average", "delay"]] },
+  { id: "guests", label: "Guest devices", lines: [["Signed in", "guests"]] },
+];
 export function Gateways({ call, showHotel }: { call: Client; showHotel: (id: string) => void }) {
   const [filter, setFilter] = useState("all"), [q, search] = useState(""), [page, go] = useState(1), [version, refresh] = useState(0);
   const [data, setData] = useState<Result>(), [error, fail] = useState(false), [about, setAbout] = useState<Site>();
@@ -104,28 +123,27 @@ export function Gateways({ call, showHotel }: { call: Client; showHotel: (id: st
     const timer = setTimeout(load, 200);
     return () => { ac.abort(); clearTimeout(timer); clearTimeout(poll); };
   }, [call, q, page, filter, version]);
-  return <section className="sg">
-    <div className="fl-flex">
-      <h1>Gateways</h1>
-      <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button>
-    </div>
-    <p>What each hotel’s gateway reports, what is probably wrong and what to check first.</p>
+  return <>
+    <header className="cx-head fl-flex"><div><h1>Gateways</h1><p>What each hotel’s gateway reports, what is probably wrong and what to check first.</p></div>
+      <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button></header>
     {data?.patterns.map((p) => <div key={p.key + p.title + (p.region ?? "")} className="fl-panel gw-pattern" role="status">
       <strong>{p.title}{p.region && ` (${p.region})`}</strong><p>{p.detail}</p>
       <small>{p.hotels.map((h) => h.name).join(", ")}{p.count > p.hotels.length && ` and ${p.count - p.hotels.length} more`}</small></div>)}
-    {data && (data.assistant ? <Ask key={about?.id ?? "all"} call={call} hotel={about} close={() => setAbout(undefined)} />
-      : <p>Questions to Claude are off. The findings below come from built-in rules and nothing leaves this hub.</p>)}
-    <div className="fl-flex sg-bar">
-      <div className="fl-actions">{([["all", "Hotels", data?.total], ["trouble", "With faults", data?.trouble], ["unknown", "No readings", data?.unknown]] as const).map(([key, title, count]) =>
-        <button key={key} className="fl-btn" aria-pressed={key === filter} onClick={() => { setFilter(key); go(1); }}>{title} · {count ?? "…"}</button>)}</div>
-      <input type="search" aria-label="Search gateways" placeholder="Hotel name, ID or region" maxLength={100} value={q} onChange={(e) => { search(e.target.value); go(1); }} />
-    </div>
-    {error ? <p role="alert">Gateway readings are unavailable. Refresh to retry.</p> : !data ? <p>Reading gateways…</p> : <>
-      {!data.rows.length && <p>No matching hotels.</p>}
-      {data.rows.map((site) => <Gateway key={site.id} site={site} open={() => showHotel(site.id)} ask={data.assistant ? () => { setAbout(site); window.scrollTo({ top: 0 }); } : undefined} />)}
-      {(page > 1 || data.matched > 20) && <div className="fl-flex">
-        <button className="fl-btn" disabled={page === 1} onClick={() => go(page - 1)}>Previous</button>Page {page}
-        <button className="fl-btn" disabled={page * 20 >= data.matched} onClick={() => go(page + 1)}>Next</button></div>}
-    </>}
-  </section>;
+    {data?.assistant && <Ask key={about?.id ?? "all"} call={call} hotel={about} close={() => setAbout(undefined)} />}
+    <TrendPanel title="All gateways over time" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
+    <section className="fl-panel">
+      <div className="fl-tools">
+        <div className="fl-actions" role="group" aria-label="Show">{([["all", "All", data?.total], ["trouble", "With faults", data?.trouble], ["unknown", "No readings", data?.unknown]] as const).map(([key, title, count]) =>
+          <button key={key} className="fl-btn" aria-pressed={key === filter} onClick={() => { setFilter(key); go(1); }}>{title} ({count?.toLocaleString() ?? "…"})</button>)}</div>
+        <label className="fl-search"><input type="search" aria-label="Search gateways" placeholder="Hotel name, ID or region" maxLength={100} value={q} onChange={(e) => { search(e.target.value); go(1); }} /></label>
+      </div>
+      {error ? <p className="fl-empty" role="alert">Gateway readings are unavailable. Refresh to retry.</p> : !data ? <p className="fl-empty">Reading gateways…</p> : !data.rows.length ? <p className="fl-empty">No matching hotels.</p>
+        : <div className="fl-scroll"><table><thead><tr>{["Hotel", "State", "Problem", "Internet", "Response, 24 hours", "Ports", "Release"].map((h) => <th key={h}>{h}</th>)}<th aria-label="Details" /></tr></thead>
+          {data.rows.map((site) => <Gateway key={site.id} site={site} open={() => showHotel(site.id)} ask={data.assistant ? () => { setAbout(site); window.scrollTo({ top: 0 }); } : undefined} />)}</table></div>}
+      {data && (page > 1 || data.matched > SIZE) && <footer className="fl-flex fl-pager"><span>{((page - 1) * SIZE + 1).toLocaleString()} to {Math.min(page * SIZE, data.matched).toLocaleString()} of {data.matched.toLocaleString()}</span><div>
+        <button className="fl-btn" disabled={page === 1} onClick={() => go(page - 1)}>Previous</button>
+        <button className="fl-btn" disabled={page * SIZE >= data.matched} onClick={() => go(page + 1)}>Next</button></div></footer>}
+    </section>
+    {data && !data.assistant && <p className="fl-note">Questions to Claude are off. Problems come from built-in rules and nothing leaves this hub.</p>}
+  </>;
 }

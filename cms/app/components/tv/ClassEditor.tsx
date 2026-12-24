@@ -100,7 +100,7 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
       <section className="panel">
         <div className="panel-head">
           <h2 className="panel-title">Class: {cls.name}</h2>
-          <span className="muted" style={{ fontSize: 13 }}>{cls.rooms} {cls.rooms === 1 ? "room" : "rooms"}{cls.isDefault ? " · Default" : ""}{cls.hasDraft ? " · Unpublished changes" : ""}</span>
+          <span className="muted" style={{ fontSize: 13 }}>{cls.rooms} {cls.rooms === 1 ? "room" : "rooms"}{cls.isDefault ? ", Default" : ""}{cls.hasDraft ? ", Unpublished changes" : ""}</span>
         </div>
         <form onSubmit={(e) => { e.preventDefault(); run("save"); }} style={{ display: "grid", gap: 16, padding: 16 }}>
           {libFailed && <p className="notice notice-error" role="status" style={{ margin: 0 }}>Couldn't load the media library. Videos, Music and Documents can't be picked right now.</p>}

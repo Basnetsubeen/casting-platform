@@ -111,7 +111,7 @@ export default function SceneEditor({
         <label>
           Backdrop
           <select value={scene} onChange={(e) => set({ scene: e.target.value as ThemeJson["scene"] })}>
-            <option value="auto">Scheduled · {day ? "Daylight" : "Dusk"}</option>
+            <option value="auto">Scheduled, {day ? "Daylight" : "Dusk"}</option>
             <option value="day">Daylight</option>
             <option value="dusk">Dusk</option>
             <option value="plain">Theme colours</option>

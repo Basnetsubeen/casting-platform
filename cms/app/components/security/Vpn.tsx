@@ -19,7 +19,7 @@ export default function Vpn() {
 }
 function Access({ nets, value, onChange }: { nets: Net[]; value: string[]; onChange: (v: string[]) => void }) {
   return <fieldset className="span-2 cx-plain"><legend className="cx-label">Can reach</legend>
-    {nets.map((n) => <Tick key={n.id} label={n.name + " · " + n.subnet} checked={value.includes(n.id)} onChange={(on) => onChange(on ? [...value, n.id] : value.filter((v) => v !== n.id))} />)}</fieldset>;
+    {nets.map((n) => <Tick key={n.id} label={n.name + ", " + n.subnet} checked={value.includes(n.id)} onChange={(on) => onChange(on ? [...value, n.id] : value.filter((v) => v !== n.id))} />)}</fieldset>;
 }
 function VpnPage() {
   const { plan, state, update, locked } = useGateway();

@@ -34,6 +34,8 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
     try {
       const next = await api<State>(token, GATEWAY);
       if (mineTurn !== turn.current) return;
+      // A gateway nobody has edited since the first release has no policy list at all.
+      next.config.rules ??= [];
       setState(next); setPlan(next.config); setPreview(undefined); setError(""); setFailed(""); setNow(Date.now());
     } catch (e) { if (mineTurn === turn.current) setError((e as Error).message); }
     finally { setBusy(false); }

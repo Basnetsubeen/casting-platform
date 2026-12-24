@@ -7,9 +7,9 @@ import { api } from "../lib/api";
 import s from "./serviceCatalog.module.css";
 
 const entries = {
-  radius: { name: "FreeRADIUS", sub: "Network authentication", icon: KeyRound, check: "RADIUS · Status-Server" },
-  snmp: { name: "SNMPv3", sub: "Container monitoring", icon: RadioTower, check: "SNMPv3 · Authenticated uptime" },
-  pms: { name: "PMS adapter", sub: "Hotel system integration", icon: Building2, check: "PMS · Local status API" },
+  radius: { name: "FreeRADIUS", sub: "Network authentication", icon: KeyRound, check: "RADIUS, Status-Server" },
+  snmp: { name: "SNMPv3", sub: "Container monitoring", icon: RadioTower, check: "SNMPv3, Authenticated uptime" },
+  pms: { name: "PMS adapter", sub: "Hotel system integration", icon: Building2, check: "PMS, Local status API" },
 };
 type Service = {
   service: keyof typeof entries;
@@ -72,7 +72,7 @@ export default function ServiceCatalog() {
     tell("");
     try {
       const row = await api<Service>(token, endpoint + "/" + change.id + "/" + change.action, { method: "POST" });
-      tell(entries[change.id].name + " · " + change.action + " accepted. " + row.detail);
+      tell(entries[change.id].name + ", " + change.action + " accepted. " + row.detail);
     } catch (e) {
       tell((e as Error).message);
     } finally {
@@ -86,7 +86,7 @@ export default function ServiceCatalog() {
       <header>
         <Boxes size={32} />
         <div>
-          <p>Local appliance · checks refresh every 5 seconds</p>
+          <p>Local appliance, checks refresh every 5 seconds</p>
         </div>
         <button disabled={busy} onClick={() => update((i) => i + 1)}>
           <RefreshCw size={16} /> Refresh
@@ -229,7 +229,7 @@ function CustomContainers() {
     <>
       <header>
         <Boxes size={28} />
-        <div><h2>Custom containers</h2><p>Approved appliance images · updates every 30 seconds</p></div>
+        <div><h2>Custom containers</h2><p>Approved appliance images, updates every 30 seconds</p></div>
         <button disabled={busy} onClick={() => refresh(v => v + 1)}>Refresh</button>
       </header>
       {error && <p role="alert">{error}</p>}
@@ -246,11 +246,11 @@ function CustomContainers() {
           ["running","restarting"].includes(row.state) ? ["restart","stop"] : [];
         return <article key={row.name} aria-label={row.name}>
           <div className={s.title}><h2>{row.name}</h2><strong data-state={row.health === "none" ? row.state : row.health}>
-            {row.state}{row.health !== "none" && " · " + row.health}</strong></div>
+            {row.state}{row.health !== "none" && ", " + row.health}</strong></div>
           <div className={s.details}>
             <div><small>Image ID</small><code title={row.image}>{row.image.slice(7,19)}</code></div>
             <div><small>Network</small>{row.network}</div>
-            <div><small>Limits</small>{row.cpu} CPU · {row.memory} MiB</div>
+            <div><small>Limits</small>{row.cpu} CPU, {row.memory} MiB</div>
             <div><small>Storage</small>{row.persistent ? "Persistent" : "Temporary"}</div>
           </div>
           {row.state === "blocked" && <p role="alert">Container identity mismatch. Inspect the host before making changes.</p>}

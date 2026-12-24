@@ -116,7 +116,7 @@ export function SiteAccess({ call }: { call: Client }) {
               <button key={h.id} className="sa-site" aria-pressed={h.id === id} onClick={() => choose(h.id)}>
                 <strong>{h.name}</strong>
                 <span>
-                  {h.region} · {h.id}
+                  {h.region}, {h.id}
                 </span>
                 <small>
                   {h.revision === null
@@ -124,7 +124,7 @@ export function SiteAccess({ call }: { call: Client }) {
                     : !h.revision
                       ? "Needs activation"
                       : h.expires &&
-                        (Date.parse(h.expires) <= Date.now() ? "Expired" : "Due") + " · " + date(h.expires)}
+                        (Date.parse(h.expires) <= Date.now() ? "Expired" : "Due") + ", " + date(h.expires)}
                 </small>
               </button>
             ))
@@ -232,17 +232,17 @@ function Settings({
           <KeyRound size={19} /> Fleet management license
         </h3>
         {!l ? (
-          <p>Legacy site · No license required until activation.</p>
+          <p>Legacy site, No license required until activation.</p>
         ) : !l.revision ? (
           <p>Waiting for activation</p>
         ) : (
           <>
             <p>
-              <b>{info.expired ? "Expired" : l.term === "annual" ? "Annual" : "Temporary"}</b> ·{" "}
+              <b>{info.expired ? "Expired" : l.term === "annual" ? "Annual" : "Temporary"}</b>,{" "}
               {date(l.expires)}
             </p>
             <p>
-              Revision {l.revision} by {l.actor} ·{" "}
+              Revision {l.revision} by {l.actor},{" "}
               {l.acknowledged === l.revision
                 ? "Site acknowledged"
                 : "Waiting for signed license acknowledgement"}
@@ -275,7 +275,7 @@ function Settings({
                 submit({ action: "temporary", revision: 0 }, "Activate a one-time temporary license")
               }
             >
-              Temporary · 1 month
+              Temporary, 1 month
             </button>
           )}
         </div>
@@ -302,7 +302,7 @@ function Settings({
           <div className="sa-peer" key={p.serial}>
             <div className="fl-flex">
               <strong>
-                {p.port ? p.username + " · " + (p.port === 22 ? "SSH" : "HTTPS") : "Site appliance"} ·{" "}
+                {p.port ? p.username + ", " + (p.port === 22 ? "SSH" : "HTTPS") : "Site appliance"},{" "}
                 {p.address}
               </strong>
               <button
@@ -319,8 +319,8 @@ function Settings({
               </button>
             </div>
             <p>
-              {p.reason} · Approved by {p.actor}
-              {p.expires ? " · Ends " + date(p.expires) : ""}
+              {p.reason}, Approved by {p.actor}
+              {p.expires ? ", Ends " + date(p.expires) : ""}
             </p>
             {p.profile && (
               <details>
@@ -368,8 +368,8 @@ function Settings({
                   <label>
                     Protocol
                     <select name="port" value={ssh ? "22" : "443"} onChange={e=>setSsh(e.target.value==="22")}>
-                      <option value="443">HTTPS · 443</option>
-                      <option value="22" disabled={!["ready","review"].includes(info.sshAuthority || "")}>SSH · 22</option>
+                      <option value="443">HTTPS, 443</option>
+                      <option value="22" disabled={!["ready","review"].includes(info.sshAuthority || "")}>SSH, 22</option>
                     </select>
                   </label>
                   <label>
@@ -507,12 +507,12 @@ export function MyVpn({ call }: { call: Client }) {
             <article className="fl-panel" key={g.serial}>
               <div className="fl-flex">
                 <div>
-                  <small>{g.region} · {g.id}</small>
+                  <small>{g.region}, {g.id}</small>
                   <h2>{g.name}</h2>
                 </div>
-                <strong>{Math.ceil((Date.parse(g.expires) - now) / 60000)} min left · Ends {date(g.expires)}</strong>
+                <strong>{Math.ceil((Date.parse(g.expires) - now) / 60000)} min left, Ends {date(g.expires)}</strong>
               </div>
-              <h3><ShieldCheck size={20}/>{g.port === 22 ? "SSH" : "HTTPS"} · {g.target} · TCP {g.port}</h3>
+              <h3><ShieldCheck size={20}/>{g.port === 22 ? "SSH" : "HTTPS"}, {g.target}, TCP {g.port}</h3>
               {g.profile && (
                 <details>
                   <summary>WireGuard connection details</summary>

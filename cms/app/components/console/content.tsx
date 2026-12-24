@@ -80,7 +80,7 @@ export function Media({ token }: P) {
   const data = useCmsData(token);
   return <><MediaLibraryPanel token={token} />
     {!!data.media.length && <Panel title="Media from the hotel’s database" note="Read-only here."><div className="cx-media">
-      {data.media.map((m) => <figure key={m.id}>{m.type === "IMAGE" ? <img src={m.url} alt="" loading="lazy" /> : <span aria-hidden>▶</span>}<figcaption><strong>{m.title}</strong><small>{m.category} · {m.type === "IMAGE" ? "Image" : "Video"}</small></figcaption></figure>)}</div></Panel>}</>;
+      {data.media.map((m) => <figure key={m.id}>{m.type === "IMAGE" ? <img src={m.url} alt="" loading="lazy" /> : <span aria-hidden>▶</span>}<figcaption><strong>{m.title}</strong><small>{m.category}, {m.type === "IMAGE" ? "Image" : "Video"}</small></figcaption></figure>)}</div></Panel>}</>;
 }
 
 const PRIORITY: [string, string][] = [["LOW", "Low"], ["NORMAL", "Normal"], ["HIGH", "High"], ["URGENT", "Urgent"]];
@@ -128,7 +128,7 @@ export function Server({ token }: P) {
   if (!info) return <p className={error ? "notice notice-error" : "muted"} role={error ? "alert" : undefined}>{error ? "The server isn’t answering." : "Loading…"}</p>;
   return <><Panel title="Server"><dl className="facts cx-pad">{Object.entries({
     Release: info.release, "Running for": uptime(info.process.uptimeSeconds), Name: info.host.hostname, System: info.host.platform + ", Node " + info.process.node,
-    "Load, 1, 5 and 15 minutes": info.host.loadAvg.map((v) => v.toFixed(2)).join(" · "),
+    "Load, 1, 5 and 15 minutes": info.host.loadAvg.map((v) => v.toFixed(2)).join(", "),
     "Free memory": size(info.host.memory.freeBytes) + " of " + size(info.host.memory.totalBytes), "Memory this service uses": size(info.runtimeMemory.rss),
     "Casting service address": info.castingProxyConfiguredUrl,
   }).map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={k + "v"}>{v}</dd>])}</dl></Panel>

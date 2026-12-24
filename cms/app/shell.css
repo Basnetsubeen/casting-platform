@@ -201,7 +201,7 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .lc figcaption{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:space-between;margin-bottom:8px;font-size:13px}
 .lc-key{display:flex;flex-wrap:wrap;gap:4px 14px}
 .lc-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
-.lc svg{display:block;width:100%;height:120px;touch-action:pan-y}
+.lc svg{display:block;width:100%}
 .lc-grid{stroke:var(--line);vector-effect:non-scaling-stroke}
 .lc-at{stroke:#6b6f80;vector-effect:non-scaling-stroke}
 .lc-axis{display:flex;justify-content:space-between;gap:12px;margin:6px 0;font-size:12px;color:var(--muted)}
@@ -216,3 +216,72 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .he-progress progress{width:100%;height:8px;accent-color:var(--accent)}
 .he-found{border-top:1px solid var(--line);padding:12px 0}
 .he-found p{margin:6px 0 0}
+
+/* Charts */
+.lc-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; }
+.lc-scale { display: flex; flex-direction: column; justify-content: space-between; margin-block: -7px; color: var(--muted); font-size: 12px; line-height: 14px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lc-area { position: relative; touch-action: pan-y; cursor: crosshair; }
+.lc .lc-area svg { height: 100%; }
+.lc-area u { position: absolute; top: 0; bottom: 0; width: 1px; background: #6b6f80; pointer-events: none; }
+.lc-area em { position: absolute; width: 10px; height: 10px; margin: -5px; border: 2px solid #fff; border-radius: 50%; pointer-events: none; }
+.lc-plot .lc-axis { grid-column: 2; margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+.lc-key b { font-weight: 620; font-variant-numeric: tabular-nums; }
+.ch-large .lc { margin: 0; }
+.ch-large .lc figcaption { font-size: 14px; }
+.ch-large > .cx-hint { margin-top: 12px; }
+.ch-wait { display: grid; place-items: center; min-height: 286px; }
+.ch-tabs { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+.ch-tabs button { min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; }
+.ch-tabs button:hover { color: var(--ink); }
+.ch-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.ch-spark { display: block; width: 100%; height: 28px; margin-top: 10px; }
+.ch-ranked { margin: 0; padding: 8px 20px 16px; list-style: none; }
+.ch-ranked li { display: grid; grid-template-columns: minmax(90px, 1.1fr) minmax(60px, 1.6fr) 96px 78px; align-items: center; gap: 12px; min-height: 36px; font-size: 14px; }
+.ch-ranked i { height: 10px; }
+.ch-ranked i b { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: #2451bd; }
+.ch-ranked strong { font-weight: 550; text-align: right; font-variant-numeric: tabular-nums; }
+.ch-ranked small { color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.ch-week { display: grid; gap: 2px; }
+.ch-week > div { display: grid; grid-template-columns: 38px repeat(24, minmax(0, 1fr)); gap: 2px; align-items: center; color: var(--muted); font-size: 12px; }
+.ch-week i { height: 20px; border-radius: 2px; background: var(--line); }
+.ch-week i[data-none] { background: repeating-linear-gradient(135deg, #f5f5f8 0 3px, #e3e3ec 3px 4px); }
+.ch-week i:hover { outline: 2px solid var(--ink); outline-offset: -1px; }
+.ch-week .ch-hours b { grid-column: span 6; font-weight: 400; }
+.ch-say { margin: 12px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.kpi .ch-spark { margin-bottom: -4px; }
+
+/* Every room on one screen */
+.wall-floor { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 10px 20px; }
+.wall-floor + .wall-floor { border-top: 1px solid var(--line); }
+.wall-floor > h3 { margin: 6px 0 0; color: var(--muted); font-size: 13px; font-weight: 550; }
+.wall-floor > h3 small { display: block; font-weight: 400; font-size: 12px; }
+.wall-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.wall-room { display: grid; gap: 1px; align-content: center; min-width: 0; min-height: 50px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.wall-room:hover { border-color: #7098e9; }
+.wall-room b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wall-room span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.wall-room[data-state="on"] { border-color: #2451bd; background: #2451bd; color: #fff; }
+.wall-room[data-state="on"] span { color: #e6eeff; }
+.wall-room[data-state="warn"] { border-color: #b86a00; background: #fff8ec; }
+.wall-room[data-state="warn"] span { color: #8a4300; }
+.wall-room[data-state="bad"] { border-color: #a3231d; background: #fdf1f0; }
+.wall-room[data-state="bad"] span { color: #96332e; }
+.wall-room[data-state="none"] { border-style: dashed; background: #f8f8fb; color: var(--muted); }
+.wall-volume { display: flex; align-items: center; gap: 12px; }
+.wall-volume input { flex: 1; height: 44px; accent-color: var(--accent); }
+.facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 0 0 20px; font-size: 14px; }
+.facts-list dt { color: var(--muted); }
+.facts-list dd { margin: 0; }
+.cx-half { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.cx-main .cx-half > .panel { margin-top: 0; }
+.cx-main .cx-half + * { margin-top: 20px; }
+.cx-main .cx-half:empty { display: none; }
+@media (max-width: 1100px) { .cx-half { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .wall-floor { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-inline: 14px; }
+  .ch-ranked li { grid-template-columns: minmax(0, 1fr) 90px 74px; }
+  .ch-ranked i { display: none; }
+  .ch-week > div { grid-template-columns: 32px repeat(24, minmax(0, 1fr)); gap: 1px; }
+  .lc-plot .lc-axis span:nth-child(even) { display: none; }
+}
+.wall-scroll { max-height: 460px; overflow: auto; }

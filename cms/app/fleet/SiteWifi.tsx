@@ -88,7 +88,7 @@ export function SiteWifi({ token, hotel, rights }: { token: string; hotel: strin
               <label>Up <input name="up" type="number" min={0.1} max={10000} step={0.1} required defaultValue={g.upKbps / 1000} /></label>
               <button className="fl-btn" disabled={busy}>Set</button>
             </form>
-          : <>{mbps(g.downKbps)} down · {mbps(g.upKbps)} up</>}</td>
+          : <>{mbps(g.downKbps)} down, {mbps(g.upKbps)} up</>}</td>
         <td>{size(g.bytes)}</td>
         <td>{when(g.until)}</td>
       </tr>) : <tr><td colSpan={5}>No guest devices are online.</td></tr>}</tbody>
@@ -101,7 +101,7 @@ export function SiteWifi({ token, hotel, rights }: { token: string; hotel: strin
         <thead><tr><th>Name</th><th>Type</th><th>MAC address</th><th>IP address</th><th>Speed (Mbps)</th><th /></tr></thead>
         <tbody>{devices.length ? devices.map(d => <tr key={d.id}>
           <td>{d.name}</td><td>{DEVICE_KIND[d.kind] ?? d.kind}</td><td className="mono">{d.mac}</td>
-          <td className="mono">{d.ip ?? "Whatever it leases"}</td><td>{mbps(d.downKbps)} down · {mbps(d.upKbps)} up</td>
+          <td className="mono">{d.ip ?? "Whatever it leases"}</td><td>{mbps(d.downKbps)} down, {mbps(d.upKbps)} up</td>
           <td><button className="fl-btn" disabled={busy} onClick={() => {
             if (confirm("Remove " + d.name + "? It will need to sign in like a guest device.")) devicesRun("remove", { action: "devices.remove", device: d.id });
           }}>Remove</button></td>

@@ -22,7 +22,7 @@ export function SiteDevices({ token, hotel, rights }: { token: string; hotel: De
   const [on, setOn] = useState<{ device: Device; checks?: Check[] }>();
   const check = rights.includes("site.devices.check"), restart = rights.includes("site.devices.restart");
   if (!check && !restart) return <Inventory staff hotel={hotel} drill={START} />;
-  const name = (d: Device) => (d.room ? "Room " + d.room + " · " : "") + deviceName(d);
+  const name = (d: Device) => (d.room ? "Room " + d.room + ", " : "") + deviceName(d);
   const send = async (action: "device.check" | "device.restart", device: Device) => {
     setOn({ device });
     const r = await relay.run(action, { action, device: device.id, room: device.room ?? null });

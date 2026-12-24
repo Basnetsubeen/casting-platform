@@ -106,7 +106,7 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
         {msgs.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setMsgs([])}>Dismiss messages</button>}
       </div>
 
-      <Panel title="Upload" note={lib ? `Used ${size(lib.storage.usedBytes)} · Free ${size(lib.storage.freeBytes)}` : "Loading…"}><div className="cx-pad"><div className="field">
+      <Panel title="Upload" note={lib ? `Used ${size(lib.storage.usedBytes)}, Free ${size(lib.storage.freeBytes)}` : "Loading…"}><div className="cx-pad"><div className="field">
         <label htmlFor="media-upload">Photos, videos, music and documents</label>
         <input id="media-upload" className="input" type="file" multiple accept={ACCEPT} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
       </div>

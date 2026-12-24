@@ -102,7 +102,7 @@ export default function DeviceSetup({ token, onChanged }: { token: string; onCha
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2 className="panel-title">Waiting to join · {waiting}</h2>
+            <h2 className="panel-title">Waiting to join, {waiting}</h2>
             <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Entered by staff and not seen on the network yet</div>
           </div>
         </div>
@@ -135,7 +135,7 @@ export default function DeviceSetup({ token, onChanged }: { token: string; onCha
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2 className="panel-title">New devices · {setup.arrivals.length - ignored}</h2>
+            <h2 className="panel-title">New devices, {setup.arrivals.length - ignored}</h2>
             <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
               On a device network but not on your list. They stay here until someone chooses a room. Last checked {timeAgo(setup.lastSweep)}
             </div>

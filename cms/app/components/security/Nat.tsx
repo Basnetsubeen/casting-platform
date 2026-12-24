@@ -18,7 +18,7 @@ function Incoming() {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !wans.length} onClick={() => edit.add((x) => { (x.forwards ??= []).push({ name: "", protocol: "tcp", port: 8443, to: "", toPort: 443, ...(wans.length > 1 ? { wan: wans[0].portId } : {}) }); }, list.length)}><Plus size={15} /> Forward a port</button>}>
       <Table head={["Name", "Outside", "Goes to", "Allowed from"]} empty="Nothing inside can be reached from the internet.">
         {list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New port forward"}</Open></td>
-          <td>{v.address ? <span className="mono">{v.address}</span> : wans.length > 1 ? nameOf(d, v.wan ?? wans[0].portId) : "Internet"} · {v.protocol.toUpperCase()} {v.port}</td><td className="mono">{v.to}:{v.toPort}</td>
+          <td>{v.address ? <span className="mono">{v.address}</span> : wans.length > 1 ? nameOf(d, v.wan ?? wans[0].portId) : "Internet"}, {v.protocol.toUpperCase()} {v.port}</td><td className="mono">{v.to}:{v.toPort}</td>
           <td>{v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>)}
       </Table>
     </Panel>

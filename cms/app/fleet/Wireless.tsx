@@ -289,7 +289,7 @@ function Sample({ portal: p, plans }: { portal: PortalSettings; plans: (Plan | T
         {connected ? "Show sign-in" : "Show connected screen"}
       </button>
       <small>
-        Preview · {p.layout} · {p.theme}.{" "}
+        Preview, {p.layout}, {p.theme}.{" "}
         {(p.backgroundAssetId && !photo) || (p.logoAssetId && !logo)
           ? "Local artwork stays at the hotel."
           : ""}{" "}
@@ -605,7 +605,7 @@ function planText(p: Plan | undefined, portal: PortalSettings) {
         p.maxDevices + " devices",
       ]
         .filter(Boolean)
-        .join(" · ")
+        .join(", ")
     : "Absent";
 }
 export function WirelessReview({ wifi: { before, after } }: { wifi: Transition }) {

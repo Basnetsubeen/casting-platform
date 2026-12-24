@@ -152,7 +152,7 @@ export function registerGateways(app: FastifyInstance, db: PrismaClient, read: C
     matches.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     const names = new Map(rows.map((r) => [r.id, r.name]));
     return { total: list.length, trouble: trouble.length, unknown: unknown.length, matched: matches.length, assistant: configured(),
-      patterns: patterns(rows, results, now).map((p) => ({ ...p, count: p.hotels.length, hotels: p.hotels.slice(0, 10).map((id) => ({ id, name: names.get(id)! })) })), rows: matches.slice((page - 1) * 20, page * 20) };
+      patterns: patterns(rows, results, now).map((p) => ({ ...p, count: p.hotels.length, hotels: p.hotels.slice(0, 10).map((id) => ({ id, name: names.get(id)! })) })), rows: matches.slice((page - 1) * 50, page * 50) };
   });
   app.post(root + "ask", { preHandler: read }, async (req, reply) => {
     if (req.account!.role === "VIEWER") return reply.forbidden();

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import { useCastSessions } from "../../hooks/useCastSessions";
 import { dm, timeAgo, useDevices, type DeviceEvent } from "../../hooks/useDeviceManager";
 import { useSystemInfo } from "../../hooks/useSystemInfo";
@@ -10,8 +11,19 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Panel } from "../gateway/kit";
 import { Icon } from "../icons";
 import type { SessionRow } from "../wifi/shared";
+import { TrendPanel, useDay, type View } from "../charts";
+import { facts } from "../rooms/Board";
 import { inTrouble, Tile, Trouble, usePoll } from "./bits";
+import RoomWall, { type WallRoom } from "./RoomWall";
 import { uptime } from "./content";
+
+const VIEWS: View[] = [
+  { id: "guests", label: "Guest devices", lines: [["Signed in to Wi-Fi", "guests"]] },
+  { id: "casting", label: "Casting", lines: [["TVs casting", "casting"], ["Phones paired", "phones"]] },
+  { id: "speed", label: "Internet use", unit: "Mbps", lines: [["Download", "down"], ["Upload", "up"]] },
+  { id: "online", label: "TVs and Chromecasts online", unit: "%", lines: [["TVs", ["tvsUp", "tvs"]], ["Chromecasts", ["castsUp", "casts"]]] },
+];
+const quietRoom = { occupied: false, leaves: null, privacy: false, tablet: null, tvs: [], casting: 0, requests: 0, orders: 0, late: false, unread: 0, wakeUp: null };
 
 /** The first page: is the hotel working, and what needs someone now. Each role loads only what it may read. */
 export default function Home() {
@@ -24,16 +36,27 @@ export default function Home() {
   const [events, setEvents] = useState<DeviceEvent[]>();
   useEffect(() => { if (token && see) dm<DeviceEvent[]>(token, "/events?limit=8").then(setEvents, () => setEvents([])); }, [token, see]);
   const bad = devices.filter(inTrouble).length, up = devices.filter((d) => d.state.status === "online").length, n = (v: number) => error ? null : loaded ? v : undefined;
+  const router = useRouter(), day = useDay(system)?.series;
+  const wall = useMemo(() => {
+    const rooms = new Map<string, typeof devices>();
+    for (const d of devices) if (d.roomNumber) rooms.set(d.roomNumber, [...(rooms.get(d.roomNumber) ?? []), d]);
+    return [...rooms].map(([room, own]): WallRoom => {
+      const { tone, lines } = facts({ room, ...quietRoom }, own), app = own.find((d) => d.state.nowPlaying)?.state.nowPlaying;
+      return { id: room, room, state: tone ?? (app ? "on" : own.every((d) => d.state.status === "unknown") ? "none" : "ok"), text: tone ? lines[0].replace("Chromecast ", "Cast ").replace("has a problem", "problem") : app ? app.title : own.every((d) => d.state.status === "unknown") ? "Not checked" : lines[0] ?? "Working" };
+    });
+  }, [devices]);
   const names = new Map(devices.map((d) => [d.id, d.name]));
   return <>
     <header className="cx-head"><h1>Overview</h1><p>{see || system ? "What is working in this hotel, and what needs someone now." : `Signed in as ${user?.displayName}, ${user?.roleLabel}.`}</p></header>
     <div className="kpis">
-      {see && <><Tile label="TVs and Chromecasts online" value={n(up)} of={devices.length} href="/rooms/devices?status=online" note={summary?.lastSweep ? "Checked " + timeAgo(summary.lastSweep) : "Not checked yet"} />
+      {see && <><Tile label="TVs and Chromecasts online" value={n(up)} of={devices.length} href="/rooms/devices?status=online" note={summary?.lastSweep ? "Checked " + timeAgo(summary.lastSweep) : "Not checked yet"} day={day && day.tvsUp.map((v, i) => v === null || day.castsUp[i] === null ? v : v + day.castsUp[i])} />
         <Tile label="Need attention" value={n(bad)} tone={bad ? "warn" : undefined} href="/rooms/devices?status=attention" note={bad ? "Offline, or a check fails" : "No problems found"} /></>}
-      {system && <Tile label="Phones paired to TVs" value={castError ? null : sessions.length} href="/casting/paired" note="Guests who can cast now" />}
-      {wifi && <Tile label="Guest devices online" value={online && online.length} href="/gateway/devices" note="Signed in to guest Wi-Fi" />}
+      {system && <Tile label="Phones paired to TVs" value={castError ? null : sessions.length} href="/casting/paired" note="Guests who can cast now" day={day?.phones} />}
+      {wifi && <Tile label="Guest devices online" value={online && online.length} href="/gateway/devices" note="Signed in to guest Wi-Fi" day={day?.guests} />}
       {system && <Tile label="Server running for" value={down ? null : info ? uptime(info.process.uptimeSeconds) : undefined} href="/system/server" note={info ? "Release " + info.release : undefined} />}
     </div>
+    {system && <TrendPanel title="The hotel over time" views={VIEWS} />}
+    {see && !!wall.length && <Panel title="Every room" note={`${wall.filter((r) => r.state === "on").length} casting, ${wall.filter((r) => r.state === "warn" || r.state === "bad").length} need attention. A TV that is switched off is normal.`} action={<Link className="btn btn-sm" href="/rooms/board">Room board</Link>}><div className="wall-scroll"><RoomWall rooms={wall} open={(room) => router.push("/rooms/board?room=" + encodeURIComponent(room))} empty="" /></div></Panel>}
     {see && <div className="overview-grid"><Trouble devices={devices} loaded={loaded} error={error} more="/rooms/devices?status=attention" />
       <Panel title="Recent activity" action={<Link className="btn btn-sm" href="/rooms/activity">See all</Link>}><div style={{ padding: "0 20px" }}>{!events?.length ? <div className="empty">{events ? "Nothing yet." : "Loading…"}</div> : <ul className="events">{events.map((e) => <li key={e.id} style={{ gridTemplateColumns: "72px 1fr" }}><span className="muted">{timeAgo(e.at)}</span>
         <span className={e.level === "warn" ? "ev-warn" : e.level === "error" ? "ev-error" : undefined}>{e.deviceId && names.has(e.deviceId) && <strong>{names.get(e.deviceId)}: </strong>}{e.message}</span></li>)}</ul>}</div></Panel></div>}

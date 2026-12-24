@@ -99,14 +99,14 @@ export default function RoomTablets({ token }: { token: string }) {
     <p><a className="btn btn-sm" href="/tablet/demo" target="_blank" rel="noopener noreferrer">Open the demo room</a>{" "}
       Try the iPad screen without controlling a real room.</p>
     {can("tablets.manage") && <p>Enter a one-time code in the hotel app at <strong>/tablet</strong>. A new iPad replaces the one before it.</p>}
-    {code && <div className="notice" role="status">Room {code.room} · <strong style={{ letterSpacing: 3 }}>{code.code}</strong> · Expires at {new Date(code.codeUntil).toLocaleTimeString()} <button className="btn" onClick={() => setCode(undefined)}>Hide code</button></div>}
-    {tvCode && <div className="notice" role="status">Room {tvCode.room} TV · <strong style={{ letterSpacing: 3, fontSize: 28 }}>{tvCode.code}</strong> · Type this code on the TV within 10 minutes (expires at {new Date(tvCode.codeUntil).toLocaleTimeString()}) <button className="btn" onClick={() => setTvCode(undefined)}>Hide code</button></div>}
+    {code && <div className="notice" role="status">Room {code.room}, <strong style={{ letterSpacing: 3 }}>{code.code}</strong>, Expires at {new Date(code.codeUntil).toLocaleTimeString()} <button className="btn" onClick={() => setCode(undefined)}>Hide code</button></div>}
+    {tvCode && <div className="notice" role="status">Room {tvCode.room} TV, <strong style={{ letterSpacing: 3, fontSize: 28 }}>{tvCode.code}</strong>, Type this code on the TV within 10 minutes (expires at {new Date(tvCode.codeUntil).toLocaleTimeString()}) <button className="btn" onClick={() => setTvCode(undefined)}>Hide code</button></div>}
     {error && <p role="alert">{error}</p>}
     {stale && <p role="alert">Room status unavailable. {lastSync && "Last updated " + new Date(lastSync).toLocaleTimeString() + ". "}
       <button className="btn" onClick={() => refresh(n => n + 1)}>Retry</button></p>}
     <div role="group" aria-label="Filter room iPads" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
       {groups.map(group => <button key={group} className="btn btn-sm" aria-label={group} aria-pressed={filter === group}
-        onClick={() => setFilter(group)}>{group} · {rooms.filter(room => matches(room, group)).length}</button>)}
+        onClick={() => setFilter(group)}>{group}, {rooms.filter(room => matches(room, group)).length}</button>)}
     </div>
     {filter === "Overdue" && <p>These iPads have not checked in for at least 100 seconds. Check power, connectivity and whether the app is open.</p>}
     <input className="input" type="search" aria-label="Find room" placeholder="Find room" value={query} onChange={e => setQuery(e.target.value)} />
@@ -117,10 +117,10 @@ export default function RoomTablets({ token }: { token: string }) {
         <tr key={roomNumber} style={{ cursor: "default" }}>
           <td><strong>{roomNumber}</strong>{tablet?.privacy && <p>Do not disturb</p>}</td>
           <td>{tablet?.lastSeen ? !stale && now - Date.parse(tablet.lastSeen) < 100000 ? "Online" : "Last seen " + new Date(tablet.lastSeen).toLocaleString() : "Unassigned"}</td>
-          <td>{tvs.map(tv => <p key={tv.id}><strong>{tv.label}</strong> · {tv.pending ? "Waiting for code" : tv.lastSeen ? "Last seen " + new Date(tv.lastSeen).toLocaleString() : "Not seen yet"}
+          <td>{tvs.map(tv => <p key={tv.id}><strong>{tv.label}</strong>, {tv.pending ? "Waiting for code" : tv.lastSeen ? "Last seen " + new Date(tv.lastSeen).toLocaleString() : "Not seen yet"}
             {can("tablets.manage") && <>{" "}<button className="btn btn-sm" disabled={locked} onClick={() => removeTv(tv.id, tv.label)}>Remove</button></>}</p>)}
             {can("tablets.manage") && <button className="btn btn-sm" disabled={locked} onClick={() => pairTv(roomNumber)}>Pair a TV</button>}</td>
-          <td>{requests.map(r => <p key={r.id}>{r.title} · {new Date(r.createdAt).toLocaleTimeString()} <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></p>)}</td>
+          <td>{requests.map(r => <p key={r.id}>{r.title}, {new Date(r.createdAt).toLocaleTimeString()} <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></p>)}</td>
           {can("tablets.manage") && <td><div className="cx-buttons"><button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "code")}>Get setup code</button>
             {(tablet?.lastSeen || tablet?.codeUntil) && <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "revoke")}>Revoke</button>}</div></td>}
         </tr>)}</tbody>

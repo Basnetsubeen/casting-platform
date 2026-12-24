@@ -242,7 +242,7 @@ function Inventory({
                 <td className="mono">{d.roomNumber ?? "—"}</td>
                 <td>
                   {d.brand}
-                  <span className="muted"> · {KIND_LABEL[d.kind]}{d.castBuiltIn && d.kind === "tv" ? ", Cast built in" : ""}</span>
+                  <span className="muted">, {KIND_LABEL[d.kind]}{d.castBuiltIn && d.kind === "tv" ? ", Cast built in" : ""}</span>
                 </td>
                 <td>{d.model ?? <span className="muted">—</span>}</td>
                 <td className="mono">{d.ip}</td>
@@ -386,7 +386,7 @@ function OverviewTab({
       )}
       <dl className="facts">
         <dt>Platform</dt>
-        <dd>{PLATFORM_LABEL[device.platform]} · {KIND_LABEL[device.kind]}</dd>
+        <dd>{PLATFORM_LABEL[device.platform]}, {KIND_LABEL[device.kind]}</dd>
         <dt>Brand and model</dt>
         <dd>{device.brand}{device.model ? ` ${device.model}` : ""}</dd>
         <dt>Google Cast</dt>
@@ -400,11 +400,11 @@ function OverviewTab({
         <dt>Firmware</dt>
         <dd>{device.firmware ?? "—"}</dd>
         <dt>Wi-Fi strength</dt>
-        <dd>{s.wifiSignal == null ? "Not reported" : `${s.wifiSignal} dBm${weakWifi(device) ? " · Weak. Move the access point closer or use a wired adapter." : ""}`}</dd>
+        <dd>{s.wifiSignal == null ? "Not reported" : `${s.wifiSignal} dBm${weakWifi(device) ? ", Weak. Move the access point closer or use a wired adapter." : ""}`}</dd>
         <dt>Power</dt>
         <dd>{s.power === "on" ? "On" : s.power === "standby" ? "Standby" : "—"}</dd>
         <dt>Now playing</dt>
-        <dd>{s.nowPlaying ? `${s.nowPlaying.title}${s.nowPlaying.status ? ` · ${s.nowPlaying.status}` : ""}` : "Nothing"}</dd>
+        <dd>{s.nowPlaying ? `${s.nowPlaying.title}${s.nowPlaying.status ? `, ${s.nowPlaying.status}` : ""}` : "Nothing"}</dd>
         <dt>Volume</dt>
         <dd>{s.volume ? `${Math.round(s.volume.level * 100)}%${s.volume.muted ? ", muted" : ""}` : "—"}</dd>
         {s.adbState && (

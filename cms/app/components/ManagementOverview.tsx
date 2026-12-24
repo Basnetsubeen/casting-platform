@@ -51,7 +51,7 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
       const minutes = Math.max(0, Math.floor((s.at - Date.parse(q.createdAt)) / 60000));
       issues.push({
         id: "request" + q.id,
-        title: "Room " + q.room + " · " + q.title,
+        title: "Room " + q.room + ", " + q.title,
         note: minutes + " min waiting",
         to: "room-tablets",
         severity: minutes >= 15 ? 0 : 1,
@@ -89,7 +89,7 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
         if (list?.length)
           issues.push({
             id: title,
-            title: title + " · " + list.length,
+            title: title + ", " + list.length,
             note:
               list
                 .slice(0, 3)
@@ -212,11 +212,11 @@ export default function ManagementOverview({ token, go }: { token: string; go: (
                 ? stamp(samples[0].at) +
                   " – " +
                   stamp(samples[samples.length - 1].at) +
-                  " · " +
+                  ", " +
                   samples.length +
                   " readings"
                 : samples.length
-                  ? "First reading · Refresh for a trend"
+                  ? "First reading, Refresh for a trend"
                   : "Waiting for data"}
             </small>
           </div>

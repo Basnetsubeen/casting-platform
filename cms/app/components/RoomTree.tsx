@@ -61,12 +61,12 @@ export default function RoomTree({ token, devices, onOpen }: { token: string; de
                   {r.devices.map((d) => (
                     <li key={d.id}><button type="button" onClick={() => onOpen(d.id)}>
                       <StatusLabel status={d.state.status} />
-                      <span><strong>{d.name}</strong><span className="muted">{[KIND_LABEL[d.kind], d.brand, d.model, d.firmware && `firmware ${d.firmware}`].filter(Boolean).join(" · ")}</span></span>
+                      <span><strong>{d.name}</strong><span className="muted">{[KIND_LABEL[d.kind], d.brand, d.model, d.firmware && `firmware ${d.firmware}`].filter(Boolean).join(", ")}</span></span>
                     </button></li>
                   ))}
                   {r.tablet && <li><div>
                     <StatusLabel status={Date.now() - Date.parse(r.tablet.lastSeen!) < 100_000 ? "online" : "offline"} />
-                    <span><strong>Room iPad</strong><span className="muted">{[r.tablet.model, r.tablet.system, `last seen ${timeAgo(r.tablet.lastSeen)}`].filter(Boolean).join(" · ")}</span></span>
+                    <span><strong>Room iPad</strong><span className="muted">{[r.tablet.model, r.tablet.system, `last seen ${timeAgo(r.tablet.lastSeen)}`].filter(Boolean).join(", ")}</span></span>
                   </div></li>}
                 </ul>
               </details>

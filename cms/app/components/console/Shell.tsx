@@ -90,7 +90,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", load); };
   }, [watch, token]);
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
-  useEffect(() => { document.title = (here ? (here.page.id ? here.page.label + " · " : "") + here.product.label + " · " : "") + propertyName; }, [here]);
+  useEffect(() => { document.title = (here ? (here.page.id ? here.page.label + ", " : "") + here.product.label + ", " : "") + propertyName; }, [here]);
 
   return <div className="console" onClickCapture={(e) => {
     const link = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="/"]');

@@ -40,7 +40,7 @@ function InternetDay({ history }: { history: Bucket[] }) {
   return <figure className={d.day}>
     <div className={d.bars} aria-hidden>{bars.map(({ at, b }) => <i key={at} data-state={!b ? "none" : b.failed ? "failed" : "ok"}
       style={b && { height: b.failed === b.checks ? "100%" : Math.max(8, (100 * (b.ms ?? 0)) / slowest) + "%" }}
-      title={`${clock(at)} · ${b ? `${b.failed ? `${b.failed} of ${b.checks} checks failed` : "No failures"}${b.ms === null ? "" : `, ${b.ms} ms`}` : "Not measured"}`} />)}</div>
+      title={`${clock(at)}, ${b ? `${b.failed ? `${b.failed} of ${b.checks} checks failed` : "No failures"}${b.ms === null ? "" : `, ${b.ms} ms`}` : "Not measured"}`} />)}</div>
     <div className={d.scale} aria-hidden><span>24 hours ago</span><span>Now</span></div>
     <figcaption>{total ? `${failed ? `${failed} of ${total} checks failed (${Math.max(0.1, Math.round((1000 * failed) / total) / 10)}%)` : `All ${total} checks passed`}. ${known.length ? `Slowest ten minutes: ${Math.max(...known.map((b) => b.ms!))} ms.` : ""}` : "Nothing measured yet."} Red bars had failed checks. Gaps were not measured.</figcaption>
   </figure>;

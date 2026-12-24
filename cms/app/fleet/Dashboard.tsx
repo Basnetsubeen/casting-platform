@@ -2,6 +2,8 @@ import { Security } from "./Security";
 import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { FleetShell, HASH } from "./FleetShell";
+import { FLEET, Spark, TrendPanel, type View } from "../components/charts";
+import { usePoll } from "../components/console/bits";
 import { Organisation } from "./Organisation";
 import { Devices } from "./Devices";
 import { AlertRules } from "./AlertRules";
@@ -405,6 +407,15 @@ export function Inventory({
   );
 }
 
+const VIEWS: View[] = [
+  { id: "score", label: "Health", lines: [["Average health score", "score"]] },
+  { id: "online", label: "Devices online", unit: "%", lines: [["TVs", ["tvsUp", "tvs"]], ["Chromecasts", ["castsUp", "casts"]]] },
+  { id: "casting", label: "Casting", lines: [["TVs casting", "casting"], ["Phones paired", "phones"]] },
+  { id: "guests", label: "Guest devices", lines: [["Signed in", "guests"]] },
+  { id: "use", label: "Internet use", unit: "Mbps", lines: [["Download", "down"], ["Upload", "up"]] },
+  { id: "delay", label: "Response time", unit: "ms", lines: [["Average", "delay"]] },
+  { id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] },
+];
 const VIEWER = ["Hotels", "Devices", "Guest experience", "Casting", "Service quality"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
 
 type Operation = { action: "register" | "rotate" | "revoke" | "move"; id?: string; name?: string; unitId?: string | null };
@@ -584,6 +595,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
   const list = !id && sameBranch && data?.path.startsWith("?") ? (data.value as List) : undefined;
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
+  const days = usePoll<Record<string, (number | null)[]>>(!demo && list?.rows.length ? "/api/fleet/trends/hotels?ids=" + list.rows.map((h) => h.id).join(",") : null, 300_000);
   const show = (roomId: string) => {
     drillDown({ section: "Rooms", filter: "" });
     select(roomId);
@@ -716,12 +728,13 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                   <span>Device endpoints</span>
                   <strong>{fmt(current.devices)}</strong>
                   <small>
-                    {fmt(current.faults)} {current.faults === 1 ? "fault" : "faults"} · {fmt(current.unknown)}{" "}
-                    unknown
+                    {fmt(current.faults)} {current.faults === 1 ? "fault" : "faults"}, {fmt(current.unknown)} unknown
                   </small>
                 </button>
               </div>
             )}
+            {!error && current && !demo && <TrendPanel key={id || "all"} title={hotel ? "This hotel over time" : "The fleet over time"} path={FLEET} views={hotel ? VIEWS : VIEWS.slice(0, 5)} ranges={["24h", "7d", "30d", "60d"]}
+              query={id ? "&site=" + encodeURIComponent(id) : [["unit", branch.unit], ["brand", brandParams(brand).brand]].map(([k, v]) => v ? `&${k}=${encodeURIComponent(v)}` : "").join("")} />}
             {!error && summary && list && (
               <>
                 <div className="fl-alerts">
@@ -788,12 +801,12 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                               <button className="fl-name">{h.name}</button>
                               <small>{h.id}</small>
                             </td>
-                            <td>{placeOf(h)}</td>
+                            <td className="fl-wrap">{placeOf(h)}</td>
                             <td>
                               <Badge status={h.status} />
                               {h.managerDown && live(h) && <small>Manager unreachable</small>}
                             </td>
-                            {summary.scored!==undefined && <td><Score value={h.healthScore}/>{h.healthSimulated && live(h) && <small>Simulated</small>}
+                            {summary.scored!==undefined && <td className="fl-day">{live(h) ? <Score value={h.healthScore}/> : "—"}{!demo && <Spark values={days?.[h.id]} max={100} />}{h.healthSimulated && live(h) && <small>Simulated</small>}
                               {!!h.forecastKeys?.length && <small className="fl-fault">Early warning</small>}
                             </td>}
                             <td>{h.captured ? fmt(h.rooms) : "—"}</td>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { inTrouble, usePoll } from "../console/bits";
 import { StatusLabel } from "../DevicesWorkspace";
@@ -42,7 +43,7 @@ export function facts(r: Room, devices: Device[]): { tone: Tone; lines: string[]
 export default function Board() {
   const { can } = useCmsAuth();
   const rooms = usePoll<Room[]>("/api/ops/room-board", 15_000), devices = usePoll<Device[]>("/api/dm/devices", 30_000);
-  const [show, setShow] = useState<keyof typeof FILTERS>("all"), [find, setFind] = useState(""), [open, setOpen] = useState<string | null>(null);
+  const [show, setShow] = useState<keyof typeof FILTERS>("all"), [find, setFind] = useState(""), [open, setOpen] = useState<string | null>(useSearchParams().get("room"));
   if (!rooms) return <section className="panel"><div className="empty" role={rooms === null ? "alert" : undefined}>{rooms === null ? "Rooms can’t be read right now." : "Loading…"}</div></section>;
   const inRoom = new Map<string, Device[]>();
   for (const d of devices ?? []) if (d.roomNumber) inRoom.set(d.roomNumber, [...(inRoom.get(d.roomNumber) ?? []), d]);
