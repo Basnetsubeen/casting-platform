@@ -533,6 +533,14 @@ model WifiDeviceRule {
   updatedAt DateTime  @updatedAt
 }
 
+/// Equipment staff recognise on the hotel's own networks. Never a guest's device.
+model KnownDevice {
+  mac       String   @id
+  name      String
+  updatedBy String
+  updatedAt DateTime @updatedAt
+}
+
 /// Bytes per device per local day (and code; "" for accept-terms). Kept 90 days.
 model WifiUsageDaily {
   day       String

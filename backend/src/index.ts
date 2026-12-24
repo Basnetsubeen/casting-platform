@@ -33,6 +33,7 @@ import { observe, JourneyMeter } from "./alerts/quality.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
+import { registerKnownDevices } from "./known-devices.js";
 import { registerNetworkRoutes } from "./network-routes.js";
 import { startCastFollow } from "./cast-follow.js";
 import { registerLogExport } from "./log-export.js";
@@ -391,6 +392,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 });
 
 registerNetworkRoutes(app, networkConfigSocketPath);
+registerKnownDevices(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const deviceTasks = registerDeviceTasks(app, prisma, deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }));
 registerSecurityRoutes(app, securityService);
