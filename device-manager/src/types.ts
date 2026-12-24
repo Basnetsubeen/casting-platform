@@ -38,8 +38,8 @@ export interface CheckResult {
 
 export interface NowPlaying {
   appId: string;
+  /** The app only. What a guest watches is never read. */
   title: string;
-  status?: string;
 }
 
 export interface DeviceState {

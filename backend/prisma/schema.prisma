@@ -751,6 +751,7 @@ model FleetHotel {
   @@index([units], type: Gin)
   guestPolicy HotelGuestPolicy?
   journeyHours JourneyHour[]
+  samples FleetSample[]
   siteGroup String @default("Generic")
   directory Json?
   @@index([region, siteGroup, brand, id])
@@ -1103,4 +1104,23 @@ model GuestGroup {
   id    String   @id @default(cuid())
   name  String   @unique
   stays String[] @default([])
+}
+
+/// What was going on in the hotel, every five minutes. The numbers follow METRICS in src/trends.ts.
+model HotelSample {
+  at     DateTime @id
+  values Float[]  @db.Real
+}
+
+/// One reading an hour for each hotel, on the hub.
+model FleetSample {
+  hotelId   String
+  hour      DateTime
+  at        DateTime
+  simulated Boolean
+  values    Float[]     @db.Real
+  hotel     FleetHotel  @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+
+  @@id([hotelId, hour])
+  @@index([hour])
 }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ADAPTERS, UnknownActionError } from "./adapters/index.js";
 import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
+import { castRules, type CastLive } from "./cast-live.js";
 import { assignBody, expectedBody, ignoreBody, networksBody, SetupError, type Setup } from "./setup.js";
 import type { DeviceStore } from "./store.js";
 import { DEVICE_KINDS, DEVICE_STATUSES, PLATFORMS, deviceCreateSchema, deviceUpdateSchema } from "./types.js";
@@ -12,6 +13,7 @@ export interface BuildAppOptions {
   store: DeviceStore;
   monitor: Monitor;
   setup?: Setup;
+  casting?: CastLive;
   discover?: (windowMs?: number) => Promise<DiscoveredCastDevice[]>;
   logger?: boolean;
 }
@@ -197,7 +199,20 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     return results;
   });
 
-  const { setup } = options;
+  const { setup, casting } = options;
+  if (casting) {
+    app.get("/casting/live", async () => casting.view());
+    app.get("/casting/rules", async () => casting.rules);
+    app.post("/casting/rules", async (req, reply) => {
+      const parsed = castRules.safeParse(req.body);
+      return parsed.success ? casting.setRules(parsed.data, actorOf(req)) : reply.badRequest(parsed.error.issues[0].message);
+    });
+    app.get("/casting/usage", async (req) => casting.usage(Math.min(Math.max(Math.trunc(Number((req.query as { days?: string }).days)) || 7, 1), 366)));
+    app.post("/casting/ended", async (req, reply) => {
+      const parsed = z.strictObject({ room: z.string().min(1).max(20) }).safeParse(req.body);
+      return parsed.success ? casting.ended(parsed.data.room) : reply.badRequest("Say which room.");
+    });
+  }
   if (setup) {
     const body = <T>(schema: z.ZodType<T>, req: { body: unknown }, reply: FastifyReply): T | undefined => {
       const parsed = schema.safeParse(req.body);

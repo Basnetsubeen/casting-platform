@@ -8,6 +8,7 @@ import tls from "node:tls";
 import { crc32, deflateSync } from "node:zlib";
 import mdns from "./device-manager/node_modules/multicast-dns/index.js";
 import { buildApp as deviceApp } from "./device-manager/dist/app.js";
+import { CastLive } from "./device-manager/dist/cast-live.js";
 import { NS, decodeCastMessage, encodeCastMessage, splitFrames } from "./device-manager/dist/castv2.js";
 import { identify } from "./device-manager/dist/identify.js";
 import { Monitor as DeviceMonitor } from "./device-manager/dist/monitor.js";
@@ -141,7 +142,10 @@ if (firstStart) {
       notes: "Simulated on this computer. No real device." }, "Local simulator");
   await setup.setNetworks(["10.10.30.0/24"], "Local simulator");
 }
-await listen(deviceApp({ store, monitor: devices, setup }), "device-manager");
+const casting = new CastLive(store, join(STATE, "casting.json"));
+await casting.load();
+await listen(deviceApp({ store, monitor: devices, setup, casting }), "device-manager");
+casting.start();
 devices.start(30_000);
 setup.start(60_000);
 

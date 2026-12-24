@@ -12,7 +12,7 @@ const dateOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Counts only: no room, guest, device or title leaves the hotel. */
 export const casting = z.strictObject({
   at: z.number().int().positive(),
-  /** Only a receiver broker can tell which app started. */
+  /** True when this hotel knows which apps were opened. */
   broker: z.boolean(),
   days: z
     .array(
@@ -31,7 +31,16 @@ export const casting = z.strictObject({
 export type Casting = z.infer<typeof casting>;
 
 /** Two whole weeks and today, for the hub to compare. */
-export async function castingSample(db: PrismaClient, now = Date.now()): Promise<Casting> {
+/** What the device manager measured: for each day, how often each app was opened. */
+export type Measured = { day: string; apps: Record<string, [number, number]> }[];
+const reported = (name: string): (typeof applications)[number] => name === "Screen mirroring" ? "Mirroring" : applications.find((a) => a === name) ?? "Other";
+const opened = (days: Measured | null | undefined, date: string) => {
+  const out: Record<string, number> = {};
+  for (const [name, [starts]] of Object.entries(days?.find((d) => d.day === date)?.apps ?? {})) out[reported(name)] = (out[reported(name)] ?? 0) + starts;
+  return out;
+};
+
+export async function castingSample(db: PrismaClient, now = Date.now(), measured?: Measured | null): Promise<Casting> {
   const [series, rooms] = await Promise.all([
     castUsage(db, 15, now),
     db.room.findMany({
@@ -48,12 +57,13 @@ export async function castingSample(db: PrismaClient, now = Date.now()): Promise
   // Checked here so a bad counter drops only this section, not the hotel's whole report.
   return casting.parse({
     at: now,
-    broker: (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32,
+    broker: !!measured || (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32,
     days: series.map(({ date, starts, rooms, features }) => ({
       date,
       starts,
       rooms,
-      apps: Object.fromEntries(
+      // Measured on the receivers themselves, so it replaces the older reports.
+      apps: measured ? opened(measured, date) : Object.fromEntries(
         applications.flatMap((app) => (features["app/" + app] ? [[app, Number(features["app/" + app])]] : [])),
       ),
     })),

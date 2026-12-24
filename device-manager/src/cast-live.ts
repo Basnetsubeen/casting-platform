@@ -1,0 +1,263 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import tls from "node:tls";
+import { z } from "zod";
+import { activeApp, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
+import type { DeviceStore } from "./store.js";
+import type { Device } from "./types.js";
+
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 22:00");
+const level = z.number().int().min(0).max(100);
+const appName = z.string().trim().min(1).max(60);
+const rule = z.strictObject({
+  apps: z.strictObject({ mode: z.enum(["any", "except", "only"]), names: z.array(appName).max(100) }),
+  maxVolume: level.nullable(),
+  quiet: z.strictObject({ from: clock, to: clock, maxVolume: level }).nullable(),
+  maxHours: z.number().int().min(1).max(24).nullable(),
+});
+export type CastRule = z.infer<typeof rule>;
+export const castRules = z.strictObject({
+  everyone: rule,
+  groups: z.array(z.strictObject({ id: z.string().regex(/^[\w-]{1,40}$/), name: z.string().trim().min(1).max(60), rooms: z.array(z.string().trim().min(1).max(20)).min(1).max(5000), rule })).max(20),
+  checkout: z.strictObject({ stop: z.boolean(), volume: level.nullable() }),
+}).superRefine((r, ctx) => {
+  const rooms = r.groups.flatMap((g) => g.rooms), twice = rooms.find((room, i) => rooms.indexOf(room) !== i);
+  if (twice) ctx.addIssue({ code: "custom", message: `Room ${twice} is in two groups. Keep it in one.` });
+  for (const { rule: x } of [{ rule: r.everyone }, ...r.groups]) if (x.apps.mode === "only" && !x.apps.names.length) ctx.addIssue({ code: "custom", message: "Choose at least one app that guests may cast." });
+});
+export type CastRules = z.infer<typeof castRules>;
+const FREE: CastRule = { apps: { mode: "any", names: [] }, maxVolume: null, quiet: null, maxHours: null };
+export const DEFAULT_RULES: CastRules = { everyone: FREE, groups: [], checkout: { stop: true, volume: null } };
+
+/** [starts, seconds] for each app, and the most TVs casting at once. Never a room, a phone or a title. */
+type Day = { apps: Record<string, [number, number]>; peak: number };
+const saved = z.object({ rules: castRules.catch(DEFAULT_RULES), days: z.record(z.string(), z.object({ apps: z.record(z.string(), z.tuple([z.number(), z.number()])), peak: z.number() })).catch({}) });
+
+const MIRROR = new Set(["0F5096E8", "85CDB22F", "674A0243"]);
+/** What the receiver calls the app, as staff know it. */
+export function nameOf(app: ReceiverApp) {
+  const name = (app.displayName ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60);
+  return MIRROR.has(app.appId) || /mirror/i.test(name) ? "Screen mirroring" : app.appId === "CC1AD845" ? "Other video or music" : name || "Unknown app";
+}
+const same = (name: string) => name.toLowerCase().replace(/\+/g, "plus").replace(/[^\p{L}\p{N}]/gu, "");
+export function allowed({ apps }: CastRule, name: string) {
+  if (apps.mode === "any") return true;
+  const listed = apps.names.some((n) => same(n) === same(name));
+  return apps.mode === "only" ? listed : !listed;
+}
+const minutes = (at: Date) => at.getHours() * 60 + at.getMinutes(), parse = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+export function loudest({ maxVolume, quiet }: CastRule, at: Date) {
+  const now = minutes(at), from = quiet ? parse(quiet.from) : 0, to = quiet ? parse(quiet.to) : 0;
+  const on = !!quiet && (from < to ? now >= from && now < to : now >= from || now < to);
+  return Math.min(maxVolume ?? 100, on ? quiet!.maxVolume : 100);
+}
+const dayOf = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+
+const SILENT = 20_000, LONGEST = 60_000, MAX_BYTES = 1_000_000;
+/** One standing connection to a receiver. It says at once when an app opens, closes or changes volume. */
+class Link {
+  private socket?: tls.TLSSocket;
+  private beat?: NodeJS.Timeout;
+  private again?: NodeJS.Timeout;
+  private wait = 2000;
+  private closed = false;
+  up = false;
+  constructor(readonly ip: string, private readonly port: number, private readonly heard: (s: ReceiverStatus) => void, private readonly lost: () => void) { this.open(); }
+  private open() {
+    // Receivers use their own certificates, as in castv2.ts. Nothing secret is sent.
+    const socket = (this.socket = tls.connect({ host: this.ip, port: this.port, rejectUnauthorized: false }));
+    let pending: Buffer = Buffer.alloc(0), last = Date.now();
+    socket.setTimeout(SILENT, () => socket.destroy());
+    socket.once("secureConnect", () => {
+      this.write(NS.connection, { type: "CONNECT" });
+      this.send({ type: "GET_STATUS" });
+      this.beat = setInterval(() => { if (Date.now() - last > SILENT) socket.destroy(); else this.write(NS.heartbeat, { type: "PING" }); }, 5000);
+    });
+    socket.on("data", (part) => {
+      last = Date.now();
+      if (pending.length + part.length > MAX_BYTES) return void socket.destroy();
+      const read = splitFrames(Buffer.concat([pending, part]));
+      pending = read.rest;
+      for (const frame of read.frames) {
+        try {
+          const m = decodeCastMessage(frame), body = JSON.parse(m.payload) as { type?: string; status?: ReceiverStatus };
+          if (m.namespace === NS.heartbeat && body.type === "PING") this.write(NS.heartbeat, { type: "PONG" });
+          if (m.namespace === NS.receiver && body.type === "RECEIVER_STATUS") { this.up = true; this.wait = 2000; this.heard(body.status ?? {}); }
+        } catch { /* one unreadable message must not end the link */ }
+      }
+    });
+    socket.on("error", () => undefined);
+    socket.once("close", () => {
+      clearInterval(this.beat);
+      if (this.up) { this.up = false; this.lost(); }
+      if (this.closed) return;
+      this.again = setTimeout(() => this.open(), this.wait).unref();
+      this.wait = Math.min(LONGEST, this.wait * 2);
+    });
+  }
+  private write(namespace: string, payload: object) {
+    this.socket?.write(encodeCastMessage({ sourceId: "sender-0", destinationId: "receiver-0", namespace, payload: JSON.stringify(payload) }));
+  }
+  private id = 0;
+  send(request: object) { this.write(NS.receiver, { ...request, requestId: ++this.id }); }
+  close() { this.closed = true; clearTimeout(this.again); clearInterval(this.beat); this.socket?.destroy(); }
+}
+
+type Playing = { id: string; session?: string; name: string; since: number };
+/** `away` is what was open when the link dropped, so a short drop is not counted as a new start. */
+type Now = { link: Link; app?: Playing; away?: Playing; volume?: { level: number; muted: boolean; fixed: boolean }; acted: number[]; stoppedAt?: number };
+const WINDOW = 10 * 60_000, OFTEN = 10, REST = 60_000, KEEP_DAYS = 400, MAX_APPS = 200;
+
+/**
+ * What every Chromecast plays now, how long each app is used, and the hotel's casting rules.
+ * Receivers can't refuse an app beforehand, so one that isn't allowed is closed the moment it opens.
+ */
+export class CastLive {
+  private links = new Map<string, Now>();
+  private data: z.infer<typeof saved> = { rules: DEFAULT_RULES, days: {} };
+  private dirty = false;
+  private writing: Promise<unknown> = Promise.resolve();
+  private timers: NodeJS.Timeout[] = [];
+  private ticked = 0;
+  constructor(private readonly store: DeviceStore, private readonly file: string, private readonly opts: { port?: (d: Device) => number; now?: () => number } = {}) {}
+  private now = () => (this.opts.now ?? Date.now)();
+
+  async load() {
+    const text = await fs.readFile(this.file, "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+    if (text) this.data = saved.parse(JSON.parse(text));
+  }
+  /** One at a time, because each goes through the same new file. */
+  save() {
+    this.dirty = false;
+    const job = this.writing.then(async () => {
+      await fs.mkdir(path.dirname(this.file), { recursive: true });
+      await fs.writeFile(this.file + ".new", JSON.stringify(this.data), { mode: 0o600 });
+      await fs.rename(this.file + ".new", this.file);
+    });
+    this.writing = job.catch(() => { this.dirty = true; });
+    return job;
+  }
+  start() {
+    const every = (ms: number, run: () => void) => this.timers.push(setInterval(run, ms).unref());
+    this.sync();
+    every(10_000, () => this.sync());
+    every(15_000, () => this.tick());
+    every(60_000, () => { if (this.dirty) void this.save().catch(() => undefined); });
+  }
+  async stop() {
+    this.timers.forEach(clearInterval);
+    this.tick();
+    for (const { link } of this.links.values()) link.close();
+    this.links.clear();
+    if (this.dirty) await this.save().catch(() => undefined);
+  }
+
+  /** Follows the device list: new, moved and removed receivers. A receiver that is off is left alone until the regular check finds it again. */
+  sync() {
+    const wanted = new Map(this.store.devices().filter((d) => (d.platform === "chromecast" || d.castBuiltIn) && !d.addressLost && d.state.status !== "offline").map((d) => [d.id, d]));
+    for (const [id, n] of this.links) if (wanted.get(id)?.ip !== n.link.ip) { n.link.close(); this.links.delete(id); }
+    for (const [id, d] of wanted) if (!this.links.has(id)) {
+      const n = { acted: [] } as unknown as Now;
+      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), () => { this.count(n); n.away = n.app; n.app = undefined; });
+      this.links.set(id, n);
+    }
+  }
+  private today() {
+    const key = dayOf(new Date(this.now()));
+    if (!this.data.days[key]) {
+      this.data.days[key] = { apps: {}, peak: 0 };
+      for (const old of Object.keys(this.data.days).sort().slice(0, -KEEP_DAYS)) delete this.data.days[old];
+    }
+    return this.data.days[key];
+  }
+  private add(name: string, starts: number, seconds: number) {
+    const { apps } = this.today(), key = apps[name] || Object.keys(apps).length < MAX_APPS ? name : "Other apps", sum = (apps[key] ??= [0, 0]);
+    sum[0] += starts; sum[1] += seconds; this.dirty = true;
+  }
+  /** Adds the time since the last count, so a long film shows up while it plays. */
+  private count(n: Now) { if (n.app) this.add(n.app.name, 0, Math.max(0, Math.min(60, (this.now() - Math.max(this.ticked, n.app.since)) / 1000))); }
+  private casting = () => [...this.links.values()].filter((n) => n.app).length;
+
+  private heard(id: string, n: Now, s: ReceiverStatus) {
+    const device = this.store.get(id), app = activeApp(s), v = s.volume as { level?: number; muted?: boolean; controlType?: string } | undefined;
+    if (!device) return;
+    if (v && typeof v.level === "number") n.volume = { level: Math.round(v.level * 100), muted: !!v.muted, fixed: v.controlType === "fixed" };
+    if (app?.sessionId !== n.app?.session || app?.appId !== n.app?.id) {
+      this.count(n);
+      const back = !!app && n.away?.id === app.appId && n.away.session === app.sessionId;
+      n.app = back ? n.away : app && { id: app.appId, session: app.sessionId, name: nameOf(app), since: this.now() };
+      n.away = undefined;
+      if (n.app && !back) { this.add(n.app.name, 1, 0); this.today().peak = Math.max(this.today().peak, this.casting()); }
+    }
+    device.state.nowPlaying = n.app ? { appId: n.app.id, title: n.app.name } : null;
+    if (n.volume) device.state.volume = { level: n.volume.level, muted: n.volume.muted };
+    this.enforce(device, n);
+  }
+  tick() {
+    for (const [id, n] of this.links) { this.count(n); const d = this.store.get(id); if (d) this.enforce(d, n); }
+    this.ticked = this.now();
+  }
+
+  private ruleFor(room?: string) { return this.data.rules.groups.find((g) => !!room && g.rooms.includes(room)) ?? { name: null, rule: this.data.rules.everyone }; }
+  /** A guest who keeps opening a blocked app is stopped each time, but after ten times only once a minute. */
+  private may(n: Now) {
+    const now = this.now();
+    n.acted = n.acted.filter((t) => now - t < WINDOW);
+    if (now - (n.acted.at(-1) ?? 0) < (n.acted.length >= OFTEN ? REST : 1000)) return false;
+    n.acted.push(now);
+    return true;
+  }
+  private enforce(device: Device, n: Now) {
+    if (!n.link.up) return;
+    const { rule } = this.ruleFor(device.roomNumber), now = this.now(), app = n.app;
+    if (app) {
+      const no = !allowed(rule, app.name), long = rule.maxHours !== null && now - app.since > rule.maxHours * 3_600_000;
+      if ((no || long) && this.may(n)) {
+        n.link.send({ type: "STOP", sessionId: app.session });
+        this.log(device, `Casting rules closed ${app.name}: ${no ? "it isn’t allowed here" : `it was open for more than ${rule.maxHours} h`}.`);
+      }
+    }
+    const most = loudest(rule, new Date(now));
+    // One step of tolerance: receivers round the level they were given.
+    if (n.volume && !n.volume.fixed && !n.volume.muted && n.volume.level > most + 1 && this.may(n)) n.link.send({ type: "SET_VOLUME", volume: { level: most / 100 } });
+  }
+  private log(device: Device, message: string) {
+    void this.store.mutate((data) => this.store.log(data, { deviceId: device.id, type: "action", message })).catch(() => undefined);
+  }
+
+  /** The guest left: nothing of theirs keeps playing for the next one. */
+  ended(room: string) {
+    const { stop, volume } = this.data.rules.checkout;
+    let stopped = 0;
+    for (const [id, n] of this.links) {
+      const device = this.store.get(id);
+      if (device?.roomNumber !== room || !n.link.up) continue;
+      if (stop && n.app) { n.link.send({ type: "STOP", sessionId: n.app.session }); stopped++; this.log(device, `Closed ${n.app.name}, because the room’s guest changed.`); }
+      if (volume !== null && n.volume && !n.volume.fixed) n.link.send({ type: "SET_VOLUME", volume: { level: volume / 100 } });
+    }
+    return { stopped };
+  }
+
+  get rules() { return this.data.rules; }
+  async setRules(next: CastRules, actor: string) {
+    const before = this.data.rules;
+    this.data.rules = next;
+    try { await this.save(); } catch (e) { this.data.rules = before; throw e; }
+    await this.store.mutate((data) => this.store.log(data, { type: "action", message: `Casting rules changed by ${actor}.` }));
+    this.tick();
+    return next;
+  }
+  view() {
+    const at = new Date(this.now());
+    const devices = this.store.devices().filter((d) => d.platform === "chromecast" || d.castBuiltIn).map((d) => {
+      const n = this.links.get(d.id), { name, rule } = this.ruleFor(d.roomNumber);
+      return { id: d.id, name: d.name, room: d.roomNumber ?? null, status: d.state.status, live: !!n?.link.up, app: n?.app ? { name: n.app.name, since: n.app.since } : null,
+        volume: n?.link.up && n.volume ? n.volume : null, wifi: d.state.wifiSignal ?? null, group: name, loudest: loudest(rule, at) };
+    });
+    return { at: +at, devices };
+  }
+  usage(days: number) {
+    const at = new Date(this.now());
+    return Array.from({ length: days }, (_, i) => { const d = new Date(at.getFullYear(), at.getMonth(), at.getDate() - (days - 1 - i), 12), day = dayOf(d), seen = this.data.days[day]; return { day, apps: seen?.apps ?? {}, peak: seen?.peak ?? null }; });
+  }
+}

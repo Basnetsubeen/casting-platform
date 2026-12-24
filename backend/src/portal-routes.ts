@@ -30,14 +30,23 @@ const signinBody = z.discriminatedUnion("method", [
     planId: z.string().max(64).optional(), promo: z.string().max(40).optional(), agreedCents: z.number().int().min(0).optional() }),
 ]);
 
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Closes whatever is cast in a room. Unset where there is no device manager. */
+    castEnded?: (room: string) => Promise<unknown>;
+  }
+}
+
 // Same answer for every miss, so the form can't be used to find out who is in which room.
 const ROOM_NO_MATCH = "We couldn't match that room number and surname. Check them, or ask the front desk.";
 
 const MAX_FAILED_CODES = 10;
 const FAIL_WINDOW_MS = 10 * 60_000;
 
-/** Checkout: revoke the room's sign-in code so the reconciler disconnects its devices. */
+/** Checkout: close what the guest left on the TV, and revoke the room's sign-in code so the reconciler disconnects its devices. */
 export async function endRoomStay(app: FastifyInstance, roomNumber: string): Promise<void> {
+  // A Chromecast that can't be reached must not hold up a checkout.
+  void app.castEnded?.(roomNumber).catch((error: unknown) => app.log.warn({ error }, "The TV of a room that checked out could not be cleared"));
   const codes = await app.wifi.roomCodes(roomNumber);
   if (codes.length === 0) return;
   const now = new Date();

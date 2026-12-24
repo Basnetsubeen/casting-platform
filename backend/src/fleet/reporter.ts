@@ -1,4 +1,5 @@
-import { castingSample, type Casting } from "./casting.js";
+import { castingSample, type Casting, type Measured } from "./casting.js";
+import type { Usage } from "./trends.js";
 import { fleetAgent } from "./transport.js";
 import type { Gateway } from "./gateway.js";
 import { securitySample } from "../alerts/security.js";
@@ -94,6 +95,7 @@ export function startReporter(
   outcomes?: () => Report["quality"],
   gateway?: () => Promise<Gateway | undefined>,
   security?: (rules: Pick<StandardSettings, "threats" | "guests" | "hotel">) => Promise<boolean>,
+  usage?: () => Usage | undefined,
 ) {
   let config;
   try {
@@ -237,12 +239,12 @@ export function startReporter(
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false;
+    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
     if (!cast || Date.now() - cast.at > 600000)
-      cast = await castingSample(db).catch(() => {
+      cast = await castingSample(db, Date.now(), await manager<Measured>("/casting/usage?days=15")).catch(() => {
         app.log.warn("Casting use unavailable for this report.");
         return undefined;
       });
@@ -283,6 +285,7 @@ export function startReporter(
         devices: managed,
         security,
         gateway: gate,
+        usage: includeUsage ? usage?.() : undefined,
         directory,
         casting,
         journeys,
@@ -338,7 +341,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = false;
+      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
@@ -346,6 +349,7 @@ export function startReporter(
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
       includeGateway = res.headers.get("x-fleet-gateway") === "1";
+      includeUsage = res.headers.get("x-fleet-usage") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
       includeHistory = res.headers.get("x-fleet-history") === "1";
