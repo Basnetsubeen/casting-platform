@@ -2,11 +2,13 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
+import { monthQuery, readMonth, type Readings } from "./month.js";
 
 /** The order is also the order in the database, so only ever add at the end. Counts and speeds: no room, guest or device. */
 export const METRICS = ["tvs", "tvsUp", "casts", "castsUp", "casting", "phones", "guests", "down", "up", "tablets", "tabletsUp",
   "threats", "blocked", "channels", "channelsDown", "requests", "occupied"] as const;
 export type Metric = (typeof METRICS)[number];
+export const HOTEL_READINGS: Readings = { rows: Prisma.sql`"HotelSample"`, names: METRICS, hotels: 1, perHour: 12, counted: true };
 /** Null or missing means it could not be read, which is never the same as zero. */
 export type Reading = Partial<Record<Metric, number | null>>;
 
@@ -68,6 +70,10 @@ export function registerTrends(app: FastifyInstance, db: PrismaClient, sources: 
   app.get("/api/ops/trends/week", view, async (req, reply) => {
     const q = z.object({ metric: z.enum(METRICS) }).safeParse(req.query);
     return q.success ? readWeek(db, q.data.metric, Intl.DateTimeFormat().resolvedOptions().timeZone) : reply.badRequest("Unknown reading.");
+  });
+  app.get("/api/ops/month", view, async (req, reply) => {
+    const q = z.object({ month: monthQuery.month }).safeParse(req.query);
+    return q.success ? readMonth(db, HOTEL_READINGS, q.data.month, Intl.DateTimeFormat().resolvedOptions().timeZone) : reply.badRequest("Choose a month.");
   });
   async function take() {
     const now = Date.now();

@@ -158,6 +158,7 @@ export const PRODUCTS: Product[] = [
     id: "system", label: "System", icon: "configuration",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"], words: "management" }] },
+      { pages: [{ id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary sla uptime availability statistics month" }] },
       { label: "Health", pages: [
         { id: "monitor", label: "Service monitor", note: "Live checks, incidents and automatic recovery.", perm: "system.view", words: "alerts incidents health" },
         { id: "services", label: "Services", note: "The parts of this server and what each does.", perm: "system.view", words: "containers docker" },

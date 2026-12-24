@@ -4,7 +4,8 @@ import { registerFleetTrends } from "../src/fleet/trends.js";
 import { castingSample } from "../src/fleet/casting.js";
 import { hotelReadings } from "../src/hotel-readings.js";
 import { pruneUsage, saveUsage } from "../src/fleet/trends.js";
-import { gather, METRICS, readTrends, readWeek, saveSample, STEP } from "../src/trends.js";
+import { figures, readMonth } from "../src/month.js";
+import { gather, HOTEL_READINGS, METRICS, readTrends, readWeek, saveSample, STEP } from "../src/trends.js";
 import { buildTestApp } from "./helpers.js";
 
 const url = process.env.FLEET_SCOPE_TEST_URL, db = url ? new PrismaClient({ datasourceUrl: url }) : null!;
@@ -31,6 +32,16 @@ describe("what each reading means", () => {
   });
 });
 
+describe("a month in figures", () => {
+  const hour = (v: object) => ({ day: "2031-01-06", at: new Date(base), n: 12, ...v }) as Parameters<typeof figures>[0][number];
+  it("weighs availability by devices, adds up traffic, and leaves what was never read unknown", () => {
+    const f = figures([hour({ tvs: 100, tvsUp: 90, down: 80, casting: 4, threatsSum: 2 }), hour({ tvs: 10, tvsUp: 10, down: 80, casting: null, n: 6 }), hour({ tvs: 50, tvsUp: null })], 12, 1);
+    expect(f).toMatchObject({ tvs: 90.91, casting: 4, threats: 2, casts: null, channels: null, guests: null });
+    // 80 Mbps is 36 GB an hour, for an hour and a half.
+    expect(f.downGb).toBe(54);
+  });
+});
+
 describe.skipIf(!url)("history", () => {
   it("averages, keeps gaps, and never turns a missing reading into zero", async () => {
     for (const [ago, guests, down] of [[10, 10, null], [5, 30, 4], [120, 80, 9]] as const) await saveSample(db, { guests, down }, base - ago * 60_000);
@@ -46,6 +57,18 @@ describe.skipIf(!url)("history", () => {
     const { hours } = await readWeek(db, "guests", "Australia/Sydney", base);
     expect(hours[22]).toBe(20); expect(hours[21]).toBe(80); expect(hours[11]).toBeNull();
   });
+  it("reports one month in the hotel's own time, beside the month before", async () => {
+    // Midnight on 1 January 2036 in Sydney is 13:00 UTC the day before.
+    const midnight = Date.UTC(2035, 11, 31, 13), from = { at: { gte: new Date(midnight - 40 * DAY), lt: new Date(midnight + 40 * DAY) } };
+    await saveSample(db, { guests: 5, tvs: 4, tvsUp: 2 }, midnight - STEP);
+    await saveSample(db, { guests: 20, tvs: 4, tvsUp: 4 }, midnight);
+    await saveSample(db, { guests: 40 }, midnight + STEP);
+    const r = await readMonth(db, HOTEL_READINGS, "2036-01", "Australia/Sydney", midnight + HOUR);
+    expect(r).toMatchObject({ from: midnight, complete: false, now: { measured: 17, figures: { guests: 30, tvs: 100 } }, before: { figures: { guests: 5, tvs: 50 } }, peaks: { guests: { value: 40 }, casting: null } });
+    expect(r.days).toHaveLength(31);
+    expect([r.days[0].figures?.guests, r.days[1].figures]).toEqual([30, null]);
+    await db.hotelSample.deleteMany({ where: from });
+  });
   it("reads a full year quickly", async () => {
     await db.$executeRawUnsafe(`INSERT INTO "HotelSample" ("at","values") SELECT t, array_fill(1::real, ARRAY[${METRICS.length}]) FROM generate_series($1::timestamp - interval '365 days', $1::timestamp - interval '1 day', interval '5 minutes') t ON CONFLICT DO NOTHING`, new Date(base));
     const from = performance.now(), year = await readTrends(db, "1y", base);
@@ -58,13 +81,20 @@ describe.skipIf(!url)("history", () => {
     await saveUsage(db, "trend-a", { at: hour + 2000, values: { guests: 12, tvs: 4 } }, { score: 80, delay: 20 }, false);
     await saveUsage(db, "trend-a", { at: hour + 1500, values: { guests: 1 } }, { score: 1, delay: 1 }, false);
     await saveUsage(db, "trend-b", { at: hour + 1000, values: { guests: 5 } }, { score: 60, delay: 40 }, true);
-    await saveUsage(db, "trend-b", { at: now - 90 * DAY, values: { guests: 5 } }, { score: 60, delay: 40 }, true);
+    await saveUsage(db, "trend-b", { at: now - 110 * DAY, values: { guests: 5 } }, { score: 60, delay: 40 }, true);
     let who: object = {};
     const { app } = await buildTestApp((a) => registerFleetTrends(a, db, async (req) => { req.account = { role: "VIEWER", fleetGroups: [], fleetSites: hotels, fleetBrands: [], fleetRegions: [], fleetUnits: [], ...who } as never; }));
     const last = async (q = "") => { const b = (await app.inject("/api/fleet/trends?range=24h" + q)).json(); return [b.hotels.at(-1), b.series.guests.at(-1), b.series.score.at(-1), b.series.delay.at(-1), b.series.tvs.at(-1), b.series.casting.at(-1)]; };
     expect(await last()).toEqual([2, 17, 70, 30, 4, null]);
     expect(await last("&site=trend-b")).toEqual([1, 5, 60, 40, null, null]);
+    const month = async (q = "") => (await app.inject("/api/fleet/month?month=" + new Date(hour).toISOString().slice(0, 7) + q)).json();
+    const both = await month();
+    expect(both).toMatchObject({ hotels: 2, now: { figures: { guests: 17, score: 70, threats: null } }, peaks: { guests: { value: 17, at: hour } } });
+    expect(both.worst.map((h: { id: string; score: number }) => [h.id, h.score])).toEqual([["trend-b", 60], ["trend-a", 80]]);
+    expect(await month("&site=trend-b")).toMatchObject({ hotels: 1, name: "trend-b", worst: [], now: { figures: { guests: 5 } } });
+    expect((await month("&zone=Mars/Base")).statusCode).toBe(400);
     who = { fleetSites: ["trend-a"] };
+    expect(await month("&site=trend-b")).toMatchObject({ statusCode: 404 });
     expect(await last()).toEqual([1, 12, 80, 20, 4, null]);
     const lines = (await app.inject("/api/fleet/trends/hotels?metric=guests&ids=trend-a,trend-b")).json();
     expect(Object.keys(lines)).toEqual(["trend-a"]); expect(lines["trend-a"].at(-1)).toBe(12);

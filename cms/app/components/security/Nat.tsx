@@ -46,7 +46,7 @@ function OneToOne() {
       <Table head={["Name", "Public address", "Device", "Open from outside", "Allowed from"]} empty={fixed.length ? "No device has a public address of its own." : "To add one, give an internet port a fixed address first."}>
         {list.map((v, k) => {
           const open = [...(v.tcp?.length ? ["TCP " + v.tcp.join(", ")] : []), ...(v.udp?.length ? ["UDP " + v.udp.join(", ")] : [])];
-          return <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New address"}</Open></td><td><span className="mono">{v.address}</span>{fixed.length > 1 && ", " + nameOf(d, v.wan)}</td><td className="mono">{v.to}</td>
+          return <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New address"}</Open></td><td>{v.address ? <span className="mono">{v.address}</span> : "Not set"}{fixed.length > 1 && ", " + nameOf(d, v.wan)}</td><td className="mono">{v.to}</td>
             <td>{open.join("; ") || "Nothing"}</td><td>{!open.length ? "—" : v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>;
         })}
       </Table>

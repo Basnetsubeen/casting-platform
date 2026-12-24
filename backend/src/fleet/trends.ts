@@ -1,10 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { monthQuery, readMonth } from "../month.js";
 import { METRICS, valuesOf } from "../trends.js";
 import { branch, hotelId, visibility } from "./access.js";
 
-const HOUR = 3_600_000, KEEP = 62 * 24 * HOUR;
+const HOUR = 3_600_000, KEEP = 100 * 24 * HOUR; // last month in full, and the one before it to compare with
 /** A hotel's newest five-minute reading: counts and speeds only. */
 export const usage = z.strictObject({ at: z.number().int().positive(), values: z.partialRecord(z.enum(METRICS), z.number().min(0).max(1e9).nullable()) });
 export type Usage = z.infer<typeof usage>;
@@ -46,6 +47,25 @@ export function registerFleetTrends(app: FastifyInstance, db: PrismaClient, guar
     const found = new Map(rows.map((r) => [+r.t, r])), times = Array.from({ length: hours / every }, (_, i) => first + i * step);
     const pick = (n: Name | "hotels") => times.map((t) => round(found.get(t)?.[n]));
     return { range: q.data.range, step, times, hotels: pick("hotels"), series: Object.fromEntries(NAMES.map((n) => [n, pick(n)])) as Record<Name, (number | null)[]> };
+  });
+  app.get("/api/fleet/month", read, async (req, reply) => {
+    const q = z.object({ ...monthQuery, brand, ...branch }).safeParse(req.query);
+    if (!q.success) return reply.badRequest("Choose a month.");
+    const { month, zone } = q.data, scope = visibility(req.account!, q.data).sql(q.data.brand);
+    const list = await db.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM "FleetHotel" ${scope}`;
+    if (!list.length) return reply.notFound("No hotels here.");
+    const rows = Prisma.sql`(SELECT "hour" AS at, "values" FROM "FleetSample" WHERE "hotelId" IN (SELECT id FROM "FleetHotel" ${scope}))`;
+    const report = await readMonth(db, { rows, names: NAMES, hotels: list.length, perHour: 1, counted: false }, month, zone);
+    if (list.length === 1) return { ...report, name: list[0].name, worst: [] };
+    const part = (a: Name, b: Name) => Prisma.sql`(sum(${col(a)}) FILTER (WHERE ${col(b)} IS NOT NULL) / nullif(sum(${col(b)}) FILTER (WHERE ${col(a)} IS NOT NULL),0) * 100)::float8`;
+    const by = await db.$queryRaw<{ id: string; n: number; score: number | null; tvs: number | null; casts: number | null; casting: number | null; guests: number | null }[]>`
+      SELECT "hotelId" AS id, count(*)::int AS n, avg(${col("score")})::float8 AS score, ${part("tvsUp", "tvs")} AS tvs, ${part("castsUp", "casts")} AS casts, avg(${col("casting")})::float8 AS casting, avg(${col("guests")})::float8 AS guests
+      FROM "FleetSample" WHERE "hour">=${new Date(report.from)} AND "hour"<${new Date(report.to)} AND "hotelId" IN (SELECT id FROM "FleetHotel" ${scope}) GROUP BY 1`;
+    // Hotels that sent nothing come first: silence is the thing to look at.
+    const found = new Map(by.map((r) => [r.id, r])), hours = Math.max(1, (Math.min(report.to, Date.now()) - report.from) / HOUR);
+    const worst = list.map(({ id, name }) => { const r = found.get(id); return { id, name, measured: r ? Math.min(100, Math.round((r.n / hours) * 100)) : 0, score: round(r?.score), tvs: round(r?.tvs), casts: round(r?.casts), casting: round(r?.casting), guests: round(r?.guests) }; })
+      .sort((a, b) => (a.score ?? -1) - (b.score ?? -1) || a.name.localeCompare(b.name));
+    return { ...report, worst: worst.slice(0, 50) };
   });
   /** The last day of a few hotels side by side, for the small charts in a list. */
   app.get("/api/fleet/trends/hotels", read, async (req, reply) => {

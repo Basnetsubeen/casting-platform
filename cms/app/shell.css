@@ -285,3 +285,35 @@ p.cx-pad { margin: 0; line-height: 1.6; }
   .lc-plot .lc-axis span:nth-child(even) { display: none; }
 }
 .wall-scroll { max-height: 460px; overflow: auto; }
+
+.cx-main .segmented { flex-wrap: wrap; }
+.cx-main .segmented .btn { white-space: nowrap; }
+.cx-main .drawer + .panel { margin-top: 20px; }
+
+/* The monthly report, on screen and on paper. */
+.mr-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.mr-head { margin: 22px 0 14px; }
+.mr-head h2 { margin: 0; font-size: 22px; }
+.mr-head p { margin: 4px 0 0; color: var(--muted, #666678); }
+.cx-main .mr .notice { margin: 0 0 16px; }
+.cx-main .mr-table :is(td, th) { padding-block: 9px; height: auto; }
+.cx-main .mr-table tr { cursor: default; }
+.cx-main .mr-table :is(th, td).cx-num { text-align: right; }
+.cx-main .mr-table tbody th { padding-top: 18px; text-align: left; font-size: 13px; font-weight: 650; color: var(--accent, #16347c); background: none; }
+.mr-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px 32px; }
+.mr-foot { margin-top: 16px; }
+@media print {
+  @page { margin: 14mm; }
+  .console .cx-top, .console .cx-nav, .console .cx-choose, .cx-main > [role="alert"], .cx-skip, .cx-head, .mr-tools, .mr details { display: none !important; }
+  html, body, .console, .cx-body, .cx-main { display: block !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; background: #fff !important; }
+  .mr-head { margin-top: 0; }
+  .mr-charts { grid-template-columns: 1fr 1fr; gap: 14px 22px; }
+  .mr .panel { box-shadow: none; }
+  .mr .lc, .mr tr, .mr-day { break-inside: avoid; }
+  .mr .panel-head { break-after: avoid; }
+  .mr .lc-key :is(b, .muted) { display: none; }
+  .mr .mr-table :is(td, th) { padding-block: 4px !important; }
+  .mr .mr-table tbody th { padding-top: 9px !important; }
+  .mr .dtable { font-size: 10.5px; }
+  .mr * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
