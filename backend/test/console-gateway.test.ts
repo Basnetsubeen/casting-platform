@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, assign, freeSubnet, lines, networksOf, nameOf, portableProfile, rename, serviceText, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, address, assign, freePorts, freeSubnet, joinedTo, lines, networksOf, nameOf, portableProfile, rename, serviceText, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -72,4 +72,26 @@ it("writes a VPN profile that reaches only the chosen networks", () => {
 
 it("reads the plan a new gateway starts with", () => {
   expect(networksOf(defaultPortsConfig() as never)).toEqual([]);
+});
+
+it("joins an unused port and lets it go when it gets another job", () => {
+  const d = plan();
+  expect(freePorts(d).map((p) => p.portId)).toEqual(["port4", "port6"]);
+  d.ports[2].bond = { with: ["port4", "port6"], mode: "LACP" };
+  expect(checkPlan(d as never)).toEqual([]);
+  expect(freePorts(d)).toEqual([]);
+  expect(joinedTo(d, "port4")?.portId).toBe("port3");
+  assign(d, d.ports[3], "LAN");
+  expect(d.ports[2].bond).toEqual({ with: ["port6"], mode: "LACP" });
+  assign(d, d.ports[5], "MGMT");
+  expect(d.ports[2].bond).toBeUndefined();
+  expect(checkPlan(d as never)).toEqual([]);
+});
+it("keeps TV multicast pointing at the right networks", () => {
+  const d = plan();
+  d.multicast = { networks: ["vlan30"], from: "port1", channels: ["239.1.1.0/24"] };
+  expect(checkPlan(d as never)).toEqual([]);
+  expect(usedBy(d, "vlan30")).toEqual(["TV multicast"]);
+  rename(d, "vlan30", "vlan31");
+  expect(d.multicast.networks).toEqual(["vlan31"]);
 });

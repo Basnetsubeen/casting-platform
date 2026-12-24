@@ -1,0 +1,21 @@
+[Unit]
+Description=TV multicast: asks TVs which channels they want and passes listed channels between networks
+After=systemd-networkd.service network-config-service.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/hotel-multicast
+RuntimeDirectory=hotel-multicast
+Restart=always
+RestartSec=2
+# Root only because the kernel gives multicast routing to CAP_NET_ADMIN and raw IGMP to CAP_NET_RAW.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

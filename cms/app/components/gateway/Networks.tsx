@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { addNetwork, address, defaultPool, freeSubnet, freeVlan, networksOf, portNumber, removeNetwork, ROLES, setVlan, settingsOf, SUBNET, usedBy, type NetSettings, type NewNetwork } from "../../lib/gateway";
+import { addNetwork, address, defaultPool, freePorts, freeSubnet, freeVlan, networksOf, portNumber, removeNetwork, ROLES, setVlan, settingsOf, SUBNET, usedBy, type NetSettings, type NewNetwork } from "../../lib/gateway";
 import { usePoll } from "../console/bits";
 import type { Area } from "../wifi/shared";
 import Drawer from "../Drawer";
@@ -75,7 +75,7 @@ const KINDS: [NewNetwork["kind"], string, string][] = [
 ];
 function AddNetwork({ guest, onClose, onAdd }: { guest: boolean; onClose: () => void; onAdd: (v: NewNetwork) => void }) {
   const plan = useGateway().plan!;
-  const trunks = plan.ports.filter((p) => p.role === "VLAN_TRUNK"), spare = plan.ports.filter((p) => p.role === "SPARE");
+  const trunks = plan.ports.filter((p) => p.role === "VLAN_TRUNK"), spare = freePorts(plan);
   const ways: [string, string][] = [...trunks.map((p): [string, string] => ["v" + p.portId, "Port " + portNumber(p.portId) + ", on a VLAN"]),
     ...spare.flatMap((p): [string, string][] => [["v" + p.portId, "Port " + portNumber(p.portId) + " (unused), on a VLAN"], ["p" + p.portId, "Port " + portNumber(p.portId) + " (unused), the whole port"]])];
   const [kind, setKind] = useState<NewNetwork["kind"]>("GUEST"), [name, setName] = useState(""), [way, setWay] = useState(ways[0]?.[0] ?? "");

@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
+import { readMulticast } from "./multicast.js";
 import { joinedLinks, staleLinks } from "./bonds.js";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
@@ -23,6 +24,7 @@ export interface GatewayOptions {
   simulation: boolean;
   guestPath: string;
   vpnKeyPath?: string;
+  multicastPath?: string;
   timeoutMs?: number;
 }
 export async function inventory(simulation: boolean) {
@@ -170,6 +172,7 @@ export class Gateway {
   close() {
     this.uplinks.close();
   }
+  multicast = () => fs.readFile(this.options.multicastPath ?? "/run/hotel-multicast/status.json", "utf8").then((text) => readMulticast(text), () => null);
   checks() {
     return this.uplinks.take();
   }
@@ -237,6 +240,7 @@ export class Gateway {
       sampledAt: Date.now(),
       uplinks: this.uplinks.snapshot(),
       joined: this.options.simulation ? [] : await joinedLinks(live),
+      multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
       history: (await read<Entry[]>(this.audit, [])).slice(0, 30),

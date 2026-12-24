@@ -11,8 +11,9 @@ import { text, type CommandRunner } from "./runner.js";
 /** Something the person asked for can't be done. The message is for them. */
 export class Refused extends Error {}
 
-type Plan = { portId: string; interfaceName: string; role: string; vlanIds: number[] };
-type Gateway = { base: string; pending: { id: string; deadline: number } | null; config: { ports: Plan[] } };
+type Plan = { portId: string; interfaceName: string; role: string; vlanIds: number[]; bond?: { with: string[] } };
+type Joined = { ports: { portId: string; state: string }[] | null }[];
+type Gateway = { joined?: Joined; base: string; pending: { id: string; deadline: number } | null; config: { ports: Plan[] } };
 type Entry = { at: number; kind: "light" | "port" | "action"; text: string };
 /** Ten minutes of internet checks. `ms` is the average answer time, null when nothing answered. */
 type Bucket = { at: number; checks: number; failed: number; ms: number | null };
@@ -108,9 +109,12 @@ export class Monitor {
     return found;
   }
 
-  private async readPorts(plans: Plan[]): Promise<Port[]> {
+  private async readPorts(saved: Plan[], joined: Joined = []): Promise<Port[]> {
     const counts = await this.deviceCounts().catch(() => null);
-    return Promise.all(plans.map(async (plan) => {
+    const whole = (p: Plan) => saved.find((v) => v.bond && (v === p || v.bond.with.includes(p.portId)));
+    // A joined port is as important as the shared port it belongs to.
+    const plans = saved.map((p) => ({ ...p, role: whole(p)?.role ?? p.role }));
+    const ports = await Promise.all(plans.map(async (plan) => {
       const now = await this.read(plan);
       const before = (this.samples.get(plan.portId) ?? []).filter((s) => now.at - s.at <= WINDOW && s.role === now.role);
       this.samples.set(plan.portId, [...before, now]);
@@ -126,6 +130,16 @@ export class Monitor {
         devices: counts && [plan.interfaceName, ...(plan.vlanIds ?? []).map((v) => "vlan" + v)].reduce((n, dev) => n + (counts.get(dev) ?? 0), 0),
         mbpsIn: rate("rx"), mbpsOut: rate("tx"), neighbour: heard[0] ?? null, module };
     }));
+    return ports.map((port, i) => {
+      const link = whole(saved[i]);
+      if (!link) return port;
+      const others = ports.filter((p) => p !== port && (p.id === link.portId || link.bond!.with.includes(p.id)) && p.light !== "lost" && p.light !== "off");
+      if (port.light === "off") return others.length ? { ...port, light: "lost" as const, level: "attention" as const, cause: "lost" as const, text: "No cable yet in this joined port", fix: "Connect it to the same switch as the ports it is joined with." } : port;
+      if (port.light === "lost" && others.length) return { ...port, level: "attention" as const, text: port.text + ". The joined port carries on" };
+      if (port.light === "ok" && joined.some((l) => l.ports?.some((p) => p.portId === port.id && p.state === "not-joined")))
+        return { ...port, light: "attention" as const, level: "attention" as const, text: "The switch hasn’t joined this port", fix: "Set up LACP on the switch, with the same ports in one group." };
+      return port;
+    });
   }
 
   private async readHeat(): Promise<Heat[]> {
@@ -185,7 +199,7 @@ export class Monitor {
     this.uptime = Number(uptime.split(" ")[0]) || 0;
     this.heat = heat;
     const old = new Map(this.ports.map((p) => [p.id, p.text]));
-    if (gateway) this.ports = await this.readPorts(gateway.config.ports);
+    if (gateway) this.ports = await this.readPorts(gateway.config.ports, gateway.joined);
     for (const p of this.ports) if (old.has(p.id) ? old.get(p.id) !== p.text : p.level) this.log("port", `Port ${p.id.replace("port", "")}: ${p.text}`);
     const now = this.o.now();
     const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection,

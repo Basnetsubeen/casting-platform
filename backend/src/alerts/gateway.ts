@@ -15,11 +15,31 @@ export const gateway = z.object({
     })),
     error: z.string().nullable().optional(),
   }).optional().catch(undefined),
+  joined: z.array(z.object({ portId: z.string(), ports: z.array(z.object({ portId: z.string(), state: z.string() })).nullable() })).optional().catch(undefined),
+  multicast: z.string().optional().catch(undefined),
 });
 
 type Status = { state: Signals["services"][number]["state"]; detail: string; observation?: string };
 
+/** Faults inside the hotel that leave internet working. */
+function insideProblem(g: z.infer<typeof gateway>): string | null {
+  if (g.pending || g.simulation) return null;
+  const number = (id: string) => id.replace("port", "");
+  for (const { portId, ports } of g.joined ?? []) {
+    if (!ports) return "The joined link on port " + number(portId) + " can't be read. Check the gateway journal.";
+    const lost = ports.filter((p) => p.state === "no-link"), apart = ports.filter((p) => p.state === "not-joined");
+    if (lost.length) return "Joined link reduced. No cable on port " + lost.map((p) => number(p.portId)).join(", ") + ".";
+    if (apart.length) return "The switch has not joined port " + apart.map((p) => number(p.portId)).join(", ") + ". Set up LACP on its side.";
+  }
+  return g.multicast === "stopped" ? "TV multicast has stopped. TVs may lose their channels." : null;
+}
 export function gatewayStatus(g: z.infer<typeof gateway>, now: number): Status {
+  const status = lineStatus(g, now), inside = insideProblem(g);
+  if (!inside || !["up", "warning"].includes(status.state)) return status;
+  return { ...status, state: "warning", detail: status.state === "up" ? inside : status.detail + " " + inside };
+}
+
+function lineStatus(g: z.infer<typeof gateway>, now: number): Status {
   if (g.pending && g.pending.deadline < now - 30_000)
     return {state:"down", detail:"Rollback overdue. Check the gateway journal."};
   if (g.simulation) return {state:"up", detail:"Gateway simulator connected"};

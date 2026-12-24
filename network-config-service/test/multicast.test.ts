@@ -62,7 +62,7 @@ describe("TV multicast", () => {
 
 describe("what the multicast service reports", () => {
   const now = 1_800_000_000_000;
-  const report = JSON.stringify({ at: now - 3000, networks: [{ id: "vlan20", querier: null, up: true }], channels: [{ group: "239.1.1.5", networks: ["vlan20"], passing: true, mbps: 4.1 }], refused: 2 });
-  it("is used while it is fresh", () => expect(readMulticast(report, now)).toMatchObject({ networks: [{ id: "vlan20" }], channels: [{ mbps: 4.1 }], refused: 2 }));
+  const report = JSON.stringify({ at: now - 3000, networks: [{ id: "vlan20", querier: null, up: true }], channels: [{ group: "239.1.1.5", networks: ["vlan20"], listed: true, passing: true, mbps: 4.1 }], refused: ["239.9.9.9"] });
+  it("is used while it is fresh", () => expect(readMulticast(report, now)).toMatchObject({ networks: [{ id: "vlan20" }], channels: [{ mbps: 4.1 }], refused: ["239.9.9.9"] }));
   it.each([["old", report, now + 60_000], ["missing", "", now], ["broken", "{", now], ["odd", "{\"at\":1}", now]])("is unknown when it is %s", (_, text, at) => expect(readMulticast(text, at)).toBeNull());
 });
