@@ -116,7 +116,7 @@ export default function LocalInfoPanel() {
       <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
         <h2 className="panel-title">Hotel location</h2>
         <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Decimal degrees, e.g. -33.8688 and 151.2093. In most map apps, right-click the hotel to copy them.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))", gap: 12 }}>
           <label className="field"><span>Latitude</span><input className="input" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} /></label>
           <label className="field"><span>Longitude</span><input className="input" inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} /></label>
           <label className="field">

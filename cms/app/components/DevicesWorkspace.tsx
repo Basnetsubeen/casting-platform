@@ -950,7 +950,7 @@ function CliHelp() {
           </div>
         </div>
       </div>
-      <table className="dtable">
+      <div className="table-wrap"><table className="dtable">
         <tbody>
           {CLI_EXAMPLES.map(([cmd, what]) => (
             <tr key={cmd} style={{ cursor: "default" }}>
@@ -959,7 +959,7 @@ function CliHelp() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </section>
   );
 }
