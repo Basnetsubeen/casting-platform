@@ -302,6 +302,7 @@ enum Role {
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
   fleetGroups String[] @default([])
+  fleetUnits  String[] @default([])
   fleetSites String[] @default([])
   fleetBrands  String[] @default([])
   fleetRegions String[] @default([])
@@ -665,8 +666,34 @@ model SurveyResponse {
   @@unique([surveyId, stayKey])
 }
 
+enum FleetUnitKind {
+  REGION
+  CLIENT
+  BRAND
+  GROUP
+}
+
+/// One part of the organisation on the hub. Parts nest in any order.
+model FleetUnit {
+  id       String        @id
+  parentId String?
+  parent   FleetUnit?    @relation("inside", fields: [parentId], references: [id], onDelete: Restrict)
+  children FleetUnit[]   @relation("inside")
+  name     String
+  kind     FleetUnitKind
+  hotels   FleetHotel[]
+
+  @@index([parentId])
+}
+
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  unitId String?
+  unit   FleetUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  /// Every unit above this hotel, from the top. Access limits and filters read it.
+  units  String[]   @default([])
+  @@index([unitId])
+  @@index([units], type: Gin)
   guestPolicy HotelGuestPolicy?
   journeyHours JourneyHour[]
   siteGroup String @default("Generic")

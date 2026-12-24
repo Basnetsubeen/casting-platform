@@ -20,6 +20,7 @@ const names = (length: number) =>
 
 export const fleetAccess = z.union([
   z.object({ mode: z.literal("all") }).strict(),
+  z.object({ mode: z.literal("units"), units: names(64).refine((v) => v.length > 0) }).strict(),
   z
     .object({
       mode: z.literal("limited"),
@@ -49,9 +50,10 @@ export function assignment(
 ) {
   if (!fleet) return access || site || role === "SITE_STAFF" ? null : {};
   if (!role) return access || site ? null : {};
-  const none = { fleetGroups: [], fleetSites: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [] };
+  const none = { fleetUnits: [], fleetGroups: [], fleetSites: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [] };
   if (role === "SITE_STAFF") return site && !access ? { ...none, fleetHotels: site.hotels, siteRights: site.rights } : null;
   if (site || (role === "VIEWER" || role === "IT_TECHNICIAN" ? !access : role !== "ADMINISTRATOR" || access)) return null;
+  if (access?.mode === "units") return { ...none, fleetUnits: access.units };
   return access?.mode === "limited"
     ? { ...none, fleetGroups: access.groups, fleetSites: access.sites, fleetBrands: access.brands, fleetRegions: access.regions }
     : none;
@@ -63,13 +65,15 @@ export const branch = {
   region: z.string().min(1).max(64).optional(),
   group: z.string().min(1).max(80).optional(),
   site: z.string().min(1).max(63).optional(),
+  unit: z.string().min(1).max(64).optional(),
 };
-type Branch = { region?: string; group?: string; site?: string };
+type Branch = { region?: string; group?: string; site?: string; unit?: string };
 export function visibility(user: UserRecord, selection: Branch = {}) {
   const groups = user.role === "ADMINISTRATOR" ? [] : user.fleetGroups;
   const sites = user.role === "ADMINISTRATOR" ? [] : user.fleetSites;
   const brands = user.role === "VIEWER" || user.role === "IT_TECHNICIAN" ? user.fleetBrands : [];
   const regions = user.role === "VIEWER" || user.role === "IT_TECHNICIAN" ? user.fleetRegions : [];
+  const units = user.role === "ADMINISTRATOR" ? [] : user.fleetUnits;
   const where: Prisma.FleetHotelWhereInput = {};
   const terms: Prisma.Sql[] = [];
   if (brands.length) {
@@ -88,13 +92,18 @@ export function visibility(user: UserRecord, selection: Branch = {}) {
     where.id = { in: sites };
     terms.push(Prisma.sql`id IN (${Prisma.join(sites)})`);
   }
+  if (units.length) {
+    where.units = { hasSome: units };
+    terms.push(Prisma.sql`units && ARRAY[${Prisma.join(units)}]::text[]`);
+  }
   const restricted = terms.length > 0;
   // A branch narrows the permission predicate. It can never replace it.
-  const { region, group, site } = selection;
+  const { region, group, site, unit } = selection;
   if (region !== undefined) terms.push(Prisma.sql`region = ${region}`);
   if (group !== undefined) terms.push(Prisma.sql`"siteGroup" = ${group}`);
   if (site !== undefined) terms.push(Prisma.sql`id = ${site}`);
-  if (region || group || site) where.AND = [{ region, siteGroup: group, id: site }];
+  if (unit !== undefined) terms.push(Prisma.sql`units @> ARRAY[${unit}]::text[]`);
+  if (region || group || site || unit) where.AND = [{ region, siteGroup: group, id: site, ...(unit && { units: { has: unit } }) }];
   const sql = (brand?: string | null) => {
     const clauses = [...terms];
     if (brand !== undefined)

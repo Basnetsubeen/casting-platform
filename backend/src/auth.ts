@@ -43,7 +43,7 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
       id: "fleet-relay", username: payload.username, displayName: payload.username, passwordHash: "", role: payload.role,
       active: true, failedLogins: 0, lockedUntil: null, lastLoginAt: null, createdAt: new Date(0),
       mfaSecret: null, mfaLastStep: null, mfaRecovery: [], email: null, passwordLogin: false, ssoProvider: null, ssoSubject: null,
-      fleetGroups: [], fleetSites: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
+      fleetUnits: [], fleetGroups: [], fleetSites: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
     };
     return;
   }

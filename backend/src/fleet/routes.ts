@@ -12,6 +12,7 @@ import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerDirectory } from "./directory.js";
+import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import { branch, visibility } from "./access.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
@@ -33,10 +34,13 @@ const registration = z
     id: hotelId,
     name: z.string().trim().min(1).max(100),
     brand: brandName.optional(),
-    region: regionName,
+    region: regionName.optional(),
     siteGroup: groupName.optional(),
+    unitId: unitId.optional(),
   })
-  .strict();
+  .strict()
+  // A place in the organisation, or the older text form of one.
+  .refine((v) => (v.unitId ? !v.region && !v.siteGroup && !v.brand : !!v.region));
 const search = z
   .object({
     brand: brandName.optional(),
@@ -112,6 +116,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     reply.header("cache-control", "no-store");
   });
   registerDirectory(app,db,guard(false));
+  registerUnits(app, db, guard(true));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`
       SELECT brand, region, count(*)::int AS count FROM "FleetHotel"
@@ -121,15 +126,20 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const info = registration.safeParse(req.body);
     if (!info.success) return reply.badRequest("Enter a hotel name, region and a lowercase hotel ID.");
     const key = randomBytes(32).toString("hex");
-    const result = await db.$transaction(async tx=>{
+    const { id, name, unitId: unit, region, siteGroup, brand } = info.data;
+    const result = await locked(db, async (tx, units)=>{
+      if (unit && !units.has(unit)) return null;
+      if (await tx.fleetHotel.count({ where: { id } })) return { count: 0 };
+      const place = unit ? placement(units, unit) : await findPlace(tx, units, { region: region!, siteGroup, brand });
       const added=await tx.fleetHotel.createMany({
-        data: [{ ...info.data, keyHash: hash(key) }],skipDuplicates: true,
+        data: [{ id, name, ...place, keyHash: hash(key) }],skipDuplicates: true,
       });
       if(added.count && process.env.FLEET_REQUIRE_LICENSE==="1")
         await tx.siteLicense.create({data:{hotelId:info.data.id,revision:0,term:"pending",
           expires:new Date(0),actor:req.account!.username}});
       return added;
     });
+    if (!result) return reply.badRequest("Choose where the hotel belongs.");
     if (!result.count) return reply.conflict("Hotel ID already registered.");
     return reply.code(201).send({ id: info.data.id, key });
   });
@@ -137,7 +147,10 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const id = site(req);
     const info = z.object({ brand: brandName, region: regionName.optional(), siteGroup: groupName.optional() }).strict().safeParse(req.body);
     if (!info.success || !hotelId.safeParse(id).success) return reply.badRequest("Invalid hotel or brand.");
-    const changed = await db.fleetHotel.updateMany({ where: { id }, data: info.data });
+    const changed = await locked(db, async (tx, units) => {
+      const old = await tx.fleetHotel.findUnique({ where: { id }, select: { region: true, siteGroup: true } });
+      return old ? tx.fleetHotel.updateMany({ where: { id }, data: await findPlace(tx, units, { ...old, ...info.data }) }) : { count: 0 };
+    });
     if (!changed.count) return reply.notFound("Hotel not found.");
     req.log.info({ hotelId: id, actor: req.account!.id, ...info.data }, "Site placement updated");
     return { id, brand: info.data.brand };

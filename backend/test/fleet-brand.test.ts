@@ -6,7 +6,13 @@ import { bearer, buildTestApp } from "./helpers.js";
 const hotels = "/api/fleet/hotels";
 it("limits changes to administrators and never touches reporting keys", async () => {
   const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-  const db = { fleetHotel: { updateMany } } as unknown as PrismaClient;
+  const findUnique = vi.fn().mockResolvedValue({ region: "East", siteGroup: "Generic" });
+  const tx = {
+    $executeRaw: vi.fn(),
+    fleetHotel: { updateMany, findUnique },
+    fleetUnit: { findMany: async () => [{ id: "east", parentId: null, kind: "REGION", name: "East" }], create: async ({ data }: { data: object }) => data },
+  };
+  const db = { ...tx, $transaction: (work: (t: typeof tx) => unknown) => work(tx) } as unknown as PrismaClient;
   const { app, tokenFor } = await buildTestApp(a => registerFleet(a, db));
   try {
     const admin = bearer((await tokenFor("ADMINISTRATOR")).token);
@@ -18,9 +24,10 @@ it("limits changes to administrators and never touches reporting keys", async ()
       expect((await change(admin, payload)).statusCode).toBe(400);
     expect(updateMany).not.toHaveBeenCalled();
     expect((await change(admin, { brand: "  The   Haven " })).statusCode).toBe(200);
-    expect(updateMany).toHaveBeenLastCalledWith({ where: { id: "au-1" }, data: { brand: "The Haven" } });
+    expect(updateMany).toHaveBeenLastCalledWith({ where: { id: "au-1" }, data: {
+      region: "East", siteGroup: "Generic", brand: "The Haven", unitId: expect.any(String), units: ["east", expect.any(String)] } });
     expect((await change(admin, { brand: "" })).json().brand).toBeNull();
-    updateMany.mockResolvedValueOnce({ count: 0 });
+    findUnique.mockResolvedValueOnce(null);
     expect((await change(admin, { brand: "Test" })).statusCode).toBe(404);
   } finally {
     await app.close();
