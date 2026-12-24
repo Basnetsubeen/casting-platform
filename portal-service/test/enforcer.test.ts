@@ -145,6 +145,52 @@ describe("Enforcer.apply", () => {
   });
 });
 
+describe("Enforcer with many guests", () => {
+  const nft = () => readFileSync(path.join(dir, "portal.nft"), "utf8");
+  const many = Array.from({ length: 200 }, (_, i) => ({ mac: `aa:bb:cc:dd:01:${(i + 16).toString(16).padStart(2, "0")}`, ip: `10.10.20.${i + 10}`, downKbps: 10000, upKbps: 5000 }));
+  beforeEach(async () => { await enforcer.start(); runner.take(); });
+
+  it("keeps guests online while their speed changes", async () => {
+    await enforcer.apply([A, B]);
+    const without: string[] = [];
+    runner.failOn = (c) => { if (c.startsWith("nft -f") && !nft().includes(A.mac)) without.push(c); return false; };
+    await enforcer.apply([{ ...A, downKbps: 6000 }, B]);
+    expect(without).toEqual([]);
+  });
+
+  it("puts a device's shaping back when its speed can't be changed in place", async () => {
+    await enforcer.apply([A]);
+    runner.take();
+    runner.failOn = (c) => c.startsWith("tc class change");
+    await enforcer.apply([{ ...A, downKbps: 6000 }]);
+    expect(runner.take()).toContain("tc class add dev port2 parent 1: classid 1:25 htb rate 6000kbit ceil 6000kbit");
+    expect(nft()).toContain(A.mac);
+  });
+
+  it("takes a device offline rather than leave it without a limit", async () => {
+    await enforcer.apply([A, B]);
+    runner.failOn = (c) => /^tc class (change|add) .*classid 1:25 /.test(c);
+    await expect(enforcer.apply([{ ...A, downKbps: 6000 }, B])).rejects.toThrow(/shaping/);
+    expect(nft()).not.toContain(A.mac);
+    expect(nft()).toContain(B.mac);
+  });
+
+  it("changes many devices with a handful of commands", async () => {
+    await enforcer.apply(many);
+    expect(runner.take().length).toBeLessThan(10);
+    expect(readFileSync(path.join(dir, "shaping.batch"), "utf8")).toContain("class add dev port2 parent 1: classid 1:25 htb rate 10000kbit ceil 10000kbit\n");
+    await enforcer.apply([]);
+    expect(runner.take().length).toBeLessThan(10);
+  });
+
+  it("goes device by device when the batch is refused, so one bad device doesn't stop the rest", async () => {
+    runner.failOn = (c) => c.startsWith("tc -batch") || c.includes("classid 1:25 ");
+    await expect(enforcer.apply(many)).rejects.toThrow(/10\.10\.20\.37$/);
+    expect(nft()).not.toContain("10.10.20.37");
+    expect(nft()).toContain("10.10.20.38");
+  });
+});
+
 describe("Enforcer.counters and lookup", () => {
   beforeEach(async () => {
     await enforcer.start();

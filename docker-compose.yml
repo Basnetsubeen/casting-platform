@@ -15,6 +15,7 @@ services:
       - pgdata:/var/lib/postgresql/data
 
   backend:
+    restart: unless-stopped
     build: ./backend
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -96,6 +97,7 @@ services:
       - "4000:4000"
 
   cms:
+    restart: unless-stopped
     build: ./cms
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -109,6 +111,7 @@ services:
       - "3000:3000"
 
   tv-landing:
+    restart: unless-stopped
     build: ./tv-landing
     cap_drop: [ALL]
     cap_add: [CHOWN, SETGID, SETUID]
@@ -127,6 +130,7 @@ services:
       - "5173:5173"
 
   casting-proxy:
+    restart: unless-stopped
     build: ./casting-proxy
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
