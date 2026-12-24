@@ -9,13 +9,18 @@ import { MemoryWifiStore } from "../src/wifi-store.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const evening = { days: [5], from: "19:00", to: "23:00", percent: 60 };
+const all0 = { ...EMPTY, threats: "watch" as const };
 const set = (over: object) => ({ ...EMPTY, ...over });
 
 describe("inheritance", () => {
   it("adds up every level, and a lower level can't weaken a higher one", () => {
-    const all = set({ threats: "watch", guests: { apps: ["bittorrent"], sites: ["bad.com"], files: [] } });
-    const brand = set({ threats: "off", busy: [evening], guests: { apps: ["mega", "bittorrent"], sites: [], files: ["programs"] } });
-    expect(combine([all, brand])).toEqual({ busy: [evening], threats: "watch", guests: { apps: ["bittorrent", "mega"], sites: ["bad.com"], files: ["programs"] }, hotel: { apps: [], sites: [], files: [] } });
+    const all = set({ threats: "watch", guests: { apps: ["bittorrent"], sites: ["bad.com"], files: [] }, countries: ["XB"], safeSearch: { search: true, youtube: "off" } });
+    const brand = set({ threats: "off", busy: [evening], guests: { apps: ["mega", "bittorrent"], sites: [], files: ["programs"] }, countries: ["XA", "XB"], safeSearch: { search: false, youtube: "moderate" } });
+    expect(combine([all, brand])).toEqual({ busy: [evening], threats: "watch", guests: { apps: ["bittorrent", "mega"], sites: ["bad.com"], files: ["programs"] }, hotel: { apps: [], sites: [], files: [] }, countries: ["XA", "XB"], safeSearch: { search: true, youtube: "moderate" } });
+  });
+  it("reads a standard saved before countries existed", () => {
+    const { countries: _, safeSearch: __, ...older } = all0;
+    expect(combine([older as typeof EMPTY])).toEqual(all0);
   });
   it("gives the same fingerprint however the rules were built up, and none for nothing", () => {
     const a = set({ guests: { apps: ["a", "b"], sites: [], files: [] } }), b = set({ guests: { apps: ["b", "a"], sites: [], files: [] } });
@@ -44,7 +49,7 @@ describe("at the hotel", () => {
     const fair = await h.wifi.fairUse();
     expect(fair).toMatchObject({ busy: [{ percent: 80 }], standard: [{ ...evening, planIds: [] }] });
     expect(busyPercent([...fair.busy, ...fair.standard], "any", new Date("2026-12-25T20:00:00"))).toBe(60);
-    expect(h.sent).toEqual([{ threats: "watch", guests: EMPTY.guests, hotel: EMPTY.hotel }]);
+    expect(h.sent).toEqual([{ threats: "watch", guests: EMPTY.guests, hotel: EMPTY.hotel, countries: [], safeSearch: EMPTY.safeSearch }]);
     // After a restart it is applied again without asking the hub.
     const again = h.make(); await again.start();
     expect([again.answer, h.fetched(), h.sent.length]).toEqual(["abc", 1, 2]);

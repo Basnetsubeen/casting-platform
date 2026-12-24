@@ -31,7 +31,7 @@ RUN set -e; cross=; if [ $TARGETARCH != $BUILDARCH ]; then \
 FROM debian:12-slim AS test
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends libjansson4 libpcap0.8 libpcre2-8-0 libyaml-0-2 libnetfilter-queue1 \
-    libcap-ng0 libnet1 nftables iproute2 curl openssl python3 python3-venv iputils-ping iperf3 systemd ca-certificates procps conntrack ethtool \
+    libcap-ng0 libnet1 nftables iproute2 curl openssl python3 python3-venv iputils-ping iperf3 systemd ca-certificates procps conntrack ethtool dnsmasq-base bind9-dnsutils \
  && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends libhyperscan5; fi && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /venv && /venv/bin/pip install -q --only-binary :all: aioquic==1.2.0
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/bin/node

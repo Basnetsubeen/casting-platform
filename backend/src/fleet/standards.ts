@@ -16,12 +16,14 @@ const busy = fairUseBody.shape.busy.element.transform(({ planIds: _, ...w }) => 
 export const standardSettings = z.object({
   busy: z.array(z.preprocess((w) => ({ planIds: [], ...(w as object) }), busy)).max(80),
   threats: z.enum(["off", "watch", "block"]), guests: blocked, hotel: blocked,
+  countries: z.array(z.string().regex(/^[A-Z]{2}$/)).max(250).default([]),
+  safeSearch: z.object({ search: z.boolean(), youtube: z.enum(["off", "moderate", "strict"]) }).default({ search: false, youtube: "off" }),
 });
 export type StandardSettings = z.infer<typeof standardSettings>;
 const nothing = () => ({ apps: [], sites: [], files: [] });
-export const EMPTY: StandardSettings = { busy: [], threats: "off", guests: nothing(), hotel: nothing() };
+export const EMPTY: StandardSettings = { busy: [], threats: "off", guests: nothing(), hotel: nothing(), countries: [], safeSearch: { search: false, youtube: "off" } };
 
-const RANK = { off: 0, watch: 1, block: 2 }, FIELDS = ["apps", "sites", "files"] as const;
+const RANK = { off: 0, watch: 1, block: 2 }, FIELDS = ["apps", "sites", "files"] as const, YOUTUBE = ["off", "moderate", "strict"] as const;
 /** Everything that applies, from the top of the organisation down. Rules only add up, so no level can weaken the one above. */
 export function combine(levels: StandardSettings[]): StandardSettings {
   const part = (key: "guests" | "hotel") => Object.fromEntries(FIELDS.map((f) => [f, [...new Set(levels.flatMap((l) => l[key][f]))].sort()])) as StandardSettings["guests"];
@@ -29,9 +31,11 @@ export function combine(levels: StandardSettings[]): StandardSettings {
     busy: [...new Map(levels.flatMap((l) => l.busy).map((w) => [JSON.stringify([w.days, w.from, w.to, w.percent]), w])).values()],
     threats: levels.reduce((most, l) => (RANK[l.threats] > RANK[most] ? l.threats : most), "off" as StandardSettings["threats"]),
     guests: part("guests"), hotel: part("hotel"),
+    countries: [...new Set(levels.flatMap((l) => l.countries ?? []))].sort(),
+    safeSearch: { search: levels.some((l) => l.safeSearch?.search), youtube: YOUTUBE[Math.max(0, ...levels.map((l) => YOUTUBE.indexOf(l.safeSearch?.youtube ?? "off")))] },
   };
 }
-const canonical = (s: StandardSettings) => JSON.stringify([s.busy.map((w) => [w.days, w.from, w.to, w.percent]), s.threats, ...[s.guests, s.hotel].map((b) => FIELDS.map((f) => b[f]))]);
+const canonical = (s: StandardSettings) => JSON.stringify([s.busy.map((w) => [w.days, w.from, w.to, w.percent]), s.threats, ...[s.guests, s.hotel].map((b) => FIELDS.map((f) => b[f])), s.countries, s.safeSearch.search, s.safeSearch.youtube]);
 const NONE = canonical(EMPTY);
 /** Short, so a hotel can compare it on every report. */
 export const fingerprint = (s: StandardSettings) => { const text = canonical(s); return text === NONE ? "none" : createHash("sha256").update(text).digest("hex").slice(0, 16); };

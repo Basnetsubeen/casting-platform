@@ -42,6 +42,7 @@ async function main(): Promise<void> {
     nftPath: path.join(stateDir, "portal.nft"),
     dnsmasqConfPath: dryRun ? path.join(stateDir, "dnsmasq.conf") : "/etc/dnsmasq.d/hotelgw-guest.conf",
     leasesPath: path.join(stateDir, "dnsmasq.leases"),
+    ...(process.env.GUEST_NAMES_DIR ? { namesDir: process.env.GUEST_NAMES_DIR } : {}),
     stateDir,
   });
   if (dryRun) {

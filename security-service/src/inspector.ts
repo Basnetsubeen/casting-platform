@@ -7,10 +7,12 @@ import { CATALOG } from "./catalog.js";
 import { engineConfig, EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
 import { FILE_SID, FILE_TYPES, fileRules } from "./files.js";
 import { mayOpen, networksOf, type Network, type PortEntry } from "./networks.js";
+import { Countries, countriesFile } from "./countries.js";
 import { nftRuleset } from "./nft.js";
 import { Opener, openerState } from "./opener.js";
 import { DEFAULT_POLICY, inspects, policySchema, standardSchema, withStandard, type Policy } from "./policy.js";
 import { text, type CommandRunner } from "./runner.js";
+import { locks, SafeSearch } from "./safesearch.js";
 import { Traffic, trafficState } from "./traffic.js";
 import { GROUPS } from "./tls/groups.js";
 import { actionOf, CATEGORIES, RULE_FILES, signaturesOf, threatRules, type Signature } from "./threats.js";
@@ -22,6 +24,8 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 const REPORT_GAP = 35_000, START_LIMIT = 90_000;
 /** ET Open has carried tens of thousands of rules for years. Far fewer means a broken download. */
 const MIN_RULES = 5_000;
+/** Not a signature: a device called an address nothing uses. Outside the engine's own numbers. */
+export const DECOY_SID = 1_000_001;
 const KEEP_EVENTS = 7 * DAY, MAX_EVENTS = 500;
 
 export interface Threat {
@@ -51,6 +55,8 @@ const saved = z.object({
   threats: z.array(z.custom<Threat>()).catch(() => []),
   apps: z.record(z.string(), z.number()).catch(() => ({})),
   isolated: z.array(z.custom<Isolated>()).catch(() => []),
+  /** Connections stopped by country, by day. */
+  countries: z.record(z.string(), z.object({ in: z.number(), out: z.number() })).catch(() => ({})).default({}),
   tls: openerState,
   traffic: trafficState,
   rules: z.object({ count: z.number(), blocking: z.number().default(0), updated: z.number().nullable(), error: z.string().nullable() }).catch(() => ({ count: 0, blocking: 0, updated: null, error: null })),
@@ -78,14 +84,22 @@ export class Inspector {
   private readonly flows: Traffic;
   private measuring = false;
   private unfollow: (() => void) | null = null;
+  readonly countries: Countries;
+  readonly safeSearch: SafeSearch;
   private known: { at: number; list: Signature[] } | null = null;
 
   constructor(private readonly runner: CommandRunner, private readonly readPorts: () => Promise<PortEntry[]>, private readonly opts: {
     stateDir: string; now: () => number; download: () => Promise<Buffer>; cpus: number; socket?: string;
     /** Follows connections as they end, one line each. Returns how to stop. */
     follow?: (line: (text: string) => void) => () => void;
+    registry?: () => Promise<AsyncIterable<string>>; leastBlocks?: number;
+    resolve?: (name: string) => Promise<string[]>;
+    /** Where portal-service's DNS looks for names to lock. */
+    namesDir?: string;
   }) {
     this.opener = new Opener(runner, path.join(opts.stateDir, "tls"), opts.now);
+    this.countries = new Countries(countriesFile(opts.stateDir), opts.now, opts.registry ?? (async () => { throw Error("no address is set for it"); }), opts.leastBlocks);
+    this.safeSearch = new SafeSearch(opts.namesDir ?? path.join(opts.stateDir, "names"), opts.resolve ?? (async () => []), () => this.runner.run("systemctl", ["kill", "-s", "HUP", "dnsmasq"]));
     this.flows = new Traffic(runner, opts.now);
     this.queues = Math.min(8, Math.max(1, Math.floor(opts.cpus / 2)));
   }
@@ -104,6 +118,7 @@ export class Inspector {
     await fs.mkdir(this.file("check"), { recursive: true });
     const text = await fs.readFile(this.file("state.json"), "utf8").catch(() => "{}");
     try { this.state = saved.parse(JSON.parse(text)); } catch { console.error("Saved security state could not be read. Starting with inspection off."); }
+    await this.countries.start();
     await this.serial(() => this.apply());
   }
 
@@ -138,6 +153,8 @@ export class Inspector {
   private async apply() {
     try {
       ({ networks: this.networks, wans: this.wans } = await this.plan());
+      await this.placeDecoys();
+      await this.safeSearch.apply(this.networks.some((n) => n.role === "HOTSPOT") ? this.policy.safeSearch : { search: false, youtube: "off" });
       const opens = this.networks.some((n) => n.inner);
       if (!this.on) {
         await this.firewall();
@@ -207,13 +224,68 @@ export class Inspector {
 
   private async firewall() {
     const now = this.opts.now();
+    // Loading the table again empties its counters and what the decoys saw.
+    await this.collect();
     this.state.isolated = this.state.isolated.filter((d) => d.until > now);
     await this.write("security.nft", nftRuleset({
-      networks: this.networks, wans: this.wans, queues: this.queues, policy: this.policy,
+      networks: this.networks, wans: this.wans, queues: this.queues, policy: this.policy, blocked: this.countries.blocks(this.policy.countries),
       isolated: this.state.isolated.map((d) => ({ mac: d.mac, seconds: Math.max(1, Math.ceil((d.until - now) / 1000)) })),
     }));
     await this.must("nft", ["-f", this.file("security.nft")]);
   }
+
+  /** Gives the gateway each decoy's address, and takes back those no longer wanted. */
+  private async placeDecoys() {
+    const wanted = this.networks.flatMap((n) => (this.policy.decoys[n.id] ? [{ dev: n.id, ip: this.policy.decoys[n.id] }] : []));
+    const stale = this.decoys.filter((d) => !wanted.some((w) => w.dev === d.dev && w.ip === d.ip));
+    for (const d of stale) await this.runner.run("ip", ["addr", "del", d.ip + "/32", "dev", d.dev]);
+    for (const d of wanted) await this.must("ip", ["addr", "replace", d.ip + "/32", "dev", d.dev]);
+    this.decoys = wanted;
+  }
+  private decoys: { dev: string; ip: string }[] = [];
+
+  /** What the firewall counted by itself since the last look. */
+  private async collect() {
+    const { policy } = this, read = async (...args: string[]) => {
+      const r = await this.runner.run("nft", ["-j", ...args]);
+      try { return r.code === 0 ? (JSON.parse(text(r)) as { nftables: Record<string, never>[] }).nftables : []; } catch { return []; }
+    };
+    if (policy.countries.length) {
+      const day = String(Math.floor(this.opts.now() / DAY)), at = (this.state.countries[day] ??= { in: 0, out: 0 });
+      for (const row of await read("reset", "counters", "table", "inet", "hotelgw_security")) {
+        const c = z.object({ name: z.enum(["country_in", "country_out"]), packets: z.number() }).safeParse(row.counter).data;
+        if (c) at[c.name === "country_in" ? "in" : "out"] += c.packets;
+      }
+      for (const old of Object.keys(this.state.countries)) if (Number(old) <= Number(day) - 7) delete this.state.countries[old];
+    }
+    if (!this.decoys.length) return;
+    const hits = z.array(z.object({ elem: z.object({ val: z.object({ concat: z.tuple([z.string(), z.ipv4(), z.ipv4(), z.union([z.number(), z.string()])]) }) }) }));
+    const seen = new Map<string, { mac: string; ip: string; decoy: string; ports: number[] }>();
+    for (const row of await read("list", "set", "inet", "hotelgw_security", "decoy_hits"))
+      for (const { elem } of hits.safeParse((row.set as { elem?: unknown } | undefined)?.elem).data ?? []) {
+        const [mac, ip, decoy, port] = elem.val.concat, key = mac + ip + decoy;
+        if (!seen.has(key)) seen.set(key, { mac, ip, decoy, ports: [] });
+        seen.get(key)!.ports.push(Number(port));
+      }
+    if (!seen.size) return;
+    await this.runner.run("nft", ["flush", "set", "inet", "hotelgw_security", "decoy_hits"]);
+    for (const { mac, ip, decoy, ports } of seen.values()) await this.touched(mac, ip, decoy, ports);
+  }
+  private async touched(mac: string, ip: string, decoy: string, ports: number[]) {
+    const now = this.opts.now(), network = this.networks.find((n) => inside(ip, n.subnet));
+    if (!network || this.state.policy.ignored.includes(DECOY_SID)) return;
+    const same = this.state.threats.find((t) => t.sid === DECOY_SID && t.device.mac === mac && now - t.last < 10 * 60_000);
+    if (same) { same.count += ports.length; same.last = now; }
+    else this.state.threats = [{ id: now * 1000 + (this.state.threats.length % 1000), at: now, last: now, count: ports.length, sid: DECOY_SID, title: "Called the decoy address", category: "Decoy",
+      severity: "Major", blocked: true, outgoing: true, network: network.id, device: { ip, mac }, remote: decoy, port: ports[0] ?? null }, ...this.state.threats].slice(0, MAX_EVENTS);
+    // Apps that look for speakers and printers try one port everywhere. Several ports on one address is a scan.
+    this.automatic = this.automatic.filter((at) => now - at < HOUR);
+    if (!this.policy.autoIsolate || ports.length < 3 || this.automatic.length >= 3 || this.state.isolated.some((d) => d.mac === mac)) return;
+    this.automatic.push(now);
+    this.state.isolated.push({ mac, ip, until: now + HOUR, by: "automatic", reason: "Called the decoy address" });
+    this.isolateNow = true;
+  }
+  private isolateNow = false;
 
   /** Threat rules for the chosen mode, from the downloaded archive. Fetches it the first time. */
   private async buildThreats(mode: "watch" | "block"): Promise<string> {
@@ -275,8 +347,18 @@ export class Inspector {
     // Checked here and again each time the settings are applied, in case a network later becomes a guest network.
     const closed = this.networks.filter((n) => parsed.data.tls.networks.includes(n.id) && !mayOpen(n));
     if (closed.length) throw new Invalid("SSL inspection is only for staff and private networks of /16 or smaller. Guest and TV networks are never opened.");
+    for (const [id, ip] of Object.entries(parsed.data.decoys)) await this.checkDecoy(id, ip);
     this.state.policy = parsed.data;
     await this.changed();
+  }
+  private async checkDecoy(id: string, ip: string) {
+    const n = this.networks.find((x) => x.id === id);
+    if (!n) { if (this.state.policy.decoys[id]) return; throw new Invalid("Unknown network: " + id); }
+    if (this.state.policy.decoys[id] === ip) return;
+    const [base, bits] = n.subnet.split("/"), number = (a: string) => a.split(".").reduce((v, p) => v * 256 + Number(p), 0), size = 2 ** (32 - Number(bits)), first = Math.floor(number(base) / size) * size;
+    if (!inside(ip, n.subnet) || number(ip) <= first + 1 || number(ip) >= first + size - 1) throw new Invalid(`Choose an address inside ${n.subnet} that isn’t the gateway’s.`);
+    if (n.pool && number(ip) >= number(n.pool.start) && number(ip) <= number(n.pool.end)) throw new Invalid(`${ip} is given out automatically. Choose one outside ${n.pool.start} to ${n.pool.end}.`);
+    if (await this.macOf(ip)) throw new Invalid(`A device already uses ${ip}.`);
   }
   /** Rules from the hub, which always sends all of them. */
   async setStandard(input: unknown) {
@@ -290,7 +372,9 @@ export class Inspector {
     await this.save();
     // Loading the rules can take most of a minute, so the caller watches status instead of waiting.
     this.pending++;
-    void this.serial(() => this.apply()).finally(() => { this.pending--; void this.save(); });
+    // A first country needs the list. It downloads before the queue, so isolating a device never waits for it.
+    const list = this.policy.countries.length && !this.countries.at ? this.countries.refresh() : null;
+    void (list ? this.serial(() => this.apply()).then(() => list).then((ready) => (ready ? this.serial(() => this.apply()) : undefined)) : this.serial(() => this.apply())).finally(() => { this.pending--; void this.save(); });
   }
   private pending = 0;
 
@@ -304,13 +388,23 @@ export class Inspector {
       const revive = (this.opener.state === "down" || (this.status().state === "down" && !(await this.engineUp()))) && now - this.revived >= 10 * 60_000;
       if (revive) this.revived = now;
       if (moved || revive || (await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"])).code !== 0) await this.apply();
+      else {
+        await this.collect();
+        // A network change by the system takes added addresses away.
+        await this.placeDecoys().catch((e: Error) => console.error(e.message));
+        if (this.isolateNow) { this.isolateNow = false; await this.firewall(); await this.save(); }
+        if (locks(this.policy.safeSearch) && now - this.lookedUp > HOUR) { this.lookedUp = now; await this.safeSearch.apply(this.policy.safeSearch); }
+      }
       const before = this.state.isolated.length;
       this.state.isolated = this.state.isolated.filter((d) => d.until > this.opts.now());
       if (before !== this.state.isolated.length) await this.save();
     });
+    if (this.policy.countries.length && this.countries.due && (await this.countries.refresh())) await this.serial(() => this.apply());
     const now = this.opts.now();
     if (this.policy.threats !== "off" && now - (this.state.rules.updated ?? 0) > DAY && now - this.lastTry > HOUR) await this.updateRules();
   }
+
+  private lookedUp = 0;
 
   private async neighbours() {
     const result = await this.runner.run("ip", ["-j", "-4", "neigh", "show"]);
@@ -463,6 +557,8 @@ export class Inspector {
       tls: { ...this.opener.summary(this.state.tls), groups: GROUPS.map(({ id, name, note, domains }) => ({ id, name, note, domains })) },
       infected: new Set(threats.filter((t) => t.outgoing && now - t.last < HOUR && ["Major", "Critical"].includes(t.severity)).map((t) => t.device.mac ?? t.device.ip)).size,
       isolated: this.state.isolated.filter((d) => d.until > now),
+      countries: { updated: this.countries.at, error: this.policy.countries.length ? this.countries.error : null, stopped: Object.values(this.state.countries).reduce((n, d) => ({ in: n.in + d.in, out: n.out + d.out }), { in: 0, out: 0 }) },
+      safeSearch: { on: locks(this.policy.safeSearch), missing: this.safeSearch.missing },
     };
   }
 }

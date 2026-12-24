@@ -8,7 +8,7 @@ interface Parts {
   load: () => Promise<unknown>; save: (value: object) => Promise<void>;
   fetch: () => Promise<unknown>;
   /** False while the security service can't take them. */
-  security: (rules: Pick<StandardSettings, "threats" | "guests" | "hotel">) => Promise<boolean>;
+  security: (rules: Omit<StandardSettings, "busy">) => Promise<boolean>;
 }
 /** Keeps head office's rules applied at one hotel, on top of its own settings. They stay when the hub can't be reached. */
 export class StandardsClient {
@@ -35,13 +35,13 @@ export class StandardsClient {
     await this.apply();
   }
   private async apply() {
-    const { busy, threats, guests, hotel } = this.has.settings;
+    const { busy, ...rules } = this.has.settings;
     await this.parts.wifi.saveStandardHours(busy.map((w) => ({ ...w, planIds: [] })));
-    this.failed = !(await this.parts.security({ threats, guests, hotel }).catch(() => false)) && this.needsSecurity();
+    this.failed = !(await this.parts.security(rules).catch(() => false)) && this.needsSecurity();
   }
   /** A hotel without the security service still follows a standard that asks nothing of it. */
   private needsSecurity() {
-    const { threats, guests, hotel } = this.has.settings;
-    return threats !== "off" || [guests, hotel].some((b) => b.apps.length + b.sites.length + b.files.length > 0);
+    const { threats, guests, hotel, countries, safeSearch } = this.has.settings;
+    return threats !== "off" || countries.length > 0 || safeSearch.search || safeSearch.youtube !== "off" || [guests, hotel].some((b) => b.apps.length + b.sites.length + b.files.length > 0);
   }
 }

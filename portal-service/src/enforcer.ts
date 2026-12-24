@@ -21,6 +21,7 @@ import { GUEST_SUBNET, IFB, type AllowEntry, type GuestNet, type PortRoleEntry }
 export interface EnforcerPaths {
   nftPath: string;
   dnsmasqConfPath: string;
+  namesDir?: string;
   leasesPath: string;
   stateDir: string;
 }
@@ -224,7 +225,9 @@ export class Enforcer implements EnforcerLike {
     await fs.mkdir(path.dirname(this.paths.dnsmasqConfPath), {
       recursive: true,
     });
-    await fs.writeFile(this.paths.dnsmasqConfPath, dnsmasqConf(net, this.paths.stateDir), "utf8");
+    // dnsmasq refuses to start without this folder, whether or not security-service has written to it.
+    if (this.paths.namesDir) await fs.mkdir(path.join(this.paths.namesDir, "hosts"), { recursive: true });
+    await fs.writeFile(this.paths.dnsmasqConfPath, dnsmasqConf(net, this.paths.stateDir, this.paths.namesDir), "utf8");
     await this.nft(this.paths.nftPath + ".sites", sitesRuleset(net));
     const restart = await this.runner.run("systemctl", ["restart", "dnsmasq"], {
       timeoutMs: 20_000,

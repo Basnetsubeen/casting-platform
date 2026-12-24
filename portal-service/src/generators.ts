@@ -198,7 +198,8 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[]): s
   return [...lines, ...forward, "  }", ...redirect, "  }", "}", ""].join("\n");
 }
 
-export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_DEFAULT): string {
+/** `namesDir`: where security-service puts names it locks, such as search with safe search on. Read again on SIGHUP. */
+export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_DEFAULT, namesDir?: string): string {
   const nets = Array.isArray(input) ? input : [input];
   const lines = [
     "# Written by portal-service; changes are overwritten.",
@@ -222,6 +223,7 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
       ...(net.extras?.reserved ?? []).map((d) => `dhcp-host=${d.mac},${d.address}`),
     );
   }
+  if (namesDir) lines.push(`hostsdir=${namesDir}/hosts`, `servers-file=${namesDir}/servers`);
   const dns = nets[0].dns;
   if (dns?.servers?.length) lines.push("no-resolv", ...dns.servers.map((ip) => "server=" + ip));
   for (const { name, address } of dns?.names ?? []) lines.push(`host-record=${name},${address}`);

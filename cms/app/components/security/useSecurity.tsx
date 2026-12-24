@@ -11,13 +11,18 @@ export type Policy = {
   threats: Action; onFailure: "continue" | "stop"; autoIsolate: boolean; networks: Record<string, Rules>; ignored: number[];
   tls: { networks: string[]; groups: string[]; sites: string[]; badCertificates: "block" | "pass" };
   files: Record<string, string[]>; depth: "start" | "full"; traffic: boolean; categories: Record<string, Action>; signatures: Record<string, "watch" | "block">;
+  /** Missing on an older security service. */
+  countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>;
 };
+export type SafeSearch = { search: boolean; youtube: "off" | "moderate" | "strict" };
 export type Threat = { id: number; last: number; count: number; sid: number; title: string; category: string; severity: string; blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string; host?: string | null };
 type Named = { id: string; name: string; note: string };
 type Asked = { apps: string[]; sites: string[]; files: string[] };
 export type Status = {
   /** Rules from the hub, already enforced on top of `policy`. Missing on an older security service. */
-  standard?: { threats: "off" | "watch" | "block"; guests: Asked; hotel: Asked };
+  standard?: { threats: "off" | "watch" | "block"; guests: Asked; hotel: Asked; countries?: string[]; safeSearch?: SafeSearch };
+  countries?: { updated: number | null; error: string | null; stopped: { in: number; out: number } };
+  safeSearch?: { on: boolean; missing: string[] };
   state: "off" | "starting" | "running" | "down"; applying: boolean; error: string | null; policy: Policy;
   networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean }[];
   catalog: { id: string; name: string; group: string; note?: string }[];

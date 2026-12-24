@@ -125,6 +125,7 @@ export const PRODUCTS: Product[] = [
         { id: "traffic", label: "Live traffic", note: "What each network uses now and over the last week, by app.", perm: NET, words: "bandwidth usage top apps analytics netflow connections" },
         { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
         { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
+        { id: "boundaries", label: "Countries and search", note: "Block whole countries, lock safe search for guests and catch devices that look around.", perm: NET, words: "geo ip country region safe search youtube restricted family adult decoy honeypot scan" },
         { id: "sd-wan", label: "SD-WAN", note: "Internet line health, failover and which traffic uses which line.", perm: NET, words: "sdwan wan failover load balance uplink steering" },
         { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard remote access site to site tunnel" },
         { id: "attacks", label: "Attacks on this server", note: "Devices blocked for attacking this server.", perm: NET, words: "shield brute force scan blocked protection" },

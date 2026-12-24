@@ -7,9 +7,10 @@ Wants=network-online.target
 Type=simple
 RuntimeDirectory=portal-service
 RuntimeDirectoryPreserve=yes
-StateDirectory=portal-service
+StateDirectory=portal-service guest-names
 Environment=PORTAL_SERVICE_SOCKET_PATH=/run/portal-service/portal.sock
 Environment=PORTAL_STATE_DIR=/var/lib/portal-service
+Environment=GUEST_NAMES_DIR=/var/lib/guest-names
 Environment=PORTS_CONFIG_PATH=/etc/network-config-service/ports.json
 ExecStart=/usr/bin/node /opt/portal-service/dist/index.js
 Restart=on-failure

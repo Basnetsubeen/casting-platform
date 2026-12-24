@@ -37,3 +37,8 @@ test("the hub offers the same apps and file types as this service", () => {
   expect(hub.apps).toEqual(CATALOG.map(({ id, name, group }) => ({ id, name, group })));
   expect(hub.files).toEqual(FILE_TYPES.map(({ id, name }) => ({ id, name })));
 });
+test("countries and safe search add up to the stricter of the two", () => {
+  const p = apply({ countries: ["XA"], safeSearch: { search: false, youtube: "strict" } }, { countries: ["XB", "XA"], safeSearch: { search: true, youtube: "moderate" } });
+  expect(p.countries).toEqual(["XA", "XB"]);
+  expect(p.safeSearch).toEqual({ search: true, youtube: "strict" });
+});

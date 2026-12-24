@@ -42,6 +42,7 @@ describe("guestNetFrom", () => {
   });
   it("lets unsigned guests reach named websites without rebuilding what was learned",()=>{
     const named=guestNetFrom([ports[0],{...ports[1],preAuthSites:["login.example.com","pay.example.net"]}]);
+    expect(dnsmasqConf(named, "/s", "/n").split("\n")).toEqual(expect.arrayContaining(["hostsdir=/n/hosts", "servers-file=/n/servers"]));
     const conf=dnsmasqConf(named).split("\n");
     expect(conf).toContain("nftset=/login.example.com/4#inet#hotelgw_sites#sites");
     expect(conf).toContain("nftset=/pay.example.net/4#inet#hotelgw_sites#sites");
