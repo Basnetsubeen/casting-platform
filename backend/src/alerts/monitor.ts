@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requireAnyPermission, requirePermission } from "../auth.js";
 import { AlertEngine, type Condition } from "./engine.js";
-import type { Snapshot } from "./checks.js";
+import type { Reading, Snapshot } from "./checks.js";
 import { registerMetrics, Telemetry } from "./telemetry.js";
 import { REMIND_MS } from "./email.js";
 
@@ -20,7 +20,7 @@ const episode = z.strictObject({
 });
 
 export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: (now: number) => Promise<Snapshot>,
-  afterTick?: () => Promise<void>, meter?: JourneyMeter, diagnose?: (snapshot: Snapshot, now: number) => Promise<Diagnostics>) {
+  afterTick?: (services: Reading[]) => Promise<void>, meter?: JourneyMeter, diagnose?: (snapshot: Snapshot, now: number) => Promise<Diagnostics>) {
   let diagnostics: Diagnostics | undefined;
   let latest:Quality|undefined;
   let engine = new AlertEngine();
@@ -81,7 +81,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
       latest=outcomes;
       diagnostics=report;
       // Not awaited: a slow mail server must not delay the checks.
-      void afterTick?.();
+      void afterTick?.(snapshot.services);
     } catch (error) {
       engine = new AlertEngine();
       app.log.error({ error }, "Service monitoring cycle failed");

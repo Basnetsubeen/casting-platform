@@ -33,18 +33,23 @@ export function figures(hours: Hour[], perHour: number, hotels: number): Figures
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, round(v)]));
 }
 
-/** One calendar month in the hotel's own time, day by day, next to the month before it. */
-export async function readMonth(db: PrismaClient, src: Readings, month: string, zone: string, now = Date.now()) {
-  const first = Prisma.sql`${month + "-01"}::timestamp`, utc = (t: Prisma.Sql) => Prisma.sql`(${t} AT TIME ZONE ${zone} AT TIME ZONE 'UTC')`;
-  const [edge] = await db.$queryRaw<{ before: Date; from: Date; to: Date }[]>`SELECT ${utc(Prisma.sql`(${first} - interval '1 month')`)} AS before, ${utc(first)} AS from, ${utc(Prisma.sql`(${first} + interval '1 month')`)} AS to`;
+/** What was read in each hour between two moments. */
+export async function readHours(db: PrismaClient, src: Readings, zone: string, from: Date, to: Date): Promise<Hour[]> {
   // Hotels are added up inside each hour; one hotel's own readings are averaged.
   const value = (k: string) => { const v = Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`); return Prisma.sql`${Prisma.raw(src.counted || k === "score" || k === "delay" || k === "rating" ? "avg" : "sum")}(${v})::float8 AS ${Prisma.raw(`"${k}"`)}`; };
   const top = (k: string) => Prisma.sql`max(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Top"`)}`;
   const total = (k: string) => Prisma.sql`sum(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Sum"`)}`;
   // The hub keeps one reading in twelve, so it can't add up threats, and a peak is the busiest hour of all hotels together.
   const cols = [...src.names.map(value), ...(src.counted ? [top("casting"), top("guests"), total("threats"), total("blocked")] : [])];
-  const rows = await db.$queryRaw<Hour[]>`SELECT date_trunc('hour',s.at) AS at, to_char(date_trunc('hour',s.at) AT TIME ZONE 'UTC' AT TIME ZONE ${zone},'YYYY-MM-DD') AS day, count(*)::int AS n, ${Prisma.join(cols)}
-    FROM ${src.rows} s WHERE s.at>=${edge.before} AND s.at<${edge.to} GROUP BY 1,2 ORDER BY 1`;
+  return db.$queryRaw<Hour[]>`SELECT date_trunc('hour',s.at) AS at, to_char(date_trunc('hour',s.at) AT TIME ZONE 'UTC' AT TIME ZONE ${zone},'YYYY-MM-DD') AS day, count(*)::int AS n, ${Prisma.join(cols)}
+    FROM ${src.rows} s WHERE s.at>=${from} AND s.at<${to} GROUP BY 1,2 ORDER BY 1`;
+}
+
+/** One calendar month in the hotel's own time, day by day, next to the month before it. */
+export async function readMonth(db: PrismaClient, src: Readings, month: string, zone: string, now = Date.now()) {
+  const first = Prisma.sql`${month + "-01"}::timestamp`, utc = (t: Prisma.Sql) => Prisma.sql`(${t} AT TIME ZONE ${zone} AT TIME ZONE 'UTC')`;
+  const [edge] = await db.$queryRaw<{ before: Date; from: Date; to: Date }[]>`SELECT ${utc(Prisma.sql`(${first} - interval '1 month')`)} AS before, ${utc(first)} AS from, ${utc(Prisma.sql`(${first} + interval '1 month')`)} AS to`;
+  const rows = await readHours(db, src, zone, edge.before, edge.to);
   const cut = +edge.from, mine = rows.filter((r) => +r.at >= cut), earlier = rows.filter((r) => +r.at < cut);
   const measured = (part: Hour[], from: number, to: number) => { const full = ((Math.min(to, now) - from) / HOUR) * src.perHour * src.hotels; return full > 0 ? Math.min(100, Math.round((part.reduce((n, h) => n + h.n, 0) / full) * 100)) : 0; };
   const make = (part: Hour[]) => figures(part, src.perHour, src.hotels);

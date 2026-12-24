@@ -49,6 +49,8 @@ import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
 import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
+import { registerAvailability, type EquipmentDays } from "./availability.js";
+import { registerReports } from "./reports.js";
 import { registerMeetings } from "./meetings.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
@@ -461,7 +463,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "headend-service", socket: headendService.socketPath, url: headendService.url, path: "/status" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), alertEmail.run, journeys, async (snapshot,now) => ({
+], now), async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
   pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
   channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
@@ -498,6 +500,15 @@ const rating = registerRating(app, prisma, {
   },
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
+const equipmentDays = async (): Promise<EquipmentDays> => {
+  const [{ items }, days] = await Promise.all([askDevices<{ items: { id: string; name: string }[] }>("equipment"), askDevices<EquipmentDays["days"]>("equipment/days?days=400")]);
+  return { items, days };
+};
+const availability = registerAvailability(app, prisma, equipmentDays);
+const reports = registerReports(app, prisma, { equipment: equipmentDays, mail: alertEmail.mail, lines: async () => {
+  const [{ config }, { lines }] = await Promise.all([askGateway(), askGateway("/lines")]) as [{ config: { ports: { portId: string; name?: string }[] } }, { lines: { id: string; tests: { down: number | null; up: number | null }[] }[] }];
+  return lines.flatMap((l) => { const t = l.tests.filter((v) => v.down !== null && v.up !== null).at(-1); return t ? [{ name: config.ports.find((p) => p.portId === l.id)?.name || "Internet (port " + l.id.replace("port", "") + ")", down: t.down!, up: t.up! }] : []; });
+} });
 const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => askGateway("/tables"));
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes })); },
