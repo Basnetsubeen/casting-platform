@@ -78,15 +78,17 @@ describe("Runner", () => {
   });
 
   it("never keeps more than its share of memory, whatever is free", async () => {
-    const runner = make({ rewindBytes: () => 1000 });
+    // A segment holds its folder's path, which is far shorter on Linux than on a Mac.
+    const cap = () => 10 * `${procs[0].outDir}:10`.length;
+    const runner = make({ rewindBytes: cap });
     runner.setRewind(30);
     runner.start("a", tv(A));
     const feed = procs[0];
     for (let n = 0; n < 40; n++) { feed.segment(n, 4); await vi.advanceTimersByTimeAsync(1000); rmSync(path.join(feed.outDir, `seg${n - 1}.ts`), { force: true }); }
     const kept = readdirSync(path.join(feed.outDir, "past")).map((f) => readFileSync(path.join(feed.outDir, "past", f)).length);
     expect(kept.length).toBeGreaterThan(1);
-    expect(kept.length).toBeLessThan(40);
-    expect(kept.reduce((a, b) => a + b, 0) - kept.at(-1)!).toBeLessThanOrEqual(1000);
+    expect(kept.length).toBeLessThan(15);
+    expect(kept.reduce((a, b) => a + b, 0) - kept.at(-1)!).toBeLessThanOrEqual(cap());
     await runner.stopAll();
   });
 
