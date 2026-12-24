@@ -1,3 +1,4 @@
+import { INNER_NET, INNER_PORT } from "./address.js";
 import type { Network } from "./networks.js";
 import type { Policy } from "./policy.js";
 import { DONE_MARK } from "./nft.js";
@@ -7,12 +8,12 @@ export const EVENTS_SOCKET_DEFAULT = "/run/security-engine/events.sock";
 
 /** Settings for the inspection engine (Suricata). Only alerts and counters leave it: no names, addresses visited or content. */
 export function engineConfig(networks: Network[], policy: Policy, dir = ENGINE_DIR_DEFAULT, socket = EVENTS_SOCKET_DEFAULT): string {
-  const pass = policy.onFailure === "continue";
+  const pass = policy.onFailure === "continue", opens = networks.some((n) => n.inner);
   return `%YAML 1.1
 ---
 vars:
   address-groups:
-    HOME_NET: "[${networks.map((n) => n.subnet).join(",")}]"
+    HOME_NET: "[${[...networks.map((n) => n.subnet), ...(opens ? [INNER_NET] : [])].join(",")}]"
     EXTERNAL_NET: "!$HOME_NET"
     HTTP_SERVERS: "$HOME_NET"
     SMTP_SERVERS: "$HOME_NET"
@@ -28,7 +29,7 @@ vars:
     ENIP_CLIENT: "$HOME_NET"
     ENIP_SERVER: "$HOME_NET"
   port-groups:
-    HTTP_PORTS: "80"
+    HTTP_PORTS: "${opens ? `[80,${INNER_PORT}]` : 80}"
     SHELLCODE_PORTS: "!80"
     ORACLE_PORTS: 1521
     SSH_PORTS: 22
@@ -44,6 +45,7 @@ default-rule-path: ${dir}
 rule-files:
   - apps.rules
   - threats.rules
+  - files.rules
 classification-file: /opt/suricata/share/suricata/classification.config
 reference-config-file: /opt/suricata/share/suricata/reference.config
 stats:
@@ -64,7 +66,11 @@ outputs:
               rule:
                 metadata: true
                 raw: false
-        - stats:
+${opens ? `        # Which opened connection to close. Everything else about a dropped packet is ignored.
+        - drop:
+            alerts: no
+            flows: start
+` : ""}        - stats:
             totals: yes
             threads: no
 logging:
@@ -97,7 +103,9 @@ app-layer:
         default-config:
           personality: IDS
           request-body-limit: 100 KiB
-          response-body-limit: 100 KiB
+          # Read each part of a download before it goes on, not after most of it has arrived.
+          http-body-inline: yes
+          response-body-limit: ${policy.depth === "full" ? "10 MiB" : "100 KiB"}
     http2: { enabled: yes }
     ftp: { enabled: yes }
     smtp: { enabled: yes }
@@ -138,12 +146,12 @@ stream:
   memcap: 128 MiB
   checksum-validation: yes
   inline: yes
-  bypass: yes
+  bypass: ${policy.depth === "full" ? "no" : "yes"}
   midstream: true
   midstream-policy: pass-flow
   reassembly:
     memcap: 256 MiB
-    depth: 1 MiB
+    depth: ${policy.depth === "full" ? 0 : "1 MiB"}
 flow:
   memcap: 128 MiB
   hash-size: 65536

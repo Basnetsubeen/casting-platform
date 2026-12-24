@@ -2,51 +2,50 @@ import type { IconName } from "../components/icons";
 import type { Permission } from "./permissions";
 
 /** One page of the console. `note` is the line under its title, `words` are other names people search for. */
-export type Page = { id: string; label: string; note: string; perm?: Permission | Permission[]; words?: string; to?: string };
+export type Page = { id: string; label: string; note: string; perm?: Permission | Permission[]; words?: string };
+/** One entry in a product's menu. Without a label every page is an entry of its own; with one, its pages are tabs on a single screen. */
 export type Group = { label?: string; pages: Page[] };
 export type Product = { id: string; label: string; icon: IconName; groups: Group[] };
 
 const READ: Permission[] = ["system.view", "devices.view"];
 const NET = "network.manage", CONTENT = "content.manage", GUESTS = "guests.manage", SEE = "devices.view";
 
-/** Every console page, in menu order. Menus, search, page titles, permissions and addresses all come from here. */
+/** Every console page, in menu order. Menus, tabs, search, page titles, permissions and addresses all come from here. */
 export const PRODUCTS: Product[] = [
   {
     id: "casting", label: "Casting", icon: "cast",
-    groups: [
-      { pages: [{ id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] }] },
-      { label: "Devices", pages: [
-        { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
-        { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
-        { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },
-      ] },
-      { label: "Support", pages: [
-        { id: "troubleshoot", label: "Troubleshoot a room", note: "Check a room step by step, from the Chromecast to the guest’s phone.", perm: SEE, words: "diagnostics fix cannot cast help" },
-      ] },
-      { label: "Guest screen", pages: [
-        { id: "landing", label: "Casting page", note: "The welcome message, artwork and pairing steps shown on the TV.", perm: CONTENT, words: "landing page customise backdrop qr code" },
-      ] },
-    ],
+    groups: [{ pages: [
+      { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
+      { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
+      { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
+      { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },
+      { id: "landing", label: "Casting page", note: "The welcome message, artwork and pairing steps shown on the TV.", perm: CONTENT, words: "landing page customise backdrop qr code" },
+      { id: "troubleshoot", label: "Troubleshoot a room", note: "Check a room step by step, from the Chromecast to the guest’s phone.", perm: SEE, words: "diagnostics fix cannot cast help" },
+    ] }],
   },
   {
     id: "iptv", label: "TV and IPTV", icon: "devices",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "TVs, channels and what guests see on screen.", perm: [SEE, CONTENT] }] },
       { label: "TVs", pages: [
-        { id: "tvs", label: "TVs", note: "Every TV and set-top box, with its status and remote control.", perm: SEE, words: "samsung lg philips television inventory" },
+        { id: "tvs", label: "All TVs", note: "Every TV and set-top box, with its status and remote control.", perm: SEE, words: "samsung lg philips television inventory" },
         { id: "assignments", label: "Room assignments", note: "Which class each room and TV uses.", perm: CONTENT, words: "assign" },
-        { id: "clone", label: "Clone a TV setup", note: "Copy one room’s setup to other rooms.", perm: CONTENT, words: "copy duplicate usb" },
+        { id: "clone", label: "Clone a setup", note: "Copy one room’s setup to other rooms.", perm: CONTENT, words: "copy duplicate usb" },
+        { id: "waiting", label: "Waiting actions", note: "Do something when a TV is next on, or at a quiet hour.", perm: SEE, words: "schedule queue pending restart later offline" },
         { id: "models", label: "Models and firmware", note: "The TV models and firmware approved for this property.", perm: "config.manage", words: "clone bundle" },
-        { id: "troubleshoot", label: "Troubleshoot a TV", note: "Check a TV and its channels, with the next step for each problem.", perm: SEE, words: "diagnostics no signal fix help" },
+      ] },
+      { pages: [{ id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" }] },
+      { label: "Headend", pages: [
+        { id: "headend", label: "Signals", note: "TV from the aerial, dish, cable or a provider, with live checks on each signal.", perm: [CONTENT, "config.manage"], words: "headend dvb tuner satellite antenna mux transponder scan strength snr" },
+        { id: "headend-channels", label: "Channels", note: "Pick channels from your signals, give them a backup, and send them to the TVs.", perm: [CONTENT, "config.manage"], words: "headend services lineup backup failover m3u xspf xmltv export" },
+        { id: "headend-cards", label: "TV cards", note: "Cards that unlock paid channels.", perm: [CONTENT, "config.manage"], words: "cam ci smartcard conditional access unlock scrambled" },
+        { id: "headend-output", label: "Output", note: "The port, names and format used to send channels to the TVs.", perm: "config.manage", words: "multicast rtp udp igmp ttl" },
       ] },
       { label: "Screen design", pages: [
         { id: "classes", label: "Classes", note: "What a group of TVs shows: tiles, clock, weather and live TV.", perm: CONTENT, words: "tv home layout" },
         { id: "themes", label: "Themes", note: "Colours, fonts and tile style shared by classes.", perm: CONTENT, words: "colour font branding" },
       ] },
-      { label: "Channels", pages: [
-        { id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" },
-      ] },
-      { label: "Content", pages: [
+      { label: "Guest content", pages: [
         { id: "announcements", label: "Announcements", note: "Messages shown on every TV.", perm: CONTENT, words: "message alert ticker" },
         { id: "menus", label: "Hotel menus", note: "Dining and in-room menus for TVs and phones.", perm: CONTENT, words: "food restaurant dining" },
         { id: "services", label: "Hotel services", note: "Concierge and amenity details shown to guests.", perm: CONTENT, words: "directory amenities concierge" },
@@ -54,17 +53,27 @@ export const PRODUCTS: Product[] = [
         { id: "events", label: "Events", note: "Schedules and events shown to guests.", perm: CONTENT, words: "schedule calendar" },
         { id: "media", label: "Media library", note: "Images, videos and playlists used across TVs and pages.", perm: CONTENT, words: "photo video upload vod gallery" },
       ] },
+      { pages: [{ id: "screens", label: "Lobby screens", note: "Pictures, videos and urgent messages on screens outside the rooms.", perm: CONTENT, words: "signage display digital sign presentation public announcement" }] },
+      { pages: [{ id: "troubleshoot", label: "Troubleshoot a TV", note: "Check a TV and its channels, with the next step for each problem.", perm: SEE, words: "diagnostics no signal fix help" }] },
     ],
   },
   {
-    id: "rooms", label: "Rooms and iPads", icon: "home",
+    id: "rooms", label: "Rooms and devices", icon: "home",
     groups: [
-      { pages: [{ id: "", label: "Overview", note: "Rooms, in-room iPads and guest requests.", perm: [GUESTS, SEE, CONTENT] }] },
-      { label: "Rooms", pages: [
+      { pages: [
+        { id: "", label: "Overview", note: "Rooms, in-room iPads and guest requests.", perm: [GUESTS, SEE, CONTENT] },
+        { id: "board", label: "Room board", note: "Every room at a glance: guests, TVs, casting, orders and requests.", perm: "system.view", words: "grid status live occupancy" },
         { id: "floors", label: "Rooms by floor", note: "Every device in every room.", perm: SEE, words: "tree" },
         { id: "guests", label: "Guests and rooms", note: "Check guests in and out, and set the name on the TV.", perm: GUESTS, words: "check in check out stay" },
       ] },
-      { label: "In-room iPads", pages: [
+      { label: "Devices", pages: [
+        { id: "devices", label: "All devices", note: "Every TV, Chromecast and set-top box.", perm: SEE, words: "inventory" },
+        { id: "setup", label: "Device setup", note: "Add TVs and iPads by serial number before they arrive.", perm: SEE, words: "enrol provisioning import autopilot" },
+        { id: "activity", label: "Device activity", note: "Status changes, actions and who ran them.", perm: SEE, words: "log events" },
+      ] },
+      { pages: [
+        { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV or iPad, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
+        { id: "messages", label: "Messages", note: "Write to one room, a group or everyone checked in.", perm: GUESTS, words: "template group tour conference announcement send" },
         { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "requests", label: "Guest requests", note: "What guests can ask for from the iPad.", perm: CONTENT, words: "housekeeping towels service" },
         { id: "wake-ups", label: "Wake-up calls", note: "Today’s calls, and any that were not answered.", perm: GUESTS, words: "alarm" },
@@ -75,16 +84,24 @@ export const PRODUCTS: Product[] = [
   {
     id: "gateway", label: "Guest gateway", icon: "discover",
     groups: [
-      { pages: [{ id: "", label: "Overview", note: "Guest networks, sign-in pages and devices online.", perm: [GUESTS, NET] }] },
-      { label: "Sign-in", pages: [
-        { id: "portals", label: "Captive portals", note: "The sign-in page for each guest network.", perm: NET, words: "captive portal landing splash wi-fi wifi login design" },
-        { id: "plans", label: "Plans", note: "Speed, time and device limits guests can choose.", perm: NET, words: "bandwidth price package" },
+      { pages: [
+        { id: "", label: "Overview", note: "Guests online now, and each area’s sign-in page.", perm: [GUESTS, NET] },
+        { id: "areas", label: "Service areas", note: "Give rooms, meeting rooms and public areas their own networks, sign-in page, plans and codes.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
+        { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
+        { id: "plans", label: "Plans", note: "Speed, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass conference" },
       ] },
-      { label: "Guests", pages: [
-        { id: "devices", label: "Guest devices", note: "Who is online now. Change a speed or sign a device out.", perm: [GUESTS, NET], words: "online clients connected bandwidth" },
+      { label: "Billing", pages: [
+        { id: "charges", label: "Room charges", note: "Wi-Fi and room orders, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
+        { id: "promotions", label: "Promotions", note: "Codes that lower the price of a plan.", perm: [GUESTS, NET], words: "discount coupon promo" },
+      ] },
+      { label: "Guest devices", pages: [
+        { id: "devices", label: "Online now", note: "Who is online. Change a speed or sign a device out.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
         { id: "allowed", label: "Allowed devices", note: "Printers, phones and scanners that skip the sign-in page.", perm: NET, words: "whitelist allowlist voip mac bypass" },
-        { id: "usage", label: "Usage", note: "Data and time used by each sign-in.", perm: [GUESTS, NET], words: "report data" },
+      ] },
+      { label: "Reports", pages: [
+        { id: "reports", label: "Areas and plans", note: "Sign-ins, devices and income for each area and plan.", perm: [GUESTS, NET], words: "revenue sales statistics" },
+        { id: "usage", label: "Data used", note: "Data and time used by each sign-in.", perm: [GUESTS, NET], words: "report usage" },
         { id: "activity", label: "Sign-in activity", note: "Sign-ins and casting over time.", perm: [GUESTS, NET], words: "history chart" },
       ] },
     ],
@@ -93,70 +110,79 @@ export const PRODUCTS: Product[] = [
     id: "security", label: "Security", icon: "shield",
     groups: [
       { pages: [{ id: "", label: "Overview", note: "What is protected, and what was stopped.", perm: NET }] },
-      { label: "Firewall", pages: [
+      { label: "Firewall policies", pages: [
         { id: "policies", label: "Policies", note: "What each network may reach. The first match decides.", perm: NET, words: "firewall rules allow block acl" },
         { id: "addresses", label: "Address lists", note: "Named addresses to reuse in policies and line rules.", perm: NET, words: "objects groups" },
-        { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
       ] },
-      { label: "Connections", pages: [
+      { label: "Threat protection", pages: [
+        { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine" },
+        { id: "signatures", label: "Signatures", note: "What each threat signature does, by category or one at a time.", perm: NET, words: "ids ips rules cve intrusion prevention" },
+        { id: "files", label: "Downloads", note: "File types that can’t be downloaded on each network.", perm: NET, words: "file control antivirus exe zip block download" },
+      ] },
+      { pages: [
+        { id: "ssl", label: "SSL inspection", note: "Read inside encrypted connections on hotel-owned networks.", perm: NET, words: "tls https decrypt deep inspection certificate" },
+        { id: "traffic", label: "Live traffic", note: "What each network uses now and over the last week, by app.", perm: NET, words: "bandwidth usage top apps analytics netflow connections" },
+        { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
+        { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
         { id: "sd-wan", label: "SD-WAN", note: "Internet line health, failover and which traffic uses which line.", perm: NET, words: "sdwan wan failover load balance uplink steering" },
         { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard remote access site to site tunnel" },
-        { id: "routes", label: "Routing", note: "", perm: NET, to: "/management/routes" },
-      ] },
-      { label: "Protection", pages: [
-        { id: "threats", label: "Threat protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "ids ips antivirus malware isolate quarantine" },
-        { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
-        { id: "attacks", label: "Attack protection", note: "Devices blocked for attacking this server.", perm: NET, words: "shield brute force scan blocked" },
+        { id: "attacks", label: "Attacks on this server", note: "Devices blocked for attacking this server.", perm: NET, words: "shield brute force scan blocked protection" },
+        { id: "logs", label: "Log export", note: "Send security events and staff changes to a central log system.", perm: NET, words: "syslog siem cef splunk sentinel forward" },
       ] },
     ],
   },
   {
-    id: "management", label: "Management", icon: "configuration",
+    id: "network", label: "Network", icon: "network",
+    groups: [{ pages: [
+      { id: "", label: "Overview", note: "Live state of every port, line and network.", perm: NET, words: "network map topology diagram" },
+      { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
+      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },
+      { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
+      { id: "routes", label: "Static routes", note: "Networks reached through another router.", perm: NET, words: "routing next hop" },
+      { id: "dns", label: "DNS", note: "The servers guests use, and names inside the hotel.", perm: NET, words: "name server" },
+      { id: "tools", label: "Test and capture", note: "Reach an address, look up a name, see tables or record traffic.", perm: NET, words: "ping traceroute arp packet capture lookup troubleshoot" },
+      { id: "history", label: "Change history", note: "Who changed the network, and what.", perm: NET, words: "audit rollback" },
+    ] }],
+  },
+  {
+    id: "system", label: "System", icon: "configuration",
     groups: [
-      { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"] }] },
-      { label: "Network", pages: [
-        { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
-        { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },
-        { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
-        { id: "routes", label: "Static routes", note: "Networks reached through another router.", perm: NET, words: "routing next hop" },
-        { id: "dns", label: "DNS", note: "The servers guests use, and names inside the hotel.", perm: NET, words: "name server" },
-        { id: "map", label: "Network map", note: "Live state of every port, line and network.", perm: NET, words: "topology diagram" },
-        { id: "tools", label: "Test and capture", note: "Reach an address, look up a name, see tables or record traffic.", perm: NET, words: "ping traceroute arp packet capture lookup troubleshoot" },
-        { id: "history", label: "Change history", note: "Who changed the network, and what.", perm: NET, words: "audit rollback" },
-      ] },
-      { label: "Devices", pages: [
-        { id: "devices", label: "All devices", note: "Every TV, Chromecast and set-top box.", perm: SEE, words: "inventory" },
-        { id: "setup", label: "Device setup", note: "Add TVs and iPads by serial number before they arrive.", perm: SEE, words: "enrol provisioning import autopilot" },
-        { id: "activity", label: "Device activity", note: "Status changes, actions and who ran them.", perm: SEE, words: "log events" },
-        { id: "cli", label: "Command line", note: "Everything about devices, over SSH.", perm: SEE, words: "ssh hotelctl terminal" },
-      ] },
-      { label: "Server", pages: [
+      { pages: [{ id: "", label: "Overview", note: "The health of this server and its services.", perm: ["system.view", NET, "config.manage", "users.manage"], words: "management" }] },
+      { label: "Health", pages: [
         { id: "monitor", label: "Service monitor", note: "Live checks, incidents and automatic recovery.", perm: "system.view", words: "alerts incidents health" },
         { id: "services", label: "Services", note: "The parts of this server and what each does.", perm: "system.view", words: "containers docker" },
-        { id: "hardware", label: "Ports, light and console", note: "The front panel, cable checks and the reset button.", perm: NET, words: "status light led serial console reset button cable" },
         { id: "server", label: "Server details", note: "Release, memory and load.", perm: "system.view", words: "backend version uptime" },
         { id: "backups", label: "Backups", note: "When the last backup ran, and whether it was checked.", perm: "system.view", words: "restore maintenance" },
       ] },
-      { label: "Property", pages: [
+      { pages: [{ id: "hardware", label: "Ports, light and console", note: "The front panel, cable checks and the reset button.", perm: NET, words: "status light led serial console reset button cable" }] },
+      { label: "Hotel settings", pages: [
         { id: "pms", label: "Property system", note: "The link to the hotel’s PMS.", perm: "system.view", words: "pms opera fias ohip integration" },
-        { id: "location", label: "Location and weather", note: "Weather, time and flights shown to guests.", perm: "config.manage", words: "airport local info" },
+        { id: "location", label: "Location, time and weather", note: "The hotel’s time zone, and the weather and flights shown to guests.", perm: "config.manage", words: "airport local info" },
         { id: "alerts", label: "Alert email", note: "Who is told when something fails.", perm: "config.manage", words: "smtp notification" },
       ] },
-      { label: "Access", pages: [
+      { label: "Users and access", pages: [
         { id: "users", label: "Users and roles", note: "Who can sign in, and what they can do.", perm: "users.manage", words: "staff account password permission" },
         { id: "audit", label: "Audit log", note: "Every change made in this console.", perm: "users.manage", words: "history" },
+        { id: "cli", label: "Command line", note: "Everything about devices, over SSH.", perm: SEE, words: "ssh hotelctl terminal" },
       ] },
     ],
   },
 ];
 
+/** Pages that lived under Management. Bookmarks, guides and alert emails still use these addresses. */
+export const MOVED: Record<string, string> = Object.fromEntries([
+  ...["interfaces", "networks", "dhcp", "routes", "dns", "tools", "history"].map((v) => ["management/" + v, "/network/" + v]), ["management/map", "/network"],
+  ...["devices", "setup", "activity"].map((v) => ["management/" + v, "/rooms/" + v]), ["management/", "/system"],
+  ...["monitor", "services", "server", "backups", "hardware", "pms", "location", "alerts", "users", "audit", "cli"].map((v) => ["management/" + v, "/system/" + v]),
+]);
+
 export type Can = (p: Permission) => boolean;
 export const allowed = (page: Page, can: Can) => !page.perm || [page.perm].flat().some(can);
-export const hrefOf = (product: Product, page: Page) => page.to ?? "/" + product.id + (page.id ? "/" + page.id : "");
+export const hrefOf = (product: Product, page: Page) => "/" + product.id + (page.id ? "/" + page.id : "");
 
 export function find(product: string, page: string): { product: Product; group: Group; page: Page } | undefined {
   const p = PRODUCTS.find((v) => v.id === product);
-  for (const group of p?.groups ?? []) for (const v of group.pages) if (v.id === page && !v.to) return { product: p!, group, page: v };
+  for (const group of p?.groups ?? []) for (const v of group.pages) if (v.id === page) return { product: p!, group, page: v };
 }
 
 /** The menu for one person: products, groups and pages they can use. */
@@ -175,7 +201,7 @@ export function search(text: string, can: Can): { href: string; label: string; w
     return (p.label + " " + v.note).toLowerCase().includes(q) ? 3 : 9;
   };
   return pagesFor(can)
-    .flatMap((p) => p.groups.flatMap((g) => g.pages.filter((v) => !v.to).map((v) => ({ rank: score(p, v), href: hrefOf(p, v), label: v.id ? v.label : p.label, where: p.label }))))
+    .flatMap((p) => p.groups.flatMap((g) => g.pages.map((v) => ({ rank: score(p, v), href: hrefOf(p, v), label: v.id ? v.label : p.label, where: p.label }))))
     .filter((v) => v.rank < 9)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, 8)
@@ -185,8 +211,8 @@ export function search(text: string, can: Can): { href: string; label: string; w
 /** Addresses from the menus before products. Bookmarks, alert emails and guides still use them. */
 export const OLD_LINKS: Record<string, Record<string, string>> = {
   management: {
-    "system-status": "/management", monitor: "/management/monitor", "service-containers": "/management/services", "cast-controller": "/casting/paired",
-    "backend-detail": "/management/server", "network-iptv": "/management/interfaces", "pms-integration": "/management/pms", maintenance: "/management/backups",
+    "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
+    "backend-detail": "/system/server", "network-iptv": "/network/interfaces", "pms-integration": "/system/pms", maintenance: "/system/backups",
     announcements: "/iptv/announcements", media: "/iptv/media", landing: "/casting/landing", iptv: "/iptv/channels", "guest-requests": "/rooms/requests",
     "guest-survey": "/rooms/survey", "room-tablets": "/rooms/tablets", "wake-up-calls": "/rooms/wake-ups", "guest-list": "/rooms/guests",
     schedules: "/iptv/events", directory: "/iptv/services", connectivity: "/gateway", "wifi-activity": "/gateway/activity", "wifi-codes": "/gateway/codes",
@@ -197,14 +223,14 @@ export const OLD_LINKS: Record<string, Record<string, string>> = {
     announcements: "/iptv/announcements", "tv-home": "/iptv/classes", "tv-assign": "/iptv/assignments", "media-library": "/iptv/media",
   },
   config: {
-    "": "/management", network: "/management/interfaces", device: "/management/hardware", security: "/security", tv: "/iptv/models", status: "/management/server",
-    "local-info": "/management/location", vod: "/iptv/media", users: "/management/users", audit: "/management/audit",
+    "": "/system", network: "/network/interfaces", device: "/system/hardware", security: "/security", tv: "/iptv/models", status: "/system/server",
+    "local-info": "/system/location", vod: "/iptv/media", users: "/system/users", audit: "/system/audit",
     "wifi-plans": "/gateway/plans", "wifi-devices": "/gateway/allowed", "wifi-portal": "/gateway/portals", general: "/gateway/portals",
   },
   devices: {
-    "": "/management/devices", all: "/management/devices", online: "/management/devices?status=online", offline: "/management/devices?status=offline",
-    attention: "/management/devices?status=attention", rooms: "/rooms/floors", casting: "/casting/chromecasts?status=casting", setup: "/management/setup",
-    discover: "/casting/discovery", activity: "/management/activity", cli: "/management/cli",
+    "": "/rooms/devices", all: "/rooms/devices", online: "/rooms/devices?status=online", offline: "/rooms/devices?status=offline",
+    attention: "/rooms/devices?status=attention", rooms: "/rooms/floors", casting: "/casting/chromecasts?status=casting", setup: "/rooms/setup",
+    discover: "/casting/discovery", activity: "/rooms/activity", cli: "/system/cli",
   },
 };
 

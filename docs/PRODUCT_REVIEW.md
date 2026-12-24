@@ -8,7 +8,7 @@ For a function, an IT technician or administrator sets the total event bandwidth
 
 The budget is a planning limit for the event planner. Other shared passes are counted, but the regular code editor, later plan changes and edits to the budget can bypass the limit. No bandwidth is reserved on a switch or WAN. Account separately for normal guest traffic and backhaul headroom. Avoid entering guest details in event names.
 
-[Service containers](http://localhost:3000/management/services) provides private, per-service controls. See the [deployment guide](SERVICE_CONTAINERS.md).
+[Service containers](http://localhost:3000/system/services) provides private, per-service controls. See the [deployment guide](SERVICE_CONTAINERS.md).
 
 ## Reference review
 

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { appVersion, propertyName } from "../../lib/cms-config";
 import { mayLeave } from "../../lib/leave";
-import { allowed, find, hrefOf, pagesFor, search } from "../../lib/products";
+import { allowed, find, hrefOf, pagesFor, search, type Page, type Product } from "../../lib/products";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import AccountMenu from "../AccountMenu";
 import { Icon } from "../icons";
@@ -60,6 +60,9 @@ function Finder() {
   </div>;
 }
 
+/** What a product's menu lists: single pages by name, and a labelled group as one entry whose pages are tabs. */
+const entries = (p: Product): [string, Page[]][] => p.groups.flatMap((g): [string, Page[]][] => (g.label ? [[g.label, g.pages]] : g.pages.map((v) => [v.label, [v]])));
+
 /** The frame around every console page: products on the left, the property and search on top. */
 export default function Shell({ children }: { children: React.ReactNode }) {
   const { can, token } = useCmsAuth();
@@ -68,6 +71,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [, product = "", id = ""] = path.split("/");
   const menu = useMemo(() => pagesFor(can), [can]);
   const here = find(product, id);
+  const tabs = here?.group.label ? menu.find((p) => p.id === product)?.groups.find((g) => g.label === here.group.label)?.pages ?? [] : [];
   const open = path === "/" || (!!here && allowed(here.page, can));
 
   const [missed, setMissed] = useState<string[]>([]);
@@ -104,30 +108,29 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <label className="cx-choose">Page
         <select value={path} onChange={(e) => { if (mayLeave()) router.push(e.target.value); }}>
           <option value="/">Overview</option>
-          {menu.map((p) => <optgroup key={p.id} label={p.label}>{p.groups.flatMap((g) => g.pages.filter((v) => !v.to).map((v) => <option key={v.id} value={hrefOf(p, v)}>{v.label}</option>))}</optgroup>)}
+          {menu.map((p) => <optgroup key={p.id} label={p.label}>{p.groups.flatMap((g) => g.pages.map((v) => <option key={v.id} value={hrefOf(p, v)}>{v.label}</option>))}</optgroup>)}
         </select></label>
       <nav className="cx-nav" aria-label="Console">
         <Link href="/" className="cx-product" aria-current={path === "/" ? "page" : undefined}><Icon name="overview" size={18} /><span>Overview</span></Link>
         {menu.map((p) => {
           const active = p.id === product, first = p.groups[0].pages[0];
           return <div key={p.id} data-open={active || undefined}>
-            <Link href={hrefOf(p, first)} className="cx-product" aria-expanded={active} aria-current={active && first.id === id ? "page" : undefined}><Icon name={p.icon} size={18} /><span>{p.label}</span></Link>
-            {active && <div className="cx-pages">{p.groups.map((g, i) => {
-              const pages = g.pages.filter((v) => v !== first || !!v.id);
-              return !!pages.length && <div key={g.label ?? i}>{g.label && <h2>{g.label}</h2>}
-                {pages.map((v) => <Link key={v.id} href={hrefOf(p, v)} aria-current={!v.to && v.id === id ? "page" : undefined}>{v.label}
-                  {p.id === "rooms" && v.id === "wake-ups" && !!missed.length && <b aria-label={missed.length + " missed"}>{missed.length}</b>}</Link>)}</div>;
-            })}</div>}
+            <Link href={hrefOf(p, first)} className="cx-product" aria-expanded={active}><Icon name={p.icon} size={18} /><span>{p.label}</span></Link>
+            {active && <ul className="cx-pages">{entries(p).map(([label, pages]) => <li key={label}>
+              <Link href={hrefOf(p, pages[0])} aria-current={pages.some((v) => v.id === id) ? "page" : undefined}>{label}
+                {p.id === "rooms" && pages[0].id === "wake-ups" && !!missed.length && <b aria-label={missed.length + " missed"}>{missed.length}</b>}</Link></li>)}</ul>}
           </div>;
         })}
         <small className="cx-version">Version {appVersion}</small>
       </nav>
       <main className="cx-main" id="content" tabIndex={-1}>
-        {token && can("system.view") && <MonitorNotice token={token} here={path === "/management/monitor"} />}
+        {token && can("system.view") && <MonitorNotice token={token} here={path === "/system/monitor"} />}
         {!!missed.length && <div className="notice notice-error cx-alert" role="alert"><strong>Wake-up call not answered: {missed.map((r) => "Room " + r).join(", ")}. Call the room.</strong>
           {path !== "/rooms/wake-ups" && <Link className="btn btn-sm" href="/rooms/wake-ups">Open wake-up calls</Link>}</div>}
-        {open ? <>{here && <header className="cx-head">{here.page.id && <nav aria-label="Breadcrumb"><Link href={hrefOf(here.product, menu.find((p) => p.id === product)!.groups[0].pages[0])}>{here.product.label}</Link>{here.group.label && <> / {here.group.label}</>}</nav>}
-          <h1>{here.page.id ? here.page.label : here.product.label}</h1><p>{here.page.note}</p></header>}{children}</> : here ? <NoAccess /> : children}
+        {open ? <>{here && <header className="cx-head">
+          <h1>{here.group.label ?? (here.page.id ? here.page.label : here.product.label)}</h1>
+          {tabs.length > 1 && <nav className="cx-tabs" aria-label={here.group.label}>{tabs.map((v) => <Link key={v.id} href={hrefOf(here.product, v)} aria-current={v.id === id ? "page" : undefined}>{v.label}</Link>)}</nav>}
+          <p>{here.page.note}</p></header>}{children}</> : here ? <NoAccess /> : children}
       </main>
     </div>
   </div>;

@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
+import { GUIDE } from "./headend.js";
 import { decodeXmltv, parseXmltv, XmltvError } from "./xmltv.js";
 
 const hour = 60 * 60 * 1000;
@@ -58,7 +59,8 @@ export async function spotlight(db: PrismaClient, channels: {
 
 export async function publishGuide(tx: Prisma.TransactionClient, parsed: ReturnType<typeof parseXmltv>, now: number, scheduled: boolean) {
   const channels = await tx.iptvChannel.findMany({ where: { guideId: { not: null } }, select: { guideId: true } });
-  const mapped = new Set(channels.map((row) => row.guideId));
+  // The headend keeps its own channels up to date from the broadcast.
+  const mapped = new Set(channels.map((row) => row.guideId).filter((g) => !g?.startsWith(GUIDE)));
   const bad = parsed.invalid.filter((row) => mapped.has(row.guideId));
   const skipped = bad.length;
   const eligible = parsed.rows.filter((row) => mapped.has(row.guideId) && row.endsAt.getTime() > now && row.startsAt.getTime() < now + 7 * 24 * hour);
@@ -78,7 +80,7 @@ export async function publishGuide(tx: Prisma.TransactionClient, parsed: ReturnT
       (!available.has(r.guideId) || (r.startsAt.getTime() <= now && !playing.has(r.guideId)))))
       throw new XmltvError("The new file would remove existing channel coverage.");
   }
-  await tx.iptvGuideProgramme.deleteMany();
+  await tx.iptvGuideProgramme.deleteMany({ where: { NOT: { guideId: { startsWith: GUIDE } } } });
   for (let start = 0; start < rows.length; start += 1000) await tx.iptvGuideProgramme.createMany({ data: rows.slice(start, start + 1000) });
   return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size, skipped };
 }

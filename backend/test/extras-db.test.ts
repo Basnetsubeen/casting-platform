@@ -1,0 +1,197 @@
+import { PrismaClient } from "@prisma/client";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { registerDeviceTasks, TaskRunner } from "../src/device-tasks.js";
+import { registerGuestMessages } from "../src/guest-services/messages.js";
+import { registerOrders } from "../src/guest-services/orders.js";
+import { registerTvRoom } from "../src/guest-services/room-state.js";
+import { hashToken } from "../src/guest-services/token.js";
+import { registerScreens } from "../src/screens.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+// Opt in with a fresh, migrated loopback test database. Never inherit DATABASE_URL.
+const url = process.env.FLEET_SCOPE_TEST_URL;
+
+describe.skipIf(!url)("orders, messages, screens and waiting TV actions on PostgreSQL", () => {
+  let db: PrismaClient, t: Awaited<ReturnType<typeof buildTestApp>>, desk: Record<string, string>, editor: Record<string, string>, viewer: Record<string, string>;
+  let posts = true, room: { id: string; stayId: string }, token: string, menu: string, club: string, pie: string;
+  let devices: { id: string; name: string; state: { status: string } }[] = [], sent: string[] = [], answer: { status: number; body: unknown } = { status: 200, body: { ok: true, message: "Restarted" } };
+  const tag = "X" + Date.now().toString(36);
+  const call = async (method: string, path: string) => {
+    if (method === "GET" && path === "devices") return { status: 200, body: devices };
+    if (method === "GET") return { status: 200, body: path.includes("tv9") ? [] : [{ key: "adb:reboot", label: "Restart" }] };
+    sent.push(path);
+    return answer;
+  };
+  let runner: TaskRunner;
+  const req = (method: string, path: string, payload?: object, headers = desk) => t.app.inject({ method: method as "GET", url: path, headers, payload });
+  const tv = (command: object, stay = room.stayId) => req("POST", "/api/tv/room/actions", { stay, command }, { "x-room-tv": token });
+  const state = async () => (await req("GET", "/api/tv/room", undefined, { "x-room-tv": token })).json();
+
+  beforeAll(async () => {
+    expect(["127.0.0.1", "localhost"]).toContain(new URL(url!).hostname);
+    db = new PrismaClient({ datasourceUrl: url });
+    t = await buildTestApp((app) => {
+      app.decorate("media", { items: async () => [{ id: "pic", type: "IMAGE", isActive: true, uploaded: true }, { id: "song", type: "AUDIO", isActive: true, uploaded: true }] } as never);
+      registerOrders(app, db, async () => ({ currency: "AUD", posts }));
+      registerTvRoom(app, db, async () => "AUD");
+      registerGuestMessages(app, db);
+      registerScreens(app, db);
+      runner = registerDeviceTasks(app, db, call);
+    });
+    desk = bearer((await t.tokenFor("FRONT_DESK")).token); editor = bearer((await t.tokenFor("CONTENT_EDITOR")).token); viewer = bearer((await t.tokenFor("VIEWER")).token);
+    token = "ab".repeat(32);
+    room = await db.room.create({ data: { roomNumber: tag, chromecastIp: "", pairingCode: "0000", pairingCodeUntil: new Date(), guestDisplayName: "Ada", reservationId: "R1", tvs: { create: { label: "TV", tokenHash: hashToken(token) } } } });
+    const m = await db.hotelMenu.create({ data: { name: tag, ordering: true, readyMinutes: 40, items: { create: [{ name: "Club", priceCents: 1850 }, { name: "Pie", priceCents: 900 }, { name: "Look only" }] } }, include: { items: true } });
+    menu = m.id; club = m.items.find((i) => i.name === "Club")!.id; pie = m.items.find((i) => i.name === "Pie")!.id;
+  });
+  afterAll(async () => {
+    await db.roomOrder.deleteMany({ where: { room: { roomNumber: tag } } });
+    await db.wifiCharge.deleteMany({ where: { roomNumber: tag } });
+    await db.hotelMenu.deleteMany({ where: { name: tag } });
+    await db.room.deleteMany({ where: { roomNumber: tag } });
+    await db.guestGroup.deleteMany({ where: { name: { startsWith: tag } } });
+    await db.messageTemplate.deleteMany({ where: { name: { startsWith: tag } } });
+    await db.lobbyScreen.deleteMany({ where: { name: { startsWith: tag } } });
+    await db.screenShow.deleteMany({ where: { name: { startsWith: tag } } });
+    await db.deviceTask.deleteMany({});
+    await t.app.close(); await db.$disconnect();
+  });
+  beforeEach(async () => { posts = true; sent = []; await db.roomOrder.deleteMany({ where: { roomId: room.id } }); await db.wifiCharge.deleteMany({ where: { roomNumber: tag } }); });
+
+  it("bills an order once, when it is delivered", async () => {
+    expect((await tv({ type: "order", lines: [{ id: club, qty: 2 }, { id: pie, qty: 1 }], note: "No onion", totalCents: 4600 })).statusCode).toBe(200);
+    const [mine] = (await state()).orders;
+    expect(mine).toMatchObject({ totalCents: 4600, currency: "AUD", state: "NEW", lines: [{ name: "Club", qty: 2, priceCents: 1850 }, { name: "Pie", qty: 1 }] });
+    expect(Date.parse(mine.dueAt) - Date.parse(mine.createdAt)).toBeGreaterThan(39 * 60_000);
+    const listed = (await req("GET", "/api/ops/orders")).json().find((o: { id: string }) => o.id === mine.id);
+    expect(listed).toMatchObject({ room: tag, note: "No onion" });
+    expect(listed).not.toHaveProperty("reservationId");
+    expect(await db.wifiCharge.count({ where: { roomNumber: tag } })).toBe(0);
+    const step = (s: string) => req("POST", `/api/ops/orders/${mine.id}/state`, { state: s });
+    expect((await step("PREPARING")).statusCode).toBe(200);
+    const both = await Promise.all([step("DELIVERED"), step("DELIVERED"), step("CANCELLED")]);
+    expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409, 409]);
+    const charges = await db.wifiCharge.findMany({ where: { roomNumber: tag } });
+    if (both[2].statusCode === 409) expect(charges).toMatchObject([{ kind: "ORDER", amountCents: 4600, currency: "AUD", reservationId: "R1", state: "WAITING" }]);
+    else expect(charges).toEqual([]);
+  });
+  it("refuses a stale price, a dish that isn't for sale, a closed kitchen and another stay", async () => {
+    const order = (lines: object[], totalCents: number, stay?: string) => tv({ type: "order", lines, totalCents }, stay);
+    expect((await order([{ id: club, qty: 1 }], 1)).json().message).toMatch(/price has changed/);
+    const look = (await db.menuItemEntry.findFirstOrThrow({ where: { menuId: menu, name: "Look only" } })).id;
+    expect((await order([{ id: look, qty: 1 }], 0)).json().message).toBe("Look only is no longer available.");
+    const m = new Date().getHours() * 60 + new Date().getMinutes();
+    await db.hotelMenu.update({ where: { id: menu }, data: { opensAt: (m + 60) % 1440, closesAt: (m + 120) % 1440 } });
+    expect((await order([{ id: club, qty: 1 }], 1850)).json().message).toMatch(/is closed/);
+    await db.hotelMenu.update({ where: { id: menu }, data: { opensAt: null, closesAt: null } });
+    expect((await order([{ id: club, qty: 1 }], 1850, "someone-else")).statusCode).toBe(403);
+    expect((await order([{ id: club, qty: 21 }], 1)).statusCode).toBe(400);
+    expect(await db.roomOrder.count({ where: { roomId: room.id } })).toBe(0);
+    for (let i = 0; i < 5; i++) expect((await order([{ id: pie, qty: 1 }], 900)).statusCode).toBe(200);
+    expect((await order([{ id: pie, qty: 1 }], 900)).statusCode).toBe(409);
+  });
+  it("lets a guest take an order back only until the kitchen starts it", async () => {
+    await tv({ type: "order", lines: [{ id: pie, qty: 1 }], totalCents: 900 });
+    const [a] = (await state()).orders;
+    await req("POST", `/api/ops/orders/${a.id}/state`, { state: "PREPARING" });
+    expect((await tv({ type: "cancel-order", id: a.id })).statusCode).toBe(409);
+    await tv({ type: "order", lines: [{ id: pie, qty: 1 }], totalCents: 900 });
+    const b = (await state()).orders.find((o: { state: string }) => o.state === "NEW");
+    expect((await tv({ type: "cancel-order", id: b.id })).statusCode).toBe(200);
+  });
+  it("never bills or shows an order to the next guest", async () => {
+    await tv({ type: "order", lines: [{ id: pie, qty: 1 }], totalCents: 900 });
+    const [a] = (await state()).orders;
+    await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Grace", reservationId: "R2" } });
+    room = await db.room.findUniqueOrThrow({ where: { id: room.id } });
+    expect((await state()).orders).toEqual([]);
+    expect((await req("POST", `/api/ops/orders/${a.id}/state`, { state: "DELIVERED" })).statusCode).toBe(200);
+    expect(await db.wifiCharge.findMany({ where: { roomNumber: tag } })).toMatchObject([{ state: "MANUAL", reservationId: "R1", message: "The guest who ordered has checked out." }]);
+  });
+  it("leaves the bill to the front desk when the property system takes no charges, and keeps orders to the front desk", async () => {
+    posts = false;
+    await tv({ type: "order", lines: [{ id: pie, qty: 1 }], totalCents: 900 });
+    const [a] = (await state()).orders;
+    expect((await req("POST", `/api/ops/orders/${a.id}/state`, { state: "DELIVERED" }, viewer)).statusCode).toBe(403);
+    expect((await req("GET", "/api/ops/orders", undefined, editor)).statusCode).toBe(403);
+    await req("POST", `/api/ops/orders/${a.id}/state`, { state: "DELIVERED" });
+    expect(await db.wifiCharge.findMany({ where: { roomNumber: tag } })).toMatchObject([{ state: "MANUAL" }]);
+  });
+
+  it("messages a group, and drops a room from it when its guest leaves", async () => {
+    const made = await req("POST", "/api/ops/guest-groups", { name: tag + " tour", rooms: [tag] });
+    expect(made.statusCode).toBe(201);
+    const { id } = made.json(), hello = { title: "Hi {guest}", body: "Bus at 9, room {room}" };
+    expect((await req("POST", `/api/ops/guest-groups/${id}/message`, hello)).json()).toEqual({ sent: 1 });
+    expect((await state()).messages[0]).toMatchObject({ title: `Hi Grace`, body: `Bus at 9, room ${tag}` });
+    await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Alan", reservationId: "R3" } });
+    room = await db.room.findUniqueOrThrow({ where: { id: room.id } });
+    expect((await req("GET", "/api/ops/guest-groups")).json().groups.find((g: { id: string }) => g.id === id)).toMatchObject({ rooms: [], left: 1 });
+    expect((await req("POST", `/api/ops/guest-groups/${id}/message`, hello)).statusCode).toBe(409);
+    expect((await req("POST", "/api/ops/guest-groups", { name: tag + " b", rooms: ["nowhere"] })).statusCode).toBe(400);
+    const tpl = { name: tag + " t", ...hello };
+    expect([(await req("POST", "/api/ops/message-templates", tpl)).statusCode, (await req("POST", "/api/ops/message-templates", tpl)).statusCode]).toEqual([201, 409]);
+  });
+  it("shows the room board without any guest's name", async () => {
+    await tv({ type: "order", lines: [{ id: pie, qty: 1 }], totalCents: 900 });
+    const r = await req("GET", "/api/ops/room-board", undefined, viewer);
+    expect(r.json().find((x: { room: string }) => x.room === tag)).toMatchObject({ occupied: true, orders: 1, late: false, casting: 0, tablet: null });
+    expect(r.body).not.toContain("Alan");
+  });
+
+  it("connects a lobby screen once and plays only what may be shown", async () => {
+    expect((await req("POST", "/api/screen-shows", { name: tag + " bad", ticker: null, clock: true, items: [{ mediaId: "song", seconds: 10 }] }, editor)).statusCode).toBe(400);
+    const show = (await req("POST", "/api/screen-shows", { name: tag + " s", ticker: "Pool closes at 9", clock: false, items: [{ mediaId: "pic", seconds: 10 }] }, editor)).json();
+    const screen = (await req("POST", "/api/screens", { name: tag + " lobby", showId: show.id, schedule: [] }, editor)).json();
+    expect(screen).toMatchObject({ paired: false });
+    expect((await req("POST", "/api/screens", { name: tag + " z", showId: "gone", schedule: [] }, editor)).statusCode).toBe(400);
+    const { code } = (await req("POST", `/api/screens/${screen.id}/code`, {}, editor)).json();
+    const paired = await req("POST", "/api/screen/pair", { code }, {});
+    expect((await req("POST", "/api/screen/pair", { code }, {})).statusCode).toBe(400);
+    const h = { "x-screen": paired.json().token };
+    expect((await req("GET", "/api/screen", undefined, h)).json()).toMatchObject({ ticker: "Pool closes at 9", clock: false, alert: null, items: [{ url: "/media/files/pic", type: "IMAGE", seconds: 10 }] });
+    await req("PUT", "/api/screen-alert", { text: "Leave by the stairs", until: new Date(Date.now() + 60_000).toISOString() }, editor);
+    expect((await req("GET", "/api/screen", undefined, h)).json().alert).toBe("Leave by the stairs");
+    await req("DELETE", "/api/screen-alert", undefined, editor);
+    expect((await req("DELETE", `/api/screen-shows/${show.id}`, undefined, editor)).json().message).toContain(tag + " lobby");
+    expect((await req("GET", "/api/screens", undefined, editor)).body).not.toMatch(/tokenHash|codeHash/);
+    await req("DELETE", `/api/screens/${screen.id}`, undefined, editor);
+    expect((await req("GET", "/api/screen", undefined, h)).statusCode).toBe(401);
+  });
+
+  it("runs an action when the TV comes on, once, and gives up in the end", async () => {
+    devices = [{ id: "tv1", name: "One", state: { status: "offline" } }, { id: "tv2", name: "Two", state: { status: "online" } }, { id: "tv9", name: "Nine", state: { status: "online" } }];
+    const add = (body: object, who = desk) => req("POST", "/api/device-tasks", { ids: ["tv1", "tv2", "tv9"], action: "adb:reboot", hours: 1, ...body }, who);
+    expect((await add({}, viewer)).statusCode).toBe(403);
+    expect((await add({ ids: ["tv9"] })).statusCode).toBe(400);
+    expect((await add({ ids: ["gone"] })).statusCode).toBe(400);
+    expect((await add({})).json()).toEqual({ added: 2, skipped: 1 });
+    await runner.runOnce(); await runner.runOnce();
+    expect(sent).toEqual(["devices/tv2/actions/adb:reboot"]);
+    const waiting = await db.deviceTask.findFirstOrThrow({ where: { state: "WAITING" } });
+    expect(waiting).toMatchObject({ deviceId: "tv1", label: "Restart" });
+    devices[0].state.status = "online";
+    await runner.runOnce();
+    expect(sent.length).toBe(2);
+    expect((await req("DELETE", `/api/device-tasks/${waiting.id}`)).statusCode).toBe(409);
+
+    // A TV that keeps refusing is asked three times, five minutes apart, and no more.
+    answer = { status: 422, body: { ok: false, message: "Not allowed" } }; sent = [];
+    await add({ ids: ["tv1"] });
+    let now = Date.now();
+    const later = new TaskRunner(db, call, { warn: () => {} }, () => new Date(now));
+    await runner.runOnce();
+    for (let i = 0; i < 6; i++) { now += 5 * 60_000 + 1000; await later.runOnce(); }
+    expect(sent.length).toBe(3);
+    // An action set for later waits, and one whose TV never came on expires.
+    devices[0].state.status = "offline"; sent = [];
+    await add({ ids: ["tv2"], runAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await add({ ids: ["tv1"] });
+    await runner.runOnce();
+    expect(sent).toEqual([]);
+    now = Date.now() + 3_700_000;
+    await later.runOnce();
+    expect(sent).toEqual(["devices/tv2/actions/adb:reboot"]);
+    expect(await db.deviceTask.count({ where: { deviceId: "tv1", state: "EXPIRED" } })).toBe(1);
+  });
+});

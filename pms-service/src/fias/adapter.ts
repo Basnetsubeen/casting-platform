@@ -1,5 +1,5 @@
 import net from "node:net";
-import type { Adapter, Emit, LinkState, PmsGuest, PmsStatus } from "../types.js";
+import type { Adapter, Charge, ChargeResult, Emit, LinkState, PmsGuest, PmsStatus } from "../types.js";
 import { encode, FiasDecoder, fiasDate, type FiasRecord } from "./codec.js";
 
 export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252" };
@@ -7,16 +7,25 @@ export type FiasConfig = { mode: "connect" | "listen"; host: string; port: numbe
 // Exact IFC8 link-description values are confirmed on site; keep them here.
 const LD = { V: "1.0", IF: "TV" };
 const GUEST_FIELDS = "RNG#GNGFGTGLGVGAGD";
+const POSTING = "RNPTTAP#DATICTG#", ANSWER = "RNASP#DATICT";
+const ANSWER_MS = 25_000;
+// Answers that mean "not now". Everything else but OK is a refusal.
+const LATER = new Set(["NA", "BY"]);
+const stamp = (d = new Date()) => {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return { DA: p(d.getFullYear() % 100) + p(d.getMonth() + 1) + p(d.getDate()), TI: p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) };
+};
+const bare = (room: string) => room.trim().replace(/^0+(?=.)/, "");
 const rec = (type: string, fields: Record<string, string> = {}): FiasRecord => ({ type, fields });
 
 function handshake(charset: FiasConfig["charset"]): Buffer {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
   const records = [
-    rec("LD", { DA: p(d.getFullYear() % 100) + p(d.getMonth() + 1) + p(d.getDate()), TI: p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()), "V#": LD.V, IF: LD.IF }),
+    rec("LD", { ...stamp(), "V#": LD.V, IF: LD.IF }),
     rec("LR", { RI: "GI", FL: GUEST_FIELDS }),
     rec("LR", { RI: "GO", FL: GUEST_FIELDS }),
     rec("LR", { RI: "GC", FL: GUEST_FIELDS + "RO" }),
+    rec("LR", { RI: "PS", FL: POSTING }),
+    rec("LR", { RI: "PA", FL: ANSWER }),
     rec("LA", { DA: "", TI: "" }),
   ];
   return Buffer.concat(records.map((r) => encode(r, charset)));
@@ -34,10 +43,12 @@ export class FiasAdapter implements Adapter {
   private missed = 0;
   private inResync = false;
   private stopped = true;
+  private readonly asked = new Map<string, (r: ChargeResult) => void>();
+  private readonly rooms = new Map<string, string>(); // how the PMS writes each room, such as "0101"
   private delay: number;
   private readonly backoff: [number, number];
 
-  constructor(private cfg: FiasConfig, private emit: Emit, opts: { backoffMs?: [number, number] } = {}) {
+  constructor(private cfg: FiasConfig, private emit: Emit, private opts: { backoffMs?: [number, number]; answerMs?: number } = {}) {
     this.backoff = opts.backoffMs ?? [2000, 60000];
     this.delay = this.backoff[0];
   }
@@ -74,6 +85,19 @@ export class FiasAdapter implements Adapter {
 
   resync(): void {
     if (this.state === "connected") this.sock?.write(encode(rec("DR"), this.cfg.charset));
+  }
+
+  /** One attempt. Once it is written, only an answer tells whether it is on the bill. */
+  charge(c: Charge): Promise<ChargeResult> {
+    const s = this.sock, key = String(c.number);
+    if (this.state !== "connected" || !s) return Promise.resolve({ result: "unsent", message: "The PMS is not connected" });
+    if (this.asked.has(key)) return Promise.resolve({ result: "unsure" });
+    return new Promise((resolve) => {
+      const done = (r: ChargeResult) => { clearTimeout(timer); this.asked.delete(key); resolve(r); };
+      const timer = setTimeout(() => done({ result: "unsure", message: "The PMS did not answer" }), this.opts.answerMs ?? ANSWER_MS);
+      this.asked.set(key, done);
+      s.write(encode(rec("PS", { RN: this.rooms.get(bare(c.room)) ?? c.room, PT: "C", TA: String(c.amountCents), "P#": key, ...stamp(), CT: c.text, ...(c.reservationId ? { "G#": c.reservationId } : {}) }), this.cfg.charset));
+    });
   }
 
   private target(): string {
@@ -150,6 +174,7 @@ export class FiasAdapter implements Adapter {
     this.sock = null;
     if (this.alive) clearInterval(this.alive);
     this.alive = null;
+    for (const done of [...this.asked.values()]) done({ result: "unsure", message: "The connection was lost" });
     this.closeResync();
   }
 
@@ -164,11 +189,17 @@ export class FiasAdapter implements Adapter {
     const v = (k: string) => f[k]?.trim() || null;
     const guest = (): PmsGuest => ({ title: v("GT"), firstName: v("GF"), lastName: v("GN") ?? "", language: v("GL"), vip: v("GV") });
     const room = v("RN");
+    if (room && r.type !== "PA") this.rooms.set(bare(room), room);
     const reservationId = v("G#") ?? "";
     const guestEvent = (e: Parameters<Emit>[0]) => { this.emit(e); this.lastEventAt = new Date().toISOString(); };
     try {
       switch (r.type) {
         case "LS": this.closeResync(); this.sendHandshake(s); break;
+        case "PA": {
+          const status = v("AS") ?? "", message = v("CT") ?? undefined;
+          this.asked.get(v("P#") ?? "")?.(status === "OK" ? { result: "posted" } : LATER.has(status) ? { result: "unsent", message } : { result: "refused", message: message ?? `The PMS answered ${status || "nothing"}` });
+          break;
+        }
         case "DS": this.closeResync(); this.inResync = true; this.emit({ type: "resyncStart" }); break;
         case "DE":
           if (!this.inResync) break; // a stray DE must not look like an empty complete snapshot

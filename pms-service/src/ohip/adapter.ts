@@ -1,10 +1,12 @@
-import type { Adapter, Emit, LinkState, PmsEventBody, PmsGuest, PmsStatus } from "../types.js";
+import type { Adapter, Charge, ChargeResult, Emit, LinkState, PmsEventBody, PmsGuest, PmsStatus } from "../types.js";
 
-export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number };
+export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number; transactionCode?: string; cashierId?: string };
 
 // Everything Oracle-specific lives here; confirm against the OHIP sandbox and fix in this block only.
 export const endpoints = {
   token: (c: OhipConfig) => `${base(c)}/oauth/v1/tokens`,
+  charges: (c: OhipConfig, reservationId: string) =>
+    `${base(c)}/csh/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations/${encodeURIComponent(reservationId)}/charges`,
   inHouse: (c: OhipConfig, offset: number) =>
     `${base(c)}/rsv/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations?reservationStatus=InHouse&limit=${PAGE}&offset=${offset}`,
 };
@@ -70,6 +72,27 @@ class Client {
 
   ready(abort?: AbortSignal): Promise<unknown> { return this.token(abort); }
 
+  /** One attempt. Only a failed sign-in or a refusal proves the charge isn't on the bill. */
+  async charge(c: Charge): Promise<ChargeResult> {
+    if (!this.cfg.transactionCode) return { result: "unsent", message: "Enter a transaction code under Property system" };
+    if (!c.reservationId) return { result: "refused", message: "This room has no reservation number" };
+    for (let attempt = 0; ; attempt++) {
+      let t: string;
+      try { t = await this.token(); } catch (e) { return { result: "unsent", message: e instanceof OhipError ? e.message : "OHIP sign-in failed" }; }
+      try {
+        await this.call(endpoints.charges(this.cfg, c.reservationId), {
+          method: "POST", headers: { Authorization: `Bearer ${t}`, "x-app-key": this.cfg.appKey, "x-hotelid": this.cfg.hotelId, "Content-Type": "application/json" }, body: JSON.stringify(chargeBody(this.cfg, c)),
+        }, "charge");
+        return { result: "posted" };
+      } catch (e) {
+        const status = (e as { status?: number }).status ?? 0;
+        if (status === 401 && attempt === 0) { this.tok = null; continue; }
+        if (status === 429 || status === 401) return { result: "unsent", message: (e as Error).message };
+        return status >= 400 && status < 500 ? { result: "refused", message: (e as Error).message } : { result: "unsure", message: (e as Error).message };
+      }
+    }
+  }
+
   async page(offset: number, abort?: AbortSignal): Promise<Page> {
     for (let attempt = 0; ; attempt++) {
       const t = await this.token(abort);
@@ -83,6 +106,15 @@ class Client {
     }
   }
 }
+
+const chargeBody = (cfg: OhipConfig, c: Charge) => ({
+  criteria: {
+    hotelId: cfg.hotelId,
+    reservationId: { type: "Reservation", id: c.reservationId },
+    charges: [{ transactionCode: cfg.transactionCode, price: { amount: c.amountCents / 100, currencyCode: c.currency }, postingQuantity: 1, postingRemark: c.text, postingReference: `WIFI-${c.number}` }],
+    ...(cfg.cashierId ? { cashierId: Number(cfg.cashierId) || cfg.cashierId } : {}),
+  },
+});
 
 export class OhipAdapter implements Adapter {
   private state: LinkState = "off";
@@ -124,6 +156,10 @@ export class OhipAdapter implements Adapter {
 
   status(): Omit<PmsStatus, "adapter"> {
     return { state: this.state, message: this.message, lastEventAt: this.lastEventAt, lastResyncAt: this.lastResyncAt };
+  }
+
+  charge(c: Charge): Promise<ChargeResult> {
+    return this.client.charge(c);
   }
 
   resync(): void {

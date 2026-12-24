@@ -21,12 +21,23 @@ const ohipSchema = z.object({
   appKey: z.string().min(1).max(500),
   hotelId: z.string().min(1).max(100),
   pollSec: z.number().int().min(5).max(86_400),
+  transactionCode: z.string().max(20).optional(),
+  cashierId: z.string().max(20).optional(),
 });
 const configSchema = z.discriminatedUnion("adapter", [
   z.object({ adapter: z.literal("none") }),
   z.object({ adapter: z.literal("fias"), fias: fiasSchema }),
   z.object({ adapter: z.literal("ohip"), ohip: ohipSchema }),
 ]);
+
+const chargeSchema = z.object({
+  number: z.number().int().min(1).max(99_999_999),
+  room: z.string().trim().min(1).max(20),
+  reservationId: z.string().max(100).nullable(),
+  amountCents: z.number().int().min(1).max(1_000_000),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  text: z.string().max(40),
+});
 
 export type PmsConfig = { adapter: "none" } | { adapter: "fias"; fias: FiasConfig } | { adapter: "ohip"; ohip: OhipConfig };
 type TestResult = { ok: boolean; message: string };
@@ -141,6 +152,13 @@ export function buildApp(opts: {
       return { ok: connected, message: connected ? "IFC is connected" : `Waiting for IFC on port ${cfg.fias.port}` };
     }
     return tester(cfg);
+  });
+
+  app.post("/charge", async (req, reply) => {
+    const parsed = chargeSchema.safeParse(req.body);
+    if (!parsed.success) return bad(reply, "Invalid charge");
+    if (!adapter) return { result: "unsent", message: "No PMS interface is running" };
+    return adapter.charge(parsed.data);
   });
 
   app.post("/resync", async (_req, reply) => {

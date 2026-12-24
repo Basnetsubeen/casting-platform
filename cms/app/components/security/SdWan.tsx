@@ -32,7 +32,7 @@ export function InternetLines() {
   const wans = lines(plan!), p = wans.find((v) => v.portId === edit.key && v.uplink);
   return <>
     <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks take a line out of use. Three good ones bring it back." : "Add a second internet port to get failover and line rules."}
-      action={<Link className="btn btn-sm" href="/management/interfaces">Edit ports</Link>}>
+      action={<Link className="btn btn-sm" href="/network/interfaces">Edit ports</Link>}>
       <Table head={["Line", "Port", "State", "Delay", "Priority", "Share", "Limit"]} empty="No internet port yet. Set one under Interfaces and IPs.">
         {wans.map((v) => { const [tone, text] = lineState(live.current, live.stale, v.portId), link = live.current?.uplinks?.links.find((l) => l.id === v.portId); return <tr key={v.portId} onClick={v.uplink ? () => edit.open(v.portId) : undefined} style={v.uplink ? undefined : { cursor: "default" }}>
           <td>{v.uplink ? <Open onClick={() => edit.open(v.portId)}>{lineName(v)}</Open> : lineName(v)}</td><td>{portNumber(v.portId)}</td><td><span className={"status " + tone}>{text}</span></td>

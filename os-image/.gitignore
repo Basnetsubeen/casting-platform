@@ -34,5 +34,6 @@ live-build-config/config/includes.chroot/usr/local/sbin/casting-factory-reset
 live-build-config/config/includes.chroot/etc/systemd/system/casting-factory-reset.service
 live-build-config/config/includes.chroot/etc/systemd/logind.conf.d/
 live-build-config/config/includes.chroot/etc/systemd/system/security-*.service
+live-build-config/config/includes.chroot/etc/systemd/system/security-*.socket
 live-build-config/config/includes.chroot/etc/systemd/system/iptv-hls.service
 live-build-config/config/includes.chroot/etc/systemd/system/pms-service.service

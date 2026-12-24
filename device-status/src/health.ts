@@ -25,7 +25,7 @@ const SERVICES: Record<string, [name: string, level: Level]> = {
   "backend": ["The main application", "fault"], "tv-landing": ["The TV home screen", "fault"], "dnsmasq": ["Guest addresses and names", "fault"],
   "nftables": ["The firewall", "fault"], "systemd-networkd": ["The network", "fault"], "network-config-service": ["Network settings", "fault"],
   "device-manager": ["TV control", "fault"], "cms": ["The staff console", "attention"], "pms-service": ["The booking system link", "attention"],
-  "iptv-probe": ["TV signal checks", "attention"], "security-service": ["Traffic security", "attention"],
+  "iptv-probe": ["TV signal checks", "attention"], "headend-service": ["TV headend", "fault"], "security-service": ["Traffic security", "attention"],
 };
 const portName = (id: string) => "Port " + id.replace("port", "");
 const RESTART = "It restarts by itself. If this stays for ten minutes, restart the device or call support.";

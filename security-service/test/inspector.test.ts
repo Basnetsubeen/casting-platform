@@ -10,13 +10,13 @@ const threat = (sid: number) => `alert tcp $HOME_NET any -> $EXTERNAL_NET any (m
 const feed = (n: number) => Array.from({ length: n }, (_, i) => threat(2_000_001 + i)).join("\n");
 const blockNetflix = { networks: { port2: { mode: "block", apps: ["netflix"], sites: [] } } };
 
-let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, up: boolean, inspector: Inspector;
+let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, up: Set<string>, inspector: Inspector;
 const make = () => new Inspector({
   run: async (cmd, args) => {
     const line = [cmd, ...args].join(" ");
     calls.push(line);
-    const code = fail?.test(line) || (line.includes("is-active") && !up) ? 1 : 0;
-    if (!code && /systemctl (restart|stop)/.test(line)) up = cmd === "systemctl" && args[0] === "restart";
+    const code = fail?.test(line) || (line.includes("is-active") && !args.slice(2).every((u) => up.has(u))) ? 1 : 0;
+    if (!code && cmd === "systemctl") for (const unit of args.slice(1)) /^(re)?start$/.test(args[0]) ? up.add(unit) : args[0] === "stop" && up.delete(unit);
     const stdout = cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "";
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
@@ -28,7 +28,7 @@ const alert = (over: object = {}, inner: object = {}) => JSON.stringify({ event_
   alert: { action: "blocked", signature_id: 2_000_001, signature: "ET MALWARE T", category: "A Network Trojan was detected", metadata: { signature_severity: ["Major"], confidence: ["High"] }, ...inner } });
 
 beforeEach(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "sec-")); calls = []; fail = null; now = 1_800_000_000_000; rules = feed(6000); downloads = 0; up = false;
+  dir = mkdtempSync(path.join(tmpdir(), "sec-")); calls = []; fail = null; now = 1_800_000_000_000; rules = feed(6000); downloads = 0; up = new Set();
   ports = [{ role: "WAN", interfaceName: "port1" }, { role: "HOTSPOT", interfaceName: "port2", subnet: "10.10.20.0/24" }];
   inspector = make();
   await inspector.start();
@@ -114,7 +114,7 @@ describe("health", () => {
   });
   test("an engine systemd gave up on is tried again, ten minutes apart", async () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle(); await inspector.onEvent(stats());
-    up = false; inspector.engineGone(); calls = [];
+    up = new Set(); inspector.engineGone(); calls = [];
     await inspector.tick();
     expect(ran("restart security-engine")).toBe(0);
     fail = /restart security-engine/;
@@ -211,5 +211,73 @@ describe("API", () => {
     expect((await app.inject({ method: "POST", url: "/isolate", payload: { ip: "8.8.8.8", minutes: 60 } })).statusCode).toBe(404);
     expect((await app.inject("/health")).json()).toEqual({ ok: true });
     await inspector.idle();
+  });
+});
+
+describe("SSL inspection", () => {
+  const on = (networks = ["port5"], more = {}) => ({ threats: "block", tls: { networks, ...more } });
+  const opened = (over = {}) => JSON.stringify({ client: "10.10.40.7", port: 40001, to: 443, address: "203.0.113.7", host: "files.example", action: "inspected", reason: null, inner: "127.65.40.7:50001", ...over });
+  beforeEach(async () => { ports.push({ role: "CORPORATE", interfaceName: "port5", subnet: "10.10.40.0/24" }); await inspector.tick(); calls = []; });
+
+  test("is refused for guests, and stops by itself when a network becomes a guest network", async () => {
+    await expect(inspector.setPolicy(on(["port2"]))).rejects.toThrow(/Guest/);
+    await inspector.setPolicy(on()); await inspector.idle();
+    expect(firewall()).toMatch(/iifname "port5" ip saddr 10\.10\.40\.0\/24 tcp dport .* tproxy/);
+    expect(firewall()).not.toMatch(/iifname "port2".*tproxy/);
+    ports[2].role = "HOTSPOT"; await inspector.tick();
+    expect(firewall()).not.toContain("tproxy");
+    expect(up.has("security-tls.socket")).toBe(false);
+  });
+  test("is ready before the firewall sends it anything, and leaves after", async () => {
+    const at = (what: string) => calls.findLastIndex((c) => c.includes(what));
+    await inspector.setPolicy(on()); await inspector.idle();
+    expect(at("start security-tls.socket")).toBeLessThan(at("nft -f"));
+    calls = []; await inspector.setPolicy({ threats: "block" }); await inspector.idle();
+    expect(at("stop security-tls.socket")).toBeGreaterThan(at("nft -f"));
+  });
+  test("never opens the hotel's own addresses or an isolated device's traffic, and refuses QUIC", async () => {
+    await inspector.setPolicy(on()); await inspector.idle();
+    const text = firewall(), rule = text.indexOf("tproxy");
+    for (const first of ["ether saddr @isolated accept", "ip daddr { 0.0.0.0/8, 10.0.0.0/8", "fib daddr type local accept"]) { expect(text).toContain(first); expect(text.indexOf(first)).toBeLessThan(rule); }
+    expect(text).toContain('iifname { "port5" } oifname { "port1" } udp dport 443 reject');
+  });
+  test("a changed list doesn't cut open connections; a new certificate must", async () => {
+    await inspector.setPolicy(on()); await inspector.idle();
+    const said: string[] = []; inspector.opener.connected((l) => said.push(l)); calls = [];
+    await inspector.setPolicy(on(["port5"], { sites: ["crm.example"] })); await inspector.idle();
+    expect([said.length, ran("start security-tls")]).toEqual([2, 0]);
+    expect(JSON.parse(said[1]).settings).toMatchObject({ sites: ["crm.example"], networks: [{ subnet: "10.10.40.0/24", index: 1 }] });
+    const before = (await inspector.opener.certificate())!.fingerprint;
+    await inspector.newCertificate();
+    expect((await inspector.opener.certificate())!.fingerprint).not.toBe(before);
+    expect(ran("restart security-tls")).toBe(1);
+  });
+  test("the certificate's key never leaves through the API", async () => {
+    await inspector.setPolicy(on()); await inspector.idle();
+    const app = buildApp(inspector);
+    for (const url of ["/status", "/certificate"]) expect((await app.inject(url)).body).not.toMatch(/PRIVATE/);
+    expect((await app.inject("/certificate")).json().pem).toMatch(/BEGIN CERTIFICATE/);
+  });
+  test("a threat in an opened connection names the device and the website, and the connection is closed", async () => {
+    await inspector.setPolicy(on()); await inspector.idle();
+    const closed: string[] = []; inspector.opener.connected((l) => closed.push(l));
+    inspector.onOpened(opened());
+    const at = { src_ip: "127.65.40.7", src_port: 50001, dest_ip: "127.0.0.2", dest_port: 9444 };
+    await inspector.onEvent(alert(at)); await inspector.onEvent(JSON.stringify({ event_type: "drop", ...at }));
+    expect(inspector.events().threats[0]).toMatchObject({ network: "port5", outgoing: true, device: { ip: "10.10.40.7" }, remote: "203.0.113.7", host: "files.example", port: 443 });
+    expect(JSON.parse(closed.at(-1)!)).toEqual({ stop: "127.65.40.7:50001" });
+    // The same, found in what the website sent back.
+    await inspector.onEvent(alert({ src_ip: at.dest_ip, src_port: at.dest_port, dest_ip: at.src_ip, dest_port: at.src_port }, { signature_id: 2_000_002 }));
+    expect(inspector.events().threats[0]).toMatchObject({ outgoing: false, device: { ip: "10.10.40.7" }, remote: "203.0.113.7", host: "files.example" });
+  });
+  test("lists only sites that failed, never the sites people opened", async () => {
+    await inspector.setPolicy(on()); await inspector.idle();
+    for (const r of [{}, { action: "bypassed", reason: "banking", host: "bank.example" }, { action: "refused", host: "pinned.example" }, { action: "refused", host: "pinned.example" }, { client: "10.10.20.9", host: "guest.example", action: "refused" }]) inspector.onOpened(opened(r));
+    for (const junk of ["", "{", '{"client":"x"}', "[]"]) inspector.onOpened(junk);
+    const { tls } = inspector.status();
+    expect(tls.problems).toMatchObject([{ host: "pinned.example", network: "port5", action: "refused", count: 2 }]);
+    expect(tls.counts).toEqual({ port5: { inspected: 1, bypassed: 1, refused: 2 } });
+    await inspector.persist();
+    expect(readFileSync(path.join(dir, "state.json"), "utf8")).not.toMatch(/files\.example|bank\.example|guest\.example/);
   });
 });

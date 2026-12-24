@@ -1,0 +1,7 @@
+.items { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.item { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.item img, .item span[data-kind] { width: 72px; height: 44px; object-fit: cover; border-radius: 4px; background: var(--bg); display: grid; place-items: center; font-size: 12px; color: var(--muted); }
+.item p { margin: 0 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.days { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.code { font-size: 40px; font-variant-numeric: tabular-nums; letter-spacing: 6px; margin: 8px 0; }

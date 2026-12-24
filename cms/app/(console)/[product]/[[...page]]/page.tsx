@@ -1,8 +1,8 @@
 import ProductPage from "../../../components/console/ProductPage";
-import { PRODUCTS } from "../../../lib/products";
+import { MOVED, PRODUCTS } from "../../../lib/products";
 
 export const dynamicParams = false;
-export const generateStaticParams = () => PRODUCTS.flatMap((p) => p.groups.flatMap((g) => g.pages.filter((v) => !v.to).map((v) => ({ product: p.id, page: v.id ? [v.id] : [] }))));
+export const generateStaticParams = () => [...PRODUCTS.flatMap((p) => p.groups.flatMap((g) => g.pages.map((v) => p.id + "/" + v.id))), ...Object.keys(MOVED)].map((path) => { const [product, page] = path.split("/"); return { product, page: page ? [page] : [] }; });
 
 export default async function Page({ params }: { params: Promise<{ product: string; page?: string[] }> }) {
   const { product, page } = await params;

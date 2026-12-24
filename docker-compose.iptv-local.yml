@@ -16,14 +16,18 @@ services:
     volumes:
       - local-probe:/run/iptv-probe
       - local-hls:/run/iptv-hls
+      - local-headend:/run/headend-service
     restart: unless-stopped
   backend:
     environment:
       IPTV_HLS_URL: ""
       IPTV_PROBE_URL: ""
+      HEADEND_SERVICE_URL: ""
     volumes:
       - local-probe:/run/iptv-probe:ro
       - local-hls:/run/iptv-hls:ro
+      - local-headend:/run/headend-service:ro
 volumes:
   local-probe:
   local-hls:
+  local-headend:

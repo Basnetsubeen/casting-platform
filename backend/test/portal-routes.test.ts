@@ -1,5 +1,4 @@
 import { Experience } from "../src/alerts/experience.js";
-import {portalBody} from "../src/wifi-schema.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -87,19 +86,15 @@ it("never replays access for a session that ended during a failed push",async()=
 });
 
 describe("GET /api/portal/config", () => {
-  it("uses longest source prefix and never discloses other network designs",async()=>{
-    const a={networkName:"Guest",subnet:"10.10.20.0/24",headline:"Lobby",welcomeText:"Hello",brandColor:"#442233",theme:"dark" as const,layout:"card" as const};
-    const b={...a,subnet:"10.10.20.32/28",headline:"Club",access:"code" as const};
-    for(const bad of [[a,a],[{...a,subnet:"10.10.20.1/24"}],[{...a,methodTerms:true}]])
-      expect(portalBody.safeParse({networkDesigns:bad}).success).toBe(false);
-    await store.savePortalSettings({headline:"Default",networkDesigns:[b,a]});
-    expect((await signin({method:"terms"})).statusCode).toBe(403);
-    const club=await app.inject({url:"/api/portal/config",remoteAddress:GUEST_IP});
-    expect(club.json()).toMatchObject({methodCode:true,methodTerms:false,methodRoom:false,primaryMethod:"code"});
-    for(const [remoteAddress,headline] of [[GUEST_IP,"Club"],["::ffff:10.10.20.37","Club"],["10.10.20.48","Lobby"],["10.11.1.1","Default"],["::1","Default"]]){
-      const res=await app.inject({url:"/api/portal/config",remoteAddress,headers:{"x-forwarded-for":GUEST_IP}});
+  it("never tells guests about other areas, or trusts an address the phone claims", async () => {
+    const page = await store.createPortal({ name: "Club", design: { headline: "Club" } });
+    await store.createArea({ name: "Club floor", kind: "OTHER", bindings: [{ network: "vlan120", subnet: "10.10.20.32/28" }], portalId: page.id, methods: ["code"], freePlanId: null, roomPlanIds: [], vip: [], rememberDays: 0, landingUrl: null, password: null, secret: "hidden" });
+    await store.savePortalSettings({ headline: "Default" });
+    expect((await signin({ method: "terms" })).statusCode).toBe(403);
+    for (const [remoteAddress, headline] of [[GUEST_IP, "Club"], ["10.10.20.48", "Default"], ["::1", "Default"]]) {
+      const res = await app.inject({ url: "/api/portal/config", remoteAddress, headers: { "x-forwarded-for": GUEST_IP } });
       expect(res.json().headline).toBe(headline);
-      expect(res.json()).not.toHaveProperty("networkDesigns");
+      expect(res.body).not.toMatch(/vlan120|Club floor|hidden/);
       expect(res.headers["cache-control"]).toContain("no-store");
     }
   });

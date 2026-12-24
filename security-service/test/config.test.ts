@@ -2,7 +2,9 @@ import { describe, expect, test } from "vitest";
 import { networksOf } from "../src/networks.js";
 import { nftRuleset } from "../src/nft.js";
 import { appRules } from "../src/apps.js";
-import { threatRules } from "../src/threats.js";
+import { fileRules } from "../src/files.js";
+import { signaturesOf, threatRules } from "../src/threats.js";
+import { Traffic, trafficState } from "../src/traffic.js";
 import { engineConfig } from "../src/engine-config.js";
 import { DEFAULT_POLICY, policySchema, type Policy } from "../src/policy.js";
 
@@ -128,11 +130,24 @@ describe("app rules", () => {
 const rule = (sid: number, severity: string, confidence: string, extra = "") =>
   `alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ET MALWARE T${sid}"; ${extra}classtype:trojan-activity; sid:${sid}; rev:1; metadata:confidence ${confidence}, signature_severity ${severity};)`;
 
+const same = { ignored: [], categories: {}, signatures: {} };
 describe("threat rules", () => {
+  test("a category or a single signature can be treated differently, and the signature wins", () => {
+    const phish = rule(2000021, "Major", "Medium").replace("MALWARE", "PHISHING"), quiet = rule(2000022, "Informational", "Low"), bad = rule(2000020, "Major", "High");
+    const source = [bad, phish, quiet].join("\n"), of = (changes: object) => threatRules(source, "block", { ...same, ...changes }).text.split("\n").filter((l) => /sid/.test(l)).map((l) => l.split(" ")[0] + /sid:(\d+)/.exec(l)![1].slice(-2));
+    expect(of({})).toEqual(["drop20", "alert21"]);
+    expect(of({ categories: { phishing: "block", malware: "off" } })).toEqual(["drop21"]);
+    expect(of({ categories: { malware: "off" }, signatures: { 2000020: "watch", 2000022: "block" } })).toEqual(["alert20", "alert21", "drop22"]);
+    expect(of({ signatures: { 2000020: "block" }, ignored: [2000020] })).toEqual(["alert21"]);
+  });
+  test("the list staff search shows every usable signature with its group and CVE", () => {
+    const source = [rule(2000023, "Major", "High", "reference:cve,2021-44228; ").replace("ET MALWARE T2000023", 'ET EXPLOIT Log4j \\"jndi\\"'), rule(2000024, "Informational", "Low"), "#" + rule(2000025, "Major", "High")].join("\n");
+    expect(signaturesOf(source)).toMatchObject([{ sid: 2000023, title: 'ET EXPLOIT Log4j "jndi"', category: "exploits", cve: "CVE-2021-44228" }, { sid: 2000024, category: "malware", cve: null }]);
+  });
   test("watch mode never drops; block mode drops only high confidence", () => {
     const source = [rule(2000001, "Major", "High"), rule(2000002, "Critical", "Medium"), rule(2000003, "Informational", "High"), "#" + rule(2000004, "Major", "High")].join("\n");
-    expect(threatRules(source, "watch", []).text).not.toContain("drop ");
-    const { text, count } = threatRules(source, "block", []);
+    expect(threatRules(source, "watch", same).text).not.toContain("drop ");
+    const { text, count } = threatRules(source, "block", same);
     expect(count).toBe(2);
     expect(text).toContain('drop tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ET MALWARE T2000001"');
     expect(text).toContain('alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ET MALWARE T2000002"');
@@ -140,19 +155,81 @@ describe("threat rules", () => {
   test("leaves out other licences, ignored rules and rules that write files or run scripts", () => {
     const source = [rule(2800001, "Major", "High"), rule(2000005, "Major", "High"),
       rule(2000006, "Major", "High", "filestore; "), rule(2000007, "Major", "High", "lua:x.lua; "), rule(2000008, "Major", "High", "dataset:set,a,type string; ")].join("\n");
-    expect(threatRules(source, "block", [2000005]).count).toBe(0);
+    expect(threatRules(source, "block", { ...same, ignored: [2000005] }).count).toBe(0);
   });
   test("keeps a quiet first step that another rule needs", () => {
     const source = [rule(2000010, "Informational", "High", "flowbits:set,ET.step; "), rule(2000011, "Major", "High", "flowbits:isset,ET.step; "),
       rule(2000012, "Informational", "High", "flowbits:set,ET.other; ")].join("\n");
-    const { text, count } = threatRules(source, "block", []);
+    const { text, count } = threatRules(source, "block", same);
     expect(count).toBe(1);
     expect(text).toMatch(/alert tcp .*sid:2000010;.*noalert;\)/);
     expect(text).not.toContain("2000012");
   });
 });
 
+describe("file control", () => {
+  const files = policy({ files: { port5: ["programs", "scripts"], gone: ["programs"] } });
+  test("stops chosen types on that network only, on the way in", () => {
+    const text = fileRules(files, networks), lines = text.trim().split("\n");
+    expect(lines.every((l) => l.includes("-> 10.10.40.0/24 any") && l.includes("to_client"))).toBe(true);
+    expect(text).toContain('content:"MZ"; startswith; content:"PE|00 00|"; within:1024;');
+    const names = new RegExp(/file\.name; pcre:"\/(.*?)\/i"/.exec(text)![1], "i");
+    expect(["setup.EXE", "/a/tool.msi?x=1"].every((n) => names.test(n))).toBe(true);
+    expect(["exercise.html", "report.exe.pdf", "example.com/"].some((n) => names.test(n))).toBe(false);
+    const sids = [...text.matchAll(/sid:(\d+)/g)].map((m) => m[1]);
+    expect(new Set(sids).size).toBe(sids.length);
+  });
+});
+
+describe("traffic", () => {
+  const line = (proto: string, src: string, dst: string, sport: number, dport: number, up: number, down: number) =>
+    `ipv4     2 ${proto}      6 431999 ESTABLISHED src=${src} dst=${dst} sport=${sport} dport=${dport} packets=5 bytes=${up} src=${dst} dst=198.51.100.1 sport=${dport} dport=${sport} packets=9 bytes=${down} [ASSURED] mark=0 use=1`;
+  test("counts growth once, by app, and lists only the hotel's own devices", async () => {
+    let table: string[] = [], now = 1_800_000_000_000;
+    const traffic = new Traffic({ run: async () => ({ code: 0, stdout: Buffer.from(table.join("\n")), stderr: "", timedOut: false, missing: false }) }, () => now);
+    const state = trafficState.parse(undefined);
+    const look = async (...rows: string[]) => { table = rows; await traffic.sample(state, networks); now += 30_000; };
+    await look(line("tcp", "10.10.40.7", "203.0.113.5", 5000, 443, 1000, 9_000_000));
+    traffic.name("10.10.40.7", 5001, "203.0.113.6", 443, "TCP", "youtube");
+    await look(line("tcp", "10.10.40.7", "203.0.113.5", 5000, 443, 2000, 9_750_000), line("tcp", "10.10.40.7", "203.0.113.6", 5001, 443, 0, 3_000_000), line("udp", "10.10.20.9", "203.0.113.6", 6000, 443, 0, 7_500_000),
+      line("tcp", "10.10.40.1", "203.0.113.5", 7000, 443, 0, 5_000_000), line("tcp", "10.10.40.7", "10.30.0.4", 7001, 443, 0, 5_000_000), "icmp nonsense");
+    const seen = traffic.view(state);
+    expect(seen.apps).toEqual([{ network: "port2", app: "web", down: 7_500_000, up: 0 }, { network: "port5", app: "youtube", down: 3_000_000, up: 0 }, { network: "port5", app: "web", down: 750_000, up: 1000 }]);
+    expect(seen.networks).toContainEqual({ id: "port5", devices: 1, connections: 2, down: 1, up: 0 });
+    expect(seen.devices).toEqual([{ ip: "10.10.40.7", network: "port5", down: 1, up: 0, connections: 2, apps: ["web", "youtube"] }]);
+    expect(JSON.stringify([seen, state])).not.toContain("10.10.20.9");
+  });
+  test("a connection that ends between two looks is still counted, and only once", async () => {
+    let table: string[] = [], now = 1_800_000_000_000;
+    const traffic = new Traffic({ run: async () => ({ code: 0, stdout: Buffer.from(table.join("\n")), stderr: "", timedOut: false, missing: false }) }, () => now), state = trafficState.parse(undefined);
+    const long = (down: number) => line("tcp", "10.10.40.7", "203.0.113.5", 5000, 443, 0, down);
+    await traffic.sample(state, networks); now += 30_000;
+    table = [long(1000)]; await traffic.sample(state, networks); now += 30_000;
+    traffic.ended(" [DESTROY] " + long(1500), state, networks);
+    traffic.ended(" [DESTROY] " + line("tcp", "10.10.20.9", "203.0.113.5", 5001, 443, 10, 3_750_000), state, networks);
+    table = []; await traffic.sample(state, networks);
+    const seen = traffic.view(state);
+    expect(seen.apps).toEqual([{ network: "port2", app: "web", down: 3_750_000, up: 10 }, { network: "port5", app: "web", down: 1500, up: 0 }]);
+    expect(seen.networks[0]).toMatchObject({ id: "port2", down: 1 });
+  });
+  test("a broken reading says so and keeps the last totals", async () => {
+    const traffic = new Traffic({ run: async () => ({ code: 1, stdout: Buffer.from(""), stderr: "", timedOut: false, missing: true }) }, Date.now);
+    await traffic.sample(trafficState.parse(undefined), networks);
+    expect(traffic.view(trafficState.parse(undefined))).toMatchObject({ measured: null, error: expect.stringMatching(/could not/) });
+  });
+  test("naming apps never blocks anything", () => {
+    const rules = appRules(policy({ traffic: true }), networks).trim().split("\n");
+    expect(rules.filter((l) => l.includes("App seen")).length).toBeGreaterThan(100);
+    expect(rules.some((l) => l.startsWith("drop"))).toBe(false);
+  });
+});
+
 describe("engine settings", () => {
+  test("full depth reads every byte it can and hands nothing readable back early", () => {
+    const text = engineConfig(networks, policy({ depth: "full" }));
+    expect(text).toContain("depth: 0"); expect(text).toContain("bypass: no");
+    expect(appRules(policy({ depth: "full", threats: "block" }), networks)).not.toMatch(/alert (udp|tcp) .*Offload/);
+  });
   test("cover the hotel's networks and send only alerts and counters", () => {
     const text = engineConfig(networks, DEFAULT_POLICY);
     expect(text).toContain('HOME_NET: "[10.10.20.0/24,10.30.0.0/24,10.10.40.0/24]"');

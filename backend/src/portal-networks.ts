@@ -1,12 +1,15 @@
 import type { FastifyInstance } from "fastify";
 import { gatewayRequest } from "./network-config-client.js";
-import type { PortalSettings } from "./wifi.js";
+import { randomBytes } from "node:crypto";
+import type { Area, Binding } from "./areas.js";
+import type { PortalDesign } from "./wifi-schema.js";
+import type { WifiStore } from "./wifi-store.js";
+import { DEFAULT_PORTAL_SETTINGS, type PortalSettings } from "./wifi.js";
 
 type Pool = { start: string; end: string; lease: number };
 type Net = { subnet?: string; name?: string; internet?: boolean; pool?: Pool };
 type Port = Net & { role: string; interfaceName: string; tags?: (Net & { id: number; service?: string })[] };
 export type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: Pool | null };
-type Designs = NonNullable<PortalSettings["networkDesigns"]>;
 
 /** Every guest network the gateway has, on a port of its own or on a VLAN. */
 export function guestNetworksOf(ports: Port[]): GuestNetwork[] {
@@ -26,20 +29,43 @@ export async function readGuestNetworks(socketPath: string): Promise<GuestNetwor
   return guestNetworksOf(ports);
 }
 
-/** Pages follow their network's current addresses. One whose network is gone keeps its design for later. */
-export function rebind(designs: Designs, networks: GuestNetwork[]): Designs {
-  const bound = designs.map((d) => ({ ...d, subnet: networks.find((n) => n.id === d.network)?.subnet ?? d.subnet }));
-  const taken = new Set(bound.filter((d) => networks.some((n) => n.id === d.network)).map((d) => d.subnet));
-  // Two pages for one subnet can't be told apart. The one bound to a real network stays.
-  return bound.filter((d) => networks.some((n) => n.id === d.network) || !taken.has(d.subnet));
+/** An area's networks follow the gateway's addresses. One that is gone keeps its last range, so nothing is lost. */
+export function rebind(areas: Area[], networks: GuestNetwork[]): { id: string; bindings: Binding[] }[] {
+  const real = (b: Binding) => networks.find((n) => n.id === b.network);
+  const taken = new Set(areas.flatMap((a) => a.bindings).flatMap((b) => real(b)?.subnet ?? []));
+  return areas.map((a) => ({
+    id: a.id,
+    // Two areas for one range can't be told apart. The one bound to a real network stays.
+    bindings: a.bindings.map((b) => ({ ...b, subnet: real(b)?.subnet ?? b.subnet })).filter((b) => real(b) || !taken.has(b.subnet)),
+  }));
 }
 
 /** Runs after every gateway answer, so it also catches a trial change that undid itself. */
 export async function followNetworks(app: FastifyInstance, body: unknown): Promise<void> {
   const ports = portsOf(body);
   if (!ports || !app.wifi) return;
-  const { networkDesigns } = await app.wifi.getPortalSettings();
-  if (!networkDesigns?.some((d) => d.network)) return;
-  const next = rebind(networkDesigns, guestNetworksOf(ports));
-  if (JSON.stringify(next) !== JSON.stringify(networkDesigns)) await app.wifi.savePortalSettings({ networkDesigns: next });
+  const areas = await app.wifi.areas();
+  if (!areas.some((a) => a.bindings.some((b) => b.network))) return;
+  for (const next of rebind(areas, guestNetworksOf(ports))) {
+    if (JSON.stringify(next.bindings) !== JSON.stringify(areas.find((a) => a.id === next.id)!.bindings)) await app.wifi.updateArea(next.id, { bindings: next.bindings });
+  }
+}
+
+type OldDesign = Binding & { access?: "terms" | "room" | "code"; networkName: string } & PortalDesign;
+/** Before areas, a network could have a page of its own inside the hotel page's settings. Moves those over once. */
+export async function adoptDesigns(store: WifiStore): Promise<void> {
+  const settings = { ...DEFAULT_PORTAL_SETTINGS, ...(await store.getPortalSettings()) } as PortalSettings & { networkDesigns?: OldDesign[] };
+  const old = settings.networkDesigns ?? [];
+  if (!old.length) return;
+  const names = new Set([...(await store.areas()), ...(await store.portals())].map((v) => v.name)), done = (await store.areas()).flatMap((a) => a.bindings.map((b) => b.subnet));
+  for (const { network, subnet, access, ...design } of old) {
+    if (done.includes(subnet)) continue; // stopped half way last time
+    let name = design.networkName;
+    for (let i = 2; names.has(name); i++) name = design.networkName + " " + i;
+    names.add(name);
+    const methods = (["terms", "room", "code"] as const).filter((m) => (access ? m === access : m === "terms" ? settings.methodTerms : m === "room" ? settings.methodRoom : settings.methodCode));
+    const page = await store.createPortal({ name, design });
+    await store.createArea({ name, kind: "OTHER", bindings: [network ? { network, subnet } : { subnet }], portalId: page.id, methods, freePlanId: null, roomPlanIds: settings.roomPlanId ? [settings.roomPlanId] : [], vip: [], rememberDays: 0, landingUrl: null, password: null, secret: randomBytes(32).toString("hex") });
+  }
+  await store.savePortalSettings({ networkDesigns: undefined } as object);
 }

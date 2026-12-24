@@ -191,6 +191,17 @@ npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/iptv-hls"
 cp "$REPO_ROOT/iptv-hls/deploy/iptv-hls.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/iptv-hls.service"
 
+echo "==> Building and staging headend-service"
+(cd "$REPO_ROOT/headend-service" && npm ci && npm run build)
+mkdir -p "$LB_DIR/config/includes.chroot/opt/headend-service"
+cp -r "$REPO_ROOT/headend-service/dist" \
+      "$REPO_ROOT/headend-service/package.json" \
+      "$REPO_ROOT/headend-service/package-lock.json" \
+      "$LB_DIR/config/includes.chroot/opt/headend-service/"
+npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/headend-service"
+cp "$REPO_ROOT/headend-service/deploy/headend-service.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/headend-service.service"
+
 echo "==> Building and staging security-service"
 (cd "$REPO_ROOT/security-service" && npm ci && npm run build)
 mkdir -p "$LB_DIR/config/includes.chroot/opt/security-service"
@@ -199,7 +210,8 @@ cp -r "$REPO_ROOT/security-service/dist" \
       "$REPO_ROOT/security-service/package-lock.json" \
       "$LB_DIR/config/includes.chroot/opt/security-service/"
 npm ci --omit=dev --prefix "$LB_DIR/config/includes.chroot/opt/security-service"
-cp "$REPO_ROOT/security-service/deploy/"security-{service,engine}.service \
+cp "$REPO_ROOT/security-service/deploy/"security-{service,engine,tls}.service \
+   "$REPO_ROOT/security-service/deploy/security-tls.socket" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/"
 
 echo "==> Building and staging device-status"
@@ -278,7 +290,7 @@ test -x "$stage/opt/suricata/bin/suricata"
 mkdir -p "$stage/usr/local/bin"
 docker run --rm --network none --platform linux/amd64 --entrypoint cat casting-platform/backend:appliance /usr/local/bin/node > "$stage/usr/local/bin/node"
 chmod 755 "$stage/usr/local/bin/node" "$stage/opt/device-manager/dist/cli.js"
-for svc in network-config-service device-manager portal-service pms-service security-service device-status iptv-probe iptv-hls; do
+for svc in network-config-service device-manager portal-service pms-service security-service security-tls device-status iptv-probe iptv-hls headend-service; do
   unit="$stage/etc/systemd/system/$svc.service"
   sed 's|=/usr/bin/node |=/usr/local/bin/node |' "$unit" > "$unit.new"
   mv "$unit.new" "$unit"
@@ -318,6 +330,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${DEVICE_STATUS_SOCKET_DIR:-/tmp/device-status}#/run/device-status#' \
     -e 's#\${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}#/run/iptv-probe#' \
     -e 's#\${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}#/run/iptv-hls#' \
+    -e 's#\${HEADEND_SOCKET_DIR:-/tmp/headend-service}#/run/headend-service#' \
     -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
     -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
@@ -388,6 +401,12 @@ fi
 if ! grep -q -- '- /run/iptv-hls:/run/iptv-hls' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/iptv-hls — the sed for IPTV_HLS_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/headend-service:/run/headend-service' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/headend-service — the sed for HEADEND_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 

@@ -14,11 +14,11 @@ function exampleRoom(): Snapshot {
     requests: [], attribution: [], wifi: null,
     menus: [
       { name: "Room service", category: "Dining", items: [
-        { name: "Ricotta toast", description: "Local honey, fresh figs and sourdough", price: "$16" },
-        { name: "Lemon linguine", description: "Garden basil, capers and aged parmesan", price: "$28" },
+        { id: "d1", name: "Ricotta toast", description: "Local honey, fresh figs and sourdough", price: "$16" },
+        { id: "d2", name: "Lemon linguine", description: "Garden basil, capers and aged parmesan", price: "$28" },
       ] },
       { name: "Cellar selection", category: "Wine", items: [
-        { name: "Hunter Valley Semillon", description: "By the glass", price: "$14" },
+        { id: "d3", name: "Hunter Valley Semillon", description: "By the glass", price: "$14" },
       ] },
     ],
     announcements: [{ title: "Sunset on the terrace", message: "Join us on Level 8 for live music from 6 pm." }],

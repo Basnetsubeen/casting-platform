@@ -5,4 +5,7 @@
 !iptv-probe/package*.json
 !iptv-probe/tsconfig.json
 !iptv-probe/src/**
-!deployment/iptv-local/run.mjs
+!headend-service/package*.json
+!headend-service/tsconfig.json
+!headend-service/src/**
+!deployment/iptv-local/*.mjs

@@ -61,6 +61,32 @@ is "that port stays closed on the main address" "$(ask wan1 198.51.100.2 8443)" 
 HITS=$($G nft list chain inet hotelgw forward | grep -c 'counter packets [1-9].*policy')
 is "policies that matched were counted" "$HITS" "3"
 
+# Opened connections (SSL inspection) end at the gateway and go on from it. Every rule above must still hold for them.
+cat > /open.py <<'PY'
+import socket, threading
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.setsockopt(socket.SOL_IP, 19, 1); s.bind(("127.0.0.1", 9443)); s.listen()
+OWN = {"10.10.40": "10.10.40.1", "10.20.0": "10.20.0.1", "10.30.0": "10.30.0.1"}
+def go(c):
+    try:
+        o = socket.socket(); o.settimeout(2); o.bind((OWN[c.getpeername()[0].rsplit(".", 1)[0]], 0)); o.connect(c.getsockname()); c.sendall(b"opened " + o.recv(99))
+    except OSError: pass
+    c.close()
+while True: threading.Thread(target=go, args=(s.accept()[0],)).start()
+PY
+$G python3 /open.py & sleep .5
+$G ip -4 rule add priority 90 fwmark 0x20000000/0x20000000 lookup 90; $G ip -4 route add local default dev lo table 90
+$G nft -f - <<'NFT'
+table inet opening { chain open { type filter hook prerouting priority -140; iifname { "port5", "vlan120", "vlan130" } ip daddr 192.0.2.80 tcp dport { 25, 80, 443 } tproxy ip to 127.0.0.1:9443 meta mark set meta mark or 0x20000000 accept; }; }
+NFT
+is "opened: staff web keeps its own address" "$(ask staff 192.0.2.80 80)" "opened line1 198.51.100.5"
+is "opened: staff secure web still uses line two" "$(ask staff 192.0.2.80 443)" "opened line2 203.0.113.2"
+is "opened: staff mail is still blocked" "$(ask staff 192.0.2.80 25)" "blocked"
+is "opened: phones still have no internet" "$(ask phone 192.0.2.80 80)" "blocked"
+is "opened: a network kept to line one uses it" "$(ask conf 192.0.2.80 80)" "opened line1 198.51.100.2"
+$G ip route replace default via 203.0.113.1 dev port4; $G ip -4 rule flush proto 196
+is "opened: and stops when line one is gone" "$(ask conf 192.0.2.80 80)" "blocked"
+$G ip route replace default via 198.51.100.1 dev port1; $G sh /ent/lines-both; $G nft delete table inet opening
+
 # VPN: the laptop is out on the internet behind line one.
 $G ip link add wg-hotel type wireguard; $G sh -c "umask 077; echo '$GW' > /gw.key"; $G wg set wg-hotel listen-port 51821 private-key /gw.key peer "$LAPTOP_PUB" allowed-ips 10.99.0.10/32
 $G ip addr add 10.99.0.1/24 dev wg-hotel; $G ip link set wg-hotel up

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import { hrefOf, pagesFor } from "../../lib/products";
 import type { Device } from "../../hooks/useDeviceManager";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { StatusLabel } from "../DevicesWorkspace";
@@ -34,18 +33,11 @@ export function Tile({ label, value, of, note, href, tone }: { label: string; va
     <div className="kpi-note">{value === null ? "Can’t be read right now" : value === undefined ? "Loading…" : note}</div></Link>;
 }
 
-/** Everything in a product, in menu order, with what each page is for. */
-export function PageLinks({ product }: { product: string }) {
-  const { can } = useCmsAuth();
-  const p = pagesFor(can).find((v) => v.id === product);
-  return <div className="cx-links">{p?.groups.filter((g) => g.label).map((g) => <section key={g.label}><h2>{g.label}</h2><ul>{g.pages.map((v) => <li key={v.id}><Link href={hrefOf(p, v)}><strong>{v.label}</strong>{v.note && <span>{v.note}</span>}</Link></li>)}</ul></section>)}</div>;
-}
-
 export const inTrouble = (d: Device) => d.state.status === "degraded" || d.state.status === "offline";
 export function Trouble({ devices, loaded, error, more }: { devices: Device[]; loaded: boolean; error: string | null; more: string }) {
   const bad = devices.filter(inTrouble);
   return <Panel title="Needs attention" action={bad.length > 8 && <Link className="btn btn-sm" href={more}>See all {bad.length}</Link>}>
     {error ? <p className="notice notice-error cx-pad" role="alert">{error}</p> : <Table head={["Status", "Device", "Room", "Problem"]} empty={!loaded ? "Loading…" : !devices.length ? "None added yet." : devices.every((d) => d.state.status === "online") ? "Every device is online." : "No problems found. Some devices haven’t been checked yet."}>
-      {bad.slice(0, 8).map((d) => <tr key={d.id} style={{ cursor: "default" }}><td><StatusLabel status={d.state.status} /></td><td><Link href={"/management/devices?device=" + encodeURIComponent(d.id)}>{d.name}</Link></td><td>{d.roomNumber ?? "—"}</td><td style={{ whiteSpace: "normal" }}>{d.state.checks.find((c) => c.ok === false)?.detail ?? "Doesn’t answer"}</td></tr>)}</Table>}
+      {bad.slice(0, 8).map((d) => <tr key={d.id} style={{ cursor: "default" }}><td><StatusLabel status={d.state.status} /></td><td><Link href={"/rooms/devices?device=" + encodeURIComponent(d.id)}>{d.name}</Link></td><td>{d.roomNumber ?? "—"}</td><td style={{ whiteSpace: "normal" }}>{d.state.checks.find((c) => c.ok === false)?.detail ?? "Doesn’t answer"}</td></tr>)}</Table>}
   </Panel>;
 }

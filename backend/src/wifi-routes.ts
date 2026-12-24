@@ -5,10 +5,10 @@ import { portalSettings } from "./portal-routes.js";
 import { readGuestNetworks } from "./portal-networks.js";
 import { inGuestSubnet } from "./guest-network.js";
 import { DuplicateCodeError, DuplicateDeviceError } from "./wifi-store.js";
-import { codeExpiry, codeStatus, generateCode, type WifiPlan } from "./wifi.js";
+import { codeExpiry, codeStatus, generateCode, normalizeCode, type WifiPlan } from "./wifi.js";
 import { zodMessage } from "./zod-message.js";
 
-import { allowedDeviceBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody, unavailableNetwork } from "./wifi-schema.js";
+import { allowedDeviceBody, kbps, MAX_ALLOWED_DEVICES, planBody, portalBody } from "./wifi-schema.js";
 const codeBody = z
   .object({
     kind: z.enum(["GUEST", "SHARED"]),
@@ -20,7 +20,12 @@ const codeBody = z
     upKbps: kbps.optional(),
     maxDevices: z.number().int().min(1).max(500).optional(),
     note: z.string().trim().max(80).optional(),
+    /** Areas it works in. Empty means everywhere. */
+    areaIds: z.array(z.string().max(64)).max(50).default([]),
+    /** A code people can remember, for an event. */
+    text: z.string().transform(normalizeCode).pipe(z.string().regex(/^[A-Z0-9]{6,20}$/, "Use 6 to 20 letters and numbers")).optional(),
   })
+  .refine((b) => !b.text || b.kind === "SHARED", { message: "Only a shared code can have its own text" })
   .refine((b) => b.kind === "GUEST" || b.validUntil, { message: "A shared code needs an end date" })
   .refine((b) => !b.validFrom || !b.validUntil || b.validUntil > b.validFrom, { message: "The end must be after the start" })
   .refine((b) => b.kind === "GUEST" || b.count === 1, { message: "Create shared codes one at a time" });
@@ -52,8 +57,6 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
   app.post("/api/wifi/plans", it, async (req, reply) => {
     const parsed = planBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    if(parsed.data.isFreePlan && parsed.data.active===false && (await portalSettings(app)).networkDesigns?.some(d=>d.access==="terms"))
-      return reply.badRequest("A network requires an active free plan");
     const plan = await app.wifi.createPlan(parsed.data);
     if (plan.isFreePlan) await clearOtherFree(plan.id);
     app.reconciler.kick();
@@ -65,13 +68,11 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const old=await app.wifi.getPlan(id(req));
     if (!old) return notFound(reply, "Plan");
-    const updated={...old,...parsed.data};
-    const settings=await portalSettings(app);
-    if(settings.networkDesigns?.some(d=>d.access==="room") && settings.roomPlanId===old.id && !updated.active)
-      return reply.badRequest("A network requires this room plan");
-    if(settings.networkDesigns?.some(d=>d.access==="terms") &&
-      ((old.isFreePlan && !updated.isFreePlan) || (updated.isFreePlan && !updated.active)))
-      return reply.badRequest("A network requires an active free plan");
+    const updated = { ...old, ...parsed.data }, areas = await app.wifi.areas();
+    const needs = !updated.active && areas.find((a) => a.freePlanId === old.id || a.roomPlanIds.includes(old.id) || a.password?.planId === old.id || a.vip.some((v) => v.planId === old.id));
+    if (needs) return reply.badRequest(`${needs.name} uses this plan. Change that area first.`);
+    const free = areas.find((a) => a.methods.includes("terms") && !a.freePlanId);
+    if (free && ((old.isFreePlan && !updated.isFreePlan) || (updated.isFreePlan && !updated.active))) return reply.badRequest(`${free.name} needs a free plan that is on.`);
     const plan = await app.wifi.updatePlan(id(req), parsed.data);
     if (parsed.data.isFreePlan) await clearOtherFree(plan.id);
     app.reconciler.kick();
@@ -82,16 +83,18 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
   app.post("/api/wifi/codes", desk, async (req, reply) => {
     const parsed = codeBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    const { count, ...data } = parsed.data;
+    const { count, text, ...data } = parsed.data, areas = await app.wifi.areas();
+    if (data.areaIds.some((a) => !areas.some((v) => v.id === a))) return reply.badRequest("Choose areas that exist");
     if (!(await app.wifi.getPlan(data.planId))) return reply.badRequest("Choose a plan that exists");
     for (let attempt = 0; attempt < 5; attempt++) {
-      const texts = new Set<string>();
+      const texts = new Set<string>(text ? [text] : []);
       while (texts.size < count) texts.add(generateCode());
       try {
         const codes = await app.wifi.createCodes([...texts], { ...data, createdBy: req.account!.username });
         return reply.code(201).send(codes);
       } catch (error) {
         if (!(error instanceof DuplicateCodeError)) throw error;
+        if (text) return reply.conflict("That code is already in use. Choose another.");
       }
     }
     return reply.conflict("Couldn't generate unique codes. Try again.");
@@ -253,21 +256,6 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
     if (next.methodTerms && !next.termsText.trim()) return reply.badRequest("Enter terms of use for free access");
     if (next.methodTerms && !next.methodCode && !next.methodRoom && !(await app.wifi.freePlan())?.active) {
       return reply.badRequest("Activate a free plan or keep another sign-in option available");
-    }
-    if (parsed.data.networkDesigns?.some((d) => d.network)) {
-      const networks = await readGuestNetworks(networkConfigSocketPath).catch(() => null);
-      if (!networks) return reply.badGateway("The network settings can't be read right now. Try again shortly.");
-      // Pages saved earlier may outlive their network, but a page can't be newly bound to one that isn't there.
-      const before = (await portalSettings(app)).networkDesigns ?? [];
-      const missing = parsed.data.networkDesigns.find((d) => d.network && !networks.some((n) => n.id === d.network) && !before.some((b) => b.network === d.network));
-      if (missing) return reply.badRequest("Choose a guest network that exists for " + missing.networkName);
-      for (const d of parsed.data.networkDesigns) d.subnet = networks.find((n) => n.id === d.network)?.subnet ?? d.subnet;
-      const rows = parsed.data.networkDesigns.map((d) => d.subnet);
-      if (new Set(rows).size !== rows.length) return reply.badRequest("Use one page per network");
-    }
-    if (next.networkDesigns?.length) {
-      const disabled=unavailableNetwork(next,!!(await app.wifi.freePlan())?.active);
-      if(disabled)return reply.badRequest("Choose an available sign-in option for "+disabled.subnet);
     }
     await app.wifi.savePortalSettings(parsed.data);
     return portalSettings(app);

@@ -2,7 +2,7 @@
 
 ## Gateway and ports
 
-Open **Management → Network** for ports, networks, DHCP, DNS and routes, and **Security** for policies, NAT, SD-WAN and VPN. Edits collect in one bar at the bottom of the page. **Review** lists each change in plain words before you apply it. Keep the management path available while confirming an appliance change. The existing trial and automatic revert workflow covers the new fields. Localhost uses the simulator. Its preview does not configure the host network.
+Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for policies, NAT, SD-WAN and VPN. Edits collect in one bar at the bottom of the page. **Review** lists each change in plain words before you apply it. Keep the management path available while confirming an appliance change. The existing trial and automatic revert workflow covers the new fields. Localhost uses the simulator. Its preview does not configure the host network.
 
 - Each LAN, management and IPTV access network and each tagged IPTV network can have a separate DHCP pool and lease. Only enable a pool if this appliance should serve DHCP on that segment. The first usable address belongs to the gateway. A VLAN can carry a guest, private or TV network. A private VLAN takes the options of any other network.
 - Each Guest Wi-Fi interface has a separate dnsmasq scope. Customising its range and lease leaves one DHCP owner. When customisation is off, automatic guest DHCP remains enabled. Deploy the matching portal service and network service together.
@@ -16,7 +16,7 @@ Open **Management → Network** for ports, networks, DHCP, DNS and routes, and *
 - **Export** saves the active gateway settings as a file. **Import** checks a file on the gateway and opens it as unsaved edits for review. Nothing is applied until you apply it. The file must list the same physical ports. It holds network addresses, so store it safely.
 - **Websites guests can open before sign-in** lists up to 64 names per guest port, such as a payment page. Each name includes its subdomains. The gateway learns addresses from its own DNS answers and opens TCP 443 only, never private addresses. Other sites on the same shared server become reachable too. Only names looked up through the gateway open.
 - **DNS** sets up to three DNS servers and points hotel names at servers inside the hotel. Changing it restarts the guest network for a few seconds, under the usual two-minute confirm or revert.
-- **DHCP options** (Management → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device.
+- **DHCP options** (Network → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device.
 - **Policies** are checked from top to bottom and the first match decides. Networks stay closed to each other unless a policy opens them.
 - **Source NAT** (Security → NAT and port forwarding) sends a network out from its own public address.
 - **SD-WAN** chooses which internet line a network or service uses. A rule can fall back to another line or never leave the chosen one. It needs two or more internet lines.

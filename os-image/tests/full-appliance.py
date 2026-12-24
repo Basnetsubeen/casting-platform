@@ -79,7 +79,7 @@ def six_port():
 def health():
     units = ("systemd-networkd systemd-resolved nftables ssh avahi-daemon docker "
              "ssh-host-keys lock-down-live-console "
-             "network-config-service device-manager portal-service pms-service security-service device-status iptv-probe iptv-hls "
+             "network-config-service device-manager portal-service pms-service security-service device-status iptv-probe iptv-hls headend-service "
              "dnsmasq casting-platform-load-images casting-platform casting-backup-control.socket "
              "portal-block casting-backup-request.path casting-restore-verify.path "
              "casting-monitor.timer casting-backup.timer casting-backup-health.timer").split()
@@ -128,6 +128,7 @@ def health():
         ("device-status/status.sock", "health"),
         ("iptv-probe/probe.sock", "results"),
         ("iptv-hls/hls.sock", "status"),
+        ("headend-service/headend.sock", "status"),
     ]:
         assert run("stat", "-Lc", "%a:%u", "/run/" + path) == "600:0"
         response = socket(path, route)

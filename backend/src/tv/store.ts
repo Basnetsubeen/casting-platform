@@ -1,3 +1,4 @@
+import { isOpen } from "../guest-services/orders.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { jsonOrNull } from "../prisma-json.js";
@@ -212,7 +213,7 @@ export class PrismaTvStore implements TvStore {
       l.kind === "VIDEO" || l.kind === "AUDIO"
         ? [{ id: l.id, name: l.name, kind: l.kind, items: l.itemIds.flatMap((id) => { const m = byId.get(id); return m?.uploaded ? [pub(m)] : []; }) }]
         : []);
-    return { menus, services, events, pages, gallery: media.filter((m) => m.type === "IMAGE").map(pub), announcements, playlists, documents: media.filter((m) => m.uploaded && m.type === "PDF").map(pub) };
+    return { menus: menus.map((m) => ({ ...m, open: isOpen(m, now) })), services, events, pages, gallery: media.filter((m) => m.type === "IMAGE").map(pub), announcements, playlists, documents: media.filter((m) => m.uploaded && m.type === "PDF").map(pub) };
   }
 
   async contentIds(): Promise<ContentIds> {

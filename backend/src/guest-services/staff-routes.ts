@@ -2,10 +2,10 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "../auth.js";
+import { message, messageFor } from "./messages.js";
 import { occupied } from "./occupied.js";
 import { setWake, validWakeTime, wakeState } from "./wake.js";
 
-const message = z.object({ title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(500) }).strict();
 const surveyBody = z.object({ title: z.string().trim().min(1).max(80),
   questions: z.array(z.string().trim().min(1).max(120)).min(1).max(5), isActive: z.boolean() }).strict();
 const DAY = 86_400_000;
@@ -62,7 +62,7 @@ export function registerGuestStaffRoutes(app: FastifyInstance, db: PrismaClient)
     const room = await db.room.findUnique({ where: { roomNumber: roomNo(req) } });
     if (!room || !occupied(room)) return reply.notFound("Room unavailable.");
     noStore(reply);
-    return db.roomMessage.create({ data: { roomId: room.id, ...body.data, sentBy: req.account!.username } });
+    return db.roomMessage.create({ data: messageFor(room, body.data, req.account!.username) });
   });
 
   app.post("/api/ops/messages/occupied", guests, async (req, reply) => {
@@ -70,7 +70,7 @@ export function registerGuestStaffRoutes(app: FastifyInstance, db: PrismaClient)
     if (!body.success) return reply.badRequest("Enter a title (up to 60 characters) and a message (up to 500).");
     const rooms = (await db.room.findMany({ where: { isActive: true } })).filter(occupied);
     if (!rooms.length) return reply.conflict("No occupied rooms.");
-    await db.roomMessage.createMany({ data: rooms.map(r => ({ roomId: r.id, ...body.data, sentBy: req.account!.username })) });
+    await db.roomMessage.createMany({ data: rooms.map(r => messageFor(r, body.data, req.account!.username)) });
     noStore(reply);
     return { sent: rooms.length };
   });

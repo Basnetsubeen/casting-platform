@@ -1,19 +1,22 @@
 #!/bin/bash
 # Real traffic through the real engine, service and units, in a container that acts as the gateway.
 # Guest and office networks reach a small "internet" through it. Needs Docker; downloads the current threat rules.
-#   npm run build && bash test/packets.sh [apps|threats|speed]
+#   npm run build && bash test/packets.sh [apps|threats|tls|files|speed|tls-speed]
 set -eu
 cd "$(dirname "$0")/.."
 docker build -q --target test -t security-packets engine >/dev/null
 boxes=()
 trap 'docker stop -t 5 "${boxes[@]}" >/dev/null' EXIT
 part() { docker exec "$1" timeout 180 bash /opt/security-service/test/packets/run.sh "$2" | sed "s/^/[$2] /"; }
-parts=(${1:-apps threats})
+parts=(${1:-apps threats tls files})
 for name in "${parts[@]}"; do
   boxes+=("$(docker run -d --rm --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v "$PWD:/opt/security-service:ro" security-packets)")
 done
 set -o pipefail
-jobs=(); status=0
-for i in "${!parts[@]}"; do part "${boxes[$i]}" "${parts[$i]}" & jobs+=($!); done
-for job in "${jobs[@]}"; do wait "$job" || status=1; done
+# The engine needs about 1 GB with every threat rule, so only "apps", which loads none, runs beside another part.
+beside=; status=0
+for i in "${!parts[@]}"; do
+  if [ "${parts[$i]}" = apps ] && [ ${#parts[@]} -gt 1 ]; then part "${boxes[$i]}" apps & beside=$!; else part "${boxes[$i]}" "${parts[$i]}" || status=1; fi
+done
+[ -z "$beside" ] || wait "$beside" || status=1
 exit $status

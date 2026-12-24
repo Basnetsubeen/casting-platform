@@ -19,7 +19,6 @@ import MediaLibraryPanel from "../media/MediaLibraryPanel";
 import AssignmentsPanel from "../tv/AssignmentsPanel";
 import TvHomePanel from "../tv/TvHomePanel";
 import { UNSAVED } from "../tv/types";
-import PortalDesignPanel from "../wifi/PortalDesignPanel";
 
 type P = { token: string };
 const when = (v: string) => new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -27,7 +26,6 @@ const when = (v: string) => new Date(v).toLocaleString([], { dateStyle: "medium"
 export const CastingPage = ({ token }: P) => <LandingEditor backendUrl={backendUrl} token={token} />;
 export const Guests = ({ token }: P) => <RoomGuestEditor backendUrl={backendUrl} token={token} />;
 export const Channels = () => <div className="op-iptv"><IptvPanel /></div>;
-export const Portals = () => <div className="portal-studio"><PortalDesignPanel /></div>;
 export function Assignments({ token }: P) {
   return <AssignmentsPanel token={token} canViewDevices={useCmsAuth().can("devices.view")} />;
 }

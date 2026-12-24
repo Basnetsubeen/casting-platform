@@ -1,0 +1,16 @@
+.lobby { position: fixed; inset: 0; overflow: hidden; background: #14161a; color: #fff; font-family: "DM Sans", system-ui, sans-serif; cursor: none; }
+.lobby-item { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; animation: lobby-in 0.6s ease-out; }
+@keyframes lobby-in { from { opacity: 0; } }
+.lobby-foot { position: absolute; inset: auto 0 0; display: flex; align-items: center; gap: 48px; min-height: 96px; padding: 0 64px; background: rgba(20, 22, 26, 0.86); font-size: 40px; }
+.lobby-foot time { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lobby-ticker { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
+.lobby-ticker span { display: inline-block; padding-left: 100%; animation: lobby-move linear infinite; }
+@keyframes lobby-move { to { transform: translateX(-100%); } }
+.lobby-alert { display: grid; place-items: center; background: #8c1d18; }
+.lobby-alert p { margin: 0; max-width: 20ch; font-size: clamp(48px, 7vw, 128px); line-height: 1.15; font-weight: 500; text-align: center; text-wrap: balance; }
+.lobby-wait { display: grid; place-items: center; height: 100%; margin: 0; font-size: 40px; }
+@media (prefers-reduced-motion: reduce) {
+  .lobby-item { animation: none; }
+  .lobby-ticker { white-space: normal; }
+  .lobby-ticker span { padding-left: 0; animation: none; }
+}

@@ -59,7 +59,7 @@ check() {
   if systemctl is-failed --quiet casting-monitor.service; then return 1; fi
   if systemctl is-failed --quiet casting-backup-health.service; then return 1; fi
   for service in containerd casting-platform-load-images casting-platform docker network-config-service portal-service device-manager \
-    iptv-probe iptv-hls pms-service security-service device-status dnsmasq nftables ssh systemd-networkd systemd-resolved \
+    iptv-probe iptv-hls headend-service pms-service security-service device-status dnsmasq nftables ssh systemd-networkd systemd-resolved \
     avahi-daemon casting-monitor.timer casting-backup.timer casting-backup-health.timer casting-backup-control.socket; do
     systemctl is-active --quiet "$service" || return 1
   done
@@ -71,6 +71,7 @@ check() {
   request --unix-socket /run/device-status/status.sock http://localhost/health | grep -q '"ok":true' || return 1
   request --unix-socket /run/iptv-probe/probe.sock http://localhost/results >/dev/null || return 1
   request --unix-socket /run/iptv-hls/hls.sock http://localhost/status >/dev/null || return 1
+  request --unix-socket /run/headend-service/headend.sock http://localhost/status >/dev/null || return 1
   request http://127.0.0.1:4000/api/services >/dev/null || return 1
   request http://127.0.0.1:4100/health | grep -q '"ok":true' || return 1
   request http://127.0.0.1:3000/casting-api/health | grep -q '"ok":true' || return 1
@@ -92,10 +93,10 @@ while (( SECONDS < deadline )); do
     systemctl --no-block start casting-platform.service || true
     requeued=1
   fi
-  if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe network-config-service portal-service device-manager pms-service security-service device-status; then
+  if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe headend-service network-config-service portal-service device-manager pms-service security-service device-status; then
     # Allow the normal systemd restart interval before treating a failure as terminal.
     sleep 10
-    if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe network-config-service portal-service device-manager pms-service security-service device-status; then
+    if systemctl is-failed --quiet casting-platform-load-images casting-platform iptv-hls iptv-probe headend-service network-config-service portal-service device-manager pms-service security-service device-status; then
       break
     fi
   fi

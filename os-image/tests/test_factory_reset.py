@@ -35,7 +35,7 @@ class FactoryReset(unittest.TestCase):
     def test_runs_before_anything_opens_the_files(self):
         unit = (ROOT / "device-status/deploy/casting-factory-reset.service").read_text()
         before = {name for line in unit.splitlines() if line.startswith("Before=") for name in line[7:].split()}
-        for name in ["docker", "containerd", "network-config-service", "portal-service", "pms-service", "device-manager", "security-service", "device-status"]:
+        for name in ["docker", "containerd", "network-config-service", "portal-service", "pms-service", "device-manager", "security-service", "headend-service", "device-status"]:
             self.assertIn(name + ".service", before)
 
 

@@ -13,6 +13,8 @@ Multi-tenant hospitality TV management system for guest casting, IPTV, and in-ro
 - `casting-proxy`: HTTP discovery for authenticated room sessions, with an optional isolated demo responder.
 - `device-manager`: host service that monitors and controls in-room TVs and Cast dongles
   (Chromecast, Android/Google TV; Samsung, LG and Philips monitored), with the `hotelctl` CLI.
+- `headend-service`: host service that turns tuner and network signals into channels, with backup sources. See [`docs/HEADEND.md`](docs/HEADEND.md).
+- `security-service`: host service for app control, threat blocking and SSL inspection. See [`docs/SECURITY_GATEWAY.md`](docs/SECURITY_GATEWAY.md).
 - `portal-service`: host service for guest Wi-Fi on the hotspot port: captive portal blocking,
   DHCP, per-device speed limits and usage counters; plans, access codes and portal design live in the console.
 
@@ -90,7 +92,7 @@ Deploy the updated web client with the backend. Refresh existing pairing pages. 
 
 ## Hotel service monitoring
 
-Open **Management → Service monitor** at `/management/monitor`. The property API checks every 30 seconds even when the console is closed. On a development machine without the host watchdog the page says **Monitoring only**. Unconnected integrations are unverified. A published channel with no recent signal reading creates a coverage warning. It does not prove that the channel is off air.
+Open **System → Service monitor** at `/system/monitor`. The property API checks every 30 seconds even when the console is closed. On a development machine without the host watchdog the page says **Monitoring only**. Unconnected integrations are unverified. A published channel with no recent signal reading creates a coverage warning. It does not prove that the channel is off air.
 
 - Alerts appear across the property console for accounts with `system.view`. Opt in to **Browser alerts** per workstation for desktop notifications while signed in. Background tab suspension and browser permission settings can delay or block them. No guest data is included in notification text.
 - Staff with `devices.control` or `config.manage` can acknowledge an incident. The API records the signed-in username and time, with a separate audit event. Acknowledgement removes the prompt and leaves the fault open. A return within ten minutes reopens the same incident and requires a new acknowledgement. The console shows the last 40 resolutions. Cleared incidents expire after 90 days.
@@ -101,7 +103,7 @@ Open **Management → Service monitor** at `/management/monitor`. The property A
 
 ### Email alerts
 
-An Administrator sets these up under **Management → Alert email**: hotel name, mail server, From address and up to ten recipients. Use **Send test email** after saving. Emails stay off until all four are filled in.
+An Administrator sets these up under **System → Alert email**: hotel name, mail server, From address and up to ten recipients. Use **Send test email** after saving. Emails stay off until all four are filled in.
 
 - An alert is emailed once it has lasted the chosen time (five minutes by default) and nobody has acknowledged it. Alerts due within a minute of each other share one email.
 - One "Resolved" email follows about ten minutes after the fault clears. A fault that returns inside that window is the same alert and sends nothing new.

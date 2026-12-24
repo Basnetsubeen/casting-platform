@@ -75,7 +75,7 @@ export function tvSteps({ devices, roomClass, overrides, classes, channels, stal
   const live = channels?.filter((c) => c.isActive), bad = live?.filter((c) => channelState(c) === "unhealthy"), blind = live?.filter((c) => channelState(c) === "unchecked");
   return inOrder([
     tvs.length ? { id: "tv", label: "The room has a TV", ok: true, detail: names(tvs) }
-      : { id: "tv", label: "The room has a TV", ok: false, detail: "No TV is set to this room.", hint: "Add it by serial number or address, then give it this room number.", href: "/management/setup", link: "Device setup" },
+      : { id: "tv", label: "The room has a TV", ok: false, detail: "No TV is set to this room.", hint: "Add it by serial number or address, then give it this room number.", href: "/rooms/setup", link: "Device setup" },
     network(tvs),
     control(tvs),
     { id: "screen", label: "Its screen design is published", ...(!classes ? { ok: null, detail: "Your role can’t see classes." }

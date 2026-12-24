@@ -887,3 +887,43 @@
     transition: none !important;
   }
 }
+.suite .dish {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 0.7em 0;
+}
+.suite .dish-price {
+  font-variant-numeric: tabular-nums;
+}
+.suite .qty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.suite .qty button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.suite .qty output {
+  min-width: 1.4em;
+  text-align: center;
+}
+.suite .basket {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 12px;
+  margin: auto -28px 0;
+  padding: 18px 28px;
+  background: #29231f;
+  border-top: 1px solid var(--edge);
+}
+.suite .basket label {
+  display: grid;
+  gap: 6px;
+}

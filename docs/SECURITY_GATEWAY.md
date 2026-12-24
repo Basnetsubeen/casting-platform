@@ -11,6 +11,11 @@ App control and threat blocking for every network that reaches the internet thro
 | Threats, report only | Lists attacks and devices that behave as if infected. Blocks nothing. Start here for a week |
 | Threats, block | Also stops traffic that matches a serious threat rule |
 | Isolate a device | Cuts one device off the internet for a set time. It can be automatic for serious, high-confidence signs of infection (60 minutes) |
+| SSL inspection | Reads inside encrypted connections on hotel-owned networks. See below |
+| Signatures | Changes what one signature or a whole category does |
+| Downloads | Stops chosen file types on each network: programs, scripts, Office files with macros, archives, disk images, Android apps |
+| Live traffic | What each network uses now and over the last week, by app |
+| Log export | Sends threats, alerts and staff changes to the hotel's own log server as JSON or CEF, over TLS, TCP or UDP |
 | If inspection stops | Internet continues, which is the default, or stops |
 
 The page shows app totals for each network, never which device used an app. Threat reports name the device, because staff must be able to find it. They are kept for 7 days on the appliance.
@@ -24,6 +29,19 @@ It needs no port of its own. The firewall sends the start of each internet conne
 - Threat rules come from the [ET Open set](https://rules.emergingthreats.net/open/suricata-7.0.3/LICENSE) once a day over HTTPS. Only BSD-licensed rules are used. Rules that write files, run scripts or use address lists from other sources are left out.
 - The service monitor shows **Traffic security**. Off and starting show as unknown, never healthy.
 
+## SSL inspection
+
+Off until staff choose a network. The hotel gets its own certificate authority, and every device on that network must install its certificate. Without it, sites show a warning.
+
+- **Guest and TV networks can never be opened.** The service refuses, whatever the console sends.
+- Sites can be left closed, such as banking and health. Apps that accept only their own certificate stay closed.
+- QUIC is refused on an opened network, so browsers fall back to a connection that can be read.
+- The opened traffic then goes through the same signatures, app rules and download rules.
+
+Limits: IPv4 only. A client that speaks only HTTP/2 is read, but gets no block page and no match by file name. A device could claim the name of a closed site to stay closed. A hotel can't upload its own authority or write its own signatures yet.
+
+Log export over UDP can lose messages, and TCP can lose the last few when the link drops. An alert that reopens is not sent again.
+
 ## How leading firewalls do it
 
 From public documentation only. No vendor firmware was taken apart.
@@ -31,15 +49,15 @@ From public documentation only. No vendor firmware was taken apart.
 | Product | Method | Here |
 |---|---|---|
 | [Palo Alto App-ID](https://docs.paloaltonetworks.com/ngfw/administration/app-id/app-id-overview) | Signatures, optional decryption, decoders, then behaviour. Unknown traffic is its own category | Names and protocol detection. An allow-only network refuses unknown traffic |
-| [FortiGate](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/505842) | Certificate inspection reads the start of an encrypted connection. Deep inspection decrypts with a certificate installed on each device | The first method only. Guests' own devices must not get such a certificate |
+| [FortiGate](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/505842) | Certificate inspection reads the start of an encrypted connection. Deep inspection decrypts with a certificate installed on each device | Both. Deep inspection is for hotel-owned networks only, because guests' own devices must not get such a certificate |
 | [Juniper Encrypted Traffic Insights](https://www.juniper.net/documentation/us/en/software/atp-cloud/atp-cloud-admin-guide/topics/concept/atp-cloud-encrypted-traffic-insights-overview.html) | Finds threats from certificates and connection patterns, without decrypting | Threat rules that match certificates and names. No connection scoring |
 | [Meraki MX250](https://documentation.meraki.com/SASE_and_SD-WAN/MX/Product_Information/Overviews_and_Datasheets/MX250_Datasheet) | Its own detection and prevention rules, managed from the cloud | Suricata, managed from the hotel console |
 
 ## Limits
 
-- It cannot read inside encrypted traffic, which is most of it. No product can without a certificate on the device.
+- On guest and TV networks it cannot read inside encrypted traffic, which is most of it. No product can without a certificate on the device.
 - VPNs, private DNS and Encrypted Client Hello hide names. **Hidden traffic** can be blocked, but that also breaks honest uses.
-- No product blocks every risk. This does not replace protection software on staff computers, such as Microsoft Defender, or a central log system such as Microsoft Sentinel. It has no connection to either yet.
+- No product blocks every risk. This does not replace protection software on staff computers, such as Microsoft Defender, or a central log system such as Microsoft Sentinel. **Log export** can feed one. Delivery to a real TLS log server has not been tried.
 - Traffic between devices on the same network does not cross the gateway, so it is not seen.
 - Apps change their names. The list in `security-service/src/catalog.ts` needs upkeep.
 - New rules apply to new connections. A video that is already playing continues.
@@ -53,4 +71,4 @@ cd security-service && npm test && npm run build && bash test/packets.sh
 
 `packets.sh` runs the real units on systemd in two containers and sends real traffic through them: TLS, QUIC, HTTP, hidden names, look-alike names, attacks, an engine crash, service restarts and automatic isolation. All 52 checks passed on 2026-12-23 with 26,754 threat rules. The engine used 719 MB.
 
-`bash test/packets.sh speed` measures throughput. Results and sizing are in [HARDWARE.md](HARDWARE.md).
+`bash test/packets.sh speed` measures throughput, and `tls-speed` measures SSL inspection. Results and sizing are in [HARDWARE.md](HARDWARE.md).

@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # network-config-service replaces /etc/nftables.conf by rename, which needs a writable /etc.
 PROTECT = {"network-config-service": "yes"}
-SERVICES = ["device-manager", "device-status", "iptv-hls", "iptv-probe", "network-config-service", "pms-service", "portal-service",
+SERVICES = ["device-manager", "device-status", "headend-service", "iptv-hls", "iptv-probe", "network-config-service", "pms-service", "portal-service",
             "security-service"]
 
 
@@ -28,6 +28,16 @@ class ServiceSandbox(unittest.TestCase):
                         "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "PrivateDevices=yes"):
             with self.subTest(setting=setting):
                 self.assertIn(setting, lines)
+
+    def test_ssl_inspection_has_no_privileges_and_its_key_is_not_in_the_unit(self):
+        text = (ROOT / "security-service/deploy/security-tls.service").read_text()
+        for setting in ("User=security-tls", "CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict",
+                        "ProtectHome=yes", "PrivateTmp=yes", "PrivateDevices=yes"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, text.splitlines())
+        self.assertNotIn("ca.key", text)
+        # Reachable only through this computer's own firewall.
+        self.assertIn("ListenStream=127.0.0.1:9443", (ROOT / "security-service/deploy/security-tls.socket").read_text())
 
 
 if __name__ == "__main__":

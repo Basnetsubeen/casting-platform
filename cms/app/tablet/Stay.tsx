@@ -1,5 +1,6 @@
 "use client";
 
+import { Dining, money, ORDER_STATE, type Menu, type Order } from "./Dining";
 import { useEffect, useRef, useState } from "react";
 import {
   AlarmClock,
@@ -74,7 +75,9 @@ export type Snapshot = {
   features?: {cast:boolean;tv:boolean;radio:boolean};
   pairingHost?: string | null;
   pairingCode?: string | null;
-  menus: { name: string; category: string; items: { name: string; price?: string; description?: string }[] }[];
+  menus: Menu[];
+  orders?: Order[];
+  currency?: string | null;
   announcements: { title: string; message: string }[];
   services: { name: string; description?: string; phoneNumber?: string; hours?: string }[];
   channels: { name: string; number: number; kind: string }[];
@@ -351,7 +354,25 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   );
   const activity = (
     <>
-      {!data.requests.length && <p>Requests you send to the hotel will appear here.</p>}
+      {!data.requests.length && !data.orders?.length && <p>Requests you send to the hotel will appear here.</p>}
+      {data.orders?.map((o) => (
+        <article className="activity" key={o.id}>
+          {o.state === "DELIVERED" ? <Check /> : <Utensils />}
+          <div>
+            <h3>{o.lines.map((l) => (l.qty > 1 ? l.qty + " × " : "") + l.name).join(", ")}</h3>
+            <p>
+              {ORDER_STATE[o.state]}
+              {["NEW", "PREPARING"].includes(o.state) && ", ready about " + timeLabel(o.dueAt)}. {money(o.totalCents, o.currency)}
+              {o.state === "CANCELLED" ? ", not charged." : " on the room bill."}
+            </p>
+          </div>
+          {o.state === "NEW" && (
+            <button aria-label={"Cancel order " + o.number} disabled={busy} onClick={() => send({ type: "cancel-order", id: o.id }, "Order cancelled")}>
+              Cancel
+            </button>
+          )}
+        </article>
+      ))}
       {data.requests.map((r) => (
         <article className="activity" key={r.id}>
           {r.doneAt ? <Check /> : <Clock3 />}
@@ -859,21 +880,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           )}
           {(screen === "Dining" || screen === "Wine cellar") && (
             <>
-              {!menus.length && <p>Ask the team about today’s menu.</p>}
-              {menus.map((m, i) => (
-                <article key={i}>
-                  <h3>{m.name}</h3>
-                  {m.items.map((item, j) => (
-                    <p key={j}>
-                      <strong>
-                        {item.name} {item.price}
-                      </strong>
-                      <br />
-                      {item.description}
-                    </p>
-                  ))}
-                </article>
-              ))}
+              <Dining menus={menus} currency={data.currency ?? null} busy={busy} onOrder={send} />
               {offered("Dining assistance") && request("Dining assistance")}
             </>
           )}

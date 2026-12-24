@@ -4,6 +4,7 @@ import { entryFor } from "../utils/entry";
 describe("entryFor", () => {
   it("sends phone pages to a device-width viewport", () => {
     expect(entryFor("?view=live")).toEqual({ page: "live", phoneViewport: true });
+    expect(entryFor("?view=screen")).toEqual({ page: "screen", phoneViewport: false });
     expect(entryFor("?view=portal")).toEqual({ page: "portal", phoneViewport: true });
     expect(entryFor("?pair=1")).toEqual({ page: "app", phoneViewport: true });
   });

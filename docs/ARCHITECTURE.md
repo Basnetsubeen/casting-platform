@@ -15,7 +15,8 @@ Guest phone / TV / iPad          Staff browser
                Postgres   Unix sockets under /run
                              |
    network-config-service, device-manager, portal-service,
-   security-service, device-status, pms-service, iptv-probe, iptv-hls
+   security-service, device-status, pms-service,
+   headend-service, iptv-probe, iptv-hls
 ```
 
 ## Parts
@@ -29,9 +30,10 @@ Guest phone / TV / iPad          Staff browser
 | `device-manager` | Host | Fastify 5 | [Sets up](DEVICE_SETUP.md), monitors and controls TVs and Cast dongles; `hotelctl` CLI |
 | `network-config-service` | Host, root | Fastify 5, nftables, networkd | Port roles, VLANs, DHCP on them, policies, NAT, SD-WAN, VPN |
 | `portal-service` | Host | Fastify 5 | Captive portal, DHCP, speed limits, usage |
-| `security-service` | Host, root | Fastify 5, Suricata 8 | [App control, threat blocking, device isolation](SECURITY_GATEWAY.md) |
+| `security-service` | Host, root | Fastify 5, Suricata 8 | [App control, threat blocking, device isolation](SECURITY_GATEWAY.md). `security-tls` opens encrypted traffic on hotel-owned networks, as its own user |
 | `device-status` | Host, root | Fastify 5 | [Status light, port checks, console menu, management page and reset button](DEVICE_STATUS.md) |
 | `pms-service` | Host | Fastify 5 | PMS adapters |
+| `headend-service` | Host | Fastify 5, DVBlast | [Tuners, channel scan, backup sources and output to the TVs](HEADEND.md) |
 | `iptv-probe` | Host | Fastify 5 | Channel signal checks |
 | `iptv-hls` | Host | Fastify 5, FFmpeg | Multicast to HLS, conversion, failover |
 | `os-image` | Build | Debian live-build, RAUC | Appliance image, watchdog, recovery |

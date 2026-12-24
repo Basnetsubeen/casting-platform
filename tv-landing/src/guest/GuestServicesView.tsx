@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { isBack } from "../utils/mediaUrl";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import type { RoomCommand, RoomState } from "./roomTv";
 import { SetupTvView } from "./SetupTvView";
+import { useRemoteRows } from "./useRemoteRows";
 import { useRoomState } from "./useRoomState";
 import "./guest.css";
 
@@ -85,8 +86,6 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
   const [minute, setMinute] = useState(callAt?.getMinutes() ?? 0);
   const root = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
-  const latest = useRef({ confirm });
-  latest.current = { confirm };
 
   const run = async (command: RoomCommand, onOk?: () => void) => {
     if (busy.current) return;
@@ -98,42 +97,7 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
     else onOk?.();
   };
 
-  // Remote navigation: Up/Down between rows, Left/Right within a row, OK presses. Bubble phase, so the room overlay wins.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.startsWith("Arrow")) setError(null);
-      if (e.defaultPrevented) return;
-      if (isBack(e.key) || e.key === "Back") {
-        e.preventDefault();
-        if (latest.current.confirm) setConfirm(null);
-        else document.querySelector<HTMLAnchorElement>("a.tv-sub-back")?.click();
-        return;
-      }
-      const all = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
-      if (!all.length) return;
-      const rows: HTMLElement[][] = [];
-      all.forEach((el, i) => (i && all[i - 1].dataset.row === el.dataset.row ? rows[rows.length - 1].push(el) : rows.push([el])));
-      const active = document.activeElement as HTMLElement;
-      const r = rows.findIndex((row) => row.includes(active));
-      const c = r < 0 ? 0 : rows[r].indexOf(active);
-      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        const next = r < 0 ? rows[0] : rows[r + (e.key === "ArrowUp" ? -1 : 1)];
-        next?.[Math.min(c, next.length - 1)].focus();
-      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        (r < 0 ? rows[0][0] : rows[r][c + (e.key === "ArrowLeft" ? -1 : 1)])?.focus();
-      } else if (["Enter", "Select", "OK"].includes(e.key)) {
-        if (!e.repeat && r >= 0 && active.tagName === "BUTTON") active.click();
-      } else return;
-      e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // Keep the remote's focus inside the screen as sections appear and disappear.
-  useEffect(() => {
-    if (root.current && !root.current.contains(document.activeElement)) (root.current.querySelector<HTMLElement>("[data-autofocus]") ?? root.current.querySelector<HTMLElement>("[data-row]"))?.focus();
-  });
+  useRemoteRows(root, () => { if (!confirm) return false; setConfirm(null); return true; }, () => setError(null));
 
   if (setup) return <SetupTvView onDone={() => setSetup(false)} onCancel={() => setSetup(false)} />;
 

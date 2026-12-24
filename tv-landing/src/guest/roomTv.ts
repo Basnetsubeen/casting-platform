@@ -13,10 +13,15 @@ export type RoomState = {
   messages: { id: string; title: string; body: string; sentAt: string }[];
   wakeUp: { at: string; snoozedUntil: string | null; answeredAt: string | null; state: "upcoming" | "ringing" | "answered" | "missed" } | null;
   survey: { id: string; title: string; questions: string[] } | null;
+  /** This stay's orders, newest first. Missing from a backend that hasn't been upgraded. */
+  orders?: { id: string; number: number; lines: { name: string; qty: number }[]; totalCents: number; currency: string; state: "NEW" | "PREPARING" | "ON_THE_WAY" | "DELIVERED" | "CANCELLED"; createdAt: string; dueAt: string }[];
+  currency?: string | null;
 };
 
 /** Mirrors the command union POST /api/tv/room/actions accepts. */
 export type RoomCommand =
+  | { type: "order"; lines: { id: string; qty: number }[]; totalCents: number }
+  | { type: "cancel-order"; id: string }
   | { type: "request"; optionId: string }
   | { type: "cancel"; id: string }
   | { type: "read"; id: string }

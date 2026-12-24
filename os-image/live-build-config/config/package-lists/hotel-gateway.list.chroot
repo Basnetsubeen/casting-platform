@@ -31,6 +31,7 @@
 docker-compose
 docker.io
 nftables
+conntrack
 avahi-daemon
 openssh-server
 nodejs
@@ -72,6 +73,11 @@ intel-media-va-driver-non-free
 i965-va-driver
 mesa-va-drivers
 vainfo
+
+# headend-service receives aerial, cable and satellite TV. Some tuner cards also need firmware from their maker.
+dvblast
+dvb-tools
+firmware-misc-nonfree
 
 # A/B slots use the Debian updater service, verity bundle reader and GRUB environment tool.
 rauc

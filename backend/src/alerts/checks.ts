@@ -14,7 +14,7 @@ const labels: Record<string, string> = {
   "casting-proxy": "Cast discovery", "network-config-service": "Gateway controller",
   "device-manager": "Device manager", "portal-service": "Guest Wi-Fi",
   "security-service": "Traffic security", "device-status": "Device and ports",
-  "iptv-probe": "IPTV signal checks", "iptv-hls": "TV streaming", "pms-service": "Property system",
+  "iptv-probe": "IPTV signal checks", "iptv-hls": "TV streaming", "headend-service": "TV headend", "pms-service": "Property system",
   backend: "Property API", cms: "Staff console", "tv-landing": "TV home",
   dnsmasq: "DHCP and DNS", nftables: "Firewall service", "systemd-networkd": "Network manager",
 };
@@ -72,6 +72,8 @@ const checks: Record<string, z.ZodTypeAny> = {
     infected: z.number(), rules: z.object({ error: z.string().nullable() }) }),
   "device-status": z.object({ problems: z.array(z.object({ id: z.string(), level: z.string(), what: z.string() })) }),
   "iptv-hls": streaming,
+  "headend-service": z.object({ engine: z.string().nullable(), sending: z.boolean(),
+    inputs: z.array(z.object({ state: z.string() })), services: z.array(z.object({ state: z.string(), on: z.enum(["main", "backup"]) })) }),
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
 };
 
@@ -114,6 +116,17 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       const own = (parsed.data as { problems: { id: string; level: string; what: string }[] }).problems.filter(p => /^(port:|heat:|internet$|disk$|memory$)/.test(p.id));
       if (own.length) return row(own.some(p => p.level !== "attention") ? "down" : "warning",
         own.slice(0, 3).map(p => p.what + ".").join(" ") + (own.length > 3 ? ` ${own.length - 3} more.` : "") + " Open Configuration, Device and ports.");
+    }
+    if (e.name === "headend-service") {
+      // Counts only: names and addresses stay on the headend page.
+      const { engine, sending, inputs, services } = parsed.data as { engine: string | null; sending: boolean; inputs: { state: string }[]; services: { state: string; on: string }[] };
+      const used = inputs.filter(i => i.state !== "off");
+      if (!used.length) return row("unknown", "No TV signals are set up");
+      if (!engine) return row("down", "The TV receiver program is missing. Reinstall the appliance release.");
+      if (services.length && !sending) return row("down", "The port to the TVs is down, so no channels are being sent.");
+      const lost = used.filter(i => i.state !== "ok" && i.state !== "starting").length, off = services.filter(s => s.state !== "ok").length, spare = services.filter(s => s.state === "ok" && s.on === "backup").length;
+      const parts = [lost && `${lost} of ${used.length} ${used.length === 1 ? "signal has" : "signals have"} no picture.`, off && `${off} ${off === 1 ? "channel is" : "channels are"} off air.`, spare && `${spare} ${spare === 1 ? "channel is" : "channels are"} on a backup signal.`].filter(Boolean);
+      if (parts.length) return row(off && off === services.length ? "down" : "warning", parts.join(" ") + " Open TV and IPTV, Headend.");
     }
     if (e.name === "iptv-hls") {
       // The channel list is internal. Report counts only, never multicast URLs.

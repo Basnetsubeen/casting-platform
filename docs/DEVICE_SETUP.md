@@ -4,7 +4,7 @@ Enter a TV or iPad before it arrives. When it joins the hotel's device network, 
 
 ## Set up a hotel once
 
-1. Open **Management → Device setup** and choose the networks (VLANs) your TVs and iPads use. Guest networks are refused. If a chosen network later becomes a guest network, or the guest settings can't be read, setup pauses and says so.
+1. Open **Rooms and devices → Device setup** and choose the networks (VLANs) your TVs and iPads use. Guest networks are refused. If a chosen network later becomes a guest network, or the guest settings can't be read, setup pauses and says so.
 2. For iPads, choose **Create key** and put the key in the hotel app's managed settings. See [ipad/README.md](../ipad/README.md#set-up-by-serial-number).
 
 The appliance must be the gateway for a device network, or devices must otherwise talk to it. It reads its own network table and does not scan.

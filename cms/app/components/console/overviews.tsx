@@ -13,8 +13,8 @@ import { useGateway, useLive } from "../gateway/GatewayProvider";
 import { lineState } from "../security/SdWan";
 import type { ClassOut } from "../tv/types";
 import type { SessionRow } from "../wifi/shared";
-import usePortalPages from "../wifi/usePortalPages";
-import { PageLinks, Tile, Trouble, usePoll } from "./bits";
+import type { Area, GuestNetwork, SignInPage } from "../wifi/shared";
+import { Tile, Trouble, usePoll } from "./bits";
 
 type P = { token: string };
 const still = { cursor: "default" };
@@ -34,7 +34,6 @@ export function CastingOverview({ token }: P) {
       {system && <Tile label="Phones paired" value={failed ? null : sessions.length} href="/casting/paired" note={new Set(sessions.map((s) => s.roomNumber)).size + " rooms"} />}
     </div>
     {see && <Trouble devices={cast} loaded={loaded} error={error} more="/casting/chromecasts?status=attention" />}
-    <PageLinks product="casting" />
     {system && <CastingInsights token={token} />}
   </>;
 }
@@ -59,7 +58,6 @@ export function TvOverview({ token }: P) {
     {see && <Trouble devices={tvs} loaded={loaded} error={error} more="/iptv/tvs?status=attention" />}
     {content && <Panel title="What each class reaches" action={<Link className="btn btn-sm" href="/iptv/assignments">Room assignments</Link>}><Table head={["Class", "Rooms", "State"]} empty={classes === null ? "Can’t be read right now." : classes ? "No classes yet." : "Loading…"}>
       {(classes ?? []).map((c) => <tr key={c.id} style={still}><td><strong>{c.name}</strong>{c.isDefault && <small className="cx-hint">Used by rooms without a class of their own</small>}</td><td>{c.rooms}</td><td><span className={"status " + (c.published ? c.hasDraft ? "status-degraded" : "status-online" : "")}>{c.published ? c.hasDraft ? "Published, with newer changes" : "Published" : "Not published"}</span></td></tr>)}</Table></Panel>}
-    <PageLinks product="iptv" />
   </>;
 }
 
@@ -80,29 +78,28 @@ export function RoomsOverview({ token }: P) {
     </div>
     {guests && <Panel title="Guest requests"><Table head={["Room", "Request", "Asked"]} empty={rooms === null ? "Can’t be read right now." : rooms ? "No requests waiting." : "Loading…"}>
       {open.slice(0, 10).map((q) => <tr key={q.id} style={still}><td><strong>{q.room}</strong></td><td>{q.title}</td><td>{new Date(q.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td></tr>)}</Table></Panel>}
-    {see && <Trouble devices={devices.filter((d) => d.roomNumber)} loaded={loaded} error={error} more="/management/devices?status=attention" />}
-    <PageLinks product="rooms" />
+    {see && <Trouble devices={devices.filter((d) => d.roomNumber)} loaded={loaded} error={error} more="/rooms/devices?status=attention" />}
   </>;
 }
 
 export function GatewayOverview(_: P) {
   const { can } = useCmsAuth();
   const net = can("network.manage");
-  const online = usePoll<SessionRow[]>("/api/wifi/sessions?active=1", 15_000), codes = usePoll<{ status?: string }[]>(can("guests.manage") ? "/api/wifi/codes" : null);
-  const nets = usePoll<{ id: string; name: string; subnet: string; internet: boolean }[]>(net ? "/api/wifi/networks" : null);
-  const pages = usePortalPages();
+  const online = usePoll<SessionRow[]>("/api/wifi/sessions?active=1", 15_000);
+  const nets = usePoll<GuestNetwork[]>(net ? "/api/wifi/networks" : null), areas = usePoll<Area[]>("/api/wifi/areas"), pages = usePoll<SignInPage[]>("/api/wifi/portals");
+  const report = usePoll<{ areas: { id: string | null; name: string; online: number; signIns: number }[]; attention: number }>("/api/wifi/areas/report?days=1", 30_000);
   const down = (online ?? []).reduce((n, s) => n + s.bytesDown, 0), up = (online ?? []).reduce((n, s) => n + s.bytesUp, 0);
+  const now = (id: string | null) => report?.areas.find((r) => r.id === id), alone = nets?.filter((n) => !areas?.some((a) => a.bindings.some((b) => b.network === n.id)));
   return <>
     <div className="kpis">
       <Tile label="Guest devices online" value={online && online.length} href="/gateway/devices" note="Signed in now" />
-      <Tile label="Data used by them" value={online && bytes(down + up)} href="/gateway/usage" note={"↓ " + bytes(down) + " ↑ " + bytes(up)} />
-      {net && <Tile label="Guest networks" value={nets && nets.length} href="/gateway/portals" note={(pages?.length ?? 0) + " with a sign-in page of their own"} />}
-      {codes !== undefined && <Tile label="Access codes" value={codes && codes.length} href="/gateway/codes" note="Used, unused and expired" />}
+      <Tile label="Data used by them" value={online && bytes(down + up)} href="/gateway/usage" note={bytes(down) + " down, " + bytes(up) + " up"} />
+      <Tile label="Service areas" value={areas && areas.length} href="/gateway/areas" tone={alone?.length ? "warn" : undefined} note={alone?.length ? alone.length + (alone.length === 1 ? " network has no area" : " networks have no area") : "Every network has one"} />
+      {can("guests.manage") && <Tile label="Room charges to check" value={report && report.attention} href="/gateway/charges" tone={report?.attention ? "warn" : undefined} note={report?.attention ? "Not confirmed on the bill" : "Every charge is on its bill"} />}
     </div>
-    {net && <Panel title="Guest networks" action={<Link className="btn btn-sm" href="/management/networks">Add a network</Link>}><Table head={["Network", "Addresses", "Internet", "Sign-in page", ""]} empty={nets === null ? "The gateway isn’t answering." : nets ? "No guest network yet." : "Loading…"}>
-      {(nets ?? []).map((v) => <tr key={v.id} style={still}><td><strong>{v.name}</strong></td><td className="mono">{v.subnet}</td><td>{v.internet ? "After sign-in" : "Off"}</td><td>{pages ? pages.find((p) => p.network === v.id || p.subnet === v.subnet)?.networkName ?? "Hotel default" : "—"}</td>
-        <td><div className="cx-buttons"><Link className="btn btn-sm" href={"/gateway/portals?network=" + v.id}>Sign-in page</Link><Link className="btn btn-sm" href="/management/dhcp">DHCP</Link></div></td></tr>)}</Table></Panel>}
-    <PageLinks product="gateway" />
+    <Panel title="Service areas" action={net && <Link className="btn btn-sm" href="/gateway/areas">Edit areas</Link>}><Table head={["Area", "Networks", "Sign-in page", "Online now", "Sign-ins, 24 hours"]} empty={areas === null ? "Can’t be read right now." : areas ? "No areas yet. Every guest network shows the hotel page." : "Loading…"}>
+      {(areas ?? []).map((a) => <tr key={a.id} style={still}><td><strong>{a.name}</strong></td><td>{a.bindings.map((b) => <span key={b.subnet} className="cx-line-item">{nets?.find((n) => n.id === b.network)?.name ?? b.network ?? "Part of a network"}<small className="cx-hint mono">{b.subnet}</small></span>)}</td>
+        <td>{a.portalId ? pages?.find((p) => p.id === a.portalId)?.name ?? "—" : "Hotel page"}</td><td className="cx-num">{now(a.id)?.online ?? "—"}</td><td className="cx-num">{now(a.id)?.signIns ?? "—"}</td></tr>)}</Table></Panel>
   </>;
 }
 
@@ -131,11 +128,11 @@ export function SecurityOverview(_: P) {
       <Tile label="Policies" value={d && d.rules.filter((r) => !r.off).length} href="/security/policies" note={d ? networksOf(d).length + " networks" : undefined} />
     </div>
     <Panel title="Protection"><Table head={["", "Check", "Now", ""]} empty="">{checks.map(([name, ok, text, href]) => <tr key={name} style={still}><td><span className={"status " + (ok === null ? "" : ok ? "status-online" : "status-degraded")}>{ok === null ? "Not known" : ok ? "Good" : "Check this"}</span></td><td><strong>{name}</strong></td><td style={{ whiteSpace: "normal" }}>{text}</td><td><Link className="btn btn-sm" href={href}>Open</Link></td></tr>)}</Table></Panel>
-    {!!wans.length && <Panel title="Internet lines" action={<Link className="btn btn-sm" href="/security/sd-wan">SD-WAN</Link>}><Table head={["Line", "State"]} empty="">{wans.map((p) => { const [tone, text] = lineState(live.current, live.stale, p.portId); return <tr key={p.portId} style={still}><td><strong>{lineName(p)}</strong> <span className="muted">{ROLES[p.role]}</span></td><td><span className={"status " + tone}>{text}</span></td></tr>; })}</Table></Panel>}
-    <PageLinks product="security" />
+    {!!wans.length && <Panel title="Internet lines" action={<Link className="btn btn-sm" href="/security/sd-wan">SD-WAN</Link>}><Table head={["Line", "State"]} empty="">{wans.map((p) => { const [tone, text] = lineState(live.current, live.stale, p.portId); return <tr key={p.portId} style={still}><td><strong>{lineName(p)}</strong><small className="cx-hint">{ROLES[p.role]}</small></td><td><span className={"status " + tone}>{text}</span></td></tr>; })}</Table></Panel>}
   </>;
 }
 
-export function ManagementHome({ token, go }: P & { go: (section: string) => void }) {
-  return <>{useCmsAuth().can("system.view") && <ManagementOverview token={token} go={go} />}<PageLinks product="management" /></>;
+export function SystemOverview({ token, go }: P & { go: (section: string) => void }) {
+  if (!useCmsAuth().can("system.view")) return <section className="panel"><div className="empty">Choose a page from the menu.</div></section>;
+  return <ManagementOverview token={token} go={go} />;
 }

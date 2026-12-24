@@ -1,23 +1,27 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import Drawer from "../Drawer";
 import { Icon } from "../icons";
-import { duration, mbps, toKbps, type Plan } from "./shared";
+import { duration, mbps, money, toKbps, type Plan, type PortalSettings } from "./shared";
 
 /** Guest gateway → Plans: speed, device limit and length of each kind of access. */
 export default function PlansPanel() {
   const { token } = useCmsAuth();
   const [plans, setPlans] = useState<Plan[] | null>(null);
+  const [currency, setCurrency] = useState("USD");
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Plan | "new" | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      setPlans(await api<Plan[]>(token, "/api/wifi/plans"));
+      const [list, settings] = await Promise.all([api<Plan[]>(token, "/api/wifi/plans"), api<PortalSettings>(token, "/api/wifi/portal")]);
+      setPlans(list);
+      setCurrency(settings.currency);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -32,7 +36,8 @@ export default function PlansPanel() {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Guests who accept the terms receive the free plan. Changes here apply to this hotel.</div>
+          <h2 className="panel-title">Plans</h2>
+          <div className="cx-hint">Choose where each plan is offered under <Link href="/gateway/areas">Service areas</Link>. A price goes on the guest’s room bill.</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setEditing("new")}>
           <Icon name="plus" /> Add plan
@@ -44,6 +49,7 @@ export default function PlansPanel() {
           <thead>
             <tr>
               <th>Name</th>
+              <th>Price</th>
               <th>Download</th>
               <th>Upload</th>
               <th>Devices</th>
@@ -57,8 +63,10 @@ export default function PlansPanel() {
               <tr key={p.id} onClick={() => setEditing(p)}>
                 <td style={{ fontWeight: 500 }}>
                   {p.name}
-                  {p.isFreePlan && <span className="muted"> · free plan</span>}
+                  {p.isFreePlan && <span className="muted"> (the free plan)</span>}
+                  {p.description && <small className="cx-hint">{p.description}</small>}
                 </td>
+                <td className="cx-num">{p.priceCents ? money(p.priceCents, currency) : "Free"}</td>
                 <td className="mono">{mbps(p.downKbps)}</td>
                 <td className="mono">{mbps(p.upKbps)}</td>
                 <td className="mono">{p.maxDevices}</td>
@@ -81,6 +89,7 @@ export default function PlansPanel() {
         <PlanDrawer
           key={editing === "new" ? "new" : editing.id}
           token={token}
+          currency={currency}
           plan={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
           onSaved={() => {
@@ -93,12 +102,14 @@ export default function PlansPanel() {
   );
 }
 
-function PlanDrawer({ token, plan, onClose, onSaved }: { token: string; plan: Plan | null; onClose: () => void; onSaved: () => void }) {
+function PlanDrawer({ token, currency, plan, onClose, onSaved }: { token: string; currency: string; plan: Plan | null; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(plan?.name ?? "");
   const [down, setDown] = useState(String((plan?.downKbps ?? 10000) / 1000));
   const [up, setUp] = useState(String((plan?.upKbps ?? 5000) / 1000));
   const [devices, setDevices] = useState(String(plan?.maxDevices ?? 3));
   const [hours, setHours] = useState(String((plan?.durationMinutes ?? 1440) / 60));
+  const [price, setPrice] = useState(String((plan?.priceCents ?? 0) / 100));
+  const [description, setDescription] = useState(plan?.description ?? "");
   const [isFreePlan, setFree] = useState(plan?.isFreePlan ?? false);
   const [active, setActive] = useState(plan?.active ?? true);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +125,8 @@ function PlanDrawer({ token, plan, onClose, onSaved }: { token: string; plan: Pl
       upKbps: toKbps(up),
       maxDevices: parseInt(devices, 10),
       durationMinutes: Math.round(parseFloat(hours) * 60),
+      priceCents: Math.round(parseFloat(price || "0") * 100),
+      description,
       isFreePlan,
       active,
     };
@@ -135,7 +148,16 @@ function PlanDrawer({ token, plan, onClose, onSaved }: { token: string; plan: Pl
           <span>Name</span>
           <input className="input" required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="Standard" autoFocus={!plan} />
         </label>
+        <label className="field">
+          <span>Short description (optional)</span>
+          <input className="input" maxLength={160} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Video calls and streaming" />
+        </label>
         <div className="form-grid">
+          <label className="field span-2">
+            <span>Price on the room bill ({currency})</span>
+            <input className="input mono" type="number" required min={0} max={10000} step={0.01} value={price} onChange={(e) => setPrice(e.target.value)} />
+            <small className="cx-hint">0 is free. Change the currency under <Link href="/gateway/portals">Sign-in pages</Link>, on the hotel page.</small>
+          </label>
           <label className="field">
             <span>Download (Mbps)</span>
             <input className="input mono" type="number" required min={0.1} step={0.1} value={down} onChange={(e) => setDown(e.target.value)} />

@@ -1,7 +1,8 @@
 #!/bin/sh
 set -e
-# The traffic engine's own account. It owns no files, so its number may differ between releases.
-adduser --system --group --no-create-home --home /nonexistent security-engine
+# The traffic engine and SSL inspection each have their own account. They own no files, so the numbers may differ
+# between releases.
+for name in security-engine security-tls; do adduser --system --group --no-create-home --home /nonexistent "$name"; done
 systemctl enable security-service.service
-# security-service starts security-engine only when staff turn a check on.
+# security-service starts security-engine and security-tls only when staff turn a check on.
 /opt/suricata/bin/suricata -V

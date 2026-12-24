@@ -212,7 +212,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
             </div>
           ))}
           <button onClick={() => visit(mode === "wifi" ? "wifi-usage" : "cast-controller")}>
-            {mode === "wifi" ? "View traffic" : "Inspect sessions"} →
+            {mode === "wifi" ? "View traffic" : "Inspect sessions"}
           </button>
         </aside>
       </section>
@@ -225,7 +225,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
             browser’s time zone.
           </p>
           {!data.codes && <p>Code sign-in is disabled in Portal design.</p>}
-          {plans.length === 0 && <p>Add an active plan in Guest gateway → Plans.</p>}
+          {plans.length === 0 && <p>Add an active plan in Guest gateway, Plans.</p>}
           {!budget && <p>Ask an IT administrator to set the event budget first.</p>}
           <form
             onSubmit={(e) => {
@@ -308,7 +308,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
                     <small>Shared access code</small>
                     <h2>{forecast.code}</h2>
                     <button type="button" onClick={() => visit("wifi-codes")}>
-                      Print or revoke →
+                      Print or revoke
                     </button>
                   </>
                 ) : (
@@ -381,7 +381,7 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
           ))}
           {!data.events.length && <p>No shared passes scheduled.</p>}
           {data.more && can("guests.manage") && (
-            <button onClick={() => visit("wifi-codes")}>See all passes →</button>
+            <button onClick={() => visit("wifi-codes")}>See all passes</button>
           )}
         </aside>
       </section>

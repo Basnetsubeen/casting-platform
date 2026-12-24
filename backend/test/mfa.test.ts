@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerAudit } from "../src/audit.js";
 import { base32, mfaKey, seal, stepAt, totp, unseal, verifyTotp } from "../src/mfa.js";
 import { hashPassword } from "../src/passwords.js";
@@ -54,8 +54,9 @@ async function hub() {
   const enroll = async (username: string) => {
     const { ticket } = (await login(username)).json();
     const secret = Buffer.from(payloadOf(ticket).setup, "base64url");
-    const res = await code(ticket, totp(secret, stepAt(Date.now())));
-    return { secret, ...res.json() } as { secret: Buffer; token: string; recoveryCodes: string[] };
+    const used = totp(secret, stepAt(Date.now()));
+    const res = await code(ticket, used);
+    return { secret, used, ...res.json() } as { secret: Buffer; used: string; token: string; recoveryCodes: string[] };
   };
   return { ...ctx, admin, login, code, me, enroll };
 }
@@ -86,11 +87,15 @@ describe("hub sign-in with authenticator", () => {
 
   it("rejects a reused code and accepts each recovery code once", async () => {
     const { enroll, login, code } = await hub();
-    const { secret, recoveryCodes } = await enroll("boss");
+    const { secret, used, recoveryCodes } = await enroll("boss");
+    // The used code is still inside the drift allowance in the next 30 seconds, and must stay refused.
+    const next = (stepAt(Date.now()) + 1) * 30_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(next);
     let ticket = (await login("boss")).json().ticket;
     expect((await login("boss")).json().mfa).toBe("code");
-    expect((await code(ticket, totp(secret, stepAt(Date.now())))).statusCode).toBe(401);
-    expect((await code(ticket, totp(secret, stepAt(Date.now()) + 1))).statusCode).toBe(200);
+    expect((await code(ticket, used)).statusCode).toBe(401);
+    expect((await code(ticket, totp(secret, stepAt(next)))).statusCode).toBe(200);
+    clock.mockRestore();
     ticket = (await login("boss")).json().ticket;
     expect((await code(ticket, recoveryCodes[3].toLowerCase())).statusCode).toBe(200);
     expect((await code(ticket, recoveryCodes[3])).statusCode).toBe(401);

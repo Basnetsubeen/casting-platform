@@ -17,7 +17,7 @@ const SIGN_IN = "Sign in to the hotel Wi-Fi to watch TV.";
 const BUSY = "This channel is busy right now. Try another channel.";
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/) }).strict();
-const listFields = { id: true, number: true, name: true, kind: true, source: true, backupSource: true, guideId: true, convert: true } as const;
+const listFields = { id: true, number: true, name: true, category: true, kind: true, source: true, backupSource: true, guideId: true, convert: true } as const;
 
 /** The HLS lineup for Samsung/Android TVs and guests' phones, and the ticketed /live/ proxy to iptv-hls. */
 export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls: HlsClient, opts: { now?: () => number } = {}) {
@@ -41,7 +41,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   app.get("/api/iptv/hls/channels", async (req, reply) => {
     if (!(await refuse(req, reply)).ok) return reply;
     reply.header("Cache-Control", "no-store");
-    return (await playable(req.query)).map(({ id, number, name, kind }) => ({ id, number, name, kind }));
+    return (await playable(req.query)).map(({ id, number, name, kind, category }) => ({ id, number, name, kind, category }));
   });
 
   app.get("/api/iptv/hls/guide", async (req, reply) => {

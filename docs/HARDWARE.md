@@ -29,6 +29,8 @@ What to buy to run every service on one appliance: casting, IPTV, guest Wi-Fi, g
 
 In a container on the development Mac (Apple processor, normal packet size), one engine core read 6.4 to 7 Gbps when it had to read everything. With long flows handed back to the kernel, 22 Gbps of large downloads used about 1% of a core. Real hotels have many short connections, so expect less.
 
+SSL inspection costs far more. In the same kind of container, one large download ran at 12.1 Gbps closed and 6.2 Gbps opened, and opening used 1.07 cores. A new visit took 5 ms instead of 3 ms. Plan for one core for each few Gbps on an Apple processor, and measure it on the test unit before promising a figure.
+
 For comparison, the [Meraki MX250](https://documentation.meraki.com/SASE_and_SD-WAN/MX/Product_Information/Overviews_and_Datasheets/MX250_Datasheet) is rated for 2 Gbps with threat prevention and 2,000 devices, with two 10 Gb internet ports and 24 local ports. This appliance has fewer ports, so it needs a switch behind it.
 
 ## Parts for the first test unit

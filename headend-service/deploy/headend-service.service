@@ -1,0 +1,28 @@
+[Unit]
+Description=Hotel gateway TV headend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=headend-service
+RuntimeDirectoryPreserve=yes
+StateDirectory=headend-service
+Environment=HEADEND_SOCKET_PATH=/run/headend-service/headend.sock
+ExecStart=/usr/bin/node /opt/headend-service/dist/index.js
+Restart=on-failure
+RestartSec=2
+# Live channels stay ahead of background work when the processor is busy.
+CPUWeight=300
+MemoryMax=2G
+TasksMax=512
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# TV tuners live under /dev/dvb. The receiver program itself runs without root.
+PrivateDevices=no
+
+[Install]
+WantedBy=multi-user.target

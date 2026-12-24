@@ -5,11 +5,14 @@ import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { occupied } from "./occupied.js";
+import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack } from "./orders.js";
 import { roomTvFor } from "./token.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
 const id = z.string().min(1).max(80);
 const command = z.discriminatedUnion("type", [
+  orderCommand,
+  cancelOrder,
   z.object({ type: z.literal("request"), optionId: id }).strict(),
   z.object({ type: z.literal("cancel"), id }).strict(),
   z.object({ type: z.literal("read"), id }).strict(),
@@ -22,7 +25,7 @@ const action = z.object({ stay: id, command }).strict();
 const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
-export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
+export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency: () => Promise<string> = async () => "USD") {
   const commands = new AttemptLimiter(60, 60_000);
 
   app.get("/api/tv/room", async (req, reply) => {
@@ -32,10 +35,11 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
     if (!found) return reply.unauthorized("Set up this TV.");
     const { room } = found;
     const now = new Date();
-    const vacant = { room: room.roomNumber, now, occupied: false, stay: null, options: [], requests: [], messages: [],
+    const vacant = { room: room.roomNumber, now, occupied: false, stay: null, options: [], requests: [], messages: [], orders: [],
+      currency: null as string | null,
       wakeUp: null, survey: null };
     if (!occupied(room)) return vacant;
-    const [options, requests, messages, call, survey] = await Promise.all([
+    const [options, requests, messages, call, survey, orders, money] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, createdAt: true, doneAt: true, source: true } }),
@@ -43,19 +47,20 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
         select: { id: true, title: true, body: true, sentAt: true } }),
       db.wakeUpCall.findUnique({ where: { roomId: room.id } }),
       db.survey.findFirst({ where: { isActive: true }, orderBy: { createdAt: "desc" } }),
+      roomOrders(db, room, now), currency(),
     ]);
     const answered = survey && await db.surveyResponse.findUnique({
       where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages,
+    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages, orders, currency: money,
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });
 
   // The body is parsed before the TV is known, and zod reports every bad array item, so keep it small.
-  app.post("/api/tv/room/actions", { bodyLimit: 4096 }, async (req, reply) => {
+  app.post("/api/tv/room/actions", { bodyLimit: 8192 }, async (req, reply) => {
     if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
     const parsed = action.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid room action.");
@@ -65,6 +70,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
     commands.fail(found.tv.id);
     const { stay, command } = parsed.data;
     const roomId = found.room.id;
+    const money = command.type === "order" ? await currency() : "";
     try {
       return await db.$transaction(async tx => {
       // Serialize with checkout (which rotates stayId) and with other TVs in the room.
@@ -89,6 +95,14 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient) {
           if (!result.count) return reply.conflict("This request is no longer pending.");
           break;
         }
+        case "order": {
+          const refused = await placeOrder(tx, room, "tv", command, money, now);
+          if (refused) return reply.conflict(refused);
+          break;
+        }
+        case "cancel-order":
+          if (!await takeBack(tx, room, command.id, now)) return reply.conflict("The kitchen has started this order. Please call the front desk.");
+          break;
         case "read": {
           const message = await tx.roomMessage.findFirst({ where: { id: command.id, roomId } });
           if (!message) return reply.notFound("Message not found.");

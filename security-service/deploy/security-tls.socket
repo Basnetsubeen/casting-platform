@@ -1,0 +1,8 @@
+[Unit]
+Description=Connections waiting for SSL inspection, started and stopped by security-service
+
+[Socket]
+# Only this computer's firewall can send connections here. Transparent keeps the address the device asked for.
+ListenStream=127.0.0.1:9443
+Transparent=yes
+Backlog=4096

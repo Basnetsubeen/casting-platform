@@ -3,13 +3,13 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { DEFAULT_PORTAL_SETTINGS } from "../wifi.js";
-import { planBody, portalBody, unavailableNetwork } from "../wifi-schema.js";
+import { planBody, portalBody } from "../wifi-schema.js";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 export const assetId = z.string().regex(/^wf-[a-f0-9]{64}$/);
 const template = planBody
-  .omit({ isFreePlan: true, active: true })
+  .omit({ isFreePlan: true, active: true, priceCents: true, description: true })
   .extend({
     use: z.enum(["free", "room", "code"]),
   })
@@ -19,7 +19,7 @@ const template = planBody
 export const wireless = z
   .object({
     design: portalBody
-      .omit({ networkDesigns: true, roomPlanId: true, networkName: true, hotelName: true })
+      .omit({ currency: true, blocks: true, roomPlanId: true, networkName: true, hotelName: true })
       .extend({
         logoAssetId: assetId.nullable().optional(),
         backgroundAssetId: assetId.nullable().optional(),
@@ -38,12 +38,13 @@ export const wireless = z
   });
 export type Wireless = z.infer<typeof wireless>;
 const savedPlan = planBody
+  .omit({ priceCents: true, description: true }) // prices stay each hotel's own
   .required()
   .extend({ id: z.string().min(1).max(64) })
   .strict();
 export const snapshot = z
   .object({
-    portal: portalBody.required().partial({networkDesigns:true}).strict(),
+    portal: portalBody.required().strict(),
     plans: z.array(savedPlan).max(500),
     revision: z.number().int().nonnegative(),
   })
@@ -108,8 +109,6 @@ export function projectWireless(hotel: string, before: Snapshot, patch: Wireless
     throw Error("Add a free plan to offer terms-based access.");
   if (!portal.methodCode && !portal.methodRoom && !(portal.methodTerms && free.length))
     throw Error("Keep an available sign-in method.");
-  const disabled=unavailableNetwork(portal,free.length>0);
-  if(disabled)throw Error("Keep the sign-in option assigned to "+disabled.subnet+" available.");
   return { portal, plans: plans.sort(order), revision: before.revision + 1 };
 }
 

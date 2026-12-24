@@ -9,6 +9,7 @@ import { AttemptLimiter } from "./attempt-limiter.js";
 import { requirePermission } from "./auth.js";
 import { fromGuestWifi } from "./guest-network.js";
 import { occupied } from "./guest-services/occupied.js";
+import { cancelOrder, isOpen, orderCommand, placeOrder, roomOrders, takeBack } from "./guest-services/orders.js";
 import { setWake, validWakeTime } from "./guest-services/wake.js";
 import { control, roomControls, scene, temperature } from "./room-controls.js";
 
@@ -23,6 +24,8 @@ const routine = z.object({
 }).strict().refine(v => Object.keys(v).length > 0);
 const routines = z.partialRecord(slot, routine);
 const request = z.discriminatedUnion("type", [
+  orderCommand,
+  cancelOrder,
   z.object({ type: z.literal("routine"), slot, settings: routine.nullable() }).strict(),
   z.object({ type: z.literal("privacy"), value: z.boolean() }).strict(),
   z.object({ type: z.literal("alarm"), at: z.string().datetime().nullable() }).strict(),
@@ -47,7 +50,7 @@ const tokenFor = (req: FastifyRequest) => {
   return value ? hash(value) : "invalid";
 };
 
-export function registerTablets(app: FastifyInstance, db: PrismaClient) {
+export function registerTablets(app: FastifyInstance, db: PrismaClient, currency: () => Promise<string> = async () => "USD") {
   const controls = roomControls(process.env, app.experience);
   const attempts = new AttemptLimiter(12, 60_000);
   const commands = new AttemptLimiter(60, 60_000);
@@ -58,8 +61,8 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     return Promise.all([
       readPolicy(db), app.localInfo.snapshot(),
       db.hotelMenu.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
-        select: { name: true, category: true, items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" },
-          select: { name: true, price: true, description: true } } } }),
+        select: { name: true, category: true, ordering: true, opensAt: true, closesAt: true, readyMinutes: true, items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" },
+          select: { id: true, name: true, price: true, priceCents: true, description: true } } } }),
       db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
         select: { name: true, description: true, phoneNumber: true, hours: true } }),
       db.announcement.findMany({ where: { isActive: true, AND: [
@@ -189,10 +192,11 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [policy, info, menus, services, announcements, channels], requests, options] = await Promise.all([
+    const [hardware, [policy, info, menus, services, announcements, channels], requests, options, orders, money] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
+      roomOrders(db, room, new Date()), currency(),
     ]);
     const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia},wakeUpCall:{select:{at:true,snoozedUntil:true,answeredAt:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
@@ -202,7 +206,8 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
     return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: ring(current.room.wakeUpCall),
-      requests, requestOptions: options.map(o => o.title), hardware, menus, services, features,
+      requests, requestOptions: options.map(o => o.title), orders, currency: money, hardware,
+      menus: menus.map(m => ({ ...m, open: isOpen(m, new Date()) })), services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
       announcements, routines: routines.parse(current.routines),
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
@@ -217,6 +222,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
     if (!parsed.success) return reply.badRequest("Invalid room action.");
     const tokenHash = tokenFor(req);
     const { stay, command } = parsed.data;
+    const money = command.type === "order" ? await currency() : "";
     if (commands.blocked(tokenHash)) return reply.tooManyRequests("Please wait before trying again.");
     commands.fail(tokenHash);
     try {
@@ -253,6 +259,14 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient) {
             }
             if (await tx.roomRequest.count({ where: { roomId, doneAt: null } }) >= 10) return reply.conflict("Too many open requests.");
             await tx.roomRequest.createMany({ data: [{ roomId, title: command.title, source: "ipad" }], skipDuplicates: true });
+            break;
+          case "order": {
+            const refused = await placeOrder(tx, room, "ipad", command, money, new Date());
+            if (refused) return reply.conflict(refused);
+            break;
+          }
+          case "cancel-order":
+            if (!await takeBack(tx, room, command.id, new Date())) return reply.conflict("The kitchen has started this order. Please call the front desk.");
             break;
           case "cancel": {
             const result = await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });

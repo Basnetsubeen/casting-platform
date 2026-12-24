@@ -35,7 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libjansson4 lib
  && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends libhyperscan5; fi && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /venv && /venv/bin/pip install -q --only-binary :all: aioquic==1.2.0
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/bin/node
-RUN useradd -r -s /usr/sbin/nologin security-engine
+RUN useradd -r -s /usr/sbin/nologin security-engine && useradd -r -s /usr/sbin/nologin security-tls
 # These change the kernel all containers share. Without this, stopping the test removes Docker's emulator for other processors.
 RUN systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount systemd-sysctl.service systemd-modules-load.service
 COPY --from=build /opt/suricata /opt/suricata

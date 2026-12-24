@@ -10,7 +10,7 @@ each piece, and the bottom of this doc for what's still incomplete or explicitly
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│ CMS (Next.js, :3000) ── / /devices /management /admin    │
+│ CMS (Next.js, :3000) ── / /casting /iptv /security /system │
 │                          /config                         │
 │   /config → "Network" section: port-role table           │
 └───────────────┬───────────────────────────┬─────────────┘
@@ -90,7 +90,7 @@ takes effect on their next click.
   15 minutes (an Administrator can unlock it sooner). The last active Administrator can't be
   disabled or demoted.
 - **Audit log:** every change made through the console and every sign-in attempt, under
-  Management → Audit log.
+  System → Audit log.
 - **Lost every Administrator password:** on the box, as root,
 
   ```bash
@@ -109,7 +109,7 @@ takes effect on their next click.
 
 ## 2. `network-config-service` (port-role → firewall/network config daemon)
 
-This is what **Management → Network** in the console talks to. It's not in Docker — it needs
+This is what **Network** in the console talks to. It's not in Docker — it needs
 to run directly on whatever host will actually own the network interfaces.
 
 > **Do not run this on a Linux machine you care about.** On Linux, starting it (as root) applies
@@ -184,7 +184,7 @@ connection shows an "Allow debugging" prompt on the TV that someone has to accep
 allow"). The gateway's ADB key lives in `/var/lib/device-manager/.android`, so it survives
 restarts. Diagnostics tells the admin exactly this when the TV refuses.
 
-**Console:** *Management → All devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
+**Console:** *Rooms and devices → All devices*: inventory with search and filters, bulk refresh/wake/standby/reboot,
 a detail drawer (overview, control, diagnostics, activity), network discovery and the activity log.
 The *Overview* home shows fleet health and what needs attention.
 
@@ -480,7 +480,7 @@ The appliance installs and enables `casting-backup.timer`. It runs daily at 02:1
 
 ### Backup status and alerts
 
-Open **Overview**, **Management → Server details**, or **Management → Backups** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
+Open **Overview**, **System → Server details**, or **System → Backups** to see the last successful backup, the last attempt, and when a backup becomes overdue. Failed and overdue alerts can be active together. The appliance checks every five minutes and marks a backup overdue after 30 hours without a success, starting when the monitor first sees the backup configuration. A successful scheduled run clears both alerts. Use **Run backup now** for a manual run attributed to the signed-in administrator.
 
 The appliance writes alerts to the system journal. Use `journalctl -u casting-backup.service -u casting-backup-health.service` for job and alert details. To send alerts to an operations receiver, install `/etc/casting-backup/alerts.example.json` as `/var/lib/casting-backup/alerts.json` with mode 0600. Set a trusted HTTPS receiver URL and its optional bearer token. The appliance POSTs `backup.failed` or `backup.overdue` with a stable event ID and retries unsuccessful delivery on the next check. The receiver can deduplicate using the `Idempotency-Key` header. The dashboard receives only status and times through a read-only mount.
 
@@ -575,7 +575,7 @@ To start over, remove `appliance-local` and its `appliance-state` volume. To sto
 
 ## Local IPTV headend on Docker Desktop
 
-Use the optional simulator for a development stack with the sample channels. The real probe, FFmpeg encoders and HLS runner share a container with networking disabled. The backend connects over two Docker volumes. Only the simulator maps tuning to its own loopback interface. No database changes, saved port edits, TV class changes or real headend access are needed. Do not include this development overlay in an appliance release.
+Use the optional simulator for a development stack with the sample channels. It also runs the real [TV headend](HEADEND.md) on generated signals. The real probe, FFmpeg encoders and HLS runner share a container with networking disabled. The backend connects over two Docker volumes. Only the simulator maps tuning to its own loopback interface. No database changes, saved port edits, TV class changes or real headend access are needed. Do not include this development overlay in an appliance release.
 
 Append `-f docker-compose.iptv-local.yml` to your existing local Compose files, keeping the same project name. For a basic stack with only the base file, use the following commands from the project root.
 

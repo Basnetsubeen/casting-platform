@@ -44,7 +44,7 @@ export function clientAddress(req: FastifyRequest): string | null {
 /** Everything TVs, phones, tablets and outside systems may call. Any other route is for staff, so new routes start closed. */
 export const DEVICE_ROUTES = new Set([
   "GET /", "GET /health", "GET /metrics",
-  "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "POST /api/portal/signin",
+  "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "POST /api/portal/signin", "POST /api/portal/return",
   "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end",
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
@@ -52,7 +52,7 @@ export const DEVICE_ROUTES = new Set([
   "GET /api/iptv/signal/:id", "GET /api/iptv/channels", "GET /api/iptv/guide", "GET /api/iptv/hls/channels", "GET /api/iptv/hls/guide",
   "POST /api/iptv/watch", "POST /api/iptv/playback", "GET /live/:ticket/:file", "GET /media/files/:id",
   "GET /api/landing-page", "GET /api/menus", "GET /api/announcements", "GET /api/services", "GET /api/pages", "GET /api/schedules", "GET /api/media",
-  "POST /api/casting/app-start", "POST /api/pms/webhook",
+  "POST /api/casting/app-start", "POST /api/pms/webhook", "POST /api/screen/pair", "GET /api/screen",
 ]);
 
 // Nothing here exists on this server. Only scanners ask for it.

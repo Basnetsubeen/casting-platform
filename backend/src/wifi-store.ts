@@ -1,23 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Area, AreaInput, Charge, ChargeInput, ChargeState, Promo, SignInPage } from "./areas.js";
 import type { PortalSettings, WifiCode, WifiCodeKind, WifiEndReason, WifiMethod, WifiPlan, WifiSession } from "./wifi.js";
 
 export type PlanCreate = Pick<WifiPlan, "name" | "downKbps" | "upKbps" | "maxDevices" | "durationMinutes"> &
-  Partial<Pick<WifiPlan, "isFreePlan" | "active">>;
+  Partial<Pick<WifiPlan, "isFreePlan" | "active" | "priceCents" | "description">>;
 export type PlanPatch = Partial<Omit<WifiPlan, "id" | "createdAt" | "updatedAt">>;
 export type CodeCreate = { kind: WifiCodeKind; planId: string; createdBy: string } & Partial<
-  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "validFrom" | "validUntil" | "note" | "roomNumber">
+  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "validFrom" | "validUntil" | "note" | "roomNumber" | "areaIds">
 >;
 export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validUntil">>;
 export type SessionStart = Pick<
   WifiSession,
   "mac" | "ip" | "method" | "planId" | "codeId" | "downKbps" | "upKbps" | "startedAt" | "expiresAt"
->;
+> & { areaId?: string | null };
 export type SessionPatch = Partial<
   Pick<WifiSession, "ip" | "downKbps" | "upKbps" | "expiresAt" | "bytesDown" | "bytesUp" | "lastDownCounter" | "lastUpCounter">
 >;
 export type UsageRow = { day: string; mac: string; codeId: string; planId: string; bytesDown: number; bytesUp: number };
 export type Asset = { id: string; mime: string; data: Buffer };
+
+export type RoomGuest = { isActive: boolean; guestName: string | null; lastName: string | null; vip: string | null; reservationId: string | null };
+export type ChargePatch = Partial<Pick<Charge, "state" | "attempts" | "nextTry" | "message" | "doneAt" | "doneBy">>;
 
 export class DuplicateCodeError extends Error {}
 export class DuplicateDeviceError extends Error {}
@@ -49,7 +53,7 @@ export interface WifiStore {
   endSession(id: string, reason: WifiEndReason, at: Date): Promise<void>;
   updateSession(id: string, patch: SessionPatch): Promise<WifiSession>;
   /** Newest first. */
-  listSessions(filter: { active?: boolean; limit?: number }): Promise<WifiSession[]>;
+  listSessions(filter: { active?: boolean; since?: Date; limit?: number }): Promise<WifiSession[]>;
 
   addUsage(day: string, mac: string, codeId: string, planId: string, down: number, up: number): Promise<void>;
   /** Inclusive day range. */
@@ -65,9 +69,33 @@ export interface WifiStore {
 
   /** The room's check-in state, or null for an unknown room. */
   /** `lastName` is the PMS (or staff) surname; null for older rows that only have a display name. */
-  roomGuest(roomNumber: string): Promise<{ isActive: boolean; guestName: string | null; lastName: string | null } | null>;
+  roomGuest(roomNumber: string): Promise<RoomGuest | null>;
   /** The room's codes that aren't revoked. */
   roomCodes(roomNumber: string): Promise<WifiCode[]>;
+
+  /** By name. */
+  areas(): Promise<Area[]>;
+  createArea(data: AreaInput & { secret: string }): Promise<Area>;
+  updateArea(id: string, patch: Partial<AreaInput & { secret: string }>): Promise<Area>;
+  deleteArea(id: string): Promise<void>;
+  /** By name. */
+  portals(): Promise<SignInPage[]>;
+  createPortal(data: Pick<SignInPage, "name" | "design">): Promise<SignInPage>;
+  updatePortal(id: string, data: Pick<SignInPage, "name" | "design">): Promise<SignInPage>;
+  deletePortal(id: string): Promise<void>;
+  /** Newest first. */
+  promos(): Promise<Promo[]>;
+  createPromo(data: Omit<Promo, "id" | "uses" | "createdAt">): Promise<Promo>;
+  deletePromo(id: string): Promise<void>;
+  /** Counts one use, unless all of them are gone. */
+  takePromo(id: string): Promise<boolean>;
+  /** Newest first. */
+  charges(filter: { state?: ChargeState; since?: Date; limit?: number }): Promise<Charge[]>;
+  createCharge(data: ChargeInput): Promise<Charge>;
+  /** Changes the charge only while it is still in `from`, so two people or a retry can't both act on it. */
+  moveCharge(id: string, from: ChargeState[], patch: ChargePatch): Promise<Charge | null>;
+  /** The device's latest session in an area. */
+  lastSession(mac: string, areaId: string): Promise<WifiSession | null>;
 
   /** By name. */
   allowedDevices(): Promise<AllowedDevice[]>;
@@ -86,7 +114,64 @@ export class MemoryWifiStore implements WifiStore {
   sessions = new Map<string, WifiSession>();
   usageRows = new Map<string, UsageRow>();
   assets = new Map<string, Asset>();
-  rooms = new Map<string, { isActive: boolean; guestName: string | null; lastName?: string | null }>();
+  rooms = new Map<string, Pick<RoomGuest, "isActive" | "guestName"> & Partial<RoomGuest>>();
+  areaRows: Area[] = [];
+  portalRows: SignInPage[] = [];
+  promoRows: Promo[] = [];
+  chargeRows: Charge[] = [];
+
+  async areas() { return [...this.areaRows].sort((a, b) => a.name.localeCompare(b.name)); }
+  async createArea(data: AreaInput & { secret: string }) {
+    const area = { ...data, id: randomUUID(), createdAt: new Date() };
+    this.areaRows.push(area);
+    return area;
+  }
+  async updateArea(id: string, patch: Partial<AreaInput & { secret: string }>) {
+    this.areaRows = this.areaRows.map((a) => (a.id === id ? { ...a, ...patch } : a));
+    return this.areaRows.find((a) => a.id === id)!;
+  }
+  async deleteArea(id: string) { this.areaRows = this.areaRows.filter((a) => a.id !== id); }
+  async portals() { return [...this.portalRows].sort((a, b) => a.name.localeCompare(b.name)); }
+  async createPortal(data: Pick<SignInPage, "name" | "design">) {
+    const page = { ...data, id: randomUUID(), createdAt: new Date(), updatedAt: new Date() };
+    this.portalRows.push(page);
+    return page;
+  }
+  async updatePortal(id: string, data: Pick<SignInPage, "name" | "design">) {
+    this.portalRows = this.portalRows.map((p) => (p.id === id ? { ...p, ...data, updatedAt: new Date() } : p));
+    return this.portalRows.find((p) => p.id === id)!;
+  }
+  async deletePortal(id: string) { this.portalRows = this.portalRows.filter((p) => p.id !== id); }
+  async promos() { return [...this.promoRows].reverse(); }
+  async createPromo(data: Omit<Promo, "id" | "uses" | "createdAt">) {
+    if (this.promoRows.some((p) => p.code === data.code)) throw new DuplicateCodeError();
+    const promo = { ...data, id: randomUUID(), uses: 0, createdAt: new Date() };
+    this.promoRows.push(promo);
+    return promo;
+  }
+  async deletePromo(id: string) { this.promoRows = this.promoRows.filter((p) => p.id !== id); }
+  async takePromo(id: string) {
+    const p = this.promoRows.find((v) => v.id === id);
+    if (!p || p.uses >= p.maxUses) return false;
+    p.uses++;
+    return true;
+  }
+  async charges({ state, since, limit = 1000 }: { state?: ChargeState; since?: Date; limit?: number }) {
+    return [...this.chargeRows].reverse().filter((c) => (!state || c.state === state) && (!since || c.createdAt >= since)).slice(0, limit);
+  }
+  async createCharge(data: ChargeInput) {
+    const now = new Date();
+    const charge: Charge = { ...data, id: randomUUID(), number: this.chargeRows.length + 1, attempts: 0, nextTry: now, message: null, createdAt: now, doneAt: null, doneBy: null };
+    this.chargeRows.push(charge);
+    return charge;
+  }
+  async moveCharge(id: string, from: ChargeState[], patch: ChargePatch) {
+    const i = this.chargeRows.findIndex((c) => c.id === id && from.includes(c.state));
+    return i < 0 ? null : (this.chargeRows[i] = { ...this.chargeRows[i], ...patch });
+  }
+  async lastSession(mac: string, areaId: string) {
+    return [...this.sessions.values()].reverse().filter((s) => s.mac === mac && s.areaId === areaId).sort(newest)[0] ?? null;
+  }
   devices = new Map<string, AllowedDevice>();
 
   async allowedDevices() {
@@ -105,7 +190,7 @@ export class MemoryWifiStore implements WifiStore {
 
   async roomGuest(roomNumber: string) {
     const r = this.rooms.get(roomNumber);
-    return r ? { ...r, lastName: r.lastName ?? null } : null;
+    return r ? { vip: null, reservationId: null, ...r, lastName: r.lastName ?? null } : null;
   }
   async roomCodes(roomNumber: string) {
     return [...this.codes.values()].filter((c) => c.roomNumber === roomNumber && !c.revokedAt);
@@ -119,7 +204,7 @@ export class MemoryWifiStore implements WifiStore {
   }
   async createPlan(data: PlanCreate) {
     const now = new Date();
-    const plan: WifiPlan = { id: randomUUID(), isFreePlan: false, active: true, createdAt: now, updatedAt: now, ...data };
+    const plan: WifiPlan = { id: randomUUID(), isFreePlan: false, active: true, priceCents: 0, description: "", createdAt: now, updatedAt: now, ...data };
     this.plans.set(plan.id, plan);
     return plan;
   }
@@ -149,6 +234,7 @@ export class MemoryWifiStore implements WifiStore {
         firstUsedAt: null,
         note: null,
         roomNumber: null,
+        areaIds: [],
         revokedAt: null,
         createdAt: new Date(),
         ...data,
@@ -198,6 +284,7 @@ export class MemoryWifiStore implements WifiStore {
     const sameIp = replaced.find((r) => r.ip === data.ip);
     const session: WifiSession = {
       id: randomUUID(),
+      areaId: null,
       endedAt: null,
       endReason: null,
       bytesDown: 0,
@@ -223,9 +310,9 @@ export class MemoryWifiStore implements WifiStore {
     this.sessions.set(id, next);
     return next;
   }
-  async listSessions({ active, limit = 1000 }: { active?: boolean; limit?: number }) {
+  async listSessions({ active, since, limit = 1000 }: { active?: boolean; since?: Date; limit?: number }) {
     return [...this.sessions.values()]
-      .filter((s) => active === undefined || active === !s.endedAt)
+      .filter((s) => (active === undefined || active === !s.endedAt) && (!since || s.startedAt >= since))
       .sort(newest)
       .slice(0, limit);
   }
@@ -281,12 +368,74 @@ const toDbPatch = (p: SessionPatch) => ({
   lastUpCounter: p.lastUpCounter === undefined ? undefined : BigInt(p.lastUpCounter),
 });
 
+type AreaRow = { id: string; name: string; kind: string; portalId: string | null; bindings: unknown; settings: unknown; secret: string; createdAt: Date };
+const toArea = ({ settings, ...row }: AreaRow) => ({ ...row, ...(settings as object) }) as Area;
+const areaRow = ({ name, kind, portalId, bindings, secret, methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password }: AreaInput & { secret: string }) =>
+  ({ name, kind, portalId, bindings, secret, settings: { methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password } });
+
 export class PrismaWifiStore implements WifiStore {
   constructor(private readonly db: PrismaClient) {}
 
+  async areas() {
+    return (await this.db.wifiArea.findMany({ orderBy: { name: "asc" } })).map(toArea);
+  }
+  async createArea(data: AreaInput & { secret: string }) {
+    return toArea(await this.db.wifiArea.create({ data: { ...areaRow(data), name: data.name, kind: data.kind, secret: data.secret } }));
+  }
+  async updateArea(id: string, patch: Partial<AreaInput & { secret: string }>) {
+    const old = toArea(await this.db.wifiArea.findUniqueOrThrow({ where: { id } }));
+    return toArea(await this.db.wifiArea.update({ where: { id }, data: areaRow({ ...old, ...patch }) }));
+  }
+  async deleteArea(id: string) {
+    await this.db.wifiArea.deleteMany({ where: { id } });
+  }
+  async portals() {
+    return (await this.db.wifiPortal.findMany({ orderBy: { name: "asc" } })) as unknown as SignInPage[];
+  }
+  async createPortal(data: Pick<SignInPage, "name" | "design">) {
+    return (await this.db.wifiPortal.create({ data })) as unknown as SignInPage;
+  }
+  async updatePortal(id: string, data: Pick<SignInPage, "name" | "design">) {
+    return (await this.db.wifiPortal.update({ where: { id }, data })) as unknown as SignInPage;
+  }
+  async deletePortal(id: string) {
+    await this.db.wifiPortal.deleteMany({ where: { id } });
+  }
+  promos() {
+    return this.db.wifiPromo.findMany({ orderBy: { createdAt: "desc" } });
+  }
+  async createPromo(data: Omit<Promo, "id" | "uses" | "createdAt">) {
+    try {
+      return await this.db.wifiPromo.create({ data });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new DuplicateCodeError();
+      throw error;
+    }
+  }
+  async deletePromo(id: string) {
+    await this.db.wifiPromo.deleteMany({ where: { id } });
+  }
+  async takePromo(id: string) {
+    return (await this.db.$executeRaw`UPDATE "WifiPromo" SET "uses" = "uses" + 1 WHERE "id" = ${id} AND "uses" < "maxUses"`) > 0;
+  }
+  async charges({ state, since, limit = 1000 }: { state?: ChargeState; since?: Date; limit?: number }) {
+    return (await this.db.wifiCharge.findMany({ where: { state, createdAt: since && { gte: since } }, orderBy: { number: "desc" }, take: limit })) as Charge[];
+  }
+  async createCharge(data: ChargeInput) {
+    return (await this.db.wifiCharge.create({ data })) as Charge;
+  }
+  async moveCharge(id: string, from: ChargeState[], patch: ChargePatch) {
+    const { count } = await this.db.wifiCharge.updateMany({ where: { id, state: { in: from } }, data: patch });
+    return count ? ((await this.db.wifiCharge.findUnique({ where: { id } })) as Charge) : null;
+  }
+  async lastSession(mac: string, areaId: string) {
+    const s = await this.db.wifiSession.findFirst({ where: { mac, areaId }, orderBy: { startedAt: "desc" } });
+    return s ? fromDb(s) : null;
+  }
+
   async roomGuest(roomNumber: string) {
-    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true, guestLastName: true } });
-    return room ? { isActive: room.isActive, guestName: room.guestDisplayName, lastName: room.guestLastName } : null;
+    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true, guestLastName: true, guestVip: true, reservationId: true } });
+    return room ? { isActive: room.isActive, guestName: room.guestDisplayName, lastName: room.guestLastName, vip: room.guestVip, reservationId: room.reservationId } : null;
   }
   roomCodes(roomNumber: string) {
     return this.db.wifiCode.findMany({ where: { roomNumber, revokedAt: null } });
@@ -374,8 +523,8 @@ export class PrismaWifiStore implements WifiStore {
   async updateSession(id: string, patch: SessionPatch) {
     return fromDb(await this.db.wifiSession.update({ where: { id }, data: toDbPatch(patch) }));
   }
-  async listSessions({ active, limit = 1000 }: { active?: boolean; limit?: number }) {
-    const where = active === undefined ? undefined : active ? { endedAt: null } : { NOT: { endedAt: null } };
+  async listSessions({ active, since, limit = 1000 }: { active?: boolean; since?: Date; limit?: number }) {
+    const where = { ...(active === undefined ? {} : active ? { endedAt: null } : { NOT: { endedAt: null } }), ...(since ? { startedAt: { gte: since } } : {}) };
     return (await this.db.wifiSession.findMany({ where, orderBy: { startedAt: "desc" }, take: limit })).map(fromDb);
   }
 

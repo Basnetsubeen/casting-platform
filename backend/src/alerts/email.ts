@@ -66,7 +66,7 @@ function lasted(ms: number) {
   return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} days`;
 }
 function compose(s: EmailSettings, subject: string, items: { title: string; lines: string[] }[]): Message {
-  const link = s.consoleUrl && s.consoleUrl.replace(/\/+$/, "") + "/management/monitor";
+  const link = s.consoleUrl && s.consoleUrl.replace(/\/+$/, "") + "/system/monitor";
   return {
     subject: `[${s.hotelName}] ${subject}`,
     text: [...items.map(i => [i.title, ...i.lines].join("\n")), link && `Open the console: ${link}`, s.hotelName].filter(Boolean).join("\n\n"),

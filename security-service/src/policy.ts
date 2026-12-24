@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { CATALOG } from "./catalog.js";
+import { FILE_IDS } from "./files.js";
+import { CATEGORY_IDS } from "./threats.js";
+import { GROUP_IDS } from "./tls/groups.js";
 
 const known = new Set(CATALOG.map((a) => a.id));
 /** A bare website name. The strict pattern also keeps staff input from adding to an engine rule. */
@@ -18,6 +21,24 @@ export const policySchema = z.strictObject({
   onFailure: z.enum(["continue", "stop"]).default("continue"),
   autoIsolate: z.boolean().default(false),
   networks: z.record(z.string().regex(/^[a-z0-9]{1,15}$/), network).default({}),
+  /** SSL inspection: opens encrypted connections on hotel-owned networks so everything above can read them. */
+  tls: z.strictObject({
+    networks: z.array(z.string().regex(/^[a-z0-9]{1,15}$/)).max(64).default([]),
+    /** Groups and websites that stay closed. */
+    groups: z.array(z.enum(GROUP_IDS)).max(GROUP_IDS.length).default([...GROUP_IDS]),
+    sites: z.array(site).max(1000).default([]),
+    badCertificates: z.enum(["block", "pass"]).default("block"),
+  }).prefault({}),
+  /** File types that can't be downloaded on each network. */
+  files: z.record(z.string().regex(/^[a-z0-9]{1,15}$/), z.array(z.enum(FILE_IDS)).max(FILE_IDS.length)).default({}),
+  /** start: the first megabyte of each connection, where nearly every threat shows. full: all of it, for more processor time. */
+  depth: z.enum(["start", "full"]).default("start"),
+  /** Counts what each network uses, by app. */
+  traffic: z.boolean().default(false),
+  /** Whole categories treated differently from `threats`. */
+  categories: z.partialRecord(z.enum(CATEGORY_IDS), z.enum(["off", "watch", "block"])).default({}),
+  /** Single signatures staff turned on, whatever their category. `ignored` turns them off. */
+  signatures: z.record(z.string().regex(/^2\d{6}$/), z.enum(["watch", "block"])).refine((r) => Object.keys(r).length <= 1000, "At most 1,000 signatures can be changed").default({}),
   /** Threat rules staff have silenced after a false alarm. */
   ignored: z.array(z.number().int().positive()).max(1000).default([]),
 });
@@ -27,4 +48,4 @@ export const DEFAULT_POLICY: Policy = policySchema.parse({});
 
 /** True when anything needs the engine. A blocking list with nothing on it does not. */
 export const inspects = (p: Policy, ids: string[]) =>
-  p.threats !== "off" || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length > 0);
+  p.threats !== "off" || p.traffic || ids.some((id) => p.files[id]?.length) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length > 0);

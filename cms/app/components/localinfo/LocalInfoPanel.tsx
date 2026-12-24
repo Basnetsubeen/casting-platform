@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import HotelTime from "./HotelTime";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 
@@ -21,7 +22,7 @@ type Settings = {
 
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
 
-/** Management → Location and weather. Keys are write-only: the backend only says whether one is set. */
+/** System → Hotel settings → Location, time and weather. Keys are write-only: the backend only says whether one is set. */
 export default function LocalInfoPanel() {
   const { token } = useCmsAuth();
   const [saved, setSaved] = useState<Settings | null>(null);
@@ -102,10 +103,11 @@ export default function LocalInfoPanel() {
 
   return (
     <div style={{ maxWidth: 1200, display: "grid", gap: 20 }}>
+      <HotelTime />
       <div>
         <p style={{ color: "var(--muted)", margin: 0 }}>
           The TV shows local weather and the nearest airport's flights from the hotel's location. Add the
-          Weather &amp; flights tile to a class under TV and IPTV → Classes.
+          Weather &amp; flights tile to a class under TV and IPTV, Screen design.
         </p>
       </div>
 
@@ -114,7 +116,7 @@ export default function LocalInfoPanel() {
       <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
         <h2 className="panel-title">Hotel location</h2>
         <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Decimal degrees, e.g. -33.8688 and 151.2093. In most map apps, right-click the hotel to copy them.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))", gap: 12 }}>
           <label className="field"><span>Latitude</span><input className="input" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} /></label>
           <label className="field"><span>Longitude</span><input className="input" inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} /></label>
           <label className="field">
@@ -129,8 +131,8 @@ export default function LocalInfoPanel() {
 
       <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
         <h2 className="panel-title">Airport</h2>
-        <div style={{ display: "flex", gap: 12, alignItems: "end" }}>
-          <label className="field" style={{ width: 140 }}>
+        <div style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap" }}>
+          <label className="field">
             <span>IATA code</span>
             <input className="input" value={iata} maxLength={3} onChange={(e) => setIata(e.target.value.toUpperCase())} />
           </label>
