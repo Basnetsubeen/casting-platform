@@ -19,11 +19,11 @@ export async function activeGuestSession(app: FastifyInstance, ip: string): Prom
 }
 
 /** Who may watch: anything off guest Wi-Fi (TVs), and on guest Wi-Fi only phones signed in with a code. */
-export async function guestAccess(app: FastifyInstance, db: PrismaClient, ip: string): Promise<{ ok: true; phone: boolean } | { ok: false; message: string }> {
+export async function guestAccess(app: FastifyInstance, db: PrismaClient, ip: string): Promise<{ ok: true; phone: boolean; codeId?: string | null } | { ok: false; message: string }> {
   if (!fromGuestWifi(ip)) return { ok: true, phone: false };
   // Switched off uses the sign-in text too: the portal hides Live TV then anyway.
   const session = (await getIptvSettings(db)).phoneLiveTv ? await activeGuestSession(app, ip) : null;
   if (!session) return { ok: false, message: "Sign in to the hotel Wi-Fi to watch TV." };
   if (session.method !== "CODE") return { ok: false, message: "Live TV is for hotel guests. Ask the front desk for a Wi-Fi code." };
-  return { ok: true, phone: true };
+  return { ok: true, phone: true, codeId: session.codeId };
 }

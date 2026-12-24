@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireAnyPermission } from "../auth.js";
 import { guestAccess } from "./guest-access.js";
 import type { ChannelHealth } from "./routes.js";
+import type { ChannelViewing } from "./viewing.js";
 
 const target = z.object({ traceId: z.string().uuid().optional(), channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
 const reason = z.enum(["tune_failed", "no_signal"]);
@@ -12,8 +13,9 @@ const schema = z.discriminatedUnion("event", [
   target.extend({ event: z.literal("source_error"), reason }).strict(),
   target.extend({ event: z.literal("fallback"), reason }).strict(),
   target.extend({ event: z.literal("unavailable"), reason }).strict(),
+  target.extend({ event: z.literal("watching") }).strict(),
 ]);
-type Report = z.infer<typeof schema>;
+type Report = Exclude<z.infer<typeof schema>, { event: "watching" }>;
 type Sample = { at: number; report: Report };
 type Summary = {
   starts: number;
@@ -79,7 +81,7 @@ export class IptvPlaybackDiagnostics {
   }
 }
 
-export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, diagnostics = new IptvPlaybackDiagnostics()) {
+export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, diagnostics = new IptvPlaybackDiagnostics(), viewing?: ChannelViewing) {
   const channels = db.iptvChannel;
   const canView = requireAnyPermission("system.view", "content.manage");
   let admitted = 0;
@@ -109,6 +111,11 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     if (!channel?.isActive || (parsed.data.source === "backup" && !channel.backupSource)) {
       return reply.notFound("Channel is unavailable");
     }
+    if (parsed.data.event === "watching") {
+      viewing?.watching(parsed.data.channelId, req.ip);
+      return reply.code(204).send();
+    }
+    if (parsed.data.event === "started") viewing?.started(parsed.data.channelId);
     const {traceId,...report}=parsed.data;
     if (traceId && (report.event==="started" || report.event==="unavailable")) {
       app.experience?.finish("iptv",JSON.stringify([report.channelId,req.ip,traceId]),report.event==="started");

@@ -1,8 +1,11 @@
 import { API_BASE } from "./apiBase";
 import { fetchWithTimeout } from "./fetchWithTimeout";
 
+/** How often a player says it is still on the same channel. The hotel counts minutes per channel, never per room. */
+export const WATCHING_MS = 5 * 60_000;
+
 export function report(body: {
-  event: "started" | "source_error" | "fallback" | "unavailable";
+  event: "started" | "source_error" | "fallback" | "unavailable" | "watching";
   channelId: string;
   traceId?: string;
   source: "primary" | "backup";

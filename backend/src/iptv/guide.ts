@@ -1,4 +1,5 @@
 import {channelScope} from "../fleet/editions.js";
+import { tvRules } from "./packages.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "../auth.js";
@@ -95,13 +96,14 @@ export function registerIptvGuide(app: FastifyInstance, db: PrismaClient, clock 
     scope.get("/api/iptv/guide", async (req, reply) => {
       if (fromGuestWifi(req.ip)) return reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." });
       reply.header("Cache-Control", "no-store");
+      const rules = await tvRules(db, req), shown = <T extends { category: string | null }>(rows: T[]) => rows.filter((c) => rules.offers(c) && !rules.locked(c));
       const where = { isActive: true, ...await channelScope(db, req.query), guideId: { not: null } };
       if ((req.query as { spotlight?: string }).spotlight === "1") {
-        const stations = await db.iptvChannel.findMany({ where, orderBy: { number: "asc" },
-          select: { id: true, number: true, name: true, kind: true, guideId: true } });
+        const stations = shown(await db.iptvChannel.findMany({ where, orderBy: { number: "asc" },
+          select: { id: true, number: true, name: true, kind: true, guideId: true, category: true } }));
         return spotlight(db, stations, clock());
       }
-      const channels = await db.iptvChannel.findMany({ where, select: { id: true, guideId: true } });
+      const channels = shown(await db.iptvChannel.findMany({ where, select: { id: true, guideId: true, category: true } }));
       return guideFor(db, channels, clock());
     });
 

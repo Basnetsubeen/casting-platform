@@ -34,7 +34,11 @@ export const PRODUCTS: Product[] = [
         { id: "waiting", label: "Waiting actions", note: "Do something when a TV is next on, or at a quiet hour.", perm: SEE, words: "schedule queue pending restart later offline" },
         { id: "models", label: "Models and firmware", note: "The TV models and firmware approved for this property.", perm: "config.manage", words: "clone bundle" },
       ] },
-      { pages: [{ id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" }] },
+      { label: "Channels", pages: [
+        { id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" },
+        { id: "packages", label: "Packages", note: "Which channel groups each TV class gets, and which ask for a PIN.", perm: CONTENT, words: "parental control adult lock pin bouquet tier vip suite premium" },
+        { id: "viewing", label: "What guests watch", note: "Time watched and tune-ins for each channel.", perm: CONTENT, words: "popular channels statistics ratings usage audience report" },
+      ] },
       { label: "Headend", pages: [
         { id: "headend", label: "Signals", note: "TV from the aerial, dish, cable or a provider, with live checks on each signal.", perm: [CONTENT, "config.manage"], words: "headend dvb tuner satellite antenna mux transponder scan strength snr" },
         { id: "headend-channels", label: "Channels", note: "Pick channels from your signals, give them a backup, and send them to the TVs.", perm: [CONTENT, "config.manage"], words: "headend services lineup backup failover m3u xspf xmltv export" },

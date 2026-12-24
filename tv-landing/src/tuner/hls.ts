@@ -2,6 +2,7 @@
 import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
+import { unlockHeader } from "../utils/liveUnlock";
 import type { Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
@@ -15,7 +16,7 @@ type Ticket = string | { url: string; traceId?: string; converted?: boolean; has
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
-  const headers:Record<string,string>={"Content-Type":"application/json"};
+  const headers:Record<string,string>={"Content-Type":"application/json",...unlockHeader()};
   if (roomTv && measure) {
     try { const token=getToken(); if(token) headers["X-Room-TV"]=token; } catch { /* Storage disabled. */ }
   }

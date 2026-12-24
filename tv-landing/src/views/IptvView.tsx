@@ -3,7 +3,8 @@ import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
 import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { isBack } from "../utils/mediaUrl";
-import { report } from "../utils/playbackReport";
+import { report, WATCHING_MS } from "../utils/playbackReport";
+import { unlockHeader } from "../utils/liveUnlock";
 import { useLiveData } from "../utils/useLiveData";
 import { getTuner, type Tuner } from "../tuner";
 import { getHlsTuner } from "../tuner/hls";
@@ -11,6 +12,7 @@ import { tileHref } from "../utils/theme";
 import { CastBrandIcon } from "../components/NavIcons";
 import "./guide.css";
 import { useProgramme } from "./useProgramme";
+import { usePin } from "./usePin";
 import { formatTime } from "./ProgrammeSchedule";
 import type { TileViewProps } from "../components/TileFrame";
 
@@ -21,7 +23,7 @@ type Reason = "tune_failed" | "no_signal";
 type Source = "primary" | "backup";
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetchWithTimeout(`${API_BASE}${path}`, undefined, 10_000);
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, { headers: unlockHeader() }, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -52,21 +54,22 @@ export function IptvView({
   castTile?: TileViewProps["tile"];
 }) {
   const cast = useRef<HTMLAnchorElement>(null);
-  const scope = "?room=" + encodeURIComponent(frame.roomNumber);
+  const scope = "?room=" + encodeURIComponent(frame.roomNumber) + (frame.tv ? "&tv=" + encodeURIComponent(frame.tv) : "");
+  const [unlocked, setUnlocked] = useState("");
   const lineup = useLiveData(
     () =>
       hls
         ? // The appliance lineup has no sources: the channel id is what gets tuned.
-          getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO"; category?: string | null }[]>(
+          getJson<{ id: string; number: number; name: string; kind: "TV" | "RADIO"; category?: string | null; locked?: boolean }[]>(
             "/api/iptv/hls/channels" + scope,
           ).then((rows) =>
             rows.map((r): IptvChannel => ({ ...r, source: r.id, backupSource: null, preferred: "primary" })),
           )
         : getJson<IptvChannel[]>("/api/iptv/channels" + scope),
     30_000,
-    [scope, hls],
+    [scope, hls, unlocked],
   );
-  const guide = useLiveData(() => getJson<IptvGuide>((hls ? "/api/iptv/hls/guide" : "/api/iptv/guide") + scope), 30_000, [scope, hls]);
+  const guide = useLiveData(() => getJson<IptvGuide>((hls ? "/api/iptv/hls/guide" : "/api/iptv/guide") + scope), 30_000, [scope, hls, unlocked]);
   const [filter, setFilter] = useState("All");
   const all = useMemo(() => [...(lineup.data ?? [])].sort((a, b) => a.number - b.number), [lineup.data]);
   const groups = useMemo(() => [...new Set(all.flatMap((c) => c.category ?? []))].slice(0, 6), [all]);
@@ -132,6 +135,8 @@ export function IptvView({
   const start = (channel: IptvChannel, first = channel.preferred) => {
     clearDigits();
     setNotice("");
+    pin.ask(channel.locked ? channel : null);
+    if (channel.locked) return;
     const inFilter = channels.findIndex((c) => c.id === channel.id);
     setFocus(
       inFilter >= 0
@@ -152,6 +157,8 @@ export function IptvView({
     setPhaseBoth("tuning");
     tuneCurrent();
   };
+
+  const pin = usePin((channel, token) => { setUnlocked(token); start(channel); });
 
   const programme = useProgramme(all, guide.data, time, phase === "playing" ? current?.id : undefined, channel => {
     if (!channels.some(c => c.id === channel.id)) setFilter("All");
@@ -194,7 +201,8 @@ export function IptvView({
 
   const step = (d: 1 | -1) => {
     if (!channels.length) return;
-    const at = current ? channels.findIndex((c) => c.id === current.id) : focus;
+    const from = pin.asking ?? current;
+    const at = from ? channels.findIndex((c) => c.id === from.id) : focus;
     start(channels[(at + d + channels.length) % channels.length]);
   };
 
@@ -209,7 +217,7 @@ export function IptvView({
   /** Returns whether the key was used. */
   const onKey = (key: string): boolean => {
     if (key === "OK" || key === "Select") key = "Enter";
-    if (programme.key(key)) return true;
+    if (pin.key(key) || programme.key(key)) return true;
     const tools = Array.from(toolbar.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? []).filter(
       (el) => !el.closest("[hidden]"),
     );
@@ -374,6 +382,8 @@ export function IptvView({
       setNotice("The lineup changed. Choose another channel.");
       return;
     }
+    // The PIN ran out while this was on. Let it finish: the next change of channel asks again.
+    if (next.locked) return;
     const old = active.channel;
     const sourceChanged = old.source !== next.source || old.backupSource !== next.backupSource;
     const unavailable = phaseRef.current === "unavailable";
@@ -433,6 +443,13 @@ export function IptvView({
     return ()=>{ cancelled=true;clearTimeout(timer); };
   },[current?.signalId,phase,hls,tuner]);
 
+  useEffect(() => {
+    if (phase !== "playing" || !current) return;
+    const timer = setInterval(() => reportEvent({ event: "watching", channelId: current.id, source: attempt.current?.order[attempt.current.i] ?? "primary" }), WATCHING_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, current?.id]);
+
   // The tuner paints below the page while a channel is on.
   useEffect(() => {
     document.body.classList.toggle("iptv-live", phase === "tuning" || phase === "playing");
@@ -440,9 +457,9 @@ export function IptvView({
   }, [phase]);
 
   useEffect(() => {
-    if (!programme.panel && phase === "list" && !toolbar.current?.contains(document.activeElement))
+    if (!programme.panel && !pin.asking && phase === "list" && !toolbar.current?.contains(document.activeElement))
       box.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.focus();
-  }, [focus, phase, channels.length, !!programme.panel]);
+  }, [focus, phase, channels.length, !!programme.panel, !!pin.asking]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -467,7 +484,7 @@ export function IptvView({
   if (phase === "tuning" || phase === "playing") {
     return (
       <>
-        {programme.panel}
+        {pin.panel || programme.panel}
         {tuner.preview && (
           <div className="air-preview">
             <Signal radio={current?.kind === "RADIO"} />
@@ -499,7 +516,7 @@ export function IptvView({
   const radio = selected?.kind === "RADIO";
   return (
     <div className="air" data-motion={frame.theme.motion !== false} data-radio={radio}>
-      {programme.panel}
+      {pin.panel || programme.panel}
       {typedBanner}
       <header ref={toolbar}>
         <div className="air-head">
@@ -623,7 +640,7 @@ export function IptvView({
                       >
                         <span>
                           <b>{String(c.number).padStart(2, "0")}</b>
-                          {c.name}
+                          {c.name}{c.locked && <em className="air-lock">PIN</em>}
                         </span>
                         {hasTimes ? (
                           <>

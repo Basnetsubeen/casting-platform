@@ -7,6 +7,7 @@ import { channelScope } from "../fleet/editions.js";
 import { guestAccess } from "./guest-access.js";
 import { guideFor, spotlight } from "./guide.js";
 import type { HlsClient } from "./hls-client.js";
+import { channelRules, tvRules } from "./packages.js";
 import { playsOutsideLg } from "./plays.js";
 import { noHealth, type ChannelHealth } from "./routes.js";
 import { getIptvSettings, type IptvSettings } from "./settings.js";
@@ -31,6 +32,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (!access.ok) reply.code(403).send({ message: access.message });
     return access;
   };
+  const rulesFor = async (req: FastifyRequest, access: { phone: boolean; codeId?: string | null }) =>
+    access.phone ? channelRules(db, { phone: true, room: access.codeId ? (await app.wifi.getCode(access.codeId))?.roomNumber : null }) : tvRules(db, req);
   // Multicast addresses are read for the playability check only; they never leave this file.
   const playable = async (query: unknown) => {
     const settings = await getIptvSettings(db);
@@ -39,15 +42,19 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
   };
 
   app.get("/api/iptv/hls/channels", async (req, reply) => {
-    if (!(await refuse(req, reply)).ok) return reply;
+    const access = await refuse(req, reply);
+    if (!access.ok) return reply;
     reply.header("Cache-Control", "no-store");
-    return (await playable(req.query)).map(({ id, number, name, kind, category }) => ({ id, number, name, kind, category }));
+    const rules = await rulesFor(req, access);
+    return (await playable(req.query)).filter(rules.offers).map(({ id, number, name, kind, category }) => ({ id, number, name, kind, category, ...(rules.locked({ category }) && { locked: true }) }));
   });
 
   app.get("/api/iptv/hls/guide", async (req, reply) => {
-    if (!(await refuse(req, reply)).ok) return reply;
+    const access = await refuse(req, reply);
+    if (!access.ok) return reply;
     reply.header("Cache-Control", "no-store");
-    const stations = await playable(req.query);
+    const rules = await rulesFor(req, access);
+    const stations = (await playable(req.query)).filter((c) => rules.offers(c) && !rules.locked(c));
     return (req.query as { spotlight?: string }).spotlight === "1"
       ? spotlight(db, stations, now()) : guideFor(db, stations, now());
   });
@@ -72,6 +79,9 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const settings = await getIptvSettings(db);
     const plan = channel?.isActive ? outsideLg(channel, settings) : null;
     if (!channel || !plan || !playsOutsideLg(plan.playsOn)) return reply.notFound("Channel is unavailable");
+    const rules = await rulesFor(req, access);
+    if (!rules.offers(channel)) return reply.notFound("Channel is unavailable");
+    if (rules.locked(channel)) return reply.code(403).send({ message: "This channel needs a PIN." });
     const traceId = app.experience && (req.query as { measure?:string }).measure === "1" ? randomUUID() : undefined;
     const trace = JSON.stringify([channel.id,req.ip,traceId]);
     if (traceId) {

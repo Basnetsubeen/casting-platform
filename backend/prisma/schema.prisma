@@ -591,6 +591,19 @@ model IptvChannel {
   convert      Boolean         @default(true)
   version      Int             @default(1)
   category     String?
+  days         IptvChannelDay[]
+}
+
+/// Tune-ins and minutes for each channel and local day. No room, device or guest.
+model IptvChannelDay {
+  channelId String
+  channel   IptvChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  day       String
+  starts    Int         @default(0)
+  minutes   Int         @default(0)
+
+  @@id([channelId, day])
+  @@index([day])
 }
 
 model IptvGuideProgramme {
