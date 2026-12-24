@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { ALWAYS_ALLOWED, CATALOG } from "../src/catalog.js";
+import { ALWAYS_ALLOWED, CATALOG, LIBRARY, WEB } from "../src/catalog.js";
 import { FILE_TYPES } from "../src/files.js";
 import type { Network } from "../src/networks.js";
 import { policySchema, standardSchema, withStandard } from "../src/policy.js";
@@ -36,6 +36,11 @@ test("the hub offers the same apps and file types as this service", () => {
   const hub = JSON.parse(readFileSync(new URL("../../cms/app/lib/app-catalog.json", import.meta.url), "utf8"));
   expect(hub.apps).toEqual(CATALOG.map(({ id, name, group, domains }) => ({ id, name, group, ...(domains && { domains }) })));
   expect(hub.files).toEqual(FILE_TYPES.map(({ id, name }) => ({ id, name })));
+});
+test("the console offers the longer list of apps and the categories of this service", () => {
+  const more = JSON.parse(readFileSync(new URL("../../cms/app/lib/app-library.json", import.meta.url), "utf8"));
+  expect(more.apps).toEqual(LIBRARY.map(({ id, name, group }) => ({ id, name, group })));
+  expect(more.categories).toEqual(WEB.map(({ id, name, note, domains }) => ({ id, name, note, size: domains.length })));
 });
 test("countries and safe search add up to the stricter of the two", () => {
   const p = apply({ countries: ["XA"], safeSearch: { search: false, youtube: "strict" } }, { countries: ["XB", "XA"], safeSearch: { search: true, youtube: "moderate" } });

@@ -42,6 +42,6 @@ export class StandardsClient {
   /** A hotel without the security service still follows a standard that asks nothing of it. */
   private needsSecurity() {
     const { threats, guests, hotel, countries, safeSearch } = this.has.settings;
-    return threats !== "off" || countries.length > 0 || safeSearch.search || safeSearch.youtube !== "off" || [guests, hotel].some((b) => b.apps.length + b.sites.length + b.files.length > 0);
+    return threats !== "off" || countries.length > 0 || safeSearch.search || safeSearch.youtube !== "off" || [guests, hotel].some((b) => b.apps.length + b.sites.length + b.files.length + b.categories.length > 0);
   }
 }

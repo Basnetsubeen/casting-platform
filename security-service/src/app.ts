@@ -28,6 +28,15 @@ export function buildApp(inspector: Inspector): FastifyInstance {
   });
   app.post("/certificate", async () => { await inspector.newCertificate(); return status(); });
   app.get("/events", async () => inspector.events());
+  app.get("/incidents", async () => inspector.incidents());
+  const caseChange = z.strictObject({ closed: z.boolean(), note: z.string().trim().max(500).default(""), by: z.string().trim().max(120) });
+  app.put("/incidents/:id", async (req) => {
+    const body = caseChange.safeParse(req.body);
+    if (!body.success) throw new Invalid(body.error.issues[0].message);
+    await inspector.setCase((req.params as { id: string }).id, body.data);
+    return inspector.incidents();
+  });
+  app.delete("/held/:name", async (req) => { await inspector.letGo((req.params as { name: string }).name); return status(); });
   app.get("/traffic", async () => inspector.traffic());
   app.get("/traffic/hours", async (req) => inspector.trafficHours(Number((req.query as { after?: string }).after) || 0));
   const search = z.object({ q: z.string().max(100).optional(), category: z.string().max(20).optional(), action: z.enum(["off", "watch", "block", "changed"]).optional(), page: z.coerce.number().int().min(0).max(2000).optional() });

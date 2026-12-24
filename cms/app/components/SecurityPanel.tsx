@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import library from "../lib/app-library.json";
 import { Check, Choice, Frame, siteNames, time, useSecurity, type Rules, type Threat } from "./security/useSecurity";
 import s from "./security.module.css";
 
@@ -11,7 +12,7 @@ const NONE: Rules = { mode: "block", apps: [], sites: [] };
 
 /** Security → Threat protection, and Security → Apps and websites. */
 export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
-  const use = useSecurity(), [sites, setSites] = useState<Record<string, string>>({}), [chosen, setChosen] = useState("");
+  const use = useSecurity(), [sites, setSites] = useState<Record<string, string>>({}), [chosen, setChosen] = useState(""), [find, setFind] = useState("");
   const emptyAllow = Object.entries(use.policy?.networks ?? {}).find(([, r]) => r.mode === "allow" && !r.apps.length && !r.sites.length)?.[0];
   return <Frame use={use} onDiscard={() => setSites({})} blocked={emptyAllow && `Choose at least one app or website to allow on ${use.nameOf(emptyAllow)}.`}>{({ data, status, policy, busy, edit, act, call, now, nameOf, appName }) => {
   const network = status.networks.find((n) => n.id === chosen) ?? status.networks[0];
@@ -24,7 +25,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
 
   // Head office's rules are enforced already. Say so, or staff can't tell why something is blocked.
   const asked = status.standard, one = view === "apps" && network ? asked?.[network.role === "HOTSPOT" ? "guests" : "hotel"] : null;
-  const extra = one ? [...one.apps.map(appName), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
+  const extra = one ? [...one.apps.map(appName), ...(one.categories ?? []).map((c) => appName("in-" + c)), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
   return <>
     {view === "threats" && asked && asked.threats !== "off" && <p className="notice">Head office asks for at least “{asked.threats === "block" ? "Block" : "Report only"}”. A weaker choice here has no effect.</p>}
     {extra.length > 0 && <p className="notice">Head office also blocks these on {nameOf(network.id)}: {extra.join(", ")}.</p>}
@@ -69,7 +70,16 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
           <button type="button" className="btn btn-sm" aria-pressed={rules.mode === "allow"} onClick={() => editRules({ mode: "allow" })}>Block all except chosen</button>
         </div></fieldset>
         {rules.mode === "allow" && network.role === "HOTSPOT" && <p className="notice notice-error">Guests will lose every app and website that isn’t chosen here.</p>}
-        {groups.map((group) => <fieldset key={group}><legend>{group}</legend><div className={s.apps}>
+        {rules.mode === "block" && status.lists && <fieldset><legend>Kinds of website</legend><div className={s.wide}>
+          {library.categories.map((c) => <label key={c.id} className={s.check}>
+            <input type="checkbox" checked={!!rules.categories?.includes(c.id)} onChange={(e) => editRules({ categories: e.target.checked ? [...(rules.categories ?? []), c.id] : rules.categories?.filter((v) => v !== c.id) })} />
+            <span>{c.name}<span className={s.hint}>{c.note ? c.note + ". " : ""}{c.size.toLocaleString()} websites</span></span></label>)}</div></fieldset>}
+        {status.lists && <fieldset><legend>Find an app</legend>
+          <input className="input" type="search" aria-label="Find an app" value={find} placeholder={`Search ${(status.catalog.length + library.apps.length).toLocaleString()} apps`} onChange={(e) => setFind(e.target.value)} />
+          <div className={s.apps}>{[...status.catalog, ...library.apps].filter((a) => (find.trim() ? (a.name + " " + a.group).toLowerCase().includes(find.trim().toLowerCase()) : !status.catalog.includes(a) && rules.apps.includes(a.id))).slice(0, 60).map((a) => <label key={a.id} className={s.check}>
+            <input type="checkbox" checked={rules.apps.includes(a.id)} onChange={(e) => editRules({ apps: e.target.checked ? [...rules.apps, a.id] : rules.apps.filter((v) => v !== a.id) })} />
+            <span>{a.name}<span className={s.hint}>{a.group}</span></span></label>)}</div></fieldset>}
+        {!find.trim() && groups.map((group) => <fieldset key={group}><legend>{group}</legend><div className={s.apps}>
           {status.catalog.filter((a) => a.group === group).map((a) => <label key={a.id} className={s.check}>
             <input type="checkbox" checked={rules.apps.includes(a.id)}
               onChange={(e) => editRules({ apps: e.target.checked ? [...rules.apps, a.id] : rules.apps.filter((v) => v !== a.id) })} />
@@ -79,7 +89,22 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
           <textarea className="input" rows={3} placeholder="example.com" value={sites[network.id] ?? rules.sites.join("\n")}
             onChange={(e) => { setSites({ ...sites, [network.id]: e.target.value }); editRules({ sites: siteNames(e.target.value) }); }} />
           <span className={s.hint}>One per line. Each name covers everything under it.</span></label>
+        {rules.mode === "block" && status.lists && <label className="field"><span>Always open</span>
+          <textarea className="input" rows={2} placeholder="example.com" value={sites["except " + network.id] ?? (rules.except ?? []).join("\n")}
+            onChange={(e) => { setSites({ ...sites, ["except " + network.id]: e.target.value }); editRules({ except: siteNames(e.target.value) }); }} />
+          <span className={s.hint}>Websites that open here even when an app or category above would block them.</span></label>}
       </div>}
+    </section>}
+
+    {view === "threats" && policy.flood && <section className="panel">
+      <div className="panel-head"><div><h2 className="panel-title">Floods and broken packets</h2>
+        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Stops one device, or one visitor from the internet, from opening so many connections that everyone else suffers.</div></div></div>
+      <div className={s.body}>
+        <Choice label="Too many new connections" value={policy.flood.mode} options={[["off", "Off"], ["watch", "Report only"], ["block", "Block"]]} onChange={(mode) => edit({ flood: { ...policy.flood!, mode } })} />
+        {policy.flood.mode !== "off" && <div className="form-grid">{([["device", "From one device, a second", "A busy laptop stays under 100.", 50], ["visitor", "From one internet address, a second", "For services opened with port forwarding.", 10]] as const).map(([key, label, hint, min]) =>
+          <label key={key} className="field"><span>{label}</span><input className="input" type="number" min={min} max={5000} value={policy.flood![key]} onChange={(e) => edit({ flood: { ...policy.flood!, [key]: Number(e.target.value) } })} /><span className={s.hint}>{hint}</span></label>)}</div>}
+        {policy.flood.mode !== "off" && status.stopped && <p className="muted" style={{ fontSize: 13 }}>In the last 7 days: {status.stopped.flood_in.toLocaleString()} packets over the limit from the internet, {status.stopped.odd_packets.toLocaleString()} broken packets that only scanners send. Devices over the limit are listed below.</p>}
+      </div>
     </section>}
 
     {view === "threats" && !!status.isolated.length && <section className="panel">

@@ -124,8 +124,10 @@ export const PRODUCTS: Product[] = [
         { id: "addresses", label: "Address lists", note: "Named addresses to reuse in policies and line rules.", perm: NET, words: "objects groups" },
       ] },
       { label: "Threat protection", pages: [
-        { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine" },
+        { id: "incidents", label: "Incidents", note: "What each suspicious device did, how far it got, and what to do about it.", perm: NET, words: "xdr mitre attack investigation case response timeline soc" },
+        { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine dos ddos syn flood" },
         { id: "signatures", label: "Signatures", note: "What each threat signature does, by category or one at a time.", perm: NET, words: "ids ips rules cve intrusion prevention" },
+        { id: "lists", label: "Threat lists", note: "Harmful names and addresses from other providers, and lookups that hid data.", perm: NET, words: "external dynamic list edl feed ioc indicator blocklist dns tunnel sinkhole reputation" },
         { id: "files", label: "Downloads", note: "File types that can’t be downloaded on each network.", perm: NET, words: "file control antivirus exe zip block download" },
       ] },
       { label: "Traffic", pages: [
@@ -135,7 +137,7 @@ export const PRODUCTS: Product[] = [
       { pages: [
         { id: "ssl", label: "SSL inspection", note: "Read inside encrypted connections on hotel-owned networks.", perm: NET, words: "tls https decrypt deep inspection certificate" },
         { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
-        { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
+        { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter url filtering category adult gambling ads block youtube" },
         { id: "boundaries", label: "Countries and search", note: "Block whole countries, lock safe search for guests and catch devices that look around.", perm: NET, words: "geo ip country region safe search youtube restricted family adult decoy honeypot scan" },
         { id: "sd-wan", label: "SD-WAN", note: "Internet line health, failover and which traffic uses which line.", perm: NET, words: "sdwan wan failover load balance uplink steering" },
         { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard remote access site to site tunnel" },

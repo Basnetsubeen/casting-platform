@@ -352,3 +352,56 @@ describe("countries, safe search and decoys", () => {
     await expect(inspector.setPolicy({ decoys: { port9: "10.10.20.5" } })).rejects.toThrow(/Unknown network/);
   });
 });
+
+describe("lists, lookups and incidents", () => {
+  const made = (dir2: string, list: (url: string) => Promise<string>) => new Inspector({ run: async (cmd, args) => { const line = [cmd, ...args].join(" "); calls.push(line); return { code: line.includes("is-active") ? 1 : 0, stdout: Buffer.from(cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : hits && line.includes(hits.split("|")[0]) && line.includes("list set") ? hits.split("|")[1] : ""), stderr: "", timedOut: false, missing: false }; } },
+    async () => ports, { stateDir: dir2, now: () => now, download: async () => Buffer.from("x"), cpus: 4, list });
+  const list = { id: "bad", name: "Bad names", url: "https://lists.example/a.txt", action: "block" };
+  const lookup = (name: string) => JSON.stringify({ event_type: "alert", src_ip: "10.10.20.50", src_port: 5000, dest_ip: "10.10.20.1", dest_port: 53, proto: "UDP", dns: { queries: [{ rrname: name }] }, alert: { action: "allowed", signature_id: 8_000_950, signature: "Lookup", category: "", metadata: { lookup: ["0"] } } });
+
+  test("a new list is fetched, used, and kept when its server goes away", async () => {
+    let answer: string | null = "bad.example\n203.0.114.9\n";
+    const one = made(dir, async () => { if (!answer) throw Error("the server answered 500"); return answer; });
+    await one.start(); await one.setPolicy({ lists: [list] });
+    await expect.poll(() => one.status().applying).toBe(false);
+    expect(one.status().lists).toMatchObject([{ id: "bad", names: 1, addresses: 1, error: null }]);
+    expect(firewall()).toContain("203.0.114.9");
+    expect(readFileSync(path.join(dir, "engine/apps.rules"), "utf8")).toContain("dataset:isset,list-bad-");
+    answer = null; now += 7 * 3_600_000; await one.tick(); await one.idle();
+    expect(one.status().lists).toMatchObject([{ names: 1, addresses: 1, error: expect.stringContaining("500") }]);
+    expect(firewall()).toContain("203.0.114.9");
+  });
+  test("an address on a list names the device and the list", async () => {
+    const one = made(dir, async () => "203.0.114.0/24\n"); await one.start(); await one.setPolicy({ lists: [list] });
+    await expect.poll(() => one.status().applying).toBe(false);
+    hits = 'listed_hits|{"nftables":[{"set":{"elem":[{"elem":{"val":{"concat":["02:00:00:00:00:50","10.10.20.50","203.0.114.9",443]}}}]}}]}';
+    await one.tick();
+    expect(one.events().threats).toMatchObject([{ title: "Contacted an address on “Bad names”", blocked: true, device: { ip: "10.10.20.50" }, remote: "203.0.114.9" }]);
+  });
+  test("hidden data in lookups is reported, its receiver blocked for a day, and staff can undo it", async () => {
+    await inspector.setPolicy({ threats: "block" }); await inspector.idle();
+    for (let i = 0; i < 90; i++) await inspector.onEvent(lookup(`${Buffer.from("part " + i + " of a stolen file here").toString("hex")}${i}.t.tunnel.example`));
+    await inspector.idle();
+    expect(inspector.status().held).toMatchObject([{ name: "tunnel.example" }]);
+    expect(readFileSync(path.join(dir, "engine/apps.rules"), "utf8")).toContain('msg:"Held name"');
+    expect(inspector.incidents()).toMatchObject([{ advice: "infected", stages: ["Exfiltration"] }]);
+    await inspector.letGo("tunnel.example"); await inspector.idle();
+    expect(readFileSync(path.join(dir, "engine/apps.rules"), "utf8")).not.toContain("Held name");
+    await expect(inspector.letGo("tunnel.example")).rejects.toThrow(/isn't blocked/);
+  });
+  test("ordinary lookups leave no trace", async () => {
+    await inspector.setPolicy({ threats: "block" }); await inspector.idle();
+    for (const n of ["www.sydney-morning-herald.example", "connectivitycheck.gstatic.com"]) await inspector.onEvent(lookup(n));
+    await inspector.persist();
+    expect(readFileSync(path.join(dir, "state.json"), "utf8")).not.toMatch(/herald|connectivitycheck/);
+  });
+  test("an incident is closed with a note and opens again when something new happens", async () => {
+    await inspector.setPolicy({ threats: "block" }); await inspector.idle(); await inspector.onEvent(alert());
+    const [{ id }] = inspector.incidents(), app = buildApp(inspector);
+    now += 1000; const res = await app.inject({ method: "PUT", url: "/incidents/" + id, payload: { closed: true, note: "Rebuilt", by: "sam" } });
+    expect(res.json()).toMatchObject([{ id, state: "closed", note: "Rebuilt" }]);
+    now += 20 * 60_000; await inspector.onEvent(alert());
+    expect(inspector.incidents()).toMatchObject([{ id, state: "open", events: 2 }]);
+    expect((await app.inject({ method: "PUT", url: "/incidents/nope", payload: { closed: true, by: "sam" } })).statusCode).toBe(404);
+  });
+});

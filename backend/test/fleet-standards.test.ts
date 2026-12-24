@@ -15,8 +15,8 @@ const set = (over: object) => ({ ...EMPTY, ...over });
 describe("inheritance", () => {
   it("adds up every level, and a lower level can't weaken a higher one", () => {
     const all = set({ threats: "watch", guests: { apps: ["bittorrent"], sites: ["bad.com"], files: [] }, countries: ["XB"], safeSearch: { search: true, youtube: "off" } });
-    const brand = set({ threats: "off", busy: [evening], guests: { apps: ["mega", "bittorrent"], sites: [], files: ["programs"] }, countries: ["XA", "XB"], safeSearch: { search: false, youtube: "moderate" } });
-    expect(combine([all, brand])).toEqual({ busy: [evening], threats: "watch", guests: { apps: ["bittorrent", "mega"], sites: ["bad.com"], files: ["programs"] }, hotel: { apps: [], sites: [], files: [] }, countries: ["XA", "XB"], safeSearch: { search: true, youtube: "moderate" } });
+    const brand = set({ threats: "off", busy: [evening], guests: { apps: ["mega", "bittorrent"], sites: [], files: ["programs"], categories: ["adult"] }, countries: ["XA", "XB"], safeSearch: { search: false, youtube: "moderate" } });
+    expect(combine([all, brand])).toEqual({ busy: [evening], threats: "watch", guests: { apps: ["bittorrent", "mega"], sites: ["bad.com"], files: ["programs"], categories: ["adult"] }, hotel: { apps: [], sites: [], files: [], categories: [] }, countries: ["XA", "XB"], safeSearch: { search: true, youtube: "moderate" } });
   });
   it("reads a standard saved before countries existed", () => {
     const { countries: _, safeSearch: __, ...older } = all0;

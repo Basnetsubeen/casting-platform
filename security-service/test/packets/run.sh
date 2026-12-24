@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "speed" or "tls-speed".
+# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "guard", "speed" or "tls-speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -152,6 +152,55 @@ for _ in $(seq 70); do [ "$(get /events 'len(d["threats"])')" != 0 ] && break; s
 want "the device that called it is reported" "$(get /events "[(t['category'], t['device']['ip'], t['remote'], t['device']['mac'] is not None) for t in d['threats']]")" "[('Decoy', '10.10.20.50', '10.10.20.5', True)]"
 fence '{}'
 want "the decoy's address is taken back" "$(ip -4 addr show port2 | grep -c 10.10.20.5/)" 0
+
+elif [ "$1" = guard ]; then
+# Web categories, lists from other providers, attacks hidden in name lookups, and floods.
+ip netns exec net dnsmasq --conf-file=/dev/null --port=53 --no-resolv --no-hosts --bind-interfaces --listen-address=198.51.100.9 --pid-file=/tmp/wan.pid --address=/#/198.51.100.9
+ask() { ip netns exec $1 dig +time=1 +tries=1 +short "@198.51.100.9" "$2" | grep -c '^198'; }
+LISTS='"lists":[{"id":"bad","name":"Bad names","url":"https://lists.example/bad.txt","action":"block"},{"id":"odd","name":"Odd names","url":"https://lists.example/odd.txt","action":"watch"}]'
+# The lists as if they had just arrived. The test internet has no public address to fetch them from.
+systemctl stop security-service; mkdir -p /var/lib/security-service/lists; NOW=$(date +%s)000
+echo "{\"url\":\"https://lists.example/bad.txt\",\"at\":$NOW,\"names\":[\"host.listed.example\",\"whole.example\"],\"addresses\":[\"198.51.100.10\"],\"skipped\":0}" > /var/lib/security-service/lists/bad.json
+echo "{\"url\":\"https://lists.example/odd.txt\",\"at\":$NOW,\"names\":[\"odd.example\"],\"addresses\":[],\"skipped\":0}" > /var/lib/security-service/lists/odd.json
+echo "{\"policy\":{\"threats\":\"block\",\"networks\":{\"port2\":{\"mode\":\"block\",\"apps\":[\"slack\"],\"sites\":[],\"categories\":[\"adult\",\"social\"],\"except\":[\"linkedin.com\"]}},$LISTS}}" > /var/lib/security-service/state.json
+systemctl start security-service; sleep 2; settle running; [ $FAILED = 0 ] || exit 1
+want "no error from the engine" "$(get /status 'd["error"], d["traffic"]["failed"]')" "None 0"
+want "guest: a site in a blocked category" "$(page guest https://pornhub.com/)" 000
+want "guest: and anything under it, in capitals" "$(page guest https://WWW.PornHub.com/)" 000
+want "guest: a category over QUIC" "$(quic guest www.facebook.com)" 0
+want "guest: a category in a name lookup" "$(ask guest www.facebook.com)" 0
+want "guest: an exception opens" "$(page guest https://www.linkedin.com/)" 200
+want "guest: an app from the longer list" "$(page guest https://app.slack.com/)" 000
+want "guest: look-alikes and other sites work" "$(page guest https://notfacebook.com/) $(page guest https://www.example.org/) $(quic guest www.example.org)" "200 200 200000"
+want "office: has no such rule" "$(page office https://www.facebook.com/)" 200
+want "list: a name is stopped on every network" "$(page guest https://host.listed.example/) $(page office https://host.listed.example/)" "000 000"
+want "list: its neighbours are not" "$(page office https://other.listed.example/)" 200
+want "list: a whole name covers what is under it" "$(page office http://a.b.whole.example/)" 000
+want "list: report only lets it through" "$(page office https://www.odd.example/)" 200
+want "list: an address is stopped by the firewall" "$(ip netns exec office curl -sk -m 2 -o /dev/null -w '%{http_code}' https://198.51.100.10/)" 000
+for _ in $(seq 70); do [ "$(get /events 'any("address" in t["title"] for t in d["threats"])')" = True ] && break; sleep .5; done
+want "list: the reports name the list, and only the hotel's own device's name" "$(get /events "sorted({(t['title'], t['device']['ip'], t.get('host'), t['blocked']) for t in d['threats']}, key=str)")" "[('Asked for a name on “Bad names”', '10.10.20.50', None, True), ('Asked for a name on “Bad names”', '10.10.40.50', 'host.listed.example', True), ('Asked for a name on “Odd names”', '10.10.40.50', 'www.odd.example', False), ('Contacted an address on “Bad names”', '10.10.40.50', None, True)]"
+want "categories are counted, never named" "$(get /events "sorted(a['app'] for a in d['apps'])")" "['in-adult', 'in-social', 'slack']"
+want "ordinary long lookups work" "$(ask office connectivity-check.some-long-hotel-name.example)" 1
+for i in $(seq 90); do ip netns exec office dig +time=1 +tries=1 +short @198.51.100.9 "$(printf 'part %s of a stolen file' $i | od -An -tx1 | tr -d ' \n').x.tunnel.example" >/dev/null & [ $((i % 15)) = 0 ] && sleep .3; done; sleep 2; settle running
+want "hidden data in lookups is found" "$(get /incidents "[(i['device']['ip'], i['advice'], 'Exfiltration' in i['stages']) for i in d if i['level'] == 'high']")" "[('10.10.40.50', 'infected', True)]"
+want "and its receiver is blocked" "$(get /status "[h['name'] for h in d['held']]") $(ask office more.tunnel.example)" "['tunnel.example'] 0"
+api DELETE /held/tunnel.example >/dev/null; settle running
+want "until staff let it go" "$(ask office more.tunnel.example)" 1
+policy '{"flood":{"mode":"block","device":50,"visitor":10}}' off
+want "flood: ordinary use isn't touched" "$(page office https://www.example.org/)" 200
+ip netns exec office python3 -c "
+import socket
+for i in range(1500):
+    s=socket.socket(); s.setblocking(False)
+    try: s.connect(('198.51.100.9', 2000+i))
+    except OSError: pass
+    s.close()"
+want "flood: the rest is cut off" "$([ "$(ip netns exec office timeout 1 bash -c 'echo > /dev/tcp/198.51.100.9/443' 2>/dev/null && echo open || echo cut)" = cut ] && echo cut)" cut
+want "flood: other devices are not" "$(page guest https://www.example.org/)" 200
+sleep 12; want "flood: the device recovers by itself" "$(page office https://www.example.org/)" 200
+for _ in $(seq 70); do [ "$(get /events 'any(t["category"] == "Flood" for t in d["threats"])')" = True ] && break; sleep .5; done
+want "flood: it is reported" "$(get /events "[(t['device']['ip'], t['blocked']) for t in d['threats'] if t['category'] == 'Flood']")" "[('10.10.40.50', True)]"
 
 elif [ "$1" = files ]; then
 got() { : > /tmp/body; ip netns exec $1 curl -sk ${3:+--cacert /tmp/hotel.pem} -m 4 -o /tmp/body --connect-to ::198.51.100.9 "$2"; wc -c < /tmp/body | tr -d ' '; }

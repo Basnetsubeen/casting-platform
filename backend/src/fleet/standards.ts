@@ -8,8 +8,8 @@ type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 /** The whole organisation, above every part of it. */
 export const EVERYONE = "all";
 const siteName = z.string().trim().toLowerCase().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/, "Enter website names such as example.com");
-const id = z.string().regex(/^[a-z0-9]{1,40}$/);
-const blocked = z.object({ apps: z.array(id).max(200), sites: z.array(siteName).max(500), files: z.array(id).max(50) });
+const id = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const blocked = z.object({ apps: z.array(id).max(200), sites: z.array(siteName).max(500), files: z.array(id).max(50), categories: z.array(id).max(100).default([]) });
 /** Busy hours have no plan names: every hotel has its own plans. Times are each hotel's own clock. */
 const busy = fairUseBody.shape.busy.element.transform(({ planIds: _, ...w }) => w);
 /** Not strict: a hotel that is older than its hub skips what it doesn't know. */
@@ -20,13 +20,13 @@ export const standardSettings = z.object({
   safeSearch: z.object({ search: z.boolean(), youtube: z.enum(["off", "moderate", "strict"]) }).default({ search: false, youtube: "off" }),
 });
 export type StandardSettings = z.infer<typeof standardSettings>;
-const nothing = () => ({ apps: [], sites: [], files: [] });
+const nothing = () => ({ apps: [], sites: [], files: [], categories: [] });
 export const EMPTY: StandardSettings = { busy: [], threats: "off", guests: nothing(), hotel: nothing(), countries: [], safeSearch: { search: false, youtube: "off" } };
 
-const RANK = { off: 0, watch: 1, block: 2 }, FIELDS = ["apps", "sites", "files"] as const, YOUTUBE = ["off", "moderate", "strict"] as const;
+const RANK = { off: 0, watch: 1, block: 2 }, FIELDS = ["apps", "sites", "files", "categories"] as const, YOUTUBE = ["off", "moderate", "strict"] as const;
 /** Everything that applies, from the top of the organisation down. Rules only add up, so no level can weaken the one above. */
 export function combine(levels: StandardSettings[]): StandardSettings {
-  const part = (key: "guests" | "hotel") => Object.fromEntries(FIELDS.map((f) => [f, [...new Set(levels.flatMap((l) => l[key][f]))].sort()])) as StandardSettings["guests"];
+  const part = (key: "guests" | "hotel") => Object.fromEntries(FIELDS.map((f) => [f, [...new Set(levels.flatMap((l) => l[key][f] ?? []))].sort()])) as StandardSettings["guests"];
   return {
     busy: [...new Map(levels.flatMap((l) => l.busy).map((w) => [JSON.stringify([w.days, w.from, w.to, w.percent]), w])).values()],
     threats: levels.reduce((most, l) => (RANK[l.threats] > RANK[most] ? l.threats : most), "off" as StandardSettings["threats"]),
