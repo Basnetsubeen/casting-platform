@@ -45,6 +45,10 @@ it.skipIf(!url)("keeps data allowances, device limits and busy hours in PostgreS
     const busy = [{ days: [1], from: "19:00", to: "23:00", percent: 50, planIds: [day.id] }];
     await store.saveFairUse({ busy });
     expect((await store.fairUse()).busy).toEqual(busy);
+    // Head office's hours are kept apart and don't replace the hotel's.
+    await store.saveStandardHours([{ ...busy[0], percent: 20 }]);
+    expect(await store.fairUse()).toEqual({ busy, standard: [{ ...busy[0], percent: 20 }] });
+    await store.saveStandardHours([]);
     console.log(`limits for 4000 devices: ${Math.round(took)} ms`);
   } finally {
     await store.saveFairUse(before);

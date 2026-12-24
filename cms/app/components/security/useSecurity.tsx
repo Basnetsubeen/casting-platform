@@ -14,7 +14,10 @@ export type Policy = {
 };
 export type Threat = { id: number; last: number; count: number; sid: number; title: string; category: string; severity: string; blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string; host?: string | null };
 type Named = { id: string; name: string; note: string };
+type Asked = { apps: string[]; sites: string[]; files: string[] };
 export type Status = {
+  /** Rules from the hub, already enforced on top of `policy`. Missing on an older security service. */
+  standard?: { threats: "off" | "watch" | "block"; guests: Asked; hotel: Asked };
   state: "off" | "starting" | "running" | "down"; applying: boolean; error: string | null; policy: Policy;
   networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean }[];
   catalog: { id: string; name: string; group: string; note?: string }[];

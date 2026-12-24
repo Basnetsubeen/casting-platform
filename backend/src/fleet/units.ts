@@ -98,6 +98,7 @@ export function registerUnits(app: FastifyInstance, db: PrismaClient, manage: Ch
     if ([...units.values()].some((u) => u.parentId === id) || await tx.fleetHotel.count({ where: { unitId: id } })) throw new Refused(409, "Move everything out of it first.");
     const people = (await app.users.list()).filter((u) => u.fleetUnits.includes(id)).length;
     if (people) throw new Refused(409, `${people} ${people === 1 ? "account is" : "accounts are"} limited to it. Change ${people === 1 ? "that account" : "those accounts"} first.`);
+    await tx.fleetStandard.deleteMany({ where: { unitId: id } });
     await tx.fleetUnit.delete({ where: { id } });
     return { id };
   })));

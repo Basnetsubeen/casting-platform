@@ -74,7 +74,8 @@ export interface WifiStore {
   /** Drops rules whose end date has passed. */
   endDeviceRules(now: Date): Promise<void>;
   fairUse(): Promise<FairUse>;
-  saveFairUse(settings: FairUse): Promise<void>;
+  saveFairUse(settings: Pick<FairUse, "busy">): Promise<void>;
+  saveStandardHours(standard: FairUse["standard"]): Promise<void>;
 
   putAsset(mime: string, data: Buffer): Promise<{ id: string }>;
   getAsset(id: string): Promise<Asset | null>;
@@ -370,12 +371,15 @@ export class MemoryWifiStore implements WifiStore {
   async endDeviceRules(now: Date) {
     for (const r of this.rules.values()) if (r.until && r.until <= now) this.rules.delete(r.mac);
   }
-  fair: FairUse = { busy: [] };
+  fair: FairUse = { busy: [], standard: [] };
   async fairUse() {
     return this.fair;
   }
-  async saveFairUse(settings: FairUse) {
-    this.fair = settings;
+  async saveFairUse({ busy }: Pick<FairUse, "busy">) {
+    this.fair = { ...this.fair, busy };
+  }
+  async saveStandardHours(standard: FairUse["standard"]) {
+    this.fair = { ...this.fair, standard };
   }
 
   async putAsset(mime: string, data: Buffer) {
@@ -617,11 +621,17 @@ export class PrismaWifiStore implements WifiStore {
     await this.db.wifiDeviceRule.deleteMany({ where: { until: { lte: now } } });
   }
   async fairUse() {
-    const row = await this.db.siteConfig.findUnique({ where: { id: "fair-use" } });
-    return { busy: [], ...(row?.payload as Partial<FairUse> | undefined) };
+    const rows = await this.db.siteConfig.findMany({ where: { id: { in: ["fair-use", "fair-use-standard"] } } });
+    return Object.assign({ busy: [], standard: [] }, ...rows.map((r) => r.payload)) as FairUse;
   }
-  async saveFairUse(settings: FairUse) {
-    await this.db.siteConfig.upsert({ where: { id: "fair-use" }, create: { id: "fair-use", payload: settings }, update: { payload: settings } });
+  private async keep(id: string, payload: object) {
+    await this.db.siteConfig.upsert({ where: { id }, create: { id, payload }, update: { payload } });
+  }
+  async saveFairUse({ busy }: Pick<FairUse, "busy">) {
+    await this.keep("fair-use", { busy });
+  }
+  async saveStandardHours(standard: FairUse["standard"]) {
+    await this.keep("fair-use-standard", { standard });
   }
 
   async putAsset(mime: string, data: Buffer) {

@@ -9,7 +9,7 @@ import { FILE_SID, FILE_TYPES, fileRules } from "./files.js";
 import { mayOpen, networksOf, type Network, type PortEntry } from "./networks.js";
 import { nftRuleset } from "./nft.js";
 import { Opener, openerState } from "./opener.js";
-import { DEFAULT_POLICY, inspects, policySchema, type Policy } from "./policy.js";
+import { DEFAULT_POLICY, inspects, policySchema, standardSchema, withStandard, type Policy } from "./policy.js";
 import { text, type CommandRunner } from "./runner.js";
 import { Traffic, trafficState } from "./traffic.js";
 import { GROUPS } from "./tls/groups.js";
@@ -47,6 +47,7 @@ const statsEvent = z.object({ stats: z.object({
 }) });
 const saved = z.object({
   policy: policySchema.catch(DEFAULT_POLICY),
+  standard: standardSchema.catch(standardSchema.parse({})).default(standardSchema.parse({})),
   threats: z.array(z.custom<Threat>()).catch(() => []),
   apps: z.record(z.string(), z.number()).catch(() => ({})),
   isolated: z.array(z.custom<Isolated>()).catch(() => []),
@@ -123,12 +124,14 @@ export class Inspector {
     return result;
   }
 
-  private get on() { return inspects(this.state.policy, this.networks.map((n) => n.id)); }
+  /** What is enforced: the hotel's own policy plus head office's rules. `state.policy` is what the hotel saved. */
+  private get policy() { return withStandard(this.state.policy, this.state.standard, this.networks); }
+  private get on() { return inspects(this.policy, this.networks.map((n) => n.id)); }
 
   /** The gateway's networks now, with a place on the loopback interface for those whose connections are opened. */
   private async plan() {
     const { networks, wans } = networksOf(await this.readPorts());
-    return { wans, networks: networks.map((n, i) => (mayOpen(n) && this.state.policy.tls.networks.includes(n.id) ? { ...n, inner: innerNet(i) } : n)) };
+    return { wans, networks: networks.map((n, i) => (mayOpen(n) && this.policy.tls.networks.includes(n.id) ? { ...n, inner: innerNet(i) } : n)) };
   }
 
   /** Makes the engine and the firewall match the policy. Runs inside serial(). */
@@ -144,15 +147,15 @@ export class Inspector {
         this.stats = this.reload = null;
       } else {
         await this.engine();
-        if (opens) await this.opener.start(this.networks, this.state.policy.tls);
+        if (opens) await this.opener.start(this.networks, this.policy.tls);
         await this.firewall();
       }
       if (!opens) await this.opener.stop();
-      if (this.state.policy.traffic !== this.measuring) {
+      if (this.policy.traffic !== this.measuring) {
         this.unfollow?.();
-        this.unfollow = this.state.policy.traffic ? this.opts.follow?.((line) => this.flows.ended(line, this.state.traffic, this.networks)) ?? null : null;
-        if (this.state.policy.traffic) await this.flows.start(); else this.flows.reset();
-        this.measuring = this.state.policy.traffic;
+        this.unfollow = this.policy.traffic ? this.opts.follow?.((line) => this.flows.ended(line, this.state.traffic, this.networks)) ?? null : null;
+        if (this.policy.traffic) await this.flows.start(); else this.flows.reset();
+        this.measuring = this.policy.traffic;
       }
       this.error = null;
     } catch (error) {
@@ -164,7 +167,7 @@ export class Inspector {
   private async engineUp() { return (await this.runner.run("systemctl", ["is-active", "--quiet", UNIT])).code === 0; }
 
   private async engine() {
-    const { policy } = this.state;
+    const { policy } = this;
     const live = this.file("engine"), check = this.file("check");
     const threats = policy.threats === "off" ? "" : await this.buildThreats(policy.threats);
     const next = {
@@ -206,7 +209,7 @@ export class Inspector {
     const now = this.opts.now();
     this.state.isolated = this.state.isolated.filter((d) => d.until > now);
     await this.write("security.nft", nftRuleset({
-      networks: this.networks, wans: this.wans, queues: this.queues, policy: this.state.policy,
+      networks: this.networks, wans: this.wans, queues: this.queues, policy: this.policy,
       isolated: this.state.isolated.map((d) => ({ mac: d.mac, seconds: Math.max(1, Math.ceil((d.until - now) / 1000)) })),
     }));
     await this.must("nft", ["-f", this.file("security.nft")]);
@@ -216,7 +219,7 @@ export class Inspector {
   private async buildThreats(mode: "watch" | "block"): Promise<string> {
     if (!this.state.rules.updated) await this.fetchRules().catch(() => undefined);
     if (!this.state.rules.updated) return "";
-    const { text: rules, count, blocking } = threatRules(await this.unpack("rules.tar.gz"), mode, this.state.policy);
+    const { text: rules, count, blocking } = threatRules(await this.unpack("rules.tar.gz"), mode, this.policy);
     Object.assign(this.state.rules, { count, blocking });
     return rules;
   }
@@ -242,7 +245,7 @@ export class Inspector {
   async signatures(find: { q?: string; category?: string; action?: string; page?: number }) {
     if (!this.state.rules.updated) return { total: 0, items: [], categories: [] };
     if (this.known?.at !== this.state.rules.updated) this.known = { at: this.state.rules.updated, list: signaturesOf(await this.unpack("rules.tar.gz")) };
-    const { policy } = this.state, mode = policy.threats === "off" ? "watch" : policy.threats, ignored = new Set(policy.ignored);
+    const { policy } = this, mode = policy.threats === "off" ? "watch" : policy.threats, ignored = new Set(policy.ignored);
     const all = this.known.list.map((s) => ({ ...s, action: ignored.has(s.sid) ? ("off" as const) : actionOf(s, mode, { ...policy, ignored: [] }), changed: ignored.has(s.sid) || !!policy.signatures[s.sid] }));
     const words = (find.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     const found = all.filter((s) => (!find.category || s.category === find.category) && (!find.action || (find.action === "changed" ? s.changed : s.action === find.action))
@@ -253,7 +256,7 @@ export class Inspector {
       return { id, total: mine.length, watch: mine.filter((s) => s.action === "watch").length, block: mine.filter((s) => s.action === "block").length };
     }) };
   }
-  traffic() { return { on: this.state.policy.traffic, ...this.flows.view(this.state.traffic) }; }
+  traffic() { return { on: this.policy.traffic, ...this.flows.view(this.state.traffic) }; }
   /** Every 30 seconds while staff want traffic counted. */
   async measure() { if (this.measuring) await this.flows.sample(this.state.traffic, this.networks); }
 
@@ -273,6 +276,17 @@ export class Inspector {
     const closed = this.networks.filter((n) => parsed.data.tls.networks.includes(n.id) && !mayOpen(n));
     if (closed.length) throw new Invalid("SSL inspection is only for staff and private networks of /16 or smaller. Guest and TV networks are never opened.");
     this.state.policy = parsed.data;
+    await this.changed();
+  }
+  /** Rules from the hub, which always sends all of them. */
+  async setStandard(input: unknown) {
+    const parsed = standardSchema.safeParse(input);
+    if (!parsed.success) throw new Invalid(parsed.error.issues.map((i) => i.message).join("; "));
+    if (JSON.stringify(parsed.data) === JSON.stringify(this.state.standard)) return;
+    this.state.standard = parsed.data;
+    await this.changed();
+  }
+  private async changed() {
     await this.save();
     // Loading the rules can take most of a minute, so the caller watches status instead of waiting.
     this.pending++;
@@ -295,7 +309,7 @@ export class Inspector {
       if (before !== this.state.isolated.length) await this.save();
     });
     const now = this.opts.now();
-    if (this.state.policy.threats !== "off" && now - (this.state.rules.updated ?? 0) > DAY && now - this.lastTry > HOUR) await this.updateRules();
+    if (this.policy.threats !== "off" && now - (this.state.rules.updated ?? 0) > DAY && now - this.lastTry > HOUR) await this.updateRules();
   }
 
   private async neighbours() {
@@ -410,7 +424,7 @@ export class Inspector {
     }
     // Only a device that is itself reaching out to something harmful, and only a few times an hour.
     this.automatic = this.automatic.filter((at) => now - at < HOUR);
-    if (this.state.policy.autoIsolate && outgoing && mac && this.automatic.length < 3 && /^ET (?:MALWARE|MOBILE_MALWARE|COINMINER|WORM) /.test(alert.signature)
+    if (this.policy.autoIsolate && outgoing && mac && this.automatic.length < 3 && /^ET (?:MALWARE|MOBILE_MALWARE|COINMINER|WORM) /.test(alert.signature)
       && ["Major", "Critical"].includes(severity) && alert.metadata?.confidence?.[0] === "High" && !this.state.isolated.some((d) => d.mac === mac)) {
       this.automatic.push(now);
       await this.isolate({ ip, mac }, 60, "automatic", alert.signature);
@@ -438,12 +452,12 @@ export class Inspector {
   }
 
   status() {
-    const now = this.opts.now(), { policy, rules, threats } = this.state;
+    const now = this.opts.now(), { policy, standard, rules, threats } = this.state;
     const reporting = !!this.stats && now - this.stats.at < REPORT_GAP;
     const state = !this.on ? "off" : reporting ? "running" : this.stats ? "down" : this.pending || now - this.startedAt < START_LIMIT ? "starting" : "down";
     return {
       state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload, error: this.error,
-      policy, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
+      policy, standard, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
       categories: CATEGORIES.map(({ id, name, note }) => ({ id, name, note })), fileTypes: FILE_TYPES.map(({ id, name, note }) => ({ id, name, note })),
       traffic: reporting ? this.stats : null, rules,
       tls: { ...this.opener.summary(this.state.tls), groups: GROUPS.map(({ id, name, note, domains }) => ({ id, name, note, domains })) },

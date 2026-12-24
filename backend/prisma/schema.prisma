@@ -710,8 +710,18 @@ model FleetUnit {
   @@index([parentId])
 }
 
+/// Rules for every hotel under one part of the organisation. "all" is the whole organisation.
+model FleetStandard {
+  unitId    String   @id
+  settings  Json
+  updatedBy String
+  updatedAt DateTime
+}
+
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.
+  standard String?
   unitId String?
   unit   FleetUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
   /// Every unit above this hotel, from the top. Access limits and filters read it.

@@ -4,7 +4,7 @@ import { Icon, type IconName } from "../components/icons";
 
 /** The hub's products and their pages, in the same order as the hotel console. */
 export const MENU: [product: string, icon: IconName, pages: string[]][] = [
-  ["Hotels", "home", ["Hotels", "Organisation"]],
+  ["Hotels", "home", ["Hotels", "Organisation", "Standards"]],
   ["Casting", "cast", ["Casting"]],
   ["Guest gateway", "discover", ["Guest Wi-Fi", "Guest experience"]],
   ["Security", "shield", ["Security", "Gateways"]],
@@ -12,7 +12,7 @@ export const MENU: [product: string, icon: IconName, pages: string[]][] = [
   ["Management", "users", ["Site access", "My VPN", "Users", "Audit log"]],
 ];
 export const HASH: Record<string, string> = {
-  Hotels: "#hotels", Organisation: "#organisation", Casting: "#casting", "Guest Wi-Fi": "#wifi", "Guest experience": "#journeys", "Guest history": "#history",
+  Hotels: "#hotels", Organisation: "#organisation", Standards: "#standards", Casting: "#casting", "Guest Wi-Fi": "#wifi", "Guest experience": "#journeys", "Guest history": "#history",
   Security: "#security", Gateways: "#gateways", "Service quality": "#quality", Automation: "#automation", "Bulk publish": "#publish",
   "Site access": "#access", "My VPN": "#vpn", Users: "#users", "Audit log": "#audit",
 };

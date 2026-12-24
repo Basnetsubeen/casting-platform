@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { CATALOG } from "./catalog.js";
+import { ALWAYS_ALLOWED, CATALOG } from "./catalog.js";
 import { FILE_IDS } from "./files.js";
+import type { Network } from "./networks.js";
 import { CATEGORY_IDS } from "./threats.js";
 import { GROUP_IDS } from "./tls/groups.js";
 
@@ -49,3 +50,38 @@ export const DEFAULT_POLICY: Policy = policySchema.parse({});
 /** True when anything needs the engine. A blocking list with nothing on it does not. */
 export const inspects = (p: Policy, ids: string[]) =>
   p.threats !== "off" || p.traffic || ids.some((id) => p.files[id]?.length) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length > 0);
+
+const RANK = { off: 0, watch: 1, block: 2 };
+/** What head office blocks on one kind of network. Apps and files this version doesn't know yet are skipped, not refused. */
+const blocked = z.object({
+  apps: z.array(z.string().max(40)).max(500).default([]).transform((l) => l.filter((id) => known.has(id))),
+  sites: z.array(site).max(2000).default([]),
+  files: z.array(z.string().max(40)).max(50).default([]).transform((l) => l.filter((id) => (FILE_IDS as readonly string[]).includes(id))),
+}).prefault({});
+/** Rules from the hub. They add to the hotel's own policy and never change what is saved here. */
+export const standardSchema = z.object({ threats: z.enum(["off", "watch", "block"]).default("off"), guests: blocked, hotel: blocked });
+export type Standard = z.infer<typeof standardSchema>;
+const union = <T>(a: T[], b: T[]) => [...new Set([...a, ...b])];
+
+/** The policy that is enforced: the hotel's own, plus everything head office asks for. */
+export function withStandard(own: Policy, standard: Standard, nets: Network[]): Policy {
+  const stronger = RANK[standard.threats] > RANK[own.threats];
+  const p: Policy = {
+    ...own,
+    threats: stronger ? standard.threats : own.threats,
+    // Turning a category down locally would undo the standard.
+    categories: Object.fromEntries(Object.entries(own.categories).filter(([, mode]) => RANK[mode!] >= RANK[standard.threats])),
+    networks: { ...own.networks }, files: { ...own.files },
+  };
+  for (const { id, role } of nets) {
+    const add = role === "HOTSPOT" ? standard.guests : standard.hotel, mine = own.networks[id];
+    if (add.files.length) p.files[id] = union(own.files[id] ?? [], add.files) as Policy["files"][string];
+    if (!add.apps.length && !add.sites.length) continue;
+    if (mine?.mode !== "allow") { p.networks[id] = { mode: "block", apps: union(mine?.apps ?? [], add.apps), sites: union(mine?.sites ?? [], add.sites) }; continue; }
+    const names = [...add.sites, ...CATALOG.filter((a) => add.apps.includes(a.id)).flatMap((a) => a.domains ?? [])];
+    const apps = mine.apps.filter((a) => !add.apps.includes(a)), sites = mine.sites.filter((s) => !names.some((n) => s === n || s.endsWith("." + n)));
+    // An empty allow list would let everything through, so one harmless name keeps it closed.
+    p.networks[id] = { mode: "allow", apps, sites: apps.length || sites.length ? sites : [ALWAYS_ALLOWED[0]] };
+  }
+  return p;
+}

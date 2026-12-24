@@ -22,7 +22,12 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
     && act(() => call("/api/security/isolate", "POST", { ...(t.device.mac ? { mac: t.device.mac } : {}), ip: t.device.ip, minutes: 60 }));
   const ignore = (t: Threat) => confirm(`Stop checking for “${t.title}” on every network?`) && now((p) => ({ ignored: [...p.ignored, t.sid] }));
 
+  // Head office's rules are enforced already. Say so, or staff can't tell why something is blocked.
+  const asked = status.standard, one = view === "apps" && network ? asked?.[network.role === "HOTSPOT" ? "guests" : "hotel"] : null;
+  const extra = one ? [...one.apps.map(appName), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
   return <>
+    {view === "threats" && asked && asked.threats !== "off" && <p className="notice">Head office asks for at least “{asked.threats === "block" ? "Block" : "Report only"}”. A weaker choice here has no effect.</p>}
+    {extra.length > 0 && <p className="notice">Head office also blocks these on {nameOf(network.id)}: {extra.join(", ")}.</p>}
     {view === "threats" && <section className="panel">
       <div className="panel-head">
         <div><h2 className="panel-title">Inspection</h2>

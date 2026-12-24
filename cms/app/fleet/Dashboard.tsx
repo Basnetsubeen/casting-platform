@@ -3,6 +3,7 @@ import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { FleetShell, HASH } from "./FleetShell";
 import { Organisation } from "./Organisation";
+import { Standards } from "./Standards";
 import { indexTree, placeOf, useTree, type Tree } from "./tree";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
@@ -618,7 +619,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     <FleetShell page={area} allowed={may} home={home} account={demo ? <span>Interactive demo</span> : account}>
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
+        {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
         }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (

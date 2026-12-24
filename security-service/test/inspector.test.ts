@@ -72,6 +72,20 @@ describe("applying a policy", () => {
     expect(ran("security-engine")).toBe(0);
     expect(inspector.status().error).toMatch(/kept/);
   });
+  test("head office's rules apply without touching the hotel's own, and come off again", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle();
+    await inspector.setStandard({ guests: { apps: ["tiktok"] } }); await inspector.idle();
+    const live = () => readFileSync(path.join(dir, "engine/apps.rules"), "utf8");
+    expect(live()).toContain("tiktok\\.com"); expect(live()).toContain("netflix\\.com");
+    expect(inspector.status()).toMatchObject({ policy: { networks: { port2: { apps: ["netflix"] } } }, standard: { guests: { apps: ["tiktok"] } } });
+    // Kept across a restart, and sending the same thing again does nothing.
+    inspector = make(); await inspector.start(); calls = [];
+    await inspector.setStandard({ guests: { apps: ["tiktok"] } }); await inspector.idle();
+    expect(ran("security-engine")).toBe(0);
+    await inspector.setStandard({}); await inspector.idle();
+    expect(live()).not.toContain("tiktok\\.com");
+    expect(live()).toContain("netflix\\.com");
+  });
   test("turning everything off frees traffic before stopping the engine", async () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle(); calls = [];
     await inspector.setPolicy({}); await inspector.idle();

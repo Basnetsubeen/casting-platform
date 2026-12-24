@@ -295,7 +295,7 @@ it("saves busy hours, for IT only", async () => {
   expect((await as("FRONT_DESK", "PUT", "/api/wifi/fair-use", body)).statusCode).toBe(403);
   expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/fair-use", { busy: [{ ...body.busy[0], from: "25:00" }] })).statusCode).toBe(400);
   expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/fair-use", body)).statusCode).toBe(200);
-  expect((await as("FRONT_DESK", "GET", "/api/wifi/fair-use")).json()).toEqual(body);
+  expect((await as("FRONT_DESK", "GET", "/api/wifi/fair-use")).json()).toEqual({ ...body, standard: [] });
 });
 
 it("shows each device with its room, its allowance and why it is slower", async () => {

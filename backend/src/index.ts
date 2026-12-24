@@ -477,6 +477,7 @@ startReporter(
     if (status !== 200) throw Error("Not available");
     return body;
   }),
+  async (rules) => (await hostSecurity.call("/standard", "PUT", rules)).status === 200,
 );
 registerIptvPlayback(app, prisma, iptvHealth, playerReports);
 registerIptvSettings(app, prisma, iptvHealth);

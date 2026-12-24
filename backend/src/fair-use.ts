@@ -3,7 +3,7 @@ import { localDay, type Rate, type WifiCode, type WifiPlan, type WifiSession } f
 
 /** A slower share of each plan's speed at set times. `days` counts from Sunday, 0 to 6. */
 export type BusyWindow = { days: number[]; from: string; to: string; percent: number; /** Empty means every plan. */ planIds: string[] };
-export type FairUse = { busy: BusyWindow[] };
+export type FairUse = { busy: BusyWindow[]; /** Set by the hub, and added to the hotel's own. */ standard: BusyWindow[] };
 /** What staff set for one device. It stays when the guest signs in again, until `until`. */
 export type DeviceRule = {
   mac: string; label: string; downKbps: number | null; upKbps: number | null; dataMb: number | null;
@@ -36,7 +36,7 @@ export async function limitsFor(store: WifiStore, sessions: WifiSession[], now: 
     store.listPlans().then((l) => new Map(l.map((p) => [p.id, p]))),
     store.codesById([...new Set(sessions.flatMap((s) => s.codeId ?? []))]).then((l) => new Map(l.map((c) => [c.id, c]))),
     store.deviceRules().then((l) => new Map(l.map((r) => [r.mac, r]))),
-    store.fairUse(),
+    store.fairUse().then((f) => ({ busy: [...f.busy, ...f.standard] })),
   ]);
   const rows = sessions.map((s) => {
     const plan = plans.get(s.planId), code = (s.codeId && codes.get(s.codeId)) || null, rule = rules.get(s.mac) ?? null;

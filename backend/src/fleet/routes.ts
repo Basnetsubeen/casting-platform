@@ -12,6 +12,7 @@ import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerDirectory } from "./directory.js";
+import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import { branch, visibility } from "./access.js";
 import { registerBatches } from "./batches.js";
@@ -234,10 +235,12 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerAutomation(app,db,guard(true));
   registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
+  registerStandards(app, db, guard(true), sender);
   registerBatches(app, db, guard(true));
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");
+    const applied = z.string().regex(/^(?:none|[a-z0-9]{3,64})(?:!security)?$/).safeParse(req.headers["x-standards"]);
     const captured = new Date(parsed.data.captured);
     const received = new Date();
     const age = received.getTime() - captured.getTime();
@@ -290,14 +293,16 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       }
       const result = await tx.fleetHotel.updateMany({
         where: { id, keyHash },
-        data: { ...counts, inventory:inventoryData, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
+        data: { ...counts, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
-      return { count: result.count, license };
+      const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
+      return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])) };
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
+    if ("standards" in updated) reply.header("x-standards", updated.standards);
     return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
