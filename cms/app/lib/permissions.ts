@@ -41,6 +41,7 @@ export const SITE_RIGHTS = [
   ["site.wifi.bandwidth", "Change guest bandwidth"],
   ["site.wifi.codes", "Create and revoke access codes"],
   ["site.network.allowlist", "Allow printers, phones and scanners"],
+  ["site.review", "Decide about blocked and new devices"],
   ["site.content.tv", "Update TV icons and images"],
   ["site.content.cast", "Edit the casting landing page"],
   ["site.content.portal", "Edit the guest landing page"],
@@ -51,7 +52,7 @@ export type SiteRight = (typeof SITE_RIGHTS)[number][0];
 export const SITE_ROLES: [name: string, rights: SiteRight[]][] = [
   ["View only", ["site.devices.view"]],
   ["Front desk", ["site.devices.view", "site.devices.check", "site.guests.view", "site.wifi.bandwidth", "site.wifi.codes"]],
-  ["Hotel IT", ["site.devices.view", "site.devices.check", "site.devices.restart", "site.guests.view", "site.wifi.bandwidth", "site.wifi.codes", "site.network.allowlist"]],
+  ["Hotel IT", ["site.devices.view", "site.devices.check", "site.devices.restart", "site.guests.view", "site.wifi.bandwidth", "site.wifi.codes", "site.network.allowlist", "site.review"]],
   ["Marketing", ["site.content.tv", "site.content.cast", "site.content.portal"]],
   ["Hotel manager", SITE_RIGHTS.map(([r]) => r)],
 ];

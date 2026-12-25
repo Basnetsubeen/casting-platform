@@ -44,6 +44,7 @@ export const SITE_RIGHTS = [
   "site.wifi.bandwidth",
   "site.wifi.codes",
   "site.network.allowlist",
+  "site.review",
   "site.content.tv",
   "site.content.cast",
   "site.content.portal",

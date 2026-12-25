@@ -6,6 +6,7 @@ import { Badge, type Client, type Detail } from "./Dashboard";
 import { FleetTop } from "./FleetShell";
 import { SiteContent } from "./SiteContent";
 import { SiteDevices } from "./SiteDevices";
+import { SiteReview } from "./SiteReview";
 import { SiteWifi } from "./SiteWifi";
 
 type SiteHotel = { id: string; name: string; region: string; status: string; captured: string | null; rights: SiteRight[] };
@@ -70,6 +71,7 @@ export function SiteConsole({ token, account }: { token: string; account: ReactN
           ? <SiteDevices key={hotel.id} token={token} hotel={detail} rights={hotel.rights} />
           : hotel.rights.length > 0 && !hotel.rights.includes("site.devices.view") &&
             <p className="fl-panel fl-empty">Your access here doesn’t include TVs and devices.</p>}
+        <SiteReview key={"review-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
         <SiteWifi key={"wifi-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
         <SiteContent key={"content-" + hotel.id} token={token} hotel={hotel.id} rights={hotel.rights} />
         <section className="fl-panel fs-access"><h2>Your access here</h2><Rights rights={hotel.rights} /></section>
