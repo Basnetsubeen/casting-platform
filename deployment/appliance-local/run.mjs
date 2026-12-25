@@ -260,7 +260,7 @@ const heard = JSON.stringify([...guests, ...units.filter((u) => !u.off).map((u) 
 const panel = new PanelMonitor({ root: BOX, stateDir: join(STATE, "status"), now: Date.now, connect: async () => some(8, 15), resolve: async () => true,
   // Restarting is refused: there is no device to restart.
   runner: { run: async (cmd, args) => (cmd === "systemctl" || args[0] === "-m" ? answer("", 1) : cmd === "ip" ? answer(args.includes("route") ? '[{"gateway":"203.0.113.1"}]' : heard) : answer()) },
-  gateway: (body) => ask(GATEWAY, body ? "POST" : "GET", "/gateway", body, 60_000), inspection: async () => security.status() });
+  gateway: (body) => ask(GATEWAY, body ? "POST" : "GET", "/gateway", body, 60_000), inspection: async () => security.status(), pair: async () => null });
 panel.lightFitted = true;
 await panel.start();
 await listen(statusApp(panel), "status");
