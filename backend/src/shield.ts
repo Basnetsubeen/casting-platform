@@ -113,11 +113,13 @@ export class Shield {
  * Guards every route. `property` is a hotel site, where guests share the network: staff routes are refused from
  * guest Wi-Fi, and on the appliance (`consoleOnly`) from everywhere except the console.
  */
-export function registerShield(app: FastifyInstance, { property = false, consoleOnly = false, now = Date.now } = {}) {
+export function registerShield(app: FastifyInstance, { property = false, consoleOnly = false, now = Date.now, tell }: { property?: boolean; consoleOnly?: boolean; now?: () => number; tell?: (ip: string, what: "probe" | "staff") => void } = {}) {
   const shield = new Shield((ip, reason) => {
     app.log.warn({ reason }, "Address blocked");
     app.users.addAudit({ username: "aurora-shield", method: "BLOCK", route: "security/" + reason, target: ip, status: 429 })
       .catch(() => app.log.warn("Could not record a blocked address"));
+    // A flood may only be a broken app. The other two are someone looking for a way in.
+    if (reason !== "flood") tell?.(ip, reason === "trap" ? "probe" : "staff");
   }, now);
   app.decorate("shield", shield);
 

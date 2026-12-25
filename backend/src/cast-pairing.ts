@@ -20,7 +20,7 @@ export type GuestProxyJwtPayload = {
 export function registerCastPairing(app: FastifyInstance, db: PrismaClient, options: {
   sessionTtlMinutes: number; castingProxyUrl: string; proxySharedSecret: string;
   rotateCodeByRoomNumber: (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
-  gate?: CastGate;
+  gate?: CastGate; tell?: (ip: string, what: "codes") => void;
 }) {
   type SessionRequest = FastifyRequest<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string } }>;
   function proof(req: SessionRequest) {
@@ -102,6 +102,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     });
     if (!room) {
       failures.fail(req.ip);
+      if (failures.blocked(req.ip)) options.tell?.(req.ip, "codes");
       return reply.unauthorized("Check the room number and scan the latest code on the TV.");
     }
     if (gate && !gate.open) return reply.conflict(gate.message);

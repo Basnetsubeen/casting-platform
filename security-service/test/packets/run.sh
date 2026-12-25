@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "guard", "own", "speed" or "tls-speed".
+# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "guard", "own", "defend", "speed" or "tls-speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -303,6 +303,51 @@ want "opener gone, hotel chose to block: no HTTPS" "$(opened code https://www.ex
 api PUT /policy '{}' >/dev/null; settle off
 want "turned off: connections are closed again" "$(opened who https://www.example.org/ /tmp/both.pem)" "200 Test internet"
 want "turned off: the opener stopped" "$(systemctl is-active security-tls.socket)" inactive
+
+elif [ "$1" = defend ]; then
+# The platform blocks by itself and waits for a person. None of this needs the engine.
+ip netns exec net python3 -m http.server 8088 >/dev/null 2>&1 & python3 -m http.server 8089 --bind 0.0.0.0 >/dev/null 2>&1 & sleep 1
+quiet() { api PUT /policy "$1" >/dev/null; for _ in $(seq 60); do [ "$(get /status 'd["applying"]')" = False ] && return; sleep .5; done; echo "FAIL never finished: $(get /status 'd["error"]')"; FAILED=1; }
+console() { ip netns exec $1 curl -s -m 2 -o /dev/null -w '%{http_code}' "http://$2:8089/"; }
+mac() { ip netns exec $1 cat /sys/class/net/e0/address; }
+G=$(mac guest); O=$(mac office)
+round() { sleep 32; }
+quiet '{"autoIsolate":true}'
+want "before: the office reaches the internet and the gateway" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "200 200"
+# An impostor: a second device that hands out addresses, then one that answers for the gateway.
+ip netns exec office python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1); s.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,b"e0"); s.bind(("",67)); s.sendto(b"\x02"+b"\0"*300,("255.255.255.255",68))'
+ip netns exec guest python3 - "$G" <<'PY'
+import socket, sys
+m = bytes.fromhex(sys.argv[1].replace(":", "")); s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind(("e0", 0x0806)); gw = socket.inet_aton("10.10.20.1")
+s.send(b"\xff" * 6 + m + b"\x08\x06" + b"\0\x01\x08\0\x06\x04\0\x02" + m + gw + b"\xff" * 6 + gw)
+PY
+round
+want "both impostors are held until someone decides" "$(get /status 'sorted((h["mac"], h["signal"], h["until"]) for h in d["isolated"])')" "$(python3 -c "print(sorted([('$O','impostor',None),('$G','impostor',None)]))")"
+want "held: no internet" "$(page office https://www.example.org/)" 000
+want "held: the gateway's own pages are closed too" "$(console office 10.10.40.1) $(console guest 10.10.20.1)" "000 000"
+api POST /holds/$O '{"decision":"release","by":"test"}' >/dev/null
+want "let back in: internet and gateway return" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "200 200"
+want "the other one is still held" "$(page guest https://www.example.org/)" 000
+systemctl restart security-service; sleep 3
+want "after a restart it is still held" "$(page guest https://www.example.org/)" 000
+api POST /holds/$G '{"decision":"release","by":"test"}' >/dev/null
+# New devices wait at the door.
+quiet '{"approve":["port5"]}'
+want "door closed: the office device was already here" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "200 200"
+ip netns exec office ip link set e0 address 02:00:00:aa:bb:cc; ip netns exec office ip route replace default via 10.10.40.1; sleep 1
+want "a new device gets nowhere" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "000 000"
+round
+want "and is waiting for approval" "$(get /status '[(w["mac"], w["network"]) for w in d["waiting"]]')" "[('02:00:00:aa:bb:cc', 'port5')]"
+want "guests never wait" "$(page guest https://www.example.org/)" 200
+api POST /waiting/02:00:00:aa:bb:cc '{"admit":true,"by":"test"}' >/dev/null
+want "approved: it works at once" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "200 200"
+# A visitor from the internet that attacked.
+quiet '{"visitors":"block"}'
+visit() { ip netns exec net curl -s -m 2 -o /dev/null -w '%{http_code}' http://198.51.100.1:8089/; }
+want "before: a visitor reaches an open port" "$(visit)" 200
+nft add element inet hotelgw_security banned '{ 198.51.100.9 timeout 60s }'
+want "banned: the visitor gets nothing" "$(visit)" 000
+want "banned: our own calls to that address still work" "$(page guest https://www.example.org/)" 200
 
 else
 curl -sf -m 60 -o /tmp/probe.tar.gz https://rules.emergingthreats.net/open/suricata-8.0.0/emerging.rules.tar.gz || echo "FAIL could not download the rules"

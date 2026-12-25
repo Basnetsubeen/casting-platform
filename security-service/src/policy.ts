@@ -32,7 +32,19 @@ export const policySchema = z.strictObject({
   threats: z.enum(["off", "watch", "block"]).default("off"),
   /** What happens to internet traffic while the engine isn't running. */
   onFailure: z.enum(["continue", "stop"]).default("continue"),
+  /** Cuts off a device by itself when it is clearly infected, scanning, or pretending to be the gateway. */
   autoIsolate: z.boolean().default(false),
+  respond: z.strictObject({
+    /** review: stays cut off until a person decides. hour: comes back by itself. */
+    hotel: z.enum(["review", "hour"]).default("review"),
+    guests: z.enum(["review", "hour"]).default("review"),
+    /** Devices that are only ever reported. */
+    never: z.array(z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/)).max(200).default([]),
+  }).prefault({}),
+  /** Networks where a device nobody approved can't get anywhere. */
+  approve: z.array(z.string().regex(/^[a-z0-9]{1,15}$/)).max(64).default([]),
+  /** block: whoever attacks from the internet stays out, longer each time. */
+  visitors: z.enum(["off", "block"]).default("off"),
   networks: z.record(z.string().regex(/^[a-z0-9]{1,15}$/), network).default({}),
   /** SSL inspection: opens encrypted connections on hotel-owned networks so everything above can read them. */
   tls: z.strictObject({

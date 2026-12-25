@@ -14,7 +14,7 @@ import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
 
 export type Proc = EventEmitter & { kill(signal?: NodeJS.Signals): boolean; stderr?: Readable | null };
 export type SpawnFn = (args: string[]) => Proc;
-export type StartRequest = { sources: { url: string; audioIsAac: boolean; video: "copy" | "convert" }[]; kind: "TV" | "RADIO"; interfaceName: string | null };
+export type StartRequest = { sources: { url: string; from?: string[]; audioIsAac: boolean; video: "copy" | "convert" }[]; kind: "TV" | "RADIO"; interfaceName: string | null };
 export type State = "starting" | "ready" | "failed" | "stopped";
 
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
@@ -286,7 +286,7 @@ export class Runner {
     rmSync(dir, { recursive: true, force: true });
     ch.rewind = ch.seen = undefined;
     const pair = ch.pair = new Standby(dir, this.now(), this.spawn, (i, outDir) =>
-      ffmpegArgs({ source: ch.req.sources[i].url, ifaceAddress: ch.addr, kind: ch.req.kind,
+      ffmpegArgs({ source: ch.req.sources[i].url, from: ch.req.sources[i].from, ifaceAddress: ch.addr, kind: ch.req.kind,
         audioIsAac: ch.req.sources[i].audioIsAac, testInput: this.testInput, standby: true, outDir }), kill, this.arrival?.(ch.req.sources[0].url, ch.addr));
     ch.poll = setInterval(() => {
       let result: ReturnType<Standby["sample"]>;
@@ -342,7 +342,7 @@ export class Runner {
     // Once this process has written its first segment the hardware works; routine "[h264_vaapi @ ...]" warnings
     // and a later exit are a source problem, not a hardware fault.
     let produced = false;
-    const proc = this.spawn(ffmpegArgs({ source: src.url, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, outDir: dir,
+    const proc = this.spawn(ffmpegArgs({ source: src.url, from: src.from, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, outDir: dir,
       testInput: this.testInput, startNumber, video: src.video, encoder: this.encoder.encoder }));
     ch.proc = proc;
     proc.once("exit", () => exited.add(proc));

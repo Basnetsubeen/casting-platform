@@ -373,7 +373,31 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  browsers     KnownBrowser[]
+
   @@unique([ssoProvider, ssoSubject])
+}
+
+/// A browser someone signed in from. A new one can wait until a colleague approves it.
+model KnownBrowser {
+  id        String    @id @default(cuid())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  /// SHA-256 of a random key the browser keeps.
+  keyHash   String
+  label     String
+  address   String?
+  /// WAITING, APPROVED or REFUSED
+  state     String
+  firstAt   DateTime
+  lastAt    DateTime
+  askedAt   DateTime?
+  decidedAt DateTime?
+  decidedBy String?
+  note      String?
+
+  @@unique([userId, keyHash])
+  @@index([state, askedAt])
 }
 
 /// Who changed what through the console API.

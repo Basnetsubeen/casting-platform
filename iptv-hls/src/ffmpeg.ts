@@ -25,7 +25,7 @@ export function encoderTestArgs(): string[] {
     "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"];
 }
 
-export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
+export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
   const p = parseSource(o.source);
   if (!p) throw new Error(`invalid source: ${o.source}`);
   const aac = ["-c:a", "aac", "-b:a", "128k", "-ac", "2"];
@@ -33,7 +33,7 @@ export function ffmpegArgs(o: { source: string; ifaceAddress: string; kind: "TV"
     // Dev has no multicast. Two lavfi inputs, so audio is input 1 and both need -re.
     ? ["-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-re", "-f", "lavfi", "-i", "sine=frequency=440", "-map", "0:v:0?", "-map", "1:a:0?"]
     // fifo_size counts 188-byte packets and the ring is touched end to end within minutes: 50000 = ~9 MB per channel.
-    : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=50000&overrun_nonfatal=1&timeout=10000000`, "-map", "0:v:0?", "-map", "0:a:0?"];
+    : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=50000&overrun_nonfatal=1&timeout=10000000${o.from?.length ? "&sources=" + o.from.join(",") : ""}`, "-map", "0:v:0?", "-map", "0:a:0?"];
   const convert = o.kind === "TV" && o.video === "convert";
   const hw = convert && o.encoder === "hardware";
   // h264_vaapi takes the level as the integer 41; libx264 takes 4.1.

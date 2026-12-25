@@ -1,10 +1,11 @@
 import sensible from "@fastify/sensible";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
-import { Invalid, NotFound, type Inspector } from "./inspector.js";
+import { Invalid, NotFound, TOLD, type Inspector } from "./inspector.js";
 
 const mac = z.string().transform((m) => m.toLowerCase()).refine((m) => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(m), "Invalid device address");
-const isolation = z.strictObject({ ip: z.ipv4().optional(), mac: mac.optional(), minutes: z.number().int().min(5).max(10_080) })
+const isolation = z.strictObject({ ip: z.ipv4().optional(), mac: mac.optional(), /** Null: until staff let it back in. */ minutes: z.number().int().min(5).max(10_080).nullable(),
+  /** Set by an automation, which leaves the decision to a person. */ automation: z.string().trim().min(1).max(120).optional() })
   .refine((b) => b.ip || b.mac, "Choose a device");
 
 /** Control API on the root-only Unix socket; the backend is the only client. */
@@ -53,7 +54,7 @@ export function buildApp(inspector: Inspector): FastifyInstance {
   app.post("/isolate", async (req) => {
     const body = isolation.safeParse(req.body);
     if (!body.success) throw new Invalid(body.error.issues[0].message);
-    await inspector.isolate(body.data, body.data.minutes);
+    await inspector.isolate(body.data, body.data.minutes, body.data.automation);
     return status();
   });
   app.delete("/isolate/:mac", async (req) => {
@@ -62,5 +63,19 @@ export function buildApp(inspector: Inspector): FastifyInstance {
     await inspector.release(parsed.data);
     return status();
   });
+  const reading = <T,>(schema: z.ZodType<T>, input: unknown): T => { const r = schema.safeParse(input); if (!r.success) throw new Invalid(r.error.issues[0].message); return r.data; };
+  const who = { by: z.string().trim().min(1).max(120), note: z.string().trim().max(500).default("") }, device = (req: { params: unknown }) => reading(mac, (req.params as { mac: string }).mac);
+  app.post("/holds/:mac", async (req) => {
+    const b = reading(z.strictObject({ decision: z.enum(["release", "trust", "keep"]), ...who }), req.body);
+    await inspector.decide(device(req), b.decision, b.by, b.note);
+    return status();
+  });
+  app.post("/waiting/:mac", async (req) => {
+    const b = reading(z.strictObject({ admit: z.boolean(), ...who }), req.body);
+    await inspector.answer(device(req), b.admit, b.by, b.note);
+    return status();
+  });
+  app.delete("/banned/:ip", async (req) => { await inspector.unban((req.params as { ip: string }).ip); return status(); });
+  app.post("/told", async (req) => { const b = reading(z.strictObject({ ip: z.ipv4(), kind: z.enum(Object.keys(TOLD) as [keyof typeof TOLD]) }), req.body); return inspector.told(b.ip, b.kind); });
   return app;
 }

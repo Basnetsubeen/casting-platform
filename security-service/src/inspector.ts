@@ -1,19 +1,20 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { deviceOf, INNER_PORT, innerNet, inside } from "./address.js";
+import { deviceOf, gatewayOf, INNER_PORT, innerNet, inside, isPublic } from "./address.js";
 import { appRules, HELD_SID, listFiles, LIST_SID, LOOKUP_SID, SEEN_SID } from "./apps.js";
 import { APP_IDS, CATALOG, WEB_IDS } from "./catalog.js";
 import { DnsWatch } from "./dns-watch.js";
 import { engineConfig, EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
 import { FILE_SID, FILE_TYPES, fileRules } from "./files.js";
 import { Habits } from "./habits.js";
+import { approvable, holdable, Holds, type Ban, type Decided, type Decision, type Hold, type Newcomer } from "./holds.js";
 import { incidentsOf, type Case } from "./incidents.js";
 import { Lists } from "./lists.js";
 import { engineSays, OWN_SID, ownRules, type Own } from "./own.js";
 import { mayOpen, networksOf, type Network, type PortEntry } from "./networks.js";
 import { Countries, countriesFile } from "./countries.js";
-import { nftRuleset } from "./nft.js";
+import { arpRuleset, nftRuleset } from "./nft.js";
 import { Opener, openerState } from "./opener.js";
 import { DEFAULT_POLICY, inspects, policySchema, standardSchema, withStandard, type Policy } from "./policy.js";
 import { text, type CommandRunner } from "./runner.js";
@@ -30,7 +31,14 @@ const REPORT_GAP = 35_000, START_LIMIT = 90_000;
 /** ET Open has carried tens of thousands of rules for years. Far fewer means a broken download. */
 const MIN_RULES = 5_000;
 /** Not a signature: a device called an address nothing uses. Outside the engine's own numbers. */
-export const DECOY_SID = 1_000_001, FLOOD_SID = 1_000_002, RANDOM_SID = 1_000_003, TUNNEL_SID = 1_000_004, LISTED_SID = 1_000_005;
+export const DECOY_SID = 1_000_001, FLOOD_SID = 1_000_002, RANDOM_SID = 1_000_003, TUNNEL_SID = 1_000_004, LISTED_SID = 1_000_005, CLAIM_SID = 1_000_010, GIVER_SID = 1_000_011;
+/** What the hotel's own system tells us about a device that attacks it. */
+export const TOLD = {
+  probe: { sid: 1_000_012, title: "Searched the hotel system for weak spots", severity: "Major", tactic: "Discovery", technique: "T1595" },
+  staff: { sid: 1_000_013, title: "Kept trying to open staff controls", severity: "Major", tactic: "Credential access", technique: "T1110" },
+  codes: { sid: 1_000_014, title: "Guessed the casting codes of several rooms", severity: "Major", tactic: "Credential access", technique: "T1110" },
+  feed: { sid: 1_000_015, title: "Sent its own picture on a TV channel", severity: "Critical", tactic: "Impact", technique: "T1491" },
+} as const;
 const KEEP_EVENTS = 7 * DAY, MAX_EVENTS = 500;
 
 export interface Threat {
@@ -41,10 +49,9 @@ export interface Threat {
   /** Where it fits in an attack, from MITRE ATT&CK, when the signature says. */
   tactic?: string; technique?: string;
 }
-interface Isolated { mac: string; ip: string | null; until: number; by: "staff" | "automatic"; reason: string }
 const label = z.array(z.string().max(100)).optional();
 const alertEvent = z.object({
-  src_ip: z.ipv4(), src_port: z.number().int().optional(), dest_ip: z.ipv4(), dest_port: z.number().int().optional(), proto: z.string().max(12).optional(),
+  direction: z.string().max(20).optional(), src_ip: z.ipv4(), src_port: z.number().int().optional(), dest_ip: z.ipv4(), dest_port: z.number().int().optional(), proto: z.string().max(12).optional(),
   alert: z.object({
     action: z.string(), signature_id: z.number().int(), signature: z.string().max(300), category: z.string().max(200),
     metadata: z.object({ app: label, net: label, seen: label, file: label, lookup: label, list: label, signature_severity: label, confidence: label, mitre_tactic_name: label, mitre_technique_id: label }).optional(),
@@ -63,7 +70,13 @@ const saved = z.object({
   standard: standardSchema.catch(standardSchema.parse({})).default(standardSchema.parse({})),
   threats: z.array(z.custom<Threat>()).catch(() => []),
   apps: z.record(z.string(), z.number()).catch(() => ({})),
-  isolated: z.array(z.custom<Isolated>()).catch(() => []),
+  // Holds from before reviews existed carry less.
+  isolated: z.array(z.custom<Hold>()).catch(() => []).transform((l) => l.map((d) => ({ ...d, at: d.at ?? (d.until ?? 0) - HOUR, network: d.network ?? null, signal: d.signal ?? (d.by === "staff" ? "staff" as const : "malware" as const), cause: d.cause ?? d.reason }))),
+  admitted: z.array(z.string()).catch(() => []).default([]),
+  waiting: z.array(z.custom<Newcomer>()).catch(() => []).default([]),
+  banned: z.array(z.custom<Ban>()).catch(() => []).default([]),
+  cleared: z.record(z.string(), z.number()).catch(() => ({})).default({}),
+  decided: z.array(z.custom<Decided>()).catch(() => []).default([]),
   /** Connections stopped by country, by day. */
   countries: z.record(z.string(), z.object({ in: z.number(), out: z.number() })).catch(() => ({})).default({}),
   /** What the firewall stopped by itself, by day: from a listed address, in a flood, or in a broken packet. */
@@ -93,7 +106,7 @@ export class Inspector {
   private reload: { at: number; from: string } | null = null;
   private lastTry = 0;
   private revived = 0;
-  private automatic: number[] = [];
+  private readonly holds = new Holds(() => this.state, () => this.opts.now());
   private readonly queues: number;
   readonly opener: Opener;
   private readonly flows: Traffic;
@@ -257,13 +270,19 @@ export class Inspector {
     const now = this.opts.now();
     // Loading the table again empties its counters and what the decoys saw.
     await this.collect();
-    this.state.isolated = this.state.isolated.filter((d) => d.until > now);
+    this.holds.expire();
+    this.enforce = false;
+    const left = (until: number) => Math.max(1, Math.ceil((until - now) / 1000));
     await this.write("security.nft", nftRuleset({
       networks: this.networks, wans: this.wans, queues: this.queues, policy: this.policy, blocked: this.countries.blocks(this.policy.countries),
       listed: { block: this.listed("block"), watch: this.listed("watch") },
-      isolated: this.state.isolated.map((d) => ({ mac: d.mac, seconds: Math.max(1, Math.ceil((d.until - now) / 1000)) })),
+      isolated: this.state.isolated.map((d) => ({ mac: d.mac, seconds: d.until === null ? null : left(d.until) })),
+      admitted: this.state.admitted, banned: this.state.banned.filter((b) => b.until > now).map((b) => ({ ip: b.ip, seconds: left(b.until) })),
     }));
     await this.must("nft", ["-f", this.file("security.nft")]);
+    await this.write("arp.nft", arpRuleset(this.networks, this.policy));
+    const arp = await this.runner.run("nft", ["-f", this.file("arp.nft")]);
+    if (arp.code !== 0) console.error("Claims to the gateway's address can't be watched: " + arp.stderr.slice(0, 200));
   }
 
   private listed = (action: "block" | "watch") => [...new Set(this.policy.lists.filter((l) => l.action === action).flatMap((l) => this.lists.of(l).addresses))];
@@ -311,6 +330,16 @@ export class Inspector {
       for (const { elem: { val: { concat: [mac, ip] } } } of elems)
         this.record({ sid: FLOOD_SID, title: "Opened too many connections at once", category: "Flood", severity: "Major", blocked: policy.flood.mode === "block", outgoing: true, device: { ip, mac }, remote: "Many addresses", port: null });
     }
+    if (policy.autoIsolate || policy.threats !== "off") await this.impostors(read);
+    if (policy.approve.length) {
+      const rows = z.array(z.object({ elem: z.object({ val: z.object({ concat: z.tuple([z.string(), z.string()]) }) }) }));
+      const elems = (await read("list", "set", "inet", "hotelgw_security", "newcomers")).flatMap((row) => rows.safeParse((row.set as { elem?: unknown } | undefined)?.elem).data ?? []);
+      if (elems.length) {
+        await this.runner.run("nft", ["flush", "set", "inet", "hotelgw_security", "newcomers"]);
+        const near = await this.neighbours();
+        this.holds.knocked(elems.map(({ elem: { val: { concat: [network, mac] } } }) => ({ network, mac, ip: near.find((n) => n.lladdr?.toLowerCase() === mac)?.dst ?? null })));
+      }
+    }
     if (!this.decoys.length) return;
     const hits = z.array(z.object({ elem: z.object({ val: z.object({ concat: z.tuple([z.string(), z.ipv4(), z.ipv4(), z.union([z.number(), z.string()])]) }) }) }));
     const seen = new Map<string, { mac: string; ip: string; decoy: string; ports: number[] }>();
@@ -325,25 +354,50 @@ export class Inspector {
     for (const { mac, ip, decoy, ports } of seen.values()) await this.touched(mac, ip, decoy, ports);
   }
   /** Adds one event, or counts it with the same one from the last ten minutes. */
-  private record(t: Omit<Threat, "id" | "at" | "last" | "count" | "network">, count = 1) {
-    const now = this.opts.now(), network = this.networks.find((n) => inside(t.device.ip, n.subnet));
+  private record(t: Omit<Threat, "id" | "at" | "last" | "count" | "network">, count = 1, on?: string) {
+    const now = this.opts.now(), network = this.networks.find((n) => (on ? n.id === on : inside(t.device.ip, n.subnet)));
     if (!network || this.state.policy.ignored.includes(t.sid)) return false;
     const same = this.state.threats.find((o) => o.sid === t.sid && o.title === t.title && o.blocked === t.blocked && (t.device.mac ? o.device.mac === t.device.mac : o.device.ip === t.device.ip) && now - o.last < 10 * 60_000);
     if (same) { same.count += count; same.last = now; }
     else this.state.threats = [{ id: now * 1000 + (this.state.threats.length % 1000), at: now, last: now, count, network: network.id, ...t }, ...this.state.threats.filter((o) => now - o.last < KEEP_EVENTS)].slice(0, MAX_EVENTS);
+    if (t.outgoing && t.device.mac) this.weigh(t.device.mac, network);
     return true;
   }
+  /** Several stages of an attack from one device say more than any single sign. */
+  private weigh(mac: string, network: Network) {
+    const since = this.state.cleared[mac] ?? 0, story = incidentsOf(this.state.threats.filter((t) => t.device.mac === mac && t.last > since), this.state.cases)[0];
+    if (story && story.state === "open" && story.score >= 90 && story.stages.length >= 3 && story.advice === "infected")
+      this.cut(mac, story.device.ip, network, "Went through several stages of an attack", "incident", "incident:" + mac);
+  }
+  /** Cuts a device off if the hotel wants that. The firewall follows in the same round. */
+  private cut(mac: string, ip: string | null, network: Network | undefined, reason: string, signal: Hold["signal"], cause: string) {
+    if (this.holds.hold(this.policy, network, { mac, ip, reason, signal, cause })) this.enforce = true;
+  }
+  private enforce = false;
+  /** Puts new holds into the firewall at once, outside the usual round. */
+  private async act() { if (this.enforce) await this.serial(async () => { if (this.enforce) { await this.firewall(); await this.save(); } }); }
+
+  /** Devices that gave out addresses, or answered for the gateway's own. Both put themselves between the hotel and the internet. */
+  private async impostors(read: (...args: string[]) => Promise<Record<string, never>[]>) {
+    const rows = z.array(z.object({ elem: z.object({ val: z.object({ concat: z.array(z.string()).min(2).max(3) }) }) }));
+    const seen = async (family: string, table: string, set: string) => {
+      const elems = (await read("list", "set", family, table, set)).flatMap((row) => rows.safeParse((row.set as { elem?: unknown } | undefined)?.elem).data ?? []);
+      if (elems.length) await this.runner.run("nft", ["flush", "set", family, table, set]);
+      return elems.map((e) => e.elem.val.concat);
+    };
+    for (const [found, sid, title] of [[await seen("inet", "hotelgw_security", "givers"), GIVER_SID, "Gave out addresses as if it were the gateway"], [await seen("arp", "hotelgw_arp", "claims"), CLAIM_SID, "Claimed to be the gateway"]] as const)
+      for (const [id, mac, at] of found) {
+        const network = this.networks.find((n) => n.id === id), ip = at ?? (network && gatewayOf(network.subnet));
+        if (!network || !ip) continue;
+        this.record({ sid, title, category: "Impostor", severity: "Critical", blocked: false, outgoing: true, device: { ip, mac }, remote: gatewayOf(network.subnet), port: null, tactic: "Credential access", technique: "T1557" }, 1, id);
+        this.cut(mac, at ?? null, network, title, "impostor", String(sid));
+      }
+  }
   private async touched(mac: string, ip: string, decoy: string, ports: number[]) {
-    const now = this.opts.now();
     if (!this.record({ sid: DECOY_SID, title: "Called the decoy address", category: "Decoy", severity: "Major", blocked: true, outgoing: true, device: { ip, mac }, remote: decoy, port: ports[0] ?? null }, ports.length)) return;
     // Apps that look for speakers and printers try one port everywhere. Several ports on one address is a scan.
-    this.automatic = this.automatic.filter((at) => now - at < HOUR);
-    if (!this.policy.autoIsolate || ports.length < 3 || this.automatic.length >= 3 || this.state.isolated.some((d) => d.mac === mac)) return;
-    this.automatic.push(now);
-    this.state.isolated.push({ mac, ip, until: now + HOUR, by: "automatic", reason: "Called the decoy address" });
-    this.isolateNow = true;
+    if (ports.length >= 3) this.cut(mac, ip, this.networks.find((n) => inside(ip, n.subnet)), "Scanned the decoy address", "decoy", "decoy:" + mac);
   }
-  private isolateNow = false;
 
   /** Threat rules for the chosen mode, from the downloaded archive. Fetches it the first time. */
   private async buildThreats(mode: "watch" | "block"): Promise<string> {
@@ -429,6 +483,14 @@ export class Inspector {
     if (closed.length) throw new Invalid("SSL inspection is only for staff and private networks of /16 or smaller. Guest and TV networks are never opened.");
     for (const [id, ip] of Object.entries(parsed.data.decoys)) await this.checkDecoy(id, ip);
     if (parsed.data.own.length && JSON.stringify(parsed.data.own) !== JSON.stringify(this.state.policy.own)) await this.tryOwn(parsed.data.own);
+    const doors = this.networks.filter((n) => parsed.data.approve.includes(n.id) && !this.state.policy.approve.includes(n.id));
+    if (doors.some((n) => !approvable(n))) throw new Invalid("Guest and management networks can't wait for approval.");
+    if (doors.length) {
+      // Whoever is on the network now stays on it. Without the list of them, closing the door would cut off the hotel.
+      const near = await this.runner.run("ip", ["-j", "-4", "neigh", "show"]);
+      if (near.code !== 0) throw new Invalid("The devices on that network can't be read now, so nothing was changed. Try again.");
+      this.holds.admit((await this.neighbours()).flatMap((n) => (n.lladdr && doors.some((d) => inside(n.dst, d.subnet)) ? [n.lladdr.toLowerCase()] : [])));
+    }
     this.state.policy = parsed.data;
     await this.changed();
   }
@@ -474,12 +536,10 @@ export class Inspector {
         await this.collect();
         // A network change by the system takes added addresses away.
         await this.placeDecoys().catch((e: Error) => console.error(e.message));
-        if (this.isolateNow) { this.isolateNow = false; await this.firewall(); await this.save(); }
+        if (this.enforce) { await this.firewall(); await this.save(); }
         if (locks(this.policy.safeSearch) && now - this.lookedUp > HOUR) { this.lookedUp = now; await this.safeSearch.apply(this.policy.safeSearch); }
       }
-      const before = this.state.isolated.length;
-      this.state.isolated = this.state.isolated.filter((d) => d.until > this.opts.now());
-      if (before !== this.state.isolated.length) await this.save();
+      if (this.holds.expire()) await this.save();
     });
     // Traffic is measured by country too, but nobody waits for that list.
     if (this.policy.traffic && !this.policy.countries.length && this.countries.due) void this.countries.refresh();
@@ -501,24 +561,61 @@ export class Inspector {
     return (await this.neighbours()).find((n) => n.dst === ip)?.lladdr?.toLowerCase() ?? null;
   }
 
-  async isolate(target: { ip?: string; mac?: string }, minutes: number, by: Isolated["by"] = "staff", reason = "Chosen by staff") {
+  /** `minutes` null: until staff let it back in. */
+  async isolate(target: { ip?: string; mac?: string }, minutes: number | null, automation?: string) {
     const { ip } = target;
     if (ip && !this.networks.some((n) => inside(ip, n.subnet))) throw new NotFound("That address isn't on a hotel network.");
     const mac = target.mac ?? (ip && (await this.macOf(ip)));
     if (!mac) throw new NotFound("That device isn't connected now.");
     await this.serial(async () => {
-      this.state.isolated = [...this.state.isolated.filter((d) => d.mac !== mac), { mac, ip: ip ?? null, until: this.opts.now() + minutes * 60_000, by, reason }];
+      const at = this.opts.now();
+      this.state.isolated = [...this.state.isolated.filter((d) => d.mac !== mac), { mac, ip: ip ?? null, until: minutes === null ? null : at + minutes * 60_000, by: automation ? "automatic" : "staff", reason: automation ? `Automation: ${automation}` : "Chosen by staff", at,
+        network: this.networks.find((n) => ip && inside(ip, n.subnet))?.id ?? null, signal: "staff", cause: "staff", ...(automation ? {} : { kept: { at, by: "staff", note: "" } }) }];
       await this.firewall();
       await this.save();
     });
   }
-  release(mac: string) {
+  release(mac: string) { return this.decide(mac, "release", "staff", ""); }
+  /** A person's answer about a device that is cut off. `trust` also means never again by itself. */
+  decide(mac: string, decision: Decision, by: string, note: string) {
     return this.serial(async () => {
-      if (!this.state.isolated.some((d) => d.mac === mac)) throw new NotFound("That device isn't isolated.");
-      this.state.isolated = this.state.isolated.filter((d) => d.mac !== mac);
+      if (!this.holds.decide(mac, decision, by, note)) throw new NotFound("That device isn't isolated.");
+      const { never } = this.state.policy.respond;
+      if (decision === "trust" && !never.includes(mac)) this.state.policy.respond.never = [...never, mac].slice(-200);
       await this.firewall();
       await this.save();
     });
+  }
+  /** Lets a waiting device in, or keeps it out. */
+  answer(mac: string, admit: boolean, by: string, note: string) {
+    return this.serial(async () => {
+      if (!this.holds.answer(mac, admit, by, note)) throw new NotFound("That device isn't waiting any more.");
+      await this.firewall();
+      await this.save();
+    });
+  }
+  unban(ip: string) {
+    return this.serial(async () => {
+      if (!this.holds.unban(ip)) throw new NotFound("That address isn't blocked.");
+      await this.firewall();
+      await this.save();
+    });
+  }
+  /** The hotel's own system was attacked by a device on the network. It knows the address, and we know the device. */
+  async told(ip: string, kind: keyof typeof TOLD) {
+    const network = this.networks.find((n) => inside(ip, n.subnet)), mac = network && (await this.macOf(ip)), t = TOLD[kind];
+    if (!network || !mac) throw new NotFound("That address isn't on a hotel network.");
+    this.record({ sid: t.sid, title: t.title, category: "Hotel system", severity: t.severity, blocked: true, outgoing: true, device: { ip, mac }, remote: gatewayOf(network.subnet), port: null, tactic: t.tactic, technique: t.technique });
+    this.cut(mac, ip, network, t.title, "system", String(t.sid) + mac);
+    await this.act();
+    await this.save();
+    return { held: this.holds.held(mac) };
+  }
+  /** Keeps an attacker from the internet out. */
+  private async shut(ip: string, reason: string) {
+    if (this.policy.visitors !== "block" || !isPublic(ip)) return;
+    const ban = this.holds.ban(ip, reason);
+    if (ban) await this.runner.run("nft", ["add", "element", "inet", "hotelgw_security", "banned", `{ ${ip} timeout ${Math.ceil((ban.until - this.opts.now()) / 1000)}s }`]);
   }
 
   /** The engine closed its connection. systemd restarts it, so it has the usual time to come back. */
@@ -615,13 +712,14 @@ export class Inspector {
         severity, blocked, outgoing: !!outgoing, network: network.id, device: { ip, mac }, remote: outgoing ? dest_ip : src_ip, port: dest_port ?? null, ...(host ? { host } : {}), ...(tactic ? { tactic } : {}), ...(technique ? { technique } : {}) });
       this.state.threats = this.state.threats.filter((t) => now - t.last < KEEP_EVENTS).slice(0, MAX_EVENTS);
     }
-    // Only a device that is itself reaching out to something harmful, and only a few times an hour.
-    this.automatic = this.automatic.filter((at) => now - at < HOUR);
-    if (this.policy.autoIsolate && outgoing && mac && this.automatic.length < 3 && /^ET (?:MALWARE|MOBILE_MALWARE|COINMINER|WORM) /.test(alert.signature)
-      && ["Major", "Critical"].includes(severity) && alert.metadata?.confidence?.[0] === "High" && !this.state.isolated.some((d) => d.mac === mac)) {
-      this.automatic.push(now);
-      await this.isolate({ ip, mac }, 60, "automatic", alert.signature);
-    }
+    // The side that opened the connection is the attacker. A website that answers badly is not a visitor.
+    if (!outgoing && ["Major", "Critical"].includes(severity) && parsed.data.proto === "TCP" && parsed.data.direction === "to_server") await this.shut(src_ip, alert.signature);
+    // Only a device that is itself reaching out to something harmful.
+    if (outgoing && mac && /^ET (?:MALWARE|MOBILE_MALWARE|COINMINER|WORM) /.test(alert.signature)
+      && ["Major", "Critical"].includes(severity) && alert.metadata?.confidence?.[0] === "High")
+      this.cut(mac, ip, outgoing, alert.signature, "malware", String(alert.signature_id));
+    else if (outgoing && mac) this.weigh(mac, outgoing);
+    await this.act();
   }
   /** A lookup the engine found unusual. One proves nothing, so most are forgotten within minutes. */
   private async lookedFor(ip: string, name: string) {
@@ -677,12 +775,13 @@ export class Inspector {
     const state = !this.on ? "off" : reporting ? "running" : this.stats ? "down" : this.pending || now - this.startedAt < START_LIMIT ? "starting" : "down";
     return {
       state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload, error: this.error,
-      policy, standard, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
+      policy, standard, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n), mayApprove: approvable(n), mayHold: holdable({ inner, ...n }) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
       categories: CATEGORIES.map(({ id, name, note }) => ({ id, name, note })), fileTypes: FILE_TYPES.map(({ id, name, note }) => ({ id, name, note })),
       traffic: reporting ? this.stats : null, rules,
       tls: { ...this.opener.summary(this.state.tls), groups: GROUPS.map(({ id, name, note, domains }) => ({ id, name, note, domains })) },
       infected: new Set(threats.filter((t) => t.outgoing && now - t.last < HOUR && ["Major", "Critical"].includes(t.severity)).map((t) => t.device.mac ?? t.device.ip)).size,
-      isolated: this.state.isolated.filter((d) => d.until > now),
+      isolated: this.state.isolated.filter((d) => d.until === null || d.until > now),
+      waiting: this.state.waiting, banned: this.state.banned.filter((b) => b.until > now), decided: this.state.decided, paused: this.holds.paused,
       countries: { updated: this.countries.at, error: this.policy.countries.length ? this.countries.error : null, stopped: Object.values(this.state.countries).reduce((n, d) => ({ in: n.in + d.in, out: n.out + d.out }), { in: 0, out: 0 }) },
       lists: this.lists.summary(this.policy.lists), held: this.state.held,
       stopped: Object.values(this.state.counts).reduce<Record<string, number>>((sum, day) => { for (const [k, n] of Object.entries(day)) sum[k] = (sum[k] ?? 0) + n; return sum; }, { listed_in: 0, flood_in: 0, odd_packets: 0 }),

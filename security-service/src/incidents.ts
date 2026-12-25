@@ -20,6 +20,7 @@ export function stageOf(t: Threat): Stage {
   const kind = /^ET (\w+)/.exec(t.title)?.[1] ?? t.category;
   if (/SCAN/.test(kind)) return t.outgoing ? "Discovery" : "Reconnaissance";
   if (/Decoy/.test(kind)) return "Discovery";
+  if (/Impostor/.test(kind)) return "Credential access";
   if (/PHISHING/.test(kind)) return "Credential access";
   if (/COINMINER|DOS|Flood/.test(kind)) return "Impact";
   if (/ATTACK_RESPONSE/.test(kind)) return "Execution";

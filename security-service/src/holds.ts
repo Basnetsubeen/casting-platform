@@ -1,0 +1,112 @@
+import type { Network } from "./networks.js";
+import type { Policy } from "./policy.js";
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+/** More than this and the fault is more likely ours than theirs: the rest is reported, not held. */
+const PER_HOUR = 10, SAME_CAUSE = 3;
+/** How long a visitor from the internet stays out, longer each time it returns. */
+const BANS = [HOUR, 6 * HOUR, DAY, 7 * DAY, 30 * DAY], MAX_BANS = 5_000;
+const MAX_WAITING = 500, MAX_ADMITTED = 20_000, MAX_LOG = 300;
+
+export type Signal = "malware" | "decoy" | "impostor" | "incident" | "system" | "staff";
+export type Decision = "release" | "trust" | "keep";
+/** A device that is cut off. Without `until` only a person can let it back in. */
+export interface Hold {
+  mac: string; ip: string | null; until: number | null; by: "staff" | "automatic"; reason: string; at: number; network: string | null; signal: Signal; cause: string;
+  /** Someone looked and chose to leave it cut off. */
+  kept?: { at: number; by: string; note: string };
+}
+export interface Newcomer { mac: string; network: string; ip: string | null; at: number; last: number }
+export interface Ban { ip: string; until: number; times: number; at: number; reason: string }
+export interface Decided { at: number; by: string; decision: Decision | "admit" | "refuse"; mac: string; reason: string; network: string | null; note: string; held: number }
+
+/** Networks where a device may be cut off or made to wait. Never the one kept for managing the gateway. */
+export const holdable = (n: Network) => n.role !== "MGMT";
+/** Guests come and go all day, so their network never waits for approval. */
+export const approvable = (n: Network) => holdable(n) && n.role !== "HOTSPOT";
+
+export interface HoldState { isolated: Hold[]; admitted: string[]; waiting: Newcomer[]; banned: Ban[]; cleared: Record<string, number>; decided: Decided[] }
+
+/** Who is cut off, who waits at the door, and what people decided. Changes the state it is given and touches nothing else. */
+export class Holds {
+  private automatic: { at: number; cause: string }[] = [];
+  /** Set when a limit stopped an automatic hold, so staff can see the platform stepped back. */
+  paused: { at: number; reason: string } | null = null;
+  constructor(private readonly state: () => HoldState, private readonly now: () => number) {}
+
+  held = (mac: string) => this.state().isolated.some((d) => d.mac === mac);
+  /** Cuts a device off by itself. False when the hotel didn't ask for that, or a limit says to only report it. */
+  hold(policy: Policy, network: Network | undefined, d: { mac: string; ip: string | null; reason: string; signal: Signal; cause: string }): boolean {
+    const now = this.now(), state = this.state();
+    if (!policy.autoIsolate || !network || !holdable(network) || policy.respond.never.includes(d.mac) || this.held(d.mac)) return false;
+    this.automatic = this.automatic.filter((a) => now - a.at < DAY);
+    if (this.automatic.filter((a) => now - a.at < HOUR).length >= PER_HOUR || this.automatic.filter((a) => a.cause === d.cause).length >= SAME_CAUSE) {
+      this.paused = { at: now, reason: d.reason };
+      return false;
+    }
+    this.automatic.push({ at: now, cause: d.cause });
+    const review = policy.respond[network.role === "HOTSPOT" ? "guests" : "hotel"] === "review";
+    state.isolated.push({ ...d, by: "automatic", at: now, network: network.id, until: review ? null : now + HOUR });
+    return true;
+  }
+  expire() {
+    const now = this.now(), state = this.state(), before = state.isolated.length;
+    state.isolated = state.isolated.filter((d) => d.until === null || d.until > now);
+    if (this.paused && now - this.paused.at > DAY) this.paused = null;
+    state.waiting = state.waiting.filter((w) => now - w.last < DAY);
+    // A ban that ran out is remembered for a while, so the next one is longer.
+    state.banned = state.banned.filter((b) => now - b.until < 30 * DAY);
+    for (const [mac, at] of Object.entries(state.cleared)) if (now - at > 7 * DAY) delete state.cleared[mac];
+    return before !== state.isolated.length;
+  }
+  /** A person's answer about a held device. */
+  decide(mac: string, decision: Decision, by: string, note: string) {
+    const now = this.now(), state = this.state(), d = state.isolated.find((h) => h.mac === mac);
+    if (!d) return false;
+    this.log({ by, decision, mac, reason: d.reason, network: d.network, note, held: now - d.at });
+    if (decision === "keep") { d.until = null; d.kept = { at: now, by, note }; return true; }
+    state.isolated = state.isolated.filter((h) => h.mac !== mac);
+    // What happened before was looked at. Only something new may cut it off again.
+    state.cleared[mac] = now;
+    return true;
+  }
+  /** Lets a waiting device in, or keeps it out for good. */
+  answer(mac: string, admit: boolean, by: string, note: string) {
+    const now = this.now(), state = this.state(), w = state.waiting.find((x) => x.mac === mac);
+    if (!w) return false;
+    state.waiting = state.waiting.filter((x) => x.mac !== mac);
+    this.log({ by, decision: admit ? "admit" : "refuse", mac, reason: "New device", network: w.network, note, held: now - w.at });
+    if (admit) this.admit([mac]);
+    else state.isolated = [...state.isolated.filter((d) => d.mac !== mac), { mac, ip: w.ip, until: null, by: "staff", reason: "Not allowed on this network", at: now, network: w.network, signal: "staff", cause: "staff", kept: { at: now, by, note } }];
+    return true;
+  }
+  admit(macs: string[]) {
+    const state = this.state();
+    state.admitted = [...new Set([...state.admitted, ...macs])].slice(-MAX_ADMITTED);
+    state.waiting = state.waiting.filter((w) => !macs.includes(w.mac));
+  }
+  /** Devices the firewall stopped at the door. */
+  knocked(seen: { mac: string; network: string; ip: string | null }[]) {
+    const now = this.now(), state = this.state();
+    for (const s of seen) {
+      if (state.admitted.includes(s.mac) || this.held(s.mac)) continue;
+      const w = state.waiting.find((x) => x.mac === s.mac);
+      if (w) Object.assign(w, { last: now, network: s.network, ip: s.ip ?? w.ip });
+      else if (state.waiting.length < MAX_WAITING) state.waiting.push({ ...s, at: now, last: now });
+    }
+  }
+  /** Keeps a visitor from the internet out. Null when it already is. */
+  ban(ip: string, reason: string): Ban | null {
+    const now = this.now(), state = this.state(), old = state.banned.find((b) => b.ip === ip);
+    if (old && old.until > now) return null;
+    const times = (old?.times ?? 0) + 1, ban = { ip, times, at: now, reason, until: now + BANS[Math.min(times, BANS.length) - 1] };
+    state.banned = [ban, ...state.banned.filter((b) => b.ip !== ip)].slice(0, MAX_BANS);
+    return ban;
+  }
+  unban(ip: string) {
+    const state = this.state(), found = state.banned.some((b) => b.ip === ip);
+    state.banned = state.banned.filter((b) => b.ip !== ip);
+    return found;
+  }
+  private log(d: Omit<Decided, "at">) { const state = this.state(); state.decided = [{ at: this.now(), ...d }, ...state.decided].slice(0, MAX_LOG); }
+}
