@@ -16,6 +16,7 @@ const nets = (d: PortsConfig): Net[] => networks(d).map((n) => {
   const tag = port.tags?.find((t) => "vlan" + t.id === n.id);
   return { id: n.id, port: port.portId, vlan: tag?.id, kind: KIND[n.role], settings: tag ?? (port as Settings), name: (tag ?? port).name || (tag ? (n.role === "HOTSPOT" ? "Guest network" : ROLE[n.role]) + " " + tag.id : ROLE[n.role]) };
 });
+export const networkNames = (d: PortsConfig) => new Map(nets(d).map((n) => [n.id, n.name]));
 const lineName = (p: PortConfig) => p.name || "Internet";
 const list = (v?: string[]) => v?.join(", ") || "none";
 const count = (n: number, one: string) => n + " " + one + (n === 1 ? "" : one.endsWith("s") ? "es" : "s");

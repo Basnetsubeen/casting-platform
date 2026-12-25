@@ -1,4 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { networkNames } from "./describe.js";
 import { Gateway, inventory, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
@@ -115,6 +117,21 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return lines.read(c);
     });
     app.get("/multicast", async () => ({ report: simulation ? null : await gateway.multicast() }));
+    app.get("/guest-check", async () => {
+      const report = simulation ? null : await gateway.guestCheck();
+      if (!report?.last) return { report };
+      const names = networkNames(await config());
+      return { report: { ...report, last: { ...report.last, networks: report.last.networks.map((n) => ({ ...n, name: names.get(n.id) ?? n.id })) } } };
+    });
+    // It tests on its own. This only says "now".
+    app.post("/guest-check", async (req, reply) => {
+      if (simulation) return reply.conflict("The local simulator has no guest network to test.");
+      try { await writeFile(gateway.guestCheckDir + "/ask", ""); } catch (error) {
+        req.log.error({ error }, "hotel-guest-check is not running");
+        return reply.badGateway("The pretend guest isn’t running. Check hotel-guest-check on the appliance.");
+      }
+      return { asked: true };
+    });
     app.get("/pair", async () => ({ pair: await gateway.pair() }));
     app.post("/pair", async (req, reply) => {
       const parsed = pairCommand.safeParse(req.body);

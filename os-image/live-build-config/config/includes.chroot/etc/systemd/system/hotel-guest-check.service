@@ -1,0 +1,22 @@
+[Unit]
+Description=Pretend guest: joins every guest network each hour and reports what a guest would find
+After=network-config-service.service portal-service.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/hotel-guest-check
+RuntimeDirectory=hotel-guest-check
+StateDirectory=hotel-guest-check
+Restart=always
+RestartSec=30
+# Only the power to plug the guest into a network. The guest itself gets none of it: it runs in a space of its own.
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
