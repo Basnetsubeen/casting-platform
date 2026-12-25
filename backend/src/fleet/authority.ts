@@ -97,7 +97,7 @@ async function binding(
     [process.env.FLEET_RECOVERY_ADMIN_ID, process.env.FLEET_REVIEWER_ID].map((id) =>
       id
         ? app.users instanceof PrismaUserStore
-          ? tx.user.findUnique({ where: { id } })
+          ? (tx.user.findUnique({ where: { id } }) as Promise<UserRecord | null>)
           : app.users.findById(id)
         : null,
     ),

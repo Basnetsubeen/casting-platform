@@ -245,6 +245,10 @@ textarea {
   width: min(420px, calc(100vw - 32px));
   transform: translate(-50%, -50%);
   background: var(--surface);
+  /* Opened from the dark header, it must not take on its text. */
+  color: var(--ink);
+  white-space: normal;
+  text-align: left;
   border: 1px solid var(--line);
   border-radius: 14px;
   box-shadow: 0 16px 48px rgba(35, 38, 43, 0.18);
@@ -815,3 +819,13 @@ button.design-thumb-photo:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.passkeys { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.passkeys-body, .passkeys-body form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: start; }
+.passkeys-body { padding: 14px 20px 20px; }
+.passkeys-body p { margin: 0; }
+.passkeys-body form, .passkeys-body ul, .passkeys-body .field, .passkeys-actions, .passkeys-only { width: 100%; }
+.passkeys-body ul { list-style: none; margin: 0; padding: 0; }
+.passkeys-body li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.passkeys-body li span { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.passkeys-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.passkeys-only { display: grid; gap: 8px; justify-items: start; padding-top: 14px; border-top: 1px solid var(--line); }

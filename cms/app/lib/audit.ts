@@ -21,6 +21,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/screens\/[^/]+\/code/, "Made a code for a lobby screen"], [/^\/screens/, "+ a lobby screen"], [/^\/screen-shows/, "+ a lobby show"], [/^\/screen-alert/, "Changed the urgent message on lobby screens"],
   [/^\/device-tasks/, "+ a waiting TV action"], [/^\/hotel-time/, "Changed the hotel’s time zone"],
   [/^\/auth\/(login|waiting)$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],
+  [/^\/auth\/passkeys\/start$/, "Asked to add a passkey"], [/^\/auth\/passkeys\/only$/, "Changed whether codes sign them in"], [/^\/auth\/passkeys(\/[^/]+)?$/, "Added or removed a passkey"],
   [/^\/users\/[^/]+\/mfa\/reset$/, "Reset a user’s authenticator"], [/^\/users\/[^/]+\/password$/, "Set a user’s password"], [/^\/users\/[^/]+\/unlock$/, "Unlocked a user"], [/^\/users/, "+ a user"],
   [/^\/rooms\/([^/]+)\/guest$/, "Changed the guest in room $1"], [/^\/rooms\/([^/]+)\/end-session$/, "Disconnected phones from room $1"], [/^\/rooms$/, "+ a room"], [/^\/sessions\/[^/]+\/end$/, "Disconnected a guest’s phone"],
   [/^\/dm\/casting\/test\//, "Tested casting in a room"], [/^\/dm\/casting\/rules/, "Changed the casting rules"], [/^\/dm\/casting\/ended/, "Cleared the TV in a room"],

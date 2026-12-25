@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { Icon } from "./icons";
+import { PasskeysDialog } from "./PasskeysDialog";
 
 export default function AccountMenu() {
   const { user, signOut } = useCmsAuth();
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
+  const [keys, setKeys] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -41,12 +43,14 @@ export default function AccountMenu() {
           <button type="button" role="menuitem" onClick={() => { setOpen(false); setChanging(true); }}>
             Change password
           </button>
+          {user.mfaEnabled && <button type="button" role="menuitem" onClick={() => { setOpen(false); setKeys(true); }}>Passkeys</button>}
           <button type="button" role="menuitem" onClick={signOut}>
             <Icon name="signOut" /> Sign out
           </button>
         </div>
       )}
       {changing && <ChangePasswordDialog onClose={() => setChanging(false)} />}
+      {keys && <PasskeysDialog onClose={() => setKeys(false)} />}
     </div>
   );
 }

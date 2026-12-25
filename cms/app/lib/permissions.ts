@@ -77,6 +77,9 @@ export type PublicUser = {
   locked: boolean;
   /** Hub accounts only: an authenticator is set up. */
   mfaEnabled?: boolean;
+  passkeys?: number;
+  /** Codes no longer sign them in. */
+  passkeyOnly?: boolean;
   email?: string | null;
   passwordLogin?: boolean;
   ssoLinked?: boolean;
