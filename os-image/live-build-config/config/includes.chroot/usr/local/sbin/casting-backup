@@ -26,6 +26,24 @@ from uuid import uuid4
 MIB = 1024**2
 RESERVE = 256 * MIB
 FORMAT = 1
+# Settings and keys the services keep outside the database, with the mode each is written with. Leave out what can be made or
+# downloaded again, and the hotel system's outbox, because sending it twice would charge a guest twice.
+SETTINGS = {
+    "etc/network-config-service/vpn.key": 0o640,
+    "etc/network-config-service/tunnel-keys.json": 0o600,
+    "var/lib/security-service/state.json": 0o600,
+    "var/lib/security-service/habits.json": 0o600,
+    "var/lib/security-service/tls/ca.key": 0o600,
+    "var/lib/security-service/tls/ca.pem": 0o644,
+    "var/lib/headend-service/config.json": 0o600,
+    "var/lib/pms-service/config.json": 0o600,
+    "var/lib/portal-service/access.json": 0o600,
+    "var/lib/device-manager/devices.json": 0o600,
+    "var/lib/device-manager/equipment.json": 0o600,
+    "var/lib/device-manager/.android/adbkey": 0o600,
+    "var/lib/device-manager/.android/adbkey.pub": 0o644,
+}
+SETTINGS_SERVICES = ["security-service", "headend-service", "pms-service", "portal-service", "device-manager"]
 MEDIA_TYPES = {
     "video/mp4": "mp4", "audio/mp4": "m4a", "audio/aac": "aac", "audio/mpeg": "mp3",
     "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf",
@@ -212,6 +230,50 @@ def atomic_file(path, contents):
             Path(temp.name).unlink(missing_ok=True)
 
 
+def read_settings(root):
+    found = {}
+    for name in SETTINGS:
+        path = root / name
+        if path.is_symlink():
+            raise BackupError(f"{name} is a link")
+        if path.is_file() and path.stat().st_size:
+            found[name] = path.read_bytes()
+    return found
+
+
+def write_settings(root, stage):
+    """Puts back what the archive holds and returns what was there before."""
+    previous = {}
+    try:
+        for name, mode in SETTINGS.items():
+            source, path = stage / "settings" / name, root / name
+            if not source.exists():
+                continue
+            if path.is_symlink():
+                raise BackupError(f"{name} is a link")
+            previous[name] = path.read_bytes() if path.exists() else None
+            atomic_file(path, source.read_bytes())
+            if name.endswith("/vpn.key") and os.geteuid() == 0:
+                # systemd-networkd reads it as its own user. The number differs between devices, so look it up here.
+                groups = re.search(r"^systemd-network:[^:]*:(\d+):", (root / "etc/group").read_text(), re.M)
+                if groups:
+                    os.chown(path, 0, int(groups[1]))
+            path.chmod(mode)
+    except (BackupError, OSError):
+        undo_settings(root, previous)
+        raise
+    return previous
+
+
+def undo_settings(root, previous):
+    for name, contents in previous.items():
+        if contents is None:
+            (root / name).unlink(missing_ok=True)
+        else:
+            atomic_file(root / name, contents)
+            (root / name).chmod(SETTINGS[name])
+
+
 def private_dir(path):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
@@ -325,13 +387,13 @@ def capture_media(compose, archive, expected):
             raise MediaChanged("Could not finish copying media referenced by the snapshot") from error
 
 
-def encrypted_backup(compose, destination, recipients, database, gateway, media, major):
+def encrypted_backup(compose, destination, recipients, database, gateway, settings, media, major):
     stamp = datetime.now(timezone.utc)
     name = "casting-" + stamp.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12] + ".tar.age"
     output = destination / name
     partial = output.with_suffix(".partial")
-    total = database.stat().st_size + len(gateway) + sum(media.values())
-    free_space(destination, total + (len(media) + 3) * 1024 + total // 500 + MIB)
+    total = database.stat().st_size + len(gateway) + sum(map(len, settings.values())) + sum(media.values())
+    free_space(destination, total + (len(media) + len(settings) + 3) * 2048 + total // 500 + MIB)
     try:
         encrypt = [AGE]
         for recipient in recipients:
@@ -341,6 +403,8 @@ def encrypted_backup(compose, destination, recipients, database, gateway, media,
                 with database.open("rb") as source:
                     entries = {"database.dump": add_file(archive, "database.dump", source, database.stat().st_size)}
                 entries["gateway.json"] = add_file(archive, "gateway.json", io.BytesIO(gateway), len(gateway))
+                for name, contents in settings.items():
+                    entries["settings/" + name] = add_file(archive, "settings/" + name, io.BytesIO(contents), len(contents))
                 entries.update(capture_media(compose, archive, media))
                 manifest = json.dumps({"format": FORMAT, "created_at": stamp.isoformat(), "postgres_major": major, "files": entries}).encode()
                 add_file(archive, "manifest.json", io.BytesIO(manifest), len(manifest))
@@ -372,6 +436,11 @@ def check_recipients(recipients, required):
         raise BackupError("Use matching age recipients for backup and verification. Hybrid mode requires age1pq1 keys.")
 
 
+def settings_root(args):
+    # ports.json sits in etc/network-config-service, on this device or in an offline root.
+    return args.gateway_config.absolute().parents[2]
+
+
 def create(args, compose, stage):
     config = json.loads(args.config.read_text())
     backup_dir = Path(config["directory"])
@@ -397,11 +466,12 @@ def create(args, compose, stage):
     compose.verify_target()
     gateway = args.gateway_config.read_bytes()
     gateway_defaults(args, gateway)
+    settings = read_settings(settings_root(args))
     for attempt in range(3):
         dump = stage / "database.dump"
         try:
             major, media = dump_and_inventory(compose, dump)
-            output = encrypted_backup(compose, backup_dir, recipients, dump, gateway, media, major)
+            output = encrypted_backup(compose, backup_dir, recipients, dump, gateway, settings, media, major)
             break
         except MediaChanged:
             if attempt == 2:
@@ -433,16 +503,18 @@ def read_backup(archive_path, identity, stage):
             for member in archive:
                 name = member.name
                 is_media = name.startswith("media/") and MEDIA_NAME.fullmatch(name[6:])
-                if not member.isfile() or name in names or not (is_media or name in {"database.dump", "gateway.json", "manifest.json"}):
+                is_setting = name.startswith("settings/") and name[9:] in SETTINGS
+                if not member.isfile() or name in names or not (is_media or is_setting or name in {"database.dump", "gateway.json", "manifest.json"}):
                     raise BackupError("The backup contains a duplicate or unsupported entry")
                 if (member.size < 1 or (is_media and member.size > 4 * 1024 * MIB)
+                        or (is_setting and member.size > 64 * MIB)
                         or (name == "gateway.json" and member.size > MIB)
                         or (name == "manifest.json" and member.size > 16 * MIB)):
                     raise BackupError("The backup contains an invalid entry size")
                 free_space(stage, member.size)
                 names.add(name)
                 target = stage / name
-                target.parent.mkdir(exist_ok=True)
+                target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.extractfile(member) as source, target.open("xb") as out:
                     reader = HashReader(source)
                     shutil.copyfileobj(reader, out, MIB)
@@ -516,7 +588,10 @@ def restore(args, compose, stage):
         run(compose.exec("db", "pg_restore", "--list"), stdin=source, stdout=subprocess.DEVNULL)
 
     # The backend and gateway service stay quiescent throughout. Commit PostgreSQL last.
-    gateway_touched = False
+    gateway_touched, settings_before = False, {}
+    if not args.staged_gateway:
+        # They keep these files in memory and would write the old ones back.
+        run(["systemctl", "stop", *SETTINGS_SERVICES])
     try:
         restore_media(compose, stage, media)
         if media:
@@ -524,6 +599,7 @@ def restore(args, compose, stage):
             run(compose.helper("node", "-e", MEDIA_VERIFY, MEDIA_DIR), input=json.dumps(checksums).encode())
         gateway_touched = True
         atomic_file(args.gateway_config, gateway)
+        settings_before = write_settings(settings_root(args), stage)
         with (stage / "database.dump").open("rb") as source:
             run(compose.pg("pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl"), stdin=source)
     except (BackupError, OSError):
@@ -531,6 +607,7 @@ def restore(args, compose, stage):
             if compose.sql(EMPTY_SQL) == "t":
                 if media:
                     run(compose.helper("node", "-e", MEDIA_REMOVE, MEDIA_DIR), input=json.dumps(list(media)).encode())
+                undo_settings(settings_root(args), settings_before)
                 if gateway_touched:
                     if previous is None:
                         args.gateway_config.unlink(missing_ok=True)
@@ -544,7 +621,7 @@ def restore(args, compose, stage):
         raise
     if parse_media(compose.sql(MEDIA_SQL)) != media or set(compose.media_entries()) != set(media):
         raise BackupError("Post-restore verification failed. Leave the target stopped for inspection.")
-    note(f"Restore completed and verified ({len(media)} media files). The application and gateway can now start.")
+    note(f"Restore completed and verified ({len(media)} media files). Restart this device to use it.")
 
 
 def interrupted(_signum, _frame):
