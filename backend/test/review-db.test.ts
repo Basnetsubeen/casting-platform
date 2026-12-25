@@ -81,6 +81,7 @@ describe.skipIf(!url)("review on PostgreSQL", () => {
       expect((await decide("security", "new/" + NEW, "admit", tech)).statusCode).toBe(204);
       expect(asked.at(-1)).toEqual(["POST", "/waiting/" + encodeURIComponent(NEW), { admit: true, by: "rv-tech", note: "" }]);
       expect((await decide("security", "new/" + NEW, "release", tech)).statusCode).toBe(400);
+      expect((await decide("security", "hold/" + MAC + "/../../rules/update", "release", tech)).statusCode).toBe(400);
       expect((await decide("security", "hold/gone", "release", tech)).statusCode).toBe(409);
       expect((await decide("nothing", "x", "release", tech)).statusCode).toBe(404);
     });
@@ -214,6 +215,8 @@ describe.skipIf(!url)("review on PostgreSQL", () => {
     });
     it("shows a channel again when staff want that", async () => {
       await put({ on: true, guard: false }); picture.set(src(1), "unhealthy"); await pass(11);
+      expect((await decide("iptv", "dark/" + ids[0] + "/x", "show")).statusCode).toBe(400);
+      expect((await decide("iptv", `sender/${ids[0]}/other`, "accept")).statusCode).toBe(400);
       expect((await decide("iptv", "dark/" + ids[0], "show")).statusCode).toBe(204);
       await pass(15); expect(await offered()).toEqual(ids);
     });

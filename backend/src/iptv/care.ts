@@ -110,7 +110,9 @@ export function registerChannelCare(app: FastifyInstance, db: PrismaClient, heal
       return { items, past: k.past };
     },
     decide: async (id, choice, who, note) => {
-      const [what, channel, which] = id.split("/"), c = (await channels()).find((x) => x.id === channel);
+      const [what, channel, which] = id.split("/");
+      if (![`dark/${channel}`, `sender/${channel}/main`, `sender/${channel}/backup`].includes(id)) throw new Refused(400, "Choose one of the answers shown.");
+      const c = (await channels()).find((x) => x.id === channel);
       const strange = await serial(async () => {
         const k = await load(db), gone = () => { throw new Refused(409, "This is already settled. Reload the page."); };
         if (!c) return gone();

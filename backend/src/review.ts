@@ -116,9 +116,9 @@ export function securityReview(call: (path: string, method?: string, body?: unkn
       return { items, past: status.decided.map((d) => ({ id: `security/${d.mac}/${d.at}`, at: d.at, by: d.by, product: d.reason === "New device" ? "gateway" as const : "security" as const, title: `${known.get(d.mac.toLowerCase()) ?? d.mac}: ${d.reason}`, decision: SAID[d.decision] ?? d.decision, note: d.note })) };
     },
     async decide(id, choice, who, note) {
-      const [what, mac] = id.split("/");
+      const [what, mac, extra] = id.split("/");
       const at = what === "hold" && ["release", "trust", "keep"].includes(choice) ? ["/holds/", { decision: choice }] as const : what === "new" && ["admit", "refuse"].includes(choice) ? ["/waiting/", { admit: choice === "admit" }] as const : null;
-      if (!at || !mac) throw new Refused(400, "Choose one of the answers shown.");
+      if (!at || !mac || extra !== undefined) throw new Refused(400, "Choose one of the answers shown.");
       const { status, body } = await call(at[0] + encodeURIComponent(mac), "POST", { ...at[1], by: who.name, note }).catch(() => { throw new Refused(502, "The security service isn't running."); });
       if (status !== 200) throw new Refused(status === 404 ? 409 : status, status === 404 ? "Someone already decided this. Reload the page." : (body as { message?: string })?.message ?? "It did not work. Try again.");
     },
