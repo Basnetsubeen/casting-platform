@@ -4,6 +4,7 @@ const text = (v: string) => { try { return decodeURIComponent(v); } catch { retu
 // First match wins. A sentence starting with "+" gets the verb for its method.
 const NAMES: [RegExp, string][] = [
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
+  [/^\/ops\/cast-tests$/, "Changed when casting is tested"],
   [/^\/ops\/emergency\/end$/, "Ended the emergency message"], [/^\/ops\/emergency\/messages$/, "Changed the emergency messages"], [/^\/ops\/emergency\/panel$/, "Changed the alarm panel’s connection"], [/^\/ops\/emergency$/, "Started an emergency message or a drill"],
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
   [/^\/network\/gateway\/lines$/, "Tested an internet line, or changed its nightly test"],
@@ -19,7 +20,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/auth\/login$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],
   [/^\/users\/[^/]+\/mfa\/reset$/, "Reset a user’s authenticator"], [/^\/users\/[^/]+\/password$/, "Set a user’s password"], [/^\/users\/[^/]+\/unlock$/, "Unlocked a user"], [/^\/users/, "+ a user"],
   [/^\/rooms\/([^/]+)\/guest$/, "Changed the guest in room $1"], [/^\/rooms\/([^/]+)\/end-session$/, "Disconnected phones from room $1"], [/^\/rooms$/, "+ a room"], [/^\/sessions\/[^/]+\/end$/, "Disconnected a guest’s phone"],
-  [/^\/dm\/casting\/rules/, "Changed the casting rules"], [/^\/dm\/casting\/ended/, "Cleared the TV in a room"],
+  [/^\/dm\/casting\/test\//, "Tested casting in a room"], [/^\/dm\/casting\/rules/, "Changed the casting rules"], [/^\/dm\/casting\/ended/, "Cleared the TV in a room"],
   [/^\/dm\/devices\/[^/]+\/actions\/([^/?]+)/, "Ran “$1” on a device"], [/^\/dm\/devices\/[^/]+\/diagnostics/, "Checked a device"], [/^\/dm\/devices\/[^/]+\/refresh/, "Refreshed a device"], [/^\/dm\/devices\/bulk/, "Ran an action on several devices"],
   [/^\/dm\/equipment\/[^/]+\/check/, "Checked a switch or access point"], [/^\/dm\/equipment/, "+ a switch or access point"],
   [/^\/dm\/devices/, "+ a device"], [/^\/dm\/discover/, "Searched for Chromecasts"], [/^\/dm\/setup\/expected/, "+ a device before arrival"], [/^\/dm\/setup\/arrivals\/[^/]+\/assign/, "Gave a new device a room"], [/^\/dm\/setup\/arrivals\/[^/]+\/ignore/, "Ignored a new device"], [/^\/dm\/setup\/check/, "Checked for new devices"], [/^\/dm\/setup/, "Changed the device networks"],

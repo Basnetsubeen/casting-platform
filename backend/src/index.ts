@@ -40,6 +40,7 @@ import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
 import { registerApplianceRoutes } from "./appliance-routes.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
+import { registerCastTests } from "./cast-tests.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
 import { registerTrends } from "./trends.js";
@@ -411,6 +412,7 @@ registerKnownDevices(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const callDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
+registerCastTests(app, prisma, callDevices).start();
 app.decorate("castEnded", async (room: string) => {
   const { status } = await callDevices("POST", "casting/ended", { room });
   if (status !== 200) throw new Error("device-manager answered " + status);

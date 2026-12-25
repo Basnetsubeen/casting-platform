@@ -17,6 +17,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
       { id: "live", label: "Live", note: "What every Chromecast shows right now, room by room.", perm: SEE, words: "now playing wall volume mute stop app" },
+      { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "score health test self-test drops wifi signal buffering monitor" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
       { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },

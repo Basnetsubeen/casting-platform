@@ -9,7 +9,7 @@ export type ProductId = keyof typeof PRODUCT;
 export const KINDS = {
   threat: "A threat is found", "device.unknown": "An unknown device joins a hotel network", "line.down": "An internet line stops", "line.up": "An internet line works again",
   "equipment.down": "A switch or access point stops answering", "equipment.up": "A switch or access point comes back", "equipment.restarted": "A switch or access point restarts",
-  "device.offline": "A TV or Chromecast goes offline", "device.online": "A TV or Chromecast comes back", "device.action": "Someone controls a TV or Chromecast", alert: "A fault starts", "alert.cleared": "A fault ends",
+  "device.offline": "A TV or Chromecast goes offline", "device.online": "A TV or Chromecast comes back", "device.action": "Someone controls a TV or Chromecast", "casting.failed": "A casting test fails", alert: "A fault starts", "alert.cleared": "A fault ends",
   "guest.arrived": "A guest checks in", "guest.left": "A guest checks out", "guest.request": "A guest asks for something", "guest.order": "A guest orders", "signin.failed": "A console sign-in fails", change: "Staff change a setting",
 } as const;
 export type Kind = keyof typeof KINDS;
@@ -21,6 +21,7 @@ export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): str
   if (e.kind === "device.unknown") return "/network/connected";
   if (e.kind === "line.down" || e.kind === "line.up") return "/network/lines";
   if (e.kind.startsWith("equipment.")) return "/network/equipment" + (e.device?.id ? "?id=" + encodeURIComponent(e.device.id) : "");
+  if (e.kind === "casting.failed") return "/casting/quality";
   if (e.kind.startsWith("device.")) return "/rooms/devices" + (e.device?.id ? "?device=" + encodeURIComponent(e.device.id) : "");
   if (e.kind === "guest.order") return "/rooms/orders";
   if (e.kind === "guest.request") return "/rooms/requests";
@@ -42,7 +43,7 @@ export const ACTIONS: Record<Do, { label: string; note: string; start: Action }>
   task: { label: "Add a job for staff", note: "Appears with the guest requests for that room.", start: { do: "task", title: "" } },
   email: { label: "Email the alert list", note: "The people chosen under Alert email. Never includes a guest’s room or device.", start: { do: "email" } },
 };
-const MANAGED: Kind[] = ["device.offline", "device.online", "device.action"], ROOM: Kind[] = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
+const MANAGED: Kind[] = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM: Kind[] = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
 export const hasRoom = (k: Kind) => ROOM.includes(k);
 /** What can be done about this kind of event. */
 export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k === "device.unknown" : d === "restart" ? MANAGED.includes(k) : d === "task" ? hasRoom(k) : true);
@@ -53,6 +54,7 @@ export const RECIPES: { rule: Rule; note: string }[] = [
   { note: "Security and network", rule: rule("Cut off infected hotel devices", { kind: "threat", level: "high" }, [{ do: "isolate", minutes: 60 }, { do: "email" }]) },
   { note: "Security and network", rule: rule("Hold unknown devices", { kind: "device.unknown" }, [{ do: "isolate", minutes: 60 }, { do: "email" }]) },
   { note: "Casting and rooms", rule: rule("Look after offline Chromecasts", { kind: "device.offline" }, [{ do: "restart" }, { do: "task", title: "Check the Chromecast or TV" }], { cooldown: 720, perHour: 20 }) },
+  { note: "Casting and rooms", rule: rule("Repair Chromecasts that fail their test", { kind: "casting.failed" }, [{ do: "restart" }, { do: "task", title: "Try casting in this room, and check the Chromecast" }], { cooldown: 720, perHour: 10 }) },
   { note: "Internet and lobby screens", rule: rule("Tell guests when the internet is down", { kind: "line.down" }, [{ do: "screen", text: "Our internet connection has a fault. We are working on it.", minutes: 30 }, { do: "email" }]) },
   { note: "Property system and TV", rule: rule("Welcome guests on their TV", { kind: "guest.arrived" }, [{ do: "message", title: "Welcome", body: "Welcome {guest}. Scan the code on this TV to play your own films and music.", rooms: "event" }], { perHour: 60 }) },
   { note: "Console and email", rule: rule("Warn about password guessing", { kind: "signin.failed", count: 10, minutes: 10 }, [{ do: "email" }]) },

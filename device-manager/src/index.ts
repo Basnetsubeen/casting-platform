@@ -1,7 +1,8 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { buildApp } from "./app.js";
-import { CastLive } from "./cast-live.js";
+import { CastLive, dayOf } from "./cast-live.js";
+import { CastQuality } from "./cast-quality.js";
 import { discoverCastDevices } from "./discovery.js";
 import { Equipment } from "./equipment.js";
 import { identify } from "./identify.js";
@@ -32,7 +33,11 @@ async function main(): Promise<void> {
     identify: (ip) => identify(ip),
     guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH),
   });
-  const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"));
+  const quality = new CastQuality(path.join(path.dirname(statePath), "cast-quality.json"), dayOf);
+  await quality.load();
+  // The TV page's own server has the clip. The Chromecast gets it from the address it already reached us on.
+  const clip = (server: string) => `http://${process.env.CAST_TEST_HOST || server}:${Number(process.env.TV_PAGE_PORT) || 5173}/cast-test.mp4`;
+  const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip });
   await casting.load();
   const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH) });
   await equipment.load();

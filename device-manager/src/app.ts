@@ -236,6 +236,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return parsed.success ? casting.setRules(parsed.data, actorOf(req)) : reply.badRequest(parsed.error.issues[0].message);
     });
     app.get("/casting/usage", async (req) => casting.usage(Math.min(Math.max(Math.trunc(Number((req.query as { days?: string }).days)) || 7, 1), 366)));
+    app.get("/casting/quality", async () => casting.quality());
+    app.post("/casting/test/:id", async (req, reply) => {
+      const r = await casting.test((req.params as { id: string }).id, actorOf(req));
+      return r === "unknown" ? reply.notFound("That Chromecast is no longer on the list.") : r === "busy" ? reply.conflict("Other tests are running. Try again in a minute.") : r;
+    });
     app.post("/casting/ended", async (req, reply) => {
       const parsed = z.strictObject({ room: z.string().min(1).max(20) }).safeParse(req.body);
       return parsed.success ? casting.ended(parsed.data.room) : reply.badRequest("Say which room.");

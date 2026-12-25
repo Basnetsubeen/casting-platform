@@ -88,7 +88,7 @@ export interface Device {
 }
 
 export type EventLevel = "info" | "warn" | "error";
-export type EventType = "status" | "action" | "device" | "discovery" | "diagnostic";
+export type EventType = "status" | "action" | "device" | "discovery" | "diagnostic" | "test";
 
 export interface DeviceEvent {
   id: string;
