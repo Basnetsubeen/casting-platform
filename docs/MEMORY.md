@@ -6,6 +6,7 @@ Last updated: 2026-12-26
 
 ## Current state
 
+- Branch `self-healing` (on top of `steady-rollout`) adds [a pretend guest that tests every guest network each hour](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by a switch socket's power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. It needs a new appliance image. Update the hub before the hotels, because an older hub refuses the new `guest-check` reading. Socket power was tried on a real `snmpd`, never on a real switch.
 - Branch `steady-rollout` (on top of `any-line`) adds [system updates from the hub](FLEET.md#system-updates), to a few hotels first and with a way back, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). Migrate the hub first. It needs a new appliance image. No whole release has been sent to a real appliance.
 - PR #39, branch `any-line` (on top of `linked-services`) adds [PPPoE and automatic internet lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub [a chosen version for each TV model](FLEET.md) and threats per hotel. One hub migration. It needs a new appliance image.
 - Branch `linked-services` adds [switches on each network, and a check that follows a network to its area, page and codes](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), [a brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's whole controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). Migrate hotel databases first. Remote access is off until the hotel sets `FLEET_CONSOLE_ENABLED=1`, and the hub and hotel need the same version. It needs a new appliance image.
@@ -136,6 +137,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-26: Added the pretend guest, restart by socket power and TVs off after check-out.
 - 2026-12-26: Linked networks, areas, codes and pages, opened a hotel's controller from the hub, and tested power cuts (`linked-services`).
 - 2026-12-25: Rebuilt the first page of both consoles around causes, with questions, a building view and a side panel (`live-operations`).
 - 2026-12-25: Added Review, automatic holds, approval of new devices and browsers, casting repairs and channel care (`auto-defence`).

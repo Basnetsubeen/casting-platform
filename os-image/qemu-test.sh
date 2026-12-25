@@ -374,6 +374,11 @@ ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 12); do systemctl is-active 
   && echo "PASS: hotel-multicast is active and writes its report" \
   || { echo "FAIL: hotel-multicast is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u hotel-multicast --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking hotel-guest-check runs and reports"
+ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 50); do systemctl is-active --quiet hotel-guest-check && grep -q "\"networks\"" /run/hotel-guest-check/status.json && exit 0; sleep 5; done; exit 1' \
+  && echo "PASS: hotel-guest-check is active and writes its report" \
+  || { echo "FAIL: hotel-guest-check is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "cat /run/hotel-guest-check/status.json; journalctl -u hotel-guest-check --no-pager -l | tail -30" >&2 || true; exit 1; }
+
 echo "==> Checking IPsec links can be made: the kernel's interface type, the settings reader and staying off until there is a link"
 ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   ip link add ipsec50 type xfrm if_id 1050 && ip link del ipsec50

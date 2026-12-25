@@ -310,6 +310,12 @@ What it does and how to run it without hardware: [DEVICE_STATUS.md](DEVICE_STATU
 
 `bash os-image/tests/update/run.sh` runs the update service in a container with a real systemd: a wrong file, a full download with a real signature, a stopped release and the restart. It takes about 20 seconds after the first build and also runs in CI.
 
+### Guest test (`hotel-guest-check`) and switch power
+
+`npm ci --prefix network-config-service`, then `bash os-image/tests/guest-check/run.sh`, runs the pretend guest against the real firewall rules and address service in a container, with working and broken networks. It takes about a minute and runs in CI.
+
+`sh device-manager/test/snmpd.sh` reads and switches a socket's power on a real `snmpd` over SNMPv3. It needs the `device-manager` image and is not in CI.
+
 ## 5. The appliance OS image (`os-image/`)
 
 To try it on a spare computer from a USB drive, follow [USB_TEST.md](USB_TEST.md).

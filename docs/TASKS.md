@@ -4,6 +4,7 @@ Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [x] `self-healing` (on top of `steady-rollout`): [a pretend guest](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by socket power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. Needs a new appliance image
 - [x] `steady-rollout` (on top of `any-line`): [system updates from the hub](FLEET.md#system-updates) to a few hotels first, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). One hub migration, `20261231100000_releases`. Needs a new appliance image
 - [x] `any-line` (PR #39, open, on top of `linked-services`): [PPPoE and automatic lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze or crash](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub a chosen version for each TV model and threats per hotel. Update the hub first (one migration)
 - [x] `linked-services` (part of PR #39): [switches on each network](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), a check that follows each network to its area, page and codes, [a sign-in page run by the brand](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). One migration and a new appliance image
@@ -19,6 +20,9 @@ PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Restart one real access point by its socket on each switch brand you use, and check that only that socket goes dark
+- [ ] Compare **Network → Guest test** with a real phone on every guest network of one hotel
+- [ ] Check a guest out and see that the room's Android TV goes to standby
 - [ ] Send one release from a hub to two real A/B appliances, then a broken one, and watch it go back
 - [ ] Swap two TVs at a hotel whose switches are watched, and check that both are named
 - [ ] Try a real PPPoE line and a real 4G router as backup, and pull each cable during a call
@@ -139,7 +143,6 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Weak Wi-Fi status for cast devices. The field comes from unofficial documentation, so check it on a real device
 - [x] Ping and traceroute from the gateway screen
 - [x] Export and import of gateway settings
-- [ ] Operating system updates to a few hotels first
 - [x] Port forwarding, name lookup, device and route tables, packet recording and a day of internet history (`fleet-ai`)
 - [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
 - [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
