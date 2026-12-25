@@ -33,8 +33,7 @@ if [ -w /dev/kvm ]; then ACCEL=(-accel kvm -cpu host -smp 2); else ACCEL=(-accel
 # GUEST_TAP (needs root) puts this machine on the guest port, so the break-in checks can run too.
 if [[ -n "${GUEST_TAP:-}" ]]; then GUEST_NET="tap,id=net1,ifname=$GUEST_TAP,script=no,downscript=no"; else GUEST_NET=user,id=net1,restrict=on; fi
 
-echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
-qemu-system-x86_64 \
+start_machine() { qemu-system-x86_64 \
   -m "${QEMU_MEMORY:-2048}" "${ACCEL[@]}" \
   -drive file="$IMG",format=raw,if=virtio \
   -netdev user,id=net0,hostfwd=tcp::"$SSH_PORT"-:22 \
@@ -46,6 +45,9 @@ qemu-system-x86_64 \
   -monitor tcp:127.0.0.1:4444,server,nowait \
   -daemonize \
   -pidfile /tmp/os-image-qemu.pid
+}
+echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
+start_machine
 
 # NOTE: this image's kernel is not configured to mirror console output to
 # ttyS0 (confirmed during investigation — the serial log stays empty through
@@ -577,6 +579,10 @@ check_backend_to_daemon "after daemon restart"
 restart_over_ssh() { ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true; }
 # Holds F12 on the emulated keyboard, which the reset button code reads like the button.
 hold_button() { (exec 3<>/dev/tcp/127.0.0.1/4444; echo "sendkey f12 $1" >&3; sleep 1); sleep $(($1 / 1000)); }
+machine_off() { local i pid; pid=$(cat /tmp/os-image-qemu.pid 2>/dev/null) || return 0; for i in $(seq 120); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done; echo "FAIL: the machine never went off" >&2; exit 1; }
+# Killing the emulator loses everything the machine hadn't written to its disk yet, like pulling the plug.
+pull_the_plug() { kill -9 "$(cat /tmp/os-image-qemu.pid)"; machine_off; sleep 2; start_machine; }
+shut_down_and_start() { ssh "${SSH_OPTS[@]}" root@localhost "poweroff" || true; machine_off; sleep 2; start_machine; }
 reboot_and_wait_for_new_boot() {
   local pre post i
   pre=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
@@ -604,6 +610,30 @@ ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "pe
 
 echo "==> Checking grow-persistence is a no-op on the second boot"
 check_grow_persistence "second boot" nochange
+
+echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
+power() {
+  local out
+  out=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 - $1" < "$REPO_ROOT/os-image/tests/power-cut.py" 2>&1 | grep -v '^Warning: Permanently added' || true)
+  [ "$(echo $out)" = "$2" ] && return 0
+  echo "FAIL: $3. The check answered: $out" >&2
+  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u network-config-service -u security-service --no-pager -l | tail -40; ls -la /etc/network-config-service /var/lib/security-service" >&2 || true
+  exit 1
+}
+WHOLE="network security database whole"
+power save saved "the settings could not be saved"
+reboot_and_wait_for_new_boot pull_the_plug
+power check "$WHOLE" "settings were lost when the power was cut right after a save"
+echo "PASS: the power was cut the moment a change was confirmed, and network, security and database came back as saved"
+power trial waiting "an unconfirmed change could not be started"
+reboot_and_wait_for_new_boot pull_the_plug
+power check "$WHOLE" "settings were wrong after a power cut in the middle of a network change"
+echo "PASS: a power cut in the middle of an unconfirmed change brings back the confirmed settings"
+reboot_and_wait_for_new_boot shut_down_and_start
+power check "$WHOLE" "settings were lost by a planned shutdown"
+echo "PASS: a planned shutdown and start keeps everything"
+power damage repaired "a damaged settings file was not repaired"
+echo "PASS: a settings file emptied by a failing disk comes back from the save before it"
 
 echo "==> Checking the status light service, console port, management page and reset button"
 DS_SOCK=/run/device-status/status.sock
@@ -650,7 +680,7 @@ EOF
 # always the last ruleset that passed `nft -c` — early at boot, independent of the daemon. This
 # proves it end to end: corrupt the persisted config, reboot, and require that the firewall is
 # up while the daemon demonstrably cannot start.
-echo "==> Checking the firewall survives the daemon failing at boot (corrupt ports.json, reboot)"
+echo "==> Checking the firewall survives the daemon failing at boot (both copies of ports.json corrupt, reboot)"
 NFT_ENABLED=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-enabled nftables.service" 2>/dev/null || true)
 if [[ "$NFT_ENABLED" == "enabled" ]]; then
   echo "PASS: nftables.service is enabled"
@@ -658,7 +688,7 @@ else
   echo "FAIL: nftables.service is not enabled ('$NFT_ENABLED'), so nothing loads the firewall if the daemon fails" >&2
   exit 1
 fi
-ssh "${SSH_OPTS[@]}" root@localhost "echo 'this is not json' > /etc/network-config-service/ports.json" \
+ssh "${SSH_OPTS[@]}" root@localhost "for f in ports.json ports.json.old; do echo 'this is not json' > /etc/network-config-service/\$f; done" \
   || { echo "FAIL: could not corrupt ports.json" >&2; exit 1; }
 reboot_and_wait_for_new_boot
 # Wait until the daemon has demonstrably failed and restarted at least twice.
