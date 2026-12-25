@@ -2,7 +2,6 @@ import { describeChanges } from "./describe.js";
 import { Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
@@ -17,6 +16,7 @@ import { checkPlan, upgrade } from "./plan.js";
 import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
 import { ensureVpnKey } from "./vpn.js";
+import { forget, keep, kept } from "./kept.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
@@ -75,17 +75,10 @@ const command = z
   })
   .strict();
 async function read<T>(path: string, fallback: T): Promise<T> {
-  try {
-    return JSON.parse(await fs.readFile(path, "utf8"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
-    throw e;
-  }
+  return (await kept(path, (text) => JSON.parse(text) as T)) ?? fallback;
 }
 async function write(path: string, data: unknown) {
-  await fs.mkdir(dirname(path), { recursive: true });
-  await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600, flush: true });
-  await fs.rename(path + ".tmp", path);
+  await keep(path, JSON.stringify(data));
 }
 // A cold portal loads Node, DHCP and the traffic shaper before opening its
 // socket. Restarting it every 13s can prevent a busy appliance from ever
@@ -351,11 +344,15 @@ export class Gateway {
     if (this.options.simulation || !(await writeTunnels(c, this.options.tunnelConfPath, this.options.tunnelKeysPath))) return;
     await this.runner.run("systemctl", [c.tunnels?.length ? "restart" : "stop", "strongswan.service"]);
   }
+  /** Saved twice, so the copy kept beside it isn't the change that was just undone. */
+  private async settle(config: PortsConfig) {
+    for (let i = 0; i < 2; i++) await savePortsConfig(config, this.paths.portsConfigPath);
+  }
   async recover(atStartup = false) {
     const pending = await read<Pending | null>(this.marker, null);
     if (!pending || (!atStartup && pending.deadline > Date.now())) return;
     if (atStartup) {
-      await savePortsConfig(pending.previous, this.paths.portsConfigPath);
+      await this.settle(pending.previous);
       if (!this.options.simulation) {
         // Start networkd with the known-good config. After listen, finish the portal
         // restart and remove the temporary traffic hold before clearing this marker.
@@ -363,7 +360,7 @@ export class Gateway {
         return;
       }
       await this.record("system", "Restored after restart", [pending.id]);
-      await fs.unlink(this.marker);
+      await forget(this.marker);
     } else await this.revert(pending, "system", "Confirmation timed out");
   }
   async startup() {
@@ -371,14 +368,7 @@ export class Gateway {
     if (!this.options.simulation) {
       // Only initialise an empty disk. Never renumber an existing site's roles on reboot.
       const file = this.paths.portsConfigPath;
-      const fresh = await fs.stat(file).then(
-        () => false,
-        (e) => {
-          if (e.code === "ENOENT") return true;
-          throw e;
-        },
-      );
-      if (fresh) {
+      if ((await kept(file, () => true)) === null) {
         await this.runner.run("udevadm", ["settle", "--timeout=15"]);
         const ids = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
         if (ids.length >= 3) await savePortsConfig(firstBootPlan(ids, this.zones), file);
@@ -393,8 +383,9 @@ export class Gateway {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
     await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched);
     await this.protect(p.previous);
+    await this.settle(p.previous);
     await this.record(actor, reason, [p.id]);
-    await fs.unlink(this.marker);
+    await forget(this.marker);
   }
   async run(raw: unknown) {
     const parsed = command.safeParse(raw);
@@ -424,10 +415,10 @@ export class Gateway {
         if (pending.deadline <= Date.now()) return error("Confirmation window expired.");
         await this.protect(current.config);
         await this.record(actor, "Confirmed", [pending.id]);
-        await fs.unlink(this.marker);
+        await forget(this.marker);
         // A saved draft stays available through a revert or timeout.
         if (current.draft && revision(current.draft.plan) === base)
-          await fs.unlink(this.draftPath).catch((err) => console.error("Draft cleanup failed", err));
+          await forget(this.draftPath).catch((err) => console.error("Draft cleanup failed", err));
       }
       return { status: 200, body: await this.state() };
     }
@@ -437,7 +428,7 @@ export class Gateway {
         return error("Another administrator changed the draft. Reload before saving.");
       if (action === "deleteDraft") {
         if (!current.draft) return error("There is no saved draft.");
-        await fs.unlink(this.draftPath);
+        await forget(this.draftPath);
         await this.record(actor, "Draft deleted", [current.draft.id]);
         return { status: 200, body: await this.state() };
       }

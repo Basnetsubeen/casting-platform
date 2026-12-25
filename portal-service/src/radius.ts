@@ -1,10 +1,10 @@
 import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto";
 import { createSocket, type RemoteInfo, type Socket } from "node:dgram";
-import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { inSubnet } from "./generators.js";
+import { keep, kept } from "./kept.js";
 
 const vlan = z.number().int().min(1).max(4094).nullable();
 export const macText = (v: string) => {
@@ -99,7 +99,7 @@ export class Access {
 
   /** The last setup, so a restart without the backend doesn't lock everyone out. */
   async start() {
-    const saved = await fs.readFile(this.file, "utf8").then((t) => JSON.parse(t) as { setup: unknown; known: [string, string][] }).catch(() => null);
+    const saved = await kept(this.file, (t) => JSON.parse(t) as { setup: unknown; known: [string, string][] }).catch(() => null);
     const setup = accessSetup.safeParse(saved?.setup);
     if (!setup.success) return;
     this.known = new Map(saved!.known);
@@ -122,11 +122,7 @@ export class Access {
   private saving: Promise<void> = Promise.resolve();
   /** One at a time, because each goes through the same new file. */
   private keep() { return (this.saving = this.saving.catch(() => {}).then(() => this.write())); }
-  private async write() {
-    const next = this.file + ".new";
-    await fs.writeFile(next, JSON.stringify({ setup: this.setup, known: [...this.known] }), { mode: 0o600 });
-    await fs.rename(next, this.file);
-  }
+  private write() { return keep(this.file, JSON.stringify({ setup: this.setup, known: [...this.known] })); }
   private async listen(on: boolean) {
     if (!on) return this.close();
     if (this.socket.length) return;

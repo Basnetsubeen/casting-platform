@@ -1,7 +1,6 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import type { TestResult } from "./cast-test.js";
+import { keep, kept } from "./kept.js";
 
 const sum = z.tuple([z.number(), z.number()]);
 const day = z.object({ cast: z.number(), cuts: z.number(), reply: sum, wifi: sum });
@@ -36,17 +35,14 @@ export class CastQuality {
   private writing: Promise<unknown> = Promise.resolve();
   constructor(private readonly file: string, private readonly dayOf: (at: Date) => string, private readonly now: () => number = Date.now) {}
   async load() {
-    const text = await fs.readFile(this.file, "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
     // Old readings are worth less than casting itself, so a damaged file starts again.
-    if (text) try { this.data = file.parse(JSON.parse(text)); } catch { this.data = {}; }
+    this.data = (await kept(this.file, (t) => file.parse(JSON.parse(t))).catch(() => null)) ?? {};
   }
   save() {
     if (!this.dirty) return this.writing;
     this.dirty = false;
     return (this.writing = this.writing.then(async () => {
-      await fs.mkdir(path.dirname(this.file), { recursive: true });
-      await fs.writeFile(this.file + ".new", JSON.stringify(this.data), { mode: 0o600 });
-      await fs.rename(this.file + ".new", this.file);
+      await keep(this.file, JSON.stringify(this.data));
     }).catch(() => { this.dirty = true; }));
   }
   private of(id: string) { if (!this.data[id] && Object.keys(this.data).length >= MAX_DEVICES) return null; return (this.data[id] ??= { days: {}, tests: [] }); }

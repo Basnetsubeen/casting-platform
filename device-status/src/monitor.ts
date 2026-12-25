@@ -7,6 +7,7 @@ import { LIGHTS, type State } from "./lights.js";
 import { neighbours, type Neighbour } from "./lldp.js";
 import { judge, sfp, type Module, type Reading, type Verdict } from "./ports.js";
 import { text, type CommandRunner } from "./runner.js";
+import { keep, kept } from "./kept.js";
 
 /** Something the person asked for can't be done. The message is for them. */
 export class Refused extends Error {}
@@ -61,18 +62,15 @@ export class Monitor {
   private log(kind: Entry["kind"], line: string) { this.saved.history = [{ at: this.o.now(), kind, text: line }, ...this.saved.history].slice(0, 300); }
 
   async start() {
-    try { this.saved = { ...this.saved, ...JSON.parse(await fs.readFile(join(this.o.stateDir, "state.json"), "utf8")) }; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("device-status: saved state was unreadable, starting a new one"); }
+    try { this.saved = { ...this.saved, ...(await kept(join(this.o.stateDir, "state.json"), (t) => JSON.parse(t) as object)) }; }
+    catch { console.error("device-status: saved state was unreadable, starting a new one"); }
     await this.tick();
   }
 
   private async save() {
     const next = JSON.stringify(this.saved);
     if (next === this.lastChange) return;
-    await fs.mkdir(this.o.stateDir, { recursive: true });
-    const file = join(this.o.stateDir, "state.json");
-    await fs.writeFile(file + ".tmp", next, { mode: 0o600, flush: true });
-    await fs.rename(file + ".tmp", file);
+    await keep(join(this.o.stateDir, "state.json"), next);
     this.lastChange = next;
   }
 

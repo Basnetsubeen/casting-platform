@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { Inspector } from "../src/inspector.js";
 import type { PortEntry } from "../src/networks.js";
 import { buildApp } from "../src/app.js";
@@ -462,6 +462,20 @@ describe("lists, lookups and incidents", () => {
     now += 20 * 60_000; await inspector.onEvent(alert());
     expect(inspector.incidents()).toMatchObject([{ id, state: "open", events: 2 }]);
     expect((await app.inject({ method: "PUT", url: "/incidents/nope", payload: { closed: true, by: "sam" } })).statusCode).toBe(404);
+  });
+});
+
+describe("after a power cut", () => {
+  test.each([["empty", ""], ["cut short", '{"policy":{"net'], ["zeros", "\0\0\0\0"]])("the hotel stays protected when the saved file is damaged: %s", async (_name, harm) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await inspector.setPolicy(blockNetflix); await inspector.idle();
+    // Any later save makes the policy part of both copies.
+    await inspector.isolate({ ip: "10.10.20.50" }, 60); await inspector.idle();
+    writeFileSync(path.join(dir, "state.json"), harm); up.clear(); calls = [];
+    const again = make(); await again.start(); await again.idle();
+    expect(again.status()).toMatchObject({ state: "starting", policy: { networks: { port2: { mode: "block", apps: ["netflix"] } } } });
+    expect(ran("restart security-engine")).toBe(1);
+    expect(firewall()).toContain("queue flags bypass to 0-1");
   });
 });
 

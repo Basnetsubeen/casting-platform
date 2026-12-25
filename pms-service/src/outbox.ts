@@ -29,7 +29,7 @@ export class Outbox {
 
   push(e: PmsEventBody): PmsEvent {
     const ev = { ...e, seq: this.seq + 1, at: new Date().toISOString() } as PmsEvent;
-    appendFileSync(this.file, JSON.stringify(ev) + "\n"); // disk first: if it throws, memory is unchanged
+    appendFileSync(this.file, JSON.stringify(ev) + "\n", { flush: true }); // disk first: if it throws, memory is unchanged
     this.seq = ev.seq;
     this.fileEvents++;
     this.events.push(ev);
@@ -60,7 +60,7 @@ export class Outbox {
   // Synchronous so a concurrent push cannot land in the old file and be lost by the rename.
   private rewrite(): void {
     const tmp = this.file + ".tmp";
-    writeFileSync(tmp, JSON.stringify({ hw: this.seq }) + "\n" + this.events.map((e) => JSON.stringify(e) + "\n").join(""));
+    writeFileSync(tmp, JSON.stringify({ hw: this.seq }) + "\n" + this.events.map((e) => JSON.stringify(e) + "\n").join(""), { flush: true });
     renameSync(tmp, this.file);
     this.fileEvents = this.events.length;
   }

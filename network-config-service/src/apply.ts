@@ -54,7 +54,7 @@ export async function applyPortsConfig(
 
   const stagedNftPath = `${paths.nftablesConfPath}.staged`;
   await fs.mkdir(path.dirname(stagedNftPath), { recursive: true });
-  await fs.writeFile(stagedNftPath, nftablesRuleset, "utf8");
+  await fs.writeFile(stagedNftPath, nftablesRuleset, { flush: true });
 
   try {
     await runner.run("nft", ["-c", "-f", stagedNftPath]);
@@ -72,7 +72,7 @@ export async function applyPortsConfig(
       }
     }
     for (const file of networkdFiles) {
-      await fs.writeFile(path.join(paths.networkdDir, file.filename), file.content, "utf8");
+      await fs.writeFile(path.join(paths.networkdDir, file.filename), file.content, { flush: true });
     }
   }
 

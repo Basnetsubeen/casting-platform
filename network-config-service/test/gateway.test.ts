@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway, firstBootPlan } from "../src/gateway.js";
@@ -176,6 +176,21 @@ describe("Gateway", () => {
       );
       expect(!!(await g.state()).draft).toBe(action === "revert");
     }
+  });
+  it.each(["revert", "restart"])("never goes back to a change that was undone: %s", async (how) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const g = service(), actor = "admin", good = plan();
+    await g.run({ action: "apply", actor, base: (await g.state()).base, plan: good });
+    const saved = await g.state();
+    await g.run({ action: "confirm", actor, base: saved.base, changeId: saved.pending!.id });
+    const bad = structuredClone(saved.config);
+    bad.rules![1].port = 8080;
+    await g.run({ action: "apply", actor, base: saved.base, plan: bad });
+    const trial = await g.state();
+    if (how === "revert") await g.run({ action: "revert", actor, base: trial.base, changeId: trial.pending!.id });
+    else await service().startup();
+    await writeFile(join(dir, "ports.json"), "");
+    expect((await service().state()).config).toEqual(saved.config);
   });
   it("applies and reverts firewall policy without interrupting portal or networkd", async () => {
     const g = service();

@@ -74,7 +74,8 @@ export class Lists {
   async start(wanted: Wanted[]) {
     await fs.mkdir(this.dir, { recursive: true });
     for (const { id } of wanted) {
-      const old = saved.safeParse(JSON.parse(await fs.readFile(this.file(id), "utf8").catch(() => "null"))).data;
+      // Fetched again when it is missing or damaged.
+      const old = await fs.readFile(this.file(id), "utf8").then((t) => saved.parse(JSON.parse(t))).catch(() => null);
       if (old) this.data.set(id, old);
     }
   }
@@ -94,7 +95,7 @@ export class Lists {
         const { names, addresses, skipped } = parseList(await this.fetch(l.url)), old = this.data.get(l.id);
         if (!names.length && !addresses.length) throw Error("nothing in it could be read as a name or an address");
         const next = { url: l.url, at: this.now(), names: names.sort(), addresses, skipped };
-        await fs.writeFile(this.file(l.id) + ".tmp", JSON.stringify(next));
+        await fs.writeFile(this.file(l.id) + ".tmp", JSON.stringify(next), { flush: true });
         await fs.rename(this.file(l.id) + ".tmp", this.file(l.id));
         this.data.set(l.id, next);
         this.errors.delete(l.id);

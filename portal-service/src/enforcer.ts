@@ -17,6 +17,7 @@ import {
 import { parseLeases, parseNeigh, parseTcClassStats } from "./parsers.js";
 import type { CommandRunner } from "./runner.js";
 import { GUEST_SUBNET, IFB, type AllowEntry, type GuestNet, type PortRoleEntry } from "./types.js";
+import { keep, kept } from "./kept.js";
 
 export interface EnforcerPaths {
   nftPath: string;
@@ -97,7 +98,7 @@ export class Enforcer implements EnforcerLike {
       // Then put back the last list so a restart doesn't cut off guests with time left; the
       // backend's next push (within a minute) corrects anything that ended meanwhile.
       // Missing or unreadable (cut short by a power loss) means nothing to restore.
-      const text = await fs.readFile(this.savedPath, "utf8").then((t) => JSON.parse(t) as AllowEntry[] | { entries: AllowEntry[]; blocked: string[] }).catch(() => null);
+      const text = await kept(this.savedPath, (t) => JSON.parse(t) as AllowEntry[] | { entries: AllowEntry[]; blocked: string[] }).catch(() => null);
       // Older versions saved the list alone.
       const saved = Array.isArray(text) ? text : (text?.entries ?? []);
       this.blocked = Array.isArray(text) ? [] : (text?.blocked ?? []);
@@ -165,9 +166,7 @@ export class Enforcer implements EnforcerLike {
     const admitted = entries.filter((e) => this.shaped.has(e.ip));
     if (failed.length || admitted.length !== open.length) await this.loadNft(net, admitted);
     if (confirmed && !failed.length) this.firstApplyDone = true;
-    // Temp file then rename, so a power loss leaves the old list or the new one, never half.
-    await fs.writeFile(`${this.savedPath}.tmp`, JSON.stringify({ entries: admitted, blocked: this.blocked }), { flush: true });
-    await fs.rename(`${this.savedPath}.tmp`, this.savedPath);
+    await keep(this.savedPath, JSON.stringify({ entries: admitted, blocked: this.blocked }));
     // Retry failed clients on the next reconciliation.
     if (failed.length) throw new Error(`Speed shaping failed for ${failed.join(", ")}`);
   }

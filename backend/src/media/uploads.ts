@@ -83,7 +83,7 @@ export class Uploads {
       if (u.received + chunk.length > u.size) throw new UploadError(400, "More data than the declared size");
       if (!(await this.hasRoom(u.size - u.received, id))) throw new UploadError(507, NO_SPACE);
       try {
-        await appendFile(this.part(id), chunk);
+        await appendFile(this.part(id), chunk, { flush: true });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new UploadError(507, NO_SPACE);
         throw error;

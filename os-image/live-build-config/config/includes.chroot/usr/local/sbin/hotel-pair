@@ -835,6 +835,8 @@ class Copier:
         for name in list_files(ROOT):
             if name not in files and name != "opt/casting-platform/.env" and still():
                 (ROOT / name).unlink()
+                # A service would take the save before it for the one it lost.
+                (ROOT / (name + ".old")).unlink(missing_ok=True)
                 self.have.pop(name, None)
                 changed = True
         folder, mine = media_folder(), list_media()

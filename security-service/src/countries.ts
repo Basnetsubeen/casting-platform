@@ -50,7 +50,7 @@ export class Countries {
   private tried = 0;
   constructor(private readonly file: string, private readonly now: () => number, private readonly lines: () => Promise<AsyncIterable<string>>, private readonly least?: number) {}
 
-  async start() { this.data = saved.nullable().catch(null).parse(JSON.parse(await fs.readFile(this.file, "utf8").catch(() => "null"))); }
+  async start() { this.data = await fs.readFile(this.file, "utf8").then((t) => saved.parse(JSON.parse(t))).catch(() => null); }
   get at() { return this.data?.at ?? null; }
   get due() { return this.now() - (this.at ?? 0) > 30 * 86_400_000 && this.now() - this.tried > 3_600_000; }
 
@@ -59,7 +59,7 @@ export class Countries {
     this.tried = this.now();
     try {
       const data = { at: this.now(), ranges: await parseRegistry(await this.lines(), this.least) };
-      await fs.writeFile(this.file + ".tmp", JSON.stringify(data));
+      await fs.writeFile(this.file + ".tmp", JSON.stringify(data), { flush: true });
       await fs.rename(this.file + ".tmp", this.file);
       this.data = data;
       this.error = null;

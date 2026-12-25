@@ -9,6 +9,7 @@ import { ctl, type Identity } from "./ctl.js";
 import { Engine } from "./engine.js";
 import { Tables, tags, type Mux } from "./tables.js";
 import { readTuner, tunerPaths, type Tuner } from "./tuners.js";
+import { keep, kept } from "./kept.js";
 
 const socketPath = process.env.HEADEND_SOCKET_PATH ?? "/run/headend-service/headend.sock";
 const statePath = path.join(process.env.STATE_DIRECTORY ?? "/var/lib/headend-service", "config.json");
@@ -75,11 +76,7 @@ async function main(): Promise<void> {
     dir: work, spawn: run, address, share, hasTuner: (a, f) => existsSync(`/dev/dvb/adapter${a}/frontend${f}`),
     ask: async (socket, ...command) => { const { code, text } = await ask(socket, ...command); return code === 0 && !text.includes("<ERROR") ? text : null; },
   });
-  const save = async (c: Config) => {
-    await fs.mkdir(path.dirname(statePath), { recursive: true });
-    await fs.writeFile(statePath + ".new", JSON.stringify(c), { mode: 0o600 });
-    await fs.rename(statePath + ".new", statePath);
-  };
+  const save = (c: Config) => keep(statePath, JSON.stringify(c));
   const app = buildApp({ engine, tuners, version: () => version, save, look, ctl: ask });
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.rm(socketPath, { force: true });
@@ -89,7 +86,7 @@ async function main(): Promise<void> {
   tcp?.listen(tcpPort, process.env.HEADEND_TCP_HOST ?? "127.0.0.1");
 
   // TV comes back after a restart without waiting for the API.
-  const saved = await fs.readFile(statePath, "utf8").then((t) => config.parse(JSON.parse(t))).catch(() => EMPTY);
+  const saved = (await kept(statePath, (t) => config.parse(JSON.parse(t))).catch(() => { console.error("The saved TV channels could not be read. Restore them from a backup."); return null; })) ?? EMPTY;
   await engine.apply(saved);
   engine.start();
   const stop = async () => { tcp?.close(); await app.close(); await engine.stop(); process.exit(0); };
