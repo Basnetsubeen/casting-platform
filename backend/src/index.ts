@@ -53,6 +53,7 @@ import { readAvailability, registerAvailability, type EquipmentDays } from "./av
 import { uptimeSample, type Uptime } from "./fleet/uptime.js";
 import { registerReports } from "./reports.js";
 import { registerMeetings } from "./meetings.js";
+import { registerEmergency } from "./emergency.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerOrders } from "./guest-services/orders.js";
@@ -429,6 +430,7 @@ app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch,
 registerLocalInfoRoutes(app);
 registerHotelTime(app, prisma);
 registerScreens(app, prisma);
+registerEmergency(app, prisma);
 registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lines: { tests: { down: number | null }[] }[] }).lines);
 const currency = async () => (await portalSettings(app)).currency;
 const roomDevices = registerTablets(app, prisma, currency);

@@ -1,0 +1,13 @@
+.emergency { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; justify-content: center; gap: 4vh; padding: 6vh 6vw; background: #a30d13; color: #fff; font-family: "DM Sans", system-ui, sans-serif; }
+.emergency[data-kind=drill] { background: #1d3a8a; }
+.emergency[data-kind=clear] { background: #14532d; }
+.emergency__drill { margin: 0; align-self: flex-start; padding: .3em .8em; background: #fff; color: #1d3a8a; font-size: 4vh; font-weight: 700; }
+.emergency__texts { display: grid; gap: 5vh 5vw; }
+.emergency h1 { margin: 0; font-size: 11vh; line-height: 1.05; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.emergency section p { margin: 2vh 0 0; font-size: 5vh; line-height: 1.3; max-width: 34em; }
+.emergency[data-count="2"] h1 { font-size: 8vh; }
+.emergency[data-count="2"] section p { font-size: 4vh; }
+.emergency[data-count=many] .emergency__texts { grid-template-columns: 1fr 1fr; gap: 3vh 4vw; }
+.emergency[data-count=many] h1 { font-size: 4.6vh; }
+.emergency[data-count=many] section p { font-size: 2.7vh; margin-top: 1vh; }
+.emergency footer { font-size: 3vh; }

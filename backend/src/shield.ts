@@ -53,6 +53,7 @@ export const DEVICE_ROUTES = new Set([
   "POST /api/iptv/watch", "POST /api/iptv/unlock", "POST /api/iptv/playback", "GET /live/:ticket/:file", "GET /media/files/:id",
   "GET /api/landing-page", "GET /api/menus", "GET /api/announcements", "GET /api/services", "GET /api/pages", "GET /api/schedules", "GET /api/media",
   "POST /api/casting/app-start", "POST /api/pms/webhook", "POST /api/screen/pair", "GET /api/screen",
+  "GET /api/emergency", "POST /api/emergency/panel",
 ]);
 
 // Nothing here exists on this server. Only scanners ask for it.

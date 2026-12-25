@@ -81,6 +81,7 @@ export const PRODUCTS: Product[] = [
       { pages: [
         { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV or iPad, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
         { id: "messages", label: "Messages", note: "Write to one room, a group or everyone checked in.", perm: GUESTS, words: "template group tour conference announcement send" },
+        { id: "emergency", label: "Emergency message", note: "Take over every TV and iPad, and see which rooms it has not reached.", perm: [GUESTS, "config.manage", "system.view"], words: "fire alarm evacuation evacuate drill safety alert panel takeover" },
         { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "requests", label: "Guest requests", note: "What guests can ask for from the iPad.", perm: CONTENT, words: "housekeeping towels service" },
         { id: "wake-ups", label: "Wake-up calls", note: "Today’s calls, and any that were not answered.", perm: GUESTS, words: "alarm" },

@@ -7,7 +7,7 @@ const RING_MS = 5 * 60_000;
 const LEAD_MS = 2 * 60_000;
 
 /** Soft two-tone chime, ~1 s on and ~1.5 s off, until stopped. Never throws (no AudioContext, autoplay blocked). */
-function useChime(on: boolean) {
+export function useChime(on: boolean) {
   useEffect(() => {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!on || !Ctx) return;

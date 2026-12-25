@@ -4,6 +4,7 @@ const text = (v: string) => { try { return decodeURIComponent(v); } catch { retu
 // First match wins. A sentence starting with "+" gets the verb for its method.
 const NAMES: [RegExp, string][] = [
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
+  [/^\/ops\/emergency\/end$/, "Ended the emergency message"], [/^\/ops\/emergency\/messages$/, "Changed the emergency messages"], [/^\/ops\/emergency\/panel$/, "Changed the alarm panel’s connection"], [/^\/ops\/emergency$/, "Started an emergency message or a drill"],
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
   [/^\/network\/gateway\/lines$/, "Tested an internet line, or changed its nightly test"],
   [/^\/fleet\/alert-rules\/[^/]+\/test$/, "Sent a test alert"], [/^\/fleet\/alert-rules\/[^/]+\/delete$/, "Deleted an alert rule"], [/^\/fleet\/alert-rules/, "Saved an alert rule"],
