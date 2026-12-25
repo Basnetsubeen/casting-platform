@@ -15,6 +15,21 @@ export const KINDS = {
 export type Kind = keyof typeof KINDS;
 export type HotelEvent = { id: string; at: number; kind: Kind; product: ProductId; level: Level; title: string; detail?: string; room?: string; network?: string; count?: number; guest?: boolean; device?: { mac?: string; id?: string; name?: string; ip?: string }; change?: { user: string; method: string; route: string; target: string | null; status: number } };
 
+/** Devices that went away or came back within five minutes become one line. Newest first, as the server sends them. */
+export function gather(events: HotelEvent[]): HotelEvent[] {
+  const out: HotelEvent[] = [], used = new Set<HotelEvent>();
+  for (const e of events) {
+    if (used.has(e)) continue;
+    const own = e.kind === "device.offline" || e.kind === "device.online" ? events.filter((x) => x.kind === e.kind && !used.has(x) && e.at - x.at >= 0 && e.at - x.at <= 300_000) : [e];
+    if (own.length < 3) { out.push(e); continue; }
+    own.forEach((x) => used.add(x));
+    const rooms = [...new Set(own.flatMap((x) => (x.room ? [x.room] : [])))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), most = rooms.length > 6 ? [...rooms.slice(0, 5), `${rooms.length - 5} more`] : rooms;
+    const { device: _device, room: _room, ...rest } = e;
+    out.push({ ...rest, title: `${own.length} devices ${e.kind === "device.offline" ? "went offline" : "came back"}`, ...(rooms.length ? { detail: (rooms.length === 1 ? "Room " : "Rooms ") + (most.length > 1 ? most.slice(0, -1).join(", ") + " and " : "") + most.at(-1) } : {}) });
+  }
+  return out;
+}
+
 /** Where staff look into it. */
 export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): string {
   if (e.kind === "threat") return "/security/threats";

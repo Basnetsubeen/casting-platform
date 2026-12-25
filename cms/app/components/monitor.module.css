@@ -1,13 +1,13 @@
 .monitor { color:#172f44; max-width:1450px; margin:auto; }
-.monitor header,.strip,.controls,.monitor nav,.log article,.notice,.monitor button { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.monitor header,.strip,.controls,.monitor nav,.log article,.monitor button { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .monitor header { justify-content:space-between; padding:24px; color:white; background:linear-gradient(107deg,#112541,#1d4497); border-radius:16px 16px 0 0; }
 .monitor header small {color:#9ab0df;letter-spacing:.14em;font-weight:700}
 .monitor h1 {font-size:clamp(25px,3vw,40px);letter-spacing:-.04em;margin:6px 0;color:inherit}
 .monitor h2 {font-size:20px;margin-top:26px}
 .monitor p,.log small { margin:5px 0; font-size:14px; line-height:1.5; color:#496275 }
 .monitor header p {color:#dae8f4}
-.monitor button,.notice button,.notice a { cursor:pointer; background:white; color:#234286; border:1px solid #c9d0de; border-radius:9px; font:inherit; font-size:14px; font-weight:650; padding:11px 14px; text-decoration:none; }
-.monitor button:hover,.notice button:hover,.notice a:hover {background:#e3f4ef}
+.monitor button { cursor:pointer; background:white; color:#234286; border:1px solid #c9d0de; border-radius:9px; font:inherit; font-size:14px; font-weight:650; padding:11px 14px; text-decoration:none; }
+.monitor button:hover {background:#e3f4ef}
 .monitor button[aria-pressed=true] {color:white;background:#1c4192;border-color:#1c4192}
 .monitor button:disabled {opacity:.6;cursor:wait}
 .strip {background:#dae0ee; padding:16px 24px;border-radius:0 0 16px 16px;color:#1d3d82;font-size:14px}
@@ -18,8 +18,6 @@
 .log article {justify-content:space-between;padding:16px;border-left:5px solid #606e8b;border-bottom:1px solid #e5e8f0}
 .log article[data-level=critical]{border-left-color:#ad3b23}
 .log article[data-level=warning]{border-left-color:#bd760c}
-.notice {padding:14px 18px;color:#81290e;background:#fff0df;border:1px solid #f0cdb1;border-radius:12px;margin-bottom:16px}
-.notice strong {margin-right:auto}
 .email {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:16px}
 .fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px 16px}
 .fields label {grid-template-columns:minmax(0,1fr);align-content:start}

@@ -63,7 +63,7 @@ export function registerInvestigate(app: FastifyInstance, db: PrismaClient, from
 
   app.get("/api/ops/investigate", { preHandler: anyone }, async (req, reply) => {
     const f = await seenBy(req.account!.role), { cases, ...rest } = investigate(f), room = new Map((f.devices ?? []).map((d) => [d.id, d]));
-    return reply.header("Cache-Control", "no-store").send({ at: f.now, ...rest, assistant: assistantOn(), lines: f.lines, cases: cases.map((c) => ({ ...c, devices: c.devices.map((id) => { const d = room.get(id)!; return { id, name: d.name, room: d.room, status: d.status }; }) })) });
+    return reply.header("Cache-Control", "no-store").send({ at: f.now, ...rest, assistant: assistantOn(), lines: f.lines, equipment: f.equipment && f.equipment.items.map(({ id, name, kind, status, since }) => ({ id, name, kind, status, since })), cases: cases.map((c) => ({ ...c, devices: c.devices.map((id) => { const d = room.get(id)!; return { id, name: d.name, room: d.room, status: d.status }; }) })) });
   });
 
   app.get("/api/ops/investigate/path", { preHandler: requireAnyPermission("devices.view") }, async (req, reply) => {

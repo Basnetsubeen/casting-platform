@@ -14,45 +14,34 @@
   color: var(--ink);
   min-height: 100vh;
 }
-.console :is(a, button).kpi {
-  cursor: pointer;
-  text-align: left;
-  text-decoration: none;
-  transition:
-    transform 0.16s,
-    border-color 0.16s,
-    box-shadow 0.16s;
-}
-.console :is(a, button).kpi {
-  color: var(--ink);
-}
-.console :is(a, button).kpi:hover {
-  border-color: #7098e9;
-  transform: translateY(-2px);
-  box-shadow: 0 3px 10px #14365d14;
-}
-.console .panel,
-.console .kpi {
-  box-shadow: var(--shadow);
-  border-radius: 8px;
-  background: white;
-  border: 1px solid var(--line);
-}
+/* Readings are one strip, not a row of boxes. */
+.console .kpis { display: flex; flex-wrap: wrap; gap: 1px; margin-bottom: 14px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--line); }
+.console .kpi { flex: 1 1 150px; min-width: 0; padding: 9px 14px 10px; border: 0; border-radius: 0; background: #fff; color: var(--ink); text-align: left; text-decoration: none; }
+.console :is(a, button).kpi { cursor: pointer; }
+.console :is(a, button).kpi:hover { background: #f3f7ff; }
+.console .kpi:focus-visible { outline-offset: -2px; }
+.console .kpi-value { margin-top: 1px; font-size: 21px; font-weight: 620; letter-spacing: -0.3px; }
+.console .kpi-note { margin-top: 0; }
+.console .panel { border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .console .panel-head {
   gap: 12px;
   flex-wrap: wrap;
-  padding: 18px 20px;
+  padding: 10px 16px;
 }
 .console .btn {
   border-radius: 5px;
-  min-height: 38px;
+  min-height: 34px;
+  padding-block: 6px;
+  font-size: 14px;
 }
 .console .dtable th {
   background: #f6f6f9;
-  padding-block: 13px;
+  padding-block: 8px;
 }
 .console .dtable td {
-  padding-block: 14px;
+  height: 40px;
+  padding-block: 7px;
+  font-size: 13.5px;
 }
 .console .dtable tr:hover td {
   background: #f3f7ff;
@@ -60,7 +49,7 @@
 .console .input,
 .console .select {
   border-radius: 5px;
-  min-height: 40px;
+  min-height: 36px;
 }
 .op-iptv fieldset {
   min-width: 0;

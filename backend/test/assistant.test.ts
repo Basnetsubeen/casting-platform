@@ -4,7 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { askClaude, disguise, hideIn, type History } from "../src/assistant.js";
 import { lineNow, registerInvestigate, type Sources } from "../src/investigate-routes.js";
-import { investigate, type Facts } from "../src/investigate.js";
+import { answer, investigate, type Facts } from "../src/investigate.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const now = Date.UTC(2026, 11, 25, 9), MIN = 60_000;
@@ -62,6 +62,11 @@ describe("asking Claude", () => {
   });
 });
 
+it("says a stopped switch took casting down when asked about casting", () => {
+  expect(answer(facts, "is casting working?").text).toContain("Seaview riser 1 stopped answering");
+  expect(answer(facts, "any tv problems?").text).not.toContain("Seaview riser 1");
+});
+
 describe("a line against its own usual day", () => {
   const day = (...v: [number | null, number | null][]) => v.map(([ms, lost], i): [number, number | null, number | null] => [now - (v.length - i) * 5 * MIN, ms, lost]);
   it("tells working, slow, down and not known apart", () => {
@@ -90,6 +95,7 @@ describe("investigation routes", () => {
     expect(admin.cases.map((c: any) => c.title)).toEqual(["Seaview riser 1 stopped answering", "Fibre stopped working"]);
     expect(admin.cases[0].devices[0]).toEqual({ id: "d0", name: "Mr Smith’s 101", room: "101", status: "offline" });
     expect(admin.missing).toEqual([]);
+    expect(admin.equipment[0]).toEqual({ id: "s1", name: "Seaview riser 1", kind: "switch", status: "offline", since: now - 5 * MIN });
     expect((await app.inject({ url: "/api/ops/investigate" })).statusCode).toBe(401);
     for (const role of ["FRONT_DESK", "CONTENT_EDITOR"] as const) { const r = await get(role); if (r.statusCode === 200) expect(r.json().lines).toBeNull(); else expect(r.statusCode).toBe(403); }
     expect((await app.inject({ url: "/api/ops/investigate/path?device=d3", headers: bearer((await tokenFor("ADMINISTRATOR")).token) })).json().map((h: any) => h.name)).toEqual(["Fibre", "This device", "Seaview riser 2", "Seaview riser 1", "Mr Smith’s 104"]);

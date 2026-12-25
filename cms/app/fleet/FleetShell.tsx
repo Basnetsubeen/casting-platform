@@ -45,8 +45,8 @@ export function FleetShell({ page, allowed, home, account, children }: { page: s
           return <div key={name} data-open={(active && !alone) || undefined}>
             <a href={HASH[pages[0]]} className="cx-product" aria-current={alone ? current(pages[0]) : undefined} aria-expanded={alone ? undefined : active} onClick={open(pages[0])}>
               <Icon name={icon} size={18} /><span>{name}</span></a>
-            {active && !alone && <ul className="cx-pages">{pages.map((p) => <li key={p}>
-              <a href={HASH[p]} aria-current={current(p)} onClick={open(p)}>{p === "Hotels" ? "All hotels" : p}</a></li>)}</ul>}
+            {active && !alone && <div className="cx-pages"><strong>{name}</strong><ul>{pages.map((p) => <li key={p}>
+              <a href={HASH[p]} aria-current={current(p)} onClick={open(p)}>{p === "Hotels" ? "All hotels" : p}</a></li>)}</ul></div>}
           </div>;
         })}
       </nav>

@@ -96,7 +96,7 @@ function stepsFor(s: Shared, f: Facts): Step[] {
 
 function ruledOut(f: Facts, used?: Shared): string[] {
   const out: string[] = [], items = f.equipment?.items ?? [];
-  if (f.lines?.length && f.lines.every((l) => l.state === "up")) out.push(f.lines.length === 1 ? `The internet line ${f.lines[0].name} works.` : `All ${f.lines.length} internet lines work.`);
+  if (f.lines?.length && f.lines.every((l) => l.state === "up")) out.push(f.lines.length === 1 ? `The internet line ${f.lines[0].name} works.` : `${f.lines.length === 2 ? "Both" : "All " + f.lines.length} internet lines work.`);
   const p = used && f.where?.[used.bad[0].mac ?? ""], own = p && items.find((i) => i.id === p.equipment);
   if (used?.trait.kind === "socket" && own?.status === "online") out.push(`${own.name} still answers.`);
   else if (items.length && items.every((i) => i.status === "online")) out.push("Every switch and access point answers.");
@@ -245,7 +245,9 @@ export function answer(f: Facts, question: string, found = investigate(f)): Answ
     return say(good.length ? `The internet works. ${good.map((l) => `${l.name} answers in ${Math.round(l.ms ?? 0)} ms with ${l.lost ? Math.round(l.lost * 10) / 10 + "%" : "nothing"} lost.`).join(" ")}` : "No internet line gives a reading right now.");
   }
   const product = /\b(cast|casting|chromecasts?|phones?)\b/.test(q) ? "casting" : /\b(tvs?|channels?|iptv|picture|signal)\b/.test(q) ? "tv" : /\b(security|attacks?|threats?|virus|hack\w*)\b/.test(q) ? "security" : /\b(switch|switches|network|access points?|wi-?fi)\b/.test(q) ? "gateway" : null;
-  const about = product ? found.cases.filter((c) => c.product === product) : found.cases, n = about.reduce((s, c) => s + c.explains, 0), where = product ? " with " + { casting: "casting", tv: "TV", security: "security", gateway: "the network" }[product] : "";
+  const hits = product === "casting" ? "cast" : product === "tv" ? "tv" : null, its = new Set((f.devices ?? []).flatMap((d) => (d.kind === hits ? [d.id] : [])));
+  // A stopped switch is a network cause, and still why casting doesn't work.
+  const about = product ? found.cases.filter((c) => c.product === product || c.devices.some((id) => its.has(id))) : found.cases, n = about.reduce((s, c) => s + c.explains, 0), where = product ? " with " + { casting: "casting", tv: "TV", security: "security", gateway: "the network" }[product] : "";
   if (!about.length) return say(found.missing.length === 4 ? "The hotel’s readings can’t be read right now, so there is no answer yet." : `Nothing is wrong${where}.${found.quiet && product !== "security" ? ` ${many(found.quiet, "TV")} ${found.quiet === 1 ? "is" : "are"} switched off, which is normal.` : ""}` + gap);
   return say(`${many(about.length, "cause")} ${about.length === 1 ? "explains" : "explain"} ${n === 1 ? "the only problem" : `all ${n} problems`}${where}. ${about.slice(0, 3).map((c) => c.title + ".").join(" ")} Start with this: ${about[0].steps[0].text}` + gap, about);
 }
