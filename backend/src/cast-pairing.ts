@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { fromGuestWifi } from "./guest-network.js";
+import type { CastGate } from "./meeting-casting.js";
 import { hotelWebsite } from "./hotel-website.js";
 
 const pair = z.object({
@@ -19,6 +20,7 @@ export type GuestProxyJwtPayload = {
 export function registerCastPairing(app: FastifyInstance, db: PrismaClient, options: {
   sessionTtlMinutes: number; castingProxyUrl: string; proxySharedSecret: string;
   rotateCodeByRoomNumber: (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
+  gate?: CastGate;
 }) {
   type SessionRequest = FastifyRequest<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string } }>;
   function proof(req: SessionRequest) {
@@ -75,6 +77,8 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     reply.header("cache-control", "no-store");
     if (fromGuestWifi(req.ip)) return reply.forbidden("Scan the code on your room TV.");
     const { roomNumber } = req.params as { roomNumber: string };
+    const gate = await options.gate?.(roomNumber);
+    if (gate && !gate.open) return reply.conflict(gate.message);
     const room = await db.room.findUnique({ where: { roomNumber } });
     if (!room) return reply.notFound("Room not found");
     if (!room.isActive) return reply.forbidden("Room is inactive");
@@ -89,6 +93,8 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     if (!parsed.success) return reply.badRequest("Enter the room number and four digits shown on the TV.");
     if (failures.blocked(req.ip)) return reply.tooManyRequests("Too many tries. Wait a few minutes and scan the TV code again.");
     const { roomNumber, pairingCode, guestDeviceId } = parsed.data;
+    // First, because it can end the last event in the room and its code.
+    const gate = await options.gate?.(roomNumber);
     // Codes repeat across a large property. Never select a room by code alone.
     const room = await db.room.findFirst({
       where: { roomNumber, pairingCode, isActive: true, pairingCodeUntil: { gt: new Date() } },
@@ -98,9 +104,11 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       failures.fail(req.ip);
       return reply.unauthorized("Check the room number and scan the latest code on the TV.");
     }
+    if (gate && !gate.open) return reply.conflict(gate.message);
     const guestSessionId = nanoid(16);
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
-    await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, stayId: room.stayId, expiresAt } });
+    // In a meeting room the session follows the event, which can still run late. The phone's own token has the usual limit.
+    await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, stayId: room.stayId, expiresAt: gate ? gate.until : expiresAt } });
     app.experience?.begin("cast",guestSessionId,undefined,roomNumber);
     try {
       // The proxy registration is a stateless readiness check. The two

@@ -1,18 +1,23 @@
 import { numberOf, range } from "../plan.js";
-import { limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
 const oneOf = (ports: { interfaceName: string }[]) => `{ ${ports.map((p) => `"${p.interfaceName}"`).join(", ")} }`;
 
 /** People and sister hotels reach only the networks ticked for them. Staff-network access includes the console. */
-function vpnRules(vpn: PortsConfig["vpn"], find: (id: string) => HotelNetwork): string[] {
-  const peers = [...(vpn?.staff ?? []).map((p) => ({ at: p.address, access: p.access, site: false })), ...(vpn?.sites ?? []).map((p) => ({ at: `{ ${p.networks.join(", ")} }`, access: p.access, site: true }))];
-  return peers.flatMap(({ at, access, site }) =>
+function vpnRules({ vpn, tunnels = [] }: PortsConfig, find: (id: string) => HotelNetwork): string[] {
+  const site = (via: string) => (p: { networks: string[]; access: string[] }) => ({ via, at: `{ ${p.networks.join(", ")} }`, access: p.access, site: true });
+  const peers = [
+    ...(vpn?.staff ?? []).map((p) => ({ via: VPN_INTERFACE, at: p.address, access: p.access, site: false })),
+    ...(vpn?.sites ?? []).map(site(VPN_INTERFACE)),
+    ...tunnels.map((t) => site(ipsecName(t.id))(t)),
+  ];
+  return peers.flatMap(({ via, at, access, site }) =>
     access.map(find).flatMap((n) => [
-      `    iifname "${VPN_INTERFACE}" oifname "${n.id}" ip saddr ${at} ip daddr ${n.subnet} accept;`,
-      ...(site ? [`    iifname "${n.id}" oifname "${VPN_INTERFACE}" ip saddr ${n.subnet} ip daddr ${at} accept;`] : []),
-      ...(n.role === "CORPORATE" ? [`    iifname "${VPN_INTERFACE}" ip saddr ${at} meta l4proto tcp ct status dnat ct original proto-dst { 3000, 4000 } accept;`] : []),
+      `    iifname "${via}" oifname "${n.id}" ip saddr ${at} ip daddr ${n.subnet} accept;`,
+      ...(site ? [`    iifname "${n.id}" oifname "${via}" ip saddr ${n.subnet} ip daddr ${at} accept;`] : []),
+      ...(n.role === "CORPORATE" ? [`    iifname "${via}" ip saddr ${at} meta l4proto tcp ct status dnat ct original proto-dst { 3000, 4000 } accept;`] : []),
     ]),
   );
 }
@@ -135,6 +140,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" udp dport ${config.vpn.port} accept comment "VPN";`);
       lines.push(`    iifname "${VPN_INTERFACE}" icmp type echo-request accept;`);
     }
+    if (config.tunnels?.length) {
+      const known = config.tunnels.every((t) => t.remote && /^[\d.]+$/.test(t.remote)) ? ` ip saddr { ${[...new Set(config.tunnels.map((t) => t.remote))].join(", ")} }` : "";
+      for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}"${known} udp dport { 500, 4500 } accept comment "IPsec";`, `    iifname "${wan.interfaceName}"${known} ip protocol esp accept comment "IPsec";`);
+      lines.push('    iifname "ipsec*" icmp type echo-request accept;');
+    }
   }
   if (local)
     lines.push(
@@ -171,6 +181,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
           lines.push(`    iifname "${guest.interfaceName}" oifname "${other.interfaceName}" drop;`);
     }
   }
+  // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
+  if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
   lines.push("    ct state established,related accept;");
   if (managed && config.multicast?.from) {
     const { from: source, networks: to, channels } = config.multicast, others = to.filter((n) => n !== source);
@@ -217,7 +229,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const m of config.mappings ?? [])
       for (const [protocol, ports] of opened(m))
         lines.push(`    iifname "${lineOf(m)}" oifname "${behind(m.to)}"${from(m)} ip daddr ${m.to} ${protocol} dport ${ports} ct status dnat accept;`);
-    lines.push(...vpnRules(config.vpn, find));
+    lines.push(...vpnRules(config, find));
     for (const n of inside)
       if (n.internet)
         for (const wan of wans) lines.push(`    iifname "${n.id}" oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);

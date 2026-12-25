@@ -21,6 +21,8 @@ App control and threat blocking for every network that reaches the internet thro
 | Decoy addresses | Unused addresses nobody should contact. A device that tries one is reported, and can be isolated |
 | SSL inspection | Reads inside encrypted connections on hotel-owned networks. See below |
 | Signatures | Changes what one signature or a whole category does |
+| Your own signatures | Up to 200 written by staff or pasted from an advisory, in Suricata's format. The engine tests each one before it is saved |
+| Device behaviour | Learns for a week what each hotel-owned device usually does, then reports a large upload, a new service or country, or a device that calls many others |
 | Downloads | Stops chosen file types on each network: programs, scripts, Office files with macros, archives, disk images, Android apps |
 | Live traffic | What each network uses now and over the last week, by app |
 | Log export | Sends threats, alerts and staff changes to the hotel's own log server as JSON or CEF, over TLS, TCP or UDP |
@@ -49,6 +51,12 @@ It needs no port of its own. The firewall sends the start of each internet conne
 - **Threat lists.** There is no built-in list from another provider, because the free ones we checked limit commercial use. Check the terms of any list you add. Each list holds up to 200,000 entries. Hotel networks and ranges wider than 16 million addresses are never taken from one.
 - **Hidden data.** 60 long, different lookups under one name within five minutes count as hidden data. 15 made-up names within ten minutes count as a sign of infection. Names stay in memory for minutes and only the receiving name is kept.
 - **Categories.** The names come from the [v2fly list](https://github.com/v2fly/domain-list-community) (MIT licence), built into the release. They are updated only with a new release.
+
+## Device behaviour and your own signatures
+
+**Device behaviour** (Security, Threat protection) needs **Live traffic**. It learns staff, private and hotel-system devices only. Guests, TVs and phones that change their address are never learned. A device is judged against its own past, so an unusual upload is several times its own normal, not a fixed size. Each finding is reported once, then counts as normal, and joins the device's incident. Reports only: it never blocks.
+
+**Your own signatures** (Security, Threat protection, Signatures) work even when threat protection is off. Report first, block later. Inside encrypted connections only the website's name can be read unless SSL inspection is on. `bash test/packets.sh own` checks both with the real engine and real traffic.
 
 ## SSL inspection
 

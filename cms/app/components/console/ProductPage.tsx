@@ -62,7 +62,9 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "rooms/survey": page(() => import("../guest/SurveyPanel")),
 
   "gateway/": page(overview, {}, "GatewayOverview"),
+  "casting/meeting-rooms": page(() => import("../casting/MeetingRooms")),
   "casting/quality": page(() => import("../casting/Quality")),
+  "iptv/films": page(() => import("../iptv/Films")),
   "iptv/earlier": page(() => import("../iptv/CatchUp")),
   "gateway/areas": page(() => import("../wifi/AreasPanel")),
   "gateway/portals": page(() => import("../wifi/PortalPages")),
@@ -87,6 +89,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "security/vpn": page(() => import("../security/Vpn")),
   "security/threats": page(() => import("../SecurityPanel"), { view: "threats" }),
   "security/incidents": page(() => import("../security/Incidents")),
+  "security/behaviour": page(() => import("../security/Behaviour")),
   "security/lists": page(() => import("../security/Lists")),
   "security/signatures": page(() => import("../security/Signatures")),
   "security/files": page(() => import("../security/Signatures"), {}, "Files"),

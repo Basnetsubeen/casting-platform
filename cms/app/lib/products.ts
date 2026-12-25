@@ -20,6 +20,7 @@ export const PRODUCTS: Product[] = [
       { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "score health test self-test drops wifi signal buffering monitor" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
+      { id: "meeting-rooms", label: "Meeting rooms", note: "Screens people can cast to only while their event is on.", perm: GUESTS, words: "conference boardroom presentation screen share wireless display event" },
       { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },
       { id: "rules", label: "Rules", note: "Which apps guests may cast, how loud, and what happens when they leave.", perm: SEE, words: "block app allow volume limit quiet hours checkout policy mirroring" },
       { id: "landing", label: "Casting page", note: "The welcome message, artwork and pairing steps shown on the TV.", perm: CONTENT, words: "landing page customise backdrop qr code" },
@@ -54,6 +55,7 @@ export const PRODUCTS: Product[] = [
         { id: "themes", label: "Themes", note: "Colours, fonts and tile style shared by classes.", perm: CONTENT, words: "colour font branding" },
       ] },
       { label: "Guest content", pages: [
+        { id: "films", label: "Films", note: "Films guests rent on the TV and pay for on the room bill.", perm: CONTENT, words: "vod video on demand movies movie rental pay per view ppv cinema rent" },
         { id: "announcements", label: "Announcements", note: "Messages shown on every TV.", perm: CONTENT, words: "message alert ticker" },
         { id: "menus", label: "Hotel menus", note: "Dining and in-room menus for TVs and phones.", perm: CONTENT, words: "food restaurant dining" },
         { id: "services", label: "Hotel services", note: "Concierge and amenity details shown to guests.", perm: CONTENT, words: "directory amenities concierge" },
@@ -103,7 +105,7 @@ export const PRODUCTS: Product[] = [
         { id: "events", label: "Meetings and events", note: "A week of conferences and parties. Each gets its own Wi-Fi that opens and closes with it.", perm: GUESTS, words: "conference meeting room calendar booking function diary banquet poster" },
       ] },
       { label: "Billing", pages: [
-        { id: "charges", label: "Room charges", note: "Wi-Fi and room orders, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
+        { id: "charges", label: "Room charges", note: "Wi-Fi, room orders and films, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
         { id: "promotions", label: "Promotions", note: "Codes that lower the price of a plan.", perm: [GUESTS, NET], words: "discount coupon promo" },
       ] },
       { label: "Guest devices", pages: [
@@ -130,7 +132,8 @@ export const PRODUCTS: Product[] = [
       { label: "Threat protection", pages: [
         { id: "incidents", label: "Incidents", note: "What each suspicious device did, how far it got, and what to do about it.", perm: NET, words: "xdr mitre attack investigation case response timeline soc" },
         { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine dos ddos syn flood" },
-        { id: "signatures", label: "Signatures", note: "What each threat signature does, by category or one at a time.", perm: NET, words: "ids ips rules cve intrusion prevention" },
+        { id: "behaviour", label: "Device behaviour", note: "What hotel-owned devices usually do, and what doesn’t fit.", perm: NET, words: "ueba baseline anomaly learning unusual exfiltration upload zero day" },
+        { id: "signatures", label: "Signatures", note: "What each threat signature does, and signatures of your own.", perm: NET, words: "ids ips rules cve intrusion prevention custom suricata snort own" },
         { id: "lists", label: "Threat lists", note: "Harmful names and addresses from other providers, and lookups that hid data.", perm: NET, words: "external dynamic list edl feed ioc indicator blocklist dns tunnel sinkhole reputation" },
         { id: "files", label: "Downloads", note: "File types that can’t be downloaded on each network.", perm: NET, words: "file control antivirus exe zip block download" },
       ] },
@@ -144,7 +147,7 @@ export const PRODUCTS: Product[] = [
         { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter url filtering category adult gambling ads block youtube" },
         { id: "boundaries", label: "Countries and search", note: "Block whole countries, lock safe search for guests and catch devices that look around.", perm: NET, words: "geo ip country region safe search youtube restricted family adult decoy honeypot scan" },
         { id: "sd-wan", label: "SD-WAN", note: "Internet line health, failover and which traffic uses which line.", perm: NET, words: "sdwan wan failover load balance uplink steering" },
-        { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard remote access site to site tunnel" },
+        { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard ipsec ikev2 remote access site to site tunnel" },
         { id: "attacks", label: "Attacks on this server", note: "Devices blocked for attacking this server.", perm: NET, words: "shield brute force scan blocked protection" },
         { id: "logs", label: "Log export", note: "Send security events and staff changes to a central log system.", perm: NET, words: "syslog siem cef splunk sentinel forward" },
       ] },

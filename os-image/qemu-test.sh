@@ -370,6 +370,16 @@ ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 12); do systemctl is-active 
   && echo "PASS: hotel-multicast is active and writes its report" \
   || { echo "FAIL: hotel-multicast is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u hotel-multicast --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking IPsec links can be made: the kernel's interface type, the settings reader and staying off until there is a link"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+  ip link add ipsec50 type xfrm if_id 1050 && ip link del ipsec50
+  test "$(systemctl is-enabled strongswan)" = enabled && ! systemctl is-active --quiet strongswan
+  printf "connections {\n boot { version = 2\n remote_addrs = 192.0.2.1\n if_id_in = 1050\n local { auth = psk\n }\n remote { auth = psk\n }\n children { net { remote_ts = 192.0.2.0/24\n } } }\n}\n" > /etc/network-config-service/ipsec.conf
+  systemctl restart strongswan; swanctl --list-conns | grep -q "^boot:"
+  rm /etc/network-config-service/ipsec.conf; systemctl stop strongswan' \
+  && echo "PASS: IPsec works on this kernel and is off without a link" \
+  || { echo "FAIL: IPsec is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u strongswan --no-pager -l | tail -30; dmesg | grep -i apparmor | tail -5" >&2 || true; exit 1; }
+
 echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
 HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
 if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \

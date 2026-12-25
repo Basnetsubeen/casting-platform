@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { gatewayOf, inside } from "./address.js";
+import type { Use } from "./habits.js";
 import { mayOpen, type Network } from "./networks.js";
 import { text, type CommandRunner } from "./runner.js";
 
@@ -45,7 +46,7 @@ export class Traffic {
   /** Short connections come and go between two looks, so each one's last count arrives here as it ends. */
   ended(line: string, state: State, networks: Network[]) {
     const [f] = parseFlows(line), net = f && this.home(f, networks);
-    if (!net) return;
+    if (!net) { if (f) this.inward(f, networks); return; }
     const before = this.seen.get(f.key), known = before && f.down >= before.down && f.up >= before.up ? before : { down: 0, up: 0 };
     this.seen.delete(f.key);
     // Connections older than the first look were never counted, so their total would be too much.
@@ -62,11 +63,25 @@ export class Traffic {
     // The gateway goes on from its own address when it opens a connection, which would count it twice.
     return !net || f.device === gatewayOf(net.subnet) || networks.some((n) => inside(f.remote, n.subnet)) ? undefined : net;
   }
+  /** What habits.ts learns from: hotel-owned devices only, and only while it is on. */
+  learning = false;
+  private uses = new Map<string, Use>();
+  private calls = new Map<string, [string, string]>();
+  taken() { const out = { uses: [...this.uses.values()], calls: [...this.calls.values()] }; this.uses.clear(); this.calls.clear(); return out; }
+  private inward(f: Flow, networks: Network[]) {
+    if (!this.learning || this.calls.size >= 50_000) return;
+    const from = networks.find((n) => inside(f.device, n.subnet)), to = networks.find((n) => inside(f.remote, n.subnet));
+    if (from && to && mayOpen(from) && f.device !== gatewayOf(from.subnet) && f.remote !== gatewayOf(to.subnet)) this.calls.set(f.device + " " + f.remote, [f.device, f.remote]);
+  }
   /** Counting the rows of an hour again for every connection would be slow. */
   private sizes = new WeakMap<object, number>();
   private appOf = (f: Flow) => this.names.get(f.key) ?? SERVICES[`${f.proto} ${f.port}`] ?? "unknown";
   private add(state: State, net: Network, app: string, down: number, up: number, f: Flow, fresh: boolean) {
     if (!(down + up)) return;
+    if (this.learning && mayOpen(net)) {
+      const country = this.country(f.remote), key = `${f.device} ${f.proto} ${f.port} ${country}`, use = this.uses.get(key);
+      if (use) use.up += up; else if (this.uses.size < 50_000) this.uses.set(key, { ip: f.device, service: `${f.proto} ${f.port}`, country, up });
+    }
     const rows = (state.hours[Math.floor(this.clock() / HOUR) * HOUR] ??= {}), full = `${net.id} ${app} ${this.country(f.remote)} ${mayOpen(net) ? f.device : ""}`;
     this.sizes.set(rows, this.sizes.get(rows) ?? Object.keys(rows).length);
     const key = rows[full] || this.sizes.get(rows)! < MAX_ROWS ? full : `${net.id} ${app}  `;
@@ -84,7 +99,7 @@ export class Traffic {
   }
 
   async start() { await this.runner.run("sysctl", ["-qw", "net.netfilter.nf_conntrack_acct=1"]); this.reset(); }
-  reset() { this.seen.clear(); this.names.clear(); this.late = []; this.at = 0; this.now = { seconds: 0, networks: [], devices: [] }; }
+  reset() { this.taken(); this.seen.clear(); this.names.clear(); this.late = []; this.at = 0; this.now = { seconds: 0, networks: [], devices: [] }; }
 
   async sample(state: State, networks: Network[]) {
     const result = await this.runner.run("conntrack", ["-L", "-f", "ipv4", "-o", "extended"], { timeoutMs: 20_000 });
@@ -102,7 +117,7 @@ export class Traffic {
     };
     for (const f of parseFlows(text(result))) {
       const net = this.home(f, networks);
-      if (!net) continue;
+      if (!net) { this.inward(f, networks); continue; }
       next.set(f.key, { up: f.up, down: f.down });
       const before = this.seen.get(f.key), total = totals.get(net.id)!;
       // A reused address and port starts counting again. The first look has nothing to compare with.

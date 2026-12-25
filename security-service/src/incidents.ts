@@ -1,3 +1,4 @@
+import { SWEEP_SID, UPLOAD_SID } from "./habits.js";
 import type { Threat } from "./inspector.js";
 
 /** The stages of an attack in the order they usually happen, named as in MITRE ATT&CK. */
@@ -23,6 +24,8 @@ export function stageOf(t: Threat): Stage {
   if (/COINMINER|DOS|Flood/.test(kind)) return "Impact";
   if (/ATTACK_RESPONSE/.test(kind)) return "Execution";
   if (/Hidden data/.test(kind)) return "Exfiltration";
+  if (/Own signature/.test(kind)) return t.outgoing ? "Discovery" : "Initial access";
+  if (/Unusual/.test(kind)) return t.sid === UPLOAD_SID ? "Exfiltration" : t.sid === SWEEP_SID ? "Discovery" : "Command and control";
   if (/MALWARE|WORM|ADWARE|Made-up names|List/.test(kind)) return "Command and control";
   return t.outgoing && !/File/.test(kind) ? "Lateral movement" : "Initial access";
 }

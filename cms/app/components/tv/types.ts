@@ -1,6 +1,6 @@
 // Mirrors backend/src/tv/schema.ts and routes.ts (ThemeOut, ClassOut, Tile, TvHome).
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
 export type Font = "classic" | "modern" | "rounded";
 export type TileStyle = "rounded" | "square" | "pill";
@@ -55,7 +55,7 @@ export const UNSAVED = "You have unsaved changes. Leave without saving?";
 export const STALE = "Someone else changed this — reload";
 
 export const TYPE_LABEL: Record<TileType, string> = {
-  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights", videos: "Videos", music: "Music", documents: "Documents", iptv: "Live TV", "guest-services": "Guest services",
+  cast: "Cast", menus: "Menus", services: "Services", events: "Events", page: "Page", gallery: "Gallery", wifi: "Wi-Fi", weather: "Weather & flights", videos: "Videos", music: "Music", documents: "Documents", iptv: "Live TV", "guest-services": "Guest services", films: "Films to rent",
 };
 // Names NavIcon draws in tv-landing.
 export const ICONS = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "concierge", "link", "tv", "radio", "videos", "music", "documents"] as const;

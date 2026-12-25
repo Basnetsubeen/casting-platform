@@ -10,9 +10,24 @@ const NAMES: Record<string, string> = { ArrowUp: "-3", ArrowDown: "3", ArrowLeft
 
 /** Asks for the hotel's PIN before a locked channel opens. The appliance checks it, not the TV. */
 export function usePin(open: (channel: IptvChannel, token: string) => void) {
-  const [asking, ask] = useState<IptvChannel | null>(null);
+  useEffect(() => () => setUnlock(""), []);
+  return usePinPad<IptvChannel>(async (asking, pin, wanted) => {
+    const res = await fetchWithTimeout(`${API_BASE}/api/iptv/unlock`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId: asking.id, pin }) }, 10_000);
+    const body = await res.json().catch(() => null) as { token?: string; source?: string; backupSource?: string | null; message?: string } | null;
+    if (!wanted()) return null;
+    if (!res.ok || !body?.token) return body?.message || "That didn’t work. Try again.";
+    setUnlock(body.token);
+    // The appliance player tunes by channel; only the TV's own player needs the address.
+    const native = asking.source !== asking.id;
+    return () => open({ ...asking, locked: false, ...(native && { source: body.source!, backupSource: body.backupSource ?? null }) }, body.token!);
+  }, (c) => `${c.number} ${c.name}`);
+}
+
+/** `check` answers what was wrong, or what to do next. Null when the guest closed the pad meanwhile. */
+export function usePinPad<T extends { name?: string; title?: string }>(check: (item: T, pin: string, wanted: () => boolean) => Promise<string | (() => void) | null>, label: (item: T) => string) {
+  const [asking, ask] = useState<T | null>(null);
   const [pin, setPin] = useState(""), [problem, say] = useState(""), [busy, setBusy] = useState(false);
-  const pad = useRef<HTMLDivElement>(null), wanted = useRef<IptvChannel | null>(null);
+  const pad = useRef<HTMLDivElement>(null), wanted = useRef<T | null>(null);
   wanted.current = asking;
   const buttons = () => Array.from(pad.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
   useEffect(() => {
@@ -21,20 +36,15 @@ export function usePin(open: (channel: IptvChannel, token: string) => void) {
     setPin(""); say(""); buttons()[4]?.focus();
     return () => { if (last?.isConnected) last.focus({ preventScroll: true }); };
   }, [asking]);
-  useEffect(() => () => setUnlock(""), []);
 
   const send = async () => {
     if (!asking || busy || pin.length < 4) return;
     setBusy(true);
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/iptv/unlock`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId: asking.id, pin }) }, 10_000);
-      const body = await res.json().catch(() => null) as { token?: string; source?: string; backupSource?: string | null; message?: string } | null;
-      if (wanted.current !== asking) return; // closed while it was checking
-      if (!res.ok || !body?.token) { setPin(""); say(body?.message || "That didn’t work. Try again."); buttons()[4]?.focus(); return; }
-      setUnlock(body.token); ask(null);
-      // The appliance player tunes by channel; only the TV's own player needs the address.
-      const native = asking.source !== asking.id;
-      open({ ...asking, locked: false, ...(native && { source: body.source!, backupSource: body.backupSource ?? null }) }, body.token);
+      const next = await check(asking, pin, () => wanted.current === asking);
+      if (wanted.current !== asking || next === null) return; // closed while it was checking
+      if (typeof next === "string") { setPin(""); say(next); buttons()[4]?.focus(); return; }
+      ask(null); next();
     } catch { say("The hotel’s TV service didn’t answer. Try again."); } finally { setBusy(false); }
   };
   const press = (k: string) => {
@@ -56,8 +66,8 @@ export function usePin(open: (channel: IptvChannel, token: string) => void) {
     else if (NAMES[name]) all[(Math.max(0, at) + Number(NAMES[name]) + 12) % 12]?.focus();
     return true;
   };
-  const panel = asking && <div className="air-prompt air-pin" role="dialog" aria-label={"PIN for " + asking.name}>
-    <small>{asking.number} {asking.name}</small>
+  const panel = asking && <div className="air-prompt air-pin" role="dialog" aria-label={"PIN for " + (asking.name ?? asking.title)}>
+    <small>{label(asking)}</small>
     <strong>Enter the PIN</strong>
     <output aria-label={pin.length + " digits entered"}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} data-on={i < pin.length} />)}</output>
     <div ref={pad}>{KEYS.map((k) => <button key={k} aria-disabled={busy} onClick={() => press(k)}>{k}</button>)}</div>

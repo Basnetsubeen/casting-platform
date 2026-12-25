@@ -13,7 +13,7 @@ const STATE: Record<Charge["state"], [tone: string, text: string]> = {
 };
 const TODO: Charge["state"][] = ["MANUAL", "REFUSED", "UNSURE"];
 
-/** Guest gateway → Room charges: Wi-Fi and room orders guests bought, and whether it reached their bill. */
+/** Guest gateway → Room charges: Wi-Fi, room orders and films guests bought, and whether it reached their bill. */
 export default function ChargesPanel() {
   const { token } = useCmsAuth();
   const [version, setVersion] = useState(0), [error, setError] = useState(""), [busy, setBusy] = useState(false), [find, setFind] = useState("");

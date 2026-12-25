@@ -42,7 +42,7 @@ export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressList
 
 export interface RatingInput {
   now: number; plan: Plan | null; hits: Hits | null;
-  security: { state: string; policy: { threats: string; autoIsolate: boolean; files: Record<string, string[]>; decoys: Record<string, string>; tls: { networks: string[] } }; rules: { updated: number | null; error: string | null }; networks: { id: string; mayOpen: boolean }[] } | null;
+  security: { state: string; policy: { threats: string; autoIsolate: boolean; files: Record<string, string[]>; decoys: Record<string, string>; habits?: boolean; tls: { networks: string[] } }; rules: { updated: number | null; error: string | null }; networks: { id: string; mayOpen: boolean }[] } | null;
   firewall: "drop" | "changed" | "unknown"; weakKey: boolean; unknownDevices: number | null;
   users: { role: string; lastLoginAt: Date | null; createdAt: Date }[] | null;
   email: boolean | null; logExport: boolean | null;
@@ -67,6 +67,8 @@ export function rate(i: RatingInput) {
   add(a, "ssl", 5, "SSL inspection on hotel networks", "/security/ssl", "Open encrypted connections on staff networks, after installing the certificate on hotel devices.", !s ? unread : !own.length ? ["unknown", "No hotel network to inspect"] : read === own.length ? ["good", "Every hotel network"] : read ? ["part", `${read} of ${many(own.length, "hotel network")}`] : off);
   add(a, "files", 3, "Risky downloads", "/security/files", "Block programs and scripts from being downloaded.", !s ? unread : Object.values(p!.files).some((l) => l.length) ? ["good", "Some file types are blocked"] : ["bad", "Every file type is allowed"]);
   add(a, "decoys", 2, "Decoy addresses", "/security/boundaries", "Add an unused address to a network. Whatever calls it is looking around.", !s ? unread : Object.keys(p!.decoys).length ? ["good", `On ${many(Object.keys(p!.decoys).length, "network")}`] : off);
+
+  add(a, "habits", 3, "Device behaviour", "/security/behaviour", "Let the gateway learn what hotel devices usually do, so it can report what doesn’t fit.", !s ? unread : p!.habits ? ["good", "Learning and watching"] : off);
 
   a = "Firewall";
   const inward = i.plan ? [...(i.plan.forwards ?? []), ...(i.plan.mappings ?? []).filter((m) => m.tcp || m.udp)] : [], open = inward.filter((f) => !f.sources?.length), guarded = on && p!.threats === "block";

@@ -91,6 +91,8 @@ export interface PortsConfig {
     staff: { name: string; publicKey: string; address: string; access: string[] }[];
     sites: { name: string; publicKey: string; endpoint?: string; networks: string[]; access: string[] }[];
   };
+  /** IPsec links to other makers' firewalls. `key` names the shared key, which is kept elsewhere. Without `remote` the other side connects to us. */
+  tunnels?: { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; networks: string[]; access: string[] }[];
 }
 
 export interface HotelNetwork {
@@ -125,6 +127,7 @@ export const LINE_MASK = "0x07000000";
 /** security-service puts this on connections it opens to read (its own nft.ts and `ip rule`). Only this computer can set it. */
 export const OPENED_MARK = "0x20000000";
 export const lineMark = (portId: string) => "0x0" + portId.slice(4) + "000000";
+export const ipsecName = (id: number) => "ipsec" + id;
 export const VPN_INTERFACE = "wg-hotel";
 export const VPN_KEY = "/etc/network-config-service/vpn.key";
 

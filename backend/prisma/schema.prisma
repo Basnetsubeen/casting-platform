@@ -41,6 +41,9 @@ model Room {
   tvClassId        String?
   tvClass          TvClass?      @relation(fields: [tvClassId], references: [id], onDelete: Restrict)
   orders           RoomOrder[]
+  filmRentals      FilmRental[]
+  /// A meeting room: phones can only pair during an event in it.
+  meeting          Boolean       @default(false)
 }
 
 model TvTheme {
@@ -245,7 +248,50 @@ model Schedule {
   updatedAt   DateTime  @updatedAt
 }
 
+/// A film guests rent on the room TV. Its file is only served to a TV whose room has rented it.
+model Film {
+  id          String       @id @default(cuid())
+  title       String
+  description String?
+  genre       String
+  year        Int?
+  minutes     Int?
+  rating      String?
+  language    String?
+  mediaId     String       @unique
+  media       MediaGallery @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+  posterId    String?
+  priceCents  Int
+  /// How long a guest can watch it after renting.
+  hours       Int          @default(24)
+  /// Asks for the hotel's TV PIN.
+  locked      Boolean      @default(false)
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  rentals     FilmRental[]
+}
+
+model FilmRental {
+  id         String   @id @default(cuid())
+  filmId     String
+  film       Film     @relation(fields: [filmId], references: [id], onDelete: Cascade)
+  /// Both are cleared when the stay ends, so nobody can look up what a past guest watched.
+  roomId     String?
+  room       Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  stayId     String?
+  priceCents Int
+  currency   String
+  /// Seconds into the film, so it continues on any TV in the room.
+  position   Int      @default(0)
+  createdAt  DateTime @default(now())
+  endsAt     DateTime
+
+  @@index([roomId, stayId])
+  @@index([filmId, createdAt])
+}
+
 model MediaGallery {
+  film        Film?
   id          String   @id @default(cuid())
   title       String
   description String?
@@ -416,6 +462,8 @@ model Meeting {
   /// Holds the plan, areas, devices and speed.
   codeId      String   @unique
   onScreens   Boolean  @default(true)
+  /// Ids of the meeting rooms whose screens this event can cast to.
+  castRooms   String[] @default([])
   createdBy   String
   createdAt   DateTime @default(now())
 

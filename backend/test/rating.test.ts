@@ -8,7 +8,7 @@ const ports = [
 ];
 const good: RatingInput = {
   now, plan: { ports, rules: [] }, hits: {},
-  security: { state: "running", policy: { threats: "block", autoIsolate: true, files: { port2: ["exe"] }, decoys: { port3: "10.10.20.9" }, tls: { networks: ["port3"] } }, rules: { updated: now - DAY, error: null }, networks: [{ id: "port2", mayOpen: false }, { id: "port3", mayOpen: true }] },
+  security: { state: "running", policy: { threats: "block", autoIsolate: true, files: { port2: ["exe"] }, decoys: { port3: "10.10.20.9" }, habits: true, tls: { networks: ["port3"] } }, rules: { updated: now - DAY, error: null }, networks: [{ id: "port2", mayOpen: false }, { id: "port3", mayOpen: true }] },
   firewall: "drop", weakKey: false, unknownDevices: 0,
   users: [{ role: "ADMINISTRATOR", lastLoginAt: new Date(now - DAY), createdAt: new Date(now - 200 * DAY) }], email: true, logExport: true,
   backup: { lastSuccessAt: new Date(now - DAY / 2).toISOString(), failing: false, verified: true },

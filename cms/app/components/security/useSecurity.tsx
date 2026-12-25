@@ -16,8 +16,9 @@ export type Policy = {
   tls: { networks: string[]; groups: string[]; sites: string[]; badCertificates: "block" | "pass" };
   files: Record<string, string[]>; depth: "start" | "full"; traffic: boolean; categories: Record<string, Action>; signatures: Record<string, "watch" | "block">;
   /** Missing on an older security service. */
-  countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>; lists?: ThreatList[]; flood?: Flood;
+  countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>; lists?: ThreatList[]; flood?: Flood; habits?: boolean; own?: OwnSignature[];
 };
+export type OwnSignature = { id: number; name: string; action: "watch" | "block"; rule: string };
 export type SafeSearch = { search: boolean; youtube: "off" | "moderate" | "strict" };
 export type Threat = { id: number; last: number; count: number; sid: number; title: string; category: string; severity: string; blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string; host?: string | null };
 type Named = { id: string; name: string; note: string };

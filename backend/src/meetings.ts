@@ -2,6 +2,7 @@ import type { Meeting, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
+import { eventStay } from "./meeting-casting.js";
 import { kbps } from "./wifi-schema.js";
 import { DuplicateCodeError } from "./wifi-store.js";
 import { generateCode, normalizeCode, type WifiCode, type WifiPlan } from "./wifi.js";
@@ -13,6 +14,8 @@ const body = z.strictObject({
   title: z.string().trim().min(1, "Give the event a name").max(80), place: z.string().trim().max(80),
   startsAt: time, endsAt: time, openMinutes: z.number().int().min(0).max(1440),
   planId: z.string().min(1, "Choose a plan").max(64), areaIds: z.array(z.string().max(64)).max(50), devices: z.number().int().min(1, "At least one device").max(5000), onScreens: z.boolean(),
+  /** Meeting rooms whose screens people at this event can cast to. */
+  castRooms: z.array(z.string().max(64)).max(50).default([]),
   /** Null follows the plan. */
   downKbps: kbps.nullable().default(null), upKbps: kbps.nullable().default(null),
   /** Text people can remember. Fixed once the event exists, because it may be printed already. */
@@ -29,7 +32,7 @@ export async function eventsToday(db: PrismaClient, now: Date) {
 }
 
 /** Conferences and parties: each has its own Wi-Fi code that opens and closes with it. */
-export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: () => Promise<Line[]>, clock = Date.now) {
+export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: () => Promise<Line[]>, clock = Date.now, moved: () => Promise<void> = async () => {}) {
   const desk = { preHandler: requirePermission("guests.manage") };
   const idOf = (req: { params: unknown }) => (req.params as { id: string }).id;
   const opens = (m: { startsAt: Date; openMinutes: number }) => new Date(+m.startsAt - m.openMinutes * MIN);
@@ -51,12 +54,18 @@ export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: 
   const around = (from: Date, to: Date) => db.meeting.findMany({ where: { startsAt: { lt: to }, endsAt: { gt: from } }, orderBy: [{ startsAt: "asc" }, { id: "asc" }], take: 1000 });
   const one = async (m: Meeting) => (await views([m], await around(m.startsAt, m.endsAt)))[0];
   /** Something staff can fix, or null. */
-  const wrong = async (b: z.infer<typeof body>) => {
+  const wrong = async (b: z.infer<typeof body>, own?: string) => {
+    if (b.castRooms.length) {
+      const rooms = await db.room.findMany({ where: { id: { in: b.castRooms }, meeting: true }, select: { id: true, roomNumber: true } });
+      if (rooms.length !== new Set(b.castRooms).size) return "Choose meeting rooms that exist";
+      const booked = await db.meeting.findFirst({ where: { id: { not: own }, castRooms: { hasSome: b.castRooms }, startsAt: { lt: b.endsAt }, endsAt: { gt: b.startsAt } } });
+      if (booked) return `“${booked.title}” already casts to ${rooms.find((r) => booked.castRooms.includes(r.id))!.roomNumber} at that time`;
+    }
     const [plan, areas] = await Promise.all([app.wifi.getPlan(b.planId), app.wifi.areas()]);
     return !plan?.active ? "Choose a plan that is on" : b.areaIds.some((a) => !areas.some((v) => v.id === a)) ? "Choose areas that exist" : null;
   };
   const wifi = (b: z.infer<typeof body>) => ({ planId: b.planId, areaIds: b.areaIds, maxDevices: b.devices, downKbps: b.downKbps, upKbps: b.upKbps, validFrom: opens(b), validUntil: b.endsAt, note: b.title });
-  const row = ({ title, place, startsAt, endsAt, openMinutes, onScreens }: z.infer<typeof body>) => ({ title, place, startsAt, endsAt, openMinutes, onScreens });
+  const row = ({ title, place, startsAt, endsAt, openMinutes, onScreens, castRooms }: z.infer<typeof body>) => ({ title, place, startsAt, endsAt, openMinutes, onScreens, castRooms });
 
   app.get("/api/meetings", desk, async (req, reply) => {
     const q = range.safeParse(req.query);
@@ -87,13 +96,16 @@ export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: 
     const b = body.safeParse(req.body), m = await db.meeting.findUnique({ where: { id: idOf(req) } });
     if (!m) return reply.notFound("That event was removed. Reload the page.");
     if (!b.success) return reply.badRequest(zodMessage(b.error));
-    const problem = await wrong(b.data);
+    const problem = await wrong(b.data, m.id);
     if (problem) return reply.badRequest(problem);
     const next = await db.meeting.update({ where: { id: m.id }, data: row(b.data) });
     await app.wifi.updateCode(m.codeId, wifi(b.data));
     // Everyone already online follows: the new end and the new speed.
     const plan = (await app.wifi.getPlan(b.data.planId))!;
     for (const s of await app.wifi.activeByCode(m.codeId)) await app.wifi.updateSession(s.id, { expiresAt: b.data.endsAt, downKbps: b.data.downKbps ?? plan.downKbps, upKbps: b.data.upKbps ?? plan.upKbps });
+    // Phones already casting follow the new end too.
+    await db.castSession.updateMany({ where: { stayId: eventStay(m.id), status: "ACTIVE" }, data: { expiresAt: b.data.endsAt } });
+    await moved();
     app.reconciler.kick();
     return one(next);
   });
@@ -102,6 +114,7 @@ export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: 
     if (!m) return reply.notFound("That event was removed. Reload the page.");
     await app.wifi.updateCode(m.codeId, { revokedAt: new Date(clock()) });
     await db.meeting.delete({ where: { id: m.id } });
+    await moved();
     app.reconciler.kick();
     return reply.code(204).send();
   });
@@ -114,6 +127,7 @@ export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: 
     for (const [, step] of used.flatMap((s) => [[s.from, 1], [s.to, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1])) { here += step; peak = Math.max(peak, here); }
     const end = Math.min(now, +m.endsAt), online: [number, number][] = [];
     for (let at = Math.floor(+opens(m) / STEP) * STEP; at <= end && online.length < 3000; at += STEP) online.push([at, new Set(used.filter((s) => s.from <= at && s.to > at).map((s) => s.mac)).size]);
-    return { devices: new Set(used.map((s) => s.mac)).size, signIns: used.length, peak, bytes: used.reduce((n, s) => n + s.bytes, 0), online };
+    const cast = await db.castSession.findMany({ where: { stayId: eventStay(m.id) }, distinct: ["guestDeviceId"], select: { id: true } });
+    return { cast: cast.length, devices: new Set(used.map((s) => s.mac)).size, signIns: used.length, peak, bytes: used.reduce((n, s) => n + s.bytes, 0), online };
   });
 }

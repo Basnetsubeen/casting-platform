@@ -14,6 +14,7 @@ import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
 import { checkPlan, upgrade } from "./plan.js";
 import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
+import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
 import { ensureVpnKey } from "./vpn.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
@@ -24,6 +25,8 @@ export interface GatewayOptions {
   simulation: boolean;
   guestPath: string;
   vpnKeyPath?: string;
+  tunnelKeysPath?: string;
+  tunnelConfPath?: string;
   multicastPath?: string;
   timeoutMs?: number;
 }
@@ -281,10 +284,17 @@ export class Gateway {
       const there = await fs.access("/sys/class/net/" + VPN_INTERFACE).then(() => true, () => false);
       if (there) await this.runner.run("networkctl", ["delete", VPN_INTERFACE]);
     };
+    const dropTunnels = async () => {
+      if (this.options.simulation) return;
+      for (const link of tunnelLinks(old).filter((l) => !tunnelLinks(next).includes(l)))
+        if (await fs.access("/sys/class/net/" + link).then(() => true, () => false)) await this.runner.run("networkctl", ["delete", link]);
+    };
     // Routes, NAT and VPN leave guests signed in: no portal restart, no traffic hold.
     if (guestsUntouched) {
       await dropVpn();
       await applyPortsConfig(next, this.zones, this.runner, this.paths);
+      await dropTunnels();
+      await this.tunnels(next);
       await this.monitor();
       return;
     }
@@ -300,6 +310,8 @@ export class Gateway {
     }
     await dropVpn();
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
+    await dropTunnels();
+    await this.tunnels(next);
     if (!this.options.simulation) {
       const stale = staleLinks(old, next);
       for (const link of stale)
@@ -324,6 +336,11 @@ export class Gateway {
       await this.monitor();
       await this.runner.run("nft", ["delete", "table", "inet", "hotelgw_switch"]);
     }
+  }
+  /** Restarts IPsec only when its own settings changed, so other changes never cut a link. */
+  private async tunnels(c: PortsConfig) {
+    if (this.options.simulation || !(await writeTunnels(c, this.options.tunnelConfPath, this.options.tunnelKeysPath))) return;
+    await this.runner.run("systemctl", [c.tunnels?.length ? "restart" : "stop", "strongswan.service"]);
   }
   async recover(atStartup = false) {
     const pending = await read<Pending | null>(this.marker, null);
@@ -358,7 +375,10 @@ export class Gateway {
         if (ids.length >= 3) await savePortsConfig(firstBootPlan(ids, this.zones), file);
       }
     }
-    await this.protect(await loadPortsConfig(this.paths.portsConfigPath));
+    const live = await loadPortsConfig(this.paths.portsConfigPath);
+    await this.protect(live);
+    // A change that was undone by a restart left its own links behind. A missing key must not stop the hotel's internet.
+    await this.tunnels(live).catch((error) => console.error("IPsec links could not be set up", (error as Error).message));
   }
   private async revert(p: Pending, actor: string, reason: string) {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
@@ -418,6 +438,8 @@ export class Gateway {
       : (plan as PortsConfig);
     const issues = checkPlan(next);
     if (issues.length) return error(issues.join(" · "), 400);
+    const keys = next.tunnels?.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, keyless = next.tunnels?.find((t) => !keys[t.key]);
+    if (keyless) return error(`Enter or create the shared key for ${keyless.name}.`, 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
       return error("Physical port inventory changed. Reload the port list.");
     const changes = describeChanges(current.config, next);

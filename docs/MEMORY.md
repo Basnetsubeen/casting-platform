@@ -6,7 +6,8 @@ Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `deep-platform` adds [security incidents, categories and lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), and [casting tests, earlier programmes and an emergency message](CONSOLE.md#casting-quality-and-tests). No migration. The hub and the hotels can be updated in any order except that hub standards with categories need the new hotels. Nothing was tried on real TVs, Chromecasts or access points.
+- Branch `pro-platform` adds [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
+- PR #34 (`deep-platform`, merged) added [security incidents, categories and lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), and [casting tests, earlier programmes and an emergency message](CONSOLE.md#casting-quality-and-tests). No migration. The hub and the hotels can be updated in any order except that hub standards with categories need the new hotels. Nothing was tried on real TVs, Chromecasts or access points.
 - PR #33 (`lag-igmp`, merged) added [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
 - PR #32 (`network-equipment`, merged) added [switches and access points, meetings and events, availability and scheduled reports](CONSOLE.md#switches-and-access-points), [availability across hotels](FLEET.md#availability-across-hotels) and a line per app. It adds the `net-snmp` package to `device-manager`. Migrate hotel databases first, and update the hub before the hotels.
 - PR #31 (`one-platform`, merged) joins the products: [one line of time, automations, a live network map](CONSOLE.md#what-happened), and a [security rating, policy review and 90 days of stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic). Migrate hotel databases first, and update the hub before the hotels: an older hub refuses reports that carry a rating.
@@ -51,6 +52,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- `app.addHook` throws once the server is listening. Register the hook with the routes, never inside a `start()` that `index.ts` calls after `listen`. Unit tests miss it unless they call `start()` after a request.
+- A meeting room's `stayId` is `event:` plus the event's id. Check-in code must not treat it as a guest's stay.
+- A new settings or key file kept by a host service must be added to `SETTINGS` in `casting-backup`, or a replacement device comes back without it.
 - After joined ports change, systemd-networkd must restart. With a reload it keeps a pointer to the deleted link and the ports never join.
 - Only one program can hold the kernel's multicast routing. `igmpproxy` or `smcroute` on the same machine stops `hotel-multicast` with "Address already in use".
 - `igmpproxy` passed channels outside its list and ignored channels sent by the device itself, so `hotel-multicast` replaces it and the firewall enforces the list.

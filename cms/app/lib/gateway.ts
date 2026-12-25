@@ -32,12 +32,14 @@ export type Vpn = {
   staff: { name: string; publicKey: string; address: string; access: string[] }[];
   sites: { name: string; publicKey: string; endpoint?: string; networks: string[]; access: string[] }[];
 };
+/** An IPsec link to another maker's firewall. `key` only names the shared key. */
+export type Tunnel = { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; networks: string[]; access: string[] };
 export type Plan = {
   version: 2; ports: Port[];
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
-  rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn;
+  rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[];
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
 };
 export type State = {
@@ -139,7 +141,7 @@ function references(d: Plan) {
     ...(d.forwards ?? []).map((r) => ({ label: "Port forward “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...(d.multicast ? [...d.multicast.networks.map((_, i) => ({ label: "TV multicast", at: d.multicast!.networks as unknown as Record<string, unknown>, k: String(i) })), { label: "TV multicast", at: d.multicast as Record<string, unknown>, k: "from" }] : []),
     ...d.routes.map((r) => ({ label: "Route " + r.destination, at: r as Record<string, unknown>, k: "portId" })),
-    ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),
+    ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? []), ...(d.tunnels ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),
   ];
 }
 /** What would stop working if a network or line went away. */
@@ -220,6 +222,19 @@ export function portableProfile(d: Plan, person: number, keys: { privateKey: str
   const vpn = d.vpn!, p = vpn.staff[person], nets = networksOf(d);
   const reach = p.access.flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []);
   return `[Interface]\nPrivateKey = ${keys.privateKey}\nAddress = ${p.address}/32\n\n[Peer]\nPublicKey = ${keys.gatewayKey}\nEndpoint = ${host}:${vpn.port}\nAllowedIPs = ${reach.join(", ")}\nPersistentKeepalive = 25\n`;
+}
+export type TunnelState = { id: number; up: boolean; seconds: number | null; rx: number; tx: number; reason: "key" | "settings" | "networks" | "silent" | null };
+/** What staff can do about a link that is down, from what the two firewalls told each other. */
+export const TUNNEL_WHY: Record<string, string> = {
+  key: "The shared key or an ID is different on the other side.", settings: "The other side allows none of our ciphers. Use AES-256, SHA-256 and group 14, 19 or 20 there.",
+  networks: "The networks listed here and on the other side are different.", silent: "The other side doesn’t answer. Check its address, and that UDP 500 and 4500 are open.",
+};
+/** What the other firewall's administrator needs. The key is given separately. */
+export function tunnelSheet(d: Plan, t: Tunnel, ours: string) {
+  const nets = networksOf(d);
+  return ["IPsec link: " + t.name, "Version: IKEv2, shared key", "This hotel’s address: " + (ours || "ask the hotel"), "This hotel’s ID: " + (t.ourId || ours || "its address"), "Your ID: " + (t.theirId ?? t.remote ?? ""),
+    "Networks at the hotel: " + t.access.flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []).join(", "), "Your networks: " + t.networks.join(", "),
+    "Phase 1: AES-256-GCM or AES-256 with SHA-256, group 20, 19 or 14, 8 hours", "Phase 2: AES-256-GCM or AES-256 with SHA-256, forward secrecy group 20, 19 or 14, 1 hour"].join("\n");
 }
 export function freeVpnAddress(vpn: Vpn) {
   let i = 2;

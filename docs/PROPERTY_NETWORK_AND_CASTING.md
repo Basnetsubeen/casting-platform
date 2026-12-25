@@ -65,6 +65,12 @@ IGMP snooping itself is a setting of the switch. This device has separate ports,
 
 The service is `hotel-multicast`. Tests: `os-image/tests/test_multicast.py`, and on a real kernel `os-image/tests/multicast.sh` and `network-config-service/test/joined-ports.sh`.
 
+## IPsec links to other makers' firewalls
+
+**Security, VPN, IPsec links** connects the hotel to a head office, cloud or partner whose firewall can't use WireGuard. It uses IKEv2 with a shared key, and a route for each of their networks. Choose which hotel networks they can reach. Everything else stays closed, and guest networks can't be chosen. **Copy settings for the other side** gives their engineer the exact values, without the key.
+
+The key is kept on the device, outside the settings file, and is only shown when it is made. Each link says whether it is up and, if not, why: no answer, a different key, or different settings. `network-config-service/test/ipsec.sh` checks it against a second strongSwan on a real kernel. It has not been tried with another maker's real firewall.
+
 ## Guest separation and QoS
 
 Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
@@ -96,6 +102,17 @@ Open **Casting → Overview** for 7, 14 or 30 UTC days, day drill-down, CSV and 
 - Pairings count new sessions. TV menu selections come from authenticated paired TVs. These are separate from streaming app starts. Daily usage counters use 32 rotating slots and contain no room, title or guest identifier. Counts reflect received events and retries can overcount.
 - Optional receiver integration requires an independent random secret of at least 32 characters in the backend process environment as `CAST_APP_REPORT_TOKEN`. Pass it only to the trusted broker and backend via the deployment secret manager. Keep this endpoint on a protected server-to-server route over HTTPS. Leave the secret unset to disable receiver reports. Never put it in the TV bundle.
 - For each confirmed app start send one authenticated POST to `/api/casting/app-start` with a Bearer token and JSON fields `guestSessionId` (the active 16-character session ID) and `application`. Accepted categories are YouTube, Netflix, Prime Video, Disney+, Spotify, Apple TV, Mirroring and Other. A successful report returns 204. Unknown or expired sessions return 409. Do not infer app identities from DNS or pairing traffic.
+
+### Meeting rooms
+
+**Casting, Meeting rooms** marks a room with a Chromecast as a meeting room. Its phones can only pair during an [event](CONSOLE.md#meetings-and-events) that has the room ticked under **People can cast to**, from ten minutes before the start until the end.
+
+- Each event is a stay of its own. When it ends, every phone it paired is refused at once, the screen is cleared and the code changes, so the next group can't see or control the last one.
+- An event that runs long keeps its phones. One that is moved or cancelled loses them. A room can't be promised to two events at the same time.
+- Set the room's TV to `/?view=meeting&room=NAME` on the TV app. It shows what is on, what comes next and the code. An event that isn't listed on lobby screens shows as **Private event**.
+- A room with a guest checked in can't become a meeting room.
+
+A laptop casts from Chrome or Edge after pairing in its browser. Apple's own screen mirroring needs an AirPlay receiver, which a Chromecast isn't.
 
 ## Local verification
 

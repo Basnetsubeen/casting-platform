@@ -126,6 +126,16 @@ On a remote, OK pauses, left and right skip 30 seconds, and up returns to live. 
 - One channel at 5 Mbps needs about 53 GB a day. The oldest goes first, and a tenth of the disk is always left free.
 - Each recorded channel uses one of the channels streaming at once, all day.
 
+### Films
+
+**TV and IPTV, Guest content, Films** holds films guests rent on the room TV. Add a **Films** tile to a TV class to show them. Upload an MP4 with H.264 video, up to 4 GB. Only show films your licence allows in hotel rooms.
+
+- Renting puts one charge on the room bill, shown only as **In-room film**. Pressing twice never bills twice. A price changed while the guest was choosing is shown again before anything is charged.
+- Only a TV in a room that rented the film can open the file, with a link that stops working. A locked film asks for the PIN from **Packages** each time.
+- The film continues where it stopped. What a guest watched is forgotten after they leave.
+
+There are no subtitles or second languages yet, and a guest can't rent from the iPad.
+
 ### Emergency message
 
 **Rooms and devices → Emergency message** replaces what every room TV, lobby screen and room iPad shows, with sound. Guests can’t close it. The page lists the rooms it did **not** reach, so staff know where to go first. **Start a drill** marks the screen as a drill and ends after 30 minutes. A message can hold six languages.

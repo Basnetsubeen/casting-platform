@@ -6,9 +6,10 @@ Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
 - [x] `lag-igmp` (PR #33, merged): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
-- [ ] `deep-platform` (on top of `lag-igmp`): [incidents, categories, threat lists, hidden data and floods](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), lines chosen by quality, [earlier programmes](CONSOLE.md#earlier-programmes), [an emergency message](CONSOLE.md#emergency-message), and [casting quality and tests](CONSOLE.md#casting-quality-and-tests). No migration. Needs a new appliance image
+- [x] `deep-platform` (PR #34, merged; its image passed the boot test on 2026-12-25): [incidents, categories, threat lists, hidden data and floods](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), lines chosen by quality, [earlier programmes](CONSOLE.md#earlier-programmes), [an emergency message](CONSOLE.md#emergency-message), and [casting quality and tests](CONSOLE.md#casting-quality-and-tests). No migration. Needs a new appliance image
+- [ ] `pro-platform`: [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and your own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and [complete backups](SITE_CONTINUITY.md#a-spare-device). Two migrations and a new appliance image
 
-PRs #1 to #33 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
+PRs #1 to #34 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
 ## Before deploying
 
@@ -94,6 +95,7 @@ PRs #1 to #33 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Not tested yet
 
+- [ ] An IPsec link to another maker's real firewall, films on real TVs, casting from a laptop in a meeting room, and restoring a full backup onto a second real device
 - [ ] An appliance image built from `console-design`, which adds DVBlast and two services
 - [ ] Casting rules, volume and the live wall on real Chromecasts. They were tested against 120 pretend ones over the real protocol
 - [ ] Casting tests on real Chromecasts, and whether they switch each TV on
@@ -129,15 +131,16 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
 - [x] Port forwarding with more than one internet line (`product-console`)
 - [x] One-to-one address mapping (`advanced-platform`)
-- [ ] IPsec for sites with other brands
+- [x] IPsec for sites with other brands (`pro-platform`)
 - [x] Log export to a hotel's own log server (`console-design`)
 - [x] [Joined network ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp) (`lag-igmp`)
 - [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [ ] Passpoint sign-in
 - [ ] 802.1X sign-in, and WPA3 for room passwords
-- [ ] A spare device that takes over by itself
+- [ ] A spare device that takes over by itself. [What it needs](SITE_CONTINUITY.md#a-spare-device)
 - [ ] OSPF and BGP, IPv6, and PPPoE internet lines
-- [ ] A sandbox for unknown files, connection scoring and custom signatures
+- [x] Own signatures and learned device behaviour (`pro-platform`)
+- [ ] A sandbox for unknown files
 - [ ] Secure Boot on certified hardware
 
 ## Not started

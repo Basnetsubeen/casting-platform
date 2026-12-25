@@ -51,6 +51,14 @@ The drill used the direct QEMU supervisor with a serial boot indicator and pinne
 
 The second run used two separate 34 GiB raw disk files with two-of-two writes on A. The test selected the previously signed 1.0.18 root on disposable copies. After the first 20 checks passed, the controller observed the hard process exit and launched B in the same logged second. Its QEMU command line contained only the second OS disk. The boot, SSH and backend readiness check passed after 202.4 seconds. All 20 checks matched, including the same DHCP address and authorized MAC, firewall rule, original casting bearer, channel catalogue, TV and radio segments. The full ha-ready script also passed separately. Both VMs used one emulation host and shared test firmware state. No physical receiver or upstream headend was used. Allow additional time after readiness for individual clients to reconnect.
 
+## A spare device
+
+There is no automatic takeover between two separate devices yet. Two devices that both think they are in charge would hand out the same addresses and take a whole hotel offline, so it won't be offered until it has been tested on two complete devices.
+
+What works today: keep a spare with the same port map and release, and [restore the newest backup onto it](RUNNING_AND_TESTING.md#restore-onto-a-fresh-appliance). Since 25 December 2026 a backup also carries the settings and keys kept outside the database, so VPN links, security rules, the TV headend, the hotel system connection and paired Android TVs keep working. Swap the cables only after the first device is switched off. Changes and guest sign-ins since the last backup are lost.
+
+Before automatic takeover can be offered it needs: a cable between the two and a second check over the hotel network, live copying of the database, a rule for which one yields after a break in the cable, and a drill on two real devices.
+
 ## Fleet licenses
 
 1. Migrate the hub first. Set a separate random `FLEET_LICENSE_SECRET` of at least 32 characters and protect it in the deployment secret store. Without it the signing seed is derived from the fleet JWT secret, so JWT rotation changes the appliance trust key. Back up the signing secret separately. Set `FLEET_REQUIRE_LICENSE=1` before registering new sites to start them in pending status. Existing unlicensed hotels keep legacy operation until activation.
