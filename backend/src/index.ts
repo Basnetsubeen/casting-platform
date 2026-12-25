@@ -1202,13 +1202,19 @@ app.delete(
 startCastFollow(prisma, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl }, (roomNumber) =>
   app.users.addAudit({ username: "automatic", method: "PATCH", route: "Casting address follows device", target: roomNumber, status: 200 }));
 
-setInterval(async () => {
+setInterval(() => {
   const now = new Date();
-  await prisma.castSession.updateMany({
+  prisma.castSession.updateMany({
     where: { status: "ACTIVE", expiresAt: { lt: now } },
     data: { status: "EXPIRED", endedAt: now },
-  });
+  }).catch(() => app.log.error("Could not end the casts that ran out. The next round tries again."));
 }, cleanupIntervalSeconds * 1000);
+// A database that stalls, as after a power cut, fails a round of some background job. That must not stop the hotel's API.
+// The text of the error can hold guest details, so only its kind is logged.
+process.on("unhandledRejection", (error) => {
+  const { name, code } = (error ?? {}) as { name?: string; code?: string };
+  app.log.error({ name, code }, "A background job failed. The next round tries again.");
+});
 
 ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash, appliance || !!process.env.FLEET_RECOVERY_PUBLIC_KEY)
   .then((created) => {

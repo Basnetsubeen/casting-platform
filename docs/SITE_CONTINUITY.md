@@ -14,7 +14,7 @@ An appliance starts by itself with the settings it had. Nobody has to restore an
 | The disk damages the newest settings file | The save before it. The damaged file stays beside it as `.damaged` |
 | Both copies are damaged | The firewall loads its last good rules, and the service says so instead of starting empty. Restore a backup |
 
-Each service writes a new file, flushes it to the disk and keeps the save before it as `.old`. PostgreSQL flushes every change before it answers. `os-image/qemu-test.sh` kills the emulated machine right after a save and in the middle of a change, then shuts it down normally, and checks network, security and database each time.
+Each service writes a new file, flushes it to the disk and keeps the save before it as `.old`. PostgreSQL flushes every change before it answers. While the database is slow or still starting, the hotel's API keeps running and tries its background jobs again. `os-image/qemu-test.sh` kills the emulated machine right after a save and in the middle of a change, then shuts it down normally, and checks network, security and database each time.
 
 Set the computer's firmware to turn on when power returns, or it waits for someone to press the button. Use a small UPS and a drive with power-loss protection. The test can't show what a cheap drive does with data it only claims to have written.
 
