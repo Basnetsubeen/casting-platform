@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HomeTile, TvHome } from "../types/tvHome";
 import { FilmsView, type Film } from "../views/FilmsView";
@@ -23,7 +23,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 const press = (key: string) => act(async () => { fireEvent.keyDown(document.activeElement ?? window, { key }); });
-const show = async () => { render(<FilmsView tile={tile} theme={theme} roomNumber="204" tv={null} />); await screen.findByText("Laugh", { selector: "strong" }); };
+const show = async () => { render(<FilmsView tile={tile} theme={theme} roomNumber="204" tv={null} />); await screen.findByText("Laugh", { selector: "strong" });
+  // The titles show a moment before the remote is on the first film. A key pressed in between only gets it there.
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body)); };
 const rents = () => sent.filter((s) => s.url.endsWith("/watch"));
 
 it("rents with the remote, only after showing the price, and remembers the place", async () => {
