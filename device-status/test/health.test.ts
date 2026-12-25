@@ -72,4 +72,9 @@ describe("the one status light", () => {
     expect(r.state).toBe("offline");
     expect(r.problems.map((p) => p.id)).toEqual(["port:port1"]);
   });
+  test("says when an update did not hold, and stays quiet about one on its way", () => {
+    const update = { step: "returned", version: "1.4.0", problem: "1.4.0 did not pass its checks.", percent: null, restart: null, release: "1.3.0", at: now };
+    expect(state({ update })).toMatchObject({ state: "attention", problems: [{ id: "update", what: "The update to 1.4.0 was not kept" }] });
+    for (const step of ["downloading", "waiting", "done", "paired"]) expect(state({ update: { ...update, step } }).state).toBe("healthy");
+  });
 });

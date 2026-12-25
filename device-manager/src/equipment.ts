@@ -194,12 +194,16 @@ export class Equipment {
   days(n: number) { const from = dayOf(new Date(this.now() - (n - 1) * DAY)); return Object.fromEntries(this.data.items.map((i) => [i.id, Object.entries(this.data.days[i.id] ?? {}).filter(([d]) => d >= from).sort().map(([d, v]) => [d, ...v] as [string, number, number])])); }
   health() { const all = this.data.items.map((i) => this.of(i.id)); return { total: all.length, offline: all.filter((l) => l.status === "offline").length, faults: all.filter((l) => l.status === "online" && issuesOf(l).length).length, unknown: all.filter((l) => l.status === "unknown").length }; }
 
-  /** The socket each device is plugged into. Every switch on the way knows it, so the one with the fewest others behind the same socket is the nearest. */
+  /** The socket a device is plugged into. Every switch on the way knows it, so the one with the fewest others behind the same socket is the nearest. */
+  nearest(mac: string) {
+    const best = this.data.items.flatMap((item) => { const p = this.ports(item.id)?.get(this.live.get(item.id)?.slow?.macs.get(mac.toUpperCase()) ?? -1); return p ? [{ item, p }] : []; }).sort((a, b) => a.p.devices - b.p.devices)[0];
+    return best && { equipment: best.item.id, name: best.item.name, port: best.p.name, label: best.p.label, devices: best.p.devices, live: !!this.live.get(best.item.id)?.reading, ...(best.p.neighbour ? { through: best.p.neighbour } : {}) };
+  }
   where(macs: string[]) {
     const out: Record<string, { equipment: string; name: string; port: string; label: string; through?: string }> = {};
-    for (const mac of macs.map((m) => m.toUpperCase())) {
-      const best = this.data.items.flatMap((item) => { const p = this.ports(item.id)?.get(this.live.get(item.id)?.slow?.macs.get(mac) ?? -1); return p ? [{ item, p }] : []; }).sort((a, b) => a.p.devices - b.p.devices)[0];
-      if (best) out[mac] = { equipment: best.item.id, name: best.item.name, port: best.p.name, label: best.p.label, ...(best.p.neighbour ? { through: best.p.neighbour } : {}) };
+    for (const mac of macs) {
+      const at = this.nearest(mac);
+      if (at) { const { devices: _devices, live: _live, ...place } = at; out[mac.toUpperCase()] = place; }
     }
     return out;
   }

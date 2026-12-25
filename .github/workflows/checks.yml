@@ -90,6 +90,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: bash os-image/tests/update/run.sh
       - run: python3 os-image/tests/pair/drill.py
 
   monitor-rules:

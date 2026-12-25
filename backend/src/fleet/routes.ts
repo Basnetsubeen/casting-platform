@@ -17,6 +17,7 @@ import { registerAlertRules } from "./alert-rules.js";
 import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
+import { chosenRelease, registerReleases } from "./releases.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import { branch, visibility } from "./access.js";
 import { registerRemote } from "./remote.js";
@@ -249,6 +250,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerGuestSettings(app,db,guard(true));
   registerTasks(app, db, guard(true), sender);
   registerStandards(app, db, guard(true), sender);
+  registerReleases(app, db, guard(true), sender);
   registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
   registerRemote(app, db, { preHandler: guard(false) }, sender);
@@ -318,12 +320,12 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       if (newest && newest.at <= +received + 10000 && +received - newest.at <= 600000)
         await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, !!parsed.data.signals?.simulated);
       const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
-      return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])) };
+      return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])), updates: await chosenRelease(tx, { id, units: place?.units ?? [] }) };
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
-    if ("standards" in updated) reply.header("x-standards", updated.standards);
+    if ("standards" in updated) reply.header("x-standards", updated.standards).header("x-updates", updated.updates);
     return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 

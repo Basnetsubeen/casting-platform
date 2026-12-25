@@ -74,7 +74,7 @@ it.skipIf(!url)("limits security reports and model review by role and brand and 
     expect((await check(tech.token)).json().rows[0].rating).toBe(63);
     // Each report holds five minutes. The day adds them up, and a repeated reading counts once.
     expect((await check(tech.token)).json().rows[0].day).toBeNull();
-    const at=Math.floor(Date.now()/3600000)*3600000, found=(minute:number,threats:number,blocked:number)=>app.inject({method:"POST",url:"/api/fleet/report/"+id,headers:bearer(create.json().key),
+    const at=Date.now()-4*60000, found=(minute:number,threats:number,blocked:number)=>app.inject({method:"POST",url:"/api/fleet/report/"+id,headers:bearer(create.json().key),
       payload:{version:1,captured:new Date().toISOString(),security:{...sample,at:Date.now()},usage:{at:at+minute,values:{rating:63,threats,blocked}},rooms:[],controls:[],devices:[]}});
     await db.fleetSample.deleteMany({where:{hotelId:id}});
     for (const [m,t,b] of [[1,5,4],[2,3,1],[2,3,1]]) await found(m,t,b);

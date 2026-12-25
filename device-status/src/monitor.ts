@@ -1,7 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { evaluate, type Heat, type Internet, type Pair, type Report, type Stopped } from "./health.js";
+import { evaluate, type Heat, type Internet, type Pair, type Report, type Stopped, type Update } from "./health.js";
 import { NAME, TARGETS } from "./internet.js";
 import { LIGHTS, type State } from "./lights.js";
 import { neighbours, type Neighbour } from "./lldp.js";
@@ -30,7 +30,7 @@ export interface Options {
   root: string; stateDir: string; now: () => number; runner: CommandRunner;
   gateway: (body?: unknown) => Promise<{ status: number; body: unknown }>;
   inspection: () => Promise<{ state: string; infected: number } | null>;
-  pair: () => Promise<Pair | null>;
+  pair: () => Promise<Pair | null>; update?: () => Promise<Update | null>;
   connect: (address: string) => Promise<number | null>; resolve: (name: string) => Promise<boolean>;
 }
 
@@ -54,6 +54,7 @@ export class Monitor {
   private leaving = false;
   private report: Report | null = null;
   private uptime = 0;
+  private update: Update | null = null;
   private lastChange = "";
   lightFitted = false;
   private watchdog = false;
@@ -209,9 +210,10 @@ export class Monitor {
   }
 
   async tick() {
-    const [gateway, inspection, pair, report, uptime, heat] = await Promise.all([
+    const [gateway, inspection, pair, report, uptime, heat, , update] = await Promise.all([
       this.gatewayState().catch(() => null), this.o.inspection().catch(() => null), this.o.pair().catch(() => null), this.json<Report>("var/lib/casting-monitor/status.json"),
-      this.file("proc/uptime"), this.readHeat(), this.checkInternet()]);
+      this.file("proc/uptime"), this.readHeat(), this.checkInternet(), this.o.update?.().catch(() => null)]);
+    this.update = update ?? null;
     this.report = report?.services && typeof report.at === "number" ? report : null;
     this.uptime = Number(uptime.split(" ")[0]) || 0;
     this.heat = heat;
@@ -219,7 +221,7 @@ export class Monitor {
     if (gateway) this.ports = await this.readPorts(gateway.config.ports, gateway.joined);
     for (const p of this.ports) if (old.has(p.id) ? old.get(p.id) !== p.text : p.level) this.log("port", `Port ${p.id.replace("port", "")}: ${p.text}`);
     const now = this.o.now();
-    const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection, pair, stopped: this.saved.stopped,
+    const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection, pair, update: this.update, stopped: this.saved.stopped,
       // Old port readings must not look current.
       ports: gateway ? this.ports : [], internet: gateway ? this.internet : "unknown" as const, heat };
     const before = this.result.state;
@@ -240,7 +242,7 @@ export class Monitor {
       problems: this.result.problems, ports: this.ports, internet: { state: this.internet, latencyMs: this.latency, checkedAt: this.internetAt || null, history: this.day() },
       heat: this.heat, uptimeSeconds: Math.round(this.uptime), release: this.report?.resources?.release ?? null,
       memoryFree: this.report?.resources?.memoryFree ?? null, diskFree: this.report?.resources?.diskFree ?? null,
-      pinSet: !!this.saved.pin, stopped: this.saved.stopped, watchdog: this.watchdog, checkedAt: this.o.now(),
+      pinSet: !!this.saved.pin, stopped: this.saved.stopped, watchdog: this.watchdog, update: this.update, checkedAt: this.o.now(),
     };
   }
 

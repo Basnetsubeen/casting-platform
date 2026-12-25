@@ -629,6 +629,11 @@ EOF
   || { echo "FAIL: device-status only reached '$(echo $DEV)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl --failed --no-legend; systemctl status 'serial-getty@*' getty@tty1 --no-pager -l | tail -30; journalctl -u device-status --no-pager -l | tail -20" >&2 || true; exit 1; }
 grep -aq "Choose a number" "$SERIAL_LOG" && echo "PASS: the console port shows the menu" || { echo "FAIL: nothing useful on the console port" >&2; tail -c 1500 "$SERIAL_LOG" >&2; exit 1; }
 
+# A USB image has one system disk, so the update service must say that it can't update it, and nothing else.
+UPD=$(ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 12); do curl -sf --unix-socket /run/hotel-update/update.sock http://x/status | grep "\"unsupported\"" && break; sleep 5; done; [ "$(stat -c %a:%u /run/hotel-update/update.sock)" = 600:0 ] && systemctl is-active hotel-update; curl -s --unix-socket /run/device-status/status.sock http://x/update' 2>/dev/null || true)
+[ "$(echo "$UPD" | grep -c '"unsupported"')" = 2 ] && echo "$UPD" | grep -qx active && echo "PASS: the update service runs, and says that a USB system is updated by hand" \
+  || { echo "FAIL: the update service answered: $UPD" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status hotel-update --no-pager -l; journalctl -u hotel-update --no-pager | tail -20" >&2 || true; exit 1; }
+
 BOOT=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
 hold_button 1000; sleep 10
 [ "$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")" = "$BOOT" ] && echo "PASS: a short press of the reset button does nothing" \

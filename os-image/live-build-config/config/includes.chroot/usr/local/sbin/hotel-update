@@ -1,0 +1,323 @@
+#!/usr/bin/python3
+"""Installs the release the hub chose for this hotel, on the half of the disk that isn't running.
+
+The signature check, the install and the way back belong to casting-install-update and casting-boot-health.
+This only downloads, picks the quiet hour for the restart and says how it went."""
+import http.client
+import http.server
+import json
+import os
+import re
+import shutil
+import signal
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+FOLDER = Path("/var/lib/hotel-update")
+SOCKET = Path("/run/hotel-update/update.sock")
+VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}")
+LARGEST = 7516192768  # what casting-install-update takes
+PAUSE = 600           # seconds before another try
+
+
+class Refused(Exception):
+    pass
+
+
+class Later(Exception):
+    """Not now. The next try may work."""
+
+
+class Withdrawn(Exception):
+    pass
+
+
+def number(version):
+    return tuple(int(n) for n in version.split("."))
+
+
+class Host:
+    def release(self):
+        try:
+            text = Path("/etc/casting-release").read_text().strip()
+        except OSError:
+            return None
+        return text if VERSION.fullmatch(text) else None
+
+    def slot(self):
+        found = re.search(r"\brauc\.slot=([AB])\b", Path("/proc/cmdline").read_text())
+        return found and found[1]
+
+    def confirmed(self):
+        return Path("/run/casting-slot-confirmed").exists()
+
+    def boot(self):
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+    def paired(self):
+        return Path("/var/lib/hotel-pair/pair.json").exists()
+
+    def signed(self):
+        return Path("/etc/rauc/release-pq.pem").exists()
+
+    def now(self):
+        return time.time()
+
+    def free(self, folder):
+        return shutil.disk_usage(folder).free
+
+    def run(self, *command, timeout=1800):
+        try:
+            done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, text=True, errors="replace")
+            return done.returncode, done.stdout
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return 1, str(error)
+
+
+class Updater:
+    schemes = ("https",)
+
+    def __init__(self, folder, host):
+        self.folder, self.host, self.lock, self.wake = folder, host, threading.RLock(), threading.Event()
+        self.file, self.downloads = folder / "state.json", folder / "download"
+        self.state = {"offer": None, "step": "idle"}
+        try:
+            saved = json.loads(self.file.read_text())
+            if isinstance(saved, dict) and "step" in saved and "offer" in saved:
+                self.state = saved
+        except (OSError, ValueError):
+            pass
+        self.percent = None
+
+    def save(self, **changes):
+        with self.lock:
+            self.state.update(changes)
+            draft = self.file.with_suffix(".new")
+            with draft.open("w") as out:
+                json.dump(self.state, out)
+                out.flush()
+                os.fsync(out.fileno())
+            draft.replace(self.file)
+
+    def offer(self, sent):
+        """What the hub wants here. No version means nothing."""
+        offer = None
+        if sent.get("version") is not None:
+            version, url, restart = sent["version"], sent.get("url"), sent.get("restart")
+            if not isinstance(version, str) or not VERSION.fullmatch(version) or not isinstance(url, str) or len(url) > 2000:
+                raise ValueError
+            place = urllib.parse.urlsplit(url)
+            if place.scheme not in self.schemes or not place.hostname or not isinstance(restart, dict) or not all(isinstance(restart.get(k), (int, float)) for k in ("from", "to")):
+                raise ValueError
+            offer = {"version": version, "url": url, "restart": {"from": restart["from"], "to": restart["to"]}}
+        with self.lock:
+            if offer != self.state["offer"]:
+                self.save(offer=offer)
+                self.wake.set()
+
+    def wanted(self, version):
+        return (self.state["offer"] or {}).get("version") == version
+
+    def status(self):
+        with self.lock:
+            s, offer = self.state, self.state["offer"]
+            return {"step": s["step"], "version": s.get("version"), "problem": s.get("problem"), "percent": self.percent if s["step"] == "downloading" else None,
+                    "restart": offer["restart"] if offer and s["step"] == "waiting" else None, "release": self.host.release(), "slot": self.host.slot(), "at": s.get("at")}
+
+    def go(self, step, problem=None, **more):
+        self.save(step=step, problem=problem, at=int(self.host.now() * 1000), **more)
+        print(f"{step} {self.state.get('version') or ''} {problem or ''}".strip(), flush=True)
+
+    def tick(self):
+        s, host = self.state, self.host
+        if not host.slot():
+            return s["step"] == "unsupported" or self.go("unsupported", "This device has one system disk, so it can only be updated by hand.")
+        release = host.release()
+        if s["step"] in ("restarting", "checking"):
+            if s["boot"] == host.boot() and s["step"] == "restarting":
+                return
+            if release != s["version"]:
+                return self.go("returned", f"{s['version']} did not pass its checks, so the device went back to {release}.")
+            if host.confirmed():
+                self.go("done")
+            elif s["step"] != "checking":
+                self.go("checking")
+            return
+        offer = s["offer"]
+        if s["step"] == "waiting" and not self.wanted(s["version"]):
+            code, _ = host.run("rauc", "status", "mark-active", "booted", timeout=60)
+            if code:
+                return self.save(problem="The update could not be taken back. Trying again.")
+            self.go("idle", version=None)
+        if not offer or not release or number(offer["version"]) <= number(release):
+            self.clear()
+            if s["step"] not in ("idle", "done", "returned") or (s["step"] == "returned" and not offer):
+                self.go("idle", version=None)
+            return
+        if s["step"] in ("returned", "refused") and s["version"] == offer["version"]:
+            return
+        if host.paired():
+            if s["step"] != "paired":
+                self.go("paired", "This hotel has a spare device. Update both by hand, the spare first.", version=offer["version"])
+            return
+        if not host.confirmed():
+            return
+        if s["step"] == "waiting":
+            if offer["restart"]["from"] <= host.now() < offer["restart"]["to"]:
+                self.restart()
+            return
+        if s["step"] == "downloading" and s["version"] == offer["version"] and host.now() < s.get("next", 0):
+            return
+        self.install(offer)
+
+    def install(self, offer):
+        version, tries = offer["version"], 0
+        if self.state["step"] != "downloading" or self.state["version"] != version:
+            self.go("downloading", version=version)
+        file = self.downloads / (version + ".raucb")
+        try:
+            self.clear(file.name, file.name + ".mldsa")
+            self.fetch(offer["url"], file, LARGEST)
+            if self.host.signed():
+                part = Path(str(file) + ".mldsa")
+                part.unlink(missing_ok=True)
+                self.fetch(urllib.parse.urlsplit(offer["url"])._replace(path=urllib.parse.urlsplit(offer["url"]).path + ".mldsa").geturl(), part, 4096)
+            self.go("installing")
+            # The new release may change the database, so there has to be a way back for that too.
+            if self.host.run("systemctl", "start", "casting-backup.service", timeout=11000)[0]:
+                raise Later("The backup before the update failed. Check Backups.")
+            code, said = self.host.run("casting-install-update", str(file), version, timeout=7200)
+            self.clear()
+            if code:
+                return self.go("refused", "The update was not installed: " + ((said.strip().splitlines() or ["no reason given"])[-1])[-200:])
+            self.go("waiting")
+        except Withdrawn:
+            self.wake.set()
+        except Later as error:
+            self.go("downloading", str(error), next=self.host.now() + PAUSE)
+
+    def fetch(self, url, file, largest):
+        """Goes on where it stopped. Nothing here is trusted before the signature is checked."""
+        have, version = file.stat().st_size if file.exists() else 0, self.state["version"]
+        try:
+            request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                if answer.status != 206:
+                    have = 0
+                length = answer.headers.get("Content-Length")
+                if not length or not length.isdigit():
+                    raise Later("The download server does not say how large the update is.")
+                total = have + int(length)
+                if total > largest:
+                    raise Later("The file at the update's address is too large.")
+                # casting-install-update checks a second, private copy.
+                if self.host.free(file.parent) < 2 * total - have + (1 << 30):
+                    raise Later("There is not enough free storage for the update.")
+                with file.open("ab" if have else "wb") as out:
+                    while part := answer.read(1 << 20):
+                        if not self.wanted(version):
+                            raise Withdrawn
+                        out.write(part)
+                        have += len(part)
+                        self.percent = 100 * have // total
+                    out.flush()
+                    os.fsync(out.fileno())
+                if have != total:
+                    raise Later("The internet line dropped during the download. It goes on from there.")
+        except urllib.error.HTTPError as error:
+            if error.code == 416:  # already complete, or another file: the signature decides
+                return
+            raise Later(f"The download server answered {error.code}.") from None
+        except (http.client.HTTPException, OSError):
+            raise Later("The internet line dropped during the download. It goes on from there.") from None
+
+    def clear(self, *keep):
+        self.downloads.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for file in self.downloads.iterdir():
+            if file.name not in keep:
+                file.unlink()
+
+    def restart(self):
+        self.go("restarting", boot=self.host.boot())
+        if self.host.run("systemctl", "reboot", timeout=60)[0]:
+            self.go("waiting", "The device did not accept the restart. Trying again.")
+
+    def restart_now(self):
+        with self.lock:
+            if self.state["step"] != "waiting":
+                raise Refused("No update is waiting for a restart.")
+            self.restart()
+
+
+class Control(http.server.BaseHTTPRequestHandler):
+    timeout = 30
+
+    def log_message(self, *_):
+        pass
+
+    def address_string(self):
+        return "local"
+
+    def reply(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply(200, self.server.updater.status()) if self.path == "/status" else self.reply(404, {})
+
+    def do_POST(self):
+        try:
+            sent = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")
+            if self.path == "/offer":
+                self.server.updater.offer(sent)
+            elif self.path == "/restart":
+                self.server.updater.restart_now()
+            else:
+                return self.reply(404, {})
+            self.reply(200, self.server.updater.status())
+        except Refused as error:
+            self.reply(409, {"message": str(error)})
+        except (ValueError, AttributeError, TypeError):
+            self.reply(400, {"message": "That request can't be read."})
+
+
+def main():
+    updater, stop = Updater(FOLDER, Host()), threading.Event()
+    SOCKET.unlink(missing_ok=True)
+
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+    before = os.umask(0o177)
+    control = Server(str(SOCKET), Control)
+    os.umask(before)
+    control.updater = updater
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+
+    def end(*_):
+        stop.set()
+        updater.wake.set()
+    for name in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(name, end)
+    while not stop.is_set():
+        try:
+            updater.tick()
+        except Exception as error:  # the next round tries again
+            print(f"Update check failed: {error}", file=sys.stderr, flush=True)
+        updater.wake.wait(20)
+        updater.wake.clear()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

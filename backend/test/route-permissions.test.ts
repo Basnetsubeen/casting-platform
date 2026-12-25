@@ -27,6 +27,7 @@ const EXPECTED: Record<string, string> = {
   "GET /api/appliance": "network.manage",
   "POST /api/appliance/locate": "network.manage",
   "POST /api/appliance/test": "network.manage",
+  "POST /api/appliance/update": "network.manage",
   "PUT /api/appliance/pin": "network.manage",
   "PUT /api/security/policy": "network.manage",
   "GET /api/security/incidents": "network.manage",

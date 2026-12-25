@@ -6,6 +6,7 @@ import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
 import { equipmentBody, equipmentChange, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
 import { castRules, type CastLive } from "./cast-live.js";
+import type { Places } from "./places.js";
 import { assignBody, expectedBody, ignoreBody, networksBody, SetupError, type Setup } from "./setup.js";
 import type { DeviceStore } from "./store.js";
 import { DEVICE_KINDS, DEVICE_STATUSES, PLATFORMS, deviceCreateSchema, deviceUpdateSchema } from "./types.js";
@@ -16,6 +17,7 @@ export interface BuildAppOptions {
   setup?: Setup;
   casting?: CastLive;
   equipment?: Equipment;
+  places?: Places;
   discover?: (windowMs?: number) => Promise<DiscoveredCastDevice[]>;
   logger?: boolean;
 }
@@ -244,6 +246,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.post("/casting/ended", async (req, reply) => {
       const parsed = z.strictObject({ room: z.string().min(1).max(20) }).safeParse(req.body);
       return parsed.success ? casting.ended(parsed.data.room) : reply.badRequest("Say which room.");
+    });
+  }
+  if (options.places) {
+    const places = options.places;
+    app.get("/places", async () => ({ wrong: places.view() }));
+    app.post("/places/:id", async (req, reply) => {
+      const parsed = z.strictObject({ answer: z.enum(["move", "keep"]) }).safeParse(req.body);
+      if (!parsed.success) return reply.badRequest("Answer move or keep.");
+      return (await places.answer((req.params as { id: string }).id, parsed.data.answer, actorOf(req))) ? { wrong: places.view() } : reply.notFound("That device is no longer on the list.");
     });
   }
   if (setup) {

@@ -6,7 +6,7 @@ import { askClaude, assistantOn, type History } from "./assistant.js";
 import { requireAnyPermission } from "./auth.js";
 import type { Events, Kind } from "./events.js";
 import { causesSample, type Causes } from "./fleet/causes.js";
-import { answer, investigate, pathOf, type Facts, type Gear, type Line, type Link, type Place, type Thing } from "./investigate.js";
+import { answer, investigate, pathOf, type Facts, type Gear, type Line, type Link, type Misplaced, type Place, type Thing } from "./investigate.js";
 import { permissionsFor, type Role } from "./permissions.js";
 
 type Device = { id: string; name: string; kind: string; platform: string; brand?: string; model?: string; firmware?: string; castBuiltIn?: boolean; roomNumber?: string; ip: string; mac?: string;
@@ -16,7 +16,7 @@ type Plan = { ports: { portId: string; role: string; name?: string; subnet?: str
 type Reading = [number, number | null, number | null, number?, number?];
 export interface Sources {
   devices: () => Promise<Device[]>; equipment: () => Promise<{ items: { id: string; name: string; kind: string; status: string; since?: number; issues: { text: string }[] }[]; links: Link[] }>;
-  where: (macs: string[]) => Promise<Record<string, Place>>; gateway: () => Promise<{ config: Plan }>; lines: () => Promise<{ lines: { id: string; day: Reading[] }[] }>; events: Events["read"];
+  where: (macs: string[]) => Promise<Record<string, Place>>; places: () => Promise<{ wrong: Misplaced[] }>; gateway: () => Promise<{ config: Plan }>; lines: () => Promise<{ lines: { id: string; day: Reading[] }[] }>; events: Events["read"];
 }
 const STEP = 5 * 60_000, HOUR = 3_600_000, FRESH = 5_000, EACH = 20, DAILY = 200, median = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? null;
 /** Settings that can break a device or a line. */
@@ -36,14 +36,14 @@ export function lineNow(id: string, name: string, day: Reading[], now: number): 
 export function registerInvestigate(app: FastifyInstance, db: PrismaClient, from: Sources, clock = Date.now) {
   async function read(): Promise<Facts> {
     const now = clock(), or = <T,>(what: string, work: Promise<T>): Promise<T | null> => work.catch((error) => { app.log.debug({ error }, what + " could not be read for the investigation"); return null; });
-    const [devices, equipment, plan, lines, alerts, changes] = await Promise.all([or("devices", from.devices()), or("equipment", from.equipment()), or("the gateway", from.gateway()), or("lines", from.lines()),
-      or("alerts", db.alert.findMany({ where: { clearedAt: null }, orderBy: { openedAt: "asc" }, take: 500 })), or("changes", from.events({ from: now - 26 * HOUR, to: now, kinds: ["change"] }))]);
+    const [devices, equipment, plan, lines, alerts, changes, places] = await Promise.all([or("devices", from.devices()), or("equipment", from.equipment()), or("the gateway", from.gateway()), or("lines", from.lines()),
+      or("alerts", db.alert.findMany({ where: { clearedAt: null }, orderBy: { openedAt: "asc" }, take: 500 })), or("changes", from.events({ from: now - 26 * HOUR, to: now, kinds: ["change"] })), or("wrong rooms", from.places())]);
     const macs = (devices ?? []).flatMap((d) => (d.mac ? [d.mac.toUpperCase()] : [])), chunks = Array.from({ length: Math.ceil(macs.length / 400) }, (_, i) => macs.slice(i * 400, i * 400 + 400));
     const where = equipment && (equipment.items.length ? await or("sockets", Promise.all(chunks.map(from.where)).then((all) => Object.assign({}, ...all) as Record<string, Place>)) : {});
     const nets = plan ? networksOf(plan.config) : [], ranges = nets.flatMap((n) => { const [base, bits] = n.subnet?.split("/") ?? []; if (!base || !isIPv4(base)) return []; const list = new BlockList(); list.addSubnet(base, Number(bits)); return [{ id: n.id, list }]; });
     const names = new Map((plan?.config.ports ?? []).map((p) => [p.portId, p.name]));
     return {
-      now, networks: Object.fromEntries(nets.map((n) => [n.id, n.name])), where,
+      now, places: places && places.wrong, networks: Object.fromEntries(nets.map((n) => [n.id, n.name])), where,
       devices: devices && devices.map((d): Thing => ({ id: d.id, name: d.name, kind: d.platform === "chromecast" ? "cast" : "tv", room: d.roomNumber ?? null, mac: d.mac?.toUpperCase() ?? null, network: isIPv4(d.ip) ? ranges.find((r) => r.list.check(d.ip))?.id ?? null : null,
         model: [d.brand, d.model].filter(Boolean).join(" ") || null, firmware: d.firmware ?? null, status: d.state.status, since: d.state.lastSeen ? Date.parse(d.state.lastSeen) : null, wifi: d.state.wifiSignal ?? null, playing: !!d.state.nowPlaying, failing: d.state.checks.filter((c) => c.ok === false).map((c) => c.id) })),
       equipment: equipment && { items: equipment.items.map((i): Gear => ({ id: i.id, name: i.name, kind: i.kind, status: i.status, since: i.since ?? null, issues: i.issues.map((x) => x.text) })), links: equipment.links },
@@ -58,7 +58,7 @@ export function registerInvestigate(app: FastifyInstance, db: PrismaClient, from
   /** Leaves out what this role may not see anywhere else. */
   async function seenBy(role: Role): Promise<Facts> {
     const f = await facts(), mine = permissionsFor(role), see = mine.includes("devices.view"), net = mine.includes("network.manage");
-    return { ...f, devices: see ? f.devices : null, where: see ? f.where : null, equipment: see ? f.equipment : null, networks: net ? f.networks : {}, lines: net ? f.lines : null, alerts: mine.includes("system.view") ? f.alerts : null, before: mine.includes("users.manage") ? f.before : null };
+    return { ...f, devices: see ? f.devices : null, where: see ? f.where : null, places: see ? f.places : null, equipment: see ? f.equipment : null, networks: net ? f.networks : {}, lines: net ? f.lines : null, alerts: mine.includes("system.view") ? f.alerts : null, before: mine.includes("users.manage") ? f.before : null };
   }
   const anyone = requireAnyPermission("devices.view", "network.manage", "system.view");
 

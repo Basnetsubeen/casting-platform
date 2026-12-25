@@ -1,9 +1,11 @@
 #!/bin/sh
 set -eu
-if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
-  echo 'Usage: casting-install-update RELEASE.raucb' >&2
+# The second argument is the release somebody expects, so a wrong file at the right address is refused.
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ ! -f "$1" ]; then
+  echo 'Usage: casting-install-update RELEASE.raucb [VERSION]' >&2
   exit 2
 fi
+expected=${2:-}
 bundle=$(realpath "$1")
 mountpoint -q /boot/efi
 mountpoint -q /srv/casting
@@ -51,6 +53,10 @@ fi
 info=$(rauc --keyring /etc/rauc/keyring.pem info --output-format=shell "$bundle")
 version=$(printf '%s\n' "$info" | sed -n "s/^RAUC_MF_VERSION='\\([0-9.]*\\)'$/\\1/p")
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
+  echo "The file holds release $version, not $expected" >&2
+  exit 1
+fi
 if ! dpkg --compare-versions "$version" gt "$(cat /etc/casting-release)"; then
   echo "Refusing stale or same-version release" >&2
   exit 1

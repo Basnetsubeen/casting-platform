@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { UPDATE_STEP, type UpdateStep } from "../lib/updates";
 import s from "./security.module.css";
 import d from "./device.module.css";
 
@@ -16,6 +17,7 @@ type Status = {
   internet: { state: "ok" | "names" | "down" | "unknown"; latencyMs: number | null; checkedAt: number | null; history?: Bucket[] };
   heat: { name: string; celsius: number; limit: number }[]; uptimeSeconds: number; release: string | null; memoryFree: number | null; diskFree: number | null; pinSet: boolean;
   stopped?: { back: number; minutes: number; froze: boolean } | null; watchdog?: boolean;
+  update?: { step: UpdateStep; version: string | null; problem: string | null; percent: number | null; restart: { from: number; to: number } | null } | null;
 };
 type Step = { name: string; ok: boolean; detail: string };
 type Data = { status: Status; history: { at: number; kind: string; text: string }[] };
@@ -79,7 +81,7 @@ export default function DevicePanel({ token }: { token: string }) {
   const { status, history } = data, { light } = status;
   const fitted = status.ports.filter((p) => p.light !== "absent");
   const port = fitted.find((p) => p.id === chosen) ?? fitted.find((p) => p.light === "lost" || p.light === "attention") ?? fitted[0];
-  const locating = light.state === "locate";
+  const locating = light.state === "locate", { update } = status;
 
   return <div className={s.root}>
     {error && <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{error} The readings below are old.</p>}
@@ -119,6 +121,11 @@ export default function DevicePanel({ token }: { token: string }) {
       </div>}
     </section>
 
+    {update?.step === "waiting" && <section className="panel">
+      <div className="panel-head"><div><h2 className="panel-title">Release {update.version} is ready</h2>
+        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{update.restart ? `The device restarts by itself between ${time(update.restart.from * 1000)} and ${new Date(update.restart.to * 1000).toLocaleTimeString([], { timeStyle: "short" })}.` : "The device restarts by itself at night."} Wi-Fi, TV and casting stop for a few minutes.</div></div>
+        <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => confirm("Restart now? Wi-Fi, TV and casting stop for a few minutes for every guest.") && void act("update", () => post("update", {}), "The device is restarting. This page comes back by itself.")}>{busy === "update" ? "Restarting…" : "Restart now"}</button></div></section>}
+
     <section className="panel">
       <div className="panel-head"><h2 className="panel-title">Internet, last 24 hours</h2></div>
       <div className={s.body}><InternetDay history={status.internet.history ?? []} /></div>
@@ -132,6 +139,7 @@ export default function DevicePanel({ token }: { token: string }) {
         {status.stopped && <div><dt>Last stopped by itself</dt><dd>{new Date(status.stopped.back).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, {status.stopped.froze ? "it froze" : `off for up to ${status.stopped.minutes} min`}</dd></div>}
         {status.watchdog !== undefined && <div><dt>Restarts itself if frozen</dt><dd>{status.watchdog ? "Yes" : "This board can’t"}</dd></div>}
         <div><dt>Version</dt><dd>{status.release ?? "Not reported"}</dd></div>
+        {update && <div><dt>System update</dt><dd>{UPDATE_STEP[update.step][0]}{update.version && update.step !== "idle" && `, ${update.version}`}{update.percent !== null && ` (${update.percent}%)`}{update.problem && <span className={s.hint}>{update.problem}</span>}</dd></div>}
         <div><dt>Free storage</dt><dd>{status.diskFree == null ? "Not measured" : status.diskFree + "%"}</dd></div>
         <div><dt>Free memory</dt><dd>{status.memoryFree == null ? "Not measured" : status.memoryFree + "%"}</dd></div>
         {status.heat.map((h) => <div key={h.name}><dt>{h.name} heat</dt><dd>{h.celsius} °C of {h.limit} °C</dd></div>)}

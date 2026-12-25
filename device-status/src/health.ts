@@ -16,11 +16,13 @@ export type Problem = { id: string; level: Level | "alarm" | "offline"; what: st
 export type Heat = { name: string; celsius: number; limit: number };
 /** What hotel-pair says. Null when it doesn't answer. */
 export type Pair = { paired: boolean; role?: string; ready?: boolean; problem?: string | null; why?: string; note?: string; partner?: object | null };
+/** What hotel-update says. Null when it doesn't answer. */
+export type Update = { step: string; version: string | null; problem: string | null; percent: number | null; restart: { from: number; to: number } | null; release: string | null; at: number | null };
 export type Inputs = {
   now: number; uptime: number; stopped?: Stopped | null;
   /** True once everything has worked since the device started. */
   settled: boolean; locating: boolean; report: Report | null; pendingChange: boolean;
-  inspection: { state: string; infected: number } | null; pair: Pair | null;
+  inspection: { state: string; infected: number } | null; pair: Pair | null; update?: Update | null;
   ports: ({ id: string; role: string } & Verdict)[]; internet: Internet; heat: Heat[];
 };
 
@@ -71,6 +73,8 @@ export function evaluate(i: Inputs): { state: State; problems: Problem[] } {
   if (i.stopped && i.now - i.stopped.back < 3_600_000 && i.now >= i.stopped.back)
     add("attention", "stopped", i.stopped.froze ? "This device froze and restarted by itself" : `This device was off for up to ${i.stopped.minutes} min without being asked`,
       i.stopped.froze ? "If it happens again, call support." : "Every setting was kept. If the power was not cut, check the plug and the socket. A battery backup (UPS) carries it through short cuts.");
+  if (i.update && ["returned", "refused"].includes(i.update.step))
+    add("attention", "update", `The update to ${i.update.version} was not kept`, `${i.update.problem ?? ""} The hotel runs as before. Call support before trying again.`.trim());
   if (i.pair?.problem) add("attention", "pair", "The spare device can’t take over", i.pair.problem);
   if (!i.pair && i.ports.some((p) => p.role === "PAIR")) add("attention", "pair", "The spare device can’t be checked", "Restart this device at a quiet time. If it returns, call support.");
   for (const p of i.ports) if (p.level) add(p.level, "port:" + p.id, `${portName(p.id)}: ${p.text}`, p.fix ?? "Check the cable.", p.id);

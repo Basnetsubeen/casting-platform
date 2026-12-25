@@ -560,7 +560,7 @@ const rating = registerRating(app, prisma, {
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
 const hotelCauses = registerInvestigate(app, prisma, {
-  devices: () => askDevices("devices"), equipment: () => askDevices("equipment"), where: (macs) => askDevices("equipment/where?mac=" + macs.join(",")), events: hotelEvents.read,
+  devices: () => askDevices("devices"), equipment: () => askDevices("equipment"), places: () => askDevices("places"), where: (macs) => askDevices("equipment/where?mac=" + macs.join(",")), events: hotelEvents.read,
   gateway: () => askGateway() as ReturnType<Sources["gateway"]>, lines: () => askGateway("/lines") as ReturnType<Sources["lines"]>,
 });
 const equipmentDays = async (): Promise<EquipmentDays> => {
@@ -609,6 +609,11 @@ startReporter(
     return worked;
   },
   hotelCauses,
+  async (offer) => {
+    const { status, body } = await hostDevice.call("/update", offer ? "POST" : "GET", offer);
+    if (status !== 200) throw Error("Not available");
+    return body;
+  },
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);
