@@ -20,6 +20,7 @@ export const PRODUCTS: Product[] = [
       { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "score health test self-test drops wifi signal buffering monitor" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
+      { id: "meeting-rooms", label: "Meeting rooms", note: "Screens people can cast to only while their event is on.", perm: GUESTS, words: "conference boardroom presentation screen share wireless display event" },
       { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },
       { id: "rules", label: "Rules", note: "Which apps guests may cast, how loud, and what happens when they leave.", perm: SEE, words: "block app allow volume limit quiet hours checkout policy mirroring" },
       { id: "landing", label: "Casting page", note: "The welcome message, artwork and pairing steps shown on the TV.", perm: CONTENT, words: "landing page customise backdrop qr code" },

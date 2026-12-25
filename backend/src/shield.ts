@@ -45,7 +45,7 @@ export function clientAddress(req: FastifyRequest): string | null {
 export const DEVICE_ROUTES = new Set([
   "GET /", "GET /health", "GET /metrics",
   "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "POST /api/portal/signin", "POST /api/portal/return",
-  "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
+  "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/meeting", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end",
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
   "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch",

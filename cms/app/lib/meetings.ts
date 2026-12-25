@@ -1,9 +1,9 @@
 /** Mirrors GET /api/meetings in backend/src/meetings.ts. */
 export type Meeting = {
   id: string; title: string; place: string; startsAt: string; endsAt: string; openMinutes: number; codeId: string; code: string | null; planId: string; areaIds: string[];
-  devices: number; downKbps: number | null; upKbps: number | null; online: number; onScreens: boolean; closed: boolean; clashes: string[]; wantMbps: number;
+  devices: number; downKbps: number | null; upKbps: number | null; online: number; onScreens: boolean; closed: boolean; clashes: string[]; wantMbps: number; castRooms?: string[];
 };
-export type Report = { devices: number; signIns: number; peak: number; bytes: number; online: [number, number][] };
+export type Report = { cast?: number; devices: number; signIns: number; peak: number; bytes: number; online: [number, number][] };
 
 /** Eight midnights: the Monday of that week, and the seven after it. */
 export function weekOf(at: Date): Date[] {

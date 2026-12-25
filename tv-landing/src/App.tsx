@@ -19,6 +19,7 @@ import { API_BASE } from "./utils/apiBase";
 import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
+import { MeetingRoomView, type MeetingRoom } from "./views/MeetingRoomView";
 import { useRoomState } from "./guest/useRoomState";
 import { entryFor } from "./utils/entry";
 import { RoomOverlay } from "./guest/RoomOverlay";
@@ -72,7 +73,12 @@ function Screen() {
 
   const landing = useLiveData(wantsPair ? null : () => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
   const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"].includes(view ?? "");
-  const needsCode = !wantsPair && !wantsHome && view !== "page" && !preview &&
+  const meeting = useLiveData(view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/meeting`) : null, 15_000, [view, roomFromUrl]);
+  const meetingCode = useLiveData(
+    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`) : null, 60_000,
+    // Another event has another code.
+    [roomFromUrl, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
+  const needsCode = view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
     !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
@@ -83,7 +89,7 @@ function Screen() {
   );
   const guest = useLiveData(
     // The console preview must never show a real guest's name.
-    wantsPair || preview ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
+    wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
     15_000,
     [roomFromUrl, wantsPair, preview], undefined, true,
   );
@@ -128,6 +134,11 @@ function Screen() {
 
   if (wantsPair) {
     return <PairDeviceView />;
+  }
+
+  if (view === "meeting") {
+    if (!landingPageData || !meeting.data) return <ConnectingScreen connecting={connecting || meeting.failing} label="Loading this room…" />;
+    return <MeetingRoomView key={meeting.data.on?.startsAt} landing={landingPageData} room={meeting.data} code={meetingCode.data?.pairingCode ?? null} failing={meetingCode.failing} />;
   }
 
   if (view === "page") {

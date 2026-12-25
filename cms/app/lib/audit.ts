@@ -14,7 +14,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/fleet\/hotels\/portfolio\/units$/, "Added a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/move$/, "Moved hotels in the organisation"],
   [/^\/fleet\/hotels\/([^/]+)\/rotate$/, "Replaced the reporting key of $1"], [/^\/fleet\/hotels\/([^/]+)\/revoke$/, "Revoked the reporting key of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/brand$/, "Changed where $1 belongs"], [/^\/fleet\/hotels$/, "Registered a hotel"],
-  [/^\/admin\/films/, "+ a film"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
+  [/^\/meeting-rooms\/([^/]+)$/, "Changed whether $1 is a meeting room"], [/^\/admin\/films/, "+ a film"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
   [/^\/screens\/[^/]+\/code/, "Made a code for a lobby screen"], [/^\/screens/, "+ a lobby screen"], [/^\/screen-shows/, "+ a lobby show"], [/^\/screen-alert/, "Changed the urgent message on lobby screens"],
   [/^\/device-tasks/, "+ a waiting TV action"], [/^\/hotel-time/, "Changed the hotel’s time zone"],
   [/^\/auth\/login$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],

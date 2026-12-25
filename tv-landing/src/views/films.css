@@ -14,6 +14,6 @@
 .film-facts, .film-terms { font-weight: 500; }
 .film-problem { padding: .7em 1em; border-radius: 8px; background: #7a1f1f; color: #fff; }
 .film-actions { display: flex; flex-wrap: wrap; gap: 1vw; margin-top: 3vh; }
-.film-actions button { min-height: 56px; padding: .6em 1.4em; border: 2px solid currentColor; border-radius: 10px; background: none; color: inherit; font: 600 clamp(16px, 1.25vw, 27px)/1.2 inherit; font-family: inherit; cursor: pointer; }
+.film-actions button { min-height: 56px; padding: .6em 1.4em; border: 2px solid currentColor; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: clamp(16px, 1.25vw, 27px); font-weight: 600; cursor: pointer; }
 .film-actions button:first-child { background: #fff; border-color: #fff; color: #181425; }
 @media (max-width: 640px) { .film-one { grid-template-columns: 1fr; } .film-one img, .film-one .film-blank { max-width: 180px; } }

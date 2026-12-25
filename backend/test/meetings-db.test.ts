@@ -13,7 +13,7 @@ describe.skipIf(!url)("meetings and events on PostgreSQL", () => {
   const tag = "M" + Date.now().toString(36).toUpperCase(), iso = (min: number) => new Date(T + min * MIN).toISOString();
   const req = (method: string, path: string, payload?: object, headers = desk) => t.app.inject({ method: method as "GET", url: "/api/meetings" + path, headers, payload });
   const event = (o: object = {}) => ({ title: tag + " Summit", place: "Ballroom", startsAt: iso(60), endsAt: iso(180), openMinutes: 30, planId, areaIds: [area], devices: 200, onScreens: true, ...o });
-  const wipe = async () => { await db.meeting.deleteMany(); await db.wifiSession.deleteMany({ where: { planId } }); await db.wifiCode.deleteMany({ where: { planId } }); };
+  const wipe = async () => { await db.meeting.deleteMany({ where: { title: { startsWith: tag } } }); await db.wifiSession.deleteMany({ where: { planId } }); await db.wifiCode.deleteMany({ where: { planId } }); };
   beforeAll(async () => {
     expect(["127.0.0.1", "localhost"]).toContain(new URL(url!).hostname);
     db = new PrismaClient({ datasourceUrl: url });
@@ -37,7 +37,7 @@ describe.skipIf(!url)("meetings and events on PostgreSQL", () => {
     const code = (await t.app.wifi.findCode("SUMMIT2027"))!, plan = (await t.app.wifi.getPlan(planId))!;
     expect([29, 31, 179, 181].map((m) => codeStatus(code, plan, new Date(T + m * MIN)))).toEqual(["unused", "active", "active", "expired"]);
     expect((await req("POST", "", event({ code: "SUMMIT2027" }))).statusCode).toBe(409);
-    expect(await db.meeting.count()).toBe(1);
+    expect(await db.meeting.count({ where: { title: { startsWith: tag } } })).toBe(1);
   });
   it("makes a code when none is given, and refuses what can't work", async () => {
     expect((await req("POST", "", event())).json().code).toMatch(/^[A-Z0-9]{6,}$/);

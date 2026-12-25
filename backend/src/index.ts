@@ -54,6 +54,7 @@ import { readAvailability, registerAvailability, type EquipmentDays } from "./av
 import { uptimeSample, type Uptime } from "./fleet/uptime.js";
 import { registerReports } from "./reports.js";
 import { registerMeetings } from "./meetings.js";
+import { registerMeetingCasting } from "./meeting-casting.js";
 import { registerEmergency } from "./emergency.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
@@ -284,7 +285,8 @@ app.put(
 );
 
 registerCastingInsights(app,prisma);
-registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber });
+const meetingRooms = registerMeetingCasting(app, prisma);
+registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber, gate: meetingRooms.gate });
 
 app.post(
   "/api/rooms/:roomNumber/end-session",
@@ -434,7 +436,7 @@ registerLocalInfoRoutes(app);
 registerHotelTime(app, prisma);
 registerScreens(app, prisma);
 registerEmergency(app, prisma);
-registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lines: { tests: { down: number | null }[] }[] }).lines);
+registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lines: { tests: { down: number | null }[] }[] }).lines, undefined, () => meetingRooms.sync());
 const currency = async () => (await portalSettings(app)).currency;
 const roomDevices = registerTablets(app, prisma, currency);
 registerTvPairing(app, prisma);
@@ -1190,6 +1192,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       hotelEvents.start();
       automation.start();
       trafficHistory.start();
+      meetingRooms.start();
     }
   })
   .catch((err) => {
