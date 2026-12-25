@@ -30,7 +30,7 @@ export function Updates({ tree, showHotel }: { tree: Tree | null | undefined; sh
     work("");
   };
   const versions = data ? Object.entries(data.running).sort((a, b) => b[1] - a[1]) : [];
-  return <><header className="cx-head"><h1>System updates</h1><p>Send a release to a few hotels first. The rest follow once those have run it without trouble. Each hotel downloads by day and restarts between 02:00 and 05:00 by its own clock. A device that doesn’t come up well goes back to its earlier release by itself, and that stops the release here.</p></header>
+  return <><header className="cx-head"><h1>System updates</h1><p>Send a release to a few hotels first. The rest follow once those have run it without trouble. Each hotel downloads it at once and restarts between 02:00 and 05:00 by its own clock. A device that doesn’t come up well goes back to its earlier release by itself, and that stops the release here.</p></header>
     {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
     <Panel title="Releases" note={versions.length ? "Running now: " + versions.map(([v, n]) => `${v === "unknown" ? "not reported" : v} at ${plural(n)}`).join(", ") + "." : undefined}
       action={<button type="button" className="btn btn-primary btn-sm" disabled={!data || !index} onClick={() => add(true)}>Add release</button>}>

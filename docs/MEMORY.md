@@ -6,7 +6,8 @@ Last updated: 2026-12-26
 
 ## Current state
 
-- Branch `any-line` (on top of `linked-services`) adds [PPPoE and automatic internet lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub [a chosen version for each TV model](FLEET.md) and threats per hotel. One hub migration. It needs a new appliance image.
+- Branch `steady-rollout` (on top of `any-line`) adds [system updates from the hub](FLEET.md#system-updates), to a few hotels first and with a way back, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). Migrate the hub first. It needs a new appliance image. No whole release has been sent to a real appliance.
+- PR #39, branch `any-line` (on top of `linked-services`) adds [PPPoE and automatic internet lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub [a chosen version for each TV model](FLEET.md) and threats per hotel. One hub migration. It needs a new appliance image.
 - Branch `linked-services` adds [switches on each network, and a check that follows a network to its area, page and codes](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), [a brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's whole controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). Migrate hotel databases first. Remote access is off until the hotel sets `FLEET_CONSOLE_ENABLED=1`, and the hub and hotel need the same version. It needs a new appliance image.
 - PR #38 (`live-operations`, merged) rebuilt the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
 - PR #37 (`paired-devices`, merged) added [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
@@ -59,6 +60,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- The hub refuses usage readings older than ten minutes. A test that stamps them at the start of the hour fails for most of every hour.
+- `hotel-update` runs in a sandbox that lets it write only to `/run`, `/boot/efi`, `/srv/casting` and its own folder. If `casting-install-update` needs another place, change `hotel-update.service` and run `os-image/tests/update/run.sh`.
+- A settings file deleted by hand comes back from its `.old` copy. Delete both.
 - The cause rules are in `backend/src/investigate.ts`. Only kinds listed in `SHARED` in `fleet/causes.ts` are joined across hotels, so add a new kind there if two hotels can share it.
 - FFmpeg waits up to ten seconds for a sound track that falls silent, and the picture stops with it. `iptv-hls` limits that with `-max_interleave_delta`, and only maps tracks the channel check really heard.
 - Passkeys store the address they were made on. Changing the hub's public name means adding them again.

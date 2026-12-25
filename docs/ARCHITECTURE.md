@@ -35,13 +35,14 @@ Guest phone / TV / iPad          Staff browser
 | `pms-service` | Host | Fastify 5 | PMS adapters |
 | `headend-service` | Host | Fastify 5, DVBlast | [Tuners, channel scan, backup sources and output to the TVs](HEADEND.md) |
 | `hotel-pair` | Host, root | Python 3, WireGuard, PostgreSQL replication | [Spare device: hears the other one, copies the data, takes over](SITE_CONTINUITY.md#a-spare-device). Lives in `os-image` |
+| `hotel-update` | Host, root, sandboxed | Python 3, RAUC | [Downloads, installs and restarts into a release the hub chose](FLEET.md#system-updates). Lives in `os-image` |
 | `hotel-multicast` | Host, two root powers | Python 3 | [IGMP querier and proxy for TV channels](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). Lives in `os-image` |
 | `iptv-probe` | Host | Fastify 5 | Channel signal checks |
 | `iptv-hls` | Host | Fastify 5, FFmpeg | Multicast to HLS, conversion, failover |
 | `os-image` | Build | Debian live-build, RAUC | Appliance image, watchdog, recovery |
 | `ipad` | iPad | Swift | Locked-down shell around `/tablet` |
 
-All services are TypeScript on Node, except `hotel-multicast`, `hotel-pair` and the monitoring scripts, which are Python. The folders are independent npm projects with their own lockfiles.
+All services are TypeScript on Node, except `hotel-multicast`, `hotel-pair`, `hotel-update` and the monitoring scripts, which are Python. The folders are independent npm projects with their own lockfiles.
 
 ## Key decisions
 

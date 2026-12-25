@@ -306,6 +306,10 @@ Then start the backend with `SECURITY_SERVICE_URL=http://host.docker.internal:43
 
 What it does and how to run it without hardware: [DEVICE_STATUS.md](DEVICE_STATUS.md).
 
+### System updates (`hotel-update`)
+
+`bash os-image/tests/update/run.sh` runs the update service in a container with a real systemd: a wrong file, a full download with a real signature, a stopped release and the restart. It takes about 20 seconds after the first build and also runs in CI.
+
 ## 5. The appliance OS image (`os-image/`)
 
 To try it on a spare computer from a USB drive, follow [USB_TEST.md](USB_TEST.md).

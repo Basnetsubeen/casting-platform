@@ -33,6 +33,17 @@ Use the MAC address for TVs. Enter the one for the connection the TV will use, b
 | A TV updates its firmware | New version saved and logged, where the TV reports it |
 | A listed or moved Cast device is online | The room's casting address follows it. If two devices could match, or the old receiver is still there, staff decide |
 
+## A TV in the wrong room
+
+When a TV is plugged in at another room than it is set up for, guests cast to the wrong TV. The home page then names it, and **Rooms and devices → Device setup** asks which is right. **Change to room 1207** moves the TV in the console. **Room 1205 is right** never asks again for that socket. Putting the TV back clears the line by itself.
+
+It needs [the hotel's switches](CONSOLE.md#switches-and-access-points) to be watched, and knows the room of a socket in two ways:
+
+- The text of the socket in the switch, such as `Room 1207`, or `1207-TV` when 1207 is a room with a device. This works at once.
+- Otherwise it learns: a socket that served one room for three days belongs to that room.
+
+Two checks, five minutes apart, have to agree. It says nothing about a device on Wi-Fi, a socket with more than four devices, a socket that leads to an access point or another switch, or a socket two rooms share. A new TV put on the socket of a room that has never had a device is not noticed, unless the switch names the room.
+
 ## What each brand reports
 
 | Device | Brand and model | Firmware | Serial |

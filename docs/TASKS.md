@@ -4,8 +4,9 @@ Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [x] `any-line` (on top of `linked-services`): [PPPoE and automatic lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze or crash](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub a chosen version for each TV model and threats per hotel. Update the hub first (one migration)
-- [x] `linked-services`: [switches on each network](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), a check that follows each network to its area, page and codes, [a sign-in page run by the brand](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). One migration and a new appliance image
+- [x] `steady-rollout` (on top of `any-line`): [system updates from the hub](FLEET.md#system-updates) to a few hotels first, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). One hub migration, `20261231100000_releases`. Needs a new appliance image
+- [x] `any-line` (PR #39, open, on top of `linked-services`): [PPPoE and automatic lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze or crash](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub a chosen version for each TV model and threats per hotel. Update the hub first (one migration)
+- [x] `linked-services` (part of PR #39): [switches on each network](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), a check that follows each network to its area, page and codes, [a sign-in page run by the brand](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). One migration and a new appliance image
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
 - [x] `lag-igmp` (PR #33, merged): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
 - [x] `deep-platform` (PR #34, merged; its image passed the boot test on 2026-12-25): [incidents, categories, threat lists, hidden data and floods](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), lines chosen by quality, [earlier programmes](CONSOLE.md#earlier-programmes), [an emergency message](CONSOLE.md#emergency-message), and [casting quality and tests](CONSOLE.md#casting-quality-and-tests). No migration. Needs a new appliance image
@@ -18,6 +19,8 @@ PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Send one release from a hub to two real A/B appliances, then a broken one, and watch it go back
+- [ ] Swap two TVs at a hotel whose switches are watched, and check that both are named
 - [ ] Try a real PPPoE line and a real 4G router as backup, and pull each cable during a call
 - [ ] Check that the chosen computer has a hardware watchdog (**System → Ports, light and console**)
 - [ ] Pull the plug of a real appliance during a save, a few times, and check it starts by itself when power returns
@@ -54,8 +57,8 @@ PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Build the iPad app in Xcode. The new code was only checked for syntax
 - [ ] Add expected devices from the hub
 - [x] Show the switch port of each device (`network-equipment`)
-- [ ] Warn when a TV is in the wrong room
-- [ ] Firmware targets for each model, with a list of devices that are behind
+- [x] Warn when a TV is in the wrong room (`steady-rollout`)
+- [x] Firmware targets for each model, with a list of devices that are behind (`any-line`)
 - [ ] Device certificates (802.1X), so a copied MAC address is not enough
 
 ## Security gateway
@@ -67,7 +70,7 @@ PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Measure upload limits and fair sharing on the test unit. Docker on a Mac lacks the kernel parts
 - [ ] Run a speed test on a gateway with two real internet lines
 - [ ] Send an alert rule to a real Slack, Teams and mail server
-- [ ] Security totals for each hotel on the hub
+- [x] Security totals for each hotel on the hub (`any-line`)
 - [x] Send threat reports to a central log system (`console-design`)
 - [ ] Try log export against a real TLS log server
 - [ ] Measure SSL inspection on the test unit, and try it with real staff laptops and phones
@@ -81,7 +84,7 @@ PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Boot a spare computer from USB with [USB_TEST.md](USB_TEST.md)
 - [ ] Try a real status light, serial cable and button
 - [ ] Find a manufacturer with the list under [Our own case](HARDWARE.md#our-own-case)
-- [ ] Use a hardware watchdog, so a frozen device restarts by itself
+- [x] Use a hardware watchdog, so a frozen device restarts by itself (`any-line`)
 - [x] Show each hotel's status light on the hub (`fleet-ai`)
 
 ## Consoles by product
@@ -141,7 +144,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
 - [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
 - [x] A choice of line per app for guests (`network-equipment`)
-- [ ] A mobile or Wi-Fi hotspot as backup internet
+- [ ] A mobile or Wi-Fi hotspot as backup internet. A 4G router on a port works since `any-line`; a phone or USB modem does not
 - [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
 - [x] Port forwarding with more than one internet line (`product-console`)
 - [x] One-to-one address mapping (`advanced-platform`)
