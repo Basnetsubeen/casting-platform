@@ -20,8 +20,8 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
   const rules = (network && policy.networks[network.id]) || NONE;
   const editRules = (change: Partial<Rules>) => edit({ networks: { ...policy.networks, [network.id]: { ...rules, ...change } } });
   const groups = [...new Set(status.catalog.map((a) => a.group))];
-  const isolate = (t: Threat) => confirm(`Isolate ${t.device.ip} for one hour? It loses the internet and every other hotel network.`)
-    && act(() => call("/api/security/isolate", "POST", { ...(t.device.mac ? { mac: t.device.mac } : {}), ip: t.device.ip, minutes: 60 }));
+  const isolate = (t: Threat) => confirm(`Isolate ${t.device.ip} until someone lets it back in? It loses the internet and every hotel network.`)
+    && act(() => call("/api/security/isolate", "POST", { ...(t.device.mac ? { mac: t.device.mac } : {}), ip: t.device.ip, minutes: null }));
   const ignore = (t: Threat) => confirm(`Stop checking for “${t.title}” on every network?`) && now((p) => ({ ignored: [...p.ignored, t.sid] }));
 
   // Head office's rules are enforced already. Say so, or staff can't tell why something is blocked.

@@ -53,7 +53,7 @@ export default function Incidents() {
       <h3 className="in-head">What to do</h3>
       <ol className="in-steps">{STEPS[one.advice].map((s) => <li key={s}>{s}</li>)}</ol>
       <div className="cx-actions">
-        <button type="button" className="btn btn-primary" disabled={busy || !!isolated(one)} onClick={() => confirm(`Isolate ${one.device.ip} for one hour? It loses the internet and every other hotel network.`) && void act("POST", "/api/security/isolate", { ...(one.device.mac ? { mac: one.device.mac } : {}), ip: one.device.ip, minutes: 60 }, "Isolated for one hour.")}>{isolated(one) ? "Isolated" : "Isolate for one hour"}</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !!isolated(one)} onClick={() => confirm(`Isolate ${one.device.ip} until someone lets it back in? It loses the internet and every hotel network.`) && void act("POST", "/api/security/isolate", { ...(one.device.mac ? { mac: one.device.mac } : {}), ip: one.device.ip, minutes: null }, "Cut off. It stays under Review until someone lets it back in.")}>{isolated(one) ? "Isolated" : "Isolate for one hour"}</button>
         {one.state === "closed" && <button type="button" className="btn" disabled={busy} onClick={() => void act("PUT", "/api/security/incidents/" + one.id, { closed: false }, "Opened again.")}>Open again</button>}
       </div>
       {one.state === "open" && <form className="in-close" onSubmit={(e) => { e.preventDefault(); void act("PUT", "/api/security/incidents/" + one.id, { closed: true, note: why }, "Closed."); }}>

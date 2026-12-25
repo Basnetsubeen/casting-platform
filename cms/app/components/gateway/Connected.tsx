@@ -21,7 +21,7 @@ type Sort = "unknown" | "hotel" | "guest";
 type Row = { key: string; mac: string; address: string; net: string; active: boolean; sort: Sort; name: string; about: string; rate: { down: number; up: number } | null; until: boolean; named: boolean };
 const KINDS: Record<string, string> = { tv: "TV", "cast-dongle": "Chromecast", stb: "TV box" };
 const FILTER: Record<"all" | Sort, string> = { all: "All", unknown: "Not recognised", hotel: "Hotel devices", guest: "Guest devices" };
-const PAGE = 100, HOUR = 60;
+const PAGE = 100;
 /** Phones and laptops make up an address like this for privacy, and change it. */
 const madeUp = (mac: string) => (parseInt(mac.slice(0, 2), 16) & 2) === 2;
 
@@ -60,8 +60,8 @@ function Devices() {
     again((n) => n + 1); setBusy(false);
   };
   const post = (path: string, body: object) => api(token!, path, { method: "POST", body });
-  const isolate = (which: Row[]) => confirm(`Cut ${which.length === 1 ? which[0].address : which.length + " devices"} off for one hour? ${which.length === 1 ? "It loses" : "They lose"} the internet and every other hotel network.`)
-    && void run(async () => { for (const r of which) await post("/api/security/isolate", { mac: r.mac, ip: r.address, minutes: HOUR }); }, which.length === 1 ? "Cut off for one hour." : `${which.length} devices cut off for one hour.`);
+  const isolate = (which: Row[]) => confirm(`Cut ${which.length === 1 ? which[0].address : which.length + " devices"} off until someone lets ${which.length === 1 ? "it" : "them"} back in? ${which.length === 1 ? "It loses" : "They lose"} the internet and every hotel network.`)
+    && void run(async () => { for (const r of which) await post("/api/security/isolate", { mac: r.mac, ip: r.address, minutes: null }); }, which.length === 1 ? "Cut off." : `${which.length} devices cut off.`);
   const open = (r: Row) => { edit(r); setName(r.named ? r.name : ""); say(undefined); };
   const recognised = chosen.filter((r) => r.sort === "unknown");
   return <>

@@ -7,12 +7,15 @@ Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
 - [x] `lag-igmp` (PR #33, merged): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
 - [x] `deep-platform` (PR #34, merged; its image passed the boot test on 2026-12-25): [incidents, categories, threat lists, hidden data and floods](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), lines chosen by quality, [earlier programmes](CONSOLE.md#earlier-programmes), [an emergency message](CONSOLE.md#emergency-message), and [casting quality and tests](CONSOLE.md#casting-quality-and-tests). No migration. Needs a new appliance image
-- [ ] `pro-platform`: [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and your own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and [complete backups](SITE_CONTINUITY.md#a-spare-device). Two migrations and a new appliance image
+- [ ] `auto-defence`: [Review](CONSOLE.md#review), [automatic holds and approval of new devices](SECURITY_GATEWAY.md#automatic-holds-and-review), held staff sign-ins, casting repairs, and TV channels that hide themselves or refuse another sender. One migration and a new appliance image
+- [x] `pro-platform` (PR #35, merged; its image passed the boot test on 2026-12-25): [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and your own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and [complete backups](SITE_CONTINUITY.md#a-spare-device). Two migrations and a new appliance image
 
-PRs #1 to #34 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
+PRs #1 to #35 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
 ## Before deploying
 
+- [ ] Run **Automatic actions** at one hotel for two weeks before turning them on elsewhere, and count the devices cut off by mistake
+- [ ] Try the sender check with a real headend and switch, and a hold with a real phone, TV and Chromecast
 - [ ] Rebuild the containers and apply the new migrations
 - [ ] Set `JWT_SECRET` to a random value of at least 32 characters if it is still the example value
 - [ ] Check that the hub's HTTPS proxy sets `X-Forwarded-For`
