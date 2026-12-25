@@ -614,7 +614,8 @@
 .fleet .fl-btn { min-height: 36px; padding-block: 5px; font-size: 14px; font-weight: 550; }
 .fleet .fl-btn:not(.fl-primary) { text-decoration: none; }
 @media (pointer: coarse), (max-width: 1000px) { .fleet .fl-btn { min-height: 44px; } }
-.dt-main .fl-scroll :is(th, td) { padding: 6px 10px; font-size: 13.5px; }
+.dt-main .fl-scroll :is(th, td) { padding: 6px 7px; font-size: 13.5px; }
+.dt-main .fl-scroll tr.fl-row > td:first-child { min-width: 168px; }
 .dt-main .fl-scroll th { padding-block: 9px; font-size: 13px; }
 .dt-main .fl-scroll :is(th, td):first-child { padding-left: 16px; }
 .dt-main .fl-scroll tr.fl-row > td { padding-block: 7px; }

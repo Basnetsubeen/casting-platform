@@ -191,3 +191,5 @@
   min-height: 46px;
   border-radius: 5px;
 }
+/* Nothing a person must read goes below 12px. */
+:where(.console) small { font-size: max(12px, 0.85em); }
