@@ -10,14 +10,15 @@ import Drawer from "../Drawer";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, Num, Open, Panel, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 import { useLiveSecurity } from "./Policies";
+import Tunnels from "./Tunnels";
 
 type Keys = { privateKey: string; publicKey: string; gatewayKey: string };
 const START: VpnPlan = { port: 51821, subnet: "10.99.0.0/24", staff: [], sites: [] };
 
 export default function Vpn() {
-  return <WithPlan>{() => <VpnPage />}</WithPlan>;
+  return <WithPlan>{() => <><VpnPage /><Tunnels /></>}</WithPlan>;
 }
-function Access({ nets, value, onChange }: { nets: Net[]; value: string[]; onChange: (v: string[]) => void }) {
+export function Access({ nets, value, onChange }: { nets: Net[]; value: string[]; onChange: (v: string[]) => void }) {
   return <fieldset className="span-2 cx-plain"><legend className="cx-label">Can reach</legend>
     {nets.map((n) => <Tick key={n.id} label={n.name + ", " + n.subnet} checked={value.includes(n.id)} onChange={(on) => onChange(on ? [...value, n.id] : value.filter((v) => v !== n.id))} />)}</fieldset>;
 }
@@ -28,7 +29,7 @@ function VpnPage() {
   const staff = useEditing<number>(), sites = useEditing<number>(), setup = useEditing<true>();
   const [adding, setAdding] = useState(false), [gatewayKey, setGatewayKey] = useState(""), [error, setError] = useState("");
   const d = plan!, vpn = d.vpn;
-  if (!vpn) return <Panel title="VPN is off"><div className="empty"><p>Staff can reach the hotel’s systems from outside, and hotels can be linked, over an encrypted WireGuard tunnel.</p>
+  if (!vpn) return <Panel title="WireGuard is off"><div className="empty"><p>Staff can reach the hotel’s systems from outside, and hotels can be linked, over an encrypted WireGuard tunnel.</p>
     <button type="button" className="btn btn-primary" disabled={locked} onClick={() => update((x) => { x.vpn = structuredClone(START); })}>Set up VPN</button></div></Panel>;
   const seen = (key: string) => {
     if (!state!.config.vpn || ![...state!.config.vpn.staff, ...state!.config.vpn.sites].some((p) => p.publicKey === key)) return <span className="muted">Not applied</span>;

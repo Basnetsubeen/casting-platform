@@ -1,6 +1,6 @@
 import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
 import { trunkDevice } from "../bonds.js";
-import { MANAGEMENT_SUBNET, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
+import { MANAGEMENT_SUBNET, ipsecName, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
   filename: string;
@@ -139,6 +139,13 @@ function vpnFiles({ vpn }: PortsConfig): NetworkdFile[] {
   ];
 }
 
+/** One interface for each link, so routes and firewall rules name it like any other. */
+const tunnelFiles = ({ tunnels = [] }: PortsConfig): NetworkdFile[] =>
+  tunnels.flatMap((t) => [
+    { filename: `35-${ipsecName(t.id)}.netdev`, content: ["[NetDev]", "Name=" + ipsecName(t.id), "Kind=xfrm", "MTUBytes=1400", "", "[Xfrm]", "InterfaceId=" + (1000 + t.id), "Independent=yes", ""].join("\n") },
+    { filename: `35-${ipsecName(t.id)}.network`, content: ["[Match]", "Name=" + ipsecName(t.id), "", "[Network]", "LinkLocalAddressing=no", "IPForward=ipv4", ...t.networks.flatMap((v) => ["", "[Route]", "Destination=" + v, "Scope=link"]), ""].join("\n") },
+  ]);
+
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
   const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
   if (config.version === 2)
@@ -240,7 +247,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "Metric=" + route.metric,
           );
       return [{ filename: "10-" + name + ".network", content: [...lines, ""].join("\n") }, ...files];
-    }), ...vpnFiles(config)];
+    }), ...vpnFiles(config), ...tunnelFiles(config)];
   const files: NetworkdFile[] = [];
 
   for (const port of config.ports) {

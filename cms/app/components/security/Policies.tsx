@@ -4,11 +4,11 @@ import { useState } from "react";
 import { usePoll } from "../console/bits";
 import { useRating } from "./Rating";
 import { ArrowDown, ArrowUp, Plus } from "lucide-react";
-import { bytes, decide, lines, lineName, nameOf, networksOf, serviceText, type Plan, type Rule, type Service } from "../../lib/gateway";
+import { bytes, decide, lines, lineName, nameOf, networksOf, serviceText, type Plan, type Rule, type Service, type TunnelState } from "../../lib/gateway";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 
-export type LiveSecurity = { policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null };
+export type LiveSecurity = { policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null; tunnels?: TunnelState[] | null };
 /** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
 export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
 

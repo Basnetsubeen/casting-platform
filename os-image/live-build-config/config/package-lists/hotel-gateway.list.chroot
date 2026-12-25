@@ -101,3 +101,8 @@ libtss2-rc0
 libtss2-tcti-device0
 certbot
 openssl
+
+# IPsec links to other makers' firewalls
+charon-systemd
+strongswan-swanctl
+libstrongswan-standard-plugins

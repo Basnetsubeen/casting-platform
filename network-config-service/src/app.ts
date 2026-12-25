@@ -7,6 +7,7 @@ import { reach, reachSchema, ReachError } from "./reach.js";
 import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
 import { LineLog, type LineOptions } from "./lines.js";
 import { speedTest } from "./speed.js";
+import { saveTunnelKey, tunnels } from "./ipsec.js";
 import { ensureVpnKey, newKeys, peers } from "./vpn.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
@@ -143,12 +144,18 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   app.get("/tables", () => tables(runner));
   // null means "could not be read", never "no traffic".
   app.get("/live", async () => {
-    if (options.gateway?.simulation) return { policies: null, peers: null };
-    const [policies, connected] = await Promise.all([policyHits(runner), peers(runner)]);
-    return { policies, peers: connected };
+    if (options.gateway?.simulation) return { policies: null, peers: null, tunnels: null };
+    const [policies, connected, links] = await Promise.all([policyHits(runner), peers(runner), loadPortsConfig(options.paths.portsConfigPath).then((c) => tunnels(runner, c))]);
+    return { policies, peers: connected, tunnels: links };
   });
   // The private half is returned once for the person's own device and kept nowhere.
   app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));
+  // One that was made here is shown once, for the other firewall. One that was typed in is never sent back.
+  app.post("/tunnel-key", async (req, reply) => {
+    const parsed = z.object({ secret: z.string().regex(/^[\x21-\x7e]{16,128}$/).optional() }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.badRequest("Use 16 to 128 letters, numbers or symbols, without spaces.");
+    return serial(() => saveTunnelKey(parsed.data.secret, options.gateway?.tunnelKeysPath));
+  });
   app.post("/lookup", async (req, reply) => {
     const parsed = lookupSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Enter a full name such as example.com.");

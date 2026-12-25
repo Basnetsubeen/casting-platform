@@ -35,6 +35,8 @@ export const host = z
     /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/,
     "Use a full lower-case name such as login.example.com",
   );
+/** Goes into strongSwan's settings as it is, so only plain characters. */
+const ikeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9@._-]{0,99}$/, "Use letters, numbers, dots and @ for an ID");
 const listName = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, "Use a name beginning with a letter, up to 32 characters");
@@ -230,6 +232,23 @@ const schema = z
           .max(50),
       })
       .strict()
+      .optional(),
+    tunnels: z
+      .array(
+        z
+          .object({
+            id: z.number().int().min(1).max(50),
+            name: label,
+            remote: z.union([ip, host], { error: "Enter the other side's address or full name" }).optional(),
+            theirId: ikeId.optional(),
+            ourId: ikeId.optional(),
+            key: z.string().regex(/^[a-f0-9]{32}$/, "Enter or create a shared key"),
+            networks: z.array(net).min(1, "Enter at least one of their networks").max(32),
+            access: z.array(network).min(1, "Choose at least one network here").max(32),
+          })
+          .strict(),
+      )
+      .max(50)
       .optional(),
   })
   .strict();
@@ -588,22 +607,34 @@ export function checkPlan(c: PortsConfig): string[] {
     if (problem) fail(problem);
     if (!rule.off) once("policy " + [rule.from, rule.to, rule.protocol, rule.port ?? "", rule.portEnd ?? "", rule.sourceList ?? "*", rule.destinationList ?? "*"].join(" "));
   }
+  /** Other places' networks. No two may share addresses, whichever kind of link they use. */
+  const areas: { start: number; end: number; label: string }[] = [...segments];
+  const beyond = (s: { name: string; networks: string[]; access: string[] }, fail: (msg: string) => void) => {
+    for (const cidr of s.networks) {
+      const r = range(cidr);
+      if (!r.valid || r.start !== r.value || r.bits < 8) fail(s.name + " · Enter networks such as 172.20.0.0/16");
+      const clash = areas.find((a) => r.start <= a.end && r.end >= a.start);
+      if (clash) fail(s.name + " · " + cidr + " overlaps " + clash.label + ". Two sites can't share the same addresses");
+      areas.push({ ...r, label: s.name });
+    }
+  };
+  const opens = (p: { name: string; access: string[] }, fail: (msg: string) => void) => {
+    for (const id of p.access) {
+      const target = find(id);
+      if (!target) fail(p.name + " · Choose networks that exist");
+      else if (target.role === "HOTSPOT") fail(p.name + " · A VPN can't open the guest network");
+    }
+  };
   if (vpn) {
     const fail = (msg: string) => errors.push("VPN · " + msg);
     if (vpn.port === SUPPORT_PORT) fail("Port 51820 is used for engineer support. Choose another");
     const own = range(vpn.subnet);
     if (!own.valid || own.start !== own.value || own.bits < 16 || own.bits > 29) fail("Use a network address with prefix /16 to /29");
-    const areas = [...segments, { ...own, label: "the VPN" }];
+    areas.push({ ...own, label: "the VPN" });
     if (segments.some((s) => own.start <= s.end && own.end >= s.start)) fail(vpn.subnet + " overlaps a hotel network");
     for (const s of vpn.sites) {
       once("VPN key " + s.publicKey);
-      for (const cidr of s.networks) {
-        const r = range(cidr);
-        if (!r.valid || r.start !== r.value || r.bits < 8) fail(s.name + " · Enter networks such as 172.20.0.0/16");
-        const clash = areas.find((a) => r.start <= a.end && r.end >= a.start);
-        if (clash) fail(s.name + " · " + cidr + " overlaps " + clash.label + ". Two hotels can't share the same addresses");
-        areas.push({ ...r, label: s.name });
-      }
+      beyond(s, fail);
     }
     for (const p of vpn.staff) {
       once("VPN key " + p.publicKey);
@@ -611,12 +642,16 @@ export function checkPlan(c: PortsConfig): string[] {
       const n = numberOf(p.address);
       if (n <= own.start + 1 || n >= own.end) fail(p.name + " · Choose an address inside " + vpn.subnet);
     }
-    for (const p of [...vpn.staff, ...vpn.sites])
-      for (const id of p.access) {
-        const target = find(id);
-        if (!target) fail(p.name + " · Choose networks that exist");
-        else if (target.role === "HOTSPOT") fail(p.name + " · A VPN can't open the guest network");
-      }
+    for (const p of [...vpn.staff, ...vpn.sites]) opens(p, fail);
+  }
+  for (const t of parsed.data.tunnels ?? []) {
+    const fail = (msg: string) => errors.push("IPsec link · " + msg);
+    once("IPsec link number " + t.id);
+    // Keys are looked up by who calls, so two links can't answer to the same name.
+    once("IPsec link to " + (t.theirId ?? t.remote));
+    if (!t.remote && !t.theirId) fail(t.name + " · Enter their ID, because their address isn't known");
+    beyond(t, fail);
+    opens(t, fail);
   }
   return errors;
 }
