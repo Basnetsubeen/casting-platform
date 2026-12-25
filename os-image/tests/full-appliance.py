@@ -155,6 +155,10 @@ def health():
         else:
             assert "<html" in content.lower()
         print("PASS", url, flush=True)
+    # A missing file comes back as the TV page, so the type is what proves the clip is there.
+    kind = run("curl", "-fsS", "--max-time", "30", "-o", "/dev/null", "-w", "%{content_type}", "http://127.0.0.1:5173/cast-test.mp4")
+    assert kind == "video/mp4", kind
+    print("PASS", "casting test clip", flush=True)
 
 
 def authenticated_api():
