@@ -1,3 +1,7 @@
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { QRCodeSVG } from "qrcode.react";
+import { joinCode } from "../../lib/meetings";
 import { duration, type CodeRow } from "./shared";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -22,14 +26,25 @@ function printPage(html: string) {
   win.print();
 }
 
+/** Drawn off screen, then copied into the page that is printed. */
+function qr(value: string) {
+  const box = document.createElement("div"), root = createRoot(box);
+  flushSync(() => root.render(<QRCodeSVG value={value} level="M" />));
+  const drawing = box.innerHTML;
+  root.unmount();
+  return drawing;
+}
+
 /** Prints one card per code, two columns on A4. */
-export function printCards(codes: CodeRow[], info: { hotelName: string; networkName: string }, planMinutes: Map<string, number>) {
+export function printCards(codes: CodeRow[], info: { hotelName: string; networkName: string; join?: string | null }, planMinutes: Map<string, number>) {
+  const name = info.join || info.networkName;
   const cards = codes
     .map(
       (c) => `<div class="card">
   <div class="hotel">${esc(info.hotelName)}</div>
-  ${info.networkName ? `<div class="row"><span>Wi-Fi</span><b>${esc(info.networkName)}</b></div>` : ""}
-  <div class="row"><span>Access code</span></div>
+  ${name ? `<div class="row"><span>Wi-Fi</span><b>${esc(name)}</b></div>` : ""}
+  ${info.join && c.code.length >= 8 ? qr(joinCode(info.join, c.code)) : ""}
+  <div class="row"><span>${info.join && c.code.length >= 8 ? "Wi-Fi password" : "Access code"}</span></div>
   <div class="code">${esc(c.code)}</div>
   <div class="small">${esc(validity(c, planMinutes.get(c.planId)))}</div>
 </div>`,
@@ -41,6 +56,7 @@ body { margin: 0; font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; c
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
 .card { border: 1px dashed #999; border-radius: 3mm; padding: 6mm; break-inside: avoid; }
 .hotel { font-size: 16px; font-weight: 600; margin-bottom: 4mm; }
+.card svg { float: right; width: 26mm; height: 26mm; }
 .row { display: flex; gap: 8px; color: #444; }
 .row b { color: #111; font-weight: 500; }
 .code { font: 600 26px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.12em; margin: 2mm 0 3mm; }

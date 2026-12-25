@@ -61,6 +61,7 @@ import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-rout
 import { registerConnectivity } from "./connectivity.js";
 import { registerServices } from "./services.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
+import { registerRoomWifi } from "./room-wifi.js";
 import { registerAreaRoutes } from "./area-routes.js";
 import { ChargePoster } from "./charges.js";
 import { adoptDesigns } from "./portal-networks.js";
@@ -418,6 +419,9 @@ registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app, networkConfigSocketPath);
 registerAreaRoutes(app, networkConfigSocketPath);
+const roomWifi = registerRoomWifi(app, async () => { const { status, body } = await callDevices("GET", "devices"); if (status !== 200) throw new Error("device-manager answered " + status); return body as { mac?: string | null }[]; });
+app.reconciler.after = () => roomWifi.sync();
+roomWifi.start();
 registerConnectivity(app, prisma);
 registerServices(app);
 registerTvRoutes(app, prisma);
@@ -429,7 +433,7 @@ registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lin
 const currency = async () => (await portalSettings(app)).currency;
 const roomDevices = registerTablets(app, prisma, currency);
 registerTvPairing(app, prisma);
-registerTvRoom(app, prisma, currency);
+registerTvRoom(app, prisma, currency, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
 registerGuestStaffRoutes(app, prisma);
 registerGuestMessages(app, prisma);
 registerOrders(app, prisma, async () => {

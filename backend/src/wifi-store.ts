@@ -1,3 +1,4 @@
+import type { AccessSettings } from "./room-wifi.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Area, AreaInput, Charge, ChargeInput, ChargeState, Promo, SignInPage } from "./areas.js";
@@ -89,6 +90,9 @@ export interface WifiStore {
   roomGuest(roomNumber: string): Promise<RoomGuest | null>;
   /** The room's codes that aren't revoked. */
   roomCodes(roomNumber: string): Promise<WifiCode[]>;
+
+  accessSettings(): Promise<Partial<AccessSettings>>;
+  saveAccessSettings(settings: AccessSettings): Promise<void>;
 
   /** By name. */
   areas(): Promise<Area[]>;
@@ -371,6 +375,9 @@ export class MemoryWifiStore implements WifiStore {
   async endDeviceRules(now: Date) {
     for (const r of this.rules.values()) if (r.until && r.until <= now) this.rules.delete(r.mac);
   }
+  access: Partial<AccessSettings> = {};
+  async accessSettings() { return this.access; }
+  async saveAccessSettings(settings: AccessSettings) { this.access = settings; }
   fair: FairUse = { busy: [], standard: [] };
   async fairUse() {
     return this.fair;
@@ -626,6 +633,12 @@ export class PrismaWifiStore implements WifiStore {
   }
   private async keep(id: string, payload: object) {
     await this.db.siteConfig.upsert({ where: { id }, create: { id, payload }, update: { payload } });
+  }
+  async accessSettings() {
+    return ((await this.db.siteConfig.findUnique({ where: { id: "device-access" } }))?.payload ?? {}) as Partial<AccessSettings>;
+  }
+  async saveAccessSettings(settings: AccessSettings) {
+    await this.keep("device-access", settings);
   }
   async saveFairUse({ busy }: Pick<FairUse, "busy">) {
     await this.keep("fair-use", { busy });

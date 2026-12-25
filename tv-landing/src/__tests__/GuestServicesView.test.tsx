@@ -64,6 +64,18 @@ describe("GuestServicesView", () => {
     expect(screen.getByText("07:42")).toBeTruthy(); // local time the request was made
   });
 
+  it("shows the room's own Wi-Fi password only when there is one", async () => {
+    const { unmount } = render(<GuestServicesView {...props} />);
+    await screen.findByText("Requests");
+    expect(screen.queryByText("Your Wi-Fi")).toBeNull();
+    unmount();
+    room.wifi = { name: "Hotel; Guest", key: "ROOM1207KEYX" };
+    render(<GuestServicesView {...props} />);
+    expect(await screen.findByText("ROOM1207KEYX")).toBeTruthy();
+    expect(screen.getByText("Network: Hotel; Guest")).toBeTruthy();
+    expect(screen.getByLabelText("Code to join the Wi-Fi")).toBeTruthy();
+  });
+
   it("shows a 409 message as given", async () => {
     reply = () => new Response(JSON.stringify({ message: "Too many open requests." }), { status: 409 });
     render(<GuestServicesView {...props} />);

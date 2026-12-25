@@ -294,3 +294,74 @@ it("keeps a line in use while our own speed test slows it, but not when its cabl
   expect(healthy()).toBe(false);
   expect(manager.take().get("port1")).toEqual({ checks: 6, lost: 3, total: 30 });
 });
+
+const answers = (c: ReturnType<typeof dual>, read: () => Record<string, number | null | "down">) => {
+  const ran: string[] = [];
+  const manager = new Uplinks({ run: async (_c, args) => { ran.push(args.join(" ")); return { stdout: "", stderr: "" }; } }, async (ports) => { const now = read(); return ports.map((p) => now[p.portId]); });
+  const link = (id: string) => manager.snapshot().links.find((l) => l.id === id)!;
+  return { manager, ran, link, times: async (n: number) => { for (let i = 0; i < n; i++) await manager.refresh(c); } };
+};
+it("uses slow lines when no line is within its limit, instead of leaving the hotel offline", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = c.ports[3].uplink!.maxMs = 100;
+  let slow: Record<string, number | null> = { port1: 250, port4: 300 };
+  const { link, times } = answers(c, () => slow);
+  await times(1);
+  expect([link("port1"), link("port4")].map((l) => [l.healthy, l.active])).toEqual([[false, true], [false, true]]);
+  slow = { port1: 250, port4: null };
+  await times(2);
+  expect([link("port1").active, link("port4").active]).toEqual([true, false]);
+});
+it("measures jitter, loss and call quality over half a minute", async () => {
+  const c = dual();
+  let n = 0;
+  const { link, times } = answers(c, () => ({ port1: n++ % 2 ? 60 : 20, port4: n % 10 ? 20 : null }));
+  await times(40);
+  expect(link("port1")).toMatchObject({ jitter: 40, loss: 0 });
+  expect(link("port4")).toMatchObject({ jitter: 0, loss: 10 });
+  expect(link("port1").score).toBeGreaterThan(4);
+  expect(link("port4").score).toBeLessThan(3.5);
+});
+it("moves traffic off a line that loses too much, and back only once it is clearly better", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxLoss = 5;
+  let n = 0, every = 10;
+  const { link, times } = answers(c, () => ({ port1: ++n % every ? 20 : null, port4: 30 }));
+  await times(15);
+  expect(link("port1").healthy).toBe(true);
+  await times(15);
+  expect(link("port1")).toMatchObject({ healthy: false, active: false });
+  every = 1e9;
+  await times(60);
+  expect(link("port1").healthy).toBe(false);
+  await times(70);
+  expect(link("port1")).toMatchObject({ healthy: true, active: true });
+});
+it("sends calls over the line that is best now, without jumping between two that are alike", async () => {
+  const c = dual();
+  c.steering = [{ name: "Calls", from: "port6", protocol: "udp", port: 3478, wan: "best" }];
+  expect(checkPlan(c)).toEqual([]);
+  let now: Record<string, number | null> = { port1: 20, port4: 22 };
+  const { ran, times } = answers(c, () => now), moves = () => ran.filter((r) => r.includes("best_line")).map((r) => r.match(/0x0(\d)000000/)![1]);
+  await times(30);
+  expect(moves()).toEqual(["1"]);
+  now = { port1: 26, port4: 20 };
+  await times(130);
+  expect(moves()).toEqual(["1"]);
+  now = { port1: 400, port4: 20 };
+  await times(130);
+  expect(moves()).toEqual(["1", "4"]);
+});
+it("sends calls elsewhere at once when their line fails, and again after the rules were replaced", async () => {
+  const c = dual();
+  c.steering = [{ name: "Calls", from: "port6", wan: "best" }];
+  let now: Record<string, number | null> = { port1: 20, port4: 40 };
+  const { ran, times } = answers(c, () => now), moves = () => ran.filter((r) => r.includes("best_line")).map((r) => r.match(/0x0(\d)000000/)![1]);
+  await times(3);
+  now = { port1: null, port4: 40 };
+  await times(2);
+  expect(moves()).toEqual(["1", "4"]);
+  c.rules = [];
+  await times(1);
+  expect(moves()).toEqual(["1", "4", "4"]);
+});

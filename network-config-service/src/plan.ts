@@ -100,6 +100,8 @@ const schema = z
                 weight: z.number().int().min(1).max(100),
                 tier: z.number().int().min(1).max(4),
                 maxMs: z.number().int().min(20).max(2000).optional(),
+                maxJitter: z.number().int().min(5).max(500).optional(),
+                maxLoss: z.number().int().min(1).max(50).optional(),
               })
               .strict()
               .optional(),
@@ -107,7 +109,7 @@ const schema = z
             name: label.optional(),
             tags: z
               .array(
-                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), ...preAuth }).strict(),
+                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...preAuth }).strict(),
               )
               .max(64)
               .optional(),
@@ -117,6 +119,7 @@ const schema = z
               .optional(),
             pool,
             internet: z.boolean().optional(),
+            access: z.boolean().optional(),
           })
           .strict(),
       )
@@ -198,7 +201,7 @@ const schema = z
     steering: z
       .array(
         z
-          .object({ name: label, from: network, destinationList: listName.optional(), sites: z.array(host).min(1).max(100).optional(), protocol: z.enum(["tcp", "udp", "any"]).optional(), ...service, wan: id, only: z.boolean().optional() })
+          .object({ name: label, from: network, destinationList: listName.optional(), sites: z.array(host).min(1).max(100).optional(), protocol: z.enum(["tcp", "udp", "any"]).optional(), ...service, wan: z.union([id, z.literal("best")]), only: z.boolean().optional() })
           .strict(),
       )
       .max(64)
@@ -336,12 +339,14 @@ export function checkPlan(c: PortsConfig): string[] {
       (role !== "WAN" && p.staticWan) ||
       ((p.preAuthHttps || p.preAuthSites) && role !== "HOTSPOT") ||
       (p.pool && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
-      (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role))
+      (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
+      (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role))
     )
       reject("Incompatible settings for " + role);
     for (const id of p.vlanIds) once("VLAN " + id);
     for (const t of p.tags ?? [])
       if (t.service !== "GUEST" && (t.qos || t.preAuthHttps || t.preAuthSites)) reject("VLAN " + t.id + " · Sign-in settings need a guest network");
+      else if (t.service === "GUEST" && t.access) reject("VLAN " + t.id + " · Access points can’t ask from a guest network");
     const guestSubnets = [role === "HOTSPOT" ? p.subnet : undefined, ...(p.tags ?? []).filter((t) => t.service === "GUEST").map((t) => t.subnet)];
     for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet), role === "MGMT" ? MANAGEMENT_SUBNET : undefined]) {
       if (!cidr) continue;
@@ -556,7 +561,8 @@ export function checkPlan(c: PortsConfig): string[] {
   for (const [i, s] of steering.entries()) {
     const fail = (msg: string) => errors.push("Line rule " + (i + 1) + " · " + msg);
     if (!find(s.from)) fail("Choose an inside network");
-    if (!wans.some((w) => w.portId === s.wan)) fail("Choose an internet line");
+    if (s.wan !== "best" && !wans.some((w) => w.portId === s.wan)) fail("Choose an internet line");
+    if (s.wan === "best" && s.only) fail("The best line changes, so this can't be kept to one line");
     if (!listed(s.destinationList)) fail("Choose an address list that exists");
     if (s.sites) {
       // Their addresses are learned from the gateway's own DNS, which only guests always use.

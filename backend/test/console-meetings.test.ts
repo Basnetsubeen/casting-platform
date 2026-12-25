@@ -19,5 +19,6 @@ describe("the week of events", () => {
   it("says what each device really gets, and never guesses the line speed", () => {
     expect([share(10, 2000, 500), share(10, 400, 500), share(10, 2000, null)]).toEqual([2.5, null, null]);
   });
+  it("adds a password for a room’s own Wi-Fi key", () => { expect(joinCode("Hotel", "ROOM1207KEYX")).toBe("WIFI:T:WPA;S:Hotel;P:ROOM1207KEYX;;"); });
   it("escapes a network name for a phone camera", () => { expect(joinCode('A;B "x"')).toBe('WIFI:T:nopass;S:A\\;B \\"x\\";;'); });
 });

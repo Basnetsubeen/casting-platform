@@ -23,6 +23,22 @@ const rules = (c: PortsConfig) => generateNftablesRuleset(c, zones).split("\n").
 const file = (c: PortsConfig, name: string) => generateNetworkdFiles(c, zones).find((f) => f.filename === name)?.content;
 const policy = { name: "Doors to server", from: "port4", to: "port5", protocol: "tcp" as const, port: 443, action: "accept" as const };
 
+describe("device access", () => {
+  const asks = (c: PortsConfig) => rules(c).filter((l) => l.includes("1812"));
+  it("lets access points ask only from the networks chosen for them", () => {
+    const c = base();
+    expect(asks(c)).toEqual([]);
+    c.ports[3].access = true;
+    expect(checkPlan(c)).toEqual([]);
+    expect(asks(c)).toEqual(['iifname "port4" ip saddr 10.10.60.0/24 udp dport { 1812, 1813 } accept comment "Access points and switches"']);
+  });
+  it("never lets guests ask", () => {
+    const c = base();
+    c.ports.find((p) => p.role === "HOTSPOT")!.access = true;
+    expect(checkPlan(c).join()).toMatch(/HOTSPOT/);
+  });
+});
+
 describe("policies", () => {
   it("opens one service between two private networks and counts its use", () => {
     const c = base({ rules: [policy] });
@@ -150,6 +166,15 @@ describe("internet line rules", () => {
     expect(refuse({ only: true })).toMatch(/another line/);
     expect(refuse({ sites: ["netflix.com/4#inet#x#y"] })).not.toBe("");
     expect(refuse({ destinationList: "Banks" })).toMatch(/not both/);
+  });
+  it("keeps every connection on the line it began with, and sends calls to the best line", () => {
+    const c = twoLines({ steering: [{ name: "Calls", from: "port5", wan: "best", protocol: "udp", port: 3478 }] });
+    expect(checkPlan(c)).toEqual([]);
+    const made = generateNftablesRuleset(c, zones);
+    expect(made).toContain('iifname "port5" ct state new udp dport 3478 goto best_line;');
+    expect(made).toContain("chain best_line {\n    ct mark set 0x01000000 meta mark set 0x01000000 accept;");
+    expect(made).toContain('oifname "port4" ct state new ct mark and 0x07000000 == 0 ct mark set ct mark or 0x04000000;');
+    expect(checkPlan(twoLines({ steering: [{ name: "Calls", from: "port5", wan: "best", only: true }] })).join()).toMatch(/best line/);
   });
   it("adds nothing with one line, and refuses rules that need two", () => {
     expect(rules(base()).join()).not.toContain("ct mark");

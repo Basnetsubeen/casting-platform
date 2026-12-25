@@ -70,6 +70,8 @@ function lineStatus(g: z.infer<typeof gateway>, now: number): Status {
 
   const healthy = links.filter(l => l.healthy && !disconnected(l.id));
   const observation = String(Math.min(...links.map(l => l.checked)));
+  if (!healthy.length && links.some(l => l.active && !disconnected(l.id)))
+    return {state:"warning", observation, detail:"Every internet line is over its limits for delay, jitter or loss. The hotel is still online. Contact each provider."};
   if (!healthy.some(l => l.active))
     return {state:"down", observation, detail:"No healthy active WAN route. Check providers, probe targets and routing."};
   if (g.uplinks?.error)

@@ -96,6 +96,7 @@ export const PRODUCTS: Product[] = [
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
         { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass" },
+        { id: "keys", label: "Wi-Fi keys and device access", note: "A Wi-Fi password for each room, and the right network for each device.", perm: NET, words: "ppsk ipsk dpsk radius 802.1x mac authentication vlan access point switch password psk nac personal" },
         { id: "events", label: "Meetings and events", note: "A week of conferences and parties. Each gets its own Wi-Fi that opens and closes with it.", perm: GUESTS, words: "conference meeting room calendar booking function diary banquet poster" },
       ] },
       { label: "Billing", pages: [

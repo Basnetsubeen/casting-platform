@@ -3,6 +3,7 @@ import path from "node:path";
 import { buildApp, buildResponder } from "./app.js";
 import { Enforcer } from "./enforcer.js";
 import { guestEntries, guestNetFrom } from "./generators.js";
+import { Access } from "./radius.js";
 import { SystemCommandRunner, type CommandRunner, type RunResult } from "./runner.js";
 import { DEFAULT_PORTS, RESPONDER_PORT, STATE_DIR_DEFAULT, type GuestDns, type LineRule, type PortRoleEntry } from "./types.js";
 
@@ -56,14 +57,17 @@ async function main(): Promise<void> {
   // A missing HOTSPOT/WAN role is logged, not fatal: the first apply() retries the setup.
   await enforcer.start().catch((error) => console.error(`portal setup failed: ${(error as Error).message}`));
 
-  const app = buildApp({ enforcer });
+  const access = new Access(stateDir, process.env.ACCESS_PORTS?.split(",").map(Number));
+  await fs.mkdir(stateDir, { recursive: true });
+  await access.start().catch((error) => console.error(`device access failed to start: ${(error as Error).message}`));
+  const app = buildApp({ enforcer, access });
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.unlink(socketPath).catch((error) => {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   });
   await app.listen({ path: socketPath });
   await fs.chmod(socketPath, 0o600);
-  const tcpApp = tcpPort ? buildApp({ enforcer }) : null;
+  const tcpApp = tcpPort ? buildApp({ enforcer, access }) : null;
   if (tcpApp) await tcpApp.listen({ port: tcpPort, host: tcpHost });
 
   let portalUrl = "http://10.10.20.1:5173/?view=portal";
@@ -75,6 +79,7 @@ async function main(): Promise<void> {
   await responder.listen({ port: responderPort, host: dryRun ? "127.0.0.1" : "0.0.0.0" });
 
   const shutdown = async () => {
+    access.close();
     await Promise.all([app.close(), tcpApp?.close(), responder.close()]);
     process.exit(0);
   };

@@ -1,5 +1,5 @@
 import { numberOf, range } from "../plan.js";
-import { LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
@@ -40,6 +40,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     : [hotspotPort!];
   const wans = config.ports.filter((p) => p.role === "WAN");
   const lineOf = (f: { wan?: string }) => wans.find((w) => w.portId === f.wan)?.interfaceName ?? wanPort.interfaceName;
+  /** Where a line rule ends. uplinks.ts refills these chains as the lines change. */
+  const send = (s: { wan: string; only?: boolean }) =>
+    s.wan === "best" ? "goto best_line;" : !s.only && limited(wans.find((w) => w.portId === s.wan)) ? `goto line_${s.wan};` : `ct mark set ${lineMark(s.wan)} meta mark set ${lineMark(s.wan)} accept;`;
   const list = (name?: string) => (name ? "{ " + config.addressLists!.find((l) => l.name === name)!.entries.join(", ") + " }" : null);
   /** Where a line rule sends traffic: a list of addresses, or the ones the guest DNS found for its names. */
   const bound = (s: { destinationList?: string; sites?: string[] }) => (s.destinationList ? " ip daddr " + list(s.destinationList) : s.sites ? " ip daddr @" + nameSet(s.sites) : "");
@@ -107,6 +110,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       `    iifname "${guest.interfaceName}" tcp dport 8080 accept comment "Captive portal responder"`,
     );
   }
+  if (managed)
+    for (const n of inside)
+      if (n.access && n.role !== "HOTSPOT") lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} udp dport { 1812, 1813 } accept comment "Access points and switches"`);
   for (const tvIf of tvInterfaces) {
     lines.push(`    iifname "${tvIf}" udp dport 5353 accept comment "mDNS to Avahi reflector"`);
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
@@ -230,20 +236,25 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("");
   // With one line there is nothing to choose, and replies can only leave one way.
   if (managed && wans.length > 1) {
+    for (const [chain, wan] of new Map((config.steering ?? []).flatMap((s) => { const to = /^goto (.+);$/.exec(send(s)); return to ? [[to[1], s.wan === "best" ? wans[0].portId : s.wan]] : []; })))
+      lines.push(`  chain ${chain} {`, `    ct mark set ${lineMark(wan)} meta mark set ${lineMark(wan)} accept;`, "  }", "");
     lines.push("  chain lines {", "    type filter hook prerouting priority -150; policy accept;");
     for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" ct state new ct mark set ${lineMark(wan.portId)};`);
     for (const s of config.steering ?? []) {
-      const mark = lineMark(s.wan);
-      lines.push(`    iifname "${s.from}" ct state new${bound(s)}${portMatch(s)} ct mark set ${mark} meta mark set ${mark} accept;`);
+      lines.push(`    iifname "${s.from}" ct state new${bound(s)}${portMatch(s)} ${send(s)}`);
     }
     // A line rule chosen for its network comes first.
     for (const m of config.mappings ?? []) lines.push(`    iifname "${behind(m.to)}" ip saddr ${m.to} ct state new ct mark set ${lineMark(m.wan)} meta mark set ${lineMark(m.wan)} accept;`);
     lines.push(`    iifname != ${oneOf(wans)} meta mark set ct mark and ${LINE_MASK};`, "  }", "");
+    // A connection stays on the line it began on. Its address changes with the line, so moving it would cut it off.
+    lines.push("  chain lines_keep {", "    type filter hook postrouting priority 90; policy accept;");
+    for (const wan of wans) lines.push(`    oifname "${wan.interfaceName}" ct state new ct mark and ${LINE_MASK} == 0 ct mark set ct mark or ${lineMark(wan.portId)};`);
+    lines.push("  }", "");
     if (config.steering?.length) {
       // Opened connections go on from the gateway's own address on their network. They keep to the same lines.
       lines.push("  chain lines_opened {", "    type route hook output priority -150; policy accept;");
       for (const s of config.steering)
-        lines.push(`    ip saddr ${own(find(s.from).subnet)} ct state new${bound(s)}${portMatch(s)} ct mark set ${lineMark(s.wan)} meta mark set ${lineMark(s.wan)} accept;`);
+        lines.push(`    ip saddr ${own(find(s.from).subnet)} ct state new${bound(s)}${portMatch(s)} ${send(s)}`);
       lines.push(`    ip saddr { ${[...new Set(config.steering.map((s) => own(find(s.from).subnet)))].join(", ")} } ct mark and ${LINE_MASK} != 0 meta mark set ct mark and ${LINE_MASK};`, "  }", "");
       const only = config.steering.filter((s) => s.only);
       if (only.length) {

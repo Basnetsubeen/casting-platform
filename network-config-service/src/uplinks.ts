@@ -1,18 +1,33 @@
 import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
-import { LINE_MASK, lineMark, type PortsConfig } from "./types.js";
+import { limited, LINE_MASK, lineMark, type PortsConfig } from "./types.js";
 import { checkPlan } from "./plan.js";
 import type { Tally } from "./lines.js";
 
 type Reading = {
   id: string;
+  /** Answering, and within the limits set for it. */
   healthy: boolean;
   successes: number;
   failures: number;
   latency: number | null;
+  /** Over the last half minute. Null until there is enough to go on. */
+  jitter: number | null;
+  loss: number | null;
+  /** How a call would sound, 1 to 4.4. */
+  score: number | null;
   active: boolean;
   checked: number;
 };
+const WINDOW = 120, ENOUGH = 20, BETTER = 0.1;
+/** Delay, jitter and loss as one call score (a short form of the ITU-T G.107 E-model). */
+export function quality(seen: (number | null)[]) {
+  const got = seen.filter((v) => v !== null), steps = got.slice(1).map((v, i) => Math.abs(v - got[i]));
+  const mean = (list: number[]) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);
+  const loss = (1 - got.length / seen.length) * 100, jitter = mean(steps), delay = mean(got) / 2 + jitter * 2 + 10;
+  const r = Math.max(0, 93.2 - (delay < 160 ? delay / 40 : (delay - 120) / 10) - loss * 2.5);
+  return { loss: Math.round(loss * 10) / 10, jitter: Math.round(jitter * 10) / 10, score: got.length ? 1 + 0.035 * r + 0.000007 * r * (r - 60) * (100 - r) : 1 };
+}
 const protocol = "196",
   metric = "42";
 const table = (portId: string) => 12400 + Number(portId.slice(4));
@@ -31,6 +46,9 @@ export class Uplinks {
   private applied = "";
   private steered: string | null = null;
   private state: Reading[] = [];
+  private seen = new Map<string, { samples: (number | null)[]; answers: boolean; good: number; bad: number; over: boolean }>();
+  private chains = new Map<string, string>();
+  private best: string | null = null;
   private error: string | null = null;
   private lastChange = 0;
   private cleaned = false;
@@ -77,6 +95,8 @@ export class Uplinks {
     const next = JSON.stringify(ports);
     if (this.fingerprint !== next) {
       this.state = [];
+      this.seen.clear();
+      this.best = null;
       this.applied = "";
       this.fingerprint = next;
       this.cleaned = false;
@@ -95,25 +115,38 @@ export class Uplinks {
     if (this.validated !== plan) {
       if (c.version !== 2 || checkPlan(c).length) throw Error("Invalid multi-WAN configuration");
       this.validated = plan;
+      // New rules begin with their own first choice.
+      this.chains.clear();
     }
     const samples = await this.probe(ports);
     const measured = ports.map((p, i) => {
       const old = this.state.find((x) => x.id === p.portId);
       const latency = typeof samples[i] === "number" ? samples[i] : null;
       // Our own speed test makes a line slow. Only a lost link counts against it then.
+      const s = this.seen.get(p.portId) ?? { samples: [], answers: latency !== null, good: 0, bad: 0, over: false };
+      this.seen.set(p.portId, s);
       if (this.held === p.portId && samples[i] !== "down" && old) return { ...old, latency, checked: Date.now(), active: false };
       const t = this.tally.get(p.portId) ?? { checks: 0, lost: 0, total: 0 };
       this.tally.set(p.portId, { checks: t.checks + 1, lost: t.lost + Number(latency === null), total: t.total + (latency ?? 0) });
+      s.good = latency === null ? 0 : s.good + 1;
+      s.bad = latency === null ? s.bad + 1 : 0;
+      s.answers = samples[i] !== "down" && (s.answers ? s.bad < 2 : s.good >= 3);
+      s.samples = [...s.samples, latency].slice(-WINDOW);
+      const q = s.samples.length < ENOUGH ? null : quality(s.samples), { maxJitter = Infinity, maxLoss = Infinity } = p.uplink;
+      // Out when over a limit, and back at half of it, so a line on the edge doesn't come and go.
+      s.over = !!q && [[q.jitter, maxJitter], [q.loss, maxLoss]].some(([v, limit]) => v > (s.over ? limit / 2 : limit));
       // Too slow counts as not answering, but the reading is still shown.
       const failed = latency === null || latency > (p.uplink.maxMs ?? Infinity);
       const successes = failed ? 0 : (old?.successes ?? 0) + 1;
       const failures = failed ? (old?.failures ?? 0) + 1 : 0;
       // Carrier loss is definitive. Debounce silent or refusing targets.
       const healthy =
-        samples[i] !== "down" && (!old ? !failed : old.healthy ? failures < 2 : successes >= 3);
-      return { id: p.portId, healthy, successes, failures, latency, checked: Date.now(), active: false };
+        !s.over && samples[i] !== "down" && (!old ? !failed : old.healthy ? failures < 2 : successes >= 3);
+      return { id: p.portId, healthy, successes, failures, latency, jitter: q?.jitter ?? null, loss: q?.loss ?? null, score: q ? Math.round(q.score * 100) / 100 : null, checked: Date.now(), active: false };
     });
-    const healthy = ports.filter((_, i) => measured[i].healthy);
+    const answering = ports.filter((p) => this.seen.get(p.portId)!.answers), within = ports.filter((_, i) => measured[i].healthy);
+    // A poor line is better than none.
+    const healthy = within.length ? within : answering;
     const tier = Math.min(...healthy.map((p) => p.uplink.tier));
     const active = healthy.filter((p) => p.uplink.tier === tier);
     const hops = active.flatMap((p) => [
@@ -130,11 +163,14 @@ export class Uplinks {
     let repair = false;
     // Do not queue an ip process between consecutive confirmation probes.
     const settling = measured.some((r) => (r.healthy ? r.failures === 1 : r.successes > 0));
-    const lines = healthy.map((p) => p.portId).sort();
+    // Connections already on a line over its limit may finish there.
+    const lines = ports.filter((p) => healthy.includes(p) || answering.includes(p)).map((p) => p.portId).sort();
     if (!changed && !settling && performance.now() >= this.auditAt) {
       // networkd clears rules it did not make when a port is reconfigured.
       if ((await this.runner.run("ip", ["-4", "rule", "show", "proto", protocol])).stdout.trim().split("\n").filter(Boolean).length !== (lines.length ? lines.length + 1 : 0))
         await this.steer(lines);
+      for (const [chain, mark] of this.chains)
+        if ((/ct mark set (0x\w+)/.exec((await this.runner.run("nft", ["list", "chain", "inet", "hotelgw", chain])).stdout)?.[1] ?? "") !== mark) this.chains.delete(chain);
       const current = (await ip("show", "default", "proto", protocol)).stdout.trim();
       const devices: string[] = current.match(/\bdev \S+/g) ?? [];
       repair =
@@ -156,5 +192,23 @@ export class Uplinks {
     if (this.steered !== lines.join()) await this.steer(lines);
     this.state = measured;
     for (const r of measured) r.active = active.some((p) => p.portId === r.id);
+    await this.choose(c, healthy, measured);
+  }
+  /** Points the line rules at the lines that suit them now. */
+  private async choose(c: PortsConfig, usable: Link[], read: Reading[]) {
+    const score = (id: string) => read.find((r) => r.id === id)!.score ?? 0, rules = (c.steering ?? []).filter((s) => !s.only), want = new Map<string, string>();
+    if (usable.length && rules.some((s) => s.wan === "best")) {
+      const top = usable.map((p) => p.portId).sort((a, b) => score(b) - score(a))[0];
+      if (!usable.some((p) => p.portId === this.best) || score(top) >= score(this.best!) + BETTER) this.best = top;
+      want.set("best_line", lineMark(this.best!));
+    }
+    for (const { wan } of rules)
+      if (wan !== "best" && limited(c.ports.find((p) => p.portId === wan))) want.set("line_" + wan, !usable.length || usable.some((p) => p.portId === wan) ? lineMark(wan) : "");
+    for (const [chain, mark] of want) {
+      if (this.chains.get(chain) === mark) continue;
+      const at = "chain inet hotelgw " + chain;
+      await this.runner.run("nft", [`flush ${at}; ` + (mark ? `add rule inet hotelgw ${chain} ct mark set ${mark} meta mark set ${mark} accept` : "")]);
+      this.chains.set(chain, mark);
+    }
   }
 }

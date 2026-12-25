@@ -35,6 +35,8 @@ export interface VlanNetwork {
   name?: string;
   service?: "GUEST" | "LAN";
   internet?: boolean;
+  /** Access points and switches here may ask which devices to let in (RADIUS). */
+  access?: boolean;
   pool?: DhcpPool;
   qos?: PortConfig["qos"];
   preAuthHttps?: string[];
@@ -50,7 +52,7 @@ export interface PortConfig {
   vlanIds: number[];
   /** Unused ports that work as one link with this shared port. LACP uses them all; BACKUP uses one at a time. */
   bond?: { with: string[]; mode: "LACP" | "BACKUP" };
-  uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number };
+  uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number; maxJitter?: number; maxLoss?: number };
   qos?: { downKbps: number; upKbps: number; priorityKbps: number };
   preAuthHttps?: string[];
   preAuthSites?: string[];
@@ -59,6 +61,7 @@ export interface PortConfig {
   staticWan?: { address: string; gateway: string; dns: string[] };
   pool?: DhcpPool;
   internet?: boolean;
+  access?: boolean;
 }
 
 /** One kind of traffic. `any` has no port. */
@@ -78,7 +81,7 @@ export interface PortsConfig {
   rules?: (Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */
   nat?: { name: string; from: string; wan: string; address: string }[];
-  /** Which internet line a network or service uses. `only` never falls back to another line. */
+  /** Which internet line a network or service uses. "best" is the one that suits calls best now. `only` never falls back to another line. */
   steering?: (Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean })[];
   /** Networks whose TVs are asked which channels they still want, and channels passed to them from another network. */
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
@@ -96,6 +99,7 @@ export interface HotelNetwork {
   role: "HOTSPOT" | "CORPORATE" | "IPTV" | "PMS" | "LAN";
   subnet: string;
   internet: boolean;
+  access: boolean;
   pool?: DhcpPool;
 }
 const INSIDE = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
@@ -104,17 +108,19 @@ export function networks(config: Pick<PortsConfig, "ports">): HotelNetwork[] {
   return config.ports.flatMap((p): HotelNetwork[] =>
     p.tags
       ? p.tags.map((t) => ({
-          id: "vlan" + t.id, subnet: t.subnet, internet: !!t.internet, pool: t.pool,
+          id: "vlan" + t.id, subnet: t.subnet, internet: !!t.internet, access: !!t.access, pool: t.pool,
           role: t.service === "GUEST" ? "HOTSPOT" : t.service === "LAN" ? "LAN" : "IPTV",
         }))
       : p.subnet && INSIDE.includes(p.role)
-        ? [{ id: p.interfaceName, role: p.role as HotelNetwork["role"], subnet: p.subnet, internet: !!p.internet, pool: p.pool }]
+        ? [{ id: p.interfaceName, role: p.role as HotelNetwork["role"], subnet: p.subnet, internet: !!p.internet, access: !!p.access, pool: p.pool }]
         : [],
   );
 }
 /** Marks a connection with its internet line, so replies and routing stay on it. */
 /** The firewall set with the addresses of these names. portal-service makes the same name, and its DNS fills the set. */
 export const nameSet = (sites: string[]) => "names_" + createHash("sha256").update([...new Set(sites)].sort().join()).digest("hex").slice(0, 10);
+/** Lines with a limit, whose own rules step aside while it is over that limit. */
+export const limited = (p?: PortConfig) => !!(p?.uplink?.maxMs || p?.uplink?.maxJitter || p?.uplink?.maxLoss);
 export const LINE_MASK = "0x07000000";
 /** security-service puts this on connections it opens to read (its own nft.ts and `ip rule`). Only this computer can set it. */
 export const OPENED_MARK = "0x20000000";

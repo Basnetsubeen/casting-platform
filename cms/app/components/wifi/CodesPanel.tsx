@@ -10,10 +10,11 @@ import { Icon } from "../icons";
 import { printCards } from "./printCards";
 import { STATUS_CLASS, STATUS_LABEL, bytes, mbps, toKbps, when, type Area, type CodeRow, type Plan } from "./shared";
 
-async function print(codes: CodeRow[], plans: Plan[]) {
+async function print(token: string, codes: CodeRow[], plans: Plan[]) {
   // Public endpoint: front desk can't read the full portal settings, only what guests see.
   const info = (await fetch(`${backendUrl}/api/portal/config`).then((r) => r.json())) as { hotelName: string; networkName: string };
-  printCards(codes, info, new Map(plans.map((p) => [p.id, p.durationMinutes])));
+  const { name: join } = await api<{ name: string | null }>(token, "/api/wifi/join");
+  printCards(codes, { ...info, join }, new Map(plans.map((p) => [p.id, p.durationMinutes])));
 }
 
 /** Guest gateway → Access codes: create, print, revoke and extend codes. */
@@ -111,7 +112,7 @@ export default function CodesPanel() {
             setAdding(false);
             load();
             if (created.length > 0 && window.confirm(`${created.length === 1 ? "Code" : `${created.length} codes`} created. Print ${created.length === 1 ? "it" : "them"} now?`)) {
-              void print(created.map((c) => ({ ...c, planName: "", status: "unused", expiresAt: null, devicesOnline: 0 })), plans);
+              void print(token!, created.map((c) => ({ ...c, planName: "", status: "unused", expiresAt: null, devicesOnline: 0 })), plans);
             }
           }}
         />
@@ -316,7 +317,7 @@ function CodeDrawer({ token, code, areas, plans, onClose, onChanged }: { token: 
       </dl>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 24 }}>
-        <button type="button" className="btn btn-sm" onClick={() => void print([code], plans)}>Print card</button>
+        <button type="button" className="btn btn-sm" onClick={() => void print(token!, [code], plans)}>Print card</button>
       </div>
 
       {canExtend && (
