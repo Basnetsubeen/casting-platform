@@ -16,6 +16,7 @@ type Plan = ReturnType<NonNullable<ChannelHealth["outsideLg"]>>;
 export class CatchUp {
   private last: Recordings | null = null;
   private seen = 0;
+  private unchecked = new Set<string>();
   private told = true; // the first pass also tells a service that still has old settings
   constructor(private readonly db: PrismaClient, private readonly plan: (c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }, s: IptvSettings) => Plan, private readonly hls: HlsClient, private readonly now: () => number) {}
 
@@ -23,7 +24,8 @@ export class CatchUp {
     const s = await getIptvSettings(this.db);
     if (!s.catchupHours && !this.told) return;
     const rows = s.catchupHours ? await this.db.iptvChannel.findMany({ where: { id: { in: s.catchupChannels }, isActive: true } }) : [];
-    const channels = rows.flatMap((c) => { const p = this.plan(c, s); return playsOutsideLg(p.playsOn) ? [{ id: c.id, kind: c.kind, interfaceName: s.interfaceName, sources: p.order.map((url) => ({ url, audioIsAac: p.aac(url), video: p.convert(url) ? "convert" as const : "copy" as const })) }] : []; });
+    this.unchecked.clear();
+    const channels = rows.flatMap((c) => { const p = this.plan(c, s); if (p.playsOn === "unchecked") this.unchecked.add(c.id); return playsOutsideLg(p.playsOn) ? [{ id: c.id, kind: c.kind, interfaceName: s.interfaceName, sources: p.order.map((url) => ({ url, audioIsAac: p.aac(url), video: p.convert(url) ? "convert" as const : "copy" as const })) }] : []; });
     const answer = await this.hls.record({ hours: s.catchupHours, maxGb: s.catchupGb, maxChannels: s.maxChannels, channels });
     if (!answer) return;
     this.told = s.catchupHours > 0;
@@ -53,7 +55,7 @@ export class CatchUp {
       return { hours: s.catchupHours, answering: !!fresh, bytes: fresh?.bytes ?? null, maxBytes: fresh?.maxBytes ?? null, free: fresh?.free ?? null,
         channels: rows.map((c) => { const kept = fresh?.channels.find((v) => v.id === c.id), result = fresh?.results.find((v) => v.id === c.id)?.result;
           return { id: c.id, number: c.number, name: c.name, guide: !!c.guideId, from: kept?.from ?? null, to: kept?.to ?? null, bytes: kept?.bytes ?? 0,
-            state: !fresh ? "unknown" : !c.isActive ? "off" : !result ? "unsupported" : result === "started" || result === "running" ? (kept && this.now() - kept.to < 2 * MINUTE ? "recording" : "starting") : result }; }) };
+            state: !fresh ? "unknown" : !c.isActive ? "off" : !result ? (this.unchecked.has(c.id) ? "unchecked" : "unsupported") : result === "started" || result === "running" ? (kept && this.now() - kept.to < 2 * MINUTE ? "recording" : "starting") : result }; }) };
     });
   }
   start(app: FastifyInstance) {

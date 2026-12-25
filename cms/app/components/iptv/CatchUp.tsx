@@ -17,7 +17,7 @@ const gb = (n: number) => (n / 1024 ** 3).toLocaleString(undefined, { maximumFra
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 const STATE: Record<string, [string, string]> = {
   recording: ["status-online", "Recording"], starting: ["status-degraded", "Starting"], busy: ["status-offline", "No room for another channel"], "no-interface": ["status-offline", "TV network port not found"],
-  unsupported: ["status-offline", "Can’t be converted for these TVs"], off: ["status-offline", "Channel is switched off"], unknown: ["status-degraded", "Unknown, the recorder isn’t answering"],
+  unchecked: ["status-degraded", "Waiting for the signal check"], unsupported: ["status-offline", "Can’t be converted for these TVs"], off: ["status-offline", "Channel is switched off"], unknown: ["status-degraded", "Unknown, the recorder isn’t answering"],
 };
 
 /** TV and IPTV, Earlier programmes: which channels stay on disk, and what is there now. */

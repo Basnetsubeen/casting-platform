@@ -16,6 +16,7 @@ const url = process.env.FLEET_SCOPE_TEST_URL, MIN = 60_000, HOUR = 60 * MIN, TV 
 describe.skipIf(!url)("earlier programmes on PostgreSQL", () => {
   const db = new PrismaClient({ datasourceUrl: url });
   let now = Date.parse("2026-12-25T12:00:00Z"), told: any = null, kept = { from: now - 10 * HOUR, to: now };
+  let checked = false;
   const asked: string[] = [];
   const host = createServer((req, res) => {
     let text = ""; req.on("data", (c) => (text += c)).on("end", () => {
@@ -25,7 +26,7 @@ describe.skipIf(!url)("earlier programmes on PostgreSQL", () => {
       res.end("body");
     });
   });
-  const health: ChannelHealth = { ...noHealth, outsideLg: (c) => ({ playsOn: "all", order: [c.source], aac: () => true, convert: () => false }) };
+  const health: ChannelHealth = { ...noHealth, outsideLg: (c) => ({ playsOn: checked ? "all" : "unchecked", order: checked ? [c.source] : [], aac: () => true, convert: () => false }) };
   let app: any, it_: any, hls: ReturnType<typeof registerIptvHls>;
   const at = (hours: number) => new Date(now + hours * HOUR);
   const show = (title: string, from: number, to: number, guideId = "cu.one") => ({ guideId, title, description: null, startsAt: at(from), endsAt: at(to) });
@@ -54,6 +55,10 @@ describe.skipIf(!url)("earlier programmes on PostgreSQL", () => {
     expect((await put({ catchupGb: 1 })).statusCode).toBe(400);
     expect((await put({ catchupHours: 24, catchupGb: 300, catchupChannels: ["cu-1", "cu-1"] })).json()).toMatchObject({ catchupHours: 24, catchupChannels: ["cu-1"] });
     expect((await get("/api/iptv/hls/earlier?channel=cu-1")).json()).toEqual([]);
+    await hls.catchUp.tick();
+    expect(told).toMatchObject({ hours: 24, channels: [] });
+    expect((await app.inject({ url: "/api/admin/iptv/recordings", headers: it_ })).json().channels[0].state).toBe("unchecked");
+    checked = true;
     await hls.catchUp.tick();
     expect(told).toMatchObject({ hours: 24, maxGb: 300, channels: [{ id: "cu-1", sources: [{ url: "udp://239.7.7.1:5000", video: "copy" }] }] });
     const page = await app.inject({ url: "/api/admin/iptv/recordings", headers: it_ });
