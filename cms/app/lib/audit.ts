@@ -47,7 +47,7 @@ const NAMES: [RegExp, string][] = [
 ];
 
 /** One plain sentence for a line of the audit log. Undefined when the request has no name yet. */
-export function describeChange(method: string, route: string, target: string | null) {
+export function describeChange(method: string, route: string, target: string | null): string | undefined {
   const path = (target ?? route).split("?")[0].replace(/^\/api/, "");
   // Done in a hotel's own console, through the hub.
   const there = path.match(/^\/fleet\/hotels\/([^/]+)\/console\/(.+)$/);
