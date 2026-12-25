@@ -497,7 +497,12 @@ def gateway_addresses():
     return [(name, ip) for name, ip in found if carrier(name)]
 
 
-def someone_answers():
+def is_gateway(mac, own, partner):
+    """Whether an answer counts. A stranger who claims the gateway's address must not be able to keep the spare out."""
+    return mac is not None and mac != own and (not partner or mac.hex() in partner)
+
+
+def someone_answers(partner):
     targets = gateway_addresses()
     with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0806)) as line:
         line.settimeout(0.05)
@@ -513,7 +518,7 @@ def someone_answers():
                     data, (name, *_) = line.recvfrom(64)
                 except OSError:
                     continue
-                if any(name == n and arp_answer(data, ip) not in (None, mac_of(n)) for n, ip in targets):
+                if any(name == n and is_gateway(arp_answer(data, ip), mac_of(n), partner) for n, ip in targets):
                     return True
     return False
 
@@ -746,8 +751,9 @@ class Files(Handler):
                 sent += len(chunk)
 
 
-def cable_server(base, address, handler):
-    """Listens on the tunnel's address even while the cable is out."""
+def cable_server(base, address, partner, handler):
+    """Listens on the tunnel's address even while the cable is out. Staff computers may talk to every address of the gateway, so
+    this one has to refuse all but the partner itself. An answer to its address only ever leaves through the tunnel."""
     class Server(base):
         allow_reuse_address = daemon_threads = True
 
@@ -755,6 +761,9 @@ def cable_server(base, address, handler):
             self.socket.setsockopt(socket.IPPROTO_IP, 15, 1)  # IP_FREEBIND
             socketserver.TCPServer.server_bind(self)
             self.server_name, self.server_port = "", address[1]
+
+        def verify_request(self, _, client):
+            return client[0] == partner
 
         def handle_error(self, *_):
             pass  # the other device went away in the middle of a file
@@ -849,7 +858,8 @@ class Pair:
         self.lock, self.stop = threading.RLock(), threading.Event()
         self.saved = load(STATE, {})
         self.config, self.machine, self.servers, self.applied, self.note, self.fresh, self.copy = None, None, [], None, "", None, {}
-        self.now_local, self.switching = {"ready": False, "lan": False}, False
+        self.partner_macs = []
+        self.now_local, self.switching = {"ready": False, "lan": False, "macs": []}, False
         release = ROOT / "etc/casting-release"
         self.release = release.read_text().strip()[:40] if release.exists() else None
         self.udp, self.raw = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(FRAME))
@@ -987,10 +997,10 @@ class Pair:
     def serve_files(self, config):
         if self.servers:
             return
-        me = INSIDE + addresses(config["side"])[0]
-        relay = cable_server(socketserver.ThreadingTCPServer, (me, DB_PORT), Relay)
+        me, them = (INSIDE + digit for digit in addresses(config["side"]))
+        relay = cable_server(socketserver.ThreadingTCPServer, (me, DB_PORT), them, Relay)
         relay.database = self.database
-        self.servers = [relay, cable_server(http.server.ThreadingHTTPServer, (me, FILES_PORT), Files)]
+        self.servers = [relay, cable_server(http.server.ThreadingHTTPServer, (me, FILES_PORT), them, Files)]
 
     def stop_servers(self):
         for server in self.servers:
@@ -1002,7 +1012,7 @@ class Pair:
         now = time.monotonic()
         heard = max((t for t in self.machine.seen.values() if t is not None), default=now)
         ready = self.machine.role == "active" or (self.fresh is not None and heard - self.fresh < FRESH)
-        return {"ready": ready, "lan": any(carrier(n) for n in self.hotel)}
+        return {"ready": ready, "lan": any(carrier(n) for n in self.hotel), "macs": self.macs}
 
     def speak(self, now, **extra):
         message = {**self.machine.says(self.now_local), "note": self.note[:200], "release": self.release, **extra}
@@ -1018,11 +1028,12 @@ class Pair:
         plan = the_plan()
         self.hotel = hotel_networks(plan)
         guest = {n for p in plan["ports"] for n in ([p["interfaceName"]] if p["role"] == "HOTSPOT" else [f"vlan{t['id']}" for t in p.get("tags") or [] if t.get("service") == "GUEST"])}
+        self.macs = sorted({mac_of(n).hex() for n in self.hotel if carrier(n)})
         self.private = [n for n in self.hotel if n not in guest] or list(self.hotel)
 
     def probe(self):
         try:
-            busy = someone_answers()
+            busy = someone_answers(self.partner_macs)
         except OSError as error:
             say(f"Could not ask the hotel network: {error}")
             busy = True
@@ -1049,7 +1060,8 @@ class Pair:
                 if self.in_charge():
                     self.database.promote()
             if self.in_charge():
-                must("systemctl", "start", "--no-block", *APPS)
+                must("systemctl", "start", "--no-block", APPS[0])
+                run("systemctl", "start", "--no-block", *APPS[1:])
                 self.remember("The apps are starting on this device")
         except Exception as error:
             self.remember(f"Taking over is incomplete. {error}")
@@ -1180,6 +1192,8 @@ class Pair:
             self.machine.retire()
             self.remember("Removed as a spare. This device stays silent until it is reset")
         self.machine.heard(path, message, now)
+        # Kept from its last turn as the gateway: a device that loses its cables no longer lists them.
+        self.partner_macs = message.get("macs") or self.partner_macs
 
     def apply(self, m):
         if m.role == self.applied:
@@ -1234,8 +1248,11 @@ class Control(Handler):
             self.reply(400, {"message": "That request can't be read."})
 
 
+NOTIFY = os.environ.pop("NOTIFY_SOCKET", None)  # not for the commands this program starts
+
+
 def notify(text):
-    where = os.environ.get("NOTIFY_SOCKET")
+    where = NOTIFY
     if where:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as line:
             line.sendto(text.encode(), "\0" + where[1:] if where.startswith("@") else where)

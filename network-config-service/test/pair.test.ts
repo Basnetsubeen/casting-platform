@@ -29,10 +29,14 @@ describe("port for the spare device", () => {
   it("carries nothing but the encrypted link, and only the spare's own services inside it", () => {
     const own = generateNftablesRuleset(paired(), zones).split("\n").filter((l) => /"port4"|wg-pair/.test(l)).map((l) => l.trim());
     expect(own).toEqual([
+      'iifname != "wg-pair" ip daddr 169.254.213.0/30 drop comment "Spare device: only over its own cable"',
       'iifname "port4" ip saddr 169.254.212.0/30 udp dport 51830 accept comment "Spare device"',
       'iifname "wg-pair" ip saddr 169.254.213.0/30 udp dport 5481 accept comment "Spare device"',
       'iifname "wg-pair" ip saddr 169.254.213.0/30 tcp dport { 5432, 5480 } accept comment "Spare device"',
     ]);
+    // Staff may use every other address of the gateway, so the refusal has to come before that.
+    const all = generateNftablesRuleset(paired(), zones);
+    expect(all.indexOf("only over its own cable")).toBeLessThan(all.indexOf('iifname "port5" accept;'));
     expect(generateNftablesRuleset(fresh(), zones)).not.toContain("wg-pair");
     const file = generateNetworkdFiles(paired(), zones).find((f) => f.filename === "10-port4.network")!.content;
     expect(file).not.toMatch(/Address=|DHCP/);

@@ -84,6 +84,14 @@ jobs:
       - run: python3 -m unittest discover -s os-image/tests
       - run: node --test os-image/tests/release-signature.test.mjs
 
+  # Two small appliances: power cut, planned switch, cable faults, a frozen program, and attacks from the hotel network.
+  takeover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 os-image/tests/pair/drill.py
+
   monitor-rules:
     runs-on: ubuntu-latest
     steps:

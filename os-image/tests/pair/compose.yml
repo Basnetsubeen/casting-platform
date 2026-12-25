@@ -1,0 +1,15 @@
+# Compose 1, like the appliance. The writer stands in for the hotel's apps: one row every tenth of a second.
+version: "3.8"
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment: { POSTGRES_USER: casting, POSTGRES_PASSWORD: drill, POSTGRES_DB: casting_platform }
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+  writer:
+    image: postgres:16
+    restart: unless-stopped
+    environment: { PGPASSWORD: drill, PGHOST: db, PGUSER: casting, PGDATABASE: casting_platform }
+    volumes: ["media:/data/media"]
+    entrypoint: ["sh", "-c", "until psql -qc 'CREATE TABLE IF NOT EXISTS beat (n bigserial PRIMARY KEY, at timestamptz DEFAULT clock_timestamp())'; do sleep 0.5; done; while psql -qc 'INSERT INTO beat DEFAULT VALUES' && sleep 0.1; do :; done"]
+volumes: { pgdata: , media: }

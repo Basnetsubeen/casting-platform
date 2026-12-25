@@ -280,6 +280,14 @@ class Setup(unittest.TestCase):
         self.assertIsNone(p.arp_answer(ask, "10.10.40.1"))
         self.assertIsNone(p.arp_answer(b"x", "10.10.40.1"))
 
+    def test_a_stranger_who_claims_the_gateway_cannot_keep_the_spare_out(self):
+        own, partner, stranger = b"\2\0\0\0\0\1", b"\2\0\0\0\0\2", b"\2\0\0\0\0\3"
+        self.assertTrue(p.is_gateway(partner, own, [partner.hex()]))
+        self.assertFalse(p.is_gateway(stranger, own, [partner.hex()]))
+        self.assertTrue(p.is_gateway(stranger, own, []), "never met the partner: any answer counts")
+        for nobody in (None, own):
+            self.assertFalse(p.is_gateway(nobody, own, []))
+
 
 if __name__ == "__main__":
     unittest.main()
