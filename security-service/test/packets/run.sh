@@ -8,7 +8,7 @@ link() { ip netns add $1; ip link add e0 netns $1 type veth peer name $2; ip -n 
 link guest port2 10.10.20.50 10.10.20.1; link office port5 10.10.40.50 10.10.40.1; link net port1 198.51.100.9 198.51.100.1
 ip -n net addr add 198.51.100.10/24 dev e0; sysctl -qw net.ipv4.ip_forward=1
 mkdir -p /etc/network-config-service
-echo '{"ports":[{"role":"WAN","interfaceName":"port1"},{"role":"HOTSPOT","interfaceName":"port2"},{"role":"CORPORATE","interfaceName":"port5"}]}' > /etc/network-config-service/ports.json
+echo '{"ports":[{"role":"WAN","interfaceName":"port1"},{"role":"HOTSPOT","interfaceName":"port2"},{"role":"CORPORATE","interfaceName":"port5","pool":{"start":"10.10.40.100","end":"10.10.40.200"}}]}' > /etc/network-config-service/ports.json
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=test 2>/dev/null
 if [ "$1" = tls ] || [ "$1" = files ] || [ "$1" = tls-speed ]; then
   # The test internet's own authority, trusted by the opener as if it were a public one.
