@@ -19,6 +19,7 @@ import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import { branch, visibility } from "./access.js";
+import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
@@ -250,6 +251,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
   registerStandards(app, db, guard(true), sender);
   registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
+  registerRemote(app, db, { preHandler: guard(false) }, sender);
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");

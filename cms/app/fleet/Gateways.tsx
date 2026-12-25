@@ -86,7 +86,7 @@ function Gateway({ site, open, ask }: { site: Site; open: () => void; ask?: () =
       <td><ChevronDown size={17} data-open={more} aria-hidden /></td>
     </tr>
     {more && <tr className="gw-more"><td colSpan={8}><div>
-      <div className="fl-actions">{ask && <button className="fl-btn" onClick={ask}>Ask about it</button>}<button className="fl-btn" onClick={open}>Open hotel</button></div>
+      <div className="fl-actions">{ask && <button className="fl-btn" onClick={ask}>Ask about it</button>}<button className="fl-btn" onClick={open}>Open hotel</button>{!silent && <a className="fl-btn" href={"/fleet/open?hotel=" + site.id} target="_blank" rel="opener">Open controller</a>}</div>
       {g && <ul className="gw-ports" aria-label={silent ? "Ports in the last report" : "Ports"}>{g.ports.filter((p) => p.light !== "absent").map((p) => <li key={p.id} data-light={silent ? "off" : p.light}>
         <b>{p.id.replace("port", "")}</b> {ROLE[p.role]}<small>{PORT[p.light]}{!!p.devices && `, ${p.devices} devices`}</small></li>)}</ul>}
       {silent && <p>This hotel stopped reporting. The readings above are from its last report.</p>}

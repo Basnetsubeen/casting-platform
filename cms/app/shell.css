@@ -549,3 +549,6 @@ legend.cx-hint { margin-bottom: 10px; }
 @media (max-width: 860px) { .rv-act dl { grid-template-columns: minmax(0, 1fr); } }
 @media (pointer: coarse) { .rv-switch { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .rv-switch input::after { transition: none; } }
+
+/* Which hotel this tab manages through the hub. */
+.cx-remote { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; padding: 6px 16px; background: #fff4d6; color: #4a3200; border-bottom: 1px solid #e6c56a; font-size: 14px; }

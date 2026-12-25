@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { leaveRemote, remote } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { Icon } from "./icons";
 import { PasskeysDialog } from "./PasskeysDialog";
 
 export default function AccountMenu() {
-  const { user, signOut } = useCmsAuth();
+  const { user, signOut, token } = useCmsAuth();
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
   const [keys, setKeys] = useState(false);
@@ -40,12 +41,12 @@ export default function AccountMenu() {
             <div style={{ fontWeight: 500 }}>{user.displayName}</div>
             <div className="muted mono" style={{ fontSize: 12 }}>{user.username}</div>
           </div>
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); setChanging(true); }}>
+          {!remote && <button type="button" role="menuitem" onClick={() => { setOpen(false); setChanging(true); }}>
             Change password
-          </button>
-          {user.mfaEnabled && <button type="button" role="menuitem" onClick={() => { setOpen(false); setKeys(true); }}>Passkeys</button>}
-          <button type="button" role="menuitem" onClick={signOut}>
-            <Icon name="signOut" /> Sign out
+          </button>}
+          {!remote && user.mfaEnabled && <button type="button" role="menuitem" onClick={() => { setOpen(false); setKeys(true); }}>Passkeys</button>}
+          <button type="button" role="menuitem" onClick={remote ? () => leaveRemote(token) : signOut}>
+            <Icon name="signOut" /> {remote ? "Back to the hub" : "Sign out"}
           </button>
         </div>
       )}

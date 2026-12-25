@@ -16,6 +16,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/fleet\/standards\/all$/, "Changed the standards for every hotel"], [/^\/fleet\/standards\//, "Changed the standards for a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units\/[^/]+\/delete$/, "Deleted a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/units\/[^/]+$/, "Renamed or moved a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units$/, "Added a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/move$/, "Moved hotels in the organisation"],
+  [/^\/hub-console$/, "Opened this controller from the hub"], [/^\/fleet\/hotels\/([^/]+)\/console$/, "Opened the controller of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/rotate$/, "Replaced the reporting key of $1"], [/^\/fleet\/hotels\/([^/]+)\/revoke$/, "Revoked the reporting key of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/brand$/, "Changed where $1 belongs"], [/^\/fleet\/hotels$/, "Registered a hotel"],
   [/^\/meeting-rooms\/([^/]+)$/, "Changed whether $1 is a meeting room"], [/^\/admin\/films/, "+ a film"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
@@ -48,6 +49,9 @@ const NAMES: [RegExp, string][] = [
 /** One plain sentence for a line of the audit log. Undefined when the request has no name yet. */
 export function describeChange(method: string, route: string, target: string | null) {
   const path = (target ?? route).split("?")[0].replace(/^\/api/, "");
+  // Done in a hotel's own console, through the hub.
+  const there = path.match(/^\/fleet\/hotels\/([^/]+)\/console\/(.+)$/);
+  if (there) return there[2] === "close" ? "Closed the controller of " + there[1] : (describeChange(method, "/api/" + there[2], null) ?? "Changed something") + ", at " + there[1];
   for (const [match, name] of NAMES) {
     const m = path.match(match);
     if (m) return name.replace(/^\+/, VERB[method] ?? "Changed").replace("$1", () => text(m[1] ?? ""));

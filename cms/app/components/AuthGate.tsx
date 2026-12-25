@@ -4,7 +4,7 @@ import { Building2, Globe2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { ControllerRecovery } from "./ControllerRecovery";
 import { useEffect, useState } from "react";
-import { backendUrl, propertyName } from "../lib/cms-config";
+import { backendUrl, leaveRemote, propertyName, remote } from "../lib/cms-config";
 import { passkeyProblem, passkeysWork, usePasskey } from "../lib/passkey";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 
@@ -46,6 +46,11 @@ export default function AuthGate({ children, fleet = false }: { children: React.
   const Crest = fleet ? Globe2 : Building2;
   if (authState === "loading") return <div className="auth-screen" aria-busy="true" />;
 
+  if (remote) return <main className="auth-screen"><div className="auth-card">
+    <h1 className="auth-title">The connection to {remote.hotel} has ended</h1>
+    <button type="button" className="btn btn-primary" onClick={() => leaveRemote(null, "/fleet/open?hotel=" + remote!.hotelId)}>Connect again</button>
+    <button type="button" className="btn" onClick={() => leaveRemote(null)}>Back to the hub</button>
+  </div></main>;
   if (recovery && !fleet) return <ControllerRecovery initial={username} close={name => {
     recover(false);
     if (name) { setUsername(name); success(true); }

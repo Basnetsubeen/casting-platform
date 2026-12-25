@@ -25,7 +25,7 @@ export function reportListener(app: FastifyInstance, cert: Buffer, key: Buffer) 
   return createServer({ ...strict, cert, key, handshakeTimeout: 10000, requestTimeout: 30000 }, (req, res) => {
     if (
       req.method !== "POST" ||
-      !/^\/api\/fleet\/report\/[a-z0-9][a-z0-9-]{1,62}(?:\/(?:next|result|standards))?$/.test(req.url || "")
+      !/^\/api\/fleet\/report\/[a-z0-9][a-z0-9-]{1,62}(?:\/(?:next|result|standards|console|console\/answer))?$/.test(req.url || "")
     ) {
       res.writeHead(404, { connection: "close" }).end();
       return;

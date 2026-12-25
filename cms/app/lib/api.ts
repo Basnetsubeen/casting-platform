@@ -1,4 +1,4 @@
-import { backendUrl } from "./cms-config";
+import { backendUrl, remote } from "./cms-config";
 
 /** JSON call to the backend; throws the API's own message on failure. */
 export async function api<T>(token: string, path: string, init?: { method?: string; body?: unknown; contentType?: string }): Promise<T> {
@@ -14,6 +14,7 @@ export async function api<T>(token: string, path: string, init?: { method?: stri
   });
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
+  if (remote && res.status === 410) window.dispatchEvent(new Event("remote-ended"));
   if (!res.ok) throw new Error((body as { message?: string } | null)?.message ?? `HTTP ${res.status}`);
   return body as T;
 }

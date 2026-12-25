@@ -35,7 +35,7 @@ const nextConfig = {
     }];
   },
   async redirects() {
-    return process.env.FLEET_CONSOLE === "1" ? [{ source: "/", destination: "/fleet", permanent: false }] : [];
+    return process.env.FLEET_CONSOLE === "1" ? [{ source: "/", destination: "/fleet", permanent: false, missing: [{ type: "cookie", key: "cx-remote" }] }] : [];
   },
   async rewrites() {
     return [

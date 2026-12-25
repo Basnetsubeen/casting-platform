@@ -662,6 +662,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
               {demo && id && <button className="fl-btn" onClick={() => show("")}><ArrowLeft size={16} /> All hotels</button>}
               {!demo && <a className="fl-btn" href="#report">Monthly report</a>}
               {admin && !id && <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", unitId: branch.unit })}><Plus size={17} /> Register hotel</button>}
+              {engineer && !demo && hotel && hotel.status !== "revoked" && <a className="fl-btn fl-primary" href={"/fleet/open?hotel=" + id} target="_blank" rel="opener">Open controller</a>}
               {admin && hotel && <>
                 <button className="fl-btn" onClick={() => manage({ action: "move", id, name: hotel.name, unitId: tree?.rows.find((r) => r.id === id)?.unitId })}>Move hotel</button>
                 <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>Rotate key</button>

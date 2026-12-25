@@ -8,7 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { backendUrl } from "../lib/cms-config";
+import { backendUrl, remote } from "../lib/cms-config";
 import type { Permission, PublicUser } from "../lib/permissions";
 
 export type CmsAuthState = "loading" | "signed-out" | "ready";
@@ -122,7 +122,8 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
         setPhase("ready");
       })
       .catch(() => {
-        forgetToken();
+        // The hub's own sign-in is still good when only the connection to a hotel has ended.
+        if (!remote) forgetToken();
         setPhase("signed-out");
       });
   }, []);
