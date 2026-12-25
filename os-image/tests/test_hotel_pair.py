@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -70,6 +71,14 @@ class Deciding(unittest.TestCase):
         w.run(1.5)
         self.assertEqual(w.roles(), {"b": "active"})
         self.assertEqual(w.m["b"].term, 2)
+
+    def test_says_protected_only_when_the_spare_hears_it_both_ways(self):
+        w = World()
+        w.run(10)
+        pair = types.SimpleNamespace(release="1")
+        for spare_hears_both, problem in ((True, None), (False, "The spare doesn't hear this device both ways yet.")):
+            w.m["a"].heard("cable", {**w.m["b"].says(GOOD), "both": spare_hears_both, "release": "1"}, w.now)
+            self.assertEqual(p.Pair.problem(pair, w.m["a"], w.now, True), problem)
 
     def test_the_old_one_comes_back_as_the_spare(self):
         w = World()
