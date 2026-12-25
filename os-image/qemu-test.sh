@@ -33,6 +33,7 @@ if [ -w /dev/kvm ]; then ACCEL=(-accel kvm -cpu host -smp 2); else ACCEL=(-accel
 # GUEST_TAP (needs root) puts this machine on the guest port, so the break-in checks can run too.
 if [[ -n "${GUEST_TAP:-}" ]]; then GUEST_NET="tap,id=net1,ifname=$GUEST_TAP,script=no,downscript=no"; else GUEST_NET=user,id=net1,restrict=on; fi
 
+STAFF_PORT=()
 start_machine() { qemu-system-x86_64 \
   -m "${QEMU_MEMORY:-2048}" "${ACCEL[@]}" \
   -drive file="$IMG",format=raw,if=virtio \
@@ -40,6 +41,7 @@ start_machine() { qemu-system-x86_64 \
   -device virtio-net-pci,netdev=net0 \
   -netdev "$GUEST_NET" \
   -device virtio-net-pci,netdev=net1 \
+  "${STAFF_PORT[@]}" \
   -serial file:"$SERIAL_LOG" \
   -display none \
   -monitor tcp:127.0.0.1:4444,server,nowait \
@@ -611,30 +613,6 @@ ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "pe
 echo "==> Checking grow-persistence is a no-op on the second boot"
 check_grow_persistence "second boot" nochange
 
-echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
-power() {
-  local out
-  out=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 - $1" < "$REPO_ROOT/os-image/tests/power-cut.py" 2>&1 | grep -v '^Warning: Permanently added' || true)
-  [ "$(echo $out)" = "$2" ] && return 0
-  echo "FAIL: $3. The check answered: $out" >&2
-  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u network-config-service -u security-service --no-pager -l | tail -40; ls -la /etc/network-config-service /var/lib/security-service" >&2 || true
-  exit 1
-}
-WHOLE="network security database whole"
-power save saved "the settings could not be saved"
-reboot_and_wait_for_new_boot pull_the_plug
-power check "$WHOLE" "settings were lost when the power was cut right after a save"
-echo "PASS: the power was cut the moment a change was confirmed, and network, security and database came back as saved"
-power trial waiting "an unconfirmed change could not be started"
-reboot_and_wait_for_new_boot pull_the_plug
-power check "$WHOLE" "settings were wrong after a power cut in the middle of a network change"
-echo "PASS: a power cut in the middle of an unconfirmed change brings back the confirmed settings"
-reboot_and_wait_for_new_boot shut_down_and_start
-power check "$WHOLE" "settings were lost by a planned shutdown"
-echo "PASS: a planned shutdown and start keeps everything"
-power damage repaired "a damaged settings file was not repaired"
-echo "PASS: a settings file emptied by a failing disk comes back from the save before it"
-
 echo "==> Checking the status light service, console port, management page and reset button"
 DS_SOCK=/run/device-status/status.sock
 DEV=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
@@ -715,5 +693,39 @@ else
   echo "$FAILOPEN_RULESET" >&2
   exit 1
 fi
+
+# Last, because it turns this machine into a new device: three ports, first settings, and management on the staff port.
+echo "==> Starting once more as a new device with three ports"
+ssh "${SSH_OPTS[@]}" root@localhost "rm -f /etc/network-config-service/ports.json*; poweroff" || true
+machine_off
+STAFF_PORT=(-netdev user,id=net2,restrict=on,net=10.10.40.0/24,host=10.10.40.2,dns=10.10.40.3,dhcpstart=10.10.40.15,hostfwd=tcp:127.0.0.1:2223-10.10.40.1:22 -device virtio-net-pci,netdev=net2)
+SSH_OPTS[3]=2223
+start_machine
+for i in $(seq 1 72); do ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null && break; [ "$i" -lt 72 ] || { echo "FAIL: a new device with three ports can't be managed on its staff port" >&2; tail -c 1500 "$SERIAL_LOG" >&2; exit 1; }; sleep 5; done
+echo "PASS: a new device with three ports sets itself up, with management on the staff port"
+
+echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
+power() {
+  local out
+  out=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 - $1" < "$REPO_ROOT/os-image/tests/power-cut.py" 2>&1 | grep -v '^Warning: Permanently added' || true)
+  [ "$(echo $out)" = "$2" ] && return 0
+  echo "FAIL: $3. The check answered: $out" >&2
+  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u network-config-service -u security-service --no-pager -l | tail -40; ls -la /etc/network-config-service /var/lib/security-service" >&2 || true
+  exit 1
+}
+WHOLE="network security database whole"
+power save saved "the settings could not be saved"
+reboot_and_wait_for_new_boot pull_the_plug
+power check "$WHOLE" "settings were lost when the power was cut right after a save"
+echo "PASS: the power was cut the moment a change was confirmed, and network, security and database came back as saved"
+power trial waiting "an unconfirmed change could not be started"
+reboot_and_wait_for_new_boot pull_the_plug
+power check "$WHOLE" "settings were wrong after a power cut in the middle of a network change"
+echo "PASS: a power cut in the middle of an unconfirmed change brings back the confirmed settings"
+reboot_and_wait_for_new_boot shut_down_and_start
+power check "$WHOLE" "settings were lost by a planned shutdown"
+echo "PASS: a planned shutdown and start keeps everything"
+power damage repaired "a damaged settings file was not repaired"
+echo "PASS: a settings file emptied by a failing disk comes back from the save before it"
 
 echo "==> ALL CHECKS PASSED"
