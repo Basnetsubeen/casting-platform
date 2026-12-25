@@ -106,7 +106,7 @@ it("requires network.manage for every gateway tool",async()=>{
  server=createServer((req,res)=>{let data="";req.on("data",c=>data+=c);req.on("end",()=>res.end(JSON.stringify({path:req.url,method:req.method,sent:data?JSON.parse(data):null})))});
  await new Promise<void>(r=>server!.listen(socketPath,r));
  const [desk,tech]=[(await tokenFor("FRONT_DESK")).token,(await tokenFor("IT_TECHNICIAN")).token];
- const tools=[["GET","tables",undefined,null],["POST","lookup",{name:"example.com",x:1},{name:"example.com"}],["GET","pair",undefined,null],["POST","pair",{action:"switch"},{action:"switch"}],["POST","capture",{portId:"port1",seconds:5,command:"x"},{portId:"port1",seconds:5}]] as const;
+ const tools=[["GET","tables",undefined,null],["POST","lookup",{name:"example.com",x:1},{name:"example.com"}],["GET","pair",undefined,null],["POST","pair",{action:"switch"},{action:"switch"}],["GET","guest-check",undefined,null],["POST","guest-check",{},{}],["POST","capture",{portId:"port1",seconds:5,command:"x"},{portId:"port1",seconds:5}]] as const;
  for(const [method,path,payload,sent] of tools){
   const call=(token?:string)=>app.inject({method,url:"/api/network/gateway/"+path,payload,headers:token?{authorization:"Bearer "+token}:{}});
   expect((await call()).statusCode).toBe(401);

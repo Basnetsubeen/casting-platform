@@ -7,6 +7,7 @@ import { AlertEngine } from "../src/alerts/engine.js";
 import { registerMonitor } from "../src/alerts/monitor.js";
 import { registerAudit } from "../src/audit.js";
 import { noHealth } from "../src/iptv/routes.js";
+import { Telemetry } from "../src/alerts/telemetry.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 it("uses distinct signal samples for opening and clearing and holds incidents during probe outages", () => {
@@ -239,5 +240,45 @@ it("the device's own checks alert on ports, heat and the internet, and leave the
     expect(await sample([{ id: "port:port5", level: "attention", what: "Port 5: Slow link at 100 Mbps" }])).toMatchObject({ state: "warning", detail: "Port 5: Slow link at 100 Mbps. Open Configuration, Device and ports." });
     expect((await sample([{ id: "port:port3", level: "fault", what: "Port 3: No cable" }, { id: "internet", level: "offline", what: "The internet doesn’t answer" }])).state).toBe("down");
     expect((await sample([{ id: "service:cms", level: "attention", what: "The staff console has stopped" }, { id: "firewall", level: "alarm", what: "Firewall" }])).state).toBe("up");
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("a failing guest network raises one alert, and a test that couldn’t run raises none and clears none", async () => {
+  let body: unknown, status = 200;
+  const server = createServer((_req, res) => { res.statusCode = status; res.setHeader("content-type", "application/json").end(JSON.stringify(body)); });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const db = { iptvChannel:{findMany:async()=>[]}, roomTablet:{count:async()=>0}, roomTv:{findMany:async()=>[]}, alert:{findFirst:async()=>null} } as unknown as PrismaClient;
+    const net = (id: string, state: string, ...bad: string[]) => ({ id, name: "Private name", signIn: true, state, say: "Private words", checks: [{ id: "address", ok: true, say: "" }, ...bad.map(id => ({ id, ok: false, say: "10.1.2.3" }))] });
+    const sample = async (networks: unknown[] | null, read = true) => { body = { report: networks && { last: { read, networks } } }; return collect(db, noHealth, [{ name:"guest-check", url, path:"/guest-check" }], Date.now()); };
+    const alert = (s: Awaited<ReturnType<typeof sample>>) => s.conditions.find(c => c.key === "service:guest-check");
+    const ok = await sample([net("a", "ok"), net("b", "skipped")]);
+    expect(ok.services[0]).toMatchObject({ name: "Guest networks", state: "up", detail: "A new guest gets in on the 1 network tested, 1 not tested" });
+    expect(ok.skipped).not.toContain("service:guest-check");
+
+    const bad = await sample([net("a", "failed", "page", "closed"), net("b", "failed", "page"), net("c", "ok")]);
+    expect(alert(bad)).toMatchObject({ severity: "critical", title: "Guest networks need attention", page: "guest-test",
+      detail: "2 of 3 guest networks failed a test: the sign-in page, internet without signing in. Open Network, Guest test." });
+    expect(JSON.stringify(alert(bad))).not.toMatch(/Private|10\.1/);
+    expect(alert(await sample([net("a", "failed", "space")]))).toMatchObject({ severity: "warning" });
+
+    // Nothing learned: an open alert stays open and no new one appears.
+    for (const none of [await sample(null), await sample([net("a", "skipped")]), await sample([], false)]) {
+      expect(none.services[0].state).toBe("unknown");
+      expect(none.skipped).toContain("service:guest-check");
+    }
+    status = 502;
+    expect((await sample([])).services[0].state).toBe("unknown");
+    status = 200;
+    // No guest networks at all is an answer.
+    expect((await sample([])).skipped).not.toContain("service:guest-check");
+
+    // The hub hears of a result, and never of a missing one: that would lower every hotel’s score that has no such test.
+    const t = new Telemetry(), now = Date.now();
+    t.record(now, bad);
+    expect(t.signals(now)?.services).toContainEqual({ id: "guest-check", state: "down" });
+    t.record(now, await sample(null));
+    expect(t.signals(now)?.services.some(s => s.id === "guest-check")).toBe(false);
   } finally { server.closeAllConnections(); server.close(); }
 });

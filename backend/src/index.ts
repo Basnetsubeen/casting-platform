@@ -54,6 +54,7 @@ import { registerEvents } from "./events.js";
 import { registerInvestigate, type Sources } from "./investigate-routes.js";
 import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
+import { tvsOff, type RoomDevice } from "./tvs-off.js";
 import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
 import { readAvailability, registerAvailability, type EquipmentDays } from "./availability.js";
@@ -505,6 +506,7 @@ const playerReports = new IptvPlaybackDiagnostics();
 const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits] = await Promise.all([collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
+  { name: "guest-check", socket: networkConfigSocketPath, path: "/guest-check" },
   { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
   { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
@@ -576,6 +578,10 @@ const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => as
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
   restart: (id) => restartDevice(id),
+  off: async (room) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), async (id) => {
+    const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/standby`, {}, "automation");
+    return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";
+  }),
   email: alertEmail.notify,
 });
 let worked: Uptime | undefined;

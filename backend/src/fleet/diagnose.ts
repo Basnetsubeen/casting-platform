@@ -38,7 +38,7 @@ const ORDER = Object.keys(PLAYBOOK) as Key[];
 const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", PAIR: "spare device", SPARE: "not used" };
 const SERVICE: Record<string, string> = { "casting-proxy": "Casting", "portal-service": "Guest Wi-Fi sign-in", "iptv-hls": "TV streaming", backend: "The main application", "tv-landing": "The TV home screen",
   dnsmasq: "Guest addresses and names", nftables: "The firewall", "systemd-networkd": "The network", "network-config-service": "Network settings", "device-manager": "TV control",
-  cms: "The staff console", "pms-service": "The booking system link", "iptv-probe": "TV signal checks", "security-service": "Traffic security" };
+  cms: "The staff console", "pms-service": "The booking system link", "iptv-probe": "TV signal checks", "security-service": "Traffic security", "guest-check": "A guest network" };
 const HOUR = 3_600_000;
 const ago = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m < 120 ? `${m} minute${m === 1 ? "" : "s"}` : m < 2880 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`; };
 const sum = (rows: Gateway["hours"], key: "checks" | "failed") => rows.reduce((n, r) => n + r[key], 0);

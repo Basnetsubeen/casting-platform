@@ -72,6 +72,7 @@ const destinations: Record<string, [string,string]> = {
   "casting-proxy": ["cast-controller", "Inspect casting"],
   "network-config-service": ["network-iptv", "Review the network"],
   "portal-service": ["network-iptv", "Review the network"],
+  "guest-check": ["guest-test", "See what failed"],
   "pms-service": ["pms-integration", "Inspect the PMS link"],
   backend: ["backend-detail", "Inspect the backend"],
   backup: ["maintenance", "Review backups"],

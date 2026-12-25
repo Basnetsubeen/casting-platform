@@ -46,13 +46,14 @@ export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): str
 }
 
 export type Action =
-  | { do: "isolate"; /** Null until someone decides under Review. */ minutes: number | null } | { do: "restart" } | { do: "screen"; text: string; minutes: number }
+  | { do: "isolate"; /** Null until someone decides under Review. */ minutes: number | null } | { do: "restart" } | { do: "off" } | { do: "screen"; text: string; minutes: number }
   | { do: "message"; title: string; body: string; rooms: "event" | "all" } | { do: "task"; title: string } | { do: "email" };
 export type Do = Action["do"];
 export type Rule = { name: string; on: boolean; trial: boolean; when: { kind: Kind; level?: Level; network?: string; text?: string; count: number; minutes: number; from?: number; to?: number }; actions: Action[]; cooldown: number; perHour: number };
 export const ACTIONS: Record<Do, { label: string; note: string; start: Action }> = {
   isolate: { label: "Cut the device off", note: "Blocks it from every network until someone decides, or for a while.", start: { do: "isolate", minutes: null } },
   restart: { label: "Restart the device", note: "At most once in six hours, and never while a guest is casting.", start: { do: "restart" } },
+  off: { label: "Switch the room’s TV off", note: "Android TVs only. Never when a guest is checked in.", start: { do: "off" } },
   screen: { label: "Show a message on lobby screens", note: "Never replaces an urgent message that is already showing.", start: { do: "screen", text: "", minutes: 30 } },
   message: { label: "Message guests", note: "On the room’s TV and iPad. You can write {guest} and {room}.", start: { do: "message", title: "", body: "", rooms: "event" } },
   task: { label: "Add a job for staff", note: "Appears with the guest requests for that room.", start: { do: "task", title: "" } },
@@ -61,7 +62,7 @@ export const ACTIONS: Record<Do, { label: string; note: string; start: Action }>
 const MANAGED: Kind[] = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM: Kind[] = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
 export const hasRoom = (k: Kind) => ROOM.includes(k);
 /** What can be done about this kind of event. */
-export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k === "device.unknown" : d === "restart" ? MANAGED.includes(k) : d === "task" ? hasRoom(k) : true);
+export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k === "device.unknown" : d === "restart" ? MANAGED.includes(k) : d === "off" ? k === "guest.left" : d === "task" ? hasRoom(k) : true);
 
 const rule = (name: string, when: Partial<Rule["when"]> & { kind: Kind }, actions: Action[], more: Partial<Rule> = {}): Rule => ({ name, on: true, trial: true, when: { count: 1, minutes: 10, ...when }, actions, cooldown: 60, perHour: 10, ...more });
 /** Starting points that join two products. All of them start on trial. */
@@ -72,6 +73,7 @@ export const RECIPES: { rule: Rule; note: string }[] = [
   { note: "Casting and rooms", rule: rule("Repair Chromecasts that fail their test", { kind: "casting.failed" }, [{ do: "restart" }, { do: "task", title: "Try casting in this room, and check the Chromecast" }], { cooldown: 720, perHour: 10 }) },
   { note: "Internet and lobby screens", rule: rule("Tell guests when the internet is down", { kind: "line.down" }, [{ do: "screen", text: "Our internet connection has a fault. We are working on it.", minutes: 30 }, { do: "email" }]) },
   { note: "Property system and TV", rule: rule("Welcome guests on their TV", { kind: "guest.arrived" }, [{ do: "message", title: "Welcome", body: "Welcome {guest}. Scan the code on this TV to play your own films and music.", rooms: "event" }], { perHour: 60 }) },
+  { note: "Property system and TV", rule: rule("Switch TVs off in empty rooms", { kind: "guest.left" }, [{ do: "off" }], { perHour: 300 }) },
   { note: "Console and email", rule: rule("Warn about password guessing", { kind: "signin.failed", count: 10, minutes: 10 }, [{ do: "email" }]) },
 ];
 /** One sentence that says what an automation does. */

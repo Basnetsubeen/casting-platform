@@ -12,6 +12,7 @@ const actions: Record<string,[string,string]> = {
   "network-config-service":["Gateway","Check each WAN probe, the active route and pending changes."],
   "device-manager":["Device manager","Compare affected rooms and inspect switch connectivity."],
   "portal-service":["Guest Wi-Fi","Check portal readiness and address assignment."],
+  "guest-check":["Guest networks","Open Network, Guest test in the hotel’s controller. It names the network and what fails."],
   "pms-service":["PMS link","Check the property system connection and synchronisation."],
   "iptv-hls":["TV streaming","Check failed streams and backup feeds before inspecting the encoder."],
   "iptv-probe":["Signal probe","Verify the headend interface and multicast reception."],

@@ -136,3 +136,8 @@ describe("answering without the internet", () => {
     expect(answer(facts({}), "what is wrong").text).toContain("can’t be read");
   });
 });
+
+it("sends a failed guest test to the page that names the network", () => {
+  const [c] = investigate(facts({ devices: [], where: {}, equipment: { items: [], links: [] }, lines: [], alerts: [{ kind: "service", severity: "critical", title: "Guest networks need attention", detail: "1 of 2 guest networks failed a test: the sign-in page.", at: now }] })).cases;
+  expect(c).toMatchObject({ product: "gateway", level: "high", steps: [{ href: "/network/guest-test" }] });
+});

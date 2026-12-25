@@ -176,6 +176,7 @@ export const PRODUCTS: Product[] = [
       { id: "multicast", label: "TV multicast", note: "Keep channels running, and pass them between networks (IGMP).", perm: NET, words: "igmp querier proxy snooping iptv multicast channel udp rtp" },
       { id: "routes", label: "Static routes", note: "Networks reached through another router.", perm: NET, words: "routing next hop" },
       { id: "dns", label: "DNS", note: "The servers guests use, and names inside the hotel.", perm: NET, words: "name server" },
+      { id: "guest-test", label: "Guest test", note: "A pretend guest joins every guest network each hour and tries what a real guest would.", perm: NET, words: "synthetic client simulated probe minis sensor dhcp dns captive portal isolation health check sign-in" },
       { id: "tools", label: "Test and capture", note: "Reach an address, look up a name, see tables or record traffic.", perm: NET, words: "ping traceroute arp packet capture lookup troubleshoot" },
       { id: "history", label: "Change history", note: "Who changed the network, and what.", perm: NET, words: "audit rollback" },
     ] }],
@@ -256,7 +257,7 @@ export function search(text: string, can: Can): { href: string; label: string; w
 /** Addresses from the menus before products. Bookmarks, alert emails and guides still use them. */
 export const OLD_LINKS: Record<string, Record<string, string>> = {
   management: {
-    review: "/review", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
+    review: "/review", "guest-test": "/network/guest-test", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
     "backend-detail": "/system/server", "network-iptv": "/network/interfaces", "pms-integration": "/system/pms", maintenance: "/system/backups",
     announcements: "/iptv/announcements", media: "/iptv/media", landing: "/casting/landing", iptv: "/iptv/channels", "guest-requests": "/rooms/requests",
     "guest-survey": "/rooms/survey", "room-tablets": "/rooms/tablets", "wake-up-calls": "/rooms/wake-ups", "guest-list": "/rooms/guests",

@@ -198,10 +198,10 @@ export function investigate(f: Facts): Findings {
   const titles = new Map<string, AlertRow[]>();
   for (const a of alerts) if (a !== probe && !channels.includes(a)) titles.set(a.title, [...(titles.get(a.title) ?? []), a]);
   for (const [title, rows] of titles) {
-    const repair = title.endsWith(" in a room"), n = rows.length;
-    add({ key: title, kind: repair ? "repair" : "alert", product: repair ? "casting" : title.startsWith("Traffic security") || rows[0].kind === "security" ? "security" : rows[0].kind === "iptv" ? "tv" : "system", level: level(rows),
+    const repair = title.endsWith(" in a room"), guests = title === "Guest networks need attention", n = rows.length;
+    add({ key: title, kind: repair ? "repair" : "alert", product: repair ? "casting" : guests ? "gateway" : title.startsWith("Traffic security") || rows[0].kind === "security" ? "security" : rows[0].kind === "iptv" ? "tv" : "system", level: level(rows),
       title: n === 1 ? title : repair ? title.replace("a room", n + " rooms") : `${title}, ${n} times`, sure: "certain", since: start(rows), explains: n, not: [], why: unique(rows.map((a) => a.detail)).slice(0, 3),
-      steps: [repair ? { text: "Decide under Review.", href: "/review" } : { text: "Open the service monitor.", href: "/system/monitor" }] });
+      steps: [repair ? { text: "Decide under Review.", href: "/review" } : guests ? { text: "See which network, and what a guest meets there.", href: "/network/guest-test" } : { text: "Open the service monitor.", href: "/system/monitor" }] });
   }
 
   cases.sort((a, b) => RANK[a.level] - RANK[b.level] || b.explains - a.explains || a.id.localeCompare(b.id));

@@ -56,7 +56,8 @@ function Edit({ start, fresh, list, nets, error, busy, token, onSave, onRemove, 
   const [r, set] = useState(start), [tried, setTried] = useState<Preview | string | null>(null), w = r.when;
   const put = (part: Partial<Rule>) => { set({ ...r, ...part }); setTried(null); }, whenever = (part: Partial<Rule["when"]>) => put({ when: { ...w, ...part } });
   const act = (d: Do, part: object) => put({ actions: r.actions.map((a) => (a.do === d ? ({ ...a, ...part } as Action) : a)) });
-  const choose = (kind: Kind) => put({ when: { count: w.count, minutes: w.minutes, from: w.from, to: w.to, kind }, actions: r.actions.filter((a) => fits(kind, a.do)).map((a) => (a.do === "message" && !hasRoom(kind) ? { ...a, rooms: "all" as const } : a)) });
+  const most = (kind: Kind) => (kind.startsWith("guest.") ? 500 : 60);
+  const choose = (kind: Kind) => put({ perHour: Math.min(r.perHour, most(kind)), when: { count: w.count, minutes: w.minutes, from: w.from, to: w.to, kind }, actions: r.actions.filter((a) => fits(kind, a.do)).map((a) => (a.do === "message" && !hasRoom(kind) ? { ...a, rooms: "all" as const } : a)) });
   const test = async () => { setTried("Looking at the last week…"); try { setTried(await api<Preview>(token, ROOT + "/preview", { method: "POST", body: { ...r, name: r.name || "Test" } })); } catch (e) { setTried((e as Error).message); } };
   return <Drawer title={fresh ? "New automation" : r.name} onClose={onClose}>
     <div className="form-grid">
@@ -80,7 +81,7 @@ function Edit({ start, fresh, list, nets, error, busy, token, onSave, onRemove, 
       </div>; })}
       <h3 className="span-2 au-step">Limits</h3>
       <Num label="Wait before repeating, minutes" value={r.cooldown} min={5} max={1440} onChange={(cooldown) => put({ cooldown })} hint="For the same device or room" />
-      <Num label="At most each hour" value={r.perHour} min={1} max={60} onChange={(perHour) => put({ perHour })} />
+      <Num label="At most each hour" value={r.perHour} min={1} max={most(w.kind)} onChange={(perHour) => put({ perHour })} />
       <Tick label="On" checked={r.on} onChange={(on) => put({ on })} />
       <Tick label="Trial" hint="Write down what it would do, and do nothing." checked={r.trial} onChange={(trial) => put({ trial })} />
     </div>

@@ -47,6 +47,8 @@ export class Telemetry {
   signals(now: number): Signals | undefined {
     if (!this.last || this.stale(now)) return;
     const services = this.last.services.flatMap(({id,state}) => {
+      // Not every release or network can run this test, so no result is not a gap in the hotel’s monitoring.
+      if (id === "guest-check" && state === "unknown") return [];
       const key = serviceId.safeParse(id);
       return key.success ? [{id:key.data,state}] : [];
     });
