@@ -1,0 +1,37 @@
+import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
+import type { PortConfig, PortsConfig } from "./types.js";
+
+export type JoinedPort = { portId: string; state: "working" | "waiting" | "not-joined" | "no-link" };
+
+/** The device a trunk's VLANs sit on: the port itself, or the one link made of several ports. */
+export const trunkDevice = (p: PortConfig) => (p.bond ? "lag" + p.portId.slice(4) : p.interfaceName);
+
+/** VLANs whose link moves, and joined links that change or go. systemd-networkd keeps the old ones until they are deleted. */
+export function staleLinks(old: PortsConfig, next: PortsConfig): string[] {
+  const trunks = (c: PortsConfig) => c.ports.filter((p) => p.role === "VLAN_TRUNK");
+  const same = (p: PortConfig) => trunks(next).some((n) => trunkDevice(n) === trunkDevice(p) && isDeepStrictEqual(n.bond, p.bond));
+  const vlans = trunks(old).flatMap((p) => p.vlanIds.filter((id) => !same(p) || !trunks(next).some((n) => trunkDevice(n) === trunkDevice(p) && n.vlanIds.includes(id))));
+  return [...vlans.map((id) => "vlan" + id), ...trunks(old).filter((p) => p.bond && !same(p)).map(trunkDevice)];
+}
+
+/** /proc/net/bonding/lagN. With LACP a port counts only once the switch has joined it to the same link. */
+export function readBond(text: string): JoinedPort[] {
+  const [head, ...ports] = text.split("Slave Interface: ");
+  const field = (part: string, name: string) => new RegExp(`^\\s*${name}: (.+)$`, "m").exec(part)?.[1].trim();
+  const lacp = head.includes("802.3ad"), group = field(head, "Aggregator ID"), first = field(head, "Currently Active Slave");
+  const answered = !["00:00:00:00:00:00", undefined].includes(field(head, "Partner Mac Address"));
+  return ports.map((part) => {
+    const portId = part.split("\n")[0].trim();
+    if (field(part, "MII Status") !== "up") return { portId, state: "no-link" };
+    if (lacp) return { portId, state: answered && field(part, "Aggregator ID") === group ? "working" : "not-joined" };
+    return { portId, state: portId === first ? "working" : "waiting" };
+  });
+}
+
+/** Null when the link can't be read, which is not the same as healthy. */
+export const joinedLinks = (config: PortsConfig) =>
+  Promise.all(config.ports.filter((p) => p.bond).map(async (p) => {
+    const ports = await readFile("/proc/net/bonding/" + trunkDevice(p), "utf8").then(readBond, () => []);
+    return { portId: p.portId, mode: p.bond!.mode, ports: ports.length ? ports.sort((a, b) => a.portId.localeCompare(b.portId)) : null };
+  }));

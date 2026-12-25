@@ -1,0 +1,334 @@
+#!/usr/bin/python3
+"""Asks the TVs which channels they still want (IGMP querier), and passes the listed channels between networks (IGMP proxy).
+
+The Linux kernel moves the video, and the firewall decides what may cross. This program only keeps the kernel's list of
+which network wants which channel. Its settings are the "multicast" part of the saved network plan.
+"""
+import fcntl
+import ipaddress
+import json
+import os
+import select
+import signal
+import socket
+import struct
+import sys
+import time
+
+ASK_EVERY, ANSWER_WITHIN, LAST_CHANCE = 60, 10, 2
+KEEP = 2 * ASK_EVERY + ANSWER_WITHIN
+OTHER_ASKS = 255  # RFC 2236: how long another router that asks is trusted to go on
+MOST = 512        # channels wanted on one network, so one device can't fill the memory
+RECORDS = 200     # more than fit in one packet, so a huge made-up message costs little
+NOISE = {"239.255.255.250"}  # device discovery, not a channel
+FIRST = ipaddress.ip_address("224.0.1.0")  # lower addresses never leave their own network
+
+packed = socket.inet_aton
+
+
+def checksum(data):
+    data += b"\0" * (len(data) % 2)
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def message(kind, wait, group):
+    data = struct.pack("!BBH4s", kind, wait, 0, packed(group))
+    return data[:2] + struct.pack("!H", checksum(data)) + data[4:]
+
+
+def channel(raw):
+    address = ipaddress.ip_address(raw)
+    return str(address) if address.is_multicast and address >= FIRST and str(address) not in NOISE else None
+
+
+class Wanted:
+    """Which network wants which channel. Never which TV."""
+
+    def __init__(self, own):
+        self.own, self.until, self.asks = own, {}, {}
+
+    def want(self, net, group, now):
+        if group and ((net, group) in self.until or sum(n == net for n, _ in self.until) < MOST):
+            self.until[net, group] = now + KEEP
+
+    def leave(self, net, group, now):
+        if (net, group) not in self.until or self.other(net, now):
+            return []
+        self.until[net, group] = min(self.until[net, group], now + LAST_CHANCE)
+        return [group]
+
+    def heard(self, net, sender, data, now):
+        """Takes in one message. Returns the channels to ask about again."""
+        if net not in self.own or sender == self.own[net] or len(data) < 8 or checksum(data):
+            return []
+        kind, group = data[0], channel(data[4:8])
+        if kind in (0x12, 0x16):
+            self.want(net, group, now)
+        elif kind == 0x17:
+            return self.leave(net, group, now)
+        elif kind == 0x11 and sender != "0.0.0.0" and ipaddress.ip_address(sender) < ipaddress.ip_address(self.own[net]):
+            self.asks[net] = (sender, now + OTHER_ASKS)
+        elif kind == 0x22:
+            return self.records(net, data, now)
+        return []
+
+    def records(self, net, data, now):
+        ask, at = [], 8
+        for _ in range(min(RECORDS, struct.unpack("!H", data[6:8])[0])):
+            if at + 8 > len(data):
+                break
+            kind, extra, count, raw = struct.unpack("!BBH4s", data[at:at + 8])
+            at += 8 + 4 * count + 4 * extra
+            group = channel(raw)
+            if kind in (2, 4) or (kind in (1, 5) and count):
+                self.want(net, group, now)
+            elif kind == 3 and not count:
+                ask += self.leave(net, group, now)
+            elif kind == 3:
+                self.want(net, group, now)
+        return ask
+
+    def other(self, net, now):
+        sender, until = self.asks.get(net, (None, 0))
+        return sender if until > now else None
+
+    def networks(self, group, now):
+        return sorted(n for (n, g), until in self.until.items() if g == group and until > now)
+
+    def groups(self, now):
+        self.until = {k: v for k, v in self.until.items() if v > now}
+        return sorted({g for _, g in self.until}, key=ipaddress.ip_address)
+
+
+class Settings:
+    def __init__(self, data):
+        self.networks, self.source = data["networks"], data.get("from")
+        self.channels = [ipaddress.ip_network(v) for v in data.get("channels", [])]
+        self.senders = [ipaddress.ip_network(v) for v in data.get("sources", [])]
+
+    def listed(self, group):
+        return any(ipaddress.ip_address(group) in n for n in self.channels)
+
+    def sender(self, address):
+        return not self.senders or any(ipaddress.ip_address(address) in n for n in self.senders)
+
+
+def settings(path):
+    try:
+        with open(path, encoding="utf8") as f:
+            found = json.load(f).get("multicast")
+        return Settings(found) if found else None
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None
+
+
+# From linux/mroute.h and linux/in.h
+IP_PKTINFO, IP_MULTICAST_IF, IP_ADD_MEMBERSHIP = 8, 32, 35
+MRT_INIT, MRT_ADD_VIF, MRT_ADD_MFC, MRT_DEL_MFC = 200, 202, 204, 205
+BY_INDEX, NEW_CHANNEL, SLOTS = 0x8, 1, 32
+
+
+def interface(name):
+    """Its number and address, or None while it has none."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            raw = fcntl.ioctl(s, 0x8915, struct.pack("256s", name.encode()[:15]))  # SIOCGIFADDR
+        return socket.if_nametoindex(name), socket.inet_ntoa(raw[20:24])
+    except OSError:
+        return None
+
+
+def running(name):
+    try:
+        with open(f"/sys/class/net/{name}/carrier", encoding="ascii") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def join(group, index):
+    """Membership lasts as long as the socket. Linux allows 20 on one socket, so each has its own."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.IPPROTO_IP, IP_ADD_MEMBERSHIP, struct.pack("4s4si", packed(group), bytes(4), index))
+    return s
+
+
+def traffic():
+    """Bytes the kernel has passed on, for each sender and channel."""
+    with open("/proc/net/ip_mr_cache", encoding="ascii") as f:
+        rows = [line.split() for line in f.readlines()[1:]]
+    address = lambda v: socket.inet_ntoa(struct.pack("=I", int(v, 16)))
+    return {(address(r[1]), address(r[0])): int(r[4]) for r in rows if len(r) > 4 and r[2] != "-1"}
+
+
+class Router:
+    def __init__(self, plan, links, wanted):
+        self.plan, self.links, self.wanted = plan, links, wanted
+        self.names = list(links)
+        self.by_index = {index: name for name, (index, _) in links.items()}
+        self.routes, self.joined, self.bytes, self.quiet, self.rate, self.refused = {}, {}, {}, {}, {}, {}
+        self.moving = set()
+        self.raw = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_IGMP)
+        set_ = lambda key, value: self.raw.setsockopt(socket.IPPROTO_IP, key, value)
+        set_(MRT_INIT, 1)
+        set_(IP_PKTINFO, 1)
+        set_(socket.IP_TTL, 1)
+        set_(socket.IP_MULTICAST_TTL, 1)
+        set_(socket.IP_TOS, 0xC0)
+        set_(socket.IP_OPTIONS, b"\x94\x04\0\0")  # router alert
+        self.raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        self.raw.setblocking(False)
+        for slot, (index, _) in enumerate(links.values()):
+            set_(MRT_ADD_VIF, struct.pack("=HBBIi4s", slot, BY_INDEX, 1, 0, index, bytes(4)))
+        self.members = [join(g, links[n][0]) for n in plan.networks if n in links for g in ("224.0.0.2", "224.0.0.22")]
+        self.ask_at = 0
+        self.first = 2
+
+    def close(self):
+        for s in (self.raw, *self.members, *self.joined.values()):
+            s.close()
+
+    def ask(self, net, group="0.0.0.0"):
+        wait = 10 if group != "0.0.0.0" else ANSWER_WITHIN * 10
+        try:
+            self.raw.setsockopt(socket.IPPROTO_IP, IP_MULTICAST_IF, struct.pack("4s4si", bytes(4), packed(self.links[net][1]), self.links[net][0]))
+            self.raw.sendto(message(0x11, wait, group), (group if group != "0.0.0.0" else "224.0.0.1", 0))
+        except OSError:
+            pass  # No cable. The next round asks again.
+
+    def route(self, sender, group, now, forget=False):
+        to = [] if forget else [n for n in self.wanted.networks(group, now) if n in self.links and n != self.plan.source]
+        if not forget and self.routes.get((sender, group)) == to:
+            return
+        ttls = bytes(1 if slot < len(self.names) and self.names[slot] in to else 255 for slot in range(SLOTS))
+        entry = struct.pack("=4s4sH32s2xIIIi", packed(sender), packed(group), self.names.index(self.plan.source), ttls, 0, 0, 0, 0)
+        try:
+            self.raw.setsockopt(socket.IPPROTO_IP, MRT_DEL_MFC if forget else MRT_ADD_MFC, entry)
+        except OSError as error:
+            print("The kernel refused a channel:", error, file=sys.stderr)
+            return
+        if forget:
+            for known in (self.routes, self.bytes, self.quiet, self.rate):
+                known.pop((sender, group), None)
+            self.moving.discard((sender, group))
+        else:
+            self.routes[sender, group] = to
+
+    def receive(self, now):
+        # A device that never stops sending must not hold up the questions and the report.
+        stop = time.monotonic() + 0.3
+        while time.monotonic() < stop:
+            try:
+                data, extra, _, (sender, _) = self.raw.recvmsg(65535, 256)
+            except BlockingIOError:
+                return
+            if len(data) < 20:
+                continue
+            if data[9] == 0:  # from the kernel, not the network
+                if data[8] == NEW_CHANNEL and data[10] < len(self.names) and self.names[data[10]] == self.plan.source:
+                    self.arrived(socket.inet_ntoa(data[12:16]), socket.inet_ntoa(data[16:20]), now)
+                continue
+            index = next((struct.unpack("i", v[:4])[0] for level, kind, v in extra if (level, kind) == (socket.IPPROTO_IP, IP_PKTINFO)), 0)
+            net = self.by_index.get(index)
+            for group in self.wanted.heard(net, sender, data[(data[0] & 15) * 4:], now):
+                self.ask(net, group)
+
+    def arrived(self, sender, group, now):
+        if not channel(group):
+            return
+        if self.plan.listed(group) and self.plan.sender(sender):
+            if len(self.routes) < 2 * MOST:
+                self.route(sender, group, now)
+        elif group in self.refused or len(self.refused) < 20:
+            self.refused[group] = now
+
+    def tick(self, now):
+        if now >= self.ask_at:
+            for net in self.plan.networks:
+                if net in self.links and not self.wanted.other(net, now):
+                    self.ask(net)
+            self.first -= 1
+            self.ask_at = now + (15 if self.first > 0 else ASK_EVERY)
+        wanted = {g for g in self.wanted.groups(now) if self.plan.source in self.links and self.plan.listed(g) and set(self.wanted.networks(g, now)) - {self.plan.source}}
+        for group in wanted - set(self.joined):
+            try:
+                self.joined[group] = join(group, self.links[self.plan.source][0])
+            except OSError as error:
+                print("Could not ask for a channel:", error, file=sys.stderr)
+        for group in set(self.joined) - wanted:
+            self.joined.pop(group).close()
+        for sender, group in list(self.routes):
+            self.route(sender, group, now)
+
+    def measure(self, now, seconds):
+        passed = traffic()
+        for key in list(self.routes):
+            moved = passed.get(key, 0) - self.bytes.get(key, 0)
+            self.rate[key] = moved * 8 / seconds / 1e6 if key in self.bytes and moved >= 0 else None
+            self.bytes[key] = passed.get(key, 0)
+            self.moving.discard(key)
+            if moved:
+                self.moving.add(key)
+                self.quiet[key] = now
+            elif now - self.quiet.setdefault(key, now) > 180:
+                self.route(*key, now, forget=True)
+        self.refused = {g: at for g, at in self.refused.items() if now - at < 600}
+
+    def report(self, now):
+        channels = []
+        for group in self.wanted.groups(now):
+            moving = [k for k in self.moving if k[1] == group]
+            rates = [self.rate[k] for k in moving if self.rate[k]]
+            channels.append({"group": group, "networks": self.wanted.networks(group, now), "listed": self.plan.listed(group),
+                             "passing": bool(moving), "mbps": round(sum(rates), 2) if rates else None})
+        return {"networks": [{"id": n, "up": n in self.links and running(n), "querier": self.wanted.other(n, now)} for n in self.plan.networks],
+                "channels": channels, "refused": sorted(self.refused, key=ipaddress.ip_address)}
+
+
+def publish(path, body):
+    with open(path + ".tmp", "w", encoding="utf8") as f:
+        json.dump({"at": int(time.time() * 1000), **body}, f)
+    os.replace(path + ".tmp", path)
+
+
+def main(plan_path, status_path):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    router = seen = plan = wanted = None
+    measured = 0
+    while True:
+        now = time.monotonic()
+        try:
+            stamp = os.stat(plan_path).st_mtime_ns, os.stat(plan_path).st_ino
+        except OSError:
+            stamp = None
+        if stamp != seen or stamp is None:
+            seen, plan = stamp, settings(plan_path)
+        # The network channels come from is needed too, though nothing is asked there unless it is chosen.
+        names = dict.fromkeys([*plan.networks, *([plan.source] if plan.source else [])]) if plan else []
+        links = {n: found for n in names if (found := interface(n))}
+        if router and (router.plan is not plan or router.links != links):
+            router.close()
+            router = None
+        if links and not router:
+            old = wanted.until if wanted else {}
+            wanted = Wanted({n: links[n][1] for n in plan.networks if n in links})
+            wanted.until = {k: v for k, v in old.items() if k[0] in wanted.own}
+            router, measured = Router(plan, links, wanted), now
+        if router:
+            router.tick(now)
+            if now - measured >= 5:
+                router.measure(now, now - measured)
+                measured = now
+                publish(status_path, router.report(now))
+            if select.select([router.raw], [], [], 1)[0]:
+                router.receive(time.monotonic())
+        else:
+            publish(status_path, {"networks": [{"id": n, "up": False, "querier": None} for n in (plan.networks if plan else [])], "channels": [], "refused": []})
+            time.sleep(2)
+
+
+if __name__ == "__main__":
+    main("/etc/network-config-service/ports.json", "/run/hotel-multicast/status.json")

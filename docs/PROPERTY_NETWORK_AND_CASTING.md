@@ -39,6 +39,31 @@ Assign another unused port to **WAN uplink**. Give each provider a static IPv4 a
 - Verify **Live topology** during the trial and confirm only after testing guest traffic. The map reads active interface state, negotiated speeds, counters, VLANs, DHCP scopes and WAN checks every four seconds. Rates are differences between samples. Counter resets and missing telemetry show a dash. Traffic drops are cumulative. The simulator displays configured connections only. History records changes to the set of routing paths.
 - A new WAN or guest role now adds a segment. To move the only uplink, review addressing and all rules or routes referencing the old port before removing it. Internet block rules follow every provider.
 
+## Joined ports (LAG)
+
+Several cables to one switch can work as one link, so a pulled cable or a failed socket doesn't take every network down.
+
+1. Under **Network → Interfaces and IPs**, open the **Shared (VLANs)** port and tick the unused ports to join.
+2. Choose how they work together:
+   - **All at once (LACP).** Set up the same ports as one LACP group on the switch first. One device still gets at most the speed of one cable.
+   - **One at a time.** Works with any switch. The other cables are spares.
+3. Review and apply. As with every network change, it undoes itself after two minutes unless you keep it.
+
+The port list shows each cable as working, a spare, not joined by the switch, or without a link. A lost cable turns the device's light to "needs attention" and raises a gateway warning. The networks stay up while one cable works. Internet ports can't be joined.
+
+## TV multicast (IGMP)
+
+**Network → TV multicast** has two parts. Both cover TV and private networks only. Guest Wi-Fi never gets multicast channels.
+
+- **Keep channels running** (querier). Every minute the device asks which channels are still wanted. Switches with IGMP snooping need this, or they cut channels off after a few minutes. If another device on the network already asks and has a lower address, this one stays quiet and the page says so.
+- **Pass channels to other networks** (proxy). Choose where channels come from and list their addresses. A channel crosses only while a TV asks for it. The firewall blocks every channel that isn't listed, and every sender that isn't listed when you name senders. For the [headend on this device](HEADEND.md), choose the TV network it sends to.
+
+The page lists the channels asked for, by network and never by TV, with their speed. **Not arriving** means TVs ask but nothing comes from the headend. Channels need a TTL of at least 2 to cross networks.
+
+IGMP snooping itself is a setting of the switch. This device has separate ports, not a built-in switch.
+
+The service is `hotel-multicast`. Tests: `os-image/tests/test_multicast.py`, and on a real kernel `os-image/tests/multicast.sh` and `network-config-service/test/joined-ports.sh`.
+
 ## Guest separation and QoS
 
 Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.

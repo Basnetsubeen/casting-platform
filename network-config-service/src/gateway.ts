@@ -6,6 +6,8 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
+import { readMulticast } from "./multicast.js";
+import { joinedLinks, staleLinks } from "./bonds.js";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
@@ -22,6 +24,7 @@ export interface GatewayOptions {
   simulation: boolean;
   guestPath: string;
   vpnKeyPath?: string;
+  multicastPath?: string;
   timeoutMs?: number;
 }
 export async function inventory(simulation: boolean) {
@@ -169,6 +172,7 @@ export class Gateway {
   close() {
     this.uplinks.close();
   }
+  multicast = () => fs.readFile(this.options.multicastPath ?? "/run/hotel-multicast/status.json", "utf8").then((text) => readMulticast(text), () => null);
   checks() {
     return this.uplinks.take();
   }
@@ -235,6 +239,8 @@ export class Gateway {
       simulation: this.options.simulation,
       sampledAt: Date.now(),
       uplinks: this.uplinks.snapshot(),
+      joined: this.options.simulation ? [] : await joinedLinks(live),
+      multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
       history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
@@ -295,22 +301,14 @@ export class Gateway {
     await dropVpn();
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
     if (!this.options.simulation) {
-      const tags = (c: PortsConfig) =>
-        c.ports.flatMap((p) =>
-          p.role === "VLAN_TRUNK" ? p.vlanIds.map((id) => [id, p.portId] as const) : [],
-        );
-      const attached = new Map(tags(next));
-      for (const [id, parent] of tags(old))
-        if (attached.get(id) !== parent) {
-          try {
-            await fs.access("/sys/class/net/vlan" + id);
-          } catch {
-            continue;
-          }
-          await this.runner.run("networkctl", ["delete", "vlan" + id]);
-        }
+      const stale = staleLinks(old, next);
+      for (const link of stale)
+        if (await fs.access("/sys/class/net/" + link).then(() => true, () => false)) await this.runner.run("networkctl", ["delete", link]);
       const links = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
-      if (links.length) await this.runner.run("networkctl", ["reconfigure", ...links]);
+      const bonds = (c: PortsConfig) => c.ports.map((p) => p.bond);
+      // After a reload networkd can still point a port at a joined link that was deleted, so it has to start again.
+      if (!isDeepStrictEqual(bonds(old), bonds(next))) await this.runner.run("systemctl", ["restart", "systemd-networkd.service"]);
+      else if (links.length) await this.runner.run("networkctl", ["reconfigure", ...links]);
       for (const oldGuest of old.ports.filter((p) => p.role === "HOTSPOT").map((p) => p.interfaceName))
         if (
           oldGuest &&

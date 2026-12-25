@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { assign, address, lines, networksOf, portNumber, ROLES, usedBy, type Port, type Role, type State } from "../../lib/gateway";
+import { assign, address, freePorts, joinedTo, lines, networksOf, portNumber, ROLES, usedBy, type Port, type Role, type State } from "../../lib/gateway";
 import { useGateway, useLive } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 
 const where = (p: Port) => p.subnet ? address(p.subnet, 1) + "/" + p.subnet.split("/")[1]
   : p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.1/24" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
-export const portName = (p: Port) => p.name || (p.role === "SPARE" ? "Port " + portNumber(p.portId) : ROLES[p.role]);
+export const portName = (p: Port, whole?: Port) => whole ? "With port " + portNumber(whole.portId) : p.name || (p.role === "SPARE" ? "Port " + portNumber(p.portId) : ROLES[p.role]);
 function link(live: State["ports"][number] | undefined, simulation: boolean): [string, string] {
   if (simulation) return ["", "Simulated"];
   if (!live?.present) return ["status-offline", "Not detected"];
   return live.state === "up" ? ["status-online", "Up"] : ["", "No link"];
 }
+
+const JOINED = { working: ["status-online", "Working"], waiting: ["", "Ready as a spare"], "not-joined": ["status-degraded", "Not joined by the switch"], "no-link": ["status-offline", "No link"] } as const;
 
 /** Management → Interfaces and IPs: what every port is for, on one screen. */
 export default function Interfaces() {
@@ -25,22 +27,25 @@ function Ports() {
   const live = (id: string) => (current ?? state!).ports.find((v) => v.portId === id);
   const p = plan!.ports.find((v) => v.portId === edit.key);
   const set = (change: (v: Port) => void) => update((d) => change(d.ports.find((v) => v.portId === edit.key)!));
+  const named = (v: Port) => portName(v, joinedTo(plan!, v.portId));
+  /** What the link itself says about one of its ports. */
+  const part = (id: string) => (current ?? state!).joined?.flatMap((l) => l.ports ?? []).find((v) => v.portId === id)?.state;
   // The staff, property system and management ports exist once, so choosing one on another port moves it.
   const role = (r: Role) => { update((d) => assign(d, d.ports.find((v) => v.portId === edit.key)!, r)); };
   return <>
     <section className="panel cx-face" aria-label="Front panel">
-      {plan!.ports.map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`Port ${portNumber(v.portId)}, ${portName(v)}, ${text}`}>
+      {plan!.ports.map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`Port ${portNumber(v.portId)}, ${named(v)}, ${text}`}>
         <small>{portNumber(v.portId)}</small>
         <svg viewBox="0 0 88 44" width="64" aria-hidden><path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d="M10 5h68v27H60v7H28v-7H10Z" />
           {Array.from({ length: 8 }, (_, n) => <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />)}
           <circle cx="17" cy="26" r="3" fill={tone === "status-online" ? "#4bd4a6" : "#8f9aaa"} /></svg>
-        <strong>{portName(v)}</strong></button>; })}
+        <strong>{named(v)}</strong></button>; })}
     </section>
     <Panel title="Ports">
       <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty="No ports are mapped on this server.">
         {plan!.ports.map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
-          <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{portName(v)}</td><td>{ROLES[v.role]}</td><td className="mono">{where(v)}</td>
-          <td><span className={"status " + tone}>{text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
+          <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v)}</td>
+          <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
       </Table>
     </Panel>
     {p && <Editor title={"Port " + portNumber(p.portId)} edit={edit}>
@@ -48,17 +53,32 @@ function Ports() {
         const users = usedBy(plan!, p.portId).concat((p.tags ?? []).flatMap((t) => usedBy(plan!, "vlan" + t.id)));
         if (!["CORPORATE", "PMS", "MGMT"].includes(v) && users.length && !confirm("These use this port and need changing afterwards: " + users.join(", ") + ". Continue?")) return;
         role(v as Role);
-      }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />
+      }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: joinedTo(plan!, p.portId) ? "It works as one link with port " + portNumber(joinedTo(plan!, p.portId)!.portId) + ". Choosing another job takes it out of that link." : "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />
       {p.role !== "SPARE" && <Text label="Name" wide value={p.name ?? ""} placeholder={ROLES[p.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />}
       {p.role === "WAN" && <Wan p={p} set={set} many={lines(plan!).length > 1} />}
       {p.subnet !== undefined && <>
         <Text label="Network" wide mono value={p.subnet} placeholder="10.10.50.0/24" onChange={(v) => set((x) => { x.subnet = v; })} hint={/\/\d+$/.test(p.subnet) ? <>This device answers on {address(p.subnet, 1)}.</> : undefined} />
         <p className="cx-hint span-2">Internet access, DHCP and sign-in are under <Link href="/network/networks">Networks and VLANs</Link>.</p>
       </>}
-      {p.tags && <div className="span-2"><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan}, {n.name}, <span className="mono">{n.subnet}</span></li>)}</ul>
+      {p.role === "VLAN_TRUNK" && <Join p={p} free={freePorts(plan!)} set={set} />}
+      {p.tags && <div className="span-2" style={{ lineHeight: 1.7 }}><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan}, {n.name}, <span className="mono">{n.subnet}</span></li>)}</ul>
         <Link href="/network/networks">Edit networks and VLANs</Link></div>}
     </Editor>}
     {locked && <p className="cx-hint">Editing is paused while a change waits to be kept.</p>}
+  </>;
+}
+
+/** Several cables to one switch, so a pulled cable or a failed socket doesn't take every network down. */
+function Join({ p, free, set }: { p: Port; free: Port[]; set: (change: (v: Port) => void) => void }) {
+  const ids = [...(p.bond?.with ?? []), ...free.map((v) => v.portId)].sort();
+  return <>
+    <div className="span-2"><strong>Join with other ports</strong><p className="cx-hint">{ids.length ? "Several cables to the same switch work as one link. If one fails, the others carry on." : "Every other port is in use. Set one to Unused to join it."}</p></div>
+    {ids.map((id) => <Tick key={id} label={"Port " + portNumber(id)} checked={!!p.bond?.with.includes(id)} onChange={(on) => set((x) => {
+      const others = (x.bond?.with ?? []).filter((v) => v !== id).concat(on ? id : []).sort();
+      if (others.length) x.bond = { mode: "LACP", ...x.bond, with: others }; else delete x.bond;
+    })} />)}
+    {p.bond && <Pick label="How they work together" wide value={p.bond.mode} options={[["LACP", "All at once (LACP)"], ["BACKUP", "One at a time, the rest are spares"]]} onChange={(v) => set((x) => { x.bond!.mode = v as "LACP"; })}
+      hint={p.bond.mode === "LACP" ? "Set up the same ports as one LACP group on the switch first. One device still gets at most the speed of one cable." : "Works with any switch. Nothing to set up on its side."} />}
   </>;
 }
 

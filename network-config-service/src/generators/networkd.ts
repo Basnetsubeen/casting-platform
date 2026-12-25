@@ -1,4 +1,5 @@
 import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
+import { trunkDevice } from "../bonds.js";
 import { MANAGEMENT_SUBNET, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
@@ -139,6 +140,7 @@ function vpnFiles({ vpn }: PortsConfig): NetworkdFile[] {
 }
 
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
+  const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
   if (config.version === 2)
     return [...config.ports.flatMap((port) => {
       const name = port.interfaceName;
@@ -179,6 +181,9 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         }
       }
       if (port.subnet) lines.push(...lan(port.subnet));
+      // A joined port only lends its cable. The VLANs sit on the link made of all of them.
+      const vlans: string[] = [], joined = joinedTo(port.portId);
+      if (joined) lines.push("Bond=" + trunkDevice(joined));
       // No router or DNS is offered, so a laptop plugged in here keeps its own internet.
       if (port.role === "MGMT")
         lines.push(
@@ -194,7 +199,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         );
       for (const tag of port.tags ?? []) {
         const vlan = "vlan" + tag.id;
-        lines.push("VLAN=" + vlan);
+        (joined ? vlans : lines).push("VLAN=" + vlan);
         files.push({
           filename: "20-" + vlan + ".netdev",
           content: ["[NetDev]", "Name=" + vlan, "Kind=vlan", "", "[VLAN]", "Id=" + tag.id, ""].join("\n"),
@@ -213,6 +218,14 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "",
           ].join("\n"),
         });
+      }
+      if (port.bond) {
+        const link = trunkDevice(port);
+        const mode = port.bond.mode === "LACP" ? ["Mode=802.3ad", "LACPTransmitRate=fast", "TransmitHashPolicy=layer3+4"] : ["Mode=active-backup"];
+        files.push(
+          { filename: "15-" + link + ".netdev", content: ["[NetDev]", "Name=" + link, "Kind=bond", "", "[Bond]", ...mode, "MIIMonitorSec=100ms", ""].join("\n") },
+          { filename: "15-" + link + ".network", content: ["[Match]", "Name=" + link, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ...vlans, ""].join("\n") },
+        );
       }
       if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcpServer(port.subnet, port.pool));
       for (const route of config.routes ?? [])

@@ -6,7 +6,7 @@ Turns aerial, satellite, cable and network signals into channels for the room TV
 
 1. **Signals.** Choose a tuner, or a multicast address from another headend. Scan with a country list (Europe, Australia, New Zealand) or from one known frequency, which then follows the frequencies the network lists.
 2. **Channels.** Pick the channels found. Give each a number, a name, an output address and, if you have one, a backup on a different input.
-3. **Output.** Choose the port to the TVs, the network name, and RTP or plain UDP.
+3. **Output.** Choose the port to the TVs, the network name, and RTP or plain UDP. TVs on other networks need [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp).
 4. Send the channels to the TV line-up. They then appear under **TV and IPTV → Channels**, where they can be grouped.
 
 ## What it does by itself

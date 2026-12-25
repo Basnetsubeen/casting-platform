@@ -81,6 +81,10 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       else { const c = changed(n, m); if (c.length) out.push("Change " + n.name + ": " + c.join(", ")); }
     }
     for (const n of before.filter((v) => v.port === p.portId && !after.some((x) => x.id === v.id))) out.push("Remove " + n.name + place(n));
+    if (!same(p.bond, o?.bond)) {
+      const all = [p.portId, ...(p.bond?.with ?? [])].map((v) => v.slice(4)).sort();
+      out.push(p.bond ? "Join ports " + all.slice(0, -1).join(", ") + " and " + all.at(-1) + " as one link (" + (p.bond.mode === "LACP" ? "LACP" : "one at a time") + ")" : "Port " + p.portId.slice(4) + " is no longer joined with another port");
+    }
     if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "VLAN_TRUNK"].includes(p.role) && p.name !== o.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
   });
   out.push(
@@ -103,6 +107,10 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       const reach = (v: { access: string[] }) => ": reaches " + list(v.access.map(named)), key = (v: { publicKey: string; access: string[] }, w: { publicKey: string }) => (v.publicKey === w.publicKey ? reach(v) : ": new key");
       out.push(...listed("VPN profile", "VPN profiles", was.vpn?.staff, now.vpn.staff, (v) => quoted(v.name), reach, key), ...listed("linked site", "linked sites", was.vpn?.sites, now.vpn.sites, (v) => quoted(v.name), (v) => ": " + list(v.networks), (v, w) => (v.publicKey === w.publicKey ? ": " + list(v.networks) : ": new key")));
     }
+  }
+  if (!same(now.multicast, was.multicast)) {
+    const m = now.multicast;
+    out.push(!m ? "TV multicast off" : "TV multicast: ask on " + list(m.networks.map(named)) + (m.from ? ". Pass " + count(m.channels!.length, "channel range") + " from " + named(m.from) + (m.sources ? ", sent by " + list(m.sources) : "") : ""));
   }
   if (!same(now.guestDns?.servers ?? [], was.guestDns?.servers ?? [])) out.push("Guest name servers: " + (now.guestDns?.servers?.join(", ") || "the internet line’s own"));
   out.push(...listed("hotel name", "hotel names", was.guestDns?.names, now.guestDns?.names, (n) => n.name, (n) => " → " + n.address));

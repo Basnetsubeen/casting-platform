@@ -16,6 +16,8 @@ export type NetSettings = {
 export type Tag = NetSettings & { id: number; subnet: string; service?: "GUEST" | "LAN" };
 export type Port = NetSettings & {
   portId: string; interfaceName: string; role: Role; mode: "ACCESS" | "TRUNK"; vlanIds: number[]; tags?: Tag[];
+  /** Unused ports that work as one link with this shared port. */
+  bond?: { with: string[]; mode: "LACP" | "BACKUP" };
   uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number };
   staticWan?: { address: string; gateway: string; dns: string[] };
 };
@@ -36,10 +38,13 @@ export type Plan = {
   addressLists?: { name: string; entries: string[] }[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
   rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn;
+  multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
 };
 export type State = {
   sampledAt: number;
   uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
+  /** `ports` is null when the link can’t be read. */
+  joined?: { portId: string; mode: "LACP" | "BACKUP"; ports: { portId: string; state: "working" | "waiting" | "not-joined" | "no-link" }[] | null }[];
   draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };
   simulation: boolean; legacy: boolean; config: Plan; base: string;
   pending: null | { id: string; actor: string; deadline: number };
@@ -73,6 +78,9 @@ export function networksOf(d: Plan): Net[] {
         : [],
   );
 }
+/** The shared port that uses this port as part of its link. */
+export const joinedTo = (d: Plan, portId: string) => d.ports.find((p) => p.bond?.with.includes(portId));
+export const freePorts = (d: Plan) => d.ports.filter((p) => p.role === "SPARE" && !joinedTo(d, p.portId));
 export const lines = (d: Plan) => d.ports.filter((p) => p.role === "WAN");
 export const lineName = (p: Port) => p.name || "Internet (port " + portNumber(p.portId) + ")";
 export function nameOf(d: Plan, id: string) {
@@ -129,6 +137,7 @@ function references(d: Plan) {
     ...(d.steering ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Line rule “" + r.name + "”", at: r as Record<string, unknown>, k }))),
     ...(d.mappings ?? []).map((r) => ({ label: "One-to-one address “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...(d.forwards ?? []).map((r) => ({ label: "Port forward “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
+    ...(d.multicast ? [...d.multicast.networks.map((_, i) => ({ label: "TV multicast", at: d.multicast!.networks as unknown as Record<string, unknown>, k: String(i) })), { label: "TV multicast", at: d.multicast as Record<string, unknown>, k: "from" }] : []),
     ...d.routes.map((r) => ({ label: "Route " + r.destination, at: r as Record<string, unknown>, k: "portId" })),
     ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),
   ];
@@ -154,6 +163,11 @@ export function setVlan(d: Plan, id: string, vlan: number) {
 /** Changes what a port is for. The staff, property system and management ports exist once, so choosing one moves it. */
 export function assign(d: Plan, p: Port, role: Role) {
   if (role === p.role) return;
+  const whole = joinedTo(d, p.portId);
+  if (whole) {
+    whole.bond!.with = whole.bond!.with.filter((v) => v !== p.portId);
+    if (!whole.bond!.with.length) delete whole.bond;
+  }
   const holder = ["CORPORATE", "PMS", "MGMT"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
   if (holder) {
     const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: id });

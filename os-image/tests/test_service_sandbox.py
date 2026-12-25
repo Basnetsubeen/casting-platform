@@ -29,6 +29,15 @@ class ServiceSandbox(unittest.TestCase):
             with self.subTest(setting=setting):
                 self.assertIn(setting, lines)
 
+    def test_multicast_reads_packets_from_tvs_with_only_the_two_powers_it_needs(self):
+        base = ROOT / "os-image/live-build-config/config"
+        lines = (base / "includes.chroot/etc/systemd/system/hotel-multicast.service").read_text().splitlines()
+        for setting in ("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW", "NoNewPrivileges=yes", "ProtectSystem=strict",
+                        "ProtectHome=yes", "PrivateTmp=yes", "PrivateDevices=yes"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, lines)
+        self.assertIn("systemctl enable hotel-multicast.service", (base / "hooks/live/0026-enable-hotel-multicast.hook.chroot").read_text())
+
     def test_ssl_inspection_has_no_privileges_and_its_key_is_not_in_the_unit(self):
         text = (ROOT / "security-service/deploy/security-tls.service").read_text()
         for setting in ("User=security-tls", "CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict",

@@ -91,6 +91,7 @@ const schema = z
             role: z.enum(PORT_ROLES),
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
+            bond: z.object({ with: z.array(id).min(1).max(3), mode: z.enum(["LACP", "BACKUP"]) }).strict().optional(),
             subnet: net.optional(),
             uplink: z
               .object({
@@ -201,6 +202,10 @@ const schema = z
           .strict(),
       )
       .max(64)
+      .optional(),
+    multicast: z
+      .object({ networks: z.array(network).min(1, "Choose at least one network").max(31), from: network.optional(), channels: z.array(z.union([ip, net])).min(1).max(64).optional(), sources: z.array(z.union([ip, net])).min(1).max(32).optional() })
+      .strict()
       .optional(),
     vpn: z
       .object({
@@ -313,6 +318,11 @@ export function checkPlan(c: PortsConfig): string[] {
     if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
       reject("Set static addressing and a TCP health target for each WAN");
     const trunk = role === "VLAN_TRUNK";
+    if (p.bond && !trunk) reject("Only a port used for Shared (VLANs) can be joined with others");
+    for (const other of p.bond?.with ?? []) {
+      once("joined port " + other.slice(4));
+      if (ports.find((v) => v.portId === other)?.role !== "SPARE") reject("Port " + other.slice(4) + " must be unused before it can be joined");
+    }
     const access = !trunk && !["SPARE", "WAN", "MGMT"].includes(role);
     if (
       p.mode !== (trunk ? "TRUNK" : "ACCESS") ||
@@ -466,6 +476,31 @@ export function checkPlan(c: PortsConfig): string[] {
     (s.protocol ?? "any") === "any"
       ? s.port || s.portEnd ? "Leave the port empty for every service" : null
       : !s.port ? "Enter a port" : s.portEnd && s.portEnd <= s.port ? "Enter a port range from low to high" : null;
+  const { multicast } = parsed.data;
+  if (multicast) {
+    const fail = (msg: string) => errors.push("TV multicast · " + msg);
+    const allowed = (key: string) => {
+      const role = find(key)?.role;
+      if (role === "HOTSPOT") fail("Guests can't be part of it");
+      else if (role !== "IPTV" && role !== "LAN") fail("Choose a TV or private network");
+    };
+    for (const key of multicast.networks) { once("TV multicast network " + key); allowed(key); }
+    if (!multicast.from) { if (multicast.channels || multicast.sources) fail("Choose where the channels come from"); }
+    else {
+      if (!wans.some((p) => p.portId === multicast.from)) allowed(multicast.from);
+      if (!multicast.channels) fail("Enter the channels to pass on");
+      if (!multicast.networks.some((key) => key !== multicast.from)) fail("Choose another network to pass channels to");
+    }
+    const block = (v: string) => range(v.includes("/") ? v : v + "/32");
+    // 224.0.0.x belongs to the networks themselves and never crosses a router.
+    if ((multicast.channels ?? []).some((v) => { const b = block(v); return b.value !== b.start || b.start < numberOf("224.0.1.0") || b.end > numberOf("239.255.255.255"); }))
+      fail("Enter multicast addresses from 224.0.1.0 to 239.255.255.255, or aligned ranges of them");
+    if ((multicast.sources ?? []).some((v) => { const b = block(v); return !b.valid || b.value !== b.start; })) fail("Enter each sender as an address or a network");
+    for (const set of [multicast.channels, multicast.sources]) {
+      const blocks = (set ?? []).map(block).sort((a, b) => a.start - b.start);
+      if (blocks.some((b, k) => k && blocks[k - 1].end >= b.start)) fail("Enter each address once");
+    }
+  }
   const { forwards = [], mappings = [], nat = [], steering = [], vpn } = parsed.data;
   /** The device inside, and who may reach it. */
   const reachable = (r: { to: string; sources?: string[] }, fail: (msg: string) => void) => {

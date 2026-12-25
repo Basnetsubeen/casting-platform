@@ -13,7 +13,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Live map, [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, static routes, DNS, test and capture, change history |
+| **Network** | Live map, [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, test and capture, change history |
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.

@@ -1,0 +1,24 @@
+import { expect, it } from "vitest";
+import { gateway, gatewayStatus } from "../src/alerts/gateway.js";
+
+const now = 1_800_000_000_000;
+const status = (change: object = {}) => gatewayStatus(gateway.parse({
+  sampledAt: now, simulation: false, pending: null, ports: [{ portId: "port1", state: "up" }],
+  config: { ports: [{ portId: "port1", role: "WAN" }] }, ...change,
+}), now);
+const joined = (state: string) => [{ portId: "port3", mode: "LACP", ports: [{ portId: "port3", state: "working" }, { portId: "port4", state }] }];
+
+it("warns when a joined link loses a cable or the switch side is missing", () => {
+  expect(status({ joined: joined("working"), multicast: "running" }).state).toBe("up");
+  expect(status({ joined: joined("waiting") }).state).toBe("up");
+  expect(status({ joined: joined("no-link") })).toMatchObject({ state: "warning", detail: "Joined link reduced. No cable on port 4." });
+  expect(status({ joined: joined("not-joined") }).detail).toContain("has not joined port 4");
+  expect(status({ joined: [{ portId: "port3", mode: "LACP", ports: null }] }).state).toBe("warning");
+});
+it("warns when TV multicast has stopped, and stays quiet while a change is tried", () => {
+  expect(status({ multicast: "stopped" }).detail).toContain("TV multicast has stopped");
+  expect(status({ multicast: "stopped", pending: { deadline: now + 1000 } }).state).toBe("up");
+});
+it("never hides a lost internet line", () => {
+  expect(status({ joined: joined("no-link"), ports: [{ portId: "port1", state: "down" }] }).state).toBe("down");
+});

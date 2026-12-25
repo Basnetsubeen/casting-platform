@@ -6,7 +6,8 @@ Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `network-equipment` adds [switches and access points, meetings and events, availability and scheduled reports](CONSOLE.md#switches-and-access-points), [availability across hotels](FLEET.md#availability-across-hotels) and a line per app. It adds the `net-snmp` package to `device-manager`. Migrate hotel databases first, and update the hub before the hotels.
+- Branch `lag-igmp` adds [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
+- PR #32 (`network-equipment`, merged) added [switches and access points, meetings and events, availability and scheduled reports](CONSOLE.md#switches-and-access-points), [availability across hotels](FLEET.md#availability-across-hotels) and a line per app. It adds the `net-snmp` package to `device-manager`. Migrate hotel databases first, and update the hub before the hotels.
 - PR #31 (`one-platform`, merged) joins the products: [one line of time, automations, a live network map](CONSOLE.md#what-happened), and a [security rating, policy review and 90 days of stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic). Migrate hotel databases first, and update the hub before the hotels: an older hub refuses reports that carry a rating.
 - PR #28 (`console-design`, merged) rebuilt the console menu and added the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
 - PR #30 (`advanced-platform`, merged) added [history, a live casting wall, casting rules, live TV pause and a monthly report](CONSOLE.md#history-on-every-overview), and one-to-one addresses. Migrate hotel and hub databases first. Deploy the hub before the hotels.
@@ -49,6 +50,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- After joined ports change, systemd-networkd must restart. With a reload it keeps a pointer to the deleted link and the ports never join.
+- Only one program can hold the kernel's multicast routing. `igmpproxy` or `smcroute` on the same machine stops `hotel-multicast` with "Address already in use".
+- `igmpproxy` passed channels outside its list and ignored channels sent by the device itself, so `hotel-multicast` replaces it and the firewall enforces the list.
 - Anything new that staff should see in **What happened**, or start an automation with, goes in `backend/src/events.ts` with the permission it needs, and gets its name in `cms/app/lib/events.ts`. A test compares the two.
 - New readings go at the end of `METRICS` in `backend/src/trends.ts`. Its order is the order in the database.
 - `month.ts` must not import `trends.ts`. Whether that loop breaks the start depends on the import order, and no test noticed it.

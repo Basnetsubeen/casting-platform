@@ -48,6 +48,8 @@ export interface PortConfig {
   role: PortRole;
   mode: PortMode;
   vlanIds: number[];
+  /** Unused ports that work as one link with this shared port. LACP uses them all; BACKUP uses one at a time. */
+  bond?: { with: string[]; mode: "LACP" | "BACKUP" };
   uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number };
   qos?: { downKbps: number; upKbps: number; priorityKbps: number };
   preAuthHttps?: string[];
@@ -78,6 +80,8 @@ export interface PortsConfig {
   nat?: { name: string; from: string; wan: string; address: string }[];
   /** Which internet line a network or service uses. `only` never falls back to another line. */
   steering?: (Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean })[];
+  /** Networks whose TVs are asked which channels they still want, and channels passed to them from another network. */
+  multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
   vpn?: {
     port: number;
     subnet: string;

@@ -4,7 +4,8 @@ Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `network-equipment`: [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
+- [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
+- [ ] `lag-igmp`: joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image
 
 PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
@@ -124,7 +125,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] One-to-one address mapping (`advanced-platform`)
 - [ ] IPsec for sites with other brands
 - [x] Log export to a hotel's own log server (`console-design`)
-- [ ] Bonded network ports
+- [x] [Joined network ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp) (`lag-igmp`)
+- [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [ ] Passpoint sign-in
 - [ ] Secure Boot on certified hardware
 

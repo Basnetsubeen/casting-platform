@@ -199,3 +199,33 @@ describe("the reset button", () => {
     expect(m.history()[0].text).toBe("Restarted with the reset button");
   });
 });
+
+describe("joined ports", () => {
+  const port = (id: string) => m.status().ports.find((p) => p.id === id)!;
+  const states = (second: string) => [{ ports: [{ portId: "port3", state: "working" }, { portId: "port4", state: second }] }];
+  beforeEach(async () => {
+    const config = gateway.config as { ports: Record<string, unknown>[] };
+    config.ports[2].bond = { with: ["port4"], mode: "LACP" };
+    config.ports.push({ portId: "port4", interfaceName: "port4", role: "SPARE", vlanIds: [] });
+    gateway.joined = states("working");
+    await link("port4", true);
+    await later(10_000);
+  });
+  test("losing one cable needs attention but stops nothing", async () => {
+    expect(port("port4")).toMatchObject({ role: "VLAN_TRUNK", light: "ok" });
+    await link("port4", false);
+    await later(10_000);
+    expect(port("port4")).toMatchObject({ light: "lost", level: "attention", text: "No cable, or the other end is off. The joined port carries on" });
+    expect(m.status().light.state).toBe("attention");
+  });
+  test("losing both is a fault", async () => {
+    await link("port3", false); await link("port4", false);
+    await later(10_000);
+    expect(m.status().light.state).toBe("fault");
+  });
+  test("says when the switch side is not set up", async () => {
+    gateway.joined = states("not-joined");
+    await later(10_000);
+    expect(port("port4")).toMatchObject({ light: "attention", text: "The switch hasn’t joined this port" });
+  });
+});

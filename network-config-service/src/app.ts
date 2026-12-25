@@ -112,6 +112,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       }
       return lines.read(c);
     });
+    app.get("/multicast", async () => ({ report: simulation ? null : await gateway.multicast() }));
     app.get("/gateway", () => serial(() => gateway.state()));
     app.post("/gateway", async (req, reply) => {
       const result = await serial(() => gateway.run(req.body));

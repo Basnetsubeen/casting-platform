@@ -361,6 +361,11 @@ echo "$HE_LAST" | grep -qE '"engine":"[^"]+"' && echo "$HE_LAST" | grep -q dvb-f
   && echo "PASS: headend-service answers on its root-only socket and finds its receiver program" \
   || { echo "FAIL: headend-service did not answer or its programs are missing:" >&2; echo "$HE_LAST" | tail -20 >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u headend-service --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking hotel-multicast runs and reports"
+ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 12); do systemctl is-active --quiet hotel-multicast && grep -q "\"channels\"" /run/hotel-multicast/status.json && exit 0; sleep 5; done; exit 1' \
+  && echo "PASS: hotel-multicast is active and writes its report" \
+  || { echo "FAIL: hotel-multicast is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u hotel-multicast --no-pager -l | tail -30" >&2 || true; exit 1; }
+
 echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
 HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
 if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \
@@ -614,9 +619,10 @@ for i in $(seq 24); do ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-sock
 sleep 10
 reboot_and_wait_for_new_boot hold_button 18000
 RESET=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+# SSH can answer before the erase is done. These services start only after it.
+for i in $(seq 36); do systemctl is-active --quiet docker network-config-service portal-service device-status && break; sleep 5; done
 [ ! -e /var/lib/portal-service/reset-marker ] && [ ! -e /var/lib/docker/reset-marker ] && [ ! -e /var/lib/device-status/factory-reset ] && echo erased
 [ -s /opt/casting-platform/.env ] && [ -s /root/.ssh/authorized_keys ] && [ "$(cat /root/persistence-marker)" = persisted-ok ] && echo kept
-for i in $(seq 36); do systemctl is-active --quiet docker network-config-service portal-service device-status && break; sleep 5; done
 systemctl is-active --quiet docker network-config-service portal-service device-status && echo running
 EOF
 )
