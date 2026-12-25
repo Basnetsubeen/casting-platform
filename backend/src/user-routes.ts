@@ -8,7 +8,7 @@ import { acceptKey, MAX_PASSKEYS, madeKey, usedKey, useKey } from "./passkeys.js
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords.js";
 import { assignment, fleetAccess, siteAccess } from "./fleet/access.js";
 import { ROLES } from "./permissions.js";
-import { DuplicateUsernameError, normalizeUsername, toPublicUser, type UserPatch, type UserRecord } from "./users.js";
+import { DuplicateUsernameError, normalizeUsername, PasskeysChangedError, toPublicUser, type UserPatch, type UserRecord } from "./users.js";
 import { zodMessage } from "./zod-message.js";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { clientAddress } from "./shield.js";
@@ -53,6 +53,7 @@ const code = z.string().trim().min(6).max(24);
 const mfaBody = z.union([z.object({ ticket: z.string().min(1).max(4000), code }), z.object({ ticket: z.string().min(1).max(4000), passkey: usedKey })]);
 const addKeyBody = z.object({ ticket: z.string().min(1).max(4000), name: z.string().trim().min(1).max(60), made: madeKey }).strict();
 const onlyBody = z.discriminatedUnion("only", [z.object({ only: z.literal(true) }), z.object({ only: z.literal(false), code })]);
+const CHANGED = "Your passkeys just changed. Try again.";
 /** Only adds the passkey it was given out for. */
 type NewKeyTicket = { sub: string; purpose: "passkey"; challenge: string; origin: string };
 const ticketBody = z.object({ ticket: z.string().min(1).max(4000) });
@@ -172,6 +173,7 @@ export function registerUserRoutes(
       : { mfa: "code", ticket, ...(ids.length && { passkey: { challenge: passkey, ids } }), ...(user.passkeyOnly && { passkeyOnly: true }) };
   }
 
+  const unlessChanged = (error: unknown) => { if (error instanceof PasskeysChangedError) return null; throw error; };
   // Each challenge signs in once. Tickets last five minutes, so an older one can be forgotten.
   const spent = new Map<string, number>();
   const spend = (challenge: string) => {
@@ -245,7 +247,8 @@ export function registerUserRoutes(
       return fail(reply, user.username, 401, "passkey" in parsed.data ? "That passkey didn't work." : user.passkeyOnly ? "This account signs in with a passkey. A recovery code works too." : "That code didn't work.", route);
     }
 
-    const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
+    const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() }, patch.passkeys && user.passkeys).catch(unlessChanged);
+    if (!updated) return fail(reply, user.username, 401, "That passkey didn't work.", route);
     await audit(user.username, 200, route);
     const token = app.jwt.sign(
       { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user), mfa: true, ...(operator && { factor: factorVersion(user.id) }) } satisfies SessionJwtPayload,
@@ -290,14 +293,16 @@ export function registerUserRoutes(
       const key = acceptKey(parsed.data.made, t.challenge, t.origin, parsed.data.name, new Date());
       if (!key) return reply.badRequest("That passkey can't be used here.");
       if (me.passkeys.length >= MAX_PASSKEYS || me.passkeys.some((k) => k.id === key.id)) return reply.conflict("This passkey is already on your account.");
-      return reply.code(201).send(mine(await users().update(me.id, { passkeys: [...me.passkeys, key] })));
+      const saved = await users().update(me.id, { passkeys: [...me.passkeys, key] }, me.passkeys).catch(unlessChanged);
+      return saved ? reply.code(201).send(mine(saved)) : reply.conflict(CHANGED);
     });
 
     app.delete("/api/auth/passkeys/:id", signedIn, async (req, reply) => {
       const me = req.account!, passkeys = me.passkeys.filter((k) => k.id !== (req.params as { id: string }).id);
       if (passkeys.length === me.passkeys.length) return reply.notFound("That passkey is already gone.");
       if (me.passkeyOnly && !passkeys.length) return reply.conflict("Accept codes again before you remove your last passkey.");
-      return mine(await users().update(me.id, { passkeys }));
+      const saved = await users().update(me.id, { passkeys }, me.passkeys).catch(unlessChanged);
+      return saved ? mine(saved) : reply.conflict(CHANGED);
     });
 
     app.put("/api/auth/passkeys/only", signedIn, async (req, reply) => {

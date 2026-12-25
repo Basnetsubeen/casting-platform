@@ -52,7 +52,8 @@ export interface UserStore {
   findByEmail(email: string): Promise<UserRecord | null>;
   findBySso(provider: string, subject: string): Promise<UserRecord | null>;
   create(data: UserCreate): Promise<UserRecord>;
-  update(id: string, patch: UserPatch): Promise<UserRecord>;
+  /** With `was`, saves only while the passkeys are still those, so a sign-in can't bring back one removed at the same moment. */
+  update(id: string, patch: UserPatch, was?: Passkey[]): Promise<UserRecord>;
   count(): Promise<number>;
   addAudit(e: Omit<AuditRecord, "id" | "at">): Promise<void>;
   /** Newest first. */
@@ -126,6 +127,8 @@ export async function ensureBootstrapAdmin(
   return true;
 }
 
+export class PasskeysChangedError extends Error {}
+
 /** In-memory store for tests. */
 export class MemoryUserStore implements UserStore {
   private users: UserRecord[] = [];
@@ -170,10 +173,11 @@ export class MemoryUserStore implements UserStore {
     this.users.push(user);
     return user;
   }
-  async update(id: string, patch: UserPatch) {
+  async update(id: string, patch: UserPatch, was?: Passkey[]) {
     const user = this.users.find((u) => u.id === id);
     if (!user) throw new Error(`No user ${id}`);
     if (patch.email && this.users.some((u) => u.id !== id && u.email === patch.email)) throw new DuplicateUsernameError(patch.email);
+    if (was && JSON.stringify(was) !== JSON.stringify(user.passkeys)) throw new PasskeysChangedError();
     Object.assign(user, patch);
     return { ...user };
   }
@@ -214,11 +218,12 @@ export class PrismaUserStore implements UserStore {
       throw error;
     }
   }
-  async update(id: string, patch: UserPatch) {
+  async update(id: string, patch: UserPatch, was?: Passkey[]) {
     try {
-      return (await this.db.user.update({ where: { id }, data: patch })) as unknown as UserRecord;
+      return (await this.db.user.update({ where: { id, ...(was && { passkeys: { equals: was } }) }, data: patch })) as unknown as UserRecord;
     } catch (error) {
       if ((error as { code?: string }).code === "P2002") throw new DuplicateUsernameError(patch.email ?? id);
+      if (was && (error as { code?: string }).code === "P2025") throw new PasskeysChangedError();
       throw error;
     }
   }

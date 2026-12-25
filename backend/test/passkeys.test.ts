@@ -58,6 +58,13 @@ describe("passkeys", () => {
     expect((await h.call("POST", "/api/auth/mfa", { ticket: asked.ticket, passkey: phone.use(asked.passkey.challenge) })).statusCode).toBe(401);
   });
 
+  it("never brings back a key that was removed while it was signing in", async () => {
+    const h = await hub(), me = await h.enroll(), { phone } = await h.add(me), asked = await h.login(), save = h.store.update.bind(h.store);
+    h.store.update = async (id, patch, was) => { if (patch.passkeys) { h.store.update = save; await save(id, { passkeys: [] }); } return save(id, patch, was); };
+    expect((await h.call("POST", "/api/auth/mfa", { ticket: asked.ticket, passkey: phone.use(asked.passkey.challenge) })).statusCode).toBe(401);
+    expect((await h.store.findByUsername("boss"))!.passkeys).toEqual([]);
+  });
+
   it("refuses an answer given on a copy of the sign-in page", async () => {
     const h = await hub(), me = await h.enroll(), { phone } = await h.add(me);
     const asked = await h.login();

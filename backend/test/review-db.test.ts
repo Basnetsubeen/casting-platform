@@ -12,7 +12,7 @@ import { hashPassword } from "../src/passwords.js";
 import { registerReview, securityReview } from "../src/review.js";
 import { SignIns } from "../src/sign-ins.js";
 import { registerUserRoutes } from "../src/user-routes.js";
-import { PrismaUserStore, type UserRecord } from "../src/users.js";
+import { PasskeysChangedError, PrismaUserStore, type UserRecord } from "../src/users.js";
 
 // Opt in with a fresh, migrated loopback test database. Never inherit DATABASE_URL.
 const url = process.env.FLEET_SCOPE_TEST_URL, MIN = 60_000, PASS = "a long enough password 1";
@@ -93,6 +93,14 @@ describe.skipIf(!url)("review on PostgreSQL", () => {
       expect(await review.check()).toMatchObject({ conditions: [], skipped: ["review:security:"] });
       expect((await list(tech)).missing).toEqual(["Security"]);
     });
+  });
+
+  it("saves passkeys only while nobody else changed them", async () => {
+    const store = new PrismaUserStore(db), key = { id: "a", key: "k", origin: "https://hub.example.test", name: "Phone", counter: 0, addedAt: "2026-12-25T00:00:00.000Z", usedAt: null };
+    const one = await store.update(boss.id, { passkeys: [key] }, []);
+    expect((await store.update(boss.id, { passkeys: [{ ...key, counter: 1 }] }, one.passkeys)).passkeys[0].counter).toBe(1);
+    await expect(store.update(boss.id, { passkeys: [key] }, one.passkeys)).rejects.toThrow(PasskeysChangedError);
+    await store.update(boss.id, { passkeys: [] });
   });
 
   describe("staff sign-ins", () => {
