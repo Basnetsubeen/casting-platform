@@ -69,6 +69,7 @@ const qos = z
   .strict()
   .optional();
 const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
+const switches = { off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
 const portNumber = z.number().int().min(1).max(65535);
 const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
 const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
@@ -111,7 +112,7 @@ const schema = z
             name: label.optional(),
             tags: z
               .array(
-                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...preAuth }).strict(),
+                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...switches, ...preAuth }).strict(),
               )
               .max(64)
               .optional(),
@@ -122,6 +123,7 @@ const schema = z
             pool,
             internet: z.boolean().optional(),
             access: z.boolean().optional(),
+            ...switches,
           })
           .strict(),
       )
@@ -361,12 +363,16 @@ export function checkPlan(c: PortsConfig): string[] {
       ((p.preAuthHttps || p.preAuthSites) && role !== "HOTSPOT") ||
       (p.pool && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
-      (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role))
+      (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role)) ||
+      ((p.nat !== undefined || p.dhcp !== undefined) && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
+      (p.off !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT", "PMS"].includes(role)) ||
+      (p.signIn !== undefined && role !== "HOTSPOT")
     )
       reject("Incompatible settings for " + role);
+    if (p.off && role === "CORPORATE") reject("The staff network can’t be turned off. It is the way back in");
     for (const id of p.vlanIds) once("VLAN " + id);
     for (const t of p.tags ?? [])
-      if (t.service !== "GUEST" && (t.qos || t.preAuthHttps || t.preAuthSites)) reject("VLAN " + t.id + " · Sign-in settings need a guest network");
+      if (t.service !== "GUEST" && (t.qos || t.preAuthHttps || t.preAuthSites || t.signIn !== undefined)) reject("VLAN " + t.id + " · Sign-in settings need a guest network");
       else if (t.service === "GUEST" && t.access) reject("VLAN " + t.id + " · Access points can’t ask from a guest network");
     const guestSubnets = [role === "HOTSPOT" ? p.subnet : undefined, ...(p.tags ?? []).filter((t) => t.service === "GUEST").map((t) => t.subnet)];
     for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet), role === "MGMT" ? MANAGEMENT_SUBNET : undefined]) {
@@ -570,6 +576,7 @@ export function checkPlan(c: PortsConfig): string[] {
     const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
     once("source address for " + n.from + " on " + n.wan);
     if (!find(n.from)) fail("Choose an inside network");
+    else if (!find(n.from)!.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
     const problem = publicAddress(n.address, wans.find((w) => w.portId === n.wan));
     if (problem) fail(problem);
   }

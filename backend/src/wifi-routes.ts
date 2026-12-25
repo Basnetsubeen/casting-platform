@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { portalSettings } from "./portal-routes.js";
 import { readGuestNetworks } from "./portal-networks.js";
+import { noCodesIn } from "./links.js";
 import { inGuestSubnet } from "./guest-network.js";
 import { DuplicateCodeError, DuplicateDeviceError } from "./wifi-store.js";
 import { codeExpiry, codeStatus, generateCode, normalizeCode, type WifiPlan } from "./wifi.js";
@@ -20,6 +21,8 @@ const codeBody = z
     downKbps: kbps.optional(),
     upKbps: kbps.optional(),
     maxDevices: z.number().int().min(1).max(500).optional(),
+    /** Different devices that may ever use it. */
+    maxUses: z.number().int().min(1).max(100_000).optional(),
     dataMb: dataMb.optional(),
     note: z.string().trim().max(80).optional(),
     /** Areas it works in. Empty means everywhere. */
@@ -28,6 +31,7 @@ const codeBody = z
     text: z.string().transform(normalizeCode).pipe(z.string().regex(/^[A-Z0-9]{6,20}$/, "Use 6 to 20 letters and numbers")).optional(),
   })
   .refine((b) => !b.text || b.kind === "SHARED", { message: "Only a shared code can have its own text" })
+  .refine((b) => !b.maxUses || b.kind === "SHARED", { message: "Only a shared code has a number of uses" })
   .refine((b) => b.kind === "GUEST" || b.validUntil, { message: "A shared code needs an end date" })
   .refine((b) => !b.validFrom || !b.validUntil || b.validUntil > b.validFrom, { message: "The end must be after the start" })
   .refine((b) => b.kind === "GUEST" || b.count === 1, { message: "Create shared codes one at a time" });
@@ -87,7 +91,9 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const { count, text, ...data } = parsed.data, areas = await app.wifi.areas();
     if (data.areaIds.some((a) => !areas.some((v) => v.id === a))) return reply.badRequest("Choose areas that exist");
-    if (!(await app.wifi.getPlan(data.planId))) return reply.badRequest("Choose a plan that exists");
+    if (!(await app.wifi.getPlan(data.planId))?.active) return reply.badRequest("Choose a plan that is switched on");
+    const closed = noCodesIn(areas, data.areaIds);
+    if (closed) return reply.badRequest(`Guests in ${closed.name} can’t type a code. Switch access codes on there first.`);
     const length = await app.roomWifi?.codeLength();
     for (let attempt = 0; attempt < 5; attempt++) {
       const texts = new Set<string>(text ? [text] : []);

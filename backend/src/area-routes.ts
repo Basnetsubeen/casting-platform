@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { areaBody, clash, passwordNow, portalInput, promoBody, type Area, type AreaInput, type ChargeState } from "./areas.js";
+import { codesOnly, howItLinks, liveCodes } from "./links.js";
 import { readGuestNetworks } from "./portal-networks.js";
 import { portalSettings } from "./portal-routes.js";
 import { DuplicateCodeError } from "./wifi-store.js";
@@ -17,7 +18,7 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
   const desk = { preHandler: requirePermission("guests.manage") };
   const either = { preHandler: requireAnyPermission("guests.manage", "network.manage") };
   const id = (req: { params: unknown }) => (req.params as { id: string }).id;
-  const seen = ({ secret, ...a }: Area) => ({ ...a, passwordNow: passwordNow({ secret, password: a.password }, new Date()) });
+  const seen = ({ secret, brand, ...a }: Area) => ({ ...a, brand: brand && { url: brand.url, fallback: brand.fallback, hasKey: true }, passwordNow: passwordNow({ secret, password: a.password }, new Date()) });
 
   /** Why guests couldn't sign in with these settings, or null. Fills in the addresses of the chosen networks. */
   async function problem(data: AreaInput, self?: Area): Promise<{ status: 400 | 409 | 502; message: string } | null> {
@@ -32,6 +33,8 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
         // An area may outlive its network, but can't be newly tied to one that isn't there.
         if (b.network && !real && !self?.bindings.some((v) => v.network === b.network)) return bad("Choose a guest network that exists");
         if (real) b.subnet = real.subnet;
+        const host = data.brand && new URL(data.brand.url).hostname;
+        if (host && real && !real.preAuthSites.some((s) => host === s || host.endsWith("." + s))) return bad(`Guests on ${real.name} can’t open ${host} before they sign in. Add it to that network’s websites first.`);
       }
     }
     const taken = clash(others, data.bindings);
@@ -44,6 +47,11 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
       const free = data.freePlanId ? plans.find((p) => p.id === data.freePlanId) : plans.find((p) => p.isFreePlan);
       if (!free) return bad("Choose a plan for free sign-in");
       if (free.priceCents) return bad("The plan for free sign-in can't have a price");
+    }
+    if (data.brand) {
+      data.brand.key ??= self?.brand?.key;
+      if (!data.brand.key) return bad("Enter the key you share with the brand");
+      if (!data.methods.includes(data.brand.fallback === "free" ? "terms" : "code")) return bad(`Switch on ${data.brand.fallback === "free" ? "free sign-in" : "access codes"}, because guests use it while the brand’s page is down`);
     }
     if (data.password && !data.methods.includes("code")) return bad("A shared password needs access codes switched on, because guests type it there");
     return null;
@@ -68,8 +76,19 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
     return p ? refuse(reply, p) : seen(await app.wifi.updateArea(self.id, parsed.data));
   });
   app.delete("/api/wifi/areas/:id", it, async (req, reply) => {
-    await app.wifi.deleteArea(id(req));
+    const area = (await app.wifi.areas()).find((a) => a.id === id(req));
+    if (!area) return reply.notFound("Area not found");
+    // Without the area these would stop working, and nobody would know why.
+    const codes = liveCodes(await app.wifi.listCodes({ limit: 10_000 }), await app.wifi.listPlans(), new Date()).filter((c) => c.areaIds.length === 1 && c.areaIds[0] === area.id).length;
+    if (codes) return reply.conflict(`${codesOnly(codes, "in " + area.name)}. Revoke ${codes === 1 ? "it" : "them"} first.`);
+    await app.wifi.deleteArea(area.id);
     return reply.code(204).send();
+  });
+  /** Null networks when the gateway can't be read: unknown, not fine. */
+  app.get("/api/wifi/links", either, async () => {
+    const [networks, areas, pages, plans, codes, promos, settings] = await Promise.all([readGuestNetworks(networkConfigSocketPath).catch(() => null),
+      app.wifi.areas(), app.wifi.portals(), app.wifi.listPlans(), app.wifi.listCodes({ limit: 10_000 }), app.wifi.promos(), portalSettings(app)]);
+    return networks ? howItLinks({ networks, areas, pages, plans, codes, promos, settings, now: new Date() }) : { networks: null, problems: [] };
   });
   app.post("/api/wifi/areas/:id/password", it, async (req, reply) => {
     if (!(await app.wifi.areas()).some((a) => a.id === id(req))) return reply.notFound("Area not found");

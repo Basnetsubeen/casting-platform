@@ -32,6 +32,14 @@ export const areaBody = z.object({
   landingUrl: z.url({ protocol: /^https$/, error: "Use an address that starts with https://" }).max(500).nullable(),
   /** A password everyone here can use, typed where an access code goes. */
   password: z.object({ every: z.enum(["day", "week", "month"]), planId: id }).strict().nullable(),
+  /** Stay on the page that shows the plan and time left, instead of opening a website after sign-in. */
+  stayOnPage: z.boolean().default(false),
+  /** The brand's own sign-in page instead of ours. `fallback` is what guests use while that page is down. */
+  brand: z.object({
+    url: z.url({ protocol: /^https$/, error: "Use an address that starts with https://" }).max(500),
+    key: z.string().regex(/^[\x21-\x7e]{24,128}$/, "The shared key needs 24 to 128 letters, numbers or signs, without spaces").optional(),
+    fallback: z.enum(["free", "code"]),
+  }).strict().nullable().default(null),
 }).strict();
 export type AreaInput = z.infer<typeof areaBody>;
 export type Area = AreaInput & { id: string; secret: string; createdAt: Date };

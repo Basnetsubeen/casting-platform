@@ -85,8 +85,8 @@ function sendOption({ code, value }: { code: number; value: string }): string[] 
   // Never SendOption=43: networkd 252 crashes on the first DHCP request, and every network with it.
   return vendorFields(value)!.map(([field, data]) => `SendVendorOption=${field}:string:` + escaped(data));
 }
-function dhcpServer(subnet: string, pool?: DhcpPool): string[] {
-  if (!pool) return [];
+function dhcpServer(subnet: string, { pool, dhcp, off }: Pick<PortConfig, "pool" | "dhcp" | "off">): string[] {
+  if (!pool || dhcp === false || off) return [];
   const start = numberOf(pool.start);
   return [
     "DHCPServer=yes",
@@ -221,7 +221,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "LinkLocalAddressing=no",
             "IPv6AcceptRA=no",
             ...lan(tag.subnet),
-            ...(tag.service === "GUEST" ? [] : dhcpServer(tag.subnet, tag.pool)),
+            ...(tag.service === "GUEST" ? [] : dhcpServer(tag.subnet, tag)),
             "",
           ].join("\n"),
         });
@@ -234,7 +234,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
           { filename: "15-" + link + ".network", content: ["[Match]", "Name=" + link, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ...vlans, ""].join("\n") },
         );
       }
-      if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcpServer(port.subnet, port.pool));
+      if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcpServer(port.subnet, port));
       for (const route of config.routes ?? [])
         if (route.portId === name)
           lines.push(

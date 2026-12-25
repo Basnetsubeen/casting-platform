@@ -138,6 +138,7 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
   const [down, setDown] = useState("");
   const [up, setUp] = useState("");
   const [maxDevices, setMaxDevices] = useState("");
+  const [maxUses, setMaxUses] = useState("");
   const [gb, setGb] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,6 +156,7 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
     if (down) body.downKbps = toKbps(down);
     if (up) body.upKbps = toKbps(up);
     if (gb) body.dataMb = Math.round(parseFloat(gb) * 1000);
+    if (kind === "SHARED" && maxUses) body.maxUses = parseInt(maxUses, 10);
     if (maxDevices) body.maxDevices = parseInt(maxDevices, 10);
     try {
       onCreated(await api<CodeRow[]>(token, "/api/wifi/codes", { method: "POST", body }));
@@ -206,12 +208,17 @@ function CreateDrawer({ token, areas, plans, onClose, onCreated }: { token: stri
               <span>Ends</span>
               <input className="input" type="datetime-local" required value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
             </label>
+            <label className="field span-2">
+              <span>Number of uses (optional)</span>
+              <input className="input mono" type="number" min={1} max={100000} value={maxUses} onChange={(e) => setMaxUses(e.target.value)} placeholder="No limit" />
+              <small className="cx-hint">Different devices that may ever use it. The device limit below is how many can be online at once.</small>
+            </label>
           </div>
         )}
         {areas.length > 0 && (
           <fieldset className="cx-plain">
             <legend className="cx-label">Works only in</legend>
-            {areas.map((a) => <Tick key={a.id} label={a.name} checked={areaIds.includes(a.id)} onChange={(on) => setAreaIds(on ? [...areaIds, a.id] : areaIds.filter((v) => v !== a.id))} />)}
+            {areas.map((a) => <Tick key={a.id} label={a.name} hint={a.methods.includes("code") ? undefined : "Guests here can’t type a code. Switch codes on under Service areas."} checked={areaIds.includes(a.id)} onChange={(on) => setAreaIds(on ? [...areaIds, a.id] : areaIds.filter((v) => v !== a.id))} />)}
             <span className="cx-hint">Choose none to let it work everywhere.</span>
           </fieldset>
         )}
@@ -296,6 +303,7 @@ function CodeDrawer({ token, code, areas, plans, onClose, onChanged }: { token: 
         )}
         <dt>Devices online</dt>
         <dd>{code.devicesOnline}{code.maxDevices ? ` of ${code.maxDevices}` : ""}</dd>
+        {code.maxUses && <><dt>Stops after</dt><dd>{code.maxUses === 1 ? "1 device" : `${code.maxUses} devices`}</dd></>}
         {code.validFrom && (
           <>
             <dt>Starts</dt>

@@ -16,6 +16,10 @@ export interface DhcpPool {
 /** A line rule of network-config-service. Only the ones that name websites concern this service. */
 export interface LineRule { sites?: string[] }
 export interface GuestNet {
+  /** Everyone here goes straight online. */
+  open?: true;
+  /** Another server hands out addresses. */
+  noDhcp?: true;
   lineSites?: string[][];
   extras?: Pick<DhcpPool, "domain" | "options" | "reserved">;
   ifb?: string;
@@ -46,6 +50,10 @@ export interface PortRoleEntry {
   lineSites?: string[][];
   qos?: QoS;
   role: string;
+  /** False: no sign-in page. */
+  signIn?: boolean;
+  /** False: no addresses are handed out. */
+  dhcp?: boolean;
   preAuthHttps?: string[];
   preAuthSites?: string[];
   dns?: GuestDns;
@@ -53,7 +61,7 @@ export interface PortRoleEntry {
   subnet?: string;
   interfaceName: string;
   /** Networks on a shared port. Only the guest ones concern this service. */
-  tags?: { id: number; service?: string; subnet: string; pool?: DhcpPool; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
+  tags?: { id: number; service?: string; subnet: string; pool?: DhcpPool; signIn?: boolean; dhcp?: boolean; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
 }
 
 /** Default for legacy appliances. */

@@ -41,6 +41,8 @@ export type WifiCode = {
   note: string | null;
   /** Set on codes made by room-and-surname sign-in; revoked at checkout. */
   roomNumber: string | null;
+  /** Different devices that may ever use a shared code. Null means no limit. */
+  maxUses: number | null;
   /** Areas the code works in. Empty means everywhere. */
   areaIds: string[];
   createdBy: string;
@@ -142,6 +144,14 @@ export function checkCode(
     };
   }
   return { ok: true, expiresAt };
+}
+
+/** True when as many different devices as the code allows have used it, and this isn't one of them. */
+export async function usedUp(wifi: { devicesOfCode(id: string): Promise<string[]> }, code: WifiCode, mac: string): Promise<boolean> {
+  // shortcut: two devices at the very same moment can both take the last use. Count in the database if that ever matters.
+  if (!code.maxUses) return false;
+  const used = await wifi.devicesOfCode(code.id);
+  return !used.includes(mac) && used.length >= code.maxUses;
 }
 
 export type CodeStatus = "unused" | "active" | "expired" | "revoked";

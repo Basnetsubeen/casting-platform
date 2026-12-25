@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { networks, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
-type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites">;
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
@@ -36,6 +36,10 @@ function changed(now: Net, was: Net) {
   return [
     ...(now.name === was.name ? [] : ["name was " + was.name]), ...(now.kind === was.kind ? [] : ["now a " + now.kind]),
     ...(a.subnet === b.subnet ? [] : ["network " + b.subnet + " → " + a.subnet]), ...(now.port === was.port ? [] : ["moves to port " + now.port.slice(4)]),
+    ...(!!a.off === !!b.off ? [] : ["network turned " + (a.off ? "off" : "on")]),
+    ...((a.signIn ?? true) === (b.signIn ?? true) ? [] : [a.signIn === false ? "sign-in page off, everyone goes straight online" : "sign-in page on"]),
+    ...((a.nat ?? true) === (b.nat ?? true) ? [] : ["NAT " + (a.nat === false ? "off" : "on")]),
+    ...((a.dhcp ?? true) === (b.dhcp ?? true) ? [] : ["DHCP " + (a.dhcp === false ? "off" : "on")]),
     ...(!!a.internet === !!b.internet ? [] : ["internet " + (a.internet ? "on" : "off")]), ...(!!a.access === !!b.access ? [] : ["access points and switches here " + (a.access ? "may" : "may no longer") + " ask who to let in"]), ...dhcp(a.pool, b.pool),
     ...(same(a.qos, b.qos) ? [] : [a.qos ? "speed budget " + a.qos.downKbps / 1000 + " / " + a.qos.upKbps / 1000 + " Mbps" : "no speed budget"]),
     ...(same(a.preAuthSites, b.preAuthSites) && same(a.preAuthHttps, b.preAuthHttps) ? [] : ["open before sign-in: " + list([...(a.preAuthSites ?? []), ...(a.preAuthHttps ?? [])])]),

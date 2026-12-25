@@ -42,6 +42,10 @@ export interface VlanNetwork {
   qos?: PortConfig["qos"];
   preAuthHttps?: string[];
   preAuthSites?: string[];
+  off?: boolean;
+  signIn?: boolean;
+  nat?: boolean;
+  dhcp?: boolean;
 }
 
 export interface PortConfig {
@@ -63,6 +67,14 @@ export interface PortConfig {
   pool?: DhcpPool;
   internet?: boolean;
   access?: boolean;
+  /** Turned off: nothing passes, and the settings are kept. */
+  off?: boolean;
+  /** False lets everyone on a guest network straight online. Left out means guests sign in. */
+  signIn?: boolean;
+  /** False sends a network's own addresses to the internet line. Left out means they share the line's address. */
+  nat?: boolean;
+  /** False hands out no addresses and keeps the range. */
+  dhcp?: boolean;
 }
 
 /** One kind of traffic. `any` has no port. */
@@ -103,19 +115,23 @@ export interface HotelNetwork {
   subnet: string;
   internet: boolean;
   access: boolean;
+  off: boolean;
+  nat: boolean;
+  dhcp: boolean;
   pool?: DhcpPool;
 }
 const INSIDE = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
 /** Every hotel network, whether it has a port of its own or shares a trunk. In port order. */
 export function networks(config: Pick<PortsConfig, "ports">): HotelNetwork[] {
+  const set = (n: VlanNetwork | PortConfig) => ({ internet: !!n.internet, access: !!n.access, off: !!n.off, nat: n.nat !== false, dhcp: n.dhcp !== false, pool: n.pool });
   return config.ports.flatMap((p): HotelNetwork[] =>
     p.tags
       ? p.tags.map((t) => ({
-          id: "vlan" + t.id, subnet: t.subnet, internet: !!t.internet, access: !!t.access, pool: t.pool,
+          id: "vlan" + t.id, subnet: t.subnet, ...set(t),
           role: t.service === "GUEST" ? "HOTSPOT" : t.service === "LAN" ? "LAN" : "IPTV",
         }))
       : p.subnet && INSIDE.includes(p.role)
-        ? [{ id: p.interfaceName, role: p.role as HotelNetwork["role"], subnet: p.subnet, internet: !!p.internet, access: !!p.access, pool: p.pool }]
+        ? [{ id: p.interfaceName, role: p.role as HotelNetwork["role"], subnet: p.subnet, ...set(p) }]
         : [],
   );
 }

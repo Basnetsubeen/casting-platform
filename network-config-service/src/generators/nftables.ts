@@ -87,6 +87,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
+  const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
+  dark("iifname");
   if (managed)
     for (const guest of guests) {
       lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
@@ -138,7 +140,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       if (!tvInterfaces.includes(n) && !wans.some((w) => w.interfaceName === n)) lines.push(`    iifname "${n}" ip protocol igmp accept comment "IGMP";`);
     if (!wanPort.staticWan)
       lines.push(`    iifname "${wanPort.interfaceName}" udp sport 67 udp dport 68 accept`);
-    for (const n of inside) if (n.pool && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
+    for (const n of inside) if (n.pool && n.dhcp && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
     if (config.vpn) {
       for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" udp dport ${config.vpn.port} accept comment "VPN";`);
       lines.push(`    iifname "${VPN_INTERFACE}" icmp type echo-request accept;`);
@@ -180,6 +182,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
+  dark("iifname");
+  dark("oifname");
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
   if (managed) {
     for (const guest of guests) {
@@ -308,6 +312,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("    type nat hook postrouting priority 100;");
   for (const m of config.mappings ?? []) lines.push(`    oifname "${m.wan}" ip saddr ${m.to} snat to ${m.address};`);
   for (const n of config.nat ?? []) lines.push(`    oifname "${n.wan}" ip saddr ${find(n.from).subnet} snat to ${n.address};`);
+  // These keep their own addresses. The provider's router has to know the way back.
+  if (managed) for (const n of inside) if (!n.nat) for (const wan of wans) lines.push(`    oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);
   lines.push("  }");
   lines.push("}");

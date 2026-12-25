@@ -1,4 +1,5 @@
 import { areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
+import { BrandPages, BrandTickets, type Reach } from "./brand-page.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { activeGuestSession } from "./iptv/guest-access.js";
@@ -18,6 +19,7 @@ import {
   type PortalSettings,
   type WifiCode,
   type WifiPlan,
+  usedUp,
 } from "./wifi.js";
 import { limitsFor } from "./fair-use.js";
 import { DuplicateCodeError } from "./wifi-store.js";
@@ -96,7 +98,17 @@ export async function signInFor(app: FastifyInstance, ip: string) {
  * Public routes the guest portal page calls before the guest is online. The guest is identified
  * by the MAC portal-service knows for the request's source IP; nothing personal is stored.
  */
-export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
+export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, reach?: Reach) {
+  const brandPages = new BrandPages(reach), tickets = new BrandTickets();
+  /** `signInFor`, with our own ways closed while the brand's page answers and only the chosen one open while it doesn't. */
+  const waysAt = async (ip: string, finishing = false) => {
+    const s = await signInFor(app, ip), brand = s.area?.brand;
+    if (!brand) return { ...s, brand: false };
+    const up = (await brandPages.up(brand.url)) && !(finishing && brandPages.wasDown(brand.url));
+    const allows = (m: "terms" | "room" | "code") => !up && m === (brand.fallback === "free" ? "terms" : "code");
+    return { ...s, brand: up, allows, page: { ...s.page, methodTerms: allows("terms"), methodCode: allows("code"), methodRoom: false } };
+  };
+
   // shortcut: in-memory, resets on restart; fine for one gateway.
   const failures = new Map<string, number[]>();
   const recentFailures = (ip: string, now: number) => {
@@ -133,10 +145,11 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
 
   app.get("/api/portal/config", async (req,reply) => {
     reply.header("Cache-Control","private, no-store");
-    const { page, free, roomPlans, area } = await signInFor(app, req.ip);
+    const { page, free, roomPlans, area, brand } = await waysAt(req.ip);
     return {
       ...page,
-      websiteUrl: area?.landingUrl ?? (db ? await hotelWebsite(db) : null),
+      brand,
+      websiteUrl: area?.stayOnPage ? null : area?.landingUrl ?? (db ? await hotelWebsite(db) : null),
       remember: !!area?.rememberDays,
       plans: page.methodRoom ? roomPlans.map(({ id, name, description, priceCents, durationMinutes, downKbps }) => ({ id, name, description, priceCents, durationMinutes, downKbps })) : [],
       freePlan: free ? { name: free.name, durationMinutes: free.durationMinutes, downKbps: free.downKbps, upKbps: free.upKbps } : null,
@@ -145,7 +158,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
 
   /** Signs a remembered device back in. Only free sign-ins: codes and room plans end when they end. */
   app.post("/api/portal/return", async (req) => {
-    const { area, free, allows } = await signInFor(app, req.ip), now = new Date();
+    const { area, free, allows } = await waysAt(req.ip), now = new Date();
     if (!area?.rememberDays || !free || !allows("terms")) return { online: false };
     const mac = await app.portal.lookup(req.ip).catch(() => null), last = mac ? await app.wifi.lastSession(mac, area.id) : null;
     if (!mac || last?.method !== "TERMS" || last.planId !== free.id || last.endReason === "DISCONNECTED" || now.getTime() - last.startedAt.getTime() > area.rememberDays * 86_400_000 || (await isBlocked(mac))) return { online: false };
@@ -153,6 +166,31 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
     await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: free.id, codeId: null, areaId: area.id, ...resolveRate(free), startedAt: now, expiresAt });
     app.reconciler.kick();
     return { online: true, planName: free.name, expiresAt, downKbps: free.downKbps };
+  });
+
+  // ---- The brand's own page ----
+  app.post("/api/portal/brand/start", async (req, reply) => {
+    const parsed = z.object({ back: z.string().max(200).regex(/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/) }).strict().safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Open the sign-in page again.");
+    const { area, brand } = await waysAt(req.ip);
+    if (!brand) return reply.conflict("Sign in on this page instead.");
+    const mac = await identify(req.ip, reply);
+    if (!mac) return;
+    return { url: tickets.ask({ url: area!.brand!.url, key: area!.brand!.key! }, { ip: req.ip, mac, areaId: area!.id }, parsed.data.back) };
+  });
+  app.post("/api/portal/brand", async (req, reply) => {
+    const parsed = z.object({ nonce: z.string().max(64), plan: z.string().max(64).default(""), exp: z.coerce.number().int(), sig: z.string().max(128) }).strict().safeParse(req.body);
+    const { area, free, roomPlans } = await signInFor(app, req.ip), now = new Date();
+    if (!parsed.success || !area?.brand?.key) return reply.badRequest("Open the sign-in page again.");
+    const mac = await identify(req.ip, reply);
+    if (!mac) return;
+    const offered = [...(free ? [free] : []), ...roomPlans], plan = parsed.data.plan ? offered.find((p) => p.id === parsed.data.plan) : offered[0];
+    if (!plan || !tickets.accept(area.brand.key, { ip: req.ip, mac, areaId: area.id }, parsed.data)) return reply.badRequest("That sign-in is no longer valid. Try again.");
+    const expiresAt = termsExpiry(plan, now);
+    const session = await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, areaId: area.id, ...resolveRate(plan), startedAt: now, expiresAt });
+    app.experience?.begin("wifi", session.id);
+    app.reconciler.kick();
+    return { online: true, planName: plan.name, expiresAt, downKbps: plan.downKbps };
   });
 
   app.get("/api/portal/assets/:id", async (req, reply) => {
@@ -180,7 +218,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
   app.post("/api/portal/signin", async (req, reply) => {
     const parsed = signinBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    const { area, free, roomPlans, currency, allows } = await signInFor(app, req.ip);
+    const { area, free, roomPlans, currency, allows } = await waysAt(req.ip, true);
     const now = new Date(), areaId = area?.id ?? null;
 
     if (parsed.data.method === "terms") {
@@ -284,6 +322,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient) {
       }
       return fail(check.message);
     }
+    if (await usedUp(app.wifi, code, mac)) return fail("This code has been used by everyone it was made for. Ask the front desk for another.");
 
     forgive();
     if (code.kind === "GUEST" && !code.firstUsedAt) await app.wifi.updateCode(code.id, { firstUsedAt: now });

@@ -8,7 +8,8 @@ export type DeviceCounters = { mac: string; ip: string; down: number; up: number
 export class TemporaryPortalError extends Error {}
 
 export interface PortalClient {
-  putAllowlist(entries: AllowEntry[]): Promise<void>;
+  /** `blocked` matters on guest networks without sign-in, where nobody is on the list. */
+  putAllowlist(entries: AllowEntry[], blocked?: string[]): Promise<void>;
   /** Cumulative bytes per shaped device since its class was created. */
   counters(): Promise<DeviceCounters[]>;
   /** MAC for a guest IP, or null when portal-service doesn't know it. */
@@ -51,8 +52,8 @@ export class HttpPortalClient implements PortalClient {
     return { status: res.status, body };
   }
 
-  async putAllowlist(entries: AllowEntry[]) {
-    const { status, body } = await this.call("/allowlist", { method: "PUT", body: { entries } });
+  async putAllowlist(entries: AllowEntry[], blocked: string[] = []) {
+    const { status, body } = await this.call("/allowlist", { method: "PUT", body: { entries, blocked } });
     if ([502,503,504].includes(status)) throw new TemporaryPortalError("Portal temporarily unavailable");
     if (status !== 204) throw new Error(`portal-service refused the allowlist (${status}): ${String(body.message ?? "")}`);
   }

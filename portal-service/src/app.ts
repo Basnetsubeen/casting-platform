@@ -22,7 +22,7 @@ const allowlist = (subnets: string[]) => {
     upKbps: z.number().int().min(100).max(10_000_000),
   });
   return z
-    .object({ entries: z.array(entry).max(4096) })
+    .object({ entries: z.array(entry).max(4096), blocked: z.array(entry.shape.mac).max(10_000).default([]) })
     .refine((b) => new Set(b.entries.map((e) => e.ip)).size === b.entries.length, "Each IP may appear once");
 };
 /** Control API on the root-only Unix socket; the backend is the only client. */
@@ -43,7 +43,7 @@ export function buildApp({ enforcer, access }: { enforcer: EnforcerLike; access?
     );
     if (!parsed.success) return reply.badRequest(parsed.error.issues.map((i) => i.message).join("; "));
     try {
-      await enforcer.apply(parsed.data.entries);
+      await enforcer.apply(parsed.data.entries, [...new Set(parsed.data.blocked)]);
     } catch (error) {
       return reply.badGateway((error as Error).message);
     }

@@ -6,7 +6,7 @@ const src = new URL("../src/", import.meta.url);
 const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.endsWith(" 2.ts"));
 const routes = files.flatMap((f) => [...readFileSync(new URL(encodeURI(f), src), "utf8").matchAll(/app\.(post|put|patch|delete)(?:<[^(]*>)?\(\s*["`](\/api\/[^"`$]+)["`]/g)].map((m) => [m[1].toUpperCase(), m[2]] as const));
 // Guests, TVs, iPads, hotel systems and the hub: no console account makes these requests.
-const NOT_STAFF = /^\/api\/(auth\/mfa|emergency\/panel$|fleet|site|casting\/app-start|iptv\/(playback|unlock|watch)|pair|pms\/webhook$|portal\/(signin|return)|screen\/pair|tablet|tv\/(films|launch|pair|room))/;
+const NOT_STAFF = /^\/api\/(auth\/mfa|emergency\/panel$|fleet|site|casting\/app-start|iptv\/(playback|unlock|watch)|pair|pms\/webhook$|portal\/(brand|signin|return)|screen\/pair|tablet|tv\/(films|launch|pair|room))/;
 
 it("names every change staff can make", () => {
   const staff = routes.filter(([, r]) => !NOT_STAFF.test(r));
