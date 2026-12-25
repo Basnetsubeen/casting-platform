@@ -7,10 +7,12 @@ import { locks } from "./safesearch.js";
 export const DONE_MARK = "0x80000000";
 const quoted = (names: string[]) => `{ ${names.map((n) => `"${n}"`).join(", ")} }`;
 
-export function nftRuleset({ networks, wans, queues, policy, isolated, blocked = [] }: {
+export function nftRuleset({ networks, wans, queues, policy, isolated, blocked = [], listed = { block: [], watch: [] } }: {
   networks: Network[]; wans: string[]; queues: number; policy: Policy; isolated: { mac: string; seconds: number }[];
   /** Address blocks of the chosen countries. */
   blocked?: string[];
+  /** Addresses on the hotel's lists. */
+  listed?: { block: string[]; watch: string[] };
 }): string {
   const lines = [
     "table inet hotelgw_security {}",
@@ -38,6 +40,32 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       ...(all.length ? [`    iifname ${quoted(all)} ip daddr @countries counter name country_out drop`] : []),
       "  }",
     );
+  const kinds = (["block", "watch"] as const).filter((k) => listed[k].length);
+  if (kinds.length && all.length && wans.length)
+    lines.push(
+      ...kinds.flatMap((k) => [`  set listed_${k} {`, "    type ipv4_addr; flags interval; auto-merge;", `    elements = { ${listed[k].join(", ")} }`, "  }"]),
+      "  set listed_hits {", "    type ether_addr . ipv4_addr . ipv4_addr . inet_service; flags dynamic,timeout; size 4096; timeout 5m;", "  }", "  counter listed_in {}",
+      "  chain listed {", "    type filter hook prerouting priority -147; policy accept;",
+      ...(listed.block.length ? [`    iifname ${quoted(wans)} ct state new ip saddr @listed_block counter name listed_in drop`] : []),
+      ...kinds.flatMap((k) => [`    iifname ${quoted(all)} ip daddr @listed_${k} update @listed_hits { ether saddr . ip saddr . ip daddr . th dport }${k === "block" ? " drop" : ""}`]),
+      "  }",
+    );
+  const { flood } = policy;
+  if (flood.mode !== "off" && all.length && wans.length) {
+    const drop = flood.mode === "block" ? " drop" : "";
+    lines.push(
+      "  set device_rate {", "    type ether_addr; flags dynamic,timeout; size 16384; timeout 10s;", "  }",
+      "  set visitor_rate {", "    type ipv4_addr; flags dynamic,timeout; size 65535; timeout 10s;", "  }",
+      "  set flood_hits {", "    type ether_addr . ipv4_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
+      "  counter flood_in {}", "  counter odd_packets {}",
+      "  chain flood {", "    type filter hook prerouting priority -147; policy accept;",
+      // No honest device sends these. Scanners do, to learn what answers.
+      ...["& (fin|syn) == (fin|syn)", "& (syn|rst) == (syn|rst)", "& (fin|syn|rst|psh|ack|urg) == 0"].map((flags) => `    tcp flags ${flags} counter name odd_packets${drop}`),
+      `    iifname ${quoted(wans)} ct state new update @visitor_rate { ip saddr limit rate over ${flood.visitor}/second burst ${flood.visitor * 2} packets } counter name flood_in${drop}`,
+      `    iifname ${quoted(all)} ct state new update @device_rate { ether saddr limit rate over ${flood.device}/second burst ${flood.device * 2} packets } update @flood_hits { ether saddr . ip saddr }${drop}`,
+      "  }",
+    );
+  }
   if (decoys.length)
     lines.push(
       "  set decoy_hits {", "    type ether_addr . ipv4_addr . ipv4_addr . inet_service; flags dynamic,timeout; size 4096; timeout 5m;", "  }",

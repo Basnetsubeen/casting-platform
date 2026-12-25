@@ -16,6 +16,8 @@ export type RoomState = {
   /** This stay's orders, newest first. Missing from a backend that hasn't been upgraded. */
   orders?: { id: string; number: number; lines: { name: string; qty: number }[]; totalCents: number; currency: string; state: "NEW" | "PREPARING" | "ON_THE_WAY" | "DELIVERED" | "CANCELLED"; createdAt: string; dueAt: string }[];
   currency?: string | null;
+  /** The room's own Wi-Fi password. Null or missing where the hotel doesn't use them. */
+  wifi?: { name: string; key: string } | null;
 };
 
 /** Mirrors the command union POST /api/tv/room/actions accepts. */

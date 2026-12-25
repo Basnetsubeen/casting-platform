@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { IptvChannel, IptvProgramme } from "../types/tvHome";
+import { whenShown } from "../utils/earlier";
 import "./schedule.css";
 
 export type Reminder = Pick<IptvProgramme, "startsAt" | "title"> & { channel: string };
@@ -15,6 +16,9 @@ export function formatTime(input: number | string) {
 type Props = {
   channel: IptvChannel;
   programmes: IptvProgramme[];
+  /** Programmes that can be watched from the start, newest first. The one on air can be among them. */
+  earlier?: IptvProgramme[];
+  onEarlier?: (item: IptvProgramme) => void;
   now: number;
   reminder: Reminder | null;
   onClose: () => void;
@@ -23,15 +27,16 @@ type Props = {
 
 // Keep focus on the same programme as earlier rows expire. Activation always
 // uses a row in the refreshed guide rather than the object from first render.
-export function ProgrammeSchedule({ channel, programmes, now, reminder, onClose, onPick }: Props) {
+export function ProgrammeSchedule({ channel, programmes, earlier = [], onEarlier, now, reminder, onClose, onPick }: Props) {
   const [selected, select] = useState(programmes[0]?.startsAt);
-  const current = programmes.find(p => p.startsAt === selected) ?? programmes[0];
+  const past = [...earlier].reverse(), kept = past.find(p => "kept" + p.startsAt === selected);
+  const current = kept ?? programmes.find(p => p.startsAt === selected) ?? programmes[0];
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     root.current?.querySelector<HTMLButtonElement>("button[aria-current=true]")?.focus();
   }, [current?.startsAt]);
   if (!current) return null;
-  const minutes = Math.ceil((Date.parse(current.endsAt) - Math.max(now, Date.parse(current.startsAt))) / 60000);
+  const minutes = Math.ceil((Date.parse(current.endsAt) - (kept ? Date.parse(current.startsAt) : Math.max(now, Date.parse(current.startsAt)))) / 60000);
   return (
     <div className="schedule-shade" onClick={onClose}>
       <div ref={root} className="schedule" role="dialog" aria-modal="true" aria-label="Programme schedule"
@@ -39,15 +44,22 @@ export function ProgrammeSchedule({ channel, programmes, now, reminder, onClose,
         <section>
           <small>CH {channel.number}　/　{channel.name}</small>
           <h2>{current.title}</h2>
-          <time>{formatTime(current.startsAt)} – {formatTime(current.endsAt)} · {minutes} min{Date.parse(current.startsAt) <= now && " left"}</time>
+          <time>{formatTime(current.startsAt)} – {formatTime(current.endsAt)} · {minutes} min{!kept && Date.parse(current.startsAt) <= now && " left"}</time>
           <p>{current.description || (channel.kind === "RADIO" ? "Live radio" : "Live television")}</p>
           <footer role="status">{reminder
             ? <>Reminder set · {formatTime(reminder.startsAt)}<strong>{reminder.title}</strong></>
-            : "Select a later programme for a reminder while you’re in Live TV."}</footer>
+            : past.length ? "Go up for earlier programmes, or select a later one for a reminder." : "Select a later programme for a reminder while you’re in Live TV."}</footer>
         </section>
         <div>
           <header>Schedule <button onClick={onClose}>‹ Back</button></header>
           <ol>
+            {past.map(item => <li key={"kept" + item.startsAt}>
+              <button aria-current={item === kept} onFocus={() => select("kept" + item.startsAt)} onClick={() => onEarlier?.(item)}>
+                <time>{whenShown(item.startsAt, now)}</time>
+                <strong>{item.title}</strong>
+                <span>{Date.parse(item.endsAt) > now ? "From the start" : "Watch"}</span>
+              </button>
+            </li>)}
             {programmes.map(item => {
               const live = Date.parse(item.startsAt) <= now;
               const saved = matches(reminder, channel.id, item);

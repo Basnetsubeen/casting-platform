@@ -26,7 +26,7 @@ const action = z.discriminatedUnion("do", [
 ]);
 export type Action = z.infer<typeof action>;
 const NEEDS: Record<Action["do"], Permission> = { isolate: "network.manage", restart: "devices.control", screen: "content.manage", message: "guests.manage", task: "guests.manage", email: "config.manage" };
-const DEVICE = ["threat", "device.unknown"], MANAGED = ["device.offline", "device.online", "device.action"], ROOM = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
+const DEVICE = ["threat", "device.unknown"], MANAGED = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
 
 export const ruleSchema = z.strictObject({
   name: line(80, "a name"), on: z.boolean(), trial: z.boolean(),

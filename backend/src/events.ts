@@ -12,7 +12,7 @@ export type Product = "security" | "gateway" | "tv" | "casting" | "guests" | "sy
 /** Everything that can happen, from every product, and who may see it. */
 export const KINDS = {
   alert: "system.view", "alert.cleared": "system.view", threat: "network.manage", "device.unknown": "network.manage", "line.down": "network.manage", "line.up": "network.manage", "equipment.down": "devices.view", "equipment.up": "devices.view", "equipment.restarted": "devices.view",
-  "device.offline": "devices.view", "device.online": "devices.view", "device.action": "devices.view", "guest.arrived": "guests.manage", "guest.left": "guests.manage", "guest.request": "guests.manage", "guest.order": "guests.manage",
+  "device.offline": "devices.view", "device.online": "devices.view", "device.action": "devices.view", "casting.failed": "devices.view", "guest.arrived": "guests.manage", "guest.left": "guests.manage", "guest.request": "guests.manage", "guest.order": "guests.manage",
   "signin.failed": "network.manage", change: "users.manage",
 } as const satisfies Record<string, Permission>;
 export type Kind = keyof typeof KINDS;
@@ -70,12 +70,12 @@ export function registerEvents(app: FastifyInstance, db: PrismaClient, from: Eve
         detail: [t.category, t.blocked ? "Blocked" : "Reported only", own.has(t.network) ? `${t.outgoing ? "To" : "From"} ${t.host ?? t.remote}` : null].filter(Boolean).join(". ") + ".", device: { ip: t.device.ip, mac: t.device.mac?.toLowerCase() } }));
     } },
     { name: "Internet lines", kinds: ["line.down", "line.up"], read: async (_at, now) => lineEvents((await from.lines()).lines, now) },
-    { name: "Device manager", kinds: ["device.offline", "device.online", "device.action"], read: async () => {
+    { name: "Device manager", kinds: ["device.offline", "device.online", "device.action", "casting.failed"], read: async () => {
       const [list, devices] = await Promise.all([from.deviceEvents(), from.devices()]), known = new Map(devices.map((d) => [d.id, d]));
       return list.flatMap((e): HotelEvent[] => {
-        const d = e.deviceId ? known.get(e.deviceId) : undefined, kind = e.type === "action" ? "device.action" : e.type !== "status" ? null : e.level === "error" ? "device.offline" : e.message.startsWith("Back online") ? "device.online" : null;
+        const d = e.deviceId ? known.get(e.deviceId) : undefined, kind = e.type === "action" ? "device.action" : e.type === "test" && e.level !== "info" ? "casting.failed" : e.type !== "status" ? null : e.level === "error" ? "device.offline" : e.message.startsWith("Back online") ? "device.online" : null;
         if (!d || !kind) return [];
-        return [{ id: "device:" + e.id, at: Date.parse(e.at), kind, product: d.platform === "chromecast" || d.castBuiltIn ? "casting" : "tv", level: kind === "device.offline" ? "medium" : "info", title: `${d.name}: ${e.message}`, room: d.roomNumber, device: { id: d.id, name: d.name, mac: d.mac?.toLowerCase() } }];
+        return [{ id: "device:" + e.id, at: Date.parse(e.at), kind, product: d.platform === "chromecast" || d.castBuiltIn ? "casting" : "tv", level: kind === "device.offline" || kind === "casting.failed" ? "medium" : "info", title: `${d.name}: ${e.message}`, room: d.roomNumber, device: { id: d.id, name: d.name, mac: d.mac?.toLowerCase() } }];
       });
     } },
     { name: "Switches and access points", kinds: ["equipment.down", "equipment.up", "equipment.restarted"], read: async () => (await from.equipment()).map((e) => ({ id: "equipment:" + e.id, at: e.at, kind: `equipment.${e.kind}` as const, product: "gateway", level: e.kind === "down" ? "high" : e.kind === "up" ? "info" : "medium",

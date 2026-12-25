@@ -1,4 +1,5 @@
 import { Agent, fetch } from "undici";
+import type { AccessSetup, AccessStatus } from "./room-wifi.js";
 
 /** One signed-in device as portal-service applies it. */
 export type AllowEntry = { mac: string; ip: string; downKbps: number; upKbps: number };
@@ -15,6 +16,9 @@ export interface PortalClient {
   /** Guest-subnet IP a MAC holds now, or null. Older portal-service builds don't answer it. */
   ipOf?(mac: string): Promise<string | null>;
   health(): Promise<{ ok: boolean; applied: boolean }>;
+  /** Which devices may join the Wi-Fi and the switches. Older portal-service builds don't have it. */
+  putAccess?(setup: AccessSetup): Promise<void>;
+  access?(after?: number, wait?: number): Promise<AccessStatus>;
 }
 
 export interface PortalTarget {
@@ -71,6 +75,15 @@ export class HttpPortalClient implements PortalClient {
     if (status === 404 || status === 400) return null;
     if (status !== 200) throw new Error(`portal-service lookup failed (${status})`);
     return String(body.ip);
+  }
+  async putAccess(setup: AccessSetup) {
+    const { status, body } = await this.call("/access", { method: "PUT", body: setup });
+    if (status !== 204) throw new Error(`portal-service refused device access (${status}): ${String(body.message ?? "")}`);
+  }
+  async access(after = 0, wait = 0) {
+    const { status, body } = await this.call(`/access?after=${after}&wait=${wait}`);
+    if (status !== 200) throw new Error(`portal-service device access failed (${status})`);
+    return body as unknown as AccessStatus;
   }
   async health() {
     const { body } = await this.call("/health");

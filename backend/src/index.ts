@@ -40,6 +40,7 @@ import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
 import { registerApplianceRoutes } from "./appliance-routes.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
+import { registerCastTests } from "./cast-tests.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
 import { registerTrends } from "./trends.js";
@@ -53,6 +54,7 @@ import { readAvailability, registerAvailability, type EquipmentDays } from "./av
 import { uptimeSample, type Uptime } from "./fleet/uptime.js";
 import { registerReports } from "./reports.js";
 import { registerMeetings } from "./meetings.js";
+import { registerEmergency } from "./emergency.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerOrders } from "./guest-services/orders.js";
@@ -61,6 +63,7 @@ import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-rout
 import { registerConnectivity } from "./connectivity.js";
 import { registerServices } from "./services.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
+import { registerRoomWifi } from "./room-wifi.js";
 import { registerAreaRoutes } from "./area-routes.js";
 import { ChargePoster } from "./charges.js";
 import { adoptDesigns } from "./portal-networks.js";
@@ -409,6 +412,7 @@ registerKnownDevices(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const callDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
+registerCastTests(app, prisma, callDevices).start();
 app.decorate("castEnded", async (room: string) => {
   const { status } = await callDevices("POST", "casting/ended", { room });
   if (status !== 200) throw new Error("device-manager answered " + status);
@@ -418,6 +422,9 @@ registerApplianceRoutes(app, deviceStatus);
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app, networkConfigSocketPath);
 registerAreaRoutes(app, networkConfigSocketPath);
+const roomWifi = registerRoomWifi(app, async () => { const { status, body } = await callDevices("GET", "devices"); if (status !== 200) throw new Error("device-manager answered " + status); return body as { mac?: string | null }[]; });
+app.reconciler.after = () => roomWifi.sync();
+roomWifi.start();
 registerConnectivity(app, prisma);
 registerServices(app);
 registerTvRoutes(app, prisma);
@@ -425,11 +432,12 @@ app.decorate("localInfo", new LocalInfo(new PrismaLocalInfoStore(prisma), fetch,
 registerLocalInfoRoutes(app);
 registerHotelTime(app, prisma);
 registerScreens(app, prisma);
+registerEmergency(app, prisma);
 registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lines: { tests: { down: number | null }[] }[] }).lines);
 const currency = async () => (await portalSettings(app)).currency;
 const roomDevices = registerTablets(app, prisma, currency);
 registerTvPairing(app, prisma);
-registerTvRoom(app, prisma, currency);
+registerTvRoom(app, prisma, currency, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
 registerGuestStaffRoutes(app, prisma);
 registerGuestMessages(app, prisma);
 registerOrders(app, prisma, async () => {
@@ -470,6 +478,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
 }));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
+hlsRoutes.catchUp.start(app);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 registerIptvExport(app, prisma);
 registerChannelPackages(app, prisma);

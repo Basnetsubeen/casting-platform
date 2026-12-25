@@ -129,6 +129,9 @@
 .gs-button { min-width: 200px; padding: 20px 44px; border-radius: 999px; }
 .gs-button--small { min-width: 0; padding: 12px 32px; font-size: 30px; }
 .gs-dial { padding: 16px 32px; border-radius: 20px; font-size: 64px; font-variant-numeric: tabular-nums; }
+.gs-wifi { gap: 48px; }
+.gs-wifi svg { flex: none; border-radius: 12px; }
+.gs-wifi__key { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 48px; letter-spacing: 0.06em; }
 .gs-colon { font-size: 64px; }
 .gs-card:focus, .gs-button:focus, .gs-dial:focus {
   border-color: var(--ec-brass-light, #c8a86b);

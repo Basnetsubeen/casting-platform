@@ -60,7 +60,7 @@ const liveStayCode = async (app: FastifyInstance, room: string, plan: WifiPlan, 
 async function newStayCode(app: FastifyInstance, room: string, plan: WifiPlan): Promise<WifiCode> {
   for (let i = 0; ; i++) {
     try {
-      const [code] = await app.wifi.createCodes([generateCode()], {
+      const [code] = await app.wifi.createCodes([generateCode(undefined, await app.roomWifi?.codeLength())], {
         kind: "GUEST",
         planId: plan.id,
         createdBy: "room-signin",

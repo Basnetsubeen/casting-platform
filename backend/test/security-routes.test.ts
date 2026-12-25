@@ -35,7 +35,8 @@ describe("security routes", () => {
     const { app, tokenFor } = await build();
     const { token } = await tokenFor("FRONT_DESK");
     for (const [method, url] of [["GET", "/api/security"], ["PUT", "/api/security/policy"], ["POST", "/api/security/rules/update"],
-      ["POST", "/api/security/isolate"], ["DELETE", "/api/security/isolate/02:00:00:00:00:01"]] as const) {
+      ["POST", "/api/security/isolate"], ["DELETE", "/api/security/isolate/02:00:00:00:00:01"],
+      ["GET", "/api/security/incidents"], ["PUT", "/api/security/incidents/1"], ["DELETE", "/api/security/held/a.example"]] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(401);
       expect((await app.inject({ method, url, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
     }
@@ -49,6 +50,9 @@ describe("security routes", () => {
     expect([bad.statusCode, bad.json().message]).toEqual([400, "Unknown app"]);
     await app.inject({ method: "DELETE", url: "/api/security/isolate/02:00:00:00:00:01", headers });
     await app.inject({ method: "DELETE", url: "/api/security/isolate/..%2f..%2fpolicy", headers });
+    // Whoever is signed in closes it, whatever the request says.
+    await app.inject({ method: "PUT", url: "/api/security/incidents/7", headers, payload: { closed: true, note: "ok", by: "someone else" } });
+    expect(JSON.parse(seen.pop()!.replace("PUT /incidents/7 ", ""))).toEqual({ closed: true, note: "ok", by: expect.not.stringContaining("someone") });
     expect(seen.slice(-2)).toEqual(["DELETE /isolate/02%3A00%3A00%3A00%3A00%3A01 ", "DELETE /isolate/..%2F..%2Fpolicy "]);
   });
   it("say so when the service is not running", async () => {

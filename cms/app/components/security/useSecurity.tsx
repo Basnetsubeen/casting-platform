@@ -2,27 +2,33 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import library from "../../lib/app-library.json";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import s from "../security.module.css";
 
 export type Action = "off" | "watch" | "block";
-export type Rules = { mode: "block" | "allow"; apps: string[]; sites: string[] };
+/** `categories` and `except` are missing on an older security service. */
+export type Rules = { mode: "block" | "allow"; apps: string[]; sites: string[]; categories?: string[]; except?: string[] };
+export type ThreatList = { id: string; name: string; url: string; action: "watch" | "block" };
+export type Flood = { mode: Action; device: number; visitor: number };
 export type Policy = {
   threats: Action; onFailure: "continue" | "stop"; autoIsolate: boolean; networks: Record<string, Rules>; ignored: number[];
   tls: { networks: string[]; groups: string[]; sites: string[]; badCertificates: "block" | "pass" };
   files: Record<string, string[]>; depth: "start" | "full"; traffic: boolean; categories: Record<string, Action>; signatures: Record<string, "watch" | "block">;
   /** Missing on an older security service. */
-  countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>;
+  countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>; lists?: ThreatList[]; flood?: Flood;
 };
 export type SafeSearch = { search: boolean; youtube: "off" | "moderate" | "strict" };
 export type Threat = { id: number; last: number; count: number; sid: number; title: string; category: string; severity: string; blocked: boolean; outgoing: boolean; network: string; device: { ip: string; mac: string | null }; remote: string; host?: string | null };
 type Named = { id: string; name: string; note: string };
-type Asked = { apps: string[]; sites: string[]; files: string[] };
+type Asked = { apps: string[]; sites: string[]; files: string[]; categories?: string[] };
 export type Status = {
   /** Rules from the hub, already enforced on top of `policy`. Missing on an older security service. */
   standard?: { threats: "off" | "watch" | "block"; guests: Asked; hotel: Asked; countries?: string[]; safeSearch?: SafeSearch };
   countries?: { updated: number | null; error: string | null; stopped: { in: number; out: number } };
   safeSearch?: { on: boolean; missing: string[] };
+  lists?: { id: string; names: number; addresses: number; skipped: number; updated: number | null; error: string | null }[];
+  held?: { name: string; until: number }[]; stopped?: { listed_in: number; flood_in: number; odd_packets: number };
   state: "off" | "starting" | "running" | "down"; applying: boolean; error: string | null; policy: Policy;
   networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean }[];
   catalog: { id: string; name: string; group: string; note?: string }[];
@@ -35,6 +41,7 @@ export type Status = {
 };
 export type Data = { status: Status; events: { threats: Threat[]; apps: { network: string; app: string; count: number }[] } };
 
+const MORE = new Map(library.apps.map((a) => [a.id, a.name])), CATEGORY = new Map(library.categories.map((c) => [c.id, c.name]));
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system" };
 export const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 export const ACTIONS: Record<Action, string> = { off: "Off", watch: "Report only", block: "Block" };
@@ -62,7 +69,7 @@ export function useSecurity() {
     finally { setBusy(false); }
   }
   const put = (next: Policy) => call("/api/security/policy", "PUT", { ...next,
-    networks: Object.fromEntries(Object.entries(next.networks).filter(([, r]) => r.mode === "allow" || r.apps.length || r.sites.length)),
+    networks: Object.fromEntries(Object.entries(next.networks).filter(([, r]) => r.mode === "allow" || r.apps.length || r.sites.length || r.categories?.length)),
     files: Object.fromEntries(Object.entries(next.files).filter(([, types]) => types.length)) });
   const nameOf = (id: string) => {
     const n = status?.networks.find((v) => v.id === id);
@@ -70,7 +77,8 @@ export function useSecurity() {
   };
   const appName = (id: string) => {
     if (id.startsWith("file:")) return "Downloads: " + (status?.fileTypes.find((t) => t.id === id.slice(5))?.name.toLowerCase() ?? id.slice(5));
-    return ({ site: "Listed websites", other: "Anything not allowed", web: "Other websites", names: "Name lookups", mail: "Mail", unknown: "Other traffic" } as Record<string, string>)[id] ?? status?.catalog.find((a) => a.id === id)?.name ?? id;
+    if (id.startsWith("in-")) return "Category: " + (CATEGORY.get(id.slice(3)) ?? id.slice(3));
+    return ({ site: "Listed websites", other: "Anything not allowed", web: "Other websites", names: "Name lookups", mail: "Mail", unknown: "Other traffic" } as Record<string, string>)[id] ?? status?.catalog.find((a) => a.id === id)?.name ?? MORE.get(id) ?? id;
   };
   return {
     data, status, policy: draft ?? status?.policy, dirty: !!draft, error, failed, busy, act, call, put, nameOf, appName,

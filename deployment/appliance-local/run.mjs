@@ -8,7 +8,8 @@ import tls from "node:tls";
 import { crc32, deflateSync } from "node:zlib";
 import mdns from "./device-manager/node_modules/multicast-dns/index.js";
 import { buildApp as deviceApp } from "./device-manager/dist/app.js";
-import { CastLive } from "./device-manager/dist/cast-live.js";
+import { CastLive, dayOf } from "./device-manager/dist/cast-live.js";
+import { CastQuality } from "./device-manager/dist/cast-quality.js";
 import { NS, decodeCastMessage, encodeCastMessage, splitFrames } from "./device-manager/dist/castv2.js";
 import { Equipment } from "./device-manager/dist/equipment.js";
 import { identify } from "./device-manager/dist/identify.js";
@@ -45,6 +46,7 @@ const units = [
 ].map((u) => ({ off: false, volume: { level: 0.4, muted: false }, awake: true, servers: [], ...u, mac: "02:00:" + u.ip.split(".").map((n) => Number(n).toString(16).padStart(2, "0")).join(":").toUpperCase() }));
 const at = (ip) => units.find((u) => u.ip === ip.split(":")[0] && !u.off);
 
+const MEDIA = "urn:x-cast:com.google.cast.media";
 const key = readFileSync("cast.key"), cert = readFileSync("cast.crt");
 function castServer(unit) {
   return tls.createServer({ key, cert }, (socket) => {
@@ -53,12 +55,18 @@ function castServer(unit) {
     socket.on("data", (part) => {
       const read = splitFrames(Buffer.concat([rest, part]));
       rest = read.rest;
-      for (const message of read.frames.map(decodeCastMessage).filter((m) => m.namespace === NS.receiver)) {
+      for (const message of read.frames.map(decodeCastMessage)) {
         const wanted = JSON.parse(message.payload);
+        const reply = (body) => socket.write(encodeCastMessage({ sourceId: message.destinationId, destinationId: message.sourceId, namespace: message.namespace, payload: JSON.stringify(body) }));
+        if (message.namespace === NS.heartbeat && wanted.type === "PING") reply({ type: "PONG" });
+        if (message.namespace === MEDIA && wanted.type === "LOAD") unit.loaded = Date.now() + 700;
+        if (message.namespace === MEDIA && wanted.type === "GET_STATUS" && unit.loaded)
+          reply({ type: "MEDIA_STATUS", status: [{ playerState: Date.now() < unit.loaded ? "BUFFERING" : "PLAYING", currentTime: Math.max(0, Date.now() - unit.loaded) / 1000 }] });
+        if (message.namespace !== NS.receiver) continue;
         if (wanted.type === "STOP") unit.app = null;
         if (wanted.type === "LAUNCH") unit.app = wanted.appId === "CC1AD845" ? "Default Media Receiver" : wanted.appId;
         if (wanted.type === "SET_VOLUME") Object.assign(unit.volume, wanted.volume);
-        const applications = [unit.app ? { appId: "SIMULATED", displayName: unit.app, statusText: "Simulated", sessionId: "1" } : { appId: "E8C28D3C", isIdleScreen: true }];
+        const applications = [unit.app ? { appId: unit.app === "Default Media Receiver" ? "CC1AD845" : "SIMULATED", transportId: "1", displayName: unit.app, statusText: "Simulated", sessionId: "1" } : { appId: "E8C28D3C", isIdleScreen: true }];
         socket.write(encodeCastMessage({ sourceId: "receiver-0", destinationId: "sender-0", namespace: NS.receiver,
           payload: JSON.stringify({ type: "RECEIVER_STATUS", requestId: wanted.requestId, status: { applications, volume: unit.volume } }) }));
       }
@@ -144,7 +152,9 @@ if (firstStart) {
       notes: "Simulated on this computer. No real device." }, "Local simulator");
   await setup.setNetworks(["10.10.30.0/24"], "Local simulator");
 }
-const casting = new CastLive(store, join(STATE, "casting.json"));
+const quality = new CastQuality(join(STATE, "cast-quality.json"), dayOf);
+await quality.load();
+const casting = new CastLive(store, join(STATE, "casting.json"), { quality, clip: (server) => `http://${server}:5173/cast-test.mp4` });
 await casting.load();
 const switches = pretendSwitches(units.filter((u) => !u.off).map((u) => u.mac));
 const equipment = new Equipment(join(STATE, "equipment.json"), { open: switches.open, guestNetworks: () => readGuestNetworks(existsSync(GUESTS) ? GUESTS : undefined) });

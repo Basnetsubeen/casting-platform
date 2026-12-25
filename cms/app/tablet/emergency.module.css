@@ -1,0 +1,8 @@
+.screen { position: fixed; inset: 0; z-index: 1000; overflow-y: auto; display: flex; flex-direction: column; justify-content: safe center; gap: 28px; padding: 40px 6vw; background: #a30d13; color: #fff; }
+.screen[data-kind="drill"] { background: #1d3a8a; }
+.screen[data-kind="clear"] { background: #14532d; }
+.drill { margin: 0; align-self: flex-start; padding: 6px 16px; background: #fff; color: #1d3a8a; font-size: 24px; font-weight: 700; }
+.screen h1 { margin: 0; font-size: clamp(30px, 5vw, 56px); line-height: 1.08; color: inherit; }
+.screen section p { margin: 10px 0 0; font-size: clamp(18px, 2.4vw, 28px); line-height: 1.35; color: inherit; }
+.screen button { align-self: flex-start; min-height: 56px; padding: 0 28px; border: 2px solid #fff; border-radius: 8px; background: #fff; color: #111; font: inherit; font-size: 20px; }
+.screen button:disabled { background: transparent; color: #fff; }

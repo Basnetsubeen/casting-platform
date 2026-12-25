@@ -18,6 +18,8 @@ describe("dmPermission", () => {
     expect(dmPermission("POST", "devices/321/actions/adb:reboot")).toBe("devices.control");
     expect(dmPermission("POST", "devices/321/refresh")).toBe("devices.control");
     expect(dmPermission("POST", "devices/321/diagnostics")).toBe("devices.control");
+    expect(dmPermission("POST", "casting/test/321")).toBe("devices.control");
+    expect(dmPermission("POST", "casting/rules")).toBe("devices.manage");
     expect(dmPermission("POST", "devices/bulk")).toBe("devices.control");
     expect(dmPermission("POST", "devices")).toBe("devices.manage");
     expect(dmPermission("PATCH", "devices/321")).toBe("devices.manage");

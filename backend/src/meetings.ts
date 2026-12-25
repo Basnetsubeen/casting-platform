@@ -73,7 +73,7 @@ export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: 
     if (problem) return reply.badRequest(problem);
     for (let attempt = 0; attempt < 5; attempt++) {
       let code: WifiCode;
-      try { [code] = await app.wifi.createCodes([b.data.code ?? generateCode()], { kind: "SHARED", createdBy, ...wifi(b.data) }); } catch (error) {
+      try { [code] = await app.wifi.createCodes([b.data.code ?? generateCode(undefined, await app.roomWifi?.codeLength())], { kind: "SHARED", createdBy, ...wifi(b.data) }); } catch (error) {
         if (!(error instanceof DuplicateCodeError)) throw error;
         if (b.data.code) return reply.conflict("That code is already in use. Choose another.");
         continue;

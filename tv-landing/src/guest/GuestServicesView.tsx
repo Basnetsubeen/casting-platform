@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { isBack } from "../utils/mediaUrl";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import type { RoomCommand, RoomState } from "./roomTv";
@@ -68,6 +69,26 @@ function Survey({ survey, send }: { survey: NonNullable<RoomState["survey"]>; se
   );
 }
 
+const wifiText = (s: string) => s.replace(/[\\;,:"]/g, "\\$&");
+
+/** Opens a phone's own "Join this network" question. */
+function OwnWifi({ name, password }: { name: string; password: string }) {
+  return (
+    <section className="gs-section" aria-label="Your Wi-Fi">
+      <h2 className="gs-heading">Your Wi-Fi</h2>
+      <div className="gs-row gs-wifi">
+        <QRCodeSVG value={`WIFI:T:WPA;S:${wifiText(name)};P:${wifiText(password)};;`} size={260} includeMargin level="M" fgColor="#171a21" role="img" aria-label="Code to join the Wi-Fi" />
+        <div>
+          <p className="gs-copy">Scan with your phone’s camera to join.</p>
+          <p className="gs-copy">Network: {name}</p>
+          <p className="gs-copy">Password: <span className="gs-wifi__key">{password}</span></p>
+          <p className="gs-note">This password is for your room only and stops working at check-out.</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** Guest services on the room TV: requests to the front desk, the wake-up call and the stay survey, all by remote. */
 export function GuestServicesView(p: TileViewProps) {
   const room = useRoomState();
@@ -129,6 +150,7 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
     const requests = [...state.requests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     body = (
       <>
+        {state.wifi && <OwnWifi name={state.wifi.name} password={state.wifi.key} />}
         <section className="gs-section" aria-label="Requests">
           <h2 className="gs-heading">Requests</h2>
           {state.options.length === 0 ? <p className="gs-note">No requests are available right now.</p> : (

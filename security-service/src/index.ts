@@ -9,6 +9,7 @@ import { buildApp } from "./app.js";
 import { COUNTRIES_URL, downloadRegistry } from "./countries.js";
 import { EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
 import { Inspector } from "./inspector.js";
+import { downloadList } from "./lists.js";
 import { DEFAULT_PORTS, type PortEntry } from "./networks.js";
 import { SystemCommandRunner, type CommandRunner } from "./runner.js";
 import { RULES_URL } from "./threats.js";
@@ -71,7 +72,7 @@ async function fresh(file: string) {
 
 async function main() {
   const runner = dryRun ? dry : new SystemCommandRunner();
-  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
+  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.
   const events = net.createServer((client) => {

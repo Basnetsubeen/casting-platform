@@ -1,16 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { isBack } from "../utils/mediaUrl";
 import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
+import { earlierOn } from "../utils/earlier";
 import { formatTime, matches, ProgrammeSchedule, type Reminder } from "./ProgrammeSchedule";
 
 export function useProgramme(
   channels: IptvChannel[], guide: IptvGuide | null, time: number, active: string | undefined,
   play: (channel: IptvChannel) => void,
+  playEarlier?: (channel: IptvChannel, programme: IptvProgramme) => void,
+  scope = "",
 ) {
   // Intentionally memory-only. A new visit to Live TV starts with an empty schedule.
   const [scheduleId, show] = useState<string | null>(null);
   const [saved, save] = useState<Reminder | null>(null);
   const [tick, update] = useState(0);
+  const [earlier, keep] = useState<IptvProgramme[]>([]);
+  useEffect(() => {
+    keep([]);
+    if (!scheduleId || !playEarlier) return;
+    let on = true;
+    void earlierOn(scheduleId, scope).then(rows => on && keep(rows));
+    return () => { on = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduleId, scope]);
   const overlay = useRef<HTMLDivElement>(null);
   const now = Math.max(tick, time);
   const station = channels.find(c => c.id === scheduleId);
@@ -79,7 +91,8 @@ export function useProgramme(
           <button onClick={close}>Dismiss</button>
         </div>
       </div>
-    ) : station && <ProgrammeSchedule channel={station} programmes={items} now={now}
+    ) : station && <ProgrammeSchedule channel={station} programmes={items} now={now} earlier={earlier}
+      onEarlier={p => { show(null); playEarlier?.(station, p); }}
       reminder={saved} onClose={close} onPick={pick} />}
   </div>;
   return {

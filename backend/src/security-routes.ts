@@ -14,6 +14,11 @@ export function registerSecurityRoutes(app: FastifyInstance, target: HostTarget)
   app.get("/api/security/traffic", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/traffic")));
   app.get("/api/security/signatures", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/signatures?" + new URLSearchParams(req.query as Record<string, string>))));
+  app.get("/api/security/incidents", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/incidents")));
+  app.put("/api/security/incidents/:id", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/incidents/" + encodeURIComponent((req.params as { id: string }).id), "PUT", { ...(req.body as object ?? {}), by: req.account!.username })));
+  app.delete("/api/security/held/:name", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/held/" + encodeURIComponent((req.params as { name: string }).name), "DELETE")));
   // The public half only, for devices to trust. The key never leaves the security service.
   app.get("/api/security/certificate", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/certificate")));
   app.post("/api/security/certificate", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/certificate", "POST")));

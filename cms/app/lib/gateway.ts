@@ -10,7 +10,7 @@ export type Pool = {
 };
 /** Settings a network has whether it owns a port or shares one. */
 export type NetSettings = {
-  name?: string; subnet?: string; internet?: boolean; pool?: Pool;
+  name?: string; subnet?: string; internet?: boolean; access?: boolean; pool?: Pool;
   qos?: { downKbps: number; upKbps: number; priorityKbps: number }; preAuthHttps?: string[]; preAuthSites?: string[];
 };
 export type Tag = NetSettings & { id: number; subnet: string; service?: "GUEST" | "LAN" };
@@ -18,7 +18,7 @@ export type Port = NetSettings & {
   portId: string; interfaceName: string; role: Role; mode: "ACCESS" | "TRUNK"; vlanIds: number[]; tags?: Tag[];
   /** Unused ports that work as one link with this shared port. */
   bond?: { with: string[]; mode: "LACP" | "BACKUP" };
-  uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number };
+  uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number; maxJitter?: number; maxLoss?: number };
   staticWan?: { address: string; gateway: string; dns: string[] };
 };
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
@@ -42,7 +42,7 @@ export type Plan = {
 };
 export type State = {
   sampledAt: number;
-  uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
+  uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
   /** `ports` is null when the link can’t be read. */
   joined?: { portId: string; mode: "LACP" | "BACKUP"; ports: { portId: string; state: "working" | "waiting" | "not-joined" | "no-link" }[] | null }[];
   draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };

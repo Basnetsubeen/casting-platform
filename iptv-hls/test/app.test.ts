@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
+import { Recorder } from "../src/recorder.js";
 import { Runner } from "../src/runner.js";
 
 function setup(opts: { firstSegmentMs?: number; idleMs?: number } = {}) {
@@ -154,4 +155,32 @@ it("serves the latest complete standby snapshot and clears it on stop", async ()
     expect(runner.playlist("live")).toBeUndefined();
     expect((await app.inject({ method: "GET", url })).statusCode).toBe(404);
   } finally { await runner.stopAll(); await app.close(); }
+});
+
+describe("earlier programmes", () => {
+  it("records a chosen channel without viewers, serves one programme, and stops when it is turned off", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "iptv-hls-past-")), recorder = new Recorder(path.join(root, "past"), { disk: () => ({ free: 1e12, size: 2e12 }) });
+    const outs: string[] = [];
+    const runner = new Runner({ root: path.join(root, "out"), maxChannels: 4, ifaceAddress: () => "10.0.0.2", idleMs: 100, recorder,
+      spawn: (args) => { outs.push(path.dirname(args[args.length - 1])); const p = Object.assign(new EventEmitter(), { kill: () => { queueMicrotask(() => p.emit("exit", null, "SIGTERM")); return true; } }); return p; } });
+    const app = buildApp(runner, recorder), { maxChannels: _, ...one } = body;
+    const put = (hours: number) => app.inject({ method: "PUT", url: "/recording", payload: { hours, maxGb: 100, maxChannels: 4, channels: [{ id: "c1", ...one }] } });
+    expect((await put(24)).json()).toMatchObject({ hours: 24, results: [{ id: "c1", result: "started" }] });
+    writeFileSync(path.join(outs[0], "seg0.ts"), "one"); writeFileSync(path.join(outs[0], "seg1.ts"), "two");
+    writeFileSync(path.join(outs[0], "index.m3u8"), "#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n#EXTINF:6.0,\nseg1.ts\n");
+    await until(() => recorder.status().channels.length > 0);
+    expect((await app.inject({ method: "DELETE", url: "/channels/c1" })).statusCode).toBe(204);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(runner.state("c1")).toBe("ready");
+    const { from, to } = recorder.status().channels[0], list = await app.inject({ url: `/channels/c1/past?from=${from}&to=${to}` });
+    expect(list.statusCode).toBe(200);
+    expect((await app.inject({ url: `/channels/c1/past/${/^\d+.*ts$/m.exec(list.body)![0]}` })).body).toBe("onetwo");
+    for (const url of ["/channels/c1/past?from=1&to=2", `/channels/c1/past?from=${to}&to=${from}`]) expect((await app.inject({ url })).statusCode).toBe(400);
+    expect((await app.inject({ url: `/channels/c2/past?from=${from}&to=${to}` })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/channels/c1/past/open" })).statusCode).toBe(404);
+    expect((await put(0)).json()).toMatchObject({ channels: [], results: [] });
+    await until(() => runner.state("c1") === "stopped");
+    expect(runner.state("c1")).toBe("stopped");
+    await runner.stopAll();
+  });
 });

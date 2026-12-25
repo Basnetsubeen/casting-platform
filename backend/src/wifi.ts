@@ -78,9 +78,9 @@ export type Rate = { downKbps: number; upKbps: number };
 export const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const CODE_LENGTH = 8;
 
-export function generateCode(random: (max: number) => number = randomInt): string {
+export function generateCode(random: (max: number) => number = randomInt, length = CODE_LENGTH): string {
   let out = "";
-  for (let i = 0; i < CODE_LENGTH; i++) out += CODE_ALPHABET[random(CODE_ALPHABET.length)];
+  for (let i = 0; i < length; i++) out += CODE_ALPHABET[random(CODE_ALPHABET.length)];
   return out;
 }
 

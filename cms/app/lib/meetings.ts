@@ -38,8 +38,9 @@ export function board(events: Meeting[], areas: { id: string; name: string; kind
 /** What each device gets when all of them pull at once. Null when nothing is known or the lines are enough. */
 export const share = (planMbps: number, wantMbps: number, lineMbps: number | null) => (lineMbps && wantMbps > lineMbps ? (planMbps * lineMbps) / wantMbps : null);
 
-/** The text a phone camera reads to join an open network. */
-export const joinCode = (network: string) => `WIFI:T:nopass;S:${network.replace(/([\\;,":])/g, "\\$1")};;`;
+/** The text a phone camera reads to join a network. */
+const plain = (s: string) => s.replace(/([\\;,":])/g, "\\$1");
+export const joinCode = (network: string, password?: string) => `WIFI:T:${password ? "WPA" : "nopass"};S:${plain(network)};${password ? `P:${plain(password)};` : ""};`;
 
 /** For a date and time field, in this browser's time. */
 export const forField = (at: Date) => new Date(+at - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);

@@ -7,6 +7,7 @@ RUN npm ci
 
 COPY index.html vite.config.ts ./
 COPY src ./src
+COPY public ./public
 RUN npm run build
 
 # Static bundle only: no dev server, so import.meta.env.DEV is false for guests.

@@ -91,7 +91,7 @@ export function diagnose(row: Row, now: number): Diagnosis {
   }
   const has = (key: Key) => found.some((f) => f.key === key);
   const spare = g.uplinks.filter((u) => !u.healthy);
-  if (spare.length && g.uplinks.some((u) => u.active)) add("backup-line", [`The line on port ${spare.map((u) => u.id.replace("port", "")).join(" and ")} doesn’t answer.`]);
+  if (spare.length && g.uplinks.some((u) => u.active)) add("backup-line", [`The line on port ${spare.map((u) => u.id.replace("port", "")).join(" and ")} doesn’t answer, or is over its limits.`]);
   if (!has("internet-down") && !has("names-down")) {
     const share = failing(g, now), recent = average(g.hours.filter((h) => h.at > now - 3 * HOUR)), usual = average(g.hours.filter((h) => h.at <= now - 3 * HOUR));
     if (share !== null && share >= 5) add("internet-unstable", [`${share}% of internet checks failed in the last 3 hours.`]);

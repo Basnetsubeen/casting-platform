@@ -23,6 +23,7 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
   - an app rule always falls back to another line, and takes up to five minutes to act fully after a network change
   - a device that uses its own private DNS is not matched
   - two apps that share an address use the same line
+- **SD-WAN by quality.** Set the most delay, jitter and loss a line may have. A line over its limit is left while another is better, and used again once it recovers. When every line is over, all stay in use.
 - **VPN** uses WireGuard on UDP 51821. Create one profile for each person and device, and choose the networks it can reach. The private key is shown once. **Linked sites** join another hotel or a head office. IPsec and shared-key VPNs are not supported.
 - **Pre-login HTTPS passthrough** permits TCP 443 to explicit public IPv4 addresses on the guest WAN path before authentication. Leave it blank unless a dedicated endpoint is needed. Shared IPs permit access to all services on that address and port, outside plan limits. This does not open other room networks. Wi-Fi plans and per-device shaping still govern authenticated clients.
 - **Routing** can distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
@@ -69,6 +70,16 @@ The service is `hotel-multicast`. Tests: `os-image/tests/test_multicast.py`, and
 Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
 
 Enable **Share a bandwidth budget** to set total signed-in download and upload limits separately for each guest interface. Device plans cap each direction. The download speed threshold selects the higher priority group in both directions when borrowing unused bandwidth. HTB and fair queuing separate clients, with a dedicated upload interface for each guest port. The budget excludes pre-login exceptions and control traffic. If a device’s queue fails to install, access stays blocked until reconciliation succeeds.
+
+## A Wi-Fi password for each room
+
+**Guest gateway → Wi-Fi keys and device access** turns a guest’s access code into their own Wi-Fi password. Phones, consoles and speakers join without a sign-in page. The password stops working at check-out. The device also answers which network a TV, an allowed device or an unknown one belongs on.
+
+1. On the access points, make a WPA2 Wi-Fi whose password is checked by a RADIUS server. Brands call it PPSK, IPSK or DPSK.
+2. On the page, enter the same Wi-Fi name and a plan, then add each access point. The secret is shown once.
+3. **Latest answers** says why a device got in, or didn’t.
+
+Limits: WPA2 only. A phone nobody has seen before needs access points that pass on its first handshake. There is no username and certificate sign-in (802.1X), and a device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
 
 ## Wi-Fi welcome pages
 

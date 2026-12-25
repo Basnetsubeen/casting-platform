@@ -51,7 +51,8 @@ export function sourceName(s: Source, tuners: Tuner[] = []): string {
 }
 export const place = (t: Tuning) => `${t.frequency / 1000} MHz${satellite(t.system) ? " " + (t.polarisation ?? "H") : ""}`;
 export const tunerKey = (t: { adapter: number; frontend: number }) => t.adapter + "/" + t.frontend;
-export const newId = () => crypto.randomUUID().slice(0, 13);
+/** Not randomUUID: browsers offer that only on HTTPS pages, and a console can be opened over HTTP. */
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** The headend's settings with its live readings, read again every few seconds. */
 export function useHeadend() {

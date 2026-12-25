@@ -22,3 +22,8 @@ it("warns when TV multicast has stopped, and stays quiet while a change is tried
 it("never hides a lost internet line", () => {
   expect(status({ joined: joined("no-link"), ports: [{ portId: "port1", state: "down" }] }).state).toBe("down");
 });
+it("says the hotel is still online when every line is over its limits", () => {
+  const line = (change: object) => status({ config: { ports: [{ portId: "port1", role: "WAN", uplink: { target: "198.51.100.1" } }] }, uplinks: { links: [{ id: "port1", healthy: false, active: true, checked: now - 1000, ...change }] } });
+  expect(line({})).toMatchObject({ state: "warning", detail: expect.stringContaining("still online") });
+  expect(line({ active: false }).state).toBe("down");
+});

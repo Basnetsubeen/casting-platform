@@ -9,11 +9,13 @@ import type { BusyWindow } from "../components/wifi/shared";
 import { api } from "../lib/api";
 import { countryName } from "../lib/countries";
 import catalog from "../lib/app-catalog.json";
+import library from "../lib/app-library.json";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { UNIT_ICON } from "./Organisation";
 import { indexTree, KINDS, type Tree } from "./tree";
 
-type Blocked = { apps: string[]; sites: string[]; files: string[] };
+/** `categories` is missing on a standard saved by an older hub. */
+type Blocked = { apps: string[]; sites: string[]; files: string[]; categories?: string[] };
 type Threats = "off" | "watch" | "block";
 type Settings = { busy: Omit<BusyWindow, "planIds">[]; threats: Threats; guests: Blocked; hotel: Blocked; countries: string[]; safeSearch: SafeSearch };
 type State = "following" | "waiting" | "problem" | "unsupported";
@@ -27,8 +29,8 @@ const STATE: Record<State, [label: string, style: string, why: string]> = {
   following: ["Follows", "status-online", ""], waiting: ["Waiting", "status-degraded", "It takes the change with its next report. Hotels that are offline catch up when they return."],
   problem: ["Not applied", "status-offline", "Its security service isn’t answering. The hotel keeps trying."], unsupported: ["Can’t follow yet", "status-degraded", "Update this hotel, and turn on changes from the hub."],
 };
-const appName = new Map(catalog.apps.map((a) => [a.id, a.name])), fileName = new Map(catalog.files.map((f) => [f.id, f.name]));
-const names = (b: Blocked) => [...b.apps.map((a) => appName.get(a) ?? a), ...b.files.map((f) => fileName.get(f) ?? f), ...b.sites];
+const appName = new Map([...library.apps, ...catalog.apps].map((a) => [a.id, a.name])), kindName = new Map(library.categories.map((c) => [c.id, c.name])), fileName = new Map(catalog.files.map((f) => [f.id, f.name]));
+const names = (b: Blocked) => [...(b.categories ?? []).map((c) => kindName.get(c) ?? c), ...b.apps.map((a) => appName.get(a) ?? a), ...b.files.map((f) => fileName.get(f) ?? f), ...b.sites];
 const plural = (n: number) => n.toLocaleString() + (n === 1 ? " hotel" : " hotels");
 const flip = (list: string[], v: string, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v));
 
@@ -111,15 +113,16 @@ export function Standards({ tree, showHotel }: { tree: Tree | null | undefined; 
 }
 
 function BlockDrawer({ title, value, close, done }: { title: string; value: Blocked; close: () => void; done: (b: Blocked) => void }) {
-  const [apps, setApps] = useState(value.apps), [files, setFiles] = useState(value.files), [sites, setSites] = useState(value.sites.join("\n")), [bad, setBad] = useState("");
+  const [apps, setApps] = useState(value.apps), [files, setFiles] = useState(value.files), [sites, setSites] = useState(value.sites.join("\n")), [bad, setBad] = useState(""), [kinds, setKinds] = useState(value.categories ?? []);
   return <Drawer title={title} onClose={close}><form onSubmit={(e) => {
     e.preventDefault();
     const list = [...new Set(sites.toLowerCase().split(/[\s,]+/).map((s) => s.replace(/^https?:\/\//, "").replace(/\/.*$/, "")).filter(Boolean))], wrong = list.find((s) => !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(s));
     if (wrong) return setBad(`“${wrong}” isn’t a website name. Use a name like example.com.`);
-    done({ apps, files, sites: list });
+    done({ apps, files, sites: list, categories: kinds });
   }}>
     <label className="field"><span>Websites</span><textarea className="input" rows={4} value={sites} onChange={(e) => { setSites(e.target.value); setBad(""); }} placeholder="example.com" /><small className="cx-hint">One on each line. Their subdomains are blocked too.</small></label>
     {bad && <p className="notice notice-error" role="alert">{bad}</p>}
+    <fieldset className="cx-plain cx-picks"><legend className="cx-label">Kinds of website</legend>{library.categories.map((c) => <Tick key={c.id} label={c.name} checked={kinds.includes(c.id)} onChange={(on) => setKinds(flip(kinds, c.id, on))} />)}</fieldset>
     <fieldset className="cx-plain cx-picks"><legend className="cx-label">Downloads</legend>{catalog.files.map((f) => <Tick key={f.id} label={f.name} checked={files.includes(f.id)} onChange={(on) => setFiles(flip(files, f.id, on))} />)}</fieldset>
     {[...new Set(catalog.apps.map((a) => a.group))].map((g) => <fieldset key={g} className="cx-plain cx-picks"><legend className="cx-label">{g}</legend>{catalog.apps.filter((a) => a.group === g).map((a) => <Tick key={a.id} label={a.name} checked={apps.includes(a.id)} onChange={(on) => setApps(flip(apps, a.id, on))} />)}</fieldset>)}
     <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn btn-primary">Use these</button></div>

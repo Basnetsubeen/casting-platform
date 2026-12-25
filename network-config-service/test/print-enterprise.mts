@@ -19,6 +19,7 @@ const wan = (portId: string, address: string, router: string, tier: number): Por
 const c: PortsConfig = firstBootPlan(["port1", "port2", "port3", "port4", "port5", "port6"], zones);
 c.ports[0] = wan("port1", "198.51.100.2/28", "198.51.100.1", 1);
 c.ports[3] = wan("port4", "203.0.113.2/24", "203.0.113.1", 2);
+c.ports[3].uplink!.maxLoss = 5;
 c.ports[2].vlanIds = [30, 120, 130];
 c.ports[2].tags = [
   ...c.ports[2].tags!,
@@ -39,6 +40,8 @@ c.mappings = [{ name: "Switchboard", wan: "port1", address: "198.51.100.7", to: 
 c.steering = [
   { name: "Films on line two", from: "port2", wan: "port4", sites: ["example.com"] },
   { name: "Staff secure web on line two", from: "port5", protocol: "tcp", port: 443, wan: "port4" },
+  { name: "Calls", from: "port5", protocol: "tcp", port: 81, wan: "best" },
+  { name: "Backups", from: "port5", protocol: "tcp", port: 82, wan: "port4" },
   { name: "Conference only on line one", from: "vlan120", wan: "port1", only: true },
 ];
 c.forwards = [

@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { channelScope } from "../fleet/editions.js";
 import { guestAccess } from "./guest-access.js";
+import { CatchUp } from "./catchup.js";
 import { guideFor, spotlight } from "./guide.js";
 import type { HlsClient } from "./hls-client.js";
 import { channelRules, tvRules } from "./packages.js";
@@ -17,7 +18,8 @@ const UNAVAILABLE = "This channel isn't available right now.";
 const SIGN_IN = "Sign in to the hotel Wi-Fi to watch TV.";
 const BUSY = "This channel is busy right now. Try another channel.";
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
-const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/) }).strict();
+const PIECE = /^(\d{13})-(\d{1,6})-[cj]\.ts$/;
+const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), /** An earlier programme, by the start time in the guide. */ starts: z.iso.datetime().optional() }).strict();
 const listFields = { id: true, number: true, name: true, category: true, kind: true, source: true, backupSource: true, guideId: true, convert: true } as const;
 
 /** The HLS lineup for Samsung/Android TVs and guests' phones, and the ticketed /live/ proxy to iptv-hls. */
@@ -59,6 +61,19 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       ? spotlight(db, stations, now()) : guideFor(db, stations, now());
   });
 
+  const catchUp = new CatchUp(db, outsideLg, hls, now);
+  catchUp.register(app);
+  /** What a guest can watch from the start on one channel. */
+  app.get("/api/iptv/hls/earlier", async (req, reply) => {
+    const access = await refuse(req, reply);
+    if (!access.ok) return reply;
+    reply.header("Cache-Control", "no-store");
+    const id = (req.query as { channel?: unknown }).channel, held = typeof id === "string" && catchUp.held(id);
+    if (!held) return [];
+    const rules = await rulesFor(req, access), channel = (await playable(req.query)).find((c) => c.id === id);
+    return channel && rules.offers(channel) && !rules.locked(channel) ? catchUp.programmes(channel) : [];
+  });
+
   let minute = -1;
   const watchers = new Map<string, number>(); // cleared every minute, so it cannot outgrow 1024 entries
   app.post("/api/iptv/watch", { bodyLimit: 1024 }, async (req, reply) => {
@@ -82,6 +97,12 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const rules = await rulesFor(req, access);
     if (!rules.offers(channel)) return reply.notFound("Channel is unavailable");
     if (rules.locked(channel)) return reply.code(403).send({ message: "This channel needs a PIN." });
+    if (parsed.data.starts) {
+      const past = await catchUp.find(channel, new Date(parsed.data.starts));
+      if (!past) return reply.notFound("This programme is no longer available.");
+      reply.header("Cache-Control", "no-store");
+      return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone, past)}/index.m3u8` };
+    }
     const traceId = app.experience && (req.query as { measure?:string }).measure === "1" ? randomUUID() : undefined;
     const trace = JSON.stringify([channel.id,req.ip,traceId]);
     if (traceId) {
@@ -185,9 +206,12 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
 
   app.get("/live/:ticket/:file", async (req, reply) => {
     const { ticket, file } = req.params as { ticket: string; file: string };
-    if (!FILE.test(file)) return reply.notFound();
+    const piece = PIECE.exec(file);
+    if (!piece && !FILE.test(file)) return reply.notFound();
     const held = tickets.check(ticket, req.ip);
     if (!held) return reply.forbidden();
+    const { past } = held;
+    if (past ? !(file === "index.m3u8" || (piece && Number(piece[1]) < past.to && Number(piece[1]) + Number(piece[2]) > past.from)) : !!piece) return reply.notFound();
     if (held.phone && tickets.due(ticket, 30_000)) {
       const access = await guestAccess(app, db, req.ip).catch(() => ({ ok: false as const, message: SIGN_IN }));
       if (!access.ok) {
@@ -196,7 +220,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       }
       tickets.verified(ticket);
     }
-    if (file === "index.m3u8") {
+    if (file === "index.m3u8" && !past) {
       let result;
       try { result = await playlist(held.channelId); }
       catch { return reply.code(503).send({ message: UNAVAILABLE }); }
@@ -212,7 +236,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     }
     let upstream;
     try {
-      upstream = await hls.fetchFile(held.channelId, file);
+      upstream = past ? await hls.fetchPast(held.channelId, file === "index.m3u8" ? past : file) : await hls.fetchFile(held.channelId, file);
     } catch {
       return reply.code(503).send({ message: UNAVAILABLE });
     }
@@ -244,5 +268,5 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     }
     return false;
   }
-  return { viewers: () => tickets.viewers(), recover };
+  return { viewers: () => tickets.viewers(), recover, catchUp };
 }

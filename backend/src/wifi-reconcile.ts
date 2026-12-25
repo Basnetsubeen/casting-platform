@@ -53,6 +53,9 @@ export class WifiReconciler {
     return ok;
   }
 
+  /** Work that follows every pass, such as telling access points which codes still work. */
+  after: () => Promise<void> = async () => {};
+
   private reading: { at: number; bytes: Map<string, { down: number; up: number }> } | null = null;
   private rates = new Map<string, { downKbps: number; upKbps: number }>();
   /** What each device uses now, by MAC: the gateway's counters against the reading before. */
@@ -146,6 +149,8 @@ export class WifiReconciler {
       ok = false;
       this.log.error({ error }, "Wi-Fi reconcile: could not read usage counters");
     }
+
+    await this.after().catch((error: unknown) => this.log.error({ error }, "Wi-Fi reconcile: could not update device access"));
 
     const today = localDay(now);
     if (this.purgedDay !== today) {

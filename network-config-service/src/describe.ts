@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { networks, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
-type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "pool" | "qos" | "preAuthHttps" | "preAuthSites">;
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
@@ -36,7 +36,7 @@ function changed(now: Net, was: Net) {
   return [
     ...(now.name === was.name ? [] : ["name was " + was.name]), ...(now.kind === was.kind ? [] : ["now a " + now.kind]),
     ...(a.subnet === b.subnet ? [] : ["network " + b.subnet + " → " + a.subnet]), ...(now.port === was.port ? [] : ["moves to port " + now.port.slice(4)]),
-    ...(!!a.internet === !!b.internet ? [] : ["internet " + (a.internet ? "on" : "off")]), ...dhcp(a.pool, b.pool),
+    ...(!!a.internet === !!b.internet ? [] : ["internet " + (a.internet ? "on" : "off")]), ...(!!a.access === !!b.access ? [] : ["access points and switches here " + (a.access ? "may" : "may no longer") + " ask who to let in"]), ...dhcp(a.pool, b.pool),
     ...(same(a.qos, b.qos) ? [] : [a.qos ? "speed budget " + a.qos.downKbps / 1000 + " / " + a.qos.upKbps / 1000 + " Mbps" : "no speed budget"]),
     ...(same(a.preAuthSites, b.preAuthSites) && same(a.preAuthHttps, b.preAuthHttps) ? [] : ["open before sign-in: " + list([...(a.preAuthSites ?? []), ...(a.preAuthHttps ?? [])])]),
   ];
@@ -96,7 +96,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       const open = [...(m.tcp ?? []).map((p) => "TCP " + p), ...(m.udp ?? []).map((p) => "UDP " + p)];
       return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
     }),
-    ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
+    ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
     ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + f.protocol.toUpperCase() + " " + f.port + " → " + f.to + ":" + f.toPort + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet")),
   );
   if (!same(now.vpn, was.vpn)) {

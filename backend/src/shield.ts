@@ -49,10 +49,11 @@ export const DEVICE_ROUTES = new Set([
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end",
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
   "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch",
-  "GET /api/iptv/signal/:id", "GET /api/iptv/channels", "GET /api/iptv/guide", "GET /api/iptv/hls/channels", "GET /api/iptv/hls/guide",
+  "GET /api/iptv/signal/:id", "GET /api/iptv/channels", "GET /api/iptv/guide", "GET /api/iptv/hls/channels", "GET /api/iptv/hls/guide", "GET /api/iptv/hls/earlier",
   "POST /api/iptv/watch", "POST /api/iptv/unlock", "POST /api/iptv/playback", "GET /live/:ticket/:file", "GET /media/files/:id",
   "GET /api/landing-page", "GET /api/menus", "GET /api/announcements", "GET /api/services", "GET /api/pages", "GET /api/schedules", "GET /api/media",
   "POST /api/casting/app-start", "POST /api/pms/webhook", "POST /api/screen/pair", "GET /api/screen",
+  "GET /api/emergency", "POST /api/emergency/panel",
 ]);
 
 // Nothing here exists on this server. Only scanners ask for it.

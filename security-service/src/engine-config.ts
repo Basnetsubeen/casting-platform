@@ -6,7 +6,7 @@ import { DONE_MARK } from "./nft.js";
 export const ENGINE_DIR_DEFAULT = "/var/lib/security-service/engine";
 export const EVENTS_SOCKET_DEFAULT = "/run/security-engine/events.sock";
 
-/** Settings for the inspection engine (Suricata). Only alerts and counters leave it: no names, addresses visited or content. */
+/** Settings for the inspection engine (Suricata). Only alerts and counters leave it, never content. The name a device looked up comes along only while threats are checked (dns-watch.ts). */
 export function engineConfig(networks: Network[], policy: Policy, dir = ENGINE_DIR_DEFAULT, socket = EVENTS_SOCKET_DEFAULT): string {
   const pass = policy.onFailure === "continue", opens = networks.some((n) => n.inner);
   return `%YAML 1.1
@@ -61,7 +61,7 @@ outputs:
             payload: no
             packet: no
             metadata:
-              app-layer: false
+              app-layer: ${policy.threats !== "off" || policy.lists.length > 0}
               flow: false
               rule:
                 metadata: true

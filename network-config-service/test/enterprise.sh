@@ -40,7 +40,7 @@ try:
     with socket.create_connection((sys.argv[1], int(sys.argv[2])), 2, (os.environ["FROM"], 0) if "FROM" in os.environ else None) as s: print(s.recv(99).decode())
 except OSError: print("blocked")
 PY
-ip netns exec wan1 python3 /serve.py line1 25 80 443 & ip netns exec wan2 python3 /serve.py line2 25 80 443 &
+ip netns exec wan1 python3 /serve.py line1 25 80 81 82 443 & ip netns exec wan2 python3 /serve.py line2 25 80 81 82 443 &
 ip netns exec staff python3 /serve.py staff 443 445 & ip netns exec guest python3 /serve.py guest 443 & ip netns exec phone python3 /serve.py phone 443 &
 sleep 1; FAILED=0
 is() { [ "$2" = "$3" ] && echo "PASS $1: $2" || { echo "FAIL $1: got $2, want $3"; FAILED=1; }; }
@@ -65,6 +65,39 @@ is "one-to-one address reaches its device" "$(ask wan1 198.51.100.7 443)" "phone
 is "one-to-one address answers only on listed ports" "$(ask wan1 198.51.100.7 22)" "blocked"
 is "a mapped device leaves on its own line and address" "$(FROM=10.10.40.20 ask staff 192.0.2.80 80)" "line2 203.0.113.7"
 is "its neighbours keep the network's address" "$(ask staff 192.0.2.80 80)" "line1 198.51.100.5"
+# Best line, a line over its limit, and connections in progress. These are the commands uplinks.ts sends.
+use() { $G nft "flush chain inet hotelgw $1; ${2:+add rule inet hotelgw $1 ct mark set $2 meta mark set $2 accept}"; }
+is "calls begin on the first line" "$(ask staff 192.0.2.80 81)" "line1 198.51.100.5"
+use best_line 0x04000000
+is "calls move to the line that is best now" "$(ask staff 192.0.2.80 81)" "line2 203.0.113.2"
+is "the chain can be read back" "$($G nft list chain inet hotelgw best_line | grep -o 'ct mark set 0x[0-9]*')" "ct mark set 0x04000000"
+is "a rule for line two uses it" "$(ask staff 192.0.2.80 82)" "line2 203.0.113.2"
+use line_port4 ""
+is "and steps aside while that line is over its limit" "$(ask staff 192.0.2.80 82)" "line1 198.51.100.5"
+use line_port4 0x04000000
+cat > /hold.py <<'PY'
+import socket, sys, threading, time
+if sys.argv[1] == "serve":
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 90)); s.listen()
+    while True:
+        c = s.accept()[0]
+        def go(c=c):
+            while c.recv(1): c.sendall(b"y")
+        threading.Thread(target=go).start()
+else:
+    s = socket.create_connection(("192.0.2.80", 90), 2); s.settimeout(3); ok = []
+    for _ in range(2):
+        try: s.sendall(b"x"); ok.append(s.recv(1) == b"y")
+        except OSError: ok.append(False)
+        time.sleep(2)
+    print("kept" if all(ok) else "cut off")
+PY
+ip netns exec wan1 python3 /hold.py serve & ip netns exec wan2 python3 /hold.py serve & sleep .5
+ip netns exec staff python3 /hold.py ask > /held & HOLD=$!
+sleep 1; $G ip route replace default via 203.0.113.1 dev port4; wait $HOLD
+is "a connection in progress stays on its line when the default moves" "$(cat /held)" "kept"
+is "while new ones use the new default" "$(ask staff 192.0.2.80 80)" "line2 203.0.113.2"
+$G ip route replace default via 198.51.100.1 dev port1
 HITS=$($G nft list chain inet hotelgw forward | grep -c 'counter packets [1-9].*policy')
 is "policies that matched were counted" "$HITS" "3"
 

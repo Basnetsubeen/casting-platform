@@ -89,6 +89,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     document.addEventListener("visibilitychange", load);
     return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", load); };
   }, [watch, token]);
+  // An emergency message must not be forgotten on the TVs, whichever page staff are on.
+  const [alarm, setAlarm] = useState<"emergency" | "drill" | null>(null), sees = !!token && (can("guests.manage") || can("config.manage") || can("system.view"));
+  useEffect(() => {
+    if (!sees || !token) return;
+    let live = true;
+    const load = () => { if (document.visibilityState !== "hidden") api<{ active: { kind: "emergency" | "drill" } | null }>(token, "/api/ops/emergency?brief=1").then((d) => { if (live) setAlarm(d.active?.kind ?? null); }).catch(() => {}); };
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [sees, token]);
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
   useEffect(() => { document.title = (here ? (here.page.id ? here.page.label + ", " : "") + here.product.label + ", " : "") + propertyName; }, [here]);
 
@@ -125,6 +135,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       </nav>
       <main className="cx-main" id="content" tabIndex={-1}>
         {token && can("system.view") && <MonitorNotice token={token} here={path === "/system/monitor"} />}
+        {alarm && path !== "/rooms/emergency" && <div className="notice notice-error cx-alert" role="alert"><strong>{alarm === "drill" ? "A drill is on hotel screens." : "An emergency message is on hotel screens."}</strong> <Link href="/rooms/emergency">See rooms not reached</Link></div>}
         {!!missed.length && <div className="notice notice-error cx-alert" role="alert"><strong>Wake-up call not answered: {missed.map((r) => "Room " + r).join(", ")}. Call the room.</strong>
           {path !== "/rooms/wake-ups" && <Link className="btn btn-sm" href="/rooms/wake-ups">Open wake-up calls</Link>}</div>}
         {open ? <>{here && <header className="cx-head">

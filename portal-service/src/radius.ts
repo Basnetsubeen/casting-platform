@@ -1,0 +1,234 @@
+import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto";
+import { createSocket, type RemoteInfo, type Socket } from "node:dgram";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { inSubnet } from "./generators.js";
+
+const vlan = z.number().int().min(1).max(4094).nullable();
+export const macText = (v: string) => {
+  const hex = v.toLowerCase().replace(/[^0-9a-f]/g, "");
+  return hex.length === 12 && /^[0-9a-f:.-]+$/i.test(v) ? hex.match(/../g)!.join(":") : null;
+};
+/** Everything the backend decides. This service only answers with it. */
+export const accessSetup = z.object({
+  on: z.boolean(),
+  ssid: z.string().max(32),
+  clients: z.array(z.object({ name: z.string().max(60), address: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}\/(?:[89]|[12]\d|3[012])$/), secret: z.string().min(16).max(64), unsigned: z.boolean().default(false) }).strict()).max(200),
+  /** A guest's access code, which is also their Wi-Fi password. */
+  keys: z.array(z.object({ id: z.string().max(64), key: z.string().min(8).max(63), vlan }).strict()).max(10_000),
+  devices: z.array(z.object({ mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/), vlan }).strict()).max(10_000),
+  /** For a wired device nobody has listed. Null refuses it. */
+  unknown: vlan,
+}).strict();
+export type AccessSetup = z.infer<typeof accessSetup>;
+export const NOTHING: AccessSetup = { on: false, ssid: "", clients: [], keys: [], devices: [], unknown: null };
+export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in"; id?: string; vlan?: number | null };
+
+type Attr = { type: number; value: Buffer };
+const REQUEST = 1, ACCEPT = 2, REJECT = 3, ACCOUNTING = 4, ACCOUNTED = 5, STATUS = 12;
+const USER = 1, CALLED = 30, CALLING = 31, VENDOR = 26, EAP = 79, SIGNED = 80, EXTENDED = 245;
+const RUCKUS = 25053, FREERADIUS = 11344, KEPT = 300, SCANS = 25;
+const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
+const attr = (type: number, value: Buffer) => Buffer.concat([Buffer.from([type, value.length + 2]), value]);
+const derive = promisify(pbkdf2);
+export const pmkOf = (key: string, ssid: string) => derive(key, ssid, 4096, 32, "sha1");
+
+export function readAttributes(packet: Buffer): Attr[] | null {
+  const out: Attr[] = [];
+  for (let i = 20; i < packet.length; ) {
+    const length = packet[i + 1];
+    if (!(length >= 2) || i + length > packet.length) return null;
+    out.push({ type: packet[i], value: packet.subarray(i + 2, i + length) });
+    i += length;
+  }
+  return out;
+}
+/** What a phone proved during its handshake, as hostapd or a Ruckus controller passes it on. */
+function handshake(attrs: Attr[]) {
+  const evs: Record<number, Buffer[]> = {}, tlv: Record<number, Buffer> = {};
+  let bssid: Buffer | undefined;
+  for (const { type, value } of attrs) {
+    // RFC 6929 long extended: type 26, flags, vendor, vendor type, then a piece of the value.
+    if (type === EXTENDED && value.length > 7 && value[0] === 26 && value.readUInt32BE(2) === FREERADIUS) (evs[value[6]] ??= []).push(value.subarray(7));
+    if (type !== VENDOR || value.length < 6 || value.readUInt32BE(0) !== RUCKUS) continue;
+    const inner = value.subarray(6, 4 + value[5]);
+    if (value[4] === 14 && inner.length === 6) bssid = inner;
+    if (value[4] === 153) for (let i = 0; i + 1 < inner.length && inner[i + 1] >= 2; i += inner[i + 1]) tlv[inner[i]] = inner.subarray(i + 2, i + inner[i + 1]);
+  }
+  const ruckus = !!tlv[3], anonce = tlv[3] ?? (evs[1] && Buffer.concat(evs[1])), frame = tlv[4] ?? (evs[2] && Buffer.concat(evs[2]));
+  return anonce?.length === 32 && frame && frame.length >= 99 && frame.length <= 512 ? { anonce, frame, ruckus, bssid } : null;
+}
+/** True when this handshake was made with this key (802.11i, HMAC-SHA1). */
+export function madeWith(pmk: Buffer, ap: Buffer, phone: Buffer, anonce: Buffer, frame: Buffer) {
+  const snonce = frame.subarray(17, 49), order = (a: Buffer, b: Buffer) => (Buffer.compare(a, b) < 0 ? [a, b] : [b, a]);
+  const kck = createHmac("sha1", pmk).update(Buffer.concat([Buffer.from("Pairwise key expansion\0"), ...order(ap, phone), ...order(anonce, snonce), Buffer.from([0])])).digest().subarray(0, 16);
+  const blank = Buffer.from(frame);
+  blank.fill(0, 81, 97);
+  return timingSafeEqual(createHmac("sha1", kck).update(blank).digest().subarray(0, 16), frame.subarray(81, 97));
+}
+/** RFC 2868, 3.5: only the access point that knows the secret can read the key. */
+function hidden(key: string, secret: Buffer, authenticator: Buffer) {
+  const salt = randomBytes(2), text = Buffer.from(key), plain = Buffer.alloc(Math.ceil((text.length + 1) / 16) * 16);
+  salt[0] |= 0x80; plain[0] = text.length; text.copy(plain, 1);
+  let last = Buffer.concat([authenticator, salt]);
+  const out: Buffer[] = [];
+  for (let i = 0; i < plain.length; i += 16) { const pad = md5(secret, last); last = Buffer.from(pad.map((b, k) => b ^ plain[i + k])); out.push(last); }
+  return Buffer.concat([Buffer.from([0]), salt, ...out]);
+}
+const tagged = (n: number) => Buffer.from([0, 0, 0, n]);
+const onVlan = (id: number | null) => (id === null ? [] : [attr(64, tagged(13)), attr(65, tagged(6)), attr(81, Buffer.from(String(id)))]);
+
+/** Tells access points and switches which devices may join, with which key and on which VLAN. */
+export class Access {
+  private setup = NOTHING;
+  private keys: { id: string; key: string; vlan: number | null; pmk: Buffer }[] = [];
+  private made = new Map<string, Buffer>();
+  private known = new Map<string, string>();
+  private listed = new Map<string, number | null>();
+  private log: Answer[] = [];
+  private n = 0;
+  private waiting = new Set<() => void>();
+  private scans = { second: 0, left: SCANS };
+  private socket: Socket[] = [];
+  private version = 0;
+  error: string | null = null;
+  constructor(private readonly dir: string, private readonly ports = [1812, 1813]) {}
+  private get file() { return path.join(this.dir, "access.json"); }
+
+  /** The last setup, so a restart without the backend doesn't lock everyone out. */
+  async start() {
+    const saved = await fs.readFile(this.file, "utf8").then((t) => JSON.parse(t) as { setup: unknown; known: [string, string][] }).catch(() => null);
+    const setup = accessSetup.safeParse(saved?.setup);
+    if (!setup.success) return;
+    this.known = new Map(saved!.known);
+    await this.apply(setup.data);
+  }
+  async apply(setup: AccessSetup) {
+    const version = ++this.version, made = new Map<string, Buffer>(), keys: typeof this.keys = [];
+    const every = setup.on ? setup.keys : [];
+    // Each key takes about a millisecond of work, done away from the main thread and only once.
+    for (let i = 0; i < every.length; i += 64)
+      await Promise.all(every.slice(i, i + 64).map(async (k, at) => { const name = setup.ssid + "\0" + k.key, pmk = this.made.get(name) ?? (await pmkOf(k.key, setup.ssid)); made.set(name, pmk); keys[i + at] = { ...k, pmk }; }));
+    if (version !== this.version) return;
+    this.setup = setup; this.keys = keys; this.made = made;
+    this.listed = new Map(setup.devices.map((d) => [d.mac, d.vlan]));
+    const live = new Set(keys.map((k) => k.id));
+    if (setup.on) for (const [mac, id] of this.known) if (!live.has(id)) this.known.delete(mac);
+    await this.keep();
+    await this.listen(setup.on);
+  }
+  private saving: Promise<void> = Promise.resolve();
+  /** One at a time, because each goes through the same new file. */
+  private keep() { return (this.saving = this.saving.catch(() => {}).then(() => this.write())); }
+  private async write() {
+    const next = this.file + ".new";
+    await fs.writeFile(next, JSON.stringify({ setup: this.setup, known: [...this.known] }), { mode: 0o600 });
+    await fs.rename(next, this.file);
+  }
+  private async listen(on: boolean) {
+    if (!on) return this.close();
+    if (this.socket.length) return;
+    this.error = null;
+    for (const port of this.ports) {
+      const s = createSocket("udp4");
+      try {
+        await new Promise<void>((done, fail) => { s.once("error", fail); s.bind(port, () => { s.off("error", fail); done(); }); });
+        s.on("error", (e) => { this.error = e.message; });
+        s.on("message", (packet, from) => { const reply = this.answer(packet, from); if (reply) s.send(reply, from.port, from.address); });
+        this.socket.push(s);
+      } catch (e) { this.error = `Port ${port} is in use on this gateway (${(e as Error).message}).`; s.close(); }
+    }
+  }
+  get addresses() { return this.socket.map((s) => s.address()); }
+  close() { for (const s of this.socket) s.close(); this.socket = []; for (const w of this.waiting) w(); }
+
+  private record(a: Omit<Answer, "n" | "at">) {
+    // The same trouble again counts once, so one loud device can't push the rest out.
+    const last = this.log.at(-1), same = last && last.mac === a.mac && last.from === a.from && last.why === a.why && last.id === a.id;
+    if (same) this.log.pop();
+    this.log.push({ n: ++this.n, at: Date.now(), ...a });
+    if (this.log.length > KEPT) this.log.shift();
+    if (a.ok) for (const w of this.waiting) w();
+  }
+  /** What was answered after `after`. Waits up to `wait` ms for a device to be let in. */
+  async read(after = 0, wait = 0) {
+    const fresh = () => this.log.filter((a) => a.n > after || this.n < after);
+    if (wait && !fresh().some((a) => a.ok))
+      await new Promise<void>((done) => { const end = () => { clearTimeout(timer); this.waiting.delete(end); done(); }, timer = setTimeout(end, wait); this.waiting.add(end); });
+    return { on: this.setup.on, listening: this.socket.length === this.ports.length, error: this.error, keys: this.keys.length, n: this.n, answers: fresh() };
+  }
+
+  /** Null says nothing, which is the right answer to a packet that isn't provably from one of our devices. */
+  answer(packet: Buffer, { address }: Pick<RemoteInfo, "address">): Buffer | null {
+    if (packet.length < 20 || packet.readUInt16BE(2) < 20 || packet.readUInt16BE(2) > packet.length) return null;
+    packet = packet.subarray(0, packet.readUInt16BE(2));
+    const attrs = readAttributes(packet), code = packet[0], authenticator = packet.subarray(4, 20);
+    if (!attrs) return null;
+    const client = this.setup.clients.filter((c) => inSubnet(address, c.address)).sort((a, b) => Number(b.address.split("/")[1]) - Number(a.address.split("/")[1]))[0];
+    if (!client) { this.record({ mac: null, from: address, ok: false, why: "not-listed" }); return null; }
+    const secret = Buffer.from(client.secret), from = client.name;
+    const signed = attrs.find((a) => a.type === SIGNED);
+    if (signed) {
+      const at = signed.value.byteOffset - packet.byteOffset, blank = Buffer.from(packet);
+      if (signed.value.length !== 16) return null;
+      blank.fill(0, at, at + 16);
+      // An accounting request signs itself with its own field still empty (RFC 2869, 5.14).
+      if (code === ACCOUNTING) blank.fill(0, 4, 20);
+      if (!timingSafeEqual(createHmac("md5", secret).update(blank).digest(), signed.value)) { this.record({ mac: null, from, ok: false, why: "bad-secret" }); return null; }
+    }
+    const reply = (type: number, body: Buffer[] = []) => {
+      const head = Buffer.alloc(20);
+      // The signature goes first (CVE-2024-3596). Accounting has its own, and FreeRADIUS refuses a second one.
+      const signs = type !== ACCOUNTED, rest = Buffer.concat([...(signs ? [attr(SIGNED, Buffer.alloc(16))] : []), ...body]);
+      head[0] = type; head[1] = packet[1]; head.writeUInt16BE(20 + rest.length, 2); authenticator.copy(head, 4);
+      if (signs) createHmac("md5", secret).update(Buffer.concat([head, rest])).digest().copy(rest, 2);
+      md5(head, rest, secret).copy(head, 4);
+      return Buffer.concat([head, rest]);
+    };
+    if (code === ACCOUNTING) {
+      const blank = Buffer.from(packet);
+      blank.fill(0, 4, 20);
+      return timingSafeEqual(md5(blank, secret), authenticator) ? reply(ACCOUNTED) : null;
+    }
+    if (!signed && (code === STATUS || !client.unsigned)) { this.record({ mac: null, from, ok: false, why: "unsigned" }); return null; }
+    if (code === STATUS) return reply(ACCEPT);
+    if (code !== REQUEST) return null;
+    const text = (type: number) => attrs.find((a) => a.type === type)?.value.toString("utf8") ?? "";
+    const mac = macText(text(CALLING)) ?? macText(text(USER));
+    const no = (why: Answer["why"]) => { this.record({ mac, from, ok: false, why }); return reply(REJECT); };
+    if (!mac || attrs.some((a) => a.type === EAP)) return no("sign-in");
+    const called = /^([0-9a-f]{2}(?:[-:]?[0-9a-f]{2}){5})(?::(.+))?$/i.exec(text(CALLED)), ssid = called?.[2];
+    const proof = handshake(attrs), letIn = (k: (typeof this.keys)[number], why: "key" | "known-key") => {
+      this.record({ mac, from, ok: true, why, id: k.id, vlan: k.vlan });
+      return reply(ACCEPT, [...onVlan(k.vlan), attr(69, hidden(k.key, secret, authenticator)), ...(proof?.ruckus ? [attr(VENDOR, Buffer.concat([Buffer.from([0, 0, 0x61, 0xdd, 142, 35, 0]), k.pmk]))] : [])]);
+    };
+    const mine = this.keys.find((k) => k.id === this.known.get(mac));
+    if (proof) {
+      const ap = proof.bssid ?? (called && Buffer.from(called[1].replace(/[-:]/g, ""), "hex")), phone = Buffer.from(mac.replaceAll(":", ""), "hex");
+      if (!ap) return no("no-key");
+      const fits = (k: (typeof this.keys)[number]) => madeWith(k.pmk, ap, phone, proof.anonce, proof.frame);
+      if (mine && fits(mine)) return letIn(mine, "known-key");
+      const second = Math.floor(Date.now() / 1000);
+      if (this.scans.second !== second) this.scans = { second, left: SCANS };
+      // Trying every key is work a stranger can ask for. The access point asks again in a moment.
+      if (this.scans.left-- <= 0) return null;
+      const found = this.keys.find(fits);
+      if (!found) return no("wrong-key");
+      this.known.set(mac, found.id);
+      void this.keep().catch(() => {});
+      return letIn(found, "key");
+    }
+    if (this.listed.has(mac)) {
+      const to = this.listed.get(mac)!;
+      this.record({ mac, from, ok: true, why: "device", vlan: to });
+      return reply(ACCEPT, onVlan(to));
+    }
+    // An access point that can't pass the handshake on can only be told the key of a device seen before.
+    if (ssid !== undefined) return mine ? letIn(mine, "known-key") : no("no-key");
+    if (this.setup.unknown === null) return no("unknown");
+    this.record({ mac, from, ok: true, why: "unknown", vlan: this.setup.unknown });
+    return reply(ACCEPT, onVlan(this.setup.unknown));
+  }
+}

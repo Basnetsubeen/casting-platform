@@ -8,7 +8,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 |---|---|---|---|
 | Status light, port picture, port health | Yes | Yes | Yes. [Device and ports](DEVICE_STATUS.md) says what is wrong and what to try |
 | Internet speed of answer and loss over time | Yes | Yes | Yes, 24 hours in ten-minute steps |
-| Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port, address list, or a guest’s app or website |
+| Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port, address list, or a guest’s app or website, and can leave a line whose delay, jitter or loss is too high |
+| A Wi-Fi password for each room or person | [Yes, from a RADIUS server](https://documentation.meraki.com/Wireless/Design_and_Configure/Configuration_Guides/Encryption_and_Authentication/IPSK_with_RADIUS_Authentication) | Not checked | Yes, with the RADIUS server built in. TP-Link Omada has [its own version](https://support.omadanetworks.com/en/document/13178/). [Limits](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |
 | Mobile or Wi-Fi hotspot as backup | Yes | Yes | No |
 | VLANs, address pools, DHCP options, reserved addresses, DNS, static routes | Yes | Yes | Yes |
 | Joined ports (LACP or a spare cable) | [No, not on the MX](https://documentation.meraki.com/MX/Networks_and_Routing/MX_Layer_2_Functionality) | Not checked | Yes, for the ports to the switch |
@@ -42,7 +43,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 
 ## What only we have
 
-Casting, live TV, room tablets, guest sign-in linked to the hotel booking system, and TV and iPad setup by serial number or MAC address, all on the same box as the gateway.
+Casting with a [quality score and a real test for each room](CONSOLE.md#casting-quality-and-tests), live TV with [earlier programmes](CONSOLE.md#earlier-programmes), an [emergency message](CONSOLE.md#emergency-message) on every screen, room tablets, guest sign-in linked to the hotel booking system, and TV and iPad setup by serial number or MAC address, all on the same box as the gateway.
 
 Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) shows a threat, an offline Chromecast and a guest's arrival together, and [automations](CONSOLE.md#automations) act across them.
 

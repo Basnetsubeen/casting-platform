@@ -88,11 +88,13 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
     const { count, text, ...data } = parsed.data, areas = await app.wifi.areas();
     if (data.areaIds.some((a) => !areas.some((v) => v.id === a))) return reply.badRequest("Choose areas that exist");
     if (!(await app.wifi.getPlan(data.planId))) return reply.badRequest("Choose a plan that exists");
+    const length = await app.roomWifi?.codeLength();
     for (let attempt = 0; attempt < 5; attempt++) {
       const texts = new Set<string>(text ? [text] : []);
-      while (texts.size < count) texts.add(generateCode());
+      while (texts.size < count) texts.add(generateCode(undefined, length));
       try {
         const codes = await app.wifi.createCodes([...texts], { ...data, createdBy: req.account!.username });
+        app.reconciler.kick();
         return reply.code(201).send(codes);
       } catch (error) {
         if (!(error instanceof DuplicateCodeError)) throw error;

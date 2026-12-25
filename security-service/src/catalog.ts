@@ -1,3 +1,5 @@
+import { LIBRARY_APPS, WEB_CATEGORIES } from "./library.js";
+
 /** One app staff can block or allow. `domains` cover their subdomains. `rules` match traffic that shows no name. */
 export interface App { id: string; name: string; group: string; note?: string; domains?: string[]; rules?: { proto: "tcp" | "udp" | "ike" | "ssh" | "rdp" | "bittorrent-dht"; match?: string; port?: string }[] }
 
@@ -48,6 +50,20 @@ export const CATALOG: App[] = [
   { id: "ipsec", name: "IPsec VPN", group: "Hidden traffic", note: "Also stops Wi-Fi calling on phones", rules: [{ proto: "ike" }, { proto: "udp", port: "4500", match: "flow:to_server;" }] },
   { id: "vpnapps", name: "Popular VPN apps", group: "Hidden traffic", domains: ["nordvpn.com", "expressvpn.com", "surfshark.com", "protonvpn.com", "mullvad.net", "windscribe.com", "tunnelbear.com", "privateinternetaccess.com", "cyberghostvpn.com"] },
 ];
+
+/** More apps, known by their names only. Kept apart so the short list above stays the one staff see first. */
+export const LIBRARY = LIBRARY_APPS.map((a) => ({ ...a, domains: a.domains.split(" ") }));
+export const WEB = WEB_CATEGORIES.map((c) => ({ ...c, domains: c.domains.split(" ") }));
+export const APPS: App[] = [...CATALOG, ...LIBRARY];
+export const APP_IDS = new Set(APPS.map((a) => a.id));
+export const WEB_IDS = new Set(WEB.map((c) => c.id));
+// The short list wins where both know a name.
+const owners = new Map([...APPS].reverse().flatMap((a) => (a.domains ?? []).map((d) => [d, a.id] as const)));
+/** The app a website name belongs to. */
+export function appOf(name: string) {
+  const parts = name.toLowerCase().split(".");
+  for (let i = 0; i < parts.length - 1; i++) { const id = owners.get(parts.slice(i).join(".")); if (id) return id; }
+}
 
 /** Phones and laptops say "no internet" when these fail, so an allow-only network always reaches them. */
 export const ALWAYS_ALLOWED = ["captive.apple.com", "connectivitycheck.gstatic.com", "connectivitycheck.android.com", "clients3.google.com", "www.msftconnecttest.com", "www.msftncsi.com", "detectportal.firefox.com"];

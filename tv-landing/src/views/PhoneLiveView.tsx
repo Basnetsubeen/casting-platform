@@ -5,9 +5,12 @@ import { useLiveData } from "../utils/useLiveData";
 import { report, WATCHING_MS } from "../utils/playbackReport";
 import { createHlsTuner } from "../tuner/hls";
 import { behindText, useShift } from "../utils/useShift";
-import type { IptvGuide } from "../types/tvHome";
+import type { IptvGuide, IptvProgramme } from "../types/tvHome";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/newsreader/latin-500.css";
+import { earlierOn, whenShown } from "../utils/earlier";
+import { EarlierPlayer } from "./EarlierPlayer";
+import "./schedule.css";
 import "./phone-live.css";
 
 type Channel = { id: string; number: number; name: string; kind: string };
@@ -47,6 +50,14 @@ export function PhoneLiveView() {
   const mount = useRef<HTMLDivElement>(null);
   const tuner = useRef<ReturnType<typeof createHlsTuner>>();
   const [shift, readShift] = useShift(tuner.current, !!onAir && onAir === current);
+  const [earlier, setEarlier] = useState<IptvProgramme[]>([]), [watching, setWatching] = useState<{ channel: Channel; item: IptvProgramme } | null>(null);
+  useEffect(() => {
+    setEarlier([]);
+    if (!current) return;
+    let on = true;
+    void earlierOn(current).then((rows) => on && setEarlier(rows));
+    return () => { on = false; };
+  }, [current]);
   const move = (what: "toggle" | "live" | -30 | 30) => {
     const s = tuner.current?.shift;
     if (typeof what === "number") s?.skip(what); else s?.[what]();
@@ -123,6 +134,11 @@ export function PhoneLiveView() {
         <button onClick={() => move("live")} disabled={!shift.behind && !shift.paused}>Go live</button>
       </div>}
       {problem && <p role="alert" className="phone-live-note">{problem}</p>}
+      {!!earlier.length && <details className="phone-earlier"><summary>Watch from the start</summary><ul>
+        {earlier.map((p) => <li key={p.startsAt}><button type="button" onClick={() => { const channel = channels?.find((c) => c.id === current); if (channel) { stop(); setWatching({ channel, item: p }); } }}>
+          <time>{whenShown(p.startsAt, t)}</time><span>{p.title}</span></button></li>)}
+      </ul></details>}
+      {watching && <EarlierPlayer touch channel={watching.channel} programme={watching.item} onClose={() => setWatching(null)} />}
       {blocked && <p role="alert" className="phone-live-note">{blocked}</p>}
       {!blocked && (lineup.failing || listings.failing) && <p role="status" className="phone-live-note">
         {lineup.failing ? "Reconnecting to hotel TV…" : "Refreshing programme times…"}

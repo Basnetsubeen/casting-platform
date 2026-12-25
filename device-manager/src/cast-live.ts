@@ -2,6 +2,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import tls from "node:tls";
 import { z } from "zod";
+import type { CastQuality } from "./cast-quality.js";
+import { castTest, type TestResult } from "./cast-test.js";
 import { activeApp, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
 import type { DeviceStore } from "./store.js";
 import type { Device } from "./types.js";
@@ -62,16 +64,16 @@ class Link {
   private wait = 2000;
   private closed = false;
   up = false;
-  constructor(readonly ip: string, private readonly port: number, private readonly heard: (s: ReceiverStatus) => void, private readonly lost: () => void) { this.open(); }
+  constructor(readonly ip: string, private readonly port: number, private readonly heard: (s: ReceiverStatus) => void, private readonly lost: () => void, private readonly beaten: (ms: number) => void) { this.open(); }
   private open() {
     // Receivers use their own certificates, as in castv2.ts. Nothing secret is sent.
     const socket = (this.socket = tls.connect({ host: this.ip, port: this.port, rejectUnauthorized: false }));
-    let pending: Buffer = Buffer.alloc(0), last = Date.now();
+    let pending: Buffer = Buffer.alloc(0), last = Date.now(), pinged = 0;
     socket.setTimeout(SILENT, () => socket.destroy());
     socket.once("secureConnect", () => {
       this.write(NS.connection, { type: "CONNECT" });
       this.send({ type: "GET_STATUS" });
-      this.beat = setInterval(() => { if (Date.now() - last > SILENT) socket.destroy(); else this.write(NS.heartbeat, { type: "PING" }); }, 5000);
+      this.beat = setInterval(() => { if (Date.now() - last > SILENT) socket.destroy(); else { pinged = performance.now(); this.write(NS.heartbeat, { type: "PING" }); } }, 5000);
     });
     socket.on("data", (part) => {
       last = Date.now();
@@ -82,6 +84,7 @@ class Link {
         try {
           const m = decodeCastMessage(frame), body = JSON.parse(m.payload) as { type?: string; status?: ReceiverStatus };
           if (m.namespace === NS.heartbeat && body.type === "PING") this.write(NS.heartbeat, { type: "PONG" });
+          if (m.namespace === NS.heartbeat && body.type === "PONG" && pinged) { this.beaten(performance.now() - pinged); pinged = 0; }
           if (m.namespace === NS.receiver && body.type === "RECEIVER_STATUS") { this.up = true; this.wait = 2000; this.heard(body.status ?? {}); }
         } catch { /* one unreadable message must not end the link */ }
       }
@@ -105,7 +108,9 @@ class Link {
 
 type Playing = { id: string; session?: string; name: string; since: number };
 /** `away` is what was open when the link dropped, so a short drop is not counted as a new start. */
-type Now = { link: Link; app?: Playing; away?: Playing; volume?: { level: number; muted: boolean; fixed: boolean }; acted: number[]; stoppedAt?: number };
+type Now = { link: Link; app?: Playing; away?: Playing; volume?: { level: number; muted: boolean; fixed: boolean }; acted: number[]; lostAt?: number };
+/** Back this soon means the network dropped it. Later, the guest may have switched the TV off. */
+const BLIP = 2 * 60_000, TESTS = 4;
 const WINDOW = 10 * 60_000, OFTEN = 10, REST = 60_000, KEEP_DAYS = 400, MAX_APPS = 200;
 
 /**
@@ -119,7 +124,9 @@ export class CastLive {
   private writing: Promise<unknown> = Promise.resolve();
   private timers: NodeJS.Timeout[] = [];
   private ticked = 0;
-  constructor(private readonly store: DeviceStore, private readonly file: string, private readonly opts: { port?: (d: Device) => number; now?: () => number } = {}) {}
+  constructor(private readonly store: DeviceStore, private readonly file: string, private readonly opts: { port?: (d: Device) => number; now?: () => number; quality?: CastQuality; clip?: (server: string) => string; watchMs?: number } = {}) {}
+  /** Chromecasts under test. What our own player does is not a guest casting, and no rule applies to it. */
+  private testing = new Set<string>();
   private now = () => (this.opts.now ?? Date.now)();
 
   async load() {
@@ -142,7 +149,7 @@ export class CastLive {
     this.sync();
     every(10_000, () => this.sync());
     every(15_000, () => this.tick());
-    every(60_000, () => { if (this.dirty) void this.save().catch(() => undefined); });
+    every(60_000, () => { if (this.dirty) void this.save().catch(() => undefined); void this.opts.quality?.save(); });
   }
   async stop() {
     this.timers.forEach(clearInterval);
@@ -150,6 +157,7 @@ export class CastLive {
     for (const { link } of this.links.values()) link.close();
     this.links.clear();
     if (this.dirty) await this.save().catch(() => undefined);
+    await this.opts.quality?.save();
   }
 
   /** Follows the device list: new, moved and removed receivers. A receiver that is off is left alone until the regular check finds it again. */
@@ -158,7 +166,7 @@ export class CastLive {
     for (const [id, n] of this.links) if (wanted.get(id)?.ip !== n.link.ip) { n.link.close(); this.links.delete(id); }
     for (const [id, d] of wanted) if (!this.links.has(id)) {
       const n = { acted: [] } as unknown as Now;
-      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), () => { this.count(n); n.away = n.app; n.app = undefined; });
+      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), () => { this.count(id, n); n.away = n.app; n.app = undefined; n.lostAt = this.now(); this.losses.push(n.lostAt); }, (ms) => this.opts.quality?.reply(id, ms));
       this.links.set(id, n);
     }
   }
@@ -175,15 +183,27 @@ export class CastLive {
     sum[0] += starts; sum[1] += seconds; this.dirty = true;
   }
   /** Adds the time since the last count, so a long film shows up while it plays. */
-  private count(n: Now) { if (n.app) this.add(n.app.name, 0, Math.max(0, Math.min(60, (this.now() - Math.max(this.ticked, n.app.since)) / 1000))); }
+  private count(id: string, n: Now) {
+    if (!n.app) return;
+    const seconds = Math.max(0, Math.min(60, (this.now() - Math.max(this.ticked, n.app.since)) / 1000));
+    this.add(n.app.name, 0, seconds);
+    this.opts.quality?.casting(id, seconds);
+  }
+  private losses: number[] = [];
+  /** Many rooms lost within half a minute is a switch, this server or a restart, and says nothing about one Chromecast. */
+  private shared(at: number) {
+    this.losses = this.losses.filter((l) => this.now() - l < 2 * BLIP);
+    return this.losses.filter((l) => Math.abs(l - at) <= 30_000).length >= Math.max(5, this.links.size / 4);
+  }
   private casting = () => [...this.links.values()].filter((n) => n.app).length;
 
   private heard(id: string, n: Now, s: ReceiverStatus) {
     const device = this.store.get(id), app = activeApp(s), v = s.volume as { level?: number; muted?: boolean; controlType?: string } | undefined;
-    if (!device) return;
+    if (!device || this.testing.has(id)) return;
+    if (n.lostAt !== undefined) { if (n.away && this.now() - n.lostAt < BLIP && !this.shared(n.lostAt)) this.opts.quality?.cut(id); n.lostAt = undefined; }
     if (v && typeof v.level === "number") n.volume = { level: Math.round(v.level * 100), muted: !!v.muted, fixed: v.controlType === "fixed" };
     if (app?.sessionId !== n.app?.session || app?.appId !== n.app?.id) {
-      this.count(n);
+      this.count(id, n);
       const back = !!app && n.away?.id === app.appId && n.away.session === app.sessionId;
       n.app = back ? n.away : app && { id: app.appId, session: app.sessionId, name: nameOf(app), since: this.now() };
       n.away = undefined;
@@ -194,7 +214,7 @@ export class CastLive {
     this.enforce(device, n);
   }
   tick() {
-    for (const [id, n] of this.links) { this.count(n); const d = this.store.get(id); if (d) this.enforce(d, n); }
+    for (const [id, n] of this.links) { this.count(id, n); const d = this.store.get(id); if (!d) continue; this.enforce(d, n); if (n.link.up && typeof d.state.wifiSignal === "number") this.opts.quality?.wifi(id, d.state.wifiSignal); }
     this.ticked = this.now();
   }
 
@@ -236,6 +256,33 @@ export class CastLive {
       if (volume !== null && n.volume && !n.volume.fixed) n.link.send({ type: "SET_VOLUME", volume: { level: volume / 100 } });
     }
     return { stopped };
+  }
+
+  /** Plays the test clip on one idle Chromecast. */
+  async test(id: string, actor: string): Promise<TestResult | "unknown" | "busy"> {
+    const device = this.store.get(id), n = this.links.get(id);
+    if (!device || !this.opts.clip || !(device.platform === "chromecast" || device.castBuiltIn)) return "unknown";
+    if (this.testing.has(id) || this.testing.size >= TESTS) return "busy";
+    if (n?.app) return { at: this.now(), ok: false, step: "busy", openMs: null, playMs: null, stalls: 0, message: "Something is being cast, so it was not tested." };
+    this.testing.add(id);
+    try {
+      const r = await castTest(device.ip, this.opts.clip, { port: this.opts.port?.(device), watchMs: this.opts.watchMs });
+      if (r.step === "busy" || r.step === "interrupted") return r;
+      this.opts.quality?.tested(id, r);
+      await this.store.mutate((data) => this.store.log(data, { deviceId: id, type: "test", level: r.ok ? "info" : "warn", message: `Casting test by ${actor}: ${r.message}` })).catch(() => undefined);
+      return r;
+    } finally {
+      // Long enough for our player to be gone, so it is never taken for a guest's app.
+      await new Promise((r) => setTimeout(r, this.opts.watchMs ? 50 : 1000));
+      this.testing.delete(id);
+      // Whatever a guest opened meanwhile was not heard, so ask again.
+      n?.link.send({ type: "GET_STATUS" });
+    }
+  }
+  quality() {
+    const devices = this.store.devices().filter((d) => d.platform === "chromecast" || d.castBuiltIn);
+    this.opts.quality?.keep(new Set(devices.map((d) => d.id)));
+    return { at: this.now(), devices: this.opts.quality ? devices.map((d) => ({ id: d.id, name: d.name, room: d.roomNumber ?? null, live: !!this.links.get(d.id)?.link.up, casting: !!this.links.get(d.id)?.app, ...this.opts.quality!.view(d.id) })) : [] };
   }
 
   get rules() { return this.data.rules; }

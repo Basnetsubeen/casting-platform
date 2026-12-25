@@ -51,6 +51,7 @@ function NetworkList({ guest }: { guest: boolean }) {
       <Text label="Network" wide mono value={n.subnet} placeholder="10.20.0.0/22" hint={SUBNET.test(n.subnet) ? "This device answers on " + address(n.subnet, 1) + "." : "Write it like 10.20.0.0/22."}
         onChange={(v) => set((x) => { x.subnet = v; })} />
       {n.role !== "PMS" && <Tick label="Devices can use the internet" checked={n.internet} onChange={(v) => set((x) => { x.internet = v; })} hint={n.role === "HOTSPOT" ? "Guests still sign in first." : undefined} />}
+      {(n.role === "LAN" || n.role === "IPTV") && <Tick label="Access points and switches here may ask who to let in" checked={!!n.settings.access} onChange={(v) => set((x) => { if (v) x.access = true; else delete x.access; })} hint={<>For <Link href="/gateway/keys">Wi-Fi keys and device access</Link>. The staff network can always ask.</>} />}
       {n.role !== "PMS" && <Tick label={n.role === "HOTSPOT" ? "Choose the address range" : "Give devices an address (DHCP)"} checked={!!n.settings.pool}
         onChange={(on) => set((x) => { if (on) x.pool = defaultPool(x.subnet!); else delete x.pool; })} hint={<Link href="/network/dhcp">Options and reserved addresses are under DHCP</Link>} />}
       {n.settings.pool && <><Text label="First address" mono value={n.settings.pool.start} onChange={(v) => set((x) => { x.pool!.start = v.trim(); })} />

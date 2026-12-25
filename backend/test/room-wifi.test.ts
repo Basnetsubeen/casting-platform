@@ -1,0 +1,103 @@
+import type { FastifyInstance } from "fastify";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { PortalClient } from "../src/portal-client.js";
+import type { WifiReconciler } from "../src/wifi-reconcile.js";
+import { registerRoomWifi, RoomWifi, type AccessAnswer, type AccessSetup } from "../src/room-wifi.js";
+import { MemoryWifiStore } from "../src/wifi-store.js";
+import type { WifiPlan } from "../src/wifi.js";
+import { bearer, buildTestApp } from "./helpers.js";
+
+const MAC = "3a:11:22:33:44:f5";
+let app: FastifyInstance, store: MemoryWifiStore, wifi: RoomWifi, plan: WifiPlan, sent: AccessSetup[], leases: Map<string, string>, answers: AccessAnswer[], tokens: Awaited<ReturnType<typeof buildTestApp>>["tokenFor"];
+beforeEach(async () => {
+  store = new MemoryWifiStore(); sent = []; answers = []; leases = new Map([[MAC, "10.10.20.60"]]);
+  plan = await store.createPlan({ name: "Stay", downKbps: 20000, upKbps: 5000, maxDevices: 2, durationMinutes: 1440 });
+  const portal = { putAccess: async (s: AccessSetup) => void sent.push(s), access: async () => ({ on: true, listening: true, error: null, keys: 1, n: answers.at(-1)?.n ?? 0, answers }), ipOf: async (mac: string) => leases.get(mac) ?? null } as unknown as PortalClient;
+  const built = await buildTestApp((a) => {
+    a.decorate("wifi", store); a.decorate("portal", portal);
+    a.decorate("reconciler", { kick: () => undefined } as unknown as WifiReconciler);
+    wifi = registerRoomWifi(a, async () => [{ mac: "02:00:00:00:00:31" }]);
+  });
+  app = built.app; tokens = built.tokenFor;
+});
+const as = async (role: "IT_TECHNICIAN" | "FRONT_DESK", method: "GET" | "PUT", url: string, payload?: object) => app.inject({ method, url, payload, headers: bearer((await tokens(role)).token) });
+const on = (over: object = {}) => ({ on: true, ssid: "Hotel Guest", planId: plan.id, tv: true, vlans: { guests: 20, tvs: 30, allowed: null, unknown: null }, clients: [{ name: "AP 1", address: "10.10.40.21" }], ...over });
+const guest = (over: object = {}) => store.rooms.set("1207", { isActive: true, guestName: "Guest", ...over });
+
+describe("setting it up", () => {
+  it("makes a secret for each access point, shows it once, and keeps it", async () => {
+    const r = (await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on())).json();
+    const [client] = r.settings.clients;
+    expect(client.secret).toBeUndefined();
+    expect(r.secrets[client.id]).toMatch(/^[A-Za-z0-9]{32}$/);
+    expect(sent.at(-1)).toMatchObject({ on: true, ssid: "Hotel Guest", unknown: null, clients: [{ address: "10.10.40.21/32", secret: r.secrets[client.id] }], devices: [{ mac: "02:00:00:00:00:31", vlan: 30 }] });
+    const again = await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on({ clients: [client] }));
+    expect(again.json().secrets).toEqual({});
+    expect(sent.at(-1)!.clients[0].secret).toBe(r.secrets[client.id]);
+    const renewed = (await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on({ clients: [{ ...client, renew: true }] }))).json();
+    expect(renewed.secrets[client.id]).not.toBe(r.secrets[client.id]);
+    expect((await as("IT_TECHNICIAN", "GET", "/api/wifi/access")).body).not.toContain(renewed.secrets[client.id]);
+  });
+  it("is for IT only, and refuses what can’t work", async () => {
+    expect((await as("FRONT_DESK", "PUT", "/api/wifi/access", on())).statusCode).toBe(403);
+    expect((await as("FRONT_DESK", "GET", "/api/wifi/access")).statusCode).toBe(403);
+    expect((await as("FRONT_DESK", "GET", "/api/wifi/join")).json()).toEqual({ name: null });
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on({ ssid: "" }))).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on({ planId: "gone" }))).statusCode).toBe(400);
+    expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on({ clients: [{ name: "A", address: "10.0.0.0/4" }] }))).statusCode).toBe(400);
+  });
+});
+describe("a room’s own Wi-Fi password", () => {
+  beforeEach(async () => { await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on()); });
+  it("is made for a checked-in room, is long, and stays the same for the stay", async () => {
+    expect(await wifi.forRoom("1207")).toBeNull();
+    guest();
+    const [a, b] = await Promise.all([wifi.forRoom("1207"), wifi.forRoom("1207")]);
+    expect(a).toEqual(b);
+    expect(a).toEqual({ name: "Hotel Guest", key: expect.stringMatching(/^[A-Z2-9]{12}$/) });
+    expect(sent.at(-1)!.keys).toMatchObject([{ key: a!.key, vlan: 20 }]);
+  });
+  it("only sends codes that work now", async () => {
+    guest();
+    const { key } = (await wifi.forRoom("1207"))!;
+    const [used] = await store.createCodes(["OLDCODE22222"], { kind: "GUEST", planId: plan.id, createdBy: "x" });
+    await store.updateCode(used.id, { firstUsedAt: new Date(Date.now() - 2 * 86_400_000) });
+    await store.createCodes(["SHORT22"], { kind: "SHARED", planId: plan.id, createdBy: "x", validUntil: new Date(Date.now() + 1e7) });
+    await wifi.sync();
+    expect(sent.at(-1)!.keys.map((k) => k.key)).toEqual([key]);
+    for (const c of await store.roomCodes("1207")) await store.updateCode(c.id, { revokedAt: new Date() });
+    await wifi.sync();
+    expect(sent.at(-1)!.keys).toEqual([]);
+  });
+  it("puts the device online without the sign-in page", async () => {
+    guest();
+    await wifi.forRoom("1207");
+    const [code] = await store.roomCodes("1207");
+    answers = [{ n: 5, at: Date.now(), mac: MAC, from: "AP 1", ok: true, why: "key", id: code.id, vlan: 20 }];
+    await wifi.watch();
+    expect(await store.activeSessions()).toMatchObject([{ mac: MAC, ip: "10.10.20.60", codeId: code.id, method: "CODE", downKbps: 20000 }]);
+    expect((await store.getCode(code.id))!.firstUsedAt).not.toBeNull();
+    await wifi.watch();
+    expect(await store.listSessions({})).toHaveLength(1);
+  });
+  it("respects the number of devices and blocked devices", async () => {
+    guest();
+    await wifi.forRoom("1207");
+    const [code] = await store.roomCodes("1207"), macs = ["3a:00:00:00:00:01", "3a:00:00:00:00:02", "3a:00:00:00:00:03"];
+    macs.forEach((m, i) => leases.set(m, "10.10.20.7" + i));
+    await store.saveDeviceRules([macs[0]], { blocked: true });
+    answers = [...macs, MAC].map((mac, i) => ({ n: i + 1, at: Date.now(), mac, from: "AP 1", ok: true, why: "key", id: code.id }));
+    await wifi.watch();
+    expect((await store.activeSessions()).map((s) => s.mac).sort()).toEqual(macs.slice(1));
+  });
+});
+it("shows who was let in or refused, with the room", async () => {
+  await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on());
+  guest();
+  await wifi.forRoom("1207");
+  const [code] = await store.roomCodes("1207");
+  answers = [{ n: 1, at: 1, mac: MAC, from: "AP 1", ok: false, why: "wrong-key" }, { n: 2, at: 2, mac: MAC, from: "AP 1", ok: true, why: "key", id: code.id }];
+  const { status } = (await as("IT_TECHNICIAN", "GET", "/api/wifi/access")).json();
+  expect(status).toMatchObject({ listening: true, answers: [{ why: "key", room: "1207" }, { why: "wrong-key" }] });
+  expect(JSON.stringify(status)).not.toContain(code.code);
+});

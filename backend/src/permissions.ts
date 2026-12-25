@@ -61,7 +61,7 @@ export function permissionsFor(role: Role): Permission[] {
 export function dmPermission(method: string, path: string): Permission {
   const p = path.split("?")[0].replace(/^\/+/, "");
   if (method === "GET") return "devices.view";
-  if (method === "POST" && (/^devices\/[^/]+\/(actions\/[^/]+|refresh|diagnostics)$/.test(p) || p === "devices/bulk")) {
+  if (method === "POST" && (/^devices\/[^/]+\/(actions\/[^/]+|refresh|diagnostics)$/.test(p) || /^casting\/test\/[^/]+$/.test(p) || p === "devices/bulk")) {
     return "devices.control";
   }
   // Switches and access points are part of the network, so the people who run it look after them.

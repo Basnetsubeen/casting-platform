@@ -17,6 +17,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
       { id: "live", label: "Live", note: "What every Chromecast shows right now, room by room.", perm: SEE, words: "now playing wall volume mute stop app" },
+      { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "score health test self-test drops wifi signal buffering monitor" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
       { id: "discovery", label: "Find Chromecasts", note: "Scan the network and add what answers.", perm: "devices.manage", words: "discover scan mdns" },
@@ -39,6 +40,7 @@ export const PRODUCTS: Product[] = [
       { label: "Channels", pages: [
         { id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" },
         { id: "packages", label: "Packages", note: "Which channel groups each TV class gets, and which ask for a PIN.", perm: CONTENT, words: "parental control adult lock pin bouquet tier vip suite premium" },
+        { id: "earlier", label: "Earlier programmes", note: "Keep channels for up to three days, so guests can watch what they missed.", perm: [CONTENT, "config.manage"], words: "catch-up catchup replay record recording start over restart network pvr" },
         { id: "viewing", label: "What guests watch", note: "Time watched and tune-ins for each channel.", perm: CONTENT, words: "popular channels statistics ratings usage audience report" },
       ] },
       { label: "Headend", pages: [
@@ -80,6 +82,7 @@ export const PRODUCTS: Product[] = [
       { pages: [
         { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV or iPad, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
         { id: "messages", label: "Messages", note: "Write to one room, a group or everyone checked in.", perm: GUESTS, words: "template group tour conference announcement send" },
+        { id: "emergency", label: "Emergency message", note: "Take over every TV and iPad, and see which rooms it has not reached.", perm: [GUESTS, "config.manage", "system.view"], words: "fire alarm evacuation evacuate drill safety alert panel takeover" },
         { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "requests", label: "Guest requests", note: "What guests can ask for from the iPad.", perm: CONTENT, words: "housekeeping towels service" },
         { id: "wake-ups", label: "Wake-up calls", note: "Today’s calls, and any that were not answered.", perm: GUESTS, words: "alarm" },
@@ -96,6 +99,7 @@ export const PRODUCTS: Product[] = [
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
         { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass" },
+        { id: "keys", label: "Wi-Fi keys and device access", note: "A Wi-Fi password for each room, and the right network for each device.", perm: NET, words: "ppsk ipsk dpsk radius 802.1x mac authentication vlan access point switch password psk nac personal" },
         { id: "events", label: "Meetings and events", note: "A week of conferences and parties. Each gets its own Wi-Fi that opens and closes with it.", perm: GUESTS, words: "conference meeting room calendar booking function diary banquet poster" },
       ] },
       { label: "Billing", pages: [
@@ -124,8 +128,10 @@ export const PRODUCTS: Product[] = [
         { id: "addresses", label: "Address lists", note: "Named addresses to reuse in policies and line rules.", perm: NET, words: "objects groups" },
       ] },
       { label: "Threat protection", pages: [
-        { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine" },
+        { id: "incidents", label: "Incidents", note: "What each suspicious device did, how far it got, and what to do about it.", perm: NET, words: "xdr mitre attack investigation case response timeline soc" },
+        { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine dos ddos syn flood" },
         { id: "signatures", label: "Signatures", note: "What each threat signature does, by category or one at a time.", perm: NET, words: "ids ips rules cve intrusion prevention" },
+        { id: "lists", label: "Threat lists", note: "Harmful names and addresses from other providers, and lookups that hid data.", perm: NET, words: "external dynamic list edl feed ioc indicator blocklist dns tunnel sinkhole reputation" },
         { id: "files", label: "Downloads", note: "File types that can’t be downloaded on each network.", perm: NET, words: "file control antivirus exe zip block download" },
       ] },
       { label: "Traffic", pages: [
@@ -135,7 +141,7 @@ export const PRODUCTS: Product[] = [
       { pages: [
         { id: "ssl", label: "SSL inspection", note: "Read inside encrypted connections on hotel-owned networks.", perm: NET, words: "tls https decrypt deep inspection certificate" },
         { id: "nat", label: "NAT and port forwarding", note: "Public addresses for networks going out, and for services coming in.", perm: NET, words: "snat dnat source nat virtual ip port forward" },
-        { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter block youtube" },
+        { id: "apps", label: "Apps and websites", note: "Which apps and websites each network may use.", perm: NET, words: "application control web filter url filtering category adult gambling ads block youtube" },
         { id: "boundaries", label: "Countries and search", note: "Block whole countries, lock safe search for guests and catch devices that look around.", perm: NET, words: "geo ip country region safe search youtube restricted family adult decoy honeypot scan" },
         { id: "sd-wan", label: "SD-WAN", note: "Internet line health, failover and which traffic uses which line.", perm: NET, words: "sdwan wan failover load balance uplink steering" },
         { id: "vpn", label: "VPN", note: "Staff access from outside, and links to other sites.", perm: NET, words: "wireguard remote access site to site tunnel" },

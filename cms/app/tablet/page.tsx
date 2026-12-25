@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lamp } from "lucide-react";
+import Emergency from "./Emergency";
 import { Stay, type Snapshot } from "./Stay";
 
 const endpoint = "/casting-api/api/tablet";
@@ -16,7 +17,9 @@ async function post(path: string, payload: object) {
   if (!response.ok) throw new Error((await response.json()).message || "Unable to confirm. Try again.");
 }
 
-export default function Tablet() {
+export default function Page() { return <Emergency><Tablet /></Emergency>; }
+
+function Tablet() {
   const [data, setData] = useState<Snapshot | null>(null);
   const [state, setState] = useState("Loading room…");
   const [code, setCode] = useState("");

@@ -104,5 +104,9 @@ export function LineHealth({ p, set }: { p: Port; set: (change: (v: Port) => voi
     <Num label="Share of traffic (1–100)" value={u.weight} min={1} max={100} hint="Between lines with the same priority." onChange={(v) => set((x) => { x.uplink!.weight = v; })} />
     <Tick label="Stop using this line when it is slow" checked={u.maxMs !== undefined} onChange={(on) => set((x) => { if (on) x.uplink!.maxMs = 200; else delete x.uplink!.maxMs; })} />
     {u.maxMs !== undefined && <Num label="Slower than (ms)" value={u.maxMs} min={20} max={2000} onChange={(v) => set((x) => { x.uplink!.maxMs = v; })} />}
+    <Tick label="Stop using it when the delay jumps about" checked={u.maxJitter !== undefined} hint="Calls and video meetings suffer first." onChange={(on) => set((x) => { if (on) x.uplink!.maxJitter = 30; else delete x.uplink!.maxJitter; })} />
+    {u.maxJitter !== undefined && <Num label="Jitter over (ms)" value={u.maxJitter} min={5} max={500} onChange={(v) => set((x) => { x.uplink!.maxJitter = v; })} />}
+    <Tick label="Stop using it when it loses data" checked={u.maxLoss !== undefined} hint="Measured over half a minute. The line returns at half the limit. If every line is over its limit, the hotel stays online on them." onChange={(on) => set((x) => { if (on) x.uplink!.maxLoss = 5; else delete x.uplink!.maxLoss; })} />
+    {u.maxLoss !== undefined && <Num label="Loss over (%)" value={u.maxLoss} min={1} max={50} onChange={(v) => set((x) => { x.uplink!.maxLoss = v; })} />}
   </>;
 }

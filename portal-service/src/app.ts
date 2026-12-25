@@ -2,6 +2,7 @@ import sensible from "@fastify/sensible";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { EnforcerLike } from "./enforcer.js";
+import { accessSetup, type Access } from "./radius.js";
 import { inSubnet } from "./generators.js";
 import { GUEST_SUBNET } from "./types.js";
 
@@ -25,8 +26,8 @@ const allowlist = (subnets: string[]) => {
     .refine((b) => new Set(b.entries.map((e) => e.ip)).size === b.entries.length, "Each IP may appear once");
 };
 /** Control API on the root-only Unix socket; the backend is the only client. */
-export function buildApp({ enforcer }: { enforcer: EnforcerLike }): FastifyInstance {
-  const app = Fastify({ logger: false });
+export function buildApp({ enforcer, access }: { enforcer: EnforcerLike; access?: Access }): FastifyInstance {
+  const app = Fastify({ logger: false, bodyLimit: 4 * 1024 * 1024 });
   app.register(sensible);
 
   app.get("/ready", async () => ({
@@ -61,6 +62,19 @@ export function buildApp({ enforcer }: { enforcer: EnforcerLike }): FastifyInsta
     if (!mac) return reply.notFound("Unknown device");
     return { mac };
   });
+
+  if (access) {
+    app.put("/access", async (req, reply) => {
+      const parsed = accessSetup.safeParse(req.body);
+      if (!parsed.success) return reply.badRequest(parsed.error.issues.map((i) => i.path.join(".") + ": " + i.message).join("; "));
+      await access.apply(parsed.data);
+      return reply.code(204).send();
+    });
+    app.get("/access", async (req) => {
+      const { after, wait } = z.object({ after: z.coerce.number().int().min(0).default(0), wait: z.coerce.number().int().min(0).max(25_000).default(0) }).parse(req.query);
+      return access.read(after, wait);
+    });
+  }
 
   return app;
 }
