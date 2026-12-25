@@ -6,6 +6,7 @@ import { Agent, fetch } from "undici";
 import type { ChannelHealth, Health } from "./routes.js";
 import { convertible, playsOn, sourceQualifies, type Formats } from "./plays.js";
 import { getIptvSettings } from "./settings.js";
+import { readTracks } from "./sound.js";
 
 export type ProbeResults = {
   results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string; quality?:unknown; senders?: unknown } & Partial<Formats>>;
@@ -146,7 +147,10 @@ export class ProbeHealth implements ChannelHealth {
         if (Array.isArray(r?.senders)) this.from.set(source, r.senders.filter((s): s is string => typeof s === "string" && isIPv4(s)).slice(0, 8));
         // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
         // An answer older than the last push may still list a source that was pruned since: skip it.
-        if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null });
+        if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) {
+          const tracks = readTracks(r.tracks);
+          this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null, ...(tracks.length > 1 && { tracks }) });
+        }
       }
       this.readings = next;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
@@ -252,7 +256,7 @@ export class ProbeHealth implements ChannelHealth {
     const choice=this.view(c).qualitySwitch;
     const better=choice==="backup" ? c.backupSource : choice==="primary" ? c.source : null;
     if (better && order.includes(better) && order[0]!==better) order.unshift(...order.splice(order.indexOf(better),1));
-    return { playsOn: playsOn(c.kind, fp, fb, c.convert), order, aac: (src: string) => this.formats.get(src)?.audio === "aac", convert: (src: string) => converted.includes(src) };
+    return { playsOn: playsOn(c.kind, fp, fb, c.convert), order, aac: (src: string) => this.formats.get(src)?.audio === "aac", convert: (src: string) => converted.includes(src), tracks: (src: string) => this.formats.get(src)?.tracks ?? [] };
   }
 
   /** Which addresses sent this stream in the last check. Empty when the probe can't tell. */

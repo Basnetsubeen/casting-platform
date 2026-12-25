@@ -148,7 +148,7 @@ it("guest Wi-Fi matrix: off, no session, TERMS, CODE", async () => {
 it("a TV-network IP gets 200 and the playlist streams through", async () => {
   const res = await watch(TV_IP);
   expect(res.statusCode).toBe(200);
-  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }), expect.any(Function));
+  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }), expect.any(Function), undefined);
   const file = await live(res.json().url, TV_IP);
   expect(file.statusCode).toBe(200);
   expect(file.headers["content-type"]).toBe("application/vnd.apple.mpegurl");
@@ -189,6 +189,23 @@ it("watch maps busy, down and no-interface to the exact 503 messages; 404 for un
   expect(hls.start).toHaveBeenCalledTimes(4);
 });
 
+it("a guest chooses the language, and only their own ticket changes", async () => {
+  const tracks = [{ pid: 257, language: "eng", described: false }, { pid: 258, language: "fra", described: false }];
+  plansOverride = (c) => ({ playsOn: "all", order: [c.source], aac: () => true, convert: () => false, tracks: () => tracks });
+  try {
+    const ask = (ip: string, sound?: string) => app.inject({ method: "POST", url: "/api/iptv/watch", remoteAddress: ip, payload: { channelId: "c1", sound } });
+    const heard = async (ip: string, url: string) => { hls.fetchFile.mockClear(); await live(url.replace("index.m3u8", "seg1.ts"), ip); return hls.fetchFile.mock.calls[0]; };
+    const first = (await ask(TV_IP)).json(), french = (await ask("10.20.0.6", "fra")).json(), missing = (await ask("10.20.0.7", "deu")).json();
+    expect(first.sounds).toEqual([{ id: "eng", name: "English" }, { id: "fra", name: "Français" }]);
+    expect([first.sound, french.sound, missing.sound]).toEqual(["eng", "fra", "eng"]);
+    expect(JSON.stringify(first)).not.toContain("257");
+    expect(await heard(TV_IP, first.url)).toEqual(["c1", "seg1.ts", undefined]);
+    expect(await heard("10.20.0.6", french.url)).toEqual(["c1", "seg1.ts", "fra"]);
+    expect(await heard("10.20.0.7", missing.url)).toEqual(["c1", "seg1.ts", undefined]);
+    for (const bad of ["fr", "fra&x=1", "../etc", "fra-9"]) expect((await ask(TV_IP, bad)).statusCode).toBe(400);
+  } finally { plansOverride = null; }
+});
+
 it("bad file names never reach the service", async () => {
   const { url } = (await watch(TV_IP)).json();
   const base = url.replace("index.m3u8", "");
@@ -198,7 +215,7 @@ it("bad file names never reach the service", async () => {
   expect((await live("/live/t/..%2f..%2fetc%2fpasswd", TV_IP)).statusCode).toBe(404);
   expect(hls.fetchFile).not.toHaveBeenCalled();
   expect((await live(base + "seg42.ts", TV_IP)).statusCode).toBe(200);
-  expect(hls.fetchFile).toHaveBeenCalledWith("c1", "seg42.ts");
+  expect(hls.fetchFile).toHaveBeenCalledWith("c1", "seg42.ts", undefined);
 });
 
 it("an ended session stops a phone ticket within 30 s", async () => {
@@ -291,7 +308,7 @@ it("a playlist 404 (iptv-hls restarted or idle-stopped) restarts the channel and
   let res = await live(url, TV_IP);
   expect(res.statusCode).toBe(503);
   expect(res.headers["retry-after"]).toBe("1");
-  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }), expect.any(Function));
+  expect(hls.start).toHaveBeenCalledWith({ id: "c1", kind: "TV" }, ["udp://239.1.1.1:1234"], expect.any(Function), expect.objectContaining({ maxChannels: 16 }), expect.any(Function), undefined);
   gone();
   hls.start.mockResolvedValueOnce("busy");
   res = await live(url, TV_IP);

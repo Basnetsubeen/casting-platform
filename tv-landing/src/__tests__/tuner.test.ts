@@ -155,6 +155,34 @@ describe("hls tuner", () => {
     expect(document.querySelector("video")).toBeNull();
   });
 
+  it("changes the language on the same channel, once, and remembers it", async () => {
+    sessionStorage.clear();
+    const sounds = [{ id: "eng", name: "English" }, { id: "fra", name: "Français" }, { id: "deu", name: "Deutsch" }];
+    const fetchTicket = vi.fn(async () => { const sound = sessionStorage.getItem("live.sound") ?? "eng"; return { url: `http://b/live/${sound}/index.m3u8`, sounds, sound }; });
+    const { t, seen } = setup(fetchTicket);
+    t.tune("c1");
+    expect(t.sound!.read()).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    const v = document.querySelector<HTMLVideoElement>("video")!;
+    v.dispatchEvent(new Event("playing"));
+    t.sound!.choose("nope");
+    t.sound!.choose("fra");
+    expect(t.sound!.read()!.now).toBe("fra");
+    await vi.advanceTimersByTimeAsync(300);
+    t.sound!.choose("deu");
+    await vi.advanceTimersByTimeAsync(700);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("video")).toBe(v);
+    expect(v.src).toBe("http://b/live/deu/index.m3u8");
+    v.dispatchEvent(new Event("playing"));
+    expect(seen).toEqual([{ type: "playing", source: "c1" }]);
+    t.tune("c2");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.sound!.read()!.now).toBe("deu");
+    t.stop();
+    sessionStorage.clear();
+  });
+
   it("no progress for 10 s is no_signal", async () => {
     const { t, seen } = setup(async () => "http://b/live/x/index.m3u8");
     t.tune("c1");

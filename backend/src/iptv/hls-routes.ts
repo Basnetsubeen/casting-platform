@@ -12,6 +12,7 @@ import { channelRules, tvRules } from "./packages.js";
 import { playsOutsideLg } from "./plays.js";
 import { noHealth, type ChannelHealth } from "./routes.js";
 import { getIptvSettings, type IptvSettings } from "./settings.js";
+import { soundsOf } from "./sound.js";
 import { Tickets } from "./tickets.js";
 
 const UNAVAILABLE = "This channel isn't available right now.";
@@ -19,7 +20,7 @@ const SIGN_IN = "Sign in to the hotel Wi-Fi to watch TV.";
 const BUSY = "This channel is busy right now. Try another channel.";
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 const PIECE = /^(\d{13})-(\d{1,6})-[cj]\.ts$/;
-const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), /** An earlier programme, by the start time in the guide. */ starts: z.iso.datetime().optional() }).strict();
+const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), /** An earlier programme, by the start time in the guide. */ starts: z.iso.datetime().optional(), sound: z.string().regex(/^[a-z]{3}(-[2-4])?$/).optional() }).strict();
 const listFields = { id: true, number: true, name: true, category: true, kind: true, source: true, backupSource: true, guideId: true, convert: true } as const;
 
 /** The HLS lineup for Samsung/Android TVs and guests' phones, and the ticketed /live/ proxy to iptv-hls. */
@@ -97,11 +98,14 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const rules = await rulesFor(req, access);
     if (!rules.offers(channel)) return reply.notFound("Channel is unavailable");
     if (rules.locked(channel)) return reply.code(403).send({ message: "This channel needs a PIN." });
+    // A language this channel doesn't have gives its first one.
+    const sounds = soundsOf(plan.tracks?.(plan.order[0])), sound = sounds.find((s) => s.id === parsed.data.sound)?.id;
+    const heard = sounds.length ? { sounds, sound: sound ?? sounds[0].id } : {};
     if (parsed.data.starts) {
       const past = await catchUp.find(channel, new Date(parsed.data.starts));
       if (!past) return reply.notFound("This programme is no longer available.");
       reply.header("Cache-Control", "no-store");
-      return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone, past)}/index.m3u8` };
+      return { url: `/live/${tickets.issue(channel.id, req.ip, access.phone, past, sound)}/index.m3u8`, ...heard };
     }
     const traceId = app.experience && (req.query as { measure?:string }).measure === "1" ? randomUUID() : undefined;
     const trace = JSON.stringify([channel.id,req.ip,traceId]);
@@ -110,7 +114,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       const tv = access.phone ? null : await roomTvFor(db,req).catch(()=>null);
       app.experience!.begin("iptv",trace,undefined,tv?.room.isActive ? tv.room.roomNumber : null);
     }
-    const start = () => hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
+    const start = () => hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert, plan.tracks);
     let result = await start();
     // Idempotent PUT, same channel. Never evict another viewer during recovery.
     if (result === "down") {
@@ -126,13 +130,13 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       // The guest's own previous channel may be holding the last slot: free it and try once more.
       // Wait for the stop, so the retry finds the slot free (onLeave's own stop is not awaited).
       await Promise.all(tickets.dropOthers(req.ip, channel.id).map((id) => hls.stop(id)));
-      result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
+      result = await hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert, plan.tracks);
     }
     if (traceId && result !== "started" && result !== "running") app.experience!.finish("iptv",trace,false);
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
-    return { traceId, url: `/live/${tickets.issue(channel.id, req.ip, access.phone)}/index.m3u8`, converted: plan.convert(plan.order[0]),
+    return { traceId, url: `/live/${tickets.issue(channel.id, req.ip, access.phone, undefined, sound)}/index.m3u8`, ...heard, converted: plan.convert(plan.order[0]),
       ...(settings.rewindMinutes && { rewind: settings.rewindMinutes }),
       ...(plan.order.length > 1 ? { hasFallback: true } : {}) };
   });
@@ -184,7 +188,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       body?.destroy();
       if (status !== 404) return { status, headers };
       // An idle worker can disappear between polls. Restart once per group.
-      const result = await hls.start({ id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert);
+      const result = await hls.start({ id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert, plan.tracks);
       if (result === "started" || result === "running") return { status: 503, headers: { "retry-after": "1" } };
       return { status: 503, error: result === "busy" ? BUSY : UNAVAILABLE };
     }
@@ -236,7 +240,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     }
     let upstream;
     try {
-      upstream = past ? await hls.fetchPast(held.channelId, file === "index.m3u8" ? past : file) : await hls.fetchFile(held.channelId, file);
+      upstream = past ? await hls.fetchPast(held.channelId, file === "index.m3u8" ? past : file, held.sound) : await hls.fetchFile(held.channelId, file, held.sound);
     } catch {
       return reply.code(503).send({ message: UNAVAILABLE });
     }
@@ -264,7 +268,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
       const settings = await getIptvSettings(db);
       const plan = outsideLg(channel,settings);
       if (!plan.order.length || !playsOutsideLg(plan.playsOn) || !tickets.hasRecentViewer(channel.id)) continue;
-      return (await hls.start(channel,plan.order,plan.aac,settings,plan.convert)) === "started";
+      return (await hls.start(channel,plan.order,plan.aac,settings,plan.convert,plan.tracks)) === "started";
     }
     return false;
   }

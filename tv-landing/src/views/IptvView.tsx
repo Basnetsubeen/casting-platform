@@ -8,6 +8,7 @@ import { unlockHeader } from "../utils/liveUnlock";
 import { useLiveData } from "../utils/useLiveData";
 import { getTuner, type Tuner } from "../tuner";
 import { behindText, useShift } from "../utils/useShift";
+import { useSound } from "../utils/sound";
 import { getHlsTuner } from "../tuner/hls";
 import { tileHref } from "../utils/theme";
 import { CastBrandIcon } from "../components/NavIcons";
@@ -111,6 +112,7 @@ export function IptvView({
   const [earlier, setEarlier] = useState<{ channel: IptvChannel; item: IptvProgramme } | null>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [shift, readShift] = useShift(tuner, phase === "playing");
+  const [sound, chooseSound] = useSound(tuner, phase === "playing");
   const [typed, setTyped] = useState("");
   const box = useRef<HTMLDivElement>(null);
   // One attempt: the sources to try in order, and which one is on the air.
@@ -263,6 +265,9 @@ export function IptvView({
         return true;
       }
       if (current) start(current);
+    } else if (phase === "playing" && sound && (key === "ArrowDown" || key === "MediaAudioTrack")) {
+      chooseSound(sound.list[(sound.list.findIndex((s) => s.id === sound.now) + 1) % sound.list.length].id);
+      flashBanner();
     } else if (phase === "playing" && shift && tuner.shift && (/^(Media(PlayPause|Play|Pause|Rewind|FastForward)|Arrow(Left|Right|Up))$/.test(key) || (key === "Enter" && (banner || shift.paused)))) {
       const s = tuner.shift;
       if (key === "ArrowLeft" || key === "MediaRewind") s.skip(-30);
@@ -523,6 +528,10 @@ export function IptvView({
             {shift && <span className="live-shift">
               <b>{behindText(shift)}</b>
               <small>{shift.paused ? "OK to play" : "OK to pause"}. Left and right skip 30 seconds.{shift.behind || shift.paused ? " Up for live." : ""}</small>
+            </span>}
+            {sound && <span className="live-shift">
+              <b>Sound: {sound.list.find((s) => s.id === sound.now)?.name}</b>
+              <small>Down for another language.</small>
             </span>}
           </p>
         )}

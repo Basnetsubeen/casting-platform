@@ -117,6 +117,13 @@ it("outsideLg keeps formats and lists qualifying sources", async () => {
   expect(h.outsideLg({ kind: "TV", source: "udp://239.9.9.9:1", backupSource: null, convert: false })).toMatchObject({ playsOn: "unchecked", order: [] });
 });
 
+it("keeps the sound tracks of a channel with several", async () => {
+  const eng = { pid: 257, language: "eng", described: false }, fra = { pid: 258, language: "fra", described: false };
+  const h = await health({ [P]: { ...reading("healthy"), video: "h264", audio: "mp2", tracks: [eng, fra] }, [B]: { ...reading("healthy"), video: "h264", audio: "mp2", tracks: [eng] } });
+  const o = h.outsideLg({ kind: "TV", source: P, backupSource: B, convert: false });
+  expect([o.tracks(P), o.tracks(B), o.tracks("udp://239.9.9.9:1")]).toEqual([[eng, fra], [], []]);
+});
+
 it("start order puts qualifying healthy sources first", async () => {
   const h = await health({ [P]: { ...reading("unhealthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } });
   const o = h.outsideLg({ kind: "TV", source: P, backupSource: B, convert: false });

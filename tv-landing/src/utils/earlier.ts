@@ -2,6 +2,7 @@ import type { IptvProgramme } from "../types/tvHome";
 import { API_BASE } from "./apiBase";
 import { fetchWithTimeout } from "./fetchWithTimeout";
 import { unlockHeader } from "./liveUnlock";
+import { wantedSound } from "./sound";
 
 /** Programmes on one channel that can be watched from the start, newest first. Empty where the hotel doesn't keep any. */
 export async function earlierOn(channelId: string, scope = ""): Promise<IptvProgramme[]> {
@@ -14,7 +15,7 @@ export async function earlierOn(channelId: string, scope = ""): Promise<IptvProg
 
 /** A playlist for one programme. The error carries words for the guest. */
 export async function openEarlier(channelId: string, starts: string): Promise<string> {
-  const res = await fetchWithTimeout(`${API_BASE}/api/iptv/watch`, { method: "POST", headers: { "Content-Type": "application/json", ...unlockHeader() }, body: JSON.stringify({ channelId, starts }) }, 8500);
+  const res = await fetchWithTimeout(`${API_BASE}/api/iptv/watch`, { method: "POST", headers: { "Content-Type": "application/json", ...unlockHeader() }, body: JSON.stringify({ channelId, starts, sound: wantedSound() }) }, 8500);
   const body = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
   if (!res.ok || !body?.url) throw new Error((res.status < 500 && body?.message) || "This programme can’t be played right now.");
   return API_BASE + body.url;

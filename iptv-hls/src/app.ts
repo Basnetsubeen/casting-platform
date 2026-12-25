@@ -5,13 +5,21 @@ import { z } from "zod";
 import { parseSource } from "./ffmpeg.js";
 import type { Recorder } from "./recorder.js";
 import type { Runner } from "./runner.js";
+import { oneSound } from "./sound.js";
 
+/** A piece of the picture with one sound track. The rest of the tracks never leave this service. */
+const piece = (file: string, query: unknown) => {
+  const sound = (query as { sound?: unknown }).sound, from = createReadStream(file), to = oneSound(typeof sound === "string" ? sound : undefined);
+  from.on("error", (error) => to.destroy(error));
+  to.on("close", () => from.destroy());
+  return from.pipe(to);
+};
 const ID = /^[\w-]{1,64}$/;
 const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 
 const station = z.object({
   kind: z.enum(["TV", "RADIO"]),
-  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), /** Only play what these addresses send. */ from: z.array(z.ipv4()).max(8).optional(), audioIsAac: z.boolean(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
+  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), /** Only play what these addresses send. */ from: z.array(z.ipv4()).max(8).optional(), audioIsAac: z.boolean(), sounds: z.array(z.number().int().min(1).max(0x1ffe)).max(4).optional(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
   interfaceName: z.string().min(1).max(64).nullable(),
 });
 const body = station.extend({
@@ -59,7 +67,7 @@ export function buildApp(runner: Runner, recorder?: Recorder) {
     }
     const p = runner.file(id, file);
     if (!p) return reply.notFound();
-    return reply.type(file.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t").send(createReadStream(p));
+    return file.endsWith(".m3u8") ? reply.type("application/vnd.apple.mpegurl").send(createReadStream(p)) : reply.type("video/mp2t").send(piece(p, req.query));
   });
   app.delete<{ Params: { id: string } }>("/channels/:id", async (req, reply) => {
     await runner.leave(req.params.id);
@@ -86,7 +94,7 @@ export function buildApp(runner: Runner, recorder?: Recorder) {
     });
     app.get<{ Params: { id: string; file: string } }>("/channels/:id/past/:file", async (req, reply) => {
       const p = recorder.file(req.params.id, req.params.file);
-      return p ? reply.type("video/mp2t").send(createReadStream(p)) : reply.notFound();
+      return p ? reply.type("video/mp2t").send(piece(p, req.query)) : reply.notFound();
     });
   }
   return app;

@@ -1,12 +1,15 @@
 import { Readable } from "node:stream";
 import { Agent, fetch } from "undici";
 import type { IptvSettings } from "./settings.js";
+import type { Track } from "./sound.js";
 
 const TIMEOUT_MS = 2000;
-type Station = { id: string; kind: "TV" | "RADIO"; interfaceName: string | null; sources: { url: string; audioIsAac: boolean; video: "copy" | "convert" }[] };
+export const pids = (tracks: Track[]) => (tracks.length > 1 ? { sounds: tracks.map((t) => t.pid) } : {});
+type Station = { id: string; kind: "TV" | "RADIO"; interfaceName: string | null; sources: { url: string; audioIsAac: boolean; sounds?: number[]; video: "copy" | "convert" }[] };
 export type Recordings = { hours: number; bytes: number; maxBytes: number; free: number; channels: { id: string; from: number; to: number; bytes: number }[]; results: { id: string; result: string }[] };
 export type StartResult = "started" | "running" | "busy" | "no-interface" | "down" | "rejected";
 
+const heard = (sound?: string) => (sound ? "?sound=" + encodeURIComponent(sound) : "");
 /** Talks to the host iptv-hls service. Control calls time out after 2 s; file streams never do. */
 export class HlsClient {
   private agent: Agent | null = null;
@@ -35,12 +38,12 @@ export class HlsClient {
     return (url: string) => { const from = of?.(url) ?? []; return from.length ? { from } : {}; };
   }
 
-  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean): Promise<StartResult> {
+  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean, tracks: (src: string) => Track[] = () => []): Promise<StartResult> {
     try {
       const from = await this.from();
       const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {
         method: "PUT",
-        body: { kind: channel.kind, sources: order.map((url) => ({ url, ...from(url), audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions, rewindMinutes: settings.rewindMinutes },
+        body: { kind: channel.kind, sources: order.map((url) => ({ url, ...from(url), audioIsAac: aac(url), ...pids(tracks(url)), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions, rewindMinutes: settings.rewindMinutes },
       });
       if (res.status < 200 || res.status > 299) {
         await res.body?.cancel();
@@ -62,13 +65,13 @@ export class HlsClient {
   }
 
   /** One recorded programme, or a piece of it. */
-  fetchPast(id: string, what: { from: number; to: number } | string) {
-    return this.fetch(id, typeof what === "string" ? "past/" + encodeURIComponent(what) : `past?from=${what.from}&to=${what.to}`);
+  fetchPast(id: string, what: { from: number; to: number } | string, sound?: string) {
+    return this.fetch(id, typeof what === "string" ? "past/" + encodeURIComponent(what) + heard(sound) : `past?from=${what.from}&to=${what.to}`);
   }
   /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */
-  async fetchFile(id: string, file: string) {
+  async fetchFile(id: string, file: string, sound?: string) {
     if (file === "." || file === "..") throw new Error("bad path segment");
-    return this.fetch(id, encodeURIComponent(file));
+    return this.fetch(id, encodeURIComponent(file) + heard(sound));
   }
   private async fetch(id: string, rest: string) {
     if ([id].some((p) => p === "." || p === "..")) throw new Error("bad path segment"); // encodeURIComponent leaves dots alone

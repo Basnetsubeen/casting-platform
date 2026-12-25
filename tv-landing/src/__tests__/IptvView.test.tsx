@@ -73,6 +73,21 @@ describe("IptvView", () => {
     expect(shift.toggle).toHaveBeenCalledOnce();
   });
 
+  it("Down changes the language, and says which one plays", async () => {
+    const f = fakeTuner();
+    let at = { list: [{ id: "eng", name: "English" }, { id: "fra", name: "Français" }], now: "eng" };
+    const sound = { read: () => at, choose: vi.fn((id: string) => { at = { ...at, now: id }; }) };
+    render(<IptvView tile={tile} theme={theme} roomNumber="101" tv={null} tuner={{ ...f.tuner, sound }} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    key("Enter");
+    await f.emit({ type: "playing" });
+    expect(screen.getByRole("status").textContent).toContain("Sound: English");
+    key("ArrowDown");
+    expect(screen.getByRole("status").textContent).toContain("Sound: Français");
+    key("ArrowDown");
+    expect(sound.choose.mock.calls).toEqual([["fra"], ["eng"]]);
+  });
+
   it("tunes the backup first when preferred is backup", async () => {
     lineup = [ch(1, { preferred: "backup" })];
     const f = await open();
