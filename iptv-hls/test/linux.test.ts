@@ -132,8 +132,9 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       const seg = readFileSync(runner.file("live", "index.m3u8")!, "utf8").split("\n").find((s) => /^seg\d+\.ts$/.test(s))!;
       for (const [query, language] of [["", "eng"], ["?sound=fra", "fra"]]) {
         const { rawPayload } = await app.inject(`/channels/live/${seg}${query}`);
-        const found = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name:stream_tags=language", "-of", "csv=p=0", "pipe:0"], { input: rawPayload });
-        expect(found.stdout.toString().trim().split("\n").filter(Boolean)).toEqual([`aac,${language}`]);
+        const found = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", "pipe:0"], { input: rawPayload });
+        // Older versions of ffprobe also list each track under "programs".
+        expect(JSON.parse(found.stdout.toString()).streams).toEqual([{ codec_name: "aac", tags: { language } }]);
       }
     } finally {
       await runner.stopAll();
