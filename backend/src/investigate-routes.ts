@@ -5,6 +5,7 @@ import { z } from "zod";
 import { askClaude, assistantOn, type History } from "./assistant.js";
 import { requireAnyPermission } from "./auth.js";
 import type { Events, Kind } from "./events.js";
+import { causesSample, type Causes } from "./fleet/causes.js";
 import { answer, investigate, pathOf, type Facts, type Gear, type Line, type Link, type Place, type Thing } from "./investigate.js";
 import { permissionsFor, type Role } from "./permissions.js";
 
@@ -92,4 +93,6 @@ export function registerInvestigate(app: FastifyInstance, db: PrismaClient, from
     };
     return askClaude(f, question, history, (reason) => req.log.warn({ reason }, "Claude gave no answer"));
   });
+  /** What the hub is told. Nothing when neither devices nor alerts could be read, because silence is not good news. */
+  return async (): Promise<Causes | undefined> => { const f = await facts(); return f.devices || f.alerts ? causesSample(investigate(f), f.now) : undefined; };
 }

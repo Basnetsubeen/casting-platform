@@ -1,5 +1,6 @@
 import { castingSample, type Casting, type Measured } from "./casting.js";
 import type { Uptime } from "./uptime.js";
+import type { Causes } from "./causes.js";
 import type { Usage } from "./trends.js";
 import { fleetAgent } from "./transport.js";
 import type { Gateway } from "./gateway.js";
@@ -98,6 +99,7 @@ export function startReporter(
   security?: (rules: Pick<StandardSettings, "threats" | "guests" | "hotel">) => Promise<boolean>,
   usage?: () => Usage | undefined,
   uptime?: () => Promise<Uptime | undefined>,
+  causes?: () => Promise<Causes | undefined>,
 ) {
   let config;
   try {
@@ -241,7 +243,7 @@ export function startReporter(
   // Older hubs reject unknown fields. Negotiate on the first successful report.
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false;
+    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -255,7 +257,7 @@ export function startReporter(
   async function heartbeat() {
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -279,6 +281,7 @@ export function startReporter(
         includeDetails ? setup().catch(() => undefined) : undefined,
         includeGateway ? gateway?.().catch(() => undefined) : undefined,
         includeUptime ? uptime?.().catch(() => undefined) : undefined,
+        includeCauses ? causes?.().catch(() => undefined) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
@@ -290,6 +293,7 @@ export function startReporter(
         gateway: gate,
         usage: includeUsage ? usage?.() : undefined,
         uptime: worked,
+        causes: wrong,
         directory,
         casting,
         journeys,
@@ -345,7 +349,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
@@ -355,6 +359,7 @@ export function startReporter(
       includeGateway = res.headers.get("x-fleet-gateway") === "1";
       includeUsage = res.headers.get("x-fleet-usage") === "1";
       includeUptime = res.headers.get("x-fleet-uptime") === "1";
+      includeCauses = res.headers.get("x-fleet-causes") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
       includeHistory = res.headers.get("x-fleet-history") === "1";

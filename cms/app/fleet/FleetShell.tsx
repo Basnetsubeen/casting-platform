@@ -17,15 +17,16 @@ export const HASH: Record<string, string> = {
   "Site access": "#access", "My VPN": "#vpn", Users: "#users", "Audit log": "#audit",
 };
 
-export function FleetTop({ home, children }: { home: () => void; children?: ReactNode }) {
-  return <header className="cx-top fl-topbar">
+export function FleetTop({ home, find, children }: { home: () => void; find?: ReactNode; children?: ReactNode }) {
+  return <header className="cx-top fl-topbar" data-find={!!find || undefined}>
     <button type="button" className="cx-brand" onClick={home}><Globe2 size={26} aria-hidden /><span><strong>Hotel fleet</strong><small>Central operations</small></span></button>
+    {find}
     <div className="cx-meta">{children}</div>
   </header>;
 }
 
 /** The frame of the hub: top bar, product menu and one page. */
-export function FleetShell({ page, allowed, home, account, children }: { page: string; allowed: (page: string) => boolean; home: () => void; account?: ReactNode; children: ReactNode }) {
+export function FleetShell({ page, allowed, home, find, account, children }: { page: string; allowed: (page: string) => boolean; home: () => void; find?: ReactNode; account?: ReactNode; children: ReactNode }) {
   const menu = MENU.map(([name, icon, pages]) => [name, icon, pages.filter(allowed)] as const).filter(([, , pages]) => pages.length);
   const here = page === "Guest history" ? "Guest experience" : page;
   const current = (p: string) => (p === here ? "page" as const : undefined);
@@ -33,7 +34,7 @@ export function FleetShell({ page, allowed, home, account, children }: { page: s
   const open = (p: string) => (e: React.MouseEvent) => { if (p === "Hotels" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); home(); } };
   return <div className="console fleet">
     <a className="cx-skip" href="#content" onClick={(e) => { e.preventDefault(); document.getElementById("content")?.focus(); }}>Skip to content</a>
-    <FleetTop home={home}>{account}</FleetTop>
+    <FleetTop home={home} find={find}>{account}</FleetTop>
     <div className="cx-body">
       <label className="cx-choose">Page
         <select value={here} onChange={(e) => { if (e.target.value === "Hotels") home(); else location.hash = HASH[e.target.value]; }}>

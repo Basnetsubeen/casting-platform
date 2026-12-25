@@ -559,7 +559,7 @@ const rating = registerRating(app, prisma, {
   },
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
-registerInvestigate(app, prisma, {
+const hotelCauses = registerInvestigate(app, prisma, {
   devices: () => askDevices("devices"), equipment: () => askDevices("equipment"), where: (macs) => askDevices("equipment/where?mac=" + macs.join(",")), events: hotelEvents.read,
   gateway: () => askGateway() as ReturnType<Sources["gateway"]>, lines: () => askGateway("/lines") as ReturnType<Sources["lines"]>,
 });
@@ -608,6 +608,7 @@ startReporter(
     }
     return worked;
   },
+  hotelCauses,
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);

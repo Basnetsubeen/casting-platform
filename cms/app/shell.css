@@ -233,6 +233,7 @@ legend.cx-hint { margin-bottom: 10px; }
 .ch-large .lc figcaption { font-size: 14px; }
 .ch-large > .cx-hint { margin-top: 12px; }
 .ch-wait { display: grid; place-items: center; min-height: 286px; }
+.ch-wait:has(p) { min-height: 96px; }
 .ch-tabs { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .ch-tabs button { min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; }
 .ch-tabs button:hover { color: var(--ink); }

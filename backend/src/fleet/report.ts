@@ -7,6 +7,7 @@ import { journeyReport } from "./journeys.js";
 import { security } from "../alerts/security.js";
 import { directory } from "./directory.js";
 import { quality } from "../alerts/quality.js";
+import { causes } from "./causes.js";
 import { gateway } from "./gateway.js";
 import { signals } from "../alerts/signals.js";
 import { classifyRecovery, recovery } from "./recovery.js";
@@ -72,6 +73,7 @@ export const report = z
     casting: casting.optional(),
     usage: usage.optional(),
     uptime: uptime.optional(),
+    causes: causes.optional(),
     journeys: journeyReport.optional(),
     history: hourly.optional(),
     signals: signals.optional(),

@@ -19,6 +19,7 @@ import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import { branch, visibility } from "./access.js";
+import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -238,6 +239,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const filters = searchUptime.safeParse(req.query);
     return filters.success ? readUptime(db, req.account!, filters.data) : reply.badRequest("Invalid availability filters.");
   });
+  registerCauses(app, db, read);
   registerSupport(app,db,guard(true),guard(false));
   registerSecurity(app, db, guard(false));
   registerGateways(app, db, guard(false));
@@ -277,8 +279,10 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
         ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scores.healthReport;
       const known = parsed.data.uptime ? { ...scored, uptime: { ...parsed.data.uptime, ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scored;
       const gate = parsed.data.gateway;
+      const wrong = parsed.data.causes;
       const withGateway = gate && +received-gate.at <= 90000 && gate.at <= +received+10000 ? { ...known, gateway: gate } : known;
-      const reportBase = current ? { ...withGateway, security: sec } : withGateway;
+      const withCauses = wrong && wrong.at <= +received + 10000 ? { ...withGateway, causes: wrong } : withGateway;
+      const reportBase = current ? { ...withCauses, security: sec } : withCauses;
       const baseHealth=recent ? {...reportBase,quality:{...sample,
         ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
       // Replace the whole window. Polling twice cannot increment totals.
@@ -318,7 +322,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
     if ("standards" in updated) reply.header("x-standards", updated.standards);
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
