@@ -2,11 +2,12 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 ## Current state
 
-- PR #38 (`live-operations`) rebuilds the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
+- Branch `linked-services` adds [switches on each network, and a check that follows a network to its area, page and codes](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), [a brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's whole controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). Migrate hotel databases first. Remote access is off until the hotel sets `FLEET_CONSOLE_ENABLED=1`, and the hub and hotel need the same version. It needs a new appliance image.
+- PR #38 (`live-operations`, merged) rebuilt the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
 - PR #37 (`paired-devices`, merged) added [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
 - PR #36 (`auto-defence`, merged) added [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
 - PR #35 (`pro-platform`, merged) added [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
@@ -121,9 +122,14 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
 - UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
 - systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.
+- Host services save settings with `keep` and read them with `kept` (`src/kept.ts`, the same file in six services). Delete one with `forget`: with a plain delete the save before it comes back, which once undid a confirmed network change.
+- After undoing a network change, save the good settings twice. The copy kept beside them must not be the rejected change.
+- A new route that must never be reached from the hub goes in `mayCross` in `backend/src/fleet/remote.ts`.
+- `tsc` can pass here and fail in the image, because `~/node_modules` hides missing types. Build the image from a clean export before pushing to `image-test/*`.
 
 ## Change log
 
+- 2026-12-26: Linked networks, areas, codes and pages, opened a hotel's controller from the hub, and tested power cuts (`linked-services`).
 - 2026-12-25: Rebuilt the first page of both consoles around causes, with questions, a building view and a side panel (`live-operations`).
 - 2026-12-25: Added Review, automatic holds, approval of new devices and browsers, casting repairs and channel care (`auto-defence`).
 - 2026-12-25: Added incidents, website categories, threat lists, room Wi-Fi passwords, earlier programmes, the emergency message and casting tests.

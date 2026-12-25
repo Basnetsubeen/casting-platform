@@ -69,4 +69,4 @@ export function move<T>(list: T[], i: number, d: number): T[] {
   return next;
 }
 
-export const badge = { fontSize: 11, padding: "1px 6px", borderRadius: 999, border: "1px solid var(--line)", background: "var(--canvas)", whiteSpace: "nowrap" } as const;
+export const badge = { fontSize: 12, padding: "1px 6px", borderRadius: 999, border: "1px solid var(--line)", background: "var(--canvas)", whiteSpace: "nowrap" } as const;

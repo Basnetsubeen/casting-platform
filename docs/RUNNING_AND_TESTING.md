@@ -159,8 +159,16 @@ passed through unchanged by the backend.
 ### Automated tests
 
 ```bash
-cd network-config-service && npm test    # 61 tests
+cd network-config-service && npm test
 cd backend && npm test                    # roles, sign-in, audit, route permissions, and the network/device proxies over real Unix sockets
+```
+
+The switches on each network (on, DHCP, captive portal and NAT) are tried on a real kernel with real clients. This needs Docker and takes about a minute:
+
+```bash
+cd network-config-service
+npx tsx test/print-switches.mts /tmp/sw
+docker run --rm --privileged -v /tmp/sw:/c:ro -v "$PWD/test/switches.sh:/t.sh:ro" debian:12-slim timeout 170 bash /t.sh
 ```
 
 ---
@@ -359,8 +367,9 @@ operator action**, all 5 app containers up, backend healthy, the **real backend 
 (apply-on-startup, and the bind mount surviving a daemon restart), that the daemon's socket is
 `0600 root`, that configuration genuinely survives a reboot (a fresh SSH connection after the
 reboot, through the firewall), and that **the firewall still loads at boot when the daemon cannot
-start** (a deliberately corrupted `ports.json` plus a reboot: the daemon crash-loops, yet the
+start** (both copies of `ports.json` deliberately corrupted plus a reboot: the daemon crash-loops, yet the
 `hotelgw` ruleset is up, loaded by `nftables.service` from the last-good `/etc/nftables.conf`).
+It also [cuts the power](SITE_CONTINUITY.md#power-cuts) right after a confirmed save and in the middle of an unconfirmed one.
 `==> ALL CHECKS PASSED` means everything above is verified, not assumed.
 
 The backend check calls the client code inside the container rather than the backend's HTTP

@@ -2,6 +2,22 @@
 
 **Encrypted state and standby hosts** · A state volume bound to one TPM will require its recovery passphrase on a different TPM. Verify the unlock strategy for both hosts before enabling automatic takeover. Use the [second-host enrollment procedure](APPLIANCE_SECURITY.md#optional-second-host-for-an-encrypted-pair) before automated takeover. See [post-quantum rollout](POST_QUANTUM.md) for the separate transport and signing options.
 
+## Power cuts
+
+An appliance starts by itself with the settings it had. Nobody has to restore anything.
+
+| What happens | What comes back |
+|---|---|
+| The power is cut after a change is confirmed | The confirmed change |
+| The power is cut while a network change waits for confirmation | The settings before it |
+| A planned shutdown | Everything |
+| The disk damages the newest settings file | The save before it. The damaged file stays beside it as `.damaged` |
+| Both copies are damaged | The firewall loads its last good rules, and the service says so instead of starting empty. Restore a backup |
+
+Each service writes a new file, flushes it to the disk and keeps the save before it as `.old`. PostgreSQL flushes every change before it answers. `os-image/qemu-test.sh` kills the emulated machine right after a save and in the middle of a change, then shuts it down normally, and checks network, security and database each time.
+
+Set the computer's firmware to turn on when power returns, or it waits for someone to press the button. Use a small UPS and a drive with power-loss protection. The test can't show what a cheap drive does with data it only claims to have written.
+
 ## Failure boundary
 
 Use a single external supervisor per hotel. The active and standby are two virtual appliance definitions with **one fenced, persistent boot disk**. The disk includes the signed A/B roots, EFI state, appliance identity, service databases and shared application data. Give both domains identical port order, VLAN wiring, management address and virtual NIC MACs. Only the active VM runs. A hard failure starts a cold boot with crash recovery. No client DNS or gateway address change is required.

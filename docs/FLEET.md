@@ -285,6 +285,20 @@ For integration tests, use fresh migrated loopback databases named `fleet_recove
 4. Review **Action history** for the last 50 requests per hotel, including operator, target, times and result. The hub stores accepted requests in `FleetTask` and records authenticated writes and their HTTP status in the account audit log. The property writes a local receipt before execution. Protect both databases and backups. The opt-in inventory includes multicast groups, ports and guide metadata for administrators. Control records also include operator names and change payloads. Define retention and archival appropriate to the site.
 5. Allow one open request per hotel. The appliance polls every 5–7 seconds. A queued request expires after 90 seconds. The hub rechecks the initiating administrator at pickup. After pickup, the result window is two minutes. A lost acknowledgement can leave the result **unconfirmed**. Inspect local history and the current device before manually retrying. The hub does not redeliver a claimed restart. Rotating or revoking the key cancels pending work but cannot undo a command already collected. Set the opt-in flag back to `0` to stop polling. This leaves published content and settings in place.
 
+## Open a hotel's controller from the hub
+
+**Hotels → hotel → Open controller** opens that hotel's own console in a new tab, through the hub. Everything works as at the hotel: networks, sign-in pages, casting, TV and security. A yellow bar names the hotel you are in.
+
+1. Set `FLEET_REMOTE_ENABLED=1` and `FLEET_CONSOLE_ENABLED=1` in the hotel's backend environment. Both are off by default.
+2. Upgrade the hub and the hotel to the same version. The pages come from the hub and the answers from the hotel.
+3. No port opens at the hotel. Its backend asks the hub for work over HTTPS, as it does for reports.
+
+Only administrators and IT technicians can open it, and only for hotels they can see. The hotel applies its own permissions and writes each change to its audit log under the person's hub name. The hub logs it too.
+
+These never cross, and both sides refuse them: staff accounts, passwords and sign-ins, hub settings, and what guests' phones and TVs send. A session ends after 10 minutes without use or after 8 hours. The hub keeps sessions in memory, so restarting it ends them.
+
+Limits: the first page takes a few seconds and later ones feel local. The live preview of a sign-in page stays empty, because that page is only on the hotel's network. If a network change cuts the hotel off, it undoes itself after two minutes.
+
 ## Publish a lineup and sync iPads
 
 - Under **IPTV & radio** at a selected hotel, add, edit, hide or remove TV and radio entries. Choose a unique channel number, fill in the multicast source and optional independent backup, and select **Publish to guest lineup** when ready. An example primary is `udp://239.10.1.5:5000` with backup `rtp://239.10.2.5:5000`. Use the actual per-service IPv4 multicast outputs supplied by the headend operator. A compatible IKUSI or iTraix installation must supply that output on the TV network. This workflow does not configure proprietary headend equipment or demultiplex a multi-program transport stream.

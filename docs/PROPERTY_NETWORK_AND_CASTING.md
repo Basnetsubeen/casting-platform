@@ -28,6 +28,21 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **Pre-login HTTPS passthrough** permits TCP 443 to explicit public IPv4 addresses on the guest WAN path before authentication. Leave it blank unless a dedicated endpoint is needed. Shared IPs permit access to all services on that address and port, outside plan limits. This does not open other room networks. Wi-Fi plans and per-device shaping still govern authenticated clients.
 - **Routing** can distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
 
+## Switches on each network
+
+**Network → Networks and VLANs** has four tick boxes on every network. They apply together, with the same two-minute confirmation as any other change.
+
+| Tick box | When it is off |
+|---|---|
+| Network is on | Nothing on it can connect. Its settings are kept |
+| DHCP | Devices need a fixed address or another DHCP server |
+| Captive portal | Everyone who joins a guest network goes straight online. Blocked devices stay blocked |
+| NAT | Devices keep their own addresses. The internet provider needs a route back |
+
+Ticking **Captive portal** on another kind of network makes it a guest network, and its devices can no longer reach other networks.
+
+**Network → Networks and VLANs → Works together** follows each guest network to its service area, sign-in page, plans and codes, and says what would stop a guest.
+
 ## Automatic WAN selection
 
 Assign another unused port to **WAN uplink**. Give each provider a static IPv4 address, distinct connected network, gateway, DNS and a trusted TCP health endpoint reachable through that provider. A single WAN can still use DHCP. Choose a target beyond the gateway if upstream connectivity matters. An outage of that endpoint counts as a path failure. A successful TCP connection does not verify DNS, TLS or application content.
@@ -92,6 +107,16 @@ Limits: WPA2 only. A phone nobody has seen before needs access points that pass 
 Open **Guest gateway → Captive portals**. Each guest network you create is listed with its addresses and DHCP range. Choose **Give it its own page** to set a name, headline, copy, layout, theme and colour. The page follows the network if you change its addresses. **Add a page by address** covers part of a network, up to 32 pages in all. Preview each before saving. For a guest network of 10.10.20.0/24 and a lounge range of 10.10.20.128/25, the lounge design wins for 10.10.20.150. Unmatched clients see the property default.
 
 Match on the address visible to the backend. Verify this with a guest device before rollout. If a proxy hides source addresses, or if DHCP assigns arbitrary addresses to guests on the same network, these pages cannot identify a floor or SSID. Select all hotel sign-in options or restrict a network to access codes, room sign-in or the free plan. Enable the corresponding method and plan first. The backend enforces the same restriction when creating a session. Existing sessions retain their grants until revoked or expired. The hotel plan catalogue is shared. The public response omits the list of designs. Fleet design patches preserve local selectors.
+
+### A sign-in page run by the hotel brand
+
+For brands with one sign-in for all their hotels. In **Guest gateway → Service areas**, enter the HTTPS address of the brand's page. The shared key is shown once.
+
+1. The guest's phone opens the brand's page with `nonce`, `ts`, `back` and `sig`. `sig` is the hex HMAC-SHA256 of `ask`, `nonce`, `ts` and `back`, one on each line.
+2. The brand signs the guest in and sends the phone to `back` with `nonce`, `plan`, `exp` and `sig`. This `sig` covers `ok`, `nonce`, `plan` and `exp` in the same way.
+3. The hotel checks the signature, the time and the area's plans. Each `nonce` works once, on the phone that asked.
+
+Choose what happens while the brand's page is down: free sign-in or access codes. Add the page's name to the websites guests can open before sign-in. Tried with a stand-in page, never with a real brand.
 
 ## Casting and reporting
 
