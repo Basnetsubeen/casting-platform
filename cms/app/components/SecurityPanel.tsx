@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import library from "../lib/app-library.json";
 import { Check, Choice, Frame, siteNames, time, useSecurity, type Rules, type Threat } from "./security/useSecurity";
@@ -40,7 +41,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
         <p className="muted" style={{ fontSize: 13 }}>{policy.threats === "off" ? "Malware, attacks and phishing are not checked."
           : policy.threats === "watch" ? "Threats are listed below but not stopped. Start here for a few days, then choose Block."
           : "High-confidence threats are stopped. Less certain ones are listed below."}</p>
-        {(policy.threats !== "off" || Object.keys(policy.decoys ?? {}).length > 0) && <Check label="Isolate infected devices for one hour" hint="Only for high-confidence malware, or a scan of a decoy address. At most three devices an hour." checked={policy.autoIsolate} onChange={(autoIsolate) => edit({ autoIsolate })} />}
+        <p className="muted" style={{ fontSize: 13 }}>{policy.autoIsolate ? "A device that is clearly infected or attacks is cut off until someone decides." : "Infected devices are reported but not cut off."} <Link href="/review/automatic">Change what acts by itself</Link></p>
         <Choice label="How much of each connection to read" value={policy.depth} options={[["start", "First megabyte"], ["full", "Everything"]]} onChange={(depth) => edit({ depth })} />
         <p className="muted" style={{ fontSize: 13 }}>{policy.depth === "start" ? "Nearly every threat shows at the start. This keeps large downloads and video fast." : "Finds threats deep inside long downloads. It needs much more processor time, so watch the speed on busy evenings."}</p>
         <Choice label="If inspection stops working" value={policy.onFailure} options={[["continue", "Keep internet on"], ["stop", "Cut internet"]]} onChange={(onFailure) => edit({ onFailure })} />
@@ -108,9 +109,9 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
     </section>}
 
     {view === "threats" && !!status.isolated.length && <section className="panel">
-      <div className="panel-head"><h2 className="panel-title">Isolated devices</h2></div>
+      <div className="panel-head"><h2 className="panel-title">Isolated devices</h2><Link className="btn btn-sm" href="/review">Review them</Link></div>
       <div className="table-wrap"><table className="dtable"><thead><tr><th>Device</th><th>Reason</th><th>Until</th><th aria-label="Actions" /></tr></thead>
-        <tbody>{status.isolated.map((d) => <tr key={d.mac}><td className="mono">{d.ip ?? d.mac}</td><td>{d.reason}</td><td>{time(d.until)}</td>
+        <tbody>{status.isolated.map((d) => <tr key={d.mac}><td className="mono">{d.ip ?? d.mac}</td><td>{d.reason}</td><td>{d.until === null ? "Until someone decides" : time(d.until)}</td>
           <td><button type="button" className="btn btn-sm" disabled={busy} aria-label={"Release " + (d.ip ?? d.mac)} onClick={() => act(() => call("/api/security/isolate/" + encodeURIComponent(d.mac), "DELETE"))}>Release</button></td></tr>)}</tbody></table></div>
     </section>}
 

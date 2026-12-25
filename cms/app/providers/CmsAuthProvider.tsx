@@ -28,6 +28,11 @@ type AuthContextValue = {
   /** Resolves to an error message, or null on success. */
   verifyCode: (code: string) => Promise<string | null>;
   cancelChallenge: () => void;
+  /** The password was right, and a colleague has to say it is them. */
+  waiting: { ticket: string; until: number } | null;
+  /** Asks whether they have. Resolves to an error message once it is refused, or null. */
+  askWaiting: () => Promise<string | null>;
+  cancelWaiting: () => void;
   /** Continues a Microsoft or Google sign-in from its returned ticket. Resolves to an error message, or null. */
   continueSso: (ticket: string) => Promise<string | null>;
   /** Shown once after first-time setup, before the session starts. */
@@ -36,7 +41,14 @@ type AuthContextValue = {
 };
 
 const CmsAuthContext = createContext<AuthContextValue | null>(null);
-const STORAGE_KEY = "cms.adminToken";
+const STORAGE_KEY = "cms.adminToken", BROWSER_KEY = "cms.browser";
+/** A random name for this browser, so the hotel can tell it from one that only knows the password. */
+function browserKey(): string {
+  try { const kept = localStorage.getItem(BROWSER_KEY); if (kept && /^[\w-]{43}$/.test(kept)) return kept; } catch { /* private mode */ }
+  const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  try { localStorage.setItem(BROWSER_KEY, key); } catch { /* it is new again next time */ }
+  return key;
+}
 
 function tokenIsLive(token: string): boolean {
   try {
@@ -71,6 +83,8 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
   const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [pending, setPending] = useState<{ token: string; user: PublicUser; codes: string[] } | null>(null);
 
+  const [waiting, setWaiting] = useState<{ ticket: string; until: number } | null>(null);
+
   const accept = useCallback((t: string, u: PublicUser) => {
     try {
       sessionStorage.setItem(STORAGE_KEY, t);
@@ -78,6 +92,7 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
       /* private mode: session lasts until reload */
     }
     setChallenge(null);
+    setWaiting(null);
     setPending(null);
     setToken(t);
     setUser(u);
@@ -119,7 +134,7 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch(`${backendUrl}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, browser: browserKey() }),
         signal: controller.signal,
       });
       if (res.status === 401) return "Check your username or password.";
@@ -128,7 +143,8 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
         return body?.message ?? "You can't sign in right now.";
       }
       if (!res.ok) return `Sign-in failed (HTTP ${res.status}).`;
-      const body = (await res.json()) as { token: string; user: PublicUser } | (MfaChallenge & { mfa: string });
+      const body = (await res.json()) as { token: string; user: PublicUser } | (MfaChallenge & { mfa: string }) | { waiting: { ticket: string; until: number } };
+      if ("waiting" in body) { setWaiting(body.waiting); return null; }
       if ("mfa" in body) setChallenge({ ticket: body.ticket, setup: body.setup });
       else accept(body.token, body.user);
       return null;
@@ -168,6 +184,19 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
   }, [challenge, accept]);
 
   const cancelChallenge = useCallback(() => setChallenge(null), []);
+  const cancelWaiting = useCallback(() => setWaiting(null), []);
+  const askWaiting = useCallback(async () => {
+    if (!waiting) return null;
+    try {
+      const res = await fetch(`${backendUrl}/api/auth/waiting`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: waiting.ticket }), signal: AbortSignal.timeout(10_000) });
+      if (res.status === 202) return null;
+      const body = (await res.json().catch(() => null)) as { token?: string; user?: PublicUser; message?: string } | null;
+      if (res.ok && body?.token && body.user) { accept(body.token, body.user); return null; }
+      if (res.status !== 401 && res.status !== 403) return null;
+      setWaiting(null);
+      return body?.message ?? "Sign in again.";
+    } catch { return null; }
+  }, [waiting, accept]);
 
   const continueSso = useCallback(async (ticket: string) => {
     try {
@@ -203,9 +232,9 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       token, user, authState: phase, backendUrl, can, signIn, signOut,
-      challenge, verifyCode, cancelChallenge, continueSso, recoveryCodes: pending?.codes ?? null, finishRecovery,
+      challenge, verifyCode, cancelChallenge, waiting, askWaiting, cancelWaiting, continueSso, recoveryCodes: pending?.codes ?? null, finishRecovery,
     }),
-    [token, user, phase, can, signIn, signOut, challenge, verifyCode, cancelChallenge, continueSso, pending, finishRecovery],
+    [token, user, phase, can, signIn, signOut, challenge, verifyCode, cancelChallenge, waiting, askWaiting, cancelWaiting, continueSso, pending, finishRecovery],
   );
 
   return <CmsAuthContext.Provider value={value}>{children}</CmsAuthContext.Provider>;

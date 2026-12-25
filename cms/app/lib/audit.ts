@@ -4,6 +4,9 @@ const text = (v: string) => { try { return decodeURIComponent(v); } catch { retu
 // First match wins. A sentence starting with "+" gets the verb for its method.
 const NAMES: [RegExp, string][] = [
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
+  [/^\/ops\/review\/security$/, "Decided about a blocked or new device"], [/^\/ops\/review\/staff$/, "Decided about a held sign-in"], [/^\/ops\/review\/casting$/, "Decided about a casting repair"], [/^\/ops\/review\/iptv$/, "Decided about a TV channel"], [/^\/ops\/review/, "Decided something under Review"],
+  [/^\/ops\/cast-care$/, "Changed whether Chromecasts are repaired automatically"], [/^\/admin\/iptv\/care$/, "Changed how TV channels are looked after"],
+  [/^\/auth\/browsers\//, "Forgot a known browser"], [/^\/auth\/browsers$/, "Changed whether new browsers wait for approval"], [/^\/security\/banned\//, "Let an internet address back in"],
   [/^\/ops\/cast-tests$/, "Changed when casting is tested"],
   [/^\/ops\/emergency\/end$/, "Ended the emergency message"], [/^\/ops\/emergency\/messages$/, "Changed the emergency messages"], [/^\/ops\/emergency\/panel$/, "Changed the alarm panel’s connection"], [/^\/ops\/emergency$/, "Started an emergency message or a drill"],
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
@@ -17,7 +20,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/meeting-rooms\/([^/]+)$/, "Changed whether $1 is a meeting room"], [/^\/admin\/films/, "+ a film"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
   [/^\/screens\/[^/]+\/code/, "Made a code for a lobby screen"], [/^\/screens/, "+ a lobby screen"], [/^\/screen-shows/, "+ a lobby show"], [/^\/screen-alert/, "Changed the urgent message on lobby screens"],
   [/^\/device-tasks/, "+ a waiting TV action"], [/^\/hotel-time/, "Changed the hotel’s time zone"],
-  [/^\/auth\/login$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],
+  [/^\/auth\/(login|waiting)$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],
   [/^\/users\/[^/]+\/mfa\/reset$/, "Reset a user’s authenticator"], [/^\/users\/[^/]+\/password$/, "Set a user’s password"], [/^\/users\/[^/]+\/unlock$/, "Unlocked a user"], [/^\/users/, "+ a user"],
   [/^\/rooms\/([^/]+)\/guest$/, "Changed the guest in room $1"], [/^\/rooms\/([^/]+)\/end-session$/, "Disconnected phones from room $1"], [/^\/rooms$/, "+ a room"], [/^\/sessions\/[^/]+\/end$/, "Disconnected a guest’s phone"],
   [/^\/dm\/casting\/test\//, "Tested casting in a room"], [/^\/dm\/casting\/rules/, "Changed the casting rules"], [/^\/dm\/casting\/ended/, "Cleared the TV in a room"],

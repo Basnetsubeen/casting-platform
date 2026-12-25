@@ -99,6 +99,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     const timer = setInterval(load, 15_000);
     return () => { live = false; clearInterval(timer); };
   }, [sees, token]);
+  const [waiting, setWaiting] = useState(0), decides = !!token && menu.some((p) => p.id === "review");
+  useEffect(() => {
+    if (!decides || !token) return;
+    let live = true;
+    const load = () => { if (document.visibilityState !== "hidden") api<{ waiting: number }>(token, "/api/ops/review?brief=1").then((d) => { if (live) setWaiting(d.waiting); }).catch(() => {}); };
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [decides, token, path]);
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
   useEffect(() => { document.title = (here ? (here.page.id ? here.page.label + ", " : "") + here.product.label + ", " : "") + propertyName; }, [here]);
 
@@ -125,7 +134,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         {menu.map((p) => {
           const active = p.id === product, first = p.groups[0].pages[0];
           return <div key={p.id} data-open={active || undefined}>
-            <Link href={hrefOf(p, first)} className="cx-product" aria-expanded={active}><Icon name={p.icon} size={18} /><span>{p.label}</span></Link>
+            <Link href={hrefOf(p, first)} className="cx-product" aria-expanded={active}><Icon name={p.icon} size={18} /><span>{p.label}</span>{p.id === "review" && waiting > 0 && <b className="cx-count" aria-label={waiting + " waiting for you"}>{waiting}</b>}</Link>
             {active && <ul className="cx-pages">{entries(p).map(([label, pages]) => <li key={label}>
               <Link href={hrefOf(p, pages[0])} aria-current={pages.some((v) => v.id === id) ? "page" : undefined}>{label}
                 {p.id === "rooms" && pages[0].id === "wake-ups" && !!missed.length && <b aria-label={missed.length + " missed"}>{missed.length}</b>}</Link></li>)}</ul>}

@@ -34,6 +34,7 @@ export default function Home() {
   const { devices, summary, error, loaded } = useDevices(see ? token : null, 30_000);
   const { sessions, error: castError } = useCastSessions(system ? token : null);
   const { info, error: down } = useSystemInfo(system ? token : null);
+  const decides = pagesFor(can).some((p) => p.id === "review"), review = usePoll<{ waiting: number; missing: string[] }>(decides ? "/api/ops/review?brief=1" : null);
   const online = usePoll<SessionRow[]>(wifi ? "/api/wifi/sessions?active=1" : null);
   const start = useMemo(() => Math.floor(Date.now() / 3_600_000) * 3_600_000, []), log = usePoll<{ events: HotelEvent[]; missing: string[] }>(system ? `/api/ops/timeline?from=${start - 24 * 3_600_000}&to=${start + 24 * 3_600_000}` : null, 30_000);
   const bad = devices.filter(inTrouble).length, up = devices.filter((d) => d.state.status === "online").length, n = (v: number) => error ? null : loaded ? v : undefined;
@@ -49,6 +50,7 @@ export default function Home() {
   return <>
     <header className="cx-head"><h1>Overview</h1><p>{see || system ? "What is working in this hotel, and what needs someone now." : `Signed in as ${user?.displayName}, ${user?.roleLabel}.`}</p></header>
     <div className="kpis">
+      {decides && <Tile label="Waiting for you" value={review && review.waiting} tone={review?.waiting ? "warn" : undefined} href="/review" note={review?.missing.length ? "Not included: " + review.missing.join(", ") : review?.waiting ? "Blocked or held until you decide" : "Nothing is held"} />}
       {see && <><Tile label="TVs and Chromecasts online" value={n(up)} of={devices.length} href="/rooms/devices?status=online" note={summary?.lastSweep ? "Checked " + timeAgo(summary.lastSweep) : "Not checked yet"} day={day && day.tvsUp.map((v, i) => v === null || day.castsUp[i] === null ? v : v + day.castsUp[i])} />
         <Tile label="Need attention" value={n(bad)} tone={bad ? "warn" : undefined} href="/rooms/devices?status=attention" note={bad ? "Offline, or a check fails" : "No problems found"} /></>}
       {system && <Tile label="Phones paired to TVs" value={castError ? null : sessions.length} href="/casting/paired" note="Guests who can cast now" day={day?.phones} />}

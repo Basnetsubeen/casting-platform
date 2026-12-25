@@ -1230,6 +1230,8 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       automation.start();
       trafficHistory.start();
       meetingRooms.start();
+      castCare.start();
+      channelCare.start();
     }
   })
   .catch((err) => {
