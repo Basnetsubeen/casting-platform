@@ -8,6 +8,7 @@ import type { Readable } from "node:stream";
 import type { Encoder } from "./encoder.js";
 import { watchArrival } from "./arrival.js";
 import { Rewind } from "./rewind.js";
+import type { Recorder } from "./recorder.js";
 import { Standby } from "./standby.js";
 import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
 
@@ -74,10 +75,12 @@ export class Runner {
   private rewindSeconds = 0;
   private channels = new Map<string, Channel>();
   private stopping = new Map<string, Promise<void>>();
+  private recorder?: Recorder;
 
   constructor(opts: { arrival?: typeof watchArrival; spawn?: SpawnFn; root: string; now?: () => number; maxChannels: number; firstSegmentMs?: number; idleMs?: number;
     ifaceAddress: (name: string) => string | null; testInput?: boolean; minFreeBytes?: number; freeBytes?: () => number; rewindBytes?: () => number;
-    encoder?: Encoder; maxStandbys?: number; cores?: number }) {
+    encoder?: Encoder; maxStandbys?: number; cores?: number; recorder?: Recorder }) {
+    this.recorder = opts.recorder;
     this.spawn = opts.spawn ?? realSpawn;
     this.arrival = opts.arrival ?? (!opts.spawn && !opts.testInput && process.platform === "linux" ? watchArrival : undefined);
     this.root = opts.root;
@@ -151,7 +154,13 @@ export class Runner {
     const ch = this.channels.get(id);
     if (!ch) return;
     clearTimeout(ch.idle);
-    ch.idle = setTimeout(() => void this.stop(id), this.idleMs);
+    // A recorded channel goes on without viewers.
+    ch.idle = setTimeout(() => { if (this.recorder?.wants(id)) this.touch(id); else void this.stop(id); }, this.idleMs);
+  }
+
+  /** The last viewer left. */
+  async leave(id: string): Promise<void> {
+    if (!this.recorder?.wants(id)) await this.stop(id);
   }
 
   state(id: string): State {
@@ -203,6 +212,7 @@ export class Runner {
 
   /** Keeps the newest segments of a channel for guests who pause it. */
   private remember(ch: Channel, text: string): void {
+    try { this.recorder?.take(ch.id, this.dir(ch.id), text); } catch (err) { this.logLine(ch, `recording: ${String(err)}`); }
     try {
       if (!this.rewindSeconds) {
         if (ch.rewind) while (ch.rewind.drop());

@@ -7,6 +7,9 @@ Wants=network-online.target
 Type=simple
 RuntimeDirectory=iptv-hls
 RuntimeDirectoryPreserve=yes
+# Earlier programmes, when the hotel turns them on. The service keeps 10 GB and a tenth of the disk free.
+StateDirectory=iptv-hls
+StateDirectoryMode=0700
 Environment=IPTV_HLS_SOCKET_PATH=/run/iptv-hls/hls.sock
 ExecStart=/usr/bin/node /opt/iptv-hls/dist/index.js
 Restart=on-failure

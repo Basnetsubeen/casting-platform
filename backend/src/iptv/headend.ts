@@ -6,7 +6,7 @@ import { requireAnyPermission, requirePermission } from "../auth.js";
 import { allowedHeadend } from "../guest-network.js";
 import { hostService, type HostTarget } from "../host-service.js";
 import { zodMessage } from "../zod-message.js";
-import { getIptvSettings } from "./settings.js";
+import { getIptvSettings, PAST } from "./settings.js";
 
 const key = "headend";
 /** Guide ids owned by the headend. An uploaded or downloaded guide leaves their programmes alone. */
@@ -181,7 +181,7 @@ export function registerHeadend(app: FastifyInstance, db: PrismaClient, target: 
       if (!rows.length) continue;
       const from = rows.reduce((a, r) => (r.startsAt < a ? r.startsAt : a), rows[0].startsAt);
       await db.$transaction([
-        db.iptvGuideProgramme.deleteMany({ where: { guideId: GUIDE + s.id, OR: [{ endsAt: { lte: new Date(now) } }, { startsAt: { gte: from } }] } }),
+        db.iptvGuideProgramme.deleteMany({ where: { guideId: GUIDE + s.id, OR: [{ endsAt: { lte: new Date(now - PAST) } }, { startsAt: { gte: from } }] } }),
         db.iptvGuideProgramme.createMany({ data: rows, skipDuplicates: true }),
       ]);
       count += rows.length;

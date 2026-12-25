@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { GUIDE } from "./headend.js";
+import { PAST } from "./settings.js";
 import { decodeXmltv, parseXmltv, XmltvError } from "./xmltv.js";
 
 const hour = 60 * 60 * 1000;
@@ -81,7 +82,9 @@ export async function publishGuide(tx: Prisma.TransactionClient, parsed: ReturnT
       (!available.has(r.guideId) || (r.startsAt.getTime() <= now && !playing.has(r.guideId)))))
       throw new XmltvError("The new file would remove existing channel coverage.");
   }
-  await tx.iptvGuideProgramme.deleteMany({ where: { NOT: { guideId: { startsWith: GUIDE } } } });
+  // Programmes that are over stay for a few days, for guests who watch them later.
+  await tx.iptvGuideProgramme.deleteMany({ where: { NOT: { guideId: { startsWith: GUIDE } }, OR: [{ endsAt: { gt: new Date(now) } }, { endsAt: { lte: new Date(now - PAST) } },
+    ...rows.filter((r) => r.startsAt.getTime() <= now).map(({ guideId, startsAt }) => ({ guideId, startsAt }))] } });
   for (let start = 0; start < rows.length; start += 1000) await tx.iptvGuideProgramme.createMany({ data: rows.slice(start, start + 1000) });
   return { programmes: rows.length, guideChannels: new Set(rows.map((row) => row.guideId)).size, skipped };
 }

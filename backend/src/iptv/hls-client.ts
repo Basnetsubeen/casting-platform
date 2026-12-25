@@ -3,6 +3,8 @@ import { Agent, fetch } from "undici";
 import type { IptvSettings } from "./settings.js";
 
 const TIMEOUT_MS = 2000;
+type Station = { id: string; kind: "TV" | "RADIO"; interfaceName: string | null; sources: { url: string; audioIsAac: boolean; video: "copy" | "convert" }[] };
+export type Recordings = { hours: number; bytes: number; maxBytes: number; free: number; channels: { id: string; from: number; to: number; bytes: number }[]; results: { id: string; result: string }[] };
 export type StartResult = "started" | "running" | "busy" | "no-interface" | "down" | "rejected";
 
 /** Talks to the host iptv-hls service. Control calls time out after 2 s; file streams never do. */
@@ -40,14 +42,31 @@ export class HlsClient {
     } catch (error) { return error instanceof SyntaxError ? "rejected" : "down"; }
   }
 
+  /** Which channels to keep on disk. Null from a service that can't, or doesn't answer. */
+  async record(body: { hours: number; maxGb: number; maxChannels: number; channels: Station[] }): Promise<Recordings | null> {
+    try {
+      const res = await this.req("/recording", { method: "PUT", body });
+      if (!res.ok) { await res.body?.cancel(); return null; }
+      return (await res.json()) as Recordings;
+    } catch { return null; }
+  }
+
+  /** One recorded programme, or a piece of it. */
+  fetchPast(id: string, what: { from: number; to: number } | string) {
+    return this.fetch(id, typeof what === "string" ? "past/" + encodeURIComponent(what) : `past?from=${what.from}&to=${what.to}`);
+  }
   /** Streams the answer through; the caller pipes `body`. Throws if the service is unreachable. */
   async fetchFile(id: string, file: string) {
-    if ([id, file].some((p) => p === "." || p === "..")) throw new Error("bad path segment"); // encodeURIComponent leaves dots alone
+    if (file === "." || file === "..") throw new Error("bad path segment");
+    return this.fetch(id, encodeURIComponent(file));
+  }
+  private async fetch(id: string, rest: string) {
+    if ([id].some((p) => p === "." || p === "..")) throw new Error("bad path segment"); // encodeURIComponent leaves dots alone
     // Only the wait for headers is limited; the body streams for as long as the viewer stays.
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), this.opts.headersTimeoutMs ?? 10_000);
     let res;
-    try { res = await this.req(`/channels/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { timeout: false, signal: abort.signal }); } finally { clearTimeout(timer); }
+    try { res = await this.req(`/channels/${encodeURIComponent(id)}/${rest}`, { timeout: false, signal: abort.signal }); } finally { clearTimeout(timer); }
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => { headers[k] = v; });
     return { status: res.status, headers, body: res.body ? Readable.fromWeb(res.body as never) : null };

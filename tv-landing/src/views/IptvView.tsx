@@ -13,6 +13,7 @@ import { tileHref } from "../utils/theme";
 import { CastBrandIcon } from "../components/NavIcons";
 import "./guide.css";
 import { useProgramme } from "./useProgramme";
+import { EarlierPlayer } from "./EarlierPlayer";
 import { usePin } from "./usePin";
 import { formatTime } from "./ProgrammeSchedule";
 import type { TileViewProps } from "../components/TileFrame";
@@ -107,6 +108,7 @@ export function IptvView({
   // The lineup refreshes under us and can shrink: never point past its end.
   const focus = Math.max(0, Math.min(rawFocus, channels.length - 1));
   const [banner, setBanner] = useState(false);
+  const [earlier, setEarlier] = useState<{ channel: IptvChannel; item: IptvProgramme } | null>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [shift, readShift] = useShift(tuner, phase === "playing");
   const [typed, setTyped] = useState("");
@@ -168,7 +170,7 @@ export function IptvView({
   const programme = useProgramme(all, guide.data, time, phase === "playing" ? current?.id : undefined, channel => {
     if (!channels.some(c => c.id === channel.id)) setFilter("All");
     start(channel);
-  });
+  }, tuner.preview ? undefined : (channel, item) => { leavePlayback(); setEarlier({ channel, item }); }, scope);
 
   const leavePlayback = () => {
     clearDigits();
@@ -494,6 +496,7 @@ export function IptvView({
     "?view=tv&room=" +
     encodeURIComponent(frame.roomNumber) +
     (frame.tv ? "&tv=" + encodeURIComponent(frame.tv) : "");
+  if (earlier) return <EarlierPlayer channel={earlier.channel} programme={earlier.item} onClose={() => setEarlier(null)} />;
   if (phase === "tuning" || phase === "playing") {
     return (
       <>

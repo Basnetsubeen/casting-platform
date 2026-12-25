@@ -6,8 +6,11 @@ import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
 import type { ChannelHealth } from "./routes.js";
 
-export type IptvSettings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number; /** How far guests can go back in live TV. 0 is off. */ rewindMinutes: number };
-export const REWIND = [0, 5, 15, 30];
+export type IptvSettings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number; /** How far guests can go back in live TV. 0 is off. */ rewindMinutes: number;
+  /** Hours that chosen channels are kept, so guests can watch earlier programmes. 0 is off. */ catchupHours: number; catchupGb: number; catchupChannels: string[] };
+export const REWIND = [0, 5, 15, 30], CATCHUP = [0, 6, 24, 48, 72];
+/** Listings are kept this long after a programme ends, as long as the longest recording. */
+export const PAST = 72 * 3_600_000;
 const CONVERSIONS = "Choose Automatic or a whole number from 0 to 32";
 // A settings bag, not a channel: a left-out field keeps its stored value.
 const body = z.object({
@@ -16,12 +19,15 @@ const body = z.object({
   phoneLiveTv: z.boolean(),
   maxConversions: z.custom<"auto" | number>((v) => v === "auto" || (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 32), CONVERSIONS),
   rewindMinutes: z.number().refine((v) => REWIND.includes(v), "Choose 5, 15 or 30 minutes, or off"),
+  catchupHours: z.number().refine((v) => CATCHUP.includes(v), "Choose 6, 24, 48 or 72 hours, or off"),
+  catchupGb: z.number().int().min(20, "Allow at least 20 GB").max(20_000, "Allow at most 20,000 GB"),
+  catchupChannels: z.array(z.string().regex(/^[\w-]{1,64}$/)).max(32, "Choose up to 32 channels").transform((v) => [...new Set(v)]),
 }).partial();
 
 /** SiteConfig id "iptv". */
 export async function getIptvSettings(db: PrismaClient): Promise<IptvSettings> {
   const row = await db.siteConfig.findUnique({ where: { id: "iptv" } });
-  const p = (row?.payload ?? {}) as { interfaceName?: unknown; maxChannels?: unknown; phoneLiveTv?: unknown; maxConversions?: unknown; rewindMinutes?: unknown };
+  const p = (row?.payload ?? {}) as { interfaceName?: unknown; maxChannels?: unknown; phoneLiveTv?: unknown; maxConversions?: unknown; rewindMinutes?: unknown; catchupHours?: unknown; catchupGb?: unknown; catchupChannels?: unknown };
   const max = p.maxChannels;
   return {
     interfaceName: typeof p.interfaceName === "string" && p.interfaceName && allowedHeadend(p.interfaceName) ? p.interfaceName : null,
@@ -29,6 +35,9 @@ export async function getIptvSettings(db: PrismaClient): Promise<IptvSettings> {
     phoneLiveTv: p.phoneLiveTv === true,
     maxConversions: typeof p.maxConversions === "number" && Number.isInteger(p.maxConversions) && p.maxConversions >= 0 && p.maxConversions <= 32 ? p.maxConversions : "auto",
     rewindMinutes: REWIND.includes(p.rewindMinutes as number) ? (p.rewindMinutes as number) : 0,
+    catchupHours: CATCHUP.includes(p.catchupHours as number) ? (p.catchupHours as number) : 0,
+    catchupGb: typeof p.catchupGb === "number" && p.catchupGb >= 20 ? p.catchupGb : 200,
+    catchupChannels: Array.isArray(p.catchupChannels) ? p.catchupChannels.filter((v): v is string => typeof v === "string") : [],
   };
 }
 

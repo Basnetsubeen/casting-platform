@@ -49,3 +49,8 @@ body:has(.phone-live) { margin: 0; background: #0b1724; }
 .phone-shift span { margin-right: auto; font-variant-numeric: tabular-nums; color: #c0d1df; }
 .phone-live .phone-shift button { border: 1px solid #ffffff42; border-radius: 10px; padding: 0 14px; }
 .phone-live .phone-shift button:disabled { opacity: .45; cursor: default; }
+.phone-earlier { margin: 0 0 16px; }
+.phone-earlier summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 500; }
+.phone-earlier ul { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+.phone-earlier button { display: flex; gap: 14px; width: 100%; min-height: 44px; align-items: center; padding: 6px 4px; border: 0; border-top: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 18%, transparent); background: none; color: inherit; font: inherit; text-align: left; }
+.phone-earlier time { flex: none; min-width: 5.2em; font-variant-numeric: tabular-nums; opacity: .8; }

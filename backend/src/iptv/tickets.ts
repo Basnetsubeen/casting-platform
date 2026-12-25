@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 
 const hour = 60 * 60_000;
-type Entry = { channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number; lastSeen: number };
+type Entry = { channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number; lastSeen: number; past?: Past };
+/** An earlier programme: its ticket opens these times and never keeps the live channel going. */
+export type Past = { from: number; to: number };
 
 /** Per-device watch tickets, in memory: a restart makes players ask for a new one. */
 export class Tickets {
@@ -17,11 +19,11 @@ export class Tickets {
     if (!silent) this.onLeave(e.channelId);
   }
 
-  issue(channelId: string, ip: string, phone: boolean): string {
+  issue(channelId: string, ip: string, phone: boolean, past?: Past): string {
     const now = this.now();
     const ticket = randomBytes(18).toString("base64url");
     // Added before evicting, so re-watching the evicted channel doesn't report it as unused.
-    this.entries.set(ticket, { channelId, ip, phone, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now, lastSeen: 0 });
+    this.entries.set(ticket, { channelId, ip, phone, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now, lastSeen: 0, ...(past && { past }) });
     const mine: string[] = [];
     for (const [t, e] of this.entries) {
       if (e.expiresAt <= now) this.remove(t);
@@ -31,11 +33,11 @@ export class Tickets {
     return ticket;
   }
 
-  check(ticket: string, ip: string): { channelId: string; phone: boolean } | null {
+  check(ticket: string, ip: string): { channelId: string; phone: boolean; past?: Past } | null {
     const e = this.entries.get(ticket);
     if (!e || e.ip !== ip || e.expiresAt <= this.now()) return null;
     e.lastSeen = this.now();
-    return { channelId: e.channelId, phone: e.phone };
+    return { channelId: e.channelId, phone: e.phone, ...(e.past && { past: e.past }) };
   }
 
   /** True when the guest's access was last confirmed `ms` or more ago. */
@@ -53,14 +55,14 @@ export class Tickets {
   /** Whether any unexpired ticket still points at the channel. */
   hasChannel(channelId: string): boolean {
     const now = this.now();
-    for (const e of this.entries.values()) if (e.channelId === channelId && e.expiresAt > now) return true;
+    for (const e of this.entries.values()) if (e.channelId === channelId && !e.past && e.expiresAt > now) return true;
     return false;
   }
 
   hasRecentViewer(channelId: string): boolean {
     const now = this.now();
     for (const e of this.entries.values()) {
-      if (e.channelId === channelId && e.expiresAt > now && e.lastSeen > 0 && e.lastSeen > now - 30_000) return true;
+      if (e.channelId === channelId && !e.past && e.expiresAt > now && e.lastSeen > 0 && e.lastSeen > now - 30_000) return true;
     }
     return false;
   }

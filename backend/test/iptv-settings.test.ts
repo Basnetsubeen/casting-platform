@@ -17,7 +17,7 @@ const url = "/api/admin/iptv/settings";
 
 it("defaults", async () => {
   const { app, h } = await setup();
-  expect((await app.inject({ method: "GET", url, headers: h })).json()).toEqual({ interfaceName: null, maxChannels: 16, phoneLiveTv: false, maxConversions: "auto", rewindMinutes: 0 });
+  expect((await app.inject({ method: "GET", url, headers: h })).json()).toEqual({ interfaceName: null, maxChannels: 16, phoneLiveTv: false, maxConversions: "auto", rewindMinutes: 0, catchupHours: 0, catchupGb: 200, catchupChannels: [] });
 });
 
 it("rejects maxChannels out of range", async () => {
@@ -28,7 +28,7 @@ it("rejects maxChannels out of range", async () => {
 it("a partial PUT keeps stored fields; null clears the interface", async () => {
   const { app, h } = await setup({ interfaceName: "eth1", maxChannels: 8 });
   const res = await app.inject({ method: "PUT", url, headers: h, payload: { phoneLiveTv: true } });
-  expect(res.json()).toEqual({ interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto", rewindMinutes: 0 });
+  expect(res.json()).toEqual({ interfaceName: "eth1", maxChannels: 8, phoneLiveTv: true, maxConversions: "auto", rewindMinutes: 0, catchupHours: 0, catchupGb: 200, catchupChannels: [] });
   expect((await app.inject({ method: "PUT", url, headers: h, payload: { interfaceName: null } })).json().interfaceName).toBeNull();
 });
 

@@ -39,6 +39,7 @@ export const PRODUCTS: Product[] = [
       { label: "Channels", pages: [
         { id: "channels", label: "TV and radio channels", note: "The lineup from the headend, with a live signal check.", perm: CONTENT, words: "iptv multicast m3u epg guide lineup radio" },
         { id: "packages", label: "Packages", note: "Which channel groups each TV class gets, and which ask for a PIN.", perm: CONTENT, words: "parental control adult lock pin bouquet tier vip suite premium" },
+        { id: "earlier", label: "Earlier programmes", note: "Keep channels for up to three days, so guests can watch what they missed.", perm: [CONTENT, "config.manage"], words: "catch-up catchup replay record recording start over restart network pvr" },
         { id: "viewing", label: "What guests watch", note: "Time watched and tune-ins for each channel.", perm: CONTENT, words: "popular channels statistics ratings usage audience report" },
       ] },
       { label: "Headend", pages: [

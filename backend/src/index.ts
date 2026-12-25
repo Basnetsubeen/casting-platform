@@ -474,6 +474,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
 }));
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
+hlsRoutes.catchUp.start(app);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 registerIptvExport(app, prisma);
 registerChannelPackages(app, prisma);

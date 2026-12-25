@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildApp } from "./app.js";
 import { detectEncoder } from "./encoder.js";
+import { Recorder } from "./recorder.js";
 import { Runner } from "./runner.js";
 
 const socketPath = process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock";
@@ -25,8 +26,11 @@ async function main(): Promise<void> {
   if (!Number.isInteger(maxStandbys) || maxStandbys < 0 || maxStandbys > 16) {
     throw new Error("IPTV_HLS_MAX_STANDBYS must be an integer from 0 to 16");
   }
-  const runner = new Runner({ root, maxChannels: 16, maxStandbys, ifaceAddress, testInput, encoder });
-  const app = buildApp(runner);
+  // Without a disk folder there is live TV only.
+  const kept = process.env.STATE_DIRECTORY;
+  const recorder = kept ? new Recorder(path.join(kept, "past")) : undefined;
+  const runner = new Runner({ root, maxChannels: 16, maxStandbys, ifaceAddress, testInput, encoder, recorder });
+  const app = buildApp(runner, recorder);
   await fs.rm(root, { recursive: true, force: true }); // leftovers from a crashed run
   await fs.mkdir(root, { recursive: true });
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
