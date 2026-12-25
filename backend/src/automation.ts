@@ -27,7 +27,7 @@ const action = z.discriminatedUnion("do", [
 ]);
 export type Action = z.infer<typeof action>;
 const NEEDS: Record<Action["do"], Permission> = { isolate: "network.manage", restart: "devices.control", off: "devices.control", screen: "content.manage", message: "guests.manage", task: "guests.manage", email: "config.manage" };
-const DEVICE = ["threat", "device.unknown"], MANAGED = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
+const DEVICE = ["threat", "device.unknown"], MANAGED = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"], RESTARTS = [...MANAGED, "equipment.down"];
 
 export const ruleSchema = z.strictObject({
   name: line(80, "a name"), on: z.boolean(), trial: z.boolean(),
@@ -43,7 +43,7 @@ export const ruleSchema = z.strictObject({
   if ((r.when.from === undefined) !== (r.when.to === undefined)) wrong("Enter both times, or neither.");
   if (new Set(r.actions.map((a) => a.do)).size !== r.actions.length) wrong("Use each action once.");
   if (has("isolate") && !DEVICE.includes(r.when.kind)) wrong("Only a threat or an unknown device can be cut off.");
-  if (has("restart") && !MANAGED.includes(r.when.kind)) wrong("Only a TV or Chromecast event can restart a device.");
+  if (has("restart") && !RESTARTS.includes(r.when.kind)) wrong("Only a TV, Chromecast or access point event can restart a device.");
   if (has("off") && r.when.kind !== "guest.left") wrong("A TV is only switched off after a check-out.");
   // A big hotel checks hundreds of guests in and out in one hour.
   if (r.perHour > 60 && !r.when.kind.startsWith("guest.")) wrong("Run at most 60 times an hour.");
@@ -76,6 +76,8 @@ export interface Hands {
   isolate: (mac: string, minutes: number | null, name: string) => Promise<void>;
   /** What the device answered. Throws when it could not. */
   restart: (id: string) => Promise<string>;
+  /** An access point, through the switch socket that powers it. */
+  power: (id: string) => Promise<string>;
   /** Every TV of an empty room. Throws when one may still be on. */
   off: (room: string) => Promise<string>;
   email: (subject: string, lines: string[]) => Promise<boolean>;
@@ -100,7 +102,7 @@ export function registerAutomation(app: FastifyInstance, db: PrismaClient, event
         const id = e.device?.id ?? no("The device was removed.");
         const recent = await db.automationRun.findMany({ where: { target: targetOf(e), at: { gt: new Date(e.at - RESTART) }, state: { not: "TRIAL" } }, select: { results: true } });
         if (recent.some((x) => (x.results as Result[]).some((y) => y.do === "restart"))) no("Not restarted again. It was tried in the last six hours.");
-        return hands.restart(id);
+        return e.kind === "equipment.down" ? hands.power(id) : hands.restart(id);
       }
       case "off": {
         const r = await room();

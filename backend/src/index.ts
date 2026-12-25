@@ -537,11 +537,16 @@ const trends = registerTrends(app, prisma, [...hotelReadings({
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
 }), async () => ({ rating: await rating.score() })]);
 async function restartDevice(id: string) {
-  const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
+  const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ mac?: string | null; state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
   if (!reboot) throw new Error("This device can’t be restarted from here.");
   if (device.state.nowPlaying) throw new Error("Not restarted, because a guest is casting.");
   const { status, body } = await callDevices("POST", `${at}/actions/${reboot.key}`, {}, "automation"), text = (body as { message?: string } | null)?.message;
-  if (status !== 200) throw new Error(text ?? "The device did not restart.");
+  if (status !== 200) {
+    // A device that hangs takes no orders. If its switch powers it, and staff allowed that, the socket can restart it.
+    const socket = device.mac ? await callDevices("POST", "equipment/restart", { mac: device.mac, careful: true }, "automation") : null;
+    if (socket?.status === 200) return (socket.body as { message: string }).message;
+    throw new Error(text ?? "The device did not restart.");
+  }
   return text ?? "Restarting.";
 }
 /** The answer of a host service. Anything but success counts as not known. */
@@ -578,6 +583,11 @@ const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => as
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
   restart: (id) => restartDevice(id),
+  power: async (id) => {
+    const { status, body } = await callDevices("POST", `equipment/${encodeURIComponent(id)}/restart`, { careful: true }, "automation"), text = (body as { message?: string } | null)?.message;
+    if (status !== 200) throw new Error(text ?? "It did not restart.");
+    return text ?? "Restarting.";
+  },
   off: async (room) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), async (id) => {
     const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/standby`, {}, "automation");
     return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";

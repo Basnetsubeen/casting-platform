@@ -52,7 +52,7 @@ export type Do = Action["do"];
 export type Rule = { name: string; on: boolean; trial: boolean; when: { kind: Kind; level?: Level; network?: string; text?: string; count: number; minutes: number; from?: number; to?: number }; actions: Action[]; cooldown: number; perHour: number };
 export const ACTIONS: Record<Do, { label: string; note: string; start: Action }> = {
   isolate: { label: "Cut the device off", note: "Blocks it from every network until someone decides, or for a while.", start: { do: "isolate", minutes: null } },
-  restart: { label: "Restart the device", note: "At most once in six hours, and never while a guest is casting.", start: { do: "restart" } },
+  restart: { label: "Restart the device", note: "At most once in six hours, and never while a guest is casting. An access point is restarted through its switch socket, if you allowed that on the switch.", start: { do: "restart" } },
   off: { label: "Switch the room’s TV off", note: "Android TVs only. Never when a guest is checked in.", start: { do: "off" } },
   screen: { label: "Show a message on lobby screens", note: "Never replaces an urgent message that is already showing.", start: { do: "screen", text: "", minutes: 30 } },
   message: { label: "Message guests", note: "On the room’s TV and iPad. You can write {guest} and {room}.", start: { do: "message", title: "", body: "", rooms: "event" } },
@@ -62,7 +62,7 @@ export const ACTIONS: Record<Do, { label: string; note: string; start: Action }>
 const MANAGED: Kind[] = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM: Kind[] = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
 export const hasRoom = (k: Kind) => ROOM.includes(k);
 /** What can be done about this kind of event. */
-export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k === "device.unknown" : d === "restart" ? MANAGED.includes(k) : d === "off" ? k === "guest.left" : d === "task" ? hasRoom(k) : true);
+export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k === "device.unknown" : d === "restart" ? MANAGED.includes(k) || k === "equipment.down" : d === "off" ? k === "guest.left" : d === "task" ? hasRoom(k) : true);
 
 const rule = (name: string, when: Partial<Rule["when"]> & { kind: Kind }, actions: Action[], more: Partial<Rule> = {}): Rule => ({ name, on: true, trial: true, when: { count: 1, minutes: 10, ...when }, actions, cooldown: 60, perHour: 10, ...more });
 /** Starting points that join two products. All of them start on trial. */
@@ -71,6 +71,7 @@ export const RECIPES: { rule: Rule; note: string }[] = [
   { note: "Security and network", rule: rule("Hold unknown devices", { kind: "device.unknown" }, [{ do: "isolate", minutes: null }, { do: "email" }]) },
   { note: "Casting and rooms", rule: rule("Look after offline Chromecasts", { kind: "device.offline" }, [{ do: "restart" }, { do: "task", title: "Check the Chromecast or TV" }], { cooldown: 720, perHour: 20 }) },
   { note: "Casting and rooms", rule: rule("Repair Chromecasts that fail their test", { kind: "casting.failed" }, [{ do: "restart" }, { do: "task", title: "Try casting in this room, and check the Chromecast" }], { cooldown: 720, perHour: 10 }) },
+  { note: "Network and Wi-Fi", rule: rule("Restart access points that stop answering", { kind: "equipment.down" }, [{ do: "restart" }, { do: "email" }], { cooldown: 360, perHour: 6 }) },
   { note: "Internet and lobby screens", rule: rule("Tell guests when the internet is down", { kind: "line.down" }, [{ do: "screen", text: "Our internet connection has a fault. We are working on it.", minutes: 30 }, { do: "email" }]) },
   { note: "Property system and TV", rule: rule("Welcome guests on their TV", { kind: "guest.arrived" }, [{ do: "message", title: "Welcome", body: "Welcome {guest}. Scan the code on this TV to play your own films and music.", rooms: "event" }], { perHour: 60 }) },
   { note: "Property system and TV", rule: rule("Switch TVs off in empty rooms", { kind: "guest.left" }, [{ do: "off" }], { perHour: 300 }) },

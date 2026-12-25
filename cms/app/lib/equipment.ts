@@ -3,7 +3,7 @@ export type Kind = "switch" | "ap" | "controller" | "router" | "other";
 export const KIND: Record<Kind, string> = { switch: "Switch", ap: "Access point", controller: "Wi-Fi controller", router: "Router", other: "Other equipment" };
 export type Issue = { id: string; level: "warning" | "critical"; text: string };
 export type Item = {
-  id: string; name: string; kind: Kind; place: string; address: string; port?: number; version: "2c" | "3"; user?: string; auth?: string; priv?: string; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string;
+  id: string; name: string; kind: Kind; place: string; address: string; port?: number; version: "2c" | "3"; /** Its sockets may be switched off and on. */ restarts?: boolean; user?: string; auth?: string; priv?: string; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string;
   system: { name: string; description: string; location: string; uptime: number; model: string; serial: string; software: string } | null; ports: { total: number; up: number } | null; power: { unit: number; budget: number; used: number }[]; issues: Issue[];
 };
 export type Port = { index: number; name: string; label: string; enabled: boolean; up: boolean; mbps: number; half: boolean; inMbps: number | null; outMbps: number | null; errors: number | null; neighbour: string | null; devices: number; history: [number, number, number][] };

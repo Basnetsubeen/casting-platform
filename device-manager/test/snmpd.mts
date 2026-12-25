@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { openSnmp, SnmpRefused, type SnmpTarget } from "../src/snmp.js";
+import { openSnmp, SnmpRefused, type Snmp, type SnmpTarget } from "../src/snmp.js";
+import { cycle, findPower, powerOn } from "../src/socket-power.js";
 
 const at = { address: "127.0.0.1", port: 16162 }, quick = { timeout: 1500, retries: 1 };
 const v3 = { ...at, version: "3", user: "monitor", auth: "sha256", authKey: "auth-secret-1", priv: "aes", privKey: "priv-secret-1" } as const;
@@ -12,4 +13,23 @@ await assert.rejects(read({ ...v3, authKey: "wrong-secret-1" }), SnmpRefused);
 await assert.rejects(read({ ...v3, user: "nobody" }), SnmpRefused);
 await assert.rejects(read({ ...at, version: "2c", community: "wrong" }), (e) => !(e instanceof SnmpRefused));
 await assert.rejects(read({ ...v3, port: 16169 }), (e) => !(e instanceof SnmpRefused));
+
+// Power. The user that may only read is refused, and the refusal is told apart from silence.
+const names = ["gi1/0/4", "gi1/0/5"], quickly = async () => undefined, state = "1.3.6.1.2.1.105.1.1.1.6.1.5";
+const power = async (user: string, work: (s: Snmp) => Promise<void>) => { const s = openSnmp({ ...v3, user }, quick); try { await work(s); } finally { s.close(); } };
+await power("monitor", async (s) => {
+  assert.equal(await findPower(s, "gi1/0/5", names), "1.5");
+  await assert.rejects(cycle(s, "1.5", 5, false, quickly), /may only read/);
+  assert.equal((await s.get([state]))[0], 3);
+});
+await power("hotel", async (s) => {
+  await s.set("1.3.6.1.2.1.105.1.1.1.3.1.5", 2);
+  assert.equal((await s.get([state]))[0], 1);
+  await assert.rejects(findPower(s, "gi1/0/5", names), /doesn’t get its power/);
+  await powerOn(s, "1.5", quickly);
+  assert.equal(await cycle(s, "1.5", 5, false, quickly), true);
+  assert.equal((await s.get([state]))[0], 3);
+  // Nothing else can be written, not even the name of the switch.
+  await assert.rejects(s.set("1.3.6.1.2.1.1.7.0", 1), SnmpRefused);
+});
 console.log("SNMP against a real snmpd: passed");

@@ -26,7 +26,7 @@ describe("dmPermission", () => {
     expect(dmPermission("DELETE", "devices/321")).toBe("devices.manage");
     expect(dmPermission("POST", "discover?windowMs=4000")).toBe("devices.manage");
     expect(dmPermission("GET", "equipment/1")).toBe("devices.view");
-    for (const [method, path] of [["POST", "equipment"], ["PATCH", "equipment/1"], ["DELETE", "equipment/1"], ["POST", "equipment/found"]]) expect(dmPermission(method, path)).toBe("network.manage");
+    for (const [method, path] of [["POST", "equipment"], ["PATCH", "equipment/1"], ["DELETE", "equipment/1"], ["POST", "equipment/found"], ["POST", "equipment/1/restart"], ["POST", "equipment/restart"]]) expect(dmPermission(method, path)).toBe("network.manage");
   });
 
   it("classifies unknown dm routes as devices.manage", () => {

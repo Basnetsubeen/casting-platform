@@ -18,6 +18,7 @@ it("says what was changed and where", () => {
   expect(describeChange("POST", "/api/dm/*", "/api/dm/devices/d1/actions/reboot")).toBe("Ran “reboot” on a device");
   expect(describeChange("POST", "/api/dm/*", "/api/dm/devices")).toBe("Added a device");
   expect(describeChange("POST", "/api/dm/*", "/api/dm/equipment/e1/check")).toBe("Checked a switch or access point");
+  expect(describeChange("POST", "/api/dm/*", "/api/dm/equipment/e1/restart")).toBe("Restarted an access point through its socket");
   expect(describeChange("PATCH", "/api/dm/*", "/api/dm/equipment/e1")).toBe("Changed a switch or access point");
   expect(describeChange("POST", "/api/network/gateway", "/api/network/gateway")).toBe("Applied or checked gateway settings");
   expect(describeChange("POST", "/api/network/gateway/pair", "/api/network/gateway/pair")).toBe("Paired, switched or removed the spare device");

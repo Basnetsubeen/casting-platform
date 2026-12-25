@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   const clip = (server: string) => `http://${process.env.CAST_TEST_HOST || server}:${Number(process.env.TV_PAGE_PORT) || 5173}/cast-test.mp4`;
   const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip });
   await casting.load();
-  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH) });
+  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH), macs: () => store.devices().flatMap((d) => (d.mac ? [d.mac] : [])) });
   await equipment.load();
   const places = new Places(path.join(path.dirname(statePath), "places.json"), store, monitor, equipment);
   await places.load();

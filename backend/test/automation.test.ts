@@ -90,7 +90,7 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
         gateway: async (path) => (path === "/tables" ? { neighbours: heard } : { config: plan }),
       }, () => now);
       auto = registerAutomation(a, db, events, {
-        isolate: async (mac, minutes) => { sent.push(["isolate", mac, minutes]); }, restart: async (id) => { sent.push(["restart", id]); return "Restarting."; }, off: async (room) => { sent.push(["off", room]); return "The TV was switched off."; },
+        isolate: async (mac, minutes) => { sent.push(["isolate", mac, minutes]); }, restart: async (id) => { sent.push(["restart", id]); return "Restarting."; }, power: async (id) => { sent.push(["power", id]); return "On again."; }, off: async (room) => { sent.push(["off", room]); return "The TV was switched off."; },
         email: async (subject) => { mails.push(subject); return true; },
       }, () => now);
     });
@@ -162,6 +162,13 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
     expect(sent).toHaveLength(1);
     expect((await call("GET", "automations")).json().items[0].last).toMatchObject({ state: "FAILED", results: [{ text: "Left on, because a guest is checked in." }] });
     await db.pmsEvent.deleteMany({ where: { room: "AUTO-1" } });
+  });
+  it("restarts an access point that stopped answering through its socket, once in six hours", async () => {
+    await add({ name: "AP", when: { kind: "equipment.down", count: 1, minutes: 10 }, actions: [{ do: "restart" }], cooldown: 5 });
+    const down = (n: number) => ({ id: "ap-" + n, at: T + n * MIN, kind: "down", equipment: "e2", name: "AP 1", type: "ap" });
+    gear = [down(0)]; now = T + 1000; await auto.run();
+    gear = [down(7), down(0)]; now = T + 7 * MIN + 1000; await auto.run();
+    expect(sent).toEqual([["power", "e2"]]);
   });
   it("tries on the last week without doing anything", async () => {
     threats = [row(T - 2 * 86_400_000)];
