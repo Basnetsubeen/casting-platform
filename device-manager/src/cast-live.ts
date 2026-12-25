@@ -166,7 +166,7 @@ export class CastLive {
     for (const [id, n] of this.links) if (wanted.get(id)?.ip !== n.link.ip) { n.link.close(); this.links.delete(id); }
     for (const [id, d] of wanted) if (!this.links.has(id)) {
       const n = { acted: [] } as unknown as Now;
-      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), () => { this.count(id, n); n.away = n.app; n.app = undefined; n.lostAt = this.now(); }, (ms) => this.opts.quality?.reply(id, ms));
+      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), () => { this.count(id, n); n.away = n.app; n.app = undefined; n.lostAt = this.now(); this.losses.push(n.lostAt); }, (ms) => this.opts.quality?.reply(id, ms));
       this.links.set(id, n);
     }
   }
@@ -189,12 +189,18 @@ export class CastLive {
     this.add(n.app.name, 0, seconds);
     this.opts.quality?.casting(id, seconds);
   }
+  private losses: number[] = [];
+  /** Many rooms lost within half a minute is a switch, this server or a restart, and says nothing about one Chromecast. */
+  private shared(at: number) {
+    this.losses = this.losses.filter((l) => this.now() - l < 2 * BLIP);
+    return this.losses.filter((l) => Math.abs(l - at) <= 30_000).length >= Math.max(5, this.links.size / 4);
+  }
   private casting = () => [...this.links.values()].filter((n) => n.app).length;
 
   private heard(id: string, n: Now, s: ReceiverStatus) {
     const device = this.store.get(id), app = activeApp(s), v = s.volume as { level?: number; muted?: boolean; controlType?: string } | undefined;
     if (!device || this.testing.has(id)) return;
-    if (n.lostAt !== undefined) { if (n.away && this.now() - n.lostAt < BLIP) this.opts.quality?.cut(id); n.lostAt = undefined; }
+    if (n.lostAt !== undefined) { if (n.away && this.now() - n.lostAt < BLIP && !this.shared(n.lostAt)) this.opts.quality?.cut(id); n.lostAt = undefined; }
     if (v && typeof v.level === "number") n.volume = { level: Math.round(v.level * 100), muted: !!v.muted, fixed: v.controlType === "fixed" };
     if (app?.sessionId !== n.app?.session || app?.appId !== n.app?.id) {
       this.count(id, n);

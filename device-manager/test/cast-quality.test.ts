@@ -115,4 +115,20 @@ describe("casting quality", () => {
     const again = new CastQuality(file, dayOf, () => t); await again.load();
     expect(again.view("a")).toMatchObject({ cuts: 1, test: { ok: true } });
   }, 15_000);
+  it("blames no room when many drop at once, which is a switch, the server or the internet", async () => {
+    let t = new Date(2026, 11, 25, 12).getTime();
+    const u = await receiver({ app: "YouTube" }), lone = await receiver({ app: "YouTube" }), store = new DeviceStore(join(dir, "many.json")), quality = new CastQuality(join(dir, "many-q.json"), dayOf, () => t);
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    await store.mutate((d) => { for (const id of ids) d.devices.push({ id, name: id, kind: "cast-dongle", platform: "chromecast", brand: "Google", roomNumber: id, ip: "127.0.0.1", castBuiltIn: true, createdAt: "", updatedAt: "", state: { status: "online" } } as never); });
+    const live = new CastLive(store, join(dir, "many-c.json"), { port: (d) => (d.id === "f" ? lone.port : u.port), now: () => t, quality });
+    off.push(() => live.stop());
+    live.sync();
+    const all = (v: number) => vi.waitFor(() => expect(live.quality().devices.filter((d) => d.casting)).toHaveLength(v), { timeout: 5000 }), cuts = () => live.quality().devices.map((d) => d.cuts);
+    await all(6);
+    u.drop(); await all(1); t += 5000; await all(6);
+    expect(cuts()).toEqual([0, 0, 0, 0, 0, 0]);
+    t += 10 * 60_000;
+    lone.drop(); await all(5); t += 5000; await all(6);
+    expect(cuts()).toEqual([0, 0, 0, 0, 0, 1]);
+  }, 15_000);
 });

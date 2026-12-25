@@ -27,9 +27,9 @@ export default function Quality() {
   return <>
     {!one && <Said said={said} />}
     <section className="kpis" aria-label="This week">
-      <div className="kpi"><span className="kpi-label">Rooms that work well</span><strong className="kpi-value">{known.length ? `${good} of ${known.length}` : "Not known"}</strong></div>
-      <div className="kpi"><span className="kpi-label">Hours cast this week</span><strong className="kpi-value">{data ? Math.round(week.h).toLocaleString() : "Not known"}</strong></div>
-      <div className="kpi"><span className="kpi-label">Drops while casting</span><strong className="kpi-value">{data ? week.c.toLocaleString() : "Not known"}</strong></div>
+      <div className="kpi"><div className="kpi-label">Rooms that work well</div><div className="kpi-value">{known.length ? `${good} of ${known.length}` : "Not known"}</div></div>
+      <div className="kpi"><div className="kpi-label">Hours cast this week</div><div className="kpi-value">{data ? Math.round(week.h).toLocaleString() : "Not known"}</div></div>
+      <div className="kpi"><div className="kpi-label">Drops while casting</div><div className="kpi-value">{data ? week.c.toLocaleString() : "Not known"}</div></div>
     </section>
     <Panel title="Rooms, worst first" note="Out of 100, from drops while guests cast, reply times and Wi-Fi over seven days, and the last test. A TV that is switched off never lowers it.">
       <div className="cx-tools"><div className="segmented" role="group" aria-label="Show">{SHOW.map(([k, label]) => <button key={k} type="button" className="btn btn-sm" aria-pressed={show === k} onClick={() => setShow(k)}>{label} {k === "all" ? all.length : all.filter((d) => grade(d.score)[1] === k).length}</button>)}</div></div>

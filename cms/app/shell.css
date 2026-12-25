@@ -74,6 +74,8 @@ p.cx-pad { margin: 0; line-height: 1.6; }
 .panel-title + .cx-hint { margin-top: 3px; }
 .cx-label { display: block; margin-bottom: 6px; color: var(--ink-soft); font-size: 14px; font-weight: 500; }
 .cx-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cx-actions + .cx-hint, .form-grid + .cx-plain { margin-top: 12px; }
+legend.cx-hint { margin-bottom: 10px; }
 .cx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
 .cx-actions.cx-pad { margin-top: 0; border-top: 1px solid var(--line); }
 .cx-grow { flex: 1; }
