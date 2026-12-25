@@ -11,9 +11,14 @@ const time = (s: number) => {
 const SKIP: Record<string, number> = { ArrowLeft: -30, MediaRewind: -30, ArrowRight: 30, MediaFastForward: 30, ArrowDown: -300, ArrowUp: 300 };
 
 /** One earlier programme, full screen. `touch` is a guest's phone, with the phone's own controls. */
-export function EarlierPlayer({ channel, programme, onClose, touch }: { channel: { id: string; name: string }; programme: IptvProgramme; onClose: () => void; touch?: boolean }) {
-  const video = useRef<HTMLVideoElement>(null), close = useRef(onClose);
-  close.current = onClose;
+export const EarlierPlayer = ({ channel, programme, onClose, touch }: { channel: { id: string; name: string }; programme: IptvProgramme; onClose: () => void; touch?: boolean }) =>
+  <VideoPlayer id={channel.id + programme.startsAt} title={programme.title} from={channel.name} kind="programme" open={async () => ({ url: await openEarlier(channel.id, programme.startsAt) })} onClose={onClose} touch={touch} />;
+
+type Player = { id: string; title: string; /** Shown after the time. */ from?: string; kind: "programme" | "film"; open: () => Promise<{ url: string; at?: number }>; onClose: () => void; onPlace?: (seconds: number) => void; touch?: boolean };
+/** Full-screen video with remote control keys. `open` gives a playlist or a file, and is asked again when the address stops working. */
+export function VideoPlayer({ id, title, from, kind, open, onClose, onPlace, touch }: Player) {
+  const video = useRef<HTMLVideoElement>(null), close = useRef(onClose), ask = useRef(open), place = useRef(onPlace);
+  close.current = onClose; ask.current = open; place.current = onPlace;
   const [state, setState] = useState<"opening" | "playing" | "paused" | "ended">("opening"), [problem, setProblem] = useState("");
   const [at, setAt] = useState({ now: 0, end: 0 }), [banner, setBanner] = useState(true), [attempt, setAttempt] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(), left = useRef(0);
@@ -27,16 +32,18 @@ export function EarlierPlayer({ channel, programme, onClose, touch }: { channel:
       hls?.destroy(); hls = null;
       // Once by itself, with a new ticket and from the same place.
       if (!second && !error) { second = true; void load(); return; }
-      setProblem(error?.message || "This programme can’t be played right now.");
+      setProblem(error?.message || `This ${kind} can’t be played right now.`);
     };
     const load = async () => {
       try {
-        const url = await openEarlier(channel.id, programme.startsAt);
+        const { url, at } = await ask.current();
         if (!on) return;
+        if (!left.current && at) left.current = at;
+        const resume = () => { if (left.current > 1) v.currentTime = left.current; void v.play?.()?.catch(() => {}); };
+        if (kind === "film") { v.src = url; v.addEventListener("loadedmetadata", resume, { once: true }); return; }
         const native = v.canPlayType("application/vnd.apple.mpegurl");
         const Hls = native !== "probably" && typeof MediaSource !== "undefined" ? await import("hls.js").then((m) => m.default).catch(() => null) : null;
         if (!on) return;
-        const resume = () => { if (left.current > 1) v.currentTime = left.current; void v.play?.()?.catch(() => {}); };
         if (Hls?.isSupported()) {
           const h = new Hls({ startPosition: left.current });
           hls = h;
@@ -52,11 +59,17 @@ export function EarlierPlayer({ channel, programme, onClose, touch }: { channel:
     };
     const onError = () => failed();
     const onTime = () => { left.current = v.currentTime; const s = v.seekable; setAt({ now: v.currentTime, end: s?.length ? s.end(s.length - 1) : 0 }); if (v.currentTime > 60) second = false; };
-    const listen = { playing: () => { setState("playing"); show(); }, pause: () => { if (!v.ended) setState("paused"); }, ended: () => setState("ended"), error: onError, timeupdate: onTime };
+    const listen = { playing: () => { setState("playing"); show(); }, pause: () => { if (!v.ended) setState("paused"); }, ended: () => { left.current = 0; place.current?.(0); setState("ended"); }, error: onError, timeupdate: onTime };
     for (const [name, f] of Object.entries(listen)) v.addEventListener(name, f);
     void load();
     return () => { on = false; for (const [name, f] of Object.entries(listen)) v.removeEventListener(name, f); hls?.destroy(); v.removeAttribute("src"); v.load?.(); clearTimeout(timer.current); };
-  }, [channel.id, programme.startsAt, attempt]);
+  }, [id, kind, attempt]);
+  // Where the guest is, now and then, and when they leave.
+  useEffect(() => {
+    const tell = () => { if (left.current > 1) place.current?.(Math.floor(left.current)); };
+    const timer = setInterval(tell, 30_000);
+    return () => { clearInterval(timer); tell(); };
+  }, [id]);
 
   const key = useRef<(name: string) => boolean>(() => false);
   key.current = (name) => {
@@ -85,15 +98,15 @@ export function EarlierPlayer({ channel, programme, onClose, touch }: { channel:
   }, [touch]);
 
   const bar = !touch && (banner || state !== "playing" || !!problem);
-  return <div className="earlier" data-touch={touch || undefined} role="dialog" aria-label={"Earlier programme, " + programme.title}>
+  return <div className="earlier" data-touch={touch || undefined} role="dialog" aria-label={(kind === "film" ? "Film, " : "Earlier programme, ") + title}>
     <video ref={video} controls={touch} playsInline />
-    {touch && <div className="earlier__top"><strong>{programme.title}</strong><button type="button" onClick={onClose}>Close</button></div>}
+    {touch && <div className="earlier__top"><strong>{title}</strong><button type="button" onClick={onClose}>Close</button></div>}
     {touch && problem && <p role="alert">{problem}</p>}
     {bar && <div className="earlier__bar" role="status">
-      <strong>{programme.title}</strong>
-      {problem ? <span>{problem} Press OK to try again, or Back to leave.</span> : state === "opening" ? <span>Opening…</span> : state === "ended" ? <span>That was the end. Press Back to return to the guide.</span> : <>
+      <strong>{title}</strong>
+      {problem ? <span>{problem} Press OK to try again, or Back to leave.</span> : state === "opening" ? <span>Opening…</span> : state === "ended" ? <span>That was the end. Press Back to return{kind === "film" ? "" : " to the guide"}.</span> : <>
         <progress value={at.now} max={at.end || 1} aria-label="Position" />
-        <span>{state === "paused" ? "Paused, " : ""}{time(at.now)} of {time(at.end)}, {channel.name}</span>
+        <span>{state === "paused" ? "Paused, " : ""}{time(at.now)} of {time(at.end)}{from ? ", " + from : ""}</span>
         <small>{state === "paused" ? "OK to play" : "OK to pause"}. Left and right skip 30 seconds, up and down skip 5 minutes.</small></>}
     </div>}
   </div>;

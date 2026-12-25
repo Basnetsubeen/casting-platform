@@ -1,5 +1,5 @@
 // Copy of the payload shapes in backend/src/tv (resolve.ts, schema.ts, store.ts); dates arrive as ISO strings.
-export type TileType = "cast" | "menus" | "services" | "events" | "page" | "gallery" | "wifi" | "weather" | "videos" | "music" | "documents" | "iptv" | "guest-services";
+export type TileType = "cast" | "menus" | "services" | "events" | "page" | "gallery" | "wifi" | "weather" | "videos" | "music" | "documents" | "iptv" | "guest-services" | "films";
 
 export type ThemeJson = {
   scene?: "auto" | "day" | "dusk" | "plain";

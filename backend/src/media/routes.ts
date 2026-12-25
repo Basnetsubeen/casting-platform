@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { rename, rm, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
@@ -54,7 +54,26 @@ export function parseRange(header: string | undefined, size: number): { start: n
   return { start, end: Math.min(end, size - 1) };
 }
 
-export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; castSlides?:()=>Promise<{url:string}[]>; screens?: () => Promise<{ name: string; ids: string[] }[]> }) {
+/** Sends an uploaded file, whole or the part a player asks for. */
+export async function sendFile(req: FastifyRequest, reply: FastifyReply, dir: string, item: { id: string; mime: string }, cache: string) {
+  const path = join(dir, `${item.id}.${EXT[item.mime]}`);
+  const size = await stat(path).then((s) => s.size, () => null);
+  if (size === null) throw new NotFound("Not found");
+  reply.headers({
+    "Content-Type": item.mime,
+    "Accept-Ranges": "bytes",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+    "Cache-Control": cache,
+  });
+  const range = parseRange(req.headers.range, size);
+  if (range === "unsatisfiable") return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+  const { start, end } = range ?? { start: 0, end: size - 1 };
+  if (range) reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
+  return reply.header("Content-Length", end - start + 1).send(createReadStream(path, { start, end }));
+}
+
+export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; castSlides?:()=>Promise<{url:string}[]>; screens?: () => Promise<{ name: string; ids: string[] }[]>; films?: () => Promise<{ title: string; mediaId: string; posterId: string | null }[]> }) {
   // Own plugin scope, so the octet-stream parser and error handler don't reach other routes.
   app.register(async (app) => {
     const { dir } = opts;
@@ -66,6 +85,7 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; c
       if(target.kind==="item" && opts.castSlides && (await opts.castSlides()).some(s=>s.url==="/media/files/"+target.id))
         lines.push("Casting page");
       if (target.kind === "item") for (const s of (await opts.screens?.()) ?? []) if (s.ids.includes(target.id)) lines.push(`Lobby show "${s.name}"`);
+      if (target.kind === "item") for (const f of (await opts.films?.()) ?? []) if (f.mediaId === target.id || f.posterId === target.id) lines.push(`Film "${f.title}"`);
       return lines;
     };
     const inUse = (reply: FastifyReply, lines: string[]) => reply.code(409).send({ message: "Still in use: " + lines.join("; "), usedBy: lines });
@@ -74,6 +94,8 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; c
       const items = new Map((await app.media.items()).map((i) => [i.id, i]));
       const fits = ids.every((i) => items.get(i)?.uploaded && items.get(i)?.type === kind);
       if (!fits) return kind === "VIDEO" ? "Only uploaded videos can go in a video playlist" : "Only uploaded music can go in a music playlist";
+      const film = (await opts.films?.())?.find((f) => ids.includes(f.mediaId));
+      if (film) return `“${film.title}” is a film guests rent, so it can’t be in a free playlist`;
       return null;
     };
 
@@ -198,21 +220,9 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; c
     app.get("/media/files/:id", async (req, reply) => {
       const item = await app.media.item(id(req));
       if (!item?.isActive || !item.uploaded || !item.mime || !EXT[item.mime]) throw new NotFound("Not found");
-      const path = fileOf(item.id, item.mime);
-      const size = await stat(path).then((s) => s.size, () => null);
-      if (size === null) throw new NotFound("Not found");
-      reply.headers({
-        "Content-Type": item.mime,
-        "Accept-Ranges": "bytes",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox",
-        "Cache-Control": "public, max-age=3600",
-      });
-      const range = parseRange(req.headers.range, size);
-      if (range === "unsatisfiable") return reply.code(416).header("Content-Range", `bytes */${size}`).send();
-      const { start, end } = range ?? { start: 0, end: size - 1 };
-      if (range) reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
-      return reply.header("Content-Length", end - start + 1).send(createReadStream(path, { start, end }));
+      // A film for rent is only served to a TV that has rented it.
+      if ((await opts.films?.())?.some((f) => f.mediaId === item.id)) throw new NotFound("Not found");
+      return sendFile(req, reply, dir, { id: item.id, mime: item.mime }, "public, max-age=3600");
     });
   });
 }

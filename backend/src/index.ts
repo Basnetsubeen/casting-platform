@@ -97,6 +97,7 @@ import { registerIptvGuide } from "./iptv/guide.js";
 import { registerIptvPlayback, IptvPlaybackDiagnostics } from "./iptv/playback.js";
 import { registerIptvExport } from "./iptv/export.js";
 import { registerChannelPackages } from "./iptv/packages.js";
+import { filmFiles, registerFilms } from "./films.js";
 import { ChannelViewing, registerChannelViewing } from "./iptv/viewing.js";
 import { registerHeadend } from "./iptv/headend.js";
 import { registerIptvHls } from "./iptv/hls-routes.js";
@@ -440,16 +441,17 @@ registerTvPairing(app, prisma);
 registerTvRoom(app, prisma, currency, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
 registerGuestStaffRoutes(app, prisma);
 registerGuestMessages(app, prisma);
-registerOrders(app, prisma, async () => {
+const money = async () => {
   const [{ adapter }, code] = await Promise.all([app.pmsStore.settings(), currency()]);
   return { currency: code, posts: adapter === "fias" || adapter === "ohip" };
-});
+};
+registerOrders(app, prisma, money);
 
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
 app.decorate("media", new PrismaMediaStore(prisma));
 app.decorate("uploads", new Uploads(MEDIA_DIR));
-registerMediaRoutes(app, { dir: MEDIA_DIR, castSlides: async ()=>(await readCastProgram(prisma)).slides, screens: () => showMedia(prisma) });
+registerMediaRoutes(app, { dir: MEDIA_DIR, castSlides: async ()=>(await readCastProgram(prisma)).slides, screens: () => showMedia(prisma), films: () => filmFiles(prisma) });
 const iptvHealth = new ProbeHealth({
   socketPath: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock",
   url: process.env.IPTV_PROBE_URL || undefined,
@@ -481,7 +483,7 @@ const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 hlsRoutes.catchUp.start(app);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
 registerIptvExport(app, prisma);
-registerChannelPackages(app, prisma);
+registerFilms(app, prisma, { dir: MEDIA_DIR, money, pin: registerChannelPackages(app, prisma) }).start();
 registerHeadend(app, prisma, headendService, () => void iptvHealth.refreshTargets().catch(() => {})).start();
 const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
 registerLogExport(app, prisma, async (path) => {

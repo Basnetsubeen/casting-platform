@@ -131,7 +131,7 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
     const since = new Date(Date.now() - parsed.data.days * DAY);
     const [areas, sessions, all, plans, { currency }] = await Promise.all([
       app.wifi.areas(), app.wifi.listSessions({ since, limit: 100_000 }), app.wifi.charges({ since, limit: 100_000 }), app.wifi.listPlans(), portalSettings(app)]);
-    const charges = all.filter((c) => c.kind !== "ORDER");
+    const charges = all.filter((c) => (c.kind ?? "WIFI") === "WIFI");
     // Money in another currency, from before the hotel changed it, can't be added up with the rest.
     const paid = charges.filter((c) => PAID.includes(c.state) && c.currency === currency);
     const count = (ss: typeof sessions, cs: typeof paid) => ({ signIns: ss.length, devices: new Set(ss.map((s) => s.mac)).size, purchases: cs.length, cents: cs.reduce((n, c) => n + c.amountCents, 0) });

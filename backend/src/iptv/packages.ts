@@ -60,7 +60,10 @@ export const tvRules = (db: PrismaClient, req: FastifyRequest) => {
   return channelRules(db, { room: text(q.room), tv: text(q.tv), unlock: req.headers["x-live-unlock"] });
 };
 
-export function registerChannelPackages(app: FastifyInstance, db: PrismaClient) {
+/** The hotel's one TV PIN, for channels and films. `check` answers null when it is right. */
+export type PinCheck = { isSet(): Promise<boolean>; check(ip: string, pin: string): Promise<{ status: number; message: string } | null> };
+
+export function registerChannelPackages(app: FastifyInstance, db: PrismaClient): PinCheck {
   const can = { onRequest: requirePermission("content.manage"), preHandler: requirePermission("content.manage") };
   const view = async () => {
     const [p, classes, rows] = await Promise.all([read(db), db.tvClass.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, isDefault: true } }), db.iptvChannel.findMany({ select: { category: true } })]);
@@ -84,21 +87,27 @@ export function registerChannelPackages(app: FastifyInstance, db: PrismaClient) 
   });
 
   const tries = new AttemptLimiter(5, 15 * 60_000), checking = new Set<string>();
+  const pin: PinCheck = {
+    isSet: async () => !!(await read(db)).pinHash,
+    async check(ip, value) {
+      // One check at a time for each TV, so tries sent together can't slip past the limit.
+      if (tries.blocked(ip) || checking.has(ip)) return { status: 429, message: "Too many tries. Wait 15 minutes, or call reception." };
+      checking.add(ip);
+      try {
+        const { pinHash } = await read(db);
+        if (pinHash && (await verifyPassword(value, pinHash))) return null;
+        tries.fail(ip);
+        return { status: 403, message: "That PIN isn’t right. Reception can help." };
+      } finally { checking.delete(ip); }
+    },
+  };
   app.post("/api/iptv/unlock", { bodyLimit: 256 }, async (req, reply) => {
     if (fromGuestWifi(req.ip)) return reply.code(403).send({ message: "Live TV isn't available on guest Wi-Fi." });
     reply.header("Cache-Control", "no-store");
-    // One check at a time for each TV, so tries sent together can't slip past the limit.
-    if (tries.blocked(req.ip) || checking.has(req.ip)) return reply.code(429).send({ message: "Too many tries. Wait 15 minutes, or call reception." });
     const parsed = ask.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest("Enter the PIN.");
-    checking.add(req.ip);
-    try {
-      const { pinHash } = await read(db);
-      if (!pinHash || !(await verifyPassword(parsed.data.pin, pinHash))) {
-        tries.fail(req.ip);
-        return reply.code(403).send({ message: "That PIN isn’t right. Reception can help." });
-      }
-    } finally { checking.delete(req.ip); }
+    if (!parsed.success) return tries.blocked(req.ip) ? reply.code(429).send({ message: "Too many tries. Wait 15 minutes, or call reception." }) : reply.badRequest("Enter the PIN.");
+    const wrong = await pin.check(req.ip, parsed.data.pin);
+    if (wrong) return reply.code(wrong.status).send({ message: wrong.message });
     const row = await db.iptvChannel.findUnique({ where: { id: parsed.data.channelId }, select: { isActive: true, source: true, backupSource: true } });
     if (!row?.isActive) return reply.notFound();
     const now = Date.now(), token = randomUUID();
@@ -107,4 +116,5 @@ export function registerChannelPackages(app: FastifyInstance, db: PrismaClient) 
     unlocked.set(token, now + UNLOCK_MS);
     return { token, source: row.source, backupSource: row.backupSource };
   });
+  return pin;
 }

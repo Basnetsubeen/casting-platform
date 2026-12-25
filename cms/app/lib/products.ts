@@ -54,6 +54,7 @@ export const PRODUCTS: Product[] = [
         { id: "themes", label: "Themes", note: "Colours, fonts and tile style shared by classes.", perm: CONTENT, words: "colour font branding" },
       ] },
       { label: "Guest content", pages: [
+        { id: "films", label: "Films", note: "Films guests rent on the TV and pay for on the room bill.", perm: CONTENT, words: "vod video on demand movies movie rental pay per view ppv cinema rent" },
         { id: "announcements", label: "Announcements", note: "Messages shown on every TV.", perm: CONTENT, words: "message alert ticker" },
         { id: "menus", label: "Hotel menus", note: "Dining and in-room menus for TVs and phones.", perm: CONTENT, words: "food restaurant dining" },
         { id: "services", label: "Hotel services", note: "Concierge and amenity details shown to guests.", perm: CONTENT, words: "directory amenities concierge" },
@@ -103,7 +104,7 @@ export const PRODUCTS: Product[] = [
         { id: "events", label: "Meetings and events", note: "A week of conferences and parties. Each gets its own Wi-Fi that opens and closes with it.", perm: GUESTS, words: "conference meeting room calendar booking function diary banquet poster" },
       ] },
       { label: "Billing", pages: [
-        { id: "charges", label: "Room charges", note: "Wi-Fi and room orders, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
+        { id: "charges", label: "Room charges", note: "Wi-Fi, room orders and films, and whether they reached the guest’s bill.", perm: GUESTS, words: "pms folio invoice payment posting purchase" },
         { id: "promotions", label: "Promotions", note: "Codes that lower the price of a plan.", perm: [GUESTS, NET], words: "discount coupon promo" },
       ] },
       { label: "Guest devices", pages: [

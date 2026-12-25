@@ -360,6 +360,7 @@ const descriptions = {
   gallery: "Explore the photo gallery",
   iptv: "Browse TV and radio channels",
   "guest-services": "Requests, wake-up call and feedback",
+  films: "Rent a film for tonight",
 };
 
 function Sunrise() {
