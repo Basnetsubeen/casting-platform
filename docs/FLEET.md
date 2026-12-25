@@ -125,6 +125,19 @@ Every hub sign-in needs a 6-digit code from an authenticator app, after the pass
 - Changing a password ends that account's other sessions.
 - Hotel consoles do not ask for codes.
 
+### Passkeys
+
+A passkey signs in with a fingerprint, a face or a security key instead of a code. A fake sign-in page can ask for a password and a code and use both. It can't use a passkey, because the browser ties it to the hub's address.
+
+1. Open the account menu, then **Passkeys**, then **Add a passkey**. Enter a code from the authenticator app to confirm.
+2. Sign out and sign in with it once.
+3. Press **Stop accepting codes**. Until then, a fake page could still ask for a code. Recovery codes keep working, so keep them safe or add a second passkey.
+
+- The hub must use https and its usual name. Passkeys don't work on an IP address or after the name changes.
+- **Users** shows who has a passkey. **Reset authenticator** removes passkeys too.
+- The two recovery operators keep their second step on the fleet host and can't use passkeys here.
+- Migrate the hub's database first.
+
 ### Site staff
 
 Hotel staff can sign in to the hub and see only their own hotels.

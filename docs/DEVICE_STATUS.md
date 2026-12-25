@@ -4,13 +4,14 @@ How to tell what the appliance is doing, and how to fix it when you are standing
 
 ## The status light
 
-**Steady green means everything was checked and works.** Anything that blinks needs a look. More flashes mean more urgent.
+**Steady green means everything was checked and works.** Anything else that blinks needs a look, except on a spare device. More flashes mean more urgent.
 
 | Light | Meaning | What to do |
 |---|---|---|
 | Green, steady | Healthy | Nothing |
 | White, slow blink | Starting | Wait up to ten minutes |
 | Blue, slow blink | An update or network change is being tried | Don't unplug it |
+| Blue, long on and short off | This is the [spare device](SITE_CONTINUITY.md#a-spare-device), and it is ready | Nothing |
 | Amber, 1 flash | Needs attention. Guests can carry on | Fix it when you can |
 | Red, 2 flashes | No internet | Check the provider's modem and port 1 |
 | Red, 3 flashes | Something guests use has stopped | Open **Device and ports** or the console menu |

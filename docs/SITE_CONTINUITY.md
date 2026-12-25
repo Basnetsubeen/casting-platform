@@ -53,11 +53,38 @@ The second run used two separate 34 GiB raw disk files with two-of-two writes on
 
 ## A spare device
 
-There is no automatic takeover between two separate devices yet. Two devices that both think they are in charge would hand out the same addresses and take a whole hotel offline, so it won't be offered until it has been tested on two complete devices.
+Two devices can serve one hotel. One works. The other keeps a live copy, stays silent, and takes over by itself when the first one stops. **Don't rely on it yet: it has been tested on two simulated devices, not on two real ones.**
 
-What works today: keep a spare with the same port map and release, and [restore the newest backup onto it](RUNNING_AND_TESTING.md#restore-onto-a-fresh-appliance). Since 25 December 2026 a backup also carries the settings and keys kept outside the database, so VPN links, security rules, the TV headend, the hotel system connection and paired Android TVs keep working. Swap the cables only after the first device is switched off. Changes and guest sign-ins since the last backup are lost.
+**Set it up in Network, Spare device:**
 
-Before automatic takeover can be offered it needs: a cable between the two and a second check over the hotel network, live copying of the database, a rule for which one yields after a break in the cable, and a drill on two real devices.
+1. Use two devices with the same ports and the same release.
+2. Set an unused port to **Spare device** under **Interfaces and IPs**, and apply the change.
+3. Run one cable straight from that port to the same port on the second device, with no switch between. Connect the second device's other cables like the first one's.
+4. Press **Make pairing key**, then enter the key on the second device. **This replaces everything on the second device.**
+
+The page then shows which device works, how fresh the copy is and what happened before. The [status light](DEVICE_STATUS.md#the-status-light) of the spare is mostly blue.
+
+| What happens | Result in the drill |
+|---|---|
+| The working device loses power | The spare serves after about 5 seconds |
+| It freezes | The spare serves after about 23 seconds. It was offline for 3 of them |
+| It is shut down properly | About 1.4 seconds offline |
+| Its hotel cables are out for 5 seconds | Handed over, 0.2 seconds offline |
+| Someone presses **Switch now** | About 2 seconds offline |
+| Only the cable between the two breaks | Nothing changes. The copy gets older and the page says so |
+| Both ways of hearing each other break, one after the other | Nothing changes by itself. A person decides, because two working gateways would take the whole hotel offline |
+
+Know these limits:
+
+- Open connections drop when the spare takes over. A call or download starts again. An internet address from the provider's DHCP can change.
+- The last moment before a power cut can be missing, because the copy follows a fraction of a second behind.
+- After a power cut to both, the one that served last serves again. If only the older one comes back, it waits five minutes and then serves older data.
+- Update both devices in the same visit. They don't copy between different releases.
+- Everything between the two is encrypted, and only the paired device is answered.
+
+Without a second device, keep a spare on the shelf with the same port map and release, and [restore the newest backup onto it](RUNNING_AND_TESTING.md#restore-onto-a-fresh-appliance). A backup also carries the settings and keys kept outside the database. Swap the cables only after the first device is switched off. Changes and guest sign-ins since the last backup are lost.
+
+To repeat the drill: `python3 os-image/tests/pair/drill.py`. It needs Docker and about 1.5 GB of free memory.
 
 ## Fleet licenses
 
