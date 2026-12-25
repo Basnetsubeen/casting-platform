@@ -39,7 +39,7 @@ export async function readHours(db: PrismaClient, src: Readings, zone: string, f
   const value = (k: string) => { const v = Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`); return Prisma.sql`${Prisma.raw(src.counted || k === "score" || k === "delay" || k === "rating" ? "avg" : "sum")}(${v})::float8 AS ${Prisma.raw(`"${k}"`)}`; };
   const top = (k: string) => Prisma.sql`max(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Top"`)}`;
   const total = (k: string) => Prisma.sql`sum(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Sum"`)}`;
-  // The hub keeps one reading in twelve, so it can't add up threats, and a peak is the busiest hour of all hotels together.
+  // The hub's hours held one reading in twelve until 2026-12-26, so a month there can't add up threats yet, and a peak is the busiest hour of all hotels together.
   const cols = [...src.names.map(value), ...(src.counted ? [top("casting"), top("guests"), total("threats"), total("blocked")] : [])];
   return db.$queryRaw<Hour[]>`SELECT date_trunc('hour',s.at) AS at, to_char(date_trunc('hour',s.at) AT TIME ZONE 'UTC' AT TIME ZONE ${zone},'YYYY-MM-DD') AS day, count(*)::int AS n, ${Prisma.join(cols)}
     FROM ${src.rows} s WHERE s.at>=${from} AND s.at<${to} GROUP BY 1,2 ORDER BY 1`;

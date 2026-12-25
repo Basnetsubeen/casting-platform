@@ -18,7 +18,7 @@ describe.skipIf(!url)("devices across hotels", () => {
     await hotel("a", "R" + tag, now); await hotel("b", "S" + tag, now); await hotel("c", "S" + tag, new Date(+now - 3_600_000));
     await db.fleetHotel.create({ data: { id: tag + "empty", name: "Never reported", region: "R" + tag } });
   });
-  afterAll(async () => { await db.fleetHotel.deleteMany({ where: { id: { startsWith: tag } } }); await ctx.app.close(); await db.$disconnect(); });
+  afterAll(async () => { await db.fleetFirmware.deleteMany({ where: { model: { endsWith: tag } } }); await db.fleetHotel.deleteMany({ where: { id: { startsWith: tag } } }); await ctx.app.close(); await db.$disconnect(); });
 
   it("finds devices in every hotel, faults first, and never trusts a hotel that went quiet", async () => {
     const all = (await get({ q: tag })).json();
@@ -28,9 +28,22 @@ describe.skipIf(!url)("devices across hotels", () => {
   });
   it("shows which versions a model runs, and filters by them", async () => {
     const { models } = (await get({ q: tag, kind: "tv" })).json();
-    expect(models).toEqual([{ model: "LG 55" + tag, firmware: "1.0", devices: 3, hotels: 3, faults: 0 }, { model: "LG 55" + tag, firmware: "2.0", devices: 3, hotels: 3, faults: 2 }]);
+    expect(models).toEqual([{ model: "LG 55" + tag, firmware: "1.0", devices: 3, hotels: 3, faults: 0, target: null }, { model: "LG 55" + tag, firmware: "2.0", devices: 3, hotels: 3, faults: 2, target: null }]);
     expect((await get({ q: tag, model: "LG 55" + tag, firmware: "2.0", status: "offline" })).json().total).toBe(2);
     expect((await get({ q: tag, region: "R" + tag })).json().total).toBe(3);
+  });
+  it("finds devices that are not on the version chosen for their model", async () => {
+    const model = "LG 55" + tag, put = (payload: object, headers = admin) => ctx.app.inject({ method: "PUT", url: "/api/fleet/firmware", headers, payload });
+    expect((await put({ model, version: "2.0" }, bearer((await ctx.tokenFor("VIEWER")).token))).statusCode).toBe(403);
+    expect((await put({ model, version: "" })).statusCode).toBe(400);
+    expect((await put({ model, version: "2.0" })).statusCode).toBe(200);
+    const all = (await get({ q: tag })).json(), off = (await get({ q: tag, off: "1" })).json();
+    // A device that doesn't report its version can't be judged.
+    expect([all.off, all.total, off.total]).toEqual([3, 9, 3]);
+    expect(off.rows.every((r: { firmware: string; target: string }) => r.firmware === "1.0" && r.target === "2.0")).toBe(true);
+    expect(all.models[0].target).toBe("2.0");
+    await put({ model, version: null });
+    expect((await get({ q: tag, off: "1" })).json().total).toBe(0);
   });
   it("shows a limited account only its own hotels, and refuses bad filters and guests", async () => {
     const { token, user } = await ctx.tokenFor("VIEWER");

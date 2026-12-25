@@ -13,6 +13,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
   [/^\/network\/gateway\/lines$/, "Tested an internet line, or changed its nightly test"],
   [/^\/fleet\/alert-rules\/[^/]+\/test$/, "Sent a test alert"], [/^\/fleet\/alert-rules\/[^/]+\/delete$/, "Deleted an alert rule"], [/^\/fleet\/alert-rules/, "Saved an alert rule"],
+  [/^\/fleet\/firmware$/, "Chose the version a TV or Chromecast model should run"],
   [/^\/fleet\/standards\/all$/, "Changed the standards for every hotel"], [/^\/fleet\/standards\//, "Changed the standards for a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units\/[^/]+\/delete$/, "Deleted a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/units\/[^/]+$/, "Renamed or moved a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units$/, "Added a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/move$/, "Moved hotels in the organisation"],

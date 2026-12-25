@@ -123,7 +123,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     reply.header("cache-control", "no-store");
   });
   registerDirectory(app,db,guard(false));
-  registerDevices(app, db, guard(false));
+  registerDevices(app, db, guard(false), guard(true));
   registerUnits(app, db, guard(true));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`

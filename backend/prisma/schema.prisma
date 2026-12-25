@@ -867,6 +867,14 @@ model FleetStandard {
   updatedAt DateTime
 }
 
+/// The version administrators want a TV or Chromecast model to run, by maker and model as hotels report them.
+model FleetFirmware {
+  model     String   @id
+  version   String
+  updatedBy String
+  updatedAt DateTime
+}
+
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
   /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.
