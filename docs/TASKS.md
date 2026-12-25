@@ -5,7 +5,8 @@ Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 ## Waiting to merge
 
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
-- [ ] `lag-igmp`: joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image
+- [ ] `lag-igmp` (PR #33): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
+- [ ] `deep-platform` (on top of `lag-igmp`): [incidents, categories, threat lists, hidden data and floods](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), lines chosen by quality, [earlier programmes](CONSOLE.md#earlier-programmes), [an emergency message](CONSOLE.md#emergency-message), and [casting quality and tests](CONSOLE.md#casting-quality-and-tests). No migration. Needs a new appliance image
 
 PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
@@ -84,7 +85,9 @@ PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Try the PIN pad with real LG, Samsung and Android TV remotes
 - [x] Pause and go back in live TV (`advanced-platform`), tried with FFmpeg and Chrome
 - [ ] Try pausing with real Samsung and Android TV remotes, and measure memory with 16 busy channels
-- [ ] Watch yesterday's programmes (needs recording to disk and the broadcaster's permission)
+- [x] Watch earlier programmes and start again (`deep-platform`), tried with FFmpeg and Chrome
+- [ ] Try earlier programmes on real LG, Samsung and Android TVs
+- [ ] Try the emergency message on real TVs, with a real fire panel relay
 - [ ] Order from a real room TV and iPad, and post the charge to a real property system
 - [ ] Pair a real lobby screen
 - [ ] Paid films, SMS, kitchen printers and card payments
@@ -93,6 +96,9 @@ PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test
 
 - [ ] An appliance image built from `console-design`, which adds DVBlast and two services
 - [ ] Casting rules, volume and the live wall on real Chromecasts. They were tested against 120 pretend ones over the real protocol
+- [ ] Casting tests on real Chromecasts, and whether they switch each TV on
+- [ ] Room Wi-Fi passwords on real access points
+- [ ] Lines chosen by quality on two real internet lines
 - [ ] Real room TVs and iPads
 - [x] An image built from `security-hardening` (`c2a6b28`) passed all 45 emulator boot checks on 2026-12-23, plus 12 checks of attacks from its guest port. The emulator had 1.5 GB of memory and no real network hardware
 - [x] Images built from `main` passed the same 57 checks on 2026-12-23, at `48b42ab` (PRs #1 to #20) and `71f2421` (PRs #1 to #22). The second also passed a check that a hotel website saves, refuses unsafe addresses and reaches a guest device. Its emulator had 1.25 GB of memory
@@ -128,6 +134,10 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] [Joined network ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp) (`lag-igmp`)
 - [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [ ] Passpoint sign-in
+- [ ] 802.1X sign-in, and WPA3 for room passwords
+- [ ] A spare device that takes over by itself
+- [ ] OSPF and BGP, IPv6, and PPPoE internet lines
+- [ ] A sandbox for unknown files, connection scoring and custom signatures
 - [ ] Secure Boot on certified hardware
 
 ## Not started

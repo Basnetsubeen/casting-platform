@@ -8,11 +8,11 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 
 | Product | Pages |
 |---|---|
-| **Casting** | Live, Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
-| **TV and IPTV** | TVs, rooms, channels, channel packages, what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
-| **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), iPads, requests, wake-up calls, survey |
-| **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, room charges, promotions, guest devices, allowed devices, reports |
-| **Security** | Rating, policies, address lists, protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
+| **Casting** | Live, [quality and tests](#casting-quality-and-tests), Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
+| **TV and IPTV** | TVs, rooms, channels, channel packages, [earlier programmes](#earlier-programmes), what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
+| **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
+| **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
+| **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
 | **Network** | Live map, [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, test and capture, change history |
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
@@ -27,6 +27,14 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 **Casting → Live** shows every room and the app each Chromecast has open, within about a second. Staff can change the volume, mute or stop it. Titles and guests are never shown.
 
 **Casting → Rules** sets which apps guests may cast, a volume limit, quieter nights and how long an app may stay open. Groups of rooms can have rules of their own. A Chromecast can't refuse an app, so one that isn't allowed closes about a second after it opens. At checkout, whatever is still cast is closed.
+
+### Casting quality and tests
+
+**Casting → Quality and tests** scores each room out of 100 and says why: drops while a guest casts, weak Wi-Fi, slow answers, or the last test. Nothing known gives no score. A TV that is switched off never lowers it. When a quarter of the rooms drop together, no room is blamed, because the cause is shared.
+
+**Test casting now** opens a player, shows a dark, silent clip from this server and closes it. It never interrupts a guest. It can switch the TV on.
+
+**Test empty rooms by themselves** is off until you choose the hours. It tests three rooms at a time, leaves out rooms with a guest, a paired phone or anything playing, and stops for the day when five rooms in a row fail the same way. The automation **Repair Chromecasts that fail their test** can then restart them, at most every six hours each.
 
 ### What happened
 
@@ -108,6 +116,23 @@ Limits come from the plan, then the access code, then the device. The most speci
 Set **TV and IPTV → Channels → Streaming to TVs and phones → Pause and go back** to 5, 15 or 30 minutes. It starts switched off. It works on TVs that play through the appliance (Samsung and Android TV) and on phones. LG TVs tune the network stream themselves, so they can't pause.
 
 On a remote, OK pauses, left and right skip 30 seconds, and up returns to live. The minutes are kept in memory, without recording to disk. When memory runs short the oldest minutes go first, and a new channel always comes before going back. One HD channel at 8 Mbps needs about 900 MB for 15 minutes. All channels together get 3 GB at most, or 40% of the shared memory folder if that is less, so with many busy channels guests can go back less far than the setting says.
+
+### Earlier programmes
+
+**TV and IPTV → Channels → Earlier programmes** keeps chosen channels for 6 hours to 3 days. Guests open **Schedule** in Live TV to watch what they missed, or start the current programme again. It starts switched off.
+
+- Record only what your TV agreement allows.
+- A channel needs a programme guide and must play through the appliance. LG TVs, which tune the network stream themselves, play the recording through the appliance.
+- One channel at 5 Mbps needs about 53 GB a day. The oldest goes first, and a tenth of the disk is always left free.
+- Each recorded channel uses one of the channels streaming at once, all day.
+
+### Emergency message
+
+**Rooms and devices → Emergency message** replaces what every room TV, lobby screen and room iPad shows, with sound. Guests can’t close it. The page lists the rooms it did **not** reach, so staff know where to go first. **Start a drill** marks the screen as a drill and ends after 30 minutes. A message can hold six languages.
+
+A fire panel can start it. Under **Fire panel**, make a key and have a network relay send `POST /api/emergency/panel` with it.
+
+This never replaces the building’s alarm. A TV that is off or on another input can’t show it, and a Chromecast keeps playing on its own input. It can’t turn the volume up. Tried in browsers only, not on real TVs or with a real fire panel.
 
 ### Channel packages and the PIN
 

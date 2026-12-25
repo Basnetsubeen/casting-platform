@@ -6,7 +6,12 @@ App control and threat blocking for every network that reaches the internet thro
 
 | Feature | What it does |
 |---|---|
-| Block apps | Blocks chosen apps (43 in 10 groups) and up to 500 websites on one network. Other networks keep working |
+| Block apps | Blocks chosen apps (561) and up to 500 websites on one network. Other networks keep working |
+| Block categories | Blocks a whole kind of website, such as adult, games, torrents or AI, on one network. There are 21. **Always open** lists sites that stay reachable |
+| Incidents | Joins everything one device did into one story, with a score, how far it got and what to do. Staff close it with a note |
+| Threat lists | Up to 10 lists of harmful names and addresses from a provider or head office, fetched every six hours over HTTPS |
+| Hidden data in lookups | Finds devices that send data inside name lookups, or that look up many made-up names. When blocking is on, the receiving name is blocked for a day |
+| Floods | Limits new connections a second for each device, and for each visitor to a forwarded port |
 | Allow only | Lets a network use only the chosen apps and websites, plus the checks phones and computers make to confirm they are online |
 | Threats, report only | Lists attacks and devices that behave as if infected. Blocks nothing. Start here for a week |
 | Threats, block | Also stops traffic that matches a serious threat rule |
@@ -37,6 +42,13 @@ It needs no port of its own. The firewall sends the start of each internet conne
 - `security-engine` reads hostile traffic, so it runs as its own user with one network power. It runs only while a check is on.
 - Threat rules come from the [ET Open set](https://rules.emergingthreats.net/open/suricata-7.0.3/LICENSE) once a day over HTTPS. Only BSD-licensed rules are used. Rules that write files, run scripts or use address lists from other sources are left out.
 - The service monitor shows **Traffic security**. Off and starting show as unknown, never healthy.
+
+## Incidents, lists and hidden data
+
+- **Incidents.** Events from one device less than a day apart are one incident. The stages are named as in MITRE ATT&CK, from the signature itself where it says so. The score rises with the worst event, with anything that got out, and with each further stage. An incident that starts again after it was closed opens again.
+- **Threat lists.** There is no built-in list from another provider, because the free ones we checked limit commercial use. Check the terms of any list you add. Each list holds up to 200,000 entries. Hotel networks and ranges wider than 16 million addresses are never taken from one.
+- **Hidden data.** 60 long, different lookups under one name within five minutes count as hidden data. 15 made-up names within ten minutes count as a sign of infection. Names stay in memory for minutes and only the receiving name is kept.
+- **Categories.** The names come from the [v2fly list](https://github.com/v2fly/domain-list-community) (MIT licence), built into the release. They are updated only with a new release.
 
 ## SSL inspection
 
@@ -78,7 +90,8 @@ From public documentation only. No vendor firmware was taken apart.
 - VPNs, private DNS and Encrypted Client Hello hide names. **Hidden traffic** can be blocked, but that also breaks honest uses.
 - No product blocks every risk. This does not replace protection software on staff computers, such as Microsoft Defender, or a central log system such as Microsoft Sentinel. **Log export** can feed one. Delivery to a real TLS log server has not been tried.
 - Traffic between devices on the same network does not cross the gateway, so it is not seen.
-- Apps change their names. The list in `security-service/src/catalog.ts` needs upkeep.
+- Apps change their names. The lists in `security-service/src/catalog.ts` and `library.ts` need upkeep. A category covers known names only, so a new or rare website may not be in one.
+- There is no cloud sandbox that opens unknown files, no connection scoring and no protection program on staff computers. Leading firewalls sell these as cloud services.
 - New rules apply to new connections. A video that is already playing continues.
 - The daily rule download is protected by HTTPS, not by a separate signature.
 
@@ -88,6 +101,6 @@ From public documentation only. No vendor firmware was taken apart.
 cd security-service && npm test && npm run build && bash test/packets.sh
 ```
 
-`packets.sh` runs the real units on systemd in two containers and sends real traffic through them: TLS, QUIC, HTTP, hidden names, look-alike names, attacks, an engine crash, service restarts and automatic isolation. All 52 checks passed on 2026-12-23 with 26,754 threat rules. The engine used 719 MB.
+`packets.sh` runs the real units on systemd in two containers and sends real traffic through them: TLS, QUIC, HTTP, hidden names, look-alike names, attacks, an engine crash, service restarts and automatic isolation. All 52 checks passed on 2026-12-23 with 26,754 threat rules. The engine used 719 MB. On 2026-12-25 the longer set (`fence`, `apps`, `threats`, `tls`, `files` and `guard`) passed 150 checks. Speed was not measured again with the longer app list.
 
 `bash test/packets.sh speed` measures throughput, and `tls-speed` measures SSL inspection. Results and sizing are in [HARDWARE.md](HARDWARE.md).

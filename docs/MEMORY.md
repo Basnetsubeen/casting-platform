@@ -6,7 +6,8 @@ Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `lag-igmp` adds [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
+- Branch `deep-platform` (on top of `lag-igmp`) adds [security incidents, categories and lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), and [casting tests, earlier programmes and an emergency message](CONSOLE.md#casting-quality-and-tests). No migration. The hub and the hotels can be updated in any order except that hub standards with categories need the new hotels. Nothing was tried on real TVs, Chromecasts or access points.
+- Branch `lag-igmp` (PR #33) adds [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
 - PR #32 (`network-equipment`, merged) added [switches and access points, meetings and events, availability and scheduled reports](CONSOLE.md#switches-and-access-points), [availability across hotels](FLEET.md#availability-across-hotels) and a line per app. It adds the `net-snmp` package to `device-manager`. Migrate hotel databases first, and update the hub before the hotels.
 - PR #31 (`one-platform`, merged) joins the products: [one line of time, automations, a live network map](CONSOLE.md#what-happened), and a [security rating, policy review and 90 days of stored traffic](SECURITY_GATEWAY.md#rating-review-and-stored-traffic). Migrate hotel databases first, and update the hub before the hotels: an older hub refuses reports that carry a rating.
 - PR #28 (`console-design`, merged) rebuilt the console menu and added the [TV headend](HEADEND.md), service areas, sign-in page designer, room billing, [SSL inspection](SECURITY_GATEWAY.md#ssl-inspection), signatures, log export, and [orders, messages and lobby screens](GUEST_SERVICES.md). Two migrations. No appliance image has been built from it, and no real tuner has been connected.
@@ -67,6 +68,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
 - systemd-networkd 252 crashes on `SendOption=43`. Vendor data goes through `SendVendorOption`.
 - `network-config-service/test/enterprise.sh` and `dhcp-options.sh` check the generated rules against a real kernel in a container. Unit tests alone missed faults there.
+- Packages in a developer's home folder (`~/node_modules`) hide a missing dependency from `tsc`. Only a clean image build or CI shows it.
 - `next build` and `tsc` must not run at the same time in `cms`. The build rewrites types that `tsc` reads.
 - The console's site settings still hold a `modules` list. Nothing reads it, so its page was removed.
 - The hotel website (`websiteUrl` on the landing settings) opens on phones after TV pairing and after a new Wi-Fi sign-in. Migrate hotel databases before upgrading. A guest can pair without internet, so list the website under **Websites guests can open before sign-in** if guests pair before signing in.
@@ -98,7 +100,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Pages that refresh add a `v=` field to the address. A new GET route must not refuse unknown fields.
 - zod 4 times need seconds, and offsets need a colon (`+11:00`).
 
-- Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. `security-service/engine/Dockerfile` masks the units that do it.
+- Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. Intel databases then show as unhealthy and can't restart. Installing `qemu-user-static` in a privileged Debian container and registering `/usr/lib/binfmt.d/qemu-x86_64.conf` brings it back. `security-service/engine/Dockerfile` masks the units that do it.
 - Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
 - Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
 - Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
@@ -107,6 +109,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-25: Added incidents, website categories, threat lists, room Wi-Fi passwords, earlier programmes, the emergency message and casting tests.
 - 2026-12-25: Added switch monitoring, events, availability targets, scheduled reports and app line rules.
 - 2026-12-24: Merged PRs #28 to #30. Added the rating, timeline, automations, traffic history and live map.
 - 2026-12-24: Added the hub tree, standards, device search and alert rules, and hotel channel packages, line history and connected devices.
