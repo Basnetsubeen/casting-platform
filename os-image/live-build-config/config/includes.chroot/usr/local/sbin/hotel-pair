@@ -24,6 +24,7 @@ import shutil
 import signal
 import socket
 import socketserver
+import stat
 import struct
 import subprocess
 import sys
@@ -370,6 +371,9 @@ def must(*command, **options):
 def write(path, text, mode=0o600, group=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     data = text if isinstance(text, bytes) else text.encode()
+    # networkd resets a link whose file was touched, even when it says the same. The cable between the two is then deaf for seconds.
+    if path.is_file() and path.lstat().st_mode == stat.S_IFREG | mode and path.read_bytes() == data:
+        return
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".pair-", delete=False) as temp:
         temp.write(data)
         temp.flush()

@@ -289,6 +289,19 @@ class Setup(unittest.TestCase):
                 self.assertTrue(p.allowed(name), name)
             self.assertEqual(p.list_files(Path(root)), {})
 
+    def test_a_file_that_already_says_so_is_left_alone(self):
+        # networkd resets a link whose file was touched, and the cable between the two is deaf for seconds after that.
+        with tempfile.TemporaryDirectory() as folder:
+            path, same = Path(folder) / "x", lambda: path.stat().st_ino
+            p.write(path, "one", 0o644)
+            first = same()
+            p.write(path, "one", 0o644)
+            self.assertEqual(same(), first)
+            p.write(path, "one", 0o600)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            p.write(path, "two", 0o600)
+            self.assertEqual(path.read_text(), "two")
+
     def test_arp_question_and_answer(self):
         ask = p.arp(1, b"\2\0\0\0\0\1", "0.0.0.0", b"\0" * 6, "10.10.40.1")
         self.assertEqual(len(ask), 28)

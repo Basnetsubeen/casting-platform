@@ -3,7 +3,7 @@
 
   python3 os-image/tests/pair/drill.py                  every step
   python3 os-image/tests/pair/drill.py up               the named steps, on devices that stay up in between
-Steps: up power back switch cable frozen shutdown split attack remove down
+Steps: up unplugged power back switch cable frozen shutdown split attack remove down
 """
 import json, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -134,6 +134,20 @@ def up():
     check("the spare has a complete copy", until(lambda: protected("pair-a"), 90), f"{time.time() - start:.0f} seconds")
 
 
+def unplugged():
+    """Every hotel cable of the working device comes out. Only right after `up`: a device that has just taken over doesn't hand back for ten minutes."""
+    start = time.time()
+    for net in ("staff", "guest"):
+        wire("pair-a", net, "down")
+    check("hotel cables out: it hands over", until(lambda: serving("pair-b") and role("pair-a") == "spare", 25), f"{time.time() - start:.1f} seconds")
+    one_gateway(start, 10, "hotel cables out")
+    for net in ("staff", "guest"):
+        wire("pair-a", net, "up")
+    check("hotel cables back: protected again", until(lambda: protected("pair-b"), 90))
+    tell("pair-b", action="switch")
+    check("and switched back by hand", until(lambda: protected("pair-a"), 90))
+
+
 def power():
     n, _ = rows("pair-a")
     start = time.time()
@@ -259,7 +273,7 @@ def down():
     docker("volume", "rm", "pair-drill-images", check=False)
 
 
-STEPS = ["up", "power", "back", "switch", "cable", "frozen", "shutdown", "split", "attack", "remove", "down"]
+STEPS = ["up", "unplugged", "power", "back", "switch", "cable", "frozen", "shutdown", "split", "attack", "remove", "down"]
 steps = sys.argv[1:] or STEPS
 for step in steps:
     if step not in STEPS:

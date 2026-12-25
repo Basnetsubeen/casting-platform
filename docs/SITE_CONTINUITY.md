@@ -69,7 +69,7 @@ The page then shows which device works, how fresh the copy is and what happened 
 | The working device loses power | The spare serves after about 5 seconds |
 | It freezes | The spare serves after about 23 seconds. It was offline for 3 of them |
 | It is shut down properly | About 1.4 seconds offline |
-| Its hotel cables are out for 5 seconds | Handed over, 0.2 seconds offline |
+| All its hotel cables come out | About 7 seconds offline. It waits 5 of them, so a loose cable doesn't cause a switch |
 | Someone presses **Switch now** | About 2 seconds offline |
 | Only the cable between the two breaks | Nothing changes. The copy gets older and the page says so |
 | Both ways of hearing each other break, one after the other | Nothing changes by itself. A person decides, because two working gateways would take the whole hotel offline |
