@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "guard", "speed" or "tls-speed".
+# Runs inside a container started by ../packets.sh: "apps", "threats", "tls", "files", "fence", "guard", "own", "speed" or "tls-speed".
 T=/opt/security-service/test/packets; SOCK=/run/security-service/security.sock; FAILED=0
 api() { curl -s -m 20 --unix-socket $SOCK -X "$1" ${3:+-H content-type:application/json -d "$3"} "http://x$2"; }
 get() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
@@ -202,6 +202,37 @@ sleep 12; want "flood: the device recovers by itself" "$(page office https://www
 for _ in $(seq 70); do [ "$(get /events 'any(t["category"] == "Flood" for t in d["threats"])')" = True ] && break; sleep .5; done
 want "flood: it is reported" "$(get /events "[(t['device']['ip'], t['blocked']) for t in d['threats'] if t['category'] == 'Flood']")" "[('10.10.40.50', True)]"
 
+elif [ "$1" = own ]; then
+# The hotel's own signatures, and devices that do something they never did before.
+OWN='"own":[{"id":1,"name":"Old camera login","action":"block","rule":"alert http any any -> any any (msg:\"pasted\"; flow:to_server; http.uri; content:\"/camera\"; sid:7; rev:3;)"},{"id":2,"name":"Company chat","action":"watch","rule":"alert tcp any any -> any 6667 (flow:to_server,established; dsize:>0; sid:8;)"}]'
+want "a signature with a mistake is refused by name, with the reason" "$(api PUT /policy '{"own":[{"id":1,"name":"Good","action":"watch","rule":"alert tcp any any -> any 1 (flow:to_server;)"},{"id":2,"name":"Has a mistake","action":"watch","rule":"alert tcp any any -> any 2 (colour:red;)"}]}' | grep -o 'Has a mistake.*engine[^"]*' | head -c 150)" "Has a mistake” was refused by the inspection engine: unknown rule keyword 'colour'."
+want "and nothing was saved" "$(get /status 'len(d["policy"]["own"]), d["state"]')" "0 off"
+MAC=00:11:22:33:44:55; ip -n office link set e0 address $MAC; ip neigh flush all; ip -n office route replace default via 10.10.40.1
+# Eight days of ordinary use, as the service itself would have saved them.
+systemctl stop security-service; python3 - <<PY
+import json,time
+now=int(time.time()*1000); day=now//86400000
+json.dump({"$MAC":{"ip":"10.10.40.50","network":"port5","first":now-9*86400000,"last":now,"days":9,"day":day,"hour":now//3600000,"up":0,"top":5000000,"hosts":1,"services":{"tcp 443":day,"udp 53":day},"countries":{},"found":[day,0]}}, open("/var/lib/security-service/habits.json","w"))
+PY
+systemctl start security-service; sleep 2
+policy "{\"traffic\":true,\"habits\":true,$OWN}"; [ $FAILED = 0 ] || exit 1
+want "own signature blocks what it describes" "$(page guest http://www.example.org/camera/login)" 000
+want "and nothing else" "$(page guest http://www.example.org/)" 200
+ip netns exec net python3 -c "
+import socketserver
+class H(socketserver.BaseRequestHandler):
+    def handle(self):
+        while self.request.recv(65536): pass
+socketserver.ThreadingTCPServer(('0.0.0.0', 6667), H).serve_forever()" & sleep .5
+send() { ip netns exec $1 python3 -c "
+import socket,time
+s=socket.create_connection(('198.51.100.9', 6667), 5); s.sendall(b'x'*$2); time.sleep($3); s.close()"; }
+sleep 30; send office 150000000 1; send guest 150000000 0
+for _ in $(seq 80); do [ "$(get /events 'any(t["category"] == "Unusual" and "Sent" in t["title"] for t in d["threats"])')" = True ] && break; sleep .5; done
+want "own signature: reported under the hotel's name for it" "$(get /events "sorted({(t['title'], t['blocked']) for t in d['threats'] if t['category'] == 'Own signature'})")" "[('Company chat', False), ('Old camera login', True)]"
+want "a new service and a large upload stand out, on the hotel's own device only" "$(get /events "sorted({(t['device']['ip'], t['title'].split(',')[0].split(' ')[0]) for t in d['threats'] if t['category'] == 'Unusual'})")" "[('10.10.40.50', 'Sent'), ('10.10.40.50', 'Used')]"
+want "they become one incident" "$(get /incidents "[(i['device']['ip'], 'Exfiltration' in i['stages']) for i in d if i['device']['ip'] == '10.10.40.50']")" "[('10.10.40.50', True)]"
+want "the guest's device was never learned" "$(get /habits "[h['ip'] for h in d]")" "['10.10.40.50']"
 elif [ "$1" = files ]; then
 got() { : > /tmp/body; ip netns exec $1 curl -sk ${3:+--cacert /tmp/hotel.pem} -m 4 -o /tmp/body --connect-to ::198.51.100.9 "$2"; wc -c < /tmp/body | tr -d ' '; }
 policy '{"traffic":true,"files":{"port2":["programs"],"port5":["programs"]},"tls":{"networks":["port5"]}}'; STARTED=$(date +%s)

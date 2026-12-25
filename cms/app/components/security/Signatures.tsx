@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Panel, Table } from "../gateway/kit";
 import s from "../security.module.css";
-import { ACTIONS, Choice, Frame, useSecurity, type Action } from "./useSecurity";
+import OwnSignatures from "./OwnSignatures";
+import { ACTIONS, Choice, Frame, useSecurity, type Action, type Ready } from "./useSecurity";
 
 type Signature = { sid: number; title: string; category: string; severity: string; confidence: string; cve: string | null; action: Action; changed: boolean };
 type Found = { total: number; items: Signature[]; categories: { id: string; total: number; watch: number; block: number }[] };
@@ -34,8 +35,10 @@ export default function Signatures() {
       return to === "off" ? { signatures, ignored: [...ignored, sig.sid] } : { signatures: { ...signatures, [sig.sid]: to }, ignored };
     });
     const reset = (sig: Signature) => now((p) => { const { [sig.sid]: _, ...signatures } = p.signatures; return { signatures, ignored: p.ignored.filter((n) => n !== sig.sid) }; });
-    if (!status.rules.updated) return <Panel title="Signatures"><div className="empty">The threat rules arrive a few minutes after you turn on threat protection.</div></Panel>;
+    const mine = policy.own && <OwnSignatures use={use as Ready} />;
+    if (!status.rules.updated) return <>{mine}<Panel title="Signatures"><div className="empty">The threat rules arrive a few minutes after you turn on threat protection.</div></Panel></>;
     return <>
+      {mine}
       {policy.threats === "off" && <p className="notice" style={{ margin: 0 }}>Threat protection is off, so none of these are checked yet.</p>}
       <Panel title="Categories" note="“Automatic” follows the setting for harmful traffic and leaves out signatures that often raise false alarms.">
         <Table head={["Category", "Signatures", "Blocking", "Reporting", "Treat as"]} empty="Loading…">{status.categories.map((c) => {

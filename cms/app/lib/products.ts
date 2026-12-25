@@ -130,7 +130,8 @@ export const PRODUCTS: Product[] = [
       { label: "Threat protection", pages: [
         { id: "incidents", label: "Incidents", note: "What each suspicious device did, how far it got, and what to do about it.", perm: NET, words: "xdr mitre attack investigation case response timeline soc" },
         { id: "threats", label: "Protection", note: "Malware, attacks and phishing found in internet traffic.", perm: NET, words: "threat protection ids ips antivirus malware isolate quarantine dos ddos syn flood" },
-        { id: "signatures", label: "Signatures", note: "What each threat signature does, by category or one at a time.", perm: NET, words: "ids ips rules cve intrusion prevention" },
+        { id: "behaviour", label: "Device behaviour", note: "What hotel-owned devices usually do, and what doesn’t fit.", perm: NET, words: "ueba baseline anomaly learning unusual exfiltration upload zero day" },
+        { id: "signatures", label: "Signatures", note: "What each threat signature does, and signatures of your own.", perm: NET, words: "ids ips rules cve intrusion prevention custom suricata snort own" },
         { id: "lists", label: "Threat lists", note: "Harmful names and addresses from other providers, and lookups that hid data.", perm: NET, words: "external dynamic list edl feed ioc indicator blocklist dns tunnel sinkhole reputation" },
         { id: "files", label: "Downloads", note: "File types that can’t be downloaded on each network.", perm: NET, words: "file control antivirus exe zip block download" },
       ] },

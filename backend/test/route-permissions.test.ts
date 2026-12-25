@@ -32,6 +32,8 @@ const EXPECTED: Record<string, string> = {
   "GET /api/security/incidents": "network.manage",
   "PUT /api/security/incidents/:id": "network.manage",
   "DELETE /api/security/held/:name": "network.manage",
+  "GET /api/security/habits": "network.manage",
+  "DELETE /api/security/habits/:mac": "network.manage",
   "POST /api/security/rules/update": "network.manage",
   "GET /api/security/traffic": "network.manage",
   "GET /api/security/signatures": "network.manage",

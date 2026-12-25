@@ -46,6 +46,7 @@ rule-files:
   - apps.rules
   - threats.rules
   - files.rules
+  - own.rules
 classification-file: /opt/suricata/share/suricata/classification.config
 reference-config-file: /opt/suricata/share/suricata/reference.config
 stats:
@@ -61,7 +62,7 @@ outputs:
             payload: no
             packet: no
             metadata:
-              app-layer: ${policy.threats !== "off" || policy.lists.length > 0}
+              app-layer: ${policy.threats !== "off" || policy.lists.length > 0 || policy.own.length > 0}
               flow: false
               rule:
                 metadata: true

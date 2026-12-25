@@ -87,6 +87,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "security/vpn": page(() => import("../security/Vpn")),
   "security/threats": page(() => import("../SecurityPanel"), { view: "threats" }),
   "security/incidents": page(() => import("../security/Incidents")),
+  "security/behaviour": page(() => import("../security/Behaviour")),
   "security/lists": page(() => import("../security/Lists")),
   "security/signatures": page(() => import("../security/Signatures")),
   "security/files": page(() => import("../security/Signatures"), {}, "Files"),

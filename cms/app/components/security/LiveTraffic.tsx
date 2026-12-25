@@ -32,7 +32,7 @@ export default function LiveTraffic() {
       {t.error && <p className="notice notice-error" role="alert" style={{ margin: 0 }}>{t.error} These readings are old.</p>}
       <div className={s.bar}><label className="field"><span>Network</span><select className="input" value={net} onChange={(e) => setNet(e.target.value)}><option value="">All networks</option>{status.networks.map((n) => <option key={n.id} value={n.id}>{nameOf(n.id)}</option>)}</select></label>
         <span className="cx-hint">Measured {new Date(t.measured).toLocaleTimeString()}, every 30 seconds</span>
-        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void now(() => ({ traffic: false }))}>Stop measuring</button></div>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void now((p) => ({ traffic: false, ...(p.habits ? { habits: false } : {}) }))}>Stop measuring</button></div>
       <div className="kpis">
         {([["Download", speed(total("down")), "Now"], ["Upload", speed(total("up")), "Now"], ["Devices", total("devices").toLocaleString(), "Using the internet"], ["Connections", total("connections").toLocaleString(), "Open now"]]).map(([label, value, note]) =>
           <div key={label} className="kpi"><div className="kpi-label">{label}</div><div className="kpi-value">{value}</div><div className="kpi-note">{note}</div></div>)}</div>

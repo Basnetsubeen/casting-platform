@@ -7,8 +7,10 @@ import { APP_IDS, CATALOG, WEB_IDS } from "./catalog.js";
 import { DnsWatch } from "./dns-watch.js";
 import { engineConfig, EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
 import { FILE_SID, FILE_TYPES, fileRules } from "./files.js";
+import { Habits } from "./habits.js";
 import { incidentsOf, type Case } from "./incidents.js";
 import { Lists } from "./lists.js";
+import { engineSays, OWN_SID, ownRules, type Own } from "./own.js";
 import { mayOpen, networksOf, type Network, type PortEntry } from "./networks.js";
 import { Countries, countriesFile } from "./countries.js";
 import { nftRuleset } from "./nft.js";
@@ -95,6 +97,7 @@ export class Inspector {
   private readonly queues: number;
   readonly opener: Opener;
   private readonly flows: Traffic;
+  private readonly habits: Habits;
   private measuring = false;
   private unfollow: (() => void) | null = null;
   readonly countries: Countries;
@@ -120,6 +123,7 @@ export class Inspector {
     this.lookups = new DnsWatch(opts.now);
     this.safeSearch = new SafeSearch(opts.namesDir ?? path.join(opts.stateDir, "names"), opts.resolve ?? (async () => []), () => this.runner.run("systemctl", ["kill", "-s", "HUP", "dnsmasq"]));
     this.flows = new Traffic(runner, opts.now, (ip) => this.countries.of(ip));
+    this.habits = new Habits(opts.now);
     this.queues = Math.min(8, Math.max(1, Math.floor(opts.cpus / 2)));
   }
 
@@ -137,6 +141,7 @@ export class Inspector {
     await fs.mkdir(this.file("check"), { recursive: true });
     const text = await fs.readFile(this.file("state.json"), "utf8").catch(() => "{}");
     try { this.state = saved.parse(JSON.parse(text)); } catch { console.error("Saved security state could not be read. Starting with inspection off."); }
+    this.habits.load(JSON.parse(await fs.readFile(this.file("habits.json"), "utf8").catch(() => "{}").then((t) => { try { JSON.parse(t); return t; } catch { return "{}"; } })));
     await this.countries.start();
     await this.lists.start(this.state.policy.lists);
     await this.serial(() => this.apply());
@@ -194,6 +199,7 @@ export class Inspector {
         if (this.policy.traffic) await this.flows.start(); else this.flows.reset();
         this.measuring = this.policy.traffic;
       }
+      this.flows.learning = this.policy.habits;
       this.error = null;
     } catch (error) {
       this.error = (error as Error).message + ". The last working settings were kept.";
@@ -216,6 +222,7 @@ export class Inspector {
       "apps.rules": appRules(policy, this.networks, lists, held),
       "threats.rules": threats,
       "files.rules": fileRules(policy, this.networks),
+      "own.rules": ownRules(policy.own),
       env: `QUEUES=0:${this.queues - 1}\n`,
     };
     const changed: string[] = [];
@@ -224,7 +231,7 @@ export class Inspector {
     for (const name of changed) await fs.writeFile(path.join(check, name), next[name as keyof typeof next]);
     // The engine tests each changed file itself before anything live is replaced.
     const config = path.join(changed.includes("suricata.yaml") ? check : live, "suricata.yaml");
-    const rules = ["apps.rules", "threats.rules", "files.rules"].filter((name) => changed.includes(name));
+    const rules = ["apps.rules", "threats.rules", "files.rules", "own.rules"].filter((name) => changed.includes(name));
     for (const name of rules.length || !changed.length ? rules : ["apps.rules"])
       await this.must(ENGINE, ["-T", "-c", config, "-S", path.join(changed.includes(name) ? check : live, name)], 120_000);
     for (const name of changed) await fs.rename(path.join(check, name), path.join(live, name));
@@ -382,7 +389,28 @@ export class Inspector {
   traffic() { return { on: this.policy.traffic, ...this.flows.view(this.state.traffic) }; }
   trafficHours(after: number) { return { rows: this.policy.traffic ? this.flows.hours(this.state.traffic, after) : [] }; }
   /** Every 30 seconds while staff want traffic counted. */
-  async measure() { if (this.measuring) await this.flows.sample(this.state.traffic, this.networks); }
+  async measure() {
+    if (!this.measuring) return;
+    await this.flows.sample(this.state.traffic, this.networks);
+    if (!this.flows.learning) return;
+    const { uses, calls } = this.flows.taken();
+    if (!uses.length && !calls.length) return;
+    const macs = new Map((await this.neighbours()).flatMap((n) => (n.lladdr ? [[n.dst, n.lladdr] as const] : [])));
+    const found = this.habits.look(uses, calls, (ip) => { const mac = macs.get(ip), net = this.networks.find((n) => inside(ip, n.subnet)); return mac && net && mayOpen(net) ? { mac, network: net.id } : undefined; });
+    for (const { mac, ip, ...f } of found) this.record({ ...f, category: "Unusual", blocked: false, outgoing: true, device: { ip, mac } });
+  }
+  habitsOf() { return this.habits.view(); }
+  async forgetHabits(mac: string) { if (!this.habits.forget(mac)) throw new NotFound("Nothing is known about that device."); await this.saveHabits(); }
+  private async saveHabits() { if (this.habits.dirty) await this.write("habits.json", JSON.stringify(this.habits.save()), 0o600); }
+  /** The engine reads new signatures before they are saved, because one it refuses would hold up every later change. */
+  private async tryOwn(own: Own) {
+    const at = this.file("try");
+    await fs.mkdir(at, { recursive: true });
+    await fs.writeFile(path.join(at, "suricata.yaml"), engineConfig(this.networks, this.policy, this.file("engine"), this.opts.socket ?? EVENTS_SOCKET_DEFAULT));
+    await fs.writeFile(path.join(at, "own.rules"), ownRules(own));
+    const result = await this.runner.run(ENGINE, ["-T", "-c", path.join(at, "suricata.yaml"), "-S", path.join(at, "own.rules")], { timeoutMs: 60_000 });
+    if (result.code !== 0) throw new Invalid(engineSays(result.stderr || text(result), own));
+  }
 
   updateRules() {
     return this.serial(async () => {
@@ -400,6 +428,7 @@ export class Inspector {
     const closed = this.networks.filter((n) => parsed.data.tls.networks.includes(n.id) && !mayOpen(n));
     if (closed.length) throw new Invalid("SSL inspection is only for staff and private networks of /16 or smaller. Guest and TV networks are never opened.");
     for (const [id, ip] of Object.entries(parsed.data.decoys)) await this.checkDecoy(id, ip);
+    if (parsed.data.own.length && JSON.stringify(parsed.data.own) !== JSON.stringify(this.state.policy.own)) await this.tryOwn(parsed.data.own);
     this.state.policy = parsed.data;
     await this.changed();
   }
@@ -572,6 +601,7 @@ export class Inspector {
       }
       return;
     }
+    if (alert.signature_id >= OWN_SID && alert.signature_id < OWN_SID + 10_000) alert.category = "Own signature";
     const outgoing = this.networks.find((n) => inside(src_ip, n.subnet));
     const network = outgoing ?? this.networks.find((n) => inside(dest_ip, n.subnet));
     if (!network) return;
@@ -625,7 +655,7 @@ export class Inspector {
   newCertificate() { return this.serial(() => this.opener.newCertificate()); }
 
   /** Events arrive one at a time and are saved together. */
-  persist() { return this.save(); }
+  async persist() { await this.save(); await this.saveHabits(); }
 
   events() {
     const now = this.opts.now(), today = Math.floor(now / DAY);

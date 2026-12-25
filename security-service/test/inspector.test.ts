@@ -405,3 +405,35 @@ describe("lists, lookups and incidents", () => {
     expect((await app.inject({ method: "PUT", url: "/incidents/nope", payload: { closed: true, by: "sam" } })).statusCode).toBe(404);
   });
 });
+
+describe("habits and own signatures", () => {
+  const own = (rule: string) => ({ own: [{ id: 1, name: "Old camera login", action: "block", rule }] });
+  test("a signature the engine refuses is never saved", async () => {
+    fail = /-S .*try\/own.rules/;
+    await expect(inspector.setPolicy(own("alert tcp any any -> any 23 (colour:red;)"))).rejects.toThrow(/Old camera login/);
+    expect(inspector.status().policy.own).toEqual([]);
+  });
+  test("a match is reported under the hotel's own name for it", async () => {
+    await inspector.setPolicy(own("alert tcp any any -> any 23 (flow:to_server;)")); await inspector.idle();
+    expect(readFileSync(path.join(dir, "engine/own.rules"), "utf8")).toContain("sid:1100001");
+    await inspector.onEvent(alert({}, { signature_id: 1_100_001, signature: "Old camera login", category: "" }));
+    expect(inspector.events().threats[0]).toMatchObject({ title: "Old camera login", category: "Own signature", blocked: true });
+  });
+  test("habits need traffic measuring", async () => {
+    await expect(inspector.setPolicy({ habits: true })).rejects.toThrow(/traffic measuring/);
+  });
+  test("a staff device that suddenly sends a lot becomes an incident, a guest's never does", async () => {
+    ports = [...ports, { role: "CORPORATE", interfaceName: "port5", subnet: "10.10.40.0/24" }];
+    let flows = "", mb = 0;
+    const own = new Inspector({ run: async (cmd, args) => ({ code: 0, stdout: Buffer.from(cmd === "conntrack" ? flows : cmd === "ip" ? '[{"dst":"10.10.40.9","lladdr":"00:11:22:33:44:55"},{"dst":"10.10.20.50","lladdr":"00:11:22:33:44:66"}]' : ""), stderr: "", timedOut: false, missing: false }) },
+      async () => ports, { stateDir: mkdtempSync(path.join(tmpdir(), "sec-")), now: () => now, download: async () => Buffer.from(""), cpus: 4 });
+    await own.start(); await own.setPolicy({ traffic: true, habits: true }); await own.idle();
+    const send = async (more: number) => { mb += more; now += 30_000; flows = ["10.10.40.9", "10.10.20.50"].map((ip) => `ipv4     2 tcp      6 100 ESTABLISHED src=${ip} dst=203.0.113.9 sport=5000 dport=443 packets=1 bytes=${mb * 1048576} src=203.0.113.9 dst=198.51.100.2 sport=443 dport=5000 packets=1 bytes=10 [ASSURED] mark=0 use=1`).join("\n"); await own.measure(); };
+    await send(1);
+    for (let d = 0; d < 8; d++) { await send(10); now += 86_400_000; }
+    await send(500);
+    expect(own.habitsOf()).toHaveLength(1);
+    expect(own.incidents().map((i) => [i.device.ip, i.stages])).toEqual([["10.10.40.9", ["Exfiltration"]]]);
+    await own.forgetHabits("00:11:22:33:44:55"); expect(own.habitsOf()).toEqual([]);
+  });
+});

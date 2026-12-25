@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ALWAYS_ALLOWED, APP_IDS as known, APPS, WEB_IDS } from "./catalog.js";
 import { FILE_IDS } from "./files.js";
 import type { Network } from "./networks.js";
+import { ownSchema } from "./own.js";
 import { country } from "./countries.js";
 import { CATEGORY_IDS } from "./threats.js";
 import { SITE } from "./site.js";
@@ -47,6 +48,10 @@ export const policySchema = z.strictObject({
   depth: z.enum(["start", "full"]).default("start"),
   /** Counts what each network uses, by app. */
   traffic: z.boolean().default(false),
+  /** Learns what each hotel-owned device usually does and reports what doesn't fit. */
+  habits: z.boolean().default(false),
+  /** Signatures the hotel wrote or was given. */
+  own: ownSchema.default([]),
   /** Whole categories treated differently from `threats`. */
   categories: z.partialRecord(z.enum(CATEGORY_IDS), z.enum(["off", "watch", "block"])).default({}),
   /** Single signatures staff turned on, whatever their category. `ignored` turns them off. */
@@ -63,14 +68,14 @@ export const policySchema = z.strictObject({
   flood: z.strictObject({ mode: z.enum(["off", "watch", "block"]).default("off"), device: z.number().int().min(50).max(5000).default(300), visitor: z.number().int().min(10).max(5000).default(50) }).prefault({}),
   /** Threat rules staff have silenced after a false alarm. */
   ignored: z.array(z.number().int().positive()).max(1000).default([]),
-});
+}).refine((p) => p.traffic || !p.habits, "Device habits are learned from traffic, so turn on traffic measuring too");
 export type Policy = z.infer<typeof policySchema>;
 export type NetworkPolicy = z.infer<typeof network>;
 export const DEFAULT_POLICY: Policy = policySchema.parse({});
 
 /** True when anything needs the engine. A blocking list with nothing on it does not. */
 export const inspects = (p: Policy, ids: string[]) =>
-  p.threats !== "off" || p.traffic || p.lists.length > 0 || ids.some((id) => p.files[id]?.length) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length + (p.networks[id].categories?.length ?? 0) > 0);
+  p.threats !== "off" || p.traffic || p.lists.length > 0 || p.own.length > 0 || ids.some((id) => p.files[id]?.length) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length + (p.networks[id].categories?.length ?? 0) > 0);
 
 const RANK = { off: 0, watch: 1, block: 2 }, YOUTUBE = ["off", "moderate", "strict"] as const;
 /** What head office blocks on one kind of network. Apps and files this version doesn't know yet are skipped, not refused. */

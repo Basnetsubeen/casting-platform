@@ -37,6 +37,8 @@ export function buildApp(inspector: Inspector): FastifyInstance {
     return inspector.incidents();
   });
   app.delete("/held/:name", async (req) => { await inspector.letGo((req.params as { name: string }).name); return status(); });
+  app.get("/habits", async () => inspector.habitsOf());
+  app.delete("/habits/:mac", async (req) => { await inspector.forgetHabits((req.params as { mac: string }).mac.toLowerCase()); return { ok: true }; });
   app.get("/traffic", async () => inspector.traffic());
   app.get("/traffic/hours", async (req) => inspector.trafficHours(Number((req.query as { after?: string }).after) || 0));
   const search = z.object({ q: z.string().max(100).optional(), category: z.string().max(20).optional(), action: z.enum(["off", "watch", "block", "changed"]).optional(), page: z.coerce.number().int().min(0).max(2000).optional() });
