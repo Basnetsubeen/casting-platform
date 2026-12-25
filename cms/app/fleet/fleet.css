@@ -568,3 +568,55 @@
 .fl-scroll th, .fl-scroll td { padding-left: 11px; padding-right: 11px; }
 .fl-scroll .fl-wrap { white-space: normal; min-width: 130px; }
 .fl-scroll tr.fl-row > td { padding-top: 11px; padding-bottom: 11px; }
+
+/* Readings are one strip, as in the hotel console. */
+.fl-metrics { display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--line); }
+.fl-metrics button { flex: 1 1 150px; min-width: 0; padding: 9px 14px 10px; border: 0; border-radius: 0; box-shadow: none; }
+.fl-metrics button:hover:not(:disabled) { background: #f3f7ff; }
+.fl-metrics button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fl-metrics button > svg { display: none; }
+.fl-metrics span { color: var(--ink-soft); font-size: 13px; font-weight: 450; }
+.fl-metrics strong { margin-top: 1px; font-size: 21px; font-weight: 620; letter-spacing: -0.3px; font-variant-numeric: tabular-nums; }
+
+/* what is wrong across hotels */
+.nw { margin-block: 18px 14px; }
+.nw .hm-head h2 { font-size: 21px; font-weight: 660; letter-spacing: -0.4px; }
+.nw h3 { margin: 0; font-size: 14.5px; font-weight: 640; }
+.nw .hm-causes { padding: 0; }
+.nw .hm-causes header p { margin: 0; color: var(--muted); font-size: 13px; }
+.nw div.hm-cause { cursor: default; }
+.nw div.hm-cause:hover { background: none; }
+.nw .hm-main { grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1fr); }
+.nw-hotels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 14px 12px 47px; color: var(--muted); font-size: 13px; }
+.nw-hotels button { min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--accent); font: inherit; font-weight: 550; cursor: pointer; }
+.nw-hotels button:hover { border-color: #7098e9; background: #f3f7ff; }
+.nw-more { margin: 0; padding: 9px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.nw .bd .nw-more { border-color: #263657; color: #c3cfe6; }
+.nw-regions { flex: 1; padding: 0 16px 14px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #45587f transparent; }
+.nw-regions > div { padding: 10px 0 4px; border-top: 1px solid #263657; }
+.nw-regions h4 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0 0 8px; color: #e8edf8; font-size: 13px; font-weight: 580; }
+.nw-regions h4 small { color: #b8c6e2; font-size: 12.5px; font-weight: 450; }
+.nw-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 5px; margin-bottom: 8px; }
+.nw-wall button { position: relative; display: grid; gap: 1px; min-height: 48px; padding: 6px 9px; border: 1px solid; border-radius: 3px; font: inherit; text-align: left; cursor: pointer; }
+.nw-wall button:hover, .nw-wall button:focus-visible { outline: 2px solid #fff; }
+.nw-wall button[data-dim] { opacity: 0.28; }
+.nw-wall b { overflow: hidden; font-size: 13px; font-weight: 580; text-overflow: ellipsis; white-space: nowrap; }
+.nw-wall small { font-size: 12px; }
+.nw-wall svg { position: absolute; right: 8px; bottom: 8px; }
+.bd [data-state="off"]:is(button, i) { border: 1px dashed #ff8f86; background: #3a1a26; color: #ffd5d1; }
+.bd[data-many] .nw-wall { grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 3px; }
+.bd[data-many] .nw-wall button { min-height: 26px; place-items: center; padding: 0; }
+.bd[data-many] .nw-wall :is(b, small) { display: none; }
+.bd[data-many] .nw-wall svg { position: static; }
+@media (max-width: 1240px) { .nw .hm-main { grid-template-columns: minmax(0, 1fr); } }
+@media (pointer: coarse) { .nw-hotels button, .bd[data-many] .nw-wall button { min-height: 44px; } .bd[data-many] .nw-wall { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); } }
+.console.fleet { --rail: 86px; }
+.fleet .fl-btn { min-height: 36px; padding-block: 5px; font-size: 14px; font-weight: 550; }
+.fleet .fl-btn:not(.fl-primary) { text-decoration: none; }
+@media (pointer: coarse), (max-width: 1000px) { .fleet .fl-btn { min-height: 44px; } }
+.dt-main .fl-scroll :is(th, td) { padding: 6px 7px; font-size: 13.5px; }
+.dt-main .fl-scroll tr.fl-row > td:first-child { min-width: 168px; }
+.dt-main .fl-scroll th { padding-block: 9px; font-size: 13px; }
+.dt-main .fl-scroll :is(th, td):first-child { padding-left: 16px; }
+.dt-main .fl-scroll tr.fl-row > td { padding-block: 7px; }
+.dt-main .fl-scroll .ch-spark { height: 16px; margin-top: 3px; }

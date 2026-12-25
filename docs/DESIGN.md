@@ -44,6 +44,10 @@ TV text uses `rem`. The base size rises to 20px at 1600px wide, 28px at 2560px a
 ## Components
 
 - Consoles: every page comes from the list in `cms/app/lib/products.ts`. It gives the menu, title, note, search words and permission. See [the page map](CONSOLE.md).
+- Consoles: a 52px top bar, a 76px product rail and a 204px page panel, set as `--top`, `--rail` and `--pages` in `shell.css`. The hub's rail is 86px.
+- Consoles: first pages say what is wrong and why, then show the whole hotel or fleet at a glance. Styles are in `live.css`. Status always has a shape as well as a colour (`Mark`).
+- Consoles: details open in a side panel over the page, and the address keeps it. Readings are one strip (`.kpis`, `.fl-metrics`), not a row of cards.
+- Consoles: text is never below 12px.
 - Consoles: build pages from `Panel`, `Table`, `Text` and the drawer in `cms/app/components/gateway/kit.tsx`. A list goes in a table, and its editor opens in a drawer.
 - Console: reuse `.btn`, `.btn-primary`, `.field` and `.input`. Icons come from `lucide-react`.
 - Radius is 10px for cards and 8px for controls. Shadow is `--shadow`.

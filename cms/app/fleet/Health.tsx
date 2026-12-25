@@ -38,6 +38,8 @@ export type HealthReport = {
   at:number; simulated:boolean; losses:Record<keyof typeof penalties,number>;
   predictions:{id:string;reason:string;evidence:string}[];
   services:{id:string;state:State}[]; timeline:{at:number;score:number}[];
+  /** Read by HotelCauses. Hotels on an older version send none. */
+  causes?:unknown;
 };
 const time = (at:number) => new Date(at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
 export function Score({value}:{value?:number|null}) {

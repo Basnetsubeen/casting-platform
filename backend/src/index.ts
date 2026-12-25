@@ -51,6 +51,7 @@ import { registerHotelTime, useHotelTime } from "./hotel-time.js";
 import { registerTrends } from "./trends.js";
 import { registerRating } from "./rating.js";
 import { registerEvents } from "./events.js";
+import { registerInvestigate, type Sources } from "./investigate-routes.js";
 import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
 import { securitySample } from "./alerts/security.js";
@@ -558,6 +559,10 @@ const rating = registerRating(app, prisma, {
   },
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
+const hotelCauses = registerInvestigate(app, prisma, {
+  devices: () => askDevices("devices"), equipment: () => askDevices("equipment"), where: (macs) => askDevices("equipment/where?mac=" + macs.join(",")), events: hotelEvents.read,
+  gateway: () => askGateway() as ReturnType<Sources["gateway"]>, lines: () => askGateway("/lines") as ReturnType<Sources["lines"]>,
+});
 const equipmentDays = async (): Promise<EquipmentDays> => {
   const [{ items }, days] = await Promise.all([askDevices<{ items: { id: string; name: string }[] }>("equipment"), askDevices<EquipmentDays["days"]>("equipment/days?days=400")]);
   return { items, days };
@@ -603,6 +608,7 @@ startReporter(
     }
     return worked;
   },
+  hotelCauses,
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);

@@ -2,6 +2,8 @@ import { Security } from "./Security";
 import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { FleetShell, HASH } from "./FleetShell";
+import { Find } from "./Find";
+import { HotelCauses, Now } from "./Now";
 import MonthlyReport from "../components/MonthlyReport";
 import { FLEET, Spark, TrendPanel, type View } from "../components/charts";
 import { usePoll } from "../components/console/bits";
@@ -634,7 +636,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     setBranch(parent);setBrand("");search("");setFilter("all");show(site??"");
   }
   return (
-    <FleetShell page={area} allowed={may} home={home} account={demo ? <span>Interactive demo</span> : account}>
+    <FleetShell page={area} allowed={may} home={home} find={demo ? undefined : <Find tree={tree} allowed={may} home={home} show={(id) => { home(); show(id); }} />} account={demo ? <span>Interactive demo</span> : account}>
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
         {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
@@ -675,6 +677,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </p>
             )}
+            {!error && hotel && <HotelCauses value={hotel.healthReport?.causes} live={live(hotel)} />}
             {!error && hotel && <HotelHealth score={hotel.healthScore} report={hotel.healthReport}/>}
             {!error && current && (
               <div className="fl-metrics">
@@ -740,7 +743,8 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </div>
             )}
-            {!error && current && !demo && <TrendPanel key={id || "all"} title={hotel ? "This hotel over time" : "The fleet over time"} path={FLEET} views={hotel ? VIEWS : VIEWS.slice(0, 5)} ranges={["24h", "7d", "30d", "60d"]}
+            {!error && summary && !demo && <Now key={scope} scope={scope} show={show} />}
+            {!error && current && !demo && <TrendPanel key={"trend " + id} title={hotel ? "This hotel over time" : "The fleet over time"} path={FLEET} views={hotel ? VIEWS : VIEWS.slice(0, 5)} ranges={["24h", "7d", "30d", "60d"]}
               query={scope} />}
             {!error && summary && list && (
               <>
@@ -794,7 +798,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                     <table>
                       <thead>
                         <tr>
-                          {["Hotel", "Place", "Status", ...(summary.scored===undefined?[]:["Health"]), "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
+                          {["Hotel", "Status", ...(summary.scored===undefined?[]:["Health"]), "Rooms", "iPads", "Devices", ...(summary.verified === undefined ? [] : ["Backup & restore"]), "Last report", ""].map(
                             (t) => (
                               <th key={t}>{t}</th>
                             ),
@@ -805,10 +809,9 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                         {data?.path === path && list.rows.map((h) => (
                           <tr key={h.id} className="fl-row" onClick={() => show(h.id)}>
                             <td>
-                              <button className="fl-name">{h.name}</button>
-                              <small>{h.id}</small>
+                              <button className="fl-name" title={h.id}>{h.name}</button>
+                              <small title={h.id}>{placeOf(h)}</small>
                             </td>
-                            <td className="fl-wrap">{placeOf(h)}</td>
                             <td>
                               <Badge status={h.status} />
                               {h.managerDown && live(h) && <small>Manager unreachable</small>}

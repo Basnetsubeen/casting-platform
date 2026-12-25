@@ -17,15 +17,16 @@ export const HASH: Record<string, string> = {
   "Site access": "#access", "My VPN": "#vpn", Users: "#users", "Audit log": "#audit",
 };
 
-export function FleetTop({ home, children }: { home: () => void; children?: ReactNode }) {
-  return <header className="cx-top fl-topbar">
+export function FleetTop({ home, find, children }: { home: () => void; find?: ReactNode; children?: ReactNode }) {
+  return <header className="cx-top fl-topbar" data-find={!!find || undefined}>
     <button type="button" className="cx-brand" onClick={home}><Globe2 size={26} aria-hidden /><span><strong>Hotel fleet</strong><small>Central operations</small></span></button>
+    {find}
     <div className="cx-meta">{children}</div>
   </header>;
 }
 
 /** The frame of the hub: top bar, product menu and one page. */
-export function FleetShell({ page, allowed, home, account, children }: { page: string; allowed: (page: string) => boolean; home: () => void; account?: ReactNode; children: ReactNode }) {
+export function FleetShell({ page, allowed, home, find, account, children }: { page: string; allowed: (page: string) => boolean; home: () => void; find?: ReactNode; account?: ReactNode; children: ReactNode }) {
   const menu = MENU.map(([name, icon, pages]) => [name, icon, pages.filter(allowed)] as const).filter(([, , pages]) => pages.length);
   const here = page === "Guest history" ? "Guest experience" : page;
   const current = (p: string) => (p === here ? "page" as const : undefined);
@@ -33,7 +34,7 @@ export function FleetShell({ page, allowed, home, account, children }: { page: s
   const open = (p: string) => (e: React.MouseEvent) => { if (p === "Hotels" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); home(); } };
   return <div className="console fleet">
     <a className="cx-skip" href="#content" onClick={(e) => { e.preventDefault(); document.getElementById("content")?.focus(); }}>Skip to content</a>
-    <FleetTop home={home}>{account}</FleetTop>
+    <FleetTop home={home} find={find}>{account}</FleetTop>
     <div className="cx-body">
       <label className="cx-choose">Page
         <select value={here} onChange={(e) => { if (e.target.value === "Hotels") home(); else location.hash = HASH[e.target.value]; }}>
@@ -45,8 +46,8 @@ export function FleetShell({ page, allowed, home, account, children }: { page: s
           return <div key={name} data-open={(active && !alone) || undefined}>
             <a href={HASH[pages[0]]} className="cx-product" aria-current={alone ? current(pages[0]) : undefined} aria-expanded={alone ? undefined : active} onClick={open(pages[0])}>
               <Icon name={icon} size={18} /><span>{name}</span></a>
-            {active && !alone && <ul className="cx-pages">{pages.map((p) => <li key={p}>
-              <a href={HASH[p]} aria-current={current(p)} onClick={open(p)}>{p === "Hotels" ? "All hotels" : p}</a></li>)}</ul>}
+            {active && !alone && <div className="cx-pages"><strong>{name}</strong><ul>{pages.map((p) => <li key={p}>
+              <a href={HASH[p]} aria-current={current(p)} onClick={open(p)}>{p === "Hotels" ? "All hotels" : p}</a></li>)}</ul></div>}
           </div>;
         })}
       </nav>

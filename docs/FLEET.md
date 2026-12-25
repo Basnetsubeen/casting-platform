@@ -327,6 +327,18 @@ Upgrade the fleet API and console before upgrading property reporters. Use the e
 4. Select **Preview changes** and check the exact differences for each property. **Compare guest screens** shows scaled samples. Try each sign-in option and the connected screen. Only the creator can confirm the preview, once, within ten minutes. Recreate the preview after a conflict. An applied result confirms the database change at that hotel. Check real sign-in, network access and rate limits separately.
 5. **Guest Wi-Fi → Publication history** shows the operator, settings and individual hotel results. **Audit log** records authenticated write requests and HTTP status. A partial deployment may be rolled back for selected successful hotels. Choose the original publication, **Preview rollback**, then **Confirm rollback**. The appliance checks the stored receipt and current Wi-Fi settings before restoring its prior state. If a newly created plan has a linked access code or session, rollback leaves the configuration intact. Publish a replacement instead of deleting guest records.
 
+## What is wrong across hotels
+
+The hub's first page lists causes, not alerts. Each hotel [traces its own faults to their causes](CONSOLE.md#overview) and sends the result with its report. The hub joins them:
+
+- The same cause at several hotels is one row, such as one firmware version that fails at six hotels. Open the row to see which hotels.
+- Hotels that went silent come first. When every hotel went silent together, the hub's own connection is the first suspect.
+- **Every hotel now** shows one tile for each hotel, grouped by region, the worst first. It shows up to 1,000 hotels.
+
+A hotel sends at most 20 causes: the title, the first step, how sure it is and since when. It sends no address, guest name, room list or reason. Hotels on an older version send no causes, and the page says how many. Update the hub before the hotels.
+
+Press `/` or ⌘K to find a hotel by name, place or brand, or to open a page.
+
 ## Gateways and the assistant
 
 Open **Gateways** (`/fleet#gateways`). Administrators and technicians see it for the hotels they may open. Viewers and site staff don't.

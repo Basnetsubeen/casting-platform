@@ -97,7 +97,7 @@
 .dt-node small,
 .dt-all span {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: #454f65;
 }
 .dt-main {
@@ -211,6 +211,7 @@
 
 /* The hub's frame. The hotel console has a search box in the middle of its bar. */
 .fl-topbar.cx-top { grid-template-columns: 1fr auto; }
+.fl-topbar.cx-top[data-find] { grid-template-columns: auto minmax(200px, 480px) 1fr; }
 .fl-topbar .cx-brand { justify-self: start; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 .fl-topbar .account-button { border: 0; background: none; color: #fff; }
 .fl-topbar .account-button span { color: inherit; }

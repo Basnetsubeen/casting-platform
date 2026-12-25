@@ -125,6 +125,18 @@ describe("switches and access points", () => {
     expect(e.view().suggested).toEqual([{ address: "10.10.10.9", name: "ap-1", kind: "ap", from: floor.id, on: "Floor 1", port: "gi7" }]);
   });
 
+  it("remembers what was plugged in after a switch stops, so its faults can be explained", async () => {
+    const n = network(), e = n.make();
+    n.trees.set("10.10.10.2", { ...sys("core"), ...port(1, "gi1"), ...hears(1, "floor-1", "10.10.10.3") });
+    n.trees.set("10.10.10.3", { ...sys("floor-1"), ...port(7, "gi7"), ...learned(7) });
+    await add(e, "10.10.10.2", "Core"); const floor = await add(e, "10.10.10.3", "Floor 1");
+    n.trees.delete("10.10.10.3");
+    for (let i = 0; i < 3; i++) { n.clock.now += 60_000; await e.poll(); }
+    expect(e.view().items[1]).toMatchObject({ status: "offline", ports: null });
+    expect(e.where(["AA:BB:CC:00:00:01"])).toEqual({ "AA:BB:CC:00:00:01": { equipment: floor.id, name: "Floor 1", port: "gi7", label: "" } });
+    expect(e.view().links).toContainEqual(expect.objectContaining({ port: "gi1", to: floor.id }));
+  });
+
   it("adds a neighbour it found with the same sign-in", async () => {
     const n = network(), e = n.make();
     n.trees.set("10.10.10.2", { ...sys("core"), ...port(1, "gi1"), ...hears(1, "ap-1", "10.10.10.9", 0x10) });

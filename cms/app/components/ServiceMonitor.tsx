@@ -27,10 +27,12 @@ function enabled() {
   catch { return false; }
 }
 
-export function MonitorNotice({ token, here }: { token: string; here: boolean }) {
+/** New service alerts, and whether the monitor itself still answers. Also sends the browser notification, if someone turned that on. */
+export function useServiceAlerts(token: string | null) {
   const [count, setCount] = useState(0);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
+    if (!token) return;
     let live = true, busy = false;
     const load = async () => {
       if (busy || (document.hidden && !enabled())) return;
@@ -61,12 +63,7 @@ export function MonitorNotice({ token, here }: { token: string; here: boolean })
       document.removeEventListener("visibilitychange", load);
     };
   }, [token]);
-  if (here || (!count && !offline)) return null;
-  return <div role="alert" className={styles.notice}>
-    <BellRing size={19} aria-hidden />
-    <strong>{offline ? "Live monitoring unavailable" : count + (count === 1 ? " service alert needs attention" : " service alerts need attention")}</strong>
-    <Link href="/system/monitor">See alerts</Link>
-  </div>;
+  return { count, offline };
 }
 
 type State = keyof typeof states;

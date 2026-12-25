@@ -6,8 +6,9 @@ Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `paired-devices` (on top of `auto-defence`) adds [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
-- PR #36 (`auto-defence`, open) adds [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
+- PR #38 (`live-operations`) rebuilds the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
+- PR #37 (`paired-devices`, merged) added [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
+- PR #36 (`auto-defence`, merged) added [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
 - PR #35 (`pro-platform`, merged) added [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
 - PR #34 (`deep-platform`, merged) added [security incidents, categories and lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), and [casting tests, earlier programmes and an emergency message](CONSOLE.md#casting-quality-and-tests). No migration. The hub and the hotels can be updated in any order except that hub standards with categories need the new hotels. Nothing was tried on real TVs, Chromecasts or access points.
 - PR #33 (`lag-igmp`, merged) added [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
@@ -56,6 +57,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- The cause rules are in `backend/src/investigate.ts`. Only kinds listed in `SHARED` in `fleet/causes.ts` are joined across hotels, so add a new kind there if two hotels can share it.
 - FFmpeg waits up to ten seconds for a sound track that falls silent, and the picture stops with it. `iptv-hls` limits that with `-max_interleave_delta`, and only maps tracks the channel check really heard.
 - Passkeys store the address they were made on. Changing the hub's public name means adding them again.
 - Only the firewall and `hotel-pair` itself keep the hotel network away from the pair's database. A Linux device answers on every one of its addresses from every cable, so `169.254.213.x` needs its own rule.
@@ -122,6 +124,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-25: Rebuilt the first page of both consoles around causes, with questions, a building view and a side panel (`live-operations`).
 - 2026-12-25: Added Review, automatic holds, approval of new devices and browsers, casting repairs and channel care (`auto-defence`).
 - 2026-12-25: Added incidents, website categories, threat lists, room Wi-Fi passwords, earlier programmes, the emergency message and casting tests.
 - 2026-12-25: Added switch monitoring, events, availability targets, scheduled reports and app line rules.

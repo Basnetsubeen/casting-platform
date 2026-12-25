@@ -4,7 +4,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 
 ## Hotel console
 
-`http://<appliance>:3000` opens the overview. The left menu lists the products. Choosing one opens its own pages beside it. Each person sees only the pages their role allows. Press `/` to search pages and settings.
+`http://<appliance>:3000` opens the overview. The left menu lists the products. Choosing one opens its own pages beside it. Each person sees only the pages their role allows. Press `/` or ⌘K to find a room, device or page, or to [ask a question](#overview).
 
 | Product | Pages |
 |---|---|
@@ -18,6 +18,27 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
+
+### Overview
+
+The first page says what is wrong and why, not only what is offline.
+
+- **Causes.** Every fault is traced to what it shares with others: an internet line, a switch, a socket, a network, a firmware version, a model or a floor. One dead switch is one row that explains all the rooms behind it. Each row says how sure it is, what was ruled out, which setting changed shortly before, and what to do first.
+- **The building.** One window for every room. Hold the pointer over a cause to light up its rooms.
+- **The last 24 hours.** Internet, guests, casting and faults on one line of time. Move along it to see the building at that moment. A time before the oldest kept event shows as not checked.
+- **Side panel.** Click a room, device or cause. A room shows the path from the internet to its TV, and where it breaks. **Check again** and **Restart** work from there. The address in the browser keeps the panel, so it can be sent to a colleague.
+- **Service lights and the bell** stay in the top bar on every page.
+
+Each person sees only what their role may read. What could not be read is named, and never counted as healthy.
+
+**Ask a question** in the search bar, such as "why is room 214 not casting?" or "is the internet OK?". The answer comes from the same rules on the hotel's own device, so it works without internet.
+
+**Ask Claude to look deeper** is off until the installer sets `ASSISTANT_KEY` in the hotel's environment. It sends readings to Anthropic, an outside company, so agree on that first. Set a monthly limit for the key in the [Claude Console](https://platform.claude.com/).
+
+- **What is sent:** the question and the readings Claude looks up. Rooms, devices, networks, switches, models and versions are replaced with other names first, and so are the ones typed in the question. Guest names are never part of the readings, but a name typed into a question is not recognised. Don't type guest or staff names.
+- **What it can do:** read a room, the last events and a line's history. It can't change anything, and it can only point to steps the rules already offer.
+- **Limits:** 20 questions an hour for each person and 200 a day for the hotel.
+- It has been tested against a stand-in, not yet with a real key.
 
 ### Review
 

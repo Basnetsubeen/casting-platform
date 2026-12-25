@@ -32,7 +32,7 @@ type Issue = { id: string; level: "warning" | "critical"; text: string };
 type Reading = { at: number; name: string; description: string; location: string; uptime: number; ports: Map<number, Port>; power: { unit: number; budget: number; used: number }[] };
 /** What is only read now and then, because it is large or hardly changes. */
 type Slow = { at: number; macs: Map<string, number>; neighbours: Neighbour[]; model: string; serial: string; software: string };
-type Live = { reading?: Reading; slow?: Slow; misses: number; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string; uplinks: Map<number, { name: string; at: number }> };
+type Live = { reading?: Reading; /** The last one before it stopped, for what was plugged in where. */ last?: Reading; slow?: Slow; misses: number; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string; uplinks: Map<number, { name: string; at: number }> };
 type Happened = { id: string; at: number; kind: "down" | "up" | "restarted"; equipment: string; name: string; type: EquipmentKind; minutes?: number };
 type Day = [checks: number, answered: number];
 type Saved = { items: Item[]; days: Record<string, Record<string, Day>>; events: Happened[] };
@@ -165,7 +165,7 @@ export class Equipment {
       l.misses++;
       l.problem = error instanceof EquipmentError ? error.message : error instanceof SnmpRefused ? "It answered but refused the sign-in. Check the user name, both passwords and their types."
         : "No answer. Check the address, that SNMP is on, and that it accepts this gateway." + (item.version === "2c" ? " A wrong community name also gives no answer." : "");
-      if (l.misses >= MISSES && l.status === "online") { l.status = "offline"; l.since = now; l.reading = undefined; this.log(item, "down"); }
+      if (l.misses >= MISSES && l.status === "online") { l.status = "offline"; l.since = now; l.last = l.reading; l.reading = undefined; this.log(item, "down"); }
     } finally { session?.close(); }
     const today = dayOf(new Date(now)), days = (this.data.days[item.id] ??= {}), d = (days[today] ??= [0, 0]);
     d[0]++; if (!l.misses) d[1]++;
@@ -180,8 +180,9 @@ export class Equipment {
       status: l.status, since: l.since, lastSeen: l.lastSeen, problem: l.problem, system: r ? { name: r.name, description: r.description, location: r.location, uptime: r.uptime, model: l.slow?.model ?? "", serial: l.slow?.serial ?? "", software: l.slow?.software ?? "" } : null,
       ports: ports ? { total: ports.length, up: ports.filter((p) => p.up).length } : null, power: r?.power ?? [], issues: issuesOf(l) };
   }
+  private ports(id: string) { const l = this.live.get(id); return (l?.reading ?? l?.last)?.ports; }
   private match(n: Neighbour) { return this.data.items.find((i) => i.address === n.address) ?? (n.name ? this.data.items.find((i) => [i.name, this.live.get(i.id)?.reading?.name].some((v) => v?.toLowerCase() === n.name.toLowerCase())) : undefined); }
-  private heard() { return this.data.items.flatMap((from) => (this.live.get(from.id)?.slow?.neighbours ?? []).map((n) => ({ from, n, to: this.match(n), port: this.live.get(from.id)!.reading?.ports.get(n.port)?.name ?? "" }))); }
+  private heard() { return this.data.items.flatMap((from) => (this.live.get(from.id)?.slow?.neighbours ?? []).map((n) => ({ from, n, to: this.match(n), port: this.ports(from.id)?.get(n.port)?.name ?? "" }))); }
 
   view() {
     const heard = this.heard(), seen = new Set<string>();
@@ -202,7 +203,7 @@ export class Equipment {
   where(macs: string[]) {
     const out: Record<string, { equipment: string; name: string; port: string; label: string; through?: string }> = {};
     for (const mac of macs.map((m) => m.toUpperCase())) {
-      const best = this.data.items.flatMap((item) => { const l = this.live.get(item.id), p = l?.reading?.ports.get(l.slow?.macs.get(mac) ?? -1); return p ? [{ item, p }] : []; }).sort((a, b) => a.p.devices - b.p.devices)[0];
+      const best = this.data.items.flatMap((item) => { const p = this.ports(item.id)?.get(this.live.get(item.id)?.slow?.macs.get(mac) ?? -1); return p ? [{ item, p }] : []; }).sort((a, b) => a.p.devices - b.p.devices)[0];
       if (best) out[mac] = { equipment: best.item.id, name: best.item.name, port: best.p.name, label: best.p.label, ...(best.p.neighbour ? { through: best.p.neighbour } : {}) };
     }
     return out;
