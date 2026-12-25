@@ -7,9 +7,10 @@ const COLOURS = {
 } as const;
 export type Colour = keyof typeof COLOURS;
 
-/** Steady means fine. Anything blinking needs a look, and the number of flashes says how soon. */
+/** Steady means fine, and so does the long blue of a spare. Anything else needs a look, and the number of flashes says how soon. */
 export const LIGHTS = {
   healthy: { label: "Healthy", colour: "green", signal: "Steady", meaning: "Everything was checked and works." },
+  standby: { label: "Ready as the spare", colour: "blue", signal: "Long on, short off", meaning: "The other device serves the hotel. This one takes over if it stops." },
   starting: { label: "Starting", colour: "white", signal: "Slow blink", meaning: "Wait up to ten minutes after power is connected." },
   working: { label: "Change in progress", colour: "blue", signal: "Slow blink", meaning: "An update or a network change is being tried. Don’t unplug the device." },
   attention: { label: "Needs attention", colour: "amber", signal: "1 flash", meaning: "Guests can carry on. Fix it when you can." },
@@ -26,6 +27,7 @@ export function frames(state: State): [Colour, number][] {
   if (state === "locate") return [["blue", 150], ["off", 150]];
   if (signal === "Steady") return [[colour, 1000]];
   if (signal === "Slow blink") return [[colour, 1000], ["off", 1000]];
+  if (state === "standby") return [[colour, 4000], ["off", 400]];
   const count = Number(signal[0]);
   return Array.from({ length: count }, (_, i): [Colour, number][] => [[colour, 250], ["off", i + 1 < count ? 250 : 1500]]).flat();
 }

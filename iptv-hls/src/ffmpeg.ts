@@ -25,15 +25,16 @@ export function encoderTestArgs(): string[] {
     "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"];
 }
 
-export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
+export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; /** Every sound track to keep, first one first. Empty means only the first. */ sounds?: number[]; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
   const p = parseSource(o.source);
   if (!p) throw new Error(`invalid source: ${o.source}`);
+  const sounds = o.kind === "TV" && !o.testInput && (o.sounds?.length ?? 0) > 1 ? o.sounds! : [];
   const aac = ["-c:a", "aac", "-b:a", "128k", "-ac", "2"];
   const input = o.testInput
     // Dev has no multicast. Two lavfi inputs, so audio is input 1 and both need -re.
     ? ["-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-re", "-f", "lavfi", "-i", "sine=frequency=440", "-map", "0:v:0?", "-map", "1:a:0?"]
     // fifo_size counts 188-byte packets and the ring is touched end to end within minutes: 50000 = ~9 MB per channel.
-    : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=50000&overrun_nonfatal=1&timeout=10000000${o.from?.length ? "&sources=" + o.from.join(",") : ""}`, "-map", "0:v:0?", "-map", "0:a:0?"];
+    : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=50000&overrun_nonfatal=1&timeout=10000000${o.from?.length ? "&sources=" + o.from.join(",") : ""}`, "-map", "0:v:0?", ...(sounds.length ? sounds.flatMap((pid) => ["-map", `0:i:0x${pid.toString(16)}?`]) : ["-map", "0:a:0?"])];
   const convert = o.kind === "TV" && o.video === "convert";
   const hw = convert && o.encoder === "hardware";
   // h264_vaapi takes the level as the integer 41; libx264 takes 4.1.
@@ -44,7 +45,8 @@ export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: s
       "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1", "-crf", "21", "-maxrate", "7500k", "-bufsize", "10M", "-sc_threshold", "0", ...KEYFRAMES]
     : o.testInput ? ["-c:v", "libx264", "-preset", "veryfast", "-g", "50"] : ["-c:v", "copy"];
   const hwInit = hw ? ["-init_hw_device", `vaapi=va:${VAAPI_DEVICE}`, "-filter_hw_device", "va"] : [];
-  const audio = o.audioIsAac && !o.testInput ? ["-c:a", "copy"] : aac;
+  // Without the limit, a language that falls silent holds the picture back for ten seconds.
+  const audio = sounds.length ? [...aac, "-max_interleave_delta", "500000"] : o.audioIsAac && !o.testInput ? ["-c:a", "copy"] : aac;
   // Limit cold-start demuxing and shorten the first playlist without shrinking the steady TV window.
   const quickStart = !o.testInput && !o.standby && !convert && o.kind === "TV";
   const shortSegments = o.standby || o.kind === "RADIO";

@@ -13,7 +13,7 @@ import type { Permission, PublicUser } from "../lib/permissions";
 
 export type CmsAuthState = "loading" | "signed-out" | "ready";
 /** The hub asks for an authenticator code after the password. `setup` is present the first time. */
-export type MfaChallenge = { ticket: string; setup?: { key: string; uri: string } };
+export type MfaChallenge = { ticket: string; setup?: { key: string; uri: string }; /** Present when a passkey works on this address. */ passkey?: { challenge: string; ids: string[] }; passkeyOnly?: boolean };
 
 type AuthContextValue = {
   token: string | null;
@@ -26,7 +26,7 @@ type AuthContextValue = {
   signOut: () => void;
   challenge: MfaChallenge | null;
   /** Resolves to an error message, or null on success. */
-  verifyCode: (code: string) => Promise<string | null>;
+  verifyCode: (code: string | { passkey: object }) => Promise<string | null>;
   cancelChallenge: () => void;
   /** The password was right, and a colleague has to say it is them. */
   waiting: { ticket: string; until: number } | null;
@@ -145,7 +145,7 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) return `Sign-in failed (HTTP ${res.status}).`;
       const body = (await res.json()) as { token: string; user: PublicUser } | (MfaChallenge & { mfa: string }) | { waiting: { ticket: string; until: number } };
       if ("waiting" in body) { setWaiting(body.waiting); return null; }
-      if ("mfa" in body) setChallenge({ ticket: body.ticket, setup: body.setup });
+      if ("mfa" in body) setChallenge(body);
       else accept(body.token, body.user);
       return null;
     } catch {
@@ -155,13 +155,13 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [accept]);
 
-  const verifyCode = useCallback(async (code: string) => {
+  const verifyCode = useCallback(async (code: string | { passkey: object }) => {
     if (!challenge) return "Sign in again.";
     try {
       const res = await fetch(`${backendUrl}/api/auth/mfa`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticket: challenge.ticket, code }),
+        body: JSON.stringify({ ticket: challenge.ticket, ...(typeof code === "string" ? { code } : code) }),
         signal: AbortSignal.timeout(20_000),
       });
       const body = (await res.json().catch(() => null)) as
@@ -207,8 +207,7 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
         signal: AbortSignal.timeout(20_000),
       });
       if (!res.ok) return "That sign-in has expired. Try again.";
-      const body = (await res.json()) as MfaChallenge;
-      setChallenge({ ticket: body.ticket, setup: body.setup });
+      setChallenge((await res.json()) as MfaChallenge);
       return null;
     } catch {
       return `Can't reach the server at ${backendUrl}.`;

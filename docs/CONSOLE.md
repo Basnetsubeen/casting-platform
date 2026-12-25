@@ -10,11 +10,11 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 |---|---|
 | **Review** | [What waits for a person](#review), automatic actions, known browsers, decisions |
 | **Casting** | Live, [quality and tests](#casting-quality-and-tests), Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
-| **TV and IPTV** | TVs, rooms, channels, channel packages, [earlier programmes](#earlier-programmes), what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
+| **TV and IPTV** | TVs, rooms, channels, channel packages, [earlier programmes](#earlier-programmes), [sound languages](#sound-languages), what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Live map, [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, test and capture, change history |
+| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, test and capture, change history |
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
@@ -144,6 +144,15 @@ On a remote, OK pauses, left and right skip 30 seconds, and up returns to live. 
 - A channel needs a programme guide and must play through the appliance. LG TVs, which tune the network stream themselves, play the recording through the appliance.
 - One channel at 5 Mbps needs about 53 GB a day. The oldest goes first, and a tenth of the disk is always left free.
 - Each recorded channel uses one of the channels streaming at once, all day.
+
+### Sound languages
+
+A channel often carries several languages. The guest presses **Down** on the TV remote for the next one, or chooses under **Sound** on their phone. The choice stays for every channel until the TV's browser restarts.
+
+- Nothing to set up. The channel check finds the languages, and **Channels** lists them under **Plays on**. The first four are offered.
+- One conversion serves everyone. Each TV receives only the language it chose.
+- LG TVs that tune the network stream themselves use their own sound menu.
+- Subtitles are not included.
 
 ### Films
 

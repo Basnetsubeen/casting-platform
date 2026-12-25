@@ -6,6 +6,7 @@ import { z } from "zod";
 import { reach, reachSchema, ReachError } from "./reach.js";
 import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
 import { LineLog, type LineOptions } from "./lines.js";
+import { askPair, pairCommand } from "./pair.js";
 import { speedTest } from "./speed.js";
 import { saveTunnelKey, tunnels } from "./ipsec.js";
 import { ensureVpnKey, newKeys, peers } from "./vpn.js";
@@ -114,6 +115,20 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return lines.read(c);
     });
     app.get("/multicast", async () => ({ report: simulation ? null : await gateway.multicast() }));
+    app.get("/pair", async () => ({ pair: await gateway.pair() }));
+    app.post("/pair", async (req, reply) => {
+      const parsed = pairCommand.safeParse(req.body);
+      if (!parsed.success) return reply.badRequest("Choose what to do with the spare device.");
+      if (simulation) return reply.conflict("The local simulator has no spare device.");
+      const { action, ...sent } = parsed.data;
+      try {
+        const { status, body } = await askPair(gateway.pairSocket, "/" + action, sent);
+        return reply.code(status).send(body);
+      } catch (error) {
+        req.log.error({ error }, "hotel-pair unavailable");
+        return reply.badGateway("The spare device service does not answer. Check hotel-pair on the appliance.");
+      }
+    });
     app.get("/gateway", () => serial(() => gateway.state()));
     app.post("/gateway", async (req, reply) => {
       const result = await serial(() => gateway.run(req.body));

@@ -6,7 +6,7 @@ import { useGateway, useLive } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 
 const where = (p: Port) => p.subnet ? address(p.subnet, 1) + "/" + p.subnet.split("/")[1]
-  : p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.1/24" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
+  : p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.1/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
 export const portName = (p: Port, whole?: Port) => whole ? "With port " + portNumber(whole.portId) : p.name || (p.role === "SPARE" ? "Port " + portNumber(p.portId) : ROLES[p.role]);
 function link(live: State["ports"][number] | undefined, simulation: boolean): [string, string] {
   if (simulation) return ["", "Simulated"];
@@ -51,9 +51,9 @@ function Ports() {
     {p && <Editor title={"Port " + portNumber(p.portId)} edit={edit}>
       <Pick label="Used for" wide value={p.role} options={Object.entries(ROLES)} onChange={(v) => {
         const users = usedBy(plan!, p.portId).concat((p.tags ?? []).flatMap((t) => usedBy(plan!, "vlan" + t.id)));
-        if (!["CORPORATE", "PMS", "MGMT"].includes(v) && users.length && !confirm("These use this port and need changing afterwards: " + users.join(", ") + ". Continue?")) return;
+        if (!["CORPORATE", "PMS", "MGMT", "PAIR"].includes(v) && users.length && !confirm("These use this port and need changing afterwards: " + users.join(", ") + ". Continue?")) return;
         role(v as Role);
-      }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: joinedTo(plan!, p.portId) ? "It works as one link with port " + portNumber(joinedTo(plan!, p.portId)!.portId) + ". Choosing another job takes it out of that link." : "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />
+      }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PAIR: "One cable straight to a second device that takes over when this one stops. Pair the two under Spare device.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: joinedTo(plan!, p.portId) ? "It works as one link with port " + portNumber(joinedTo(plan!, p.portId)!.portId) + ". Choosing another job takes it out of that link." : "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />
       {p.role !== "SPARE" && <Text label="Name" wide value={p.name ?? ""} placeholder={ROLES[p.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />}
       {p.role === "WAN" && <Wan p={p} set={set} many={lines(plan!).length > 1} />}
       {p.subnet !== undefined && <>

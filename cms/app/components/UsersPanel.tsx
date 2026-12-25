@@ -326,13 +326,16 @@ function EditUserDrawer({
       </form>
 
       <div style={{ display: "flex", gap: 8, marginTop: 32 }}>
+        {fleet && user.mfaEnabled && <span className="muted" style={{ marginRight: "auto", alignSelf: "center" }}>
+          {user.passkeyOnly ? "Signs in only with a passkey" : user.passkeys ? "Has a passkey, and codes still work" : "Signs in with codes. No passkey yet"}
+        </span>}
         {fleet && user.mfaEnabled && !isMe && (
           <button
             type="button"
             className="btn btn-sm"
             disabled={busy}
             onClick={() => {
-              if (window.confirm(`Reset ${user.displayName}'s authenticator? They are signed out and set it up again at their next sign-in.`)) {
+              if (window.confirm(`Reset ${user.displayName}'s authenticator and passkeys? They are signed out and set it up again at their next sign-in.`)) {
                 run("Authenticator reset.", () => api(token, `/api/users/${user.id}/mfa/reset`, { method: "POST" }));
               }
             }}

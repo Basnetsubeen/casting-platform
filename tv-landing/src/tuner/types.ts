@@ -13,7 +13,15 @@ export interface TimeShift {
   live(): void;
 }
 
+export type Sound = { id: string; name: string };
+/** The languages of a channel. Only where the TV plays through the appliance and the channel has more than one. */
+export interface SoundChoice {
+  read(): { list: Sound[]; now: string } | null;
+  choose(id: string): void;
+}
+
 export interface Tuner {
+  readonly sound?: SoundChoice;
   readonly shift?: TimeShift;
   readonly preview?: boolean;
   tune(source: string): void;

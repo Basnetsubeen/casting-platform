@@ -25,7 +25,7 @@ const runner: CommandRunner = { run: async (cmd, args) => {
 } };
 const make = () => new Monitor({ root, stateDir: join(root, "state"), now: () => now, runner,
   gateway: async (body) => { if (body) posts.push(body); return { status: 200, body: gateway }; },
-  inspection: async () => null, connect: async () => reachable ? 12 : null, resolve: async () => reachable });
+  inspection: async () => null, pair: async () => null, connect: async () => reachable ? 12 : null, resolve: async () => reachable });
 const report = () => put("var/lib/casting-monitor/status.json", JSON.stringify({ at: now / 1000 - 5, services: { backend: { ok: true } }, resources: { confirmed: true, release: "1.2.3" }, security: { firewall: "drop", changed: 0, suspicious: 0 } }));
 const later = async (ms: number) => { now += ms; await report(); await m.tick(); };
 
@@ -82,7 +82,7 @@ describe("device monitor", () => {
   });
 
   test("a gateway that doesn't answer is unknown, never healthy", async () => {
-    m = new Monitor({ root, stateDir: join(root, "none"), now: () => now, runner, gateway: async () => { throw Error("gone"); }, inspection: async () => null, connect: async () => 5, resolve: async () => true });
+    m = new Monitor({ root, stateDir: join(root, "none"), now: () => now, runner, gateway: async () => { throw Error("gone"); }, inspection: async () => null, pair: async () => null, connect: async () => 5, resolve: async () => true });
     await m.start();
     expect(m.status().light.state).toBe("unknown");
   });
@@ -186,7 +186,7 @@ describe("the reset button", () => {
     expect(m.history()[0].text).toBe("Factory reset with the reset button");
   });
   test("a refused restart doesn’t leave an erase waiting for the next one", async () => {
-    const stuck = new Monitor({ root, stateDir: join(root, "state"), now: () => now, gateway: async () => ({ status: 200, body: gateway }), inspection: async () => null, connect: async () => 1, resolve: async () => true,
+    const stuck = new Monitor({ root, stateDir: join(root, "state"), now: () => now, gateway: async () => ({ status: 200, body: gateway }), inspection: async () => null, pair: async () => null, connect: async () => 1, resolve: async () => true,
       runner: { run: async () => ({ code: 1, stdout: Buffer.from(""), stderr: "", timedOut: false, missing: false }) } });
     await stuck.start();
     await expect(stuck.factoryReset()).rejects.toThrow(Refused);

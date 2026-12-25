@@ -14,7 +14,7 @@ import { Panel, Table, WithPlan } from "./kit";
 
 const label = (p: Port) => "Port " + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
 const describe = (p: Port) =>
-  p.subnet || p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.0/24" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
+  p.subnet || p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.0/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
 
 /** Management → Network map. */
 export function NetworkMap() {
@@ -224,7 +224,7 @@ function Topology({ current, previous, stale, open }: { current: State; previous
         {current.config.rules?.length ?? 0} policies
       </div>
       <div className={s.links}>
-        {current.config.ports.filter((p) => p.role !== "WAN" && p.role !== "SPARE").map(branch)}
+        {current.config.ports.filter((p) => p.role !== "WAN" && p.role !== "SPARE" && p.role !== "PAIR").map(branch)}
       </div>
     </section>
   );

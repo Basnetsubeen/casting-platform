@@ -4,10 +4,11 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { credentialVersion, requirePermission, requireSignedIn, type MfaTicket, type SessionJwtPayload } from "./auth.js";
 import { base32, hashRecovery, newRecoveryCodes, newSecret, otpauthUri, seal, unseal, verifyTotp } from "./mfa.js";
+import { acceptKey, MAX_PASSKEYS, madeKey, usedKey, useKey } from "./passkeys.js";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords.js";
 import { assignment, fleetAccess, siteAccess } from "./fleet/access.js";
 import { ROLES } from "./permissions.js";
-import { DuplicateUsernameError, normalizeUsername, toPublicUser, type UserPatch, type UserRecord } from "./users.js";
+import { DuplicateUsernameError, normalizeUsername, PasskeysChangedError, toPublicUser, type UserPatch, type UserRecord } from "./users.js";
 import { zodMessage } from "./zod-message.js";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { clientAddress } from "./shield.js";
@@ -48,7 +49,13 @@ const patchBody = z
   })
   .partial();
 const resetBody = z.object({ password: z.string() });
-const mfaBody = z.object({ ticket: z.string().min(1).max(4000), code: z.string().trim().min(6).max(24) });
+const code = z.string().trim().min(6).max(24);
+const mfaBody = z.union([z.object({ ticket: z.string().min(1).max(4000), code }), z.object({ ticket: z.string().min(1).max(4000), passkey: usedKey })]);
+const addKeyBody = z.object({ ticket: z.string().min(1).max(4000), name: z.string().trim().min(1).max(60), made: madeKey }).strict();
+const onlyBody = z.discriminatedUnion("only", [z.object({ only: z.literal(true) }), z.object({ only: z.literal(false), code })]);
+const CHANGED = "Your passkeys just changed. Try again.";
+/** Only adds the passkey it was given out for. */
+type NewKeyTicket = { sub: string; purpose: "passkey"; challenge: string; origin: string };
 const ticketBody = z.object({ ticket: z.string().min(1).max(4000) });
 
 // Verified against when the username doesn't exist, so both failures take the same time.
@@ -114,7 +121,7 @@ export function registerUserRoutes(
     if (!user.passwordLogin) return fail(reply, username, 403, "Sign in with Microsoft or Google.");
 
     // The failure count is only cleared after the code, so a known password can't reset code guessing.
-    if (mfaKey) return challenge(user);
+    if (mfaKey) return challenge(user, req);
 
     const gate = await signIns?.gate(user, parsed.data.browser, clientAddress(req), req.headers["user-agent"]);
     if (gate?.state === "refused") return fail(reply, username, 403, gate.message);
@@ -153,16 +160,26 @@ export function registerUserRoutes(
 
   // The next step after a password or Microsoft/Google sign-in: a code, or first-time setup.
   // Recovery operators never set one up here: their secret lives on the fleet host.
-  function challenge(user: UserRecord) {
+  function challenge(user: UserRecord, req: FastifyRequest) {
     const secret = user.mfaSecret || protectedAccount(user.id) ? undefined : newSecret();
+    // A passkey only works on the address it was made on.
+    const passkey = randomBytes(32).toString("base64url"), ids = secret ? [] : user.passkeys.filter((k) => k.origin === req.headers.origin).map((k) => k.id);
     const ticket = app.jwt.sign(
-      { sub: user.id, purpose: "mfa", ...(secret ? { setup: secret.toString("base64url") } : {}) } satisfies MfaTicket,
+      { sub: user.id, purpose: "mfa", ...(secret ? { setup: secret.toString("base64url") } : {}), ...(ids.length && { passkey }) } satisfies MfaTicket,
       { expiresIn: "5m" },
     );
     return secret
       ? { mfa: "setup", ticket, setup: { key: base32(secret), uri: otpauthUri(secret, user.username) } }
-      : { mfa: "code", ticket };
+      : { mfa: "code", ticket, ...(ids.length && { passkey: { challenge: passkey, ids } }), ...(user.passkeyOnly && { passkeyOnly: true }) };
   }
+
+  const unlessChanged = (error: unknown) => { if (error instanceof PasskeysChangedError) return null; throw error; };
+  // Each challenge signs in once. Tickets last five minutes, so an older one can be forgotten.
+  const spent = new Map<string, number>();
+  const spend = (challenge: string) => {
+    for (const [c, at] of spent) if (Date.now() - at > 6 * 60_000) spent.delete(c);
+    return !spent.has(challenge) && !!spent.set(challenge, Date.now());
+  };
 
   const readTicket = (raw: string): MfaTicket | null => {
     try {
@@ -180,7 +197,7 @@ export function registerUserRoutes(
     const ticket = readTicket(parsed.data.ticket);
     const user = ticket && (await users().findById(ticket.sub));
     if (!user || !user.active) return reply.unauthorized("Sign in again.");
-    return challenge(user);
+    return challenge(user, req);
   });
 
   if (mfaKey) app.post("/api/auth/mfa", async (req, reply) => {
@@ -198,14 +215,17 @@ export function registerUserRoutes(
     }
 
     // shortcut: two requests with the same code in the same instant can both pass; needs a conditional update to close.
-    const code = parsed.data.code;
+    const code = "code" in parsed.data ? parsed.data.code : "";
     let patch: UserPatch | null = null;
     let recoveryCodes: string[] | undefined;
     const operator = protectedAccount(user.id);
-    if (operator) {
+    if ("passkey" in parsed.data) {
+      const passkeys = ticket.passkey ? useKey(user.passkeys, parsed.data.passkey, ticket.passkey, new Date()) : null;
+      if (passkeys && spend(ticket.passkey!)) patch = { passkeys };
+    } else if (operator) {
       if (await verifyFactor(app, user, code)) patch = {};
     } else if (user.mfaSecret) {
-      const step = verifyTotp(unseal(mfaKey, user.id, user.mfaSecret), code, Date.now(), user.mfaLastStep);
+      const step = user.passkeyOnly ? null : verifyTotp(unseal(mfaKey, user.id, user.mfaSecret), code, Date.now(), user.mfaLastStep);
       const hash = hashRecovery(code);
       if (step !== null) patch = { mfaLastStep: step };
       else if (user.mfaRecovery.includes(hash)) patch = { mfaRecovery: user.mfaRecovery.filter((h) => h !== hash) };
@@ -224,10 +244,11 @@ export function registerUserRoutes(
         failedLogins,
         lockedUntil: failedLogins >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCK_MINUTES * 60_000) : user.lockedUntil,
       });
-      return fail(reply, user.username, 401, "That code didn't work.", route);
+      return fail(reply, user.username, 401, "passkey" in parsed.data ? "That passkey didn't work." : user.passkeyOnly ? "This account signs in with a passkey. A recovery code works too." : "That code didn't work.", route);
     }
 
-    const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
+    const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() }, patch.passkeys && user.passkeys).catch(unlessChanged);
+    if (!updated) return fail(reply, user.username, 401, "That passkey didn't work.", route);
     await audit(user.username, 200, route);
     const token = app.jwt.sign(
       { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user), mfa: true, ...(operator && { factor: factorVersion(user.id) }) } satisfies SessionJwtPayload,
@@ -235,6 +256,64 @@ export function registerUserRoutes(
     );
     return { token, user: toPublicUser(updated), ...(recoveryCodes ? { recoveryCodes } : {}) };
   });
+
+  if (mfaKey) {
+    const mine = (user: UserRecord) => ({ only: user.passkeyOnly, keys: user.passkeys.map(({ id, name, addedAt, usedAt, origin }) => ({ id, name, addedAt, usedAt, origin })) });
+    /** An open session alone must not be enough to let someone else in for good. */
+    const proves = async (req: FastifyRequest, reply: FastifyReply, code: string) => {
+      const me = req.account!, step = me.mfaSecret ? verifyTotp(unseal(mfaKey, me.id, me.mfaSecret), code, Date.now(), me.mfaLastStep) : null;
+      if (step !== null) { await users().update(me.id, { mfaLastStep: step }); return true; }
+      const from = clientAddress(req);
+      if (from) sources.fail(from);
+      reply.badRequest("That code didn't work. Wait for the next one and try again.");
+      return false;
+    };
+    const signedIn = { preHandler: requireSignedIn };
+
+    app.get("/api/auth/passkeys", signedIn, async (req) => mine(req.account!));
+
+    app.post("/api/auth/passkeys/start", signedIn, async (req, reply) => {
+      if (tooMany(req)) return reply.tooManyRequests(WAIT);
+      const parsed = z.object({ code }).safeParse(req.body), me = req.account!, origin = req.headers.origin;
+      if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+      if (protectedAccount(me.id)) return reply.forbidden("This account's second step is kept on the fleet host.");
+      if (!origin) return reply.badRequest("Add a passkey from the hub's own page.");
+      if (me.passkeys.length >= MAX_PASSKEYS) return reply.conflict(`Remove a passkey first. An account can have ${MAX_PASSKEYS}.`);
+      if (!(await proves(req, reply, parsed.data.code))) return reply;
+      const challenge = randomBytes(32).toString("base64url");
+      return { ticket: app.jwt.sign({ sub: me.id, purpose: "passkey", challenge, origin } satisfies NewKeyTicket, { expiresIn: "5m" }), challenge, user: { id: me.id, name: me.username, displayName: me.displayName }, have: me.passkeys.map((k) => k.id) };
+    });
+
+    app.post("/api/auth/passkeys", signedIn, async (req, reply) => {
+      const parsed = addKeyBody.safeParse(req.body), me = req.account!;
+      if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+      let t: NewKeyTicket | null = null;
+      try { t = app.jwt.verify<NewKeyTicket>(parsed.data.ticket); } catch { /* expired */ }
+      if (!t || t.purpose !== "passkey" || t.sub !== me.id || !spend(t.challenge)) return reply.badRequest("That took too long. Start again.");
+      const key = acceptKey(parsed.data.made, t.challenge, t.origin, parsed.data.name, new Date());
+      if (!key) return reply.badRequest("That passkey can't be used here.");
+      if (me.passkeys.length >= MAX_PASSKEYS || me.passkeys.some((k) => k.id === key.id)) return reply.conflict("This passkey is already on your account.");
+      const saved = await users().update(me.id, { passkeys: [...me.passkeys, key] }, me.passkeys).catch(unlessChanged);
+      return saved ? reply.code(201).send(mine(saved)) : reply.conflict(CHANGED);
+    });
+
+    app.delete("/api/auth/passkeys/:id", signedIn, async (req, reply) => {
+      const me = req.account!, passkeys = me.passkeys.filter((k) => k.id !== (req.params as { id: string }).id);
+      if (passkeys.length === me.passkeys.length) return reply.notFound("That passkey is already gone.");
+      if (me.passkeyOnly && !passkeys.length) return reply.conflict("Accept codes again before you remove your last passkey.");
+      const saved = await users().update(me.id, { passkeys }, me.passkeys).catch(unlessChanged);
+      return saved ? mine(saved) : reply.conflict(CHANGED);
+    });
+
+    app.put("/api/auth/passkeys/only", signedIn, async (req, reply) => {
+      if (tooMany(req)) return reply.tooManyRequests(WAIT);
+      const parsed = onlyBody.safeParse(req.body), me = req.account!;
+      if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+      if (parsed.data.only && !me.passkeys.length) return reply.conflict("Add a passkey first.");
+      if (!parsed.data.only && !(await proves(req, reply, parsed.data.code))) return reply;
+      return mine(await users().update(me.id, { passkeyOnly: parsed.data.only }));
+    });
+  }
 
   app.get("/api/auth/me", { preHandler: requireSignedIn }, async (req) => toPublicUser(req.account!));
 
@@ -364,7 +443,7 @@ export function registerUserRoutes(
     const target = await findTarget((req.params as { id: string }).id, reply);
     if (!target) return;
     if (target.id === req.account!.id) return reply.forbidden("Ask another administrator to reset your authenticator.");
-    await users().update(target.id, { mfaSecret: null, mfaLastStep: null, mfaRecovery: [] });
+    await users().update(target.id, { mfaSecret: null, mfaLastStep: null, mfaRecovery: [], passkeys: [], passkeyOnly: false });
     return reply.code(204).send();
   });
 

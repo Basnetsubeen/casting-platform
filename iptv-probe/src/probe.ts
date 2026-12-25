@@ -3,11 +3,11 @@ import dgram from "node:dgram";
 import os from "node:os";
 import { Decoders, unknown, type Media } from "./media.js";
 import { Transport } from "./transport.js";
-import { FormatReader, tsRange, type Audio, type Video } from "./ts.js";
+import { FormatReader, tsRange, type Audio, type Track, type Video } from "./ts.js";
 
 export type JoinFn = (group: string, port: number, ifaceAddress: string, ms: number, onPacket: (b: Buffer, from?: string) => void) => Promise<void>;
 type Interval = Pick<ReturnType<Transport["result"]>,"jitterMs"|"missing"|"lossPct">;
-export type Result = { status: "healthy" | "unhealthy"; checkedAt: string; video: Video | null; audio: Audio | null; /** Addresses that sent real TV packets. */ senders?: string[]; quality?: { halves?: Interval[] } & Media & ReturnType<Transport["result"]> };
+export type Result = { status: "healthy" | "unhealthy"; checkedAt: string; video: Video | null; audio: Audio | null; /** Only with more than one. */ tracks?: Track[]; /** Addresses that sent real TV packets. */ senders?: string[]; quality?: { halves?: Interval[] } & Media & ReturnType<Transport["result"]> };
 
 const SOURCE = /^(udp|rtp):\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 
@@ -248,7 +248,7 @@ export class Prober {
       : sample ? await this.decoders.run(sample,live) : unknown;
     if (sample && performance.now()-decodeStart>2500) this.slowDecoderUntil=this.now()+60000;
     if (capture) this.buffers.push(capture);
-    const fmt = reader.get();
+    const fmt = reader.get(), tracks = reader.tracks();
     if (this.revision===revision) {
       // A late keyframe can leave a short capture undecodable. Check a
       // full window before calling a declared video track missing.
@@ -260,7 +260,7 @@ export class Prober {
       const quality={ ...transport.result(), ...media, ...(halves && {halves:halves.map(h=>h.result())}) };
       if (incomplete) quality.picture="unchecked";
       this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt, quality, ...(senders.size && { senders: [...senders].sort() }),
-        video: fmt?.video ?? null, audio: fmt?.audio ?? null });
+        video: fmt?.video ?? null, audio: fmt?.audio ?? null, ...(tracks.length > 1 && fmt?.video !== "none" && { tracks }) });
     }
   }
 }

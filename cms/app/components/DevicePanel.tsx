@@ -19,7 +19,7 @@ type Status = {
 type Step = { name: string; ok: boolean; detail: string };
 type Data = { status: Status; history: { at: number; kind: string; text: string }[] };
 
-const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "Shared (VLANs)", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", SPARE: "Not used" };
+const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "Shared (VLANs)", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", PAIR: "Spare device", SPARE: "Not used" };
 const PORT_WORD = { ok: "Working", attention: "Needs attention", lost: "No link", off: "Empty", absent: "Not fitted" } as const;
 const INTERNET = { ok: "Works", names: "Website names fail", down: "No answer", unknown: "Not checked yet" } as const;
 const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });

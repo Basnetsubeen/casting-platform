@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
 import { watchArrival } from "../src/arrival.js";
 import { Runner } from "../src/runner.js";
 
@@ -119,6 +120,27 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       absent.close();
     }
   }, 15_000);
+
+  it("keeps two languages and serves the one that was asked for", async () => {
+    const tx = await sender("239.255.42.12", { size: "320x240", codec: ["-f", "lavfi", "-i", "sine=frequency=880", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fra", ...H264.codec] });
+    const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-sounds-")), maxChannels: 1, ifaceAddress: () => "127.0.0.1" });
+    const app = buildApp(runner);
+    try {
+      expect(runner.start("live", { kind: "TV", interfaceName: "lo", sources: [{ url: "udp://239.255.42.12:5004", audioIsAac: true, sounds: [0x101, 0x102], video: "copy" }] })).toBe("started");
+      expect(await waitFor(() => runner.state("live") === "ready", 15_000)).toBe(true);
+      const seg = readFileSync(runner.file("live", "index.m3u8")!, "utf8").split("\n").find((s) => /^seg\d+\.ts$/.test(s))!;
+      for (const [query, language] of [["", "eng"], ["?sound=fra", "fra"]]) {
+        const { rawPayload } = await app.inject(`/channels/live/${seg}${query}`);
+        const found = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", "pipe:0"], { input: rawPayload });
+        // Older versions of ffprobe also list each track under "programs".
+        expect(JSON.parse(found.stdout.toString()).streams).toEqual([{ codec_name: "aac", tags: { language } }]);
+      }
+    } finally {
+      await runner.stopAll();
+      tx.stop();
+    }
+  }, 40_000);
 
   it("starts radio from backup when the primary has been silent since tuning", async () => {
     const tx = await sender("239.255.42.9");

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import type { Passkey } from "./passkeys.js";
 import { hashPassword } from "./passwords.js";
 import { permissionsFor, ROLE_LABEL, type Permission, type Role } from "./permissions.js";
 
@@ -19,6 +20,8 @@ export type UserRecord = FleetScope & {
   mfaSecret: string | null;
   mfaLastStep: number | null;
   mfaRecovery: string[];
+  passkeys: Passkey[];
+  passkeyOnly: boolean;
   /** Hub only: invites Microsoft or Google sign-in by email until the first sign-in links the provider's ID. */
   email: string | null;
   passwordLogin: boolean;
@@ -39,7 +42,7 @@ export type AuditRecord = {
 export type UserCreate = Partial<FleetScope> &
   Partial<Pick<UserRecord, "email" | "passwordLogin">> & { username: string; displayName: string; passwordHash: string; role: Role };
 export type UserPatch = Partial<
-  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt" | "mfaSecret" | "mfaLastStep" | "mfaRecovery" | "email" | "passwordLogin" | "ssoProvider" | "ssoSubject">
+  FleetScope & Pick<UserRecord, "displayName" | "passwordHash" | "role" | "active" | "failedLogins" | "lockedUntil" | "lastLoginAt" | "mfaSecret" | "mfaLastStep" | "mfaRecovery" | "passkeys" | "passkeyOnly" | "email" | "passwordLogin" | "ssoProvider" | "ssoSubject">
 >;
 
 export interface UserStore {
@@ -49,7 +52,8 @@ export interface UserStore {
   findByEmail(email: string): Promise<UserRecord | null>;
   findBySso(provider: string, subject: string): Promise<UserRecord | null>;
   create(data: UserCreate): Promise<UserRecord>;
-  update(id: string, patch: UserPatch): Promise<UserRecord>;
+  /** With `was`, saves only while the passkeys are still those, so a sign-in can't bring back one removed at the same moment. */
+  update(id: string, patch: UserPatch, was?: Passkey[]): Promise<UserRecord>;
   count(): Promise<number>;
   addAudit(e: Omit<AuditRecord, "id" | "at">): Promise<void>;
   /** Newest first. */
@@ -74,6 +78,8 @@ export type PublicUser = Partial<FleetScope> & {
   lastLoginAt: Date | null;
   locked: boolean;
   mfaEnabled: boolean;
+  passkeys: number;
+  passkeyOnly: boolean;
   email: string | null;
   passwordLogin: boolean;
   ssoLinked: boolean;
@@ -93,6 +99,8 @@ export function toPublicUser(u: UserRecord): PublicUser {
     lastLoginAt: u.lastLoginAt,
     locked: Boolean(u.lockedUntil && u.lockedUntil.getTime() > Date.now()),
     mfaEnabled: Boolean(u.mfaSecret),
+    passkeys: u.passkeys.length,
+    passkeyOnly: u.passkeyOnly,
     email: u.email,
     passwordLogin: u.passwordLogin,
     ssoLinked: Boolean(u.ssoSubject),
@@ -118,6 +126,8 @@ export async function ensureBootstrapAdmin(
   });
   return true;
 }
+
+export class PasskeysChangedError extends Error {}
 
 /** In-memory store for tests. */
 export class MemoryUserStore implements UserStore {
@@ -157,14 +167,17 @@ export class MemoryUserStore implements UserStore {
       mfaSecret: null,
       mfaLastStep: null,
       mfaRecovery: [],
+      passkeys: [],
+      passkeyOnly: false,
     };
     this.users.push(user);
     return user;
   }
-  async update(id: string, patch: UserPatch) {
+  async update(id: string, patch: UserPatch, was?: Passkey[]) {
     const user = this.users.find((u) => u.id === id);
     if (!user) throw new Error(`No user ${id}`);
     if (patch.email && this.users.some((u) => u.id !== id && u.email === patch.email)) throw new DuplicateUsernameError(patch.email);
+    if (was && JSON.stringify(was) !== JSON.stringify(user.passkeys)) throw new PasskeysChangedError();
     Object.assign(user, patch);
     return { ...user };
   }
@@ -183,33 +196,34 @@ export class PrismaUserStore implements UserStore {
   constructor(private readonly db: PrismaClient) {}
 
   async list() {
-    return (await this.db.user.findMany({ orderBy: { username: "asc" } })) as UserRecord[];
+    return (await this.db.user.findMany({ orderBy: { username: "asc" } })) as unknown as UserRecord[];
   }
   async findById(id: string) {
-    return (await this.db.user.findUnique({ where: { id } })) as UserRecord | null;
+    return (await this.db.user.findUnique({ where: { id } })) as unknown as UserRecord | null;
   }
   async findByUsername(username: string) {
-    return (await this.db.user.findUnique({ where: { username: normalizeUsername(username) } })) as UserRecord | null;
+    return (await this.db.user.findUnique({ where: { username: normalizeUsername(username) } })) as unknown as UserRecord | null;
   }
   async findByEmail(email: string) {
-    return (await this.db.user.findUnique({ where: { email } })) as UserRecord | null;
+    return (await this.db.user.findUnique({ where: { email } })) as unknown as UserRecord | null;
   }
   async findBySso(provider: string, subject: string) {
-    return (await this.db.user.findUnique({ where: { ssoProvider_ssoSubject: { ssoProvider: provider, ssoSubject: subject } } })) as UserRecord | null;
+    return (await this.db.user.findUnique({ where: { ssoProvider_ssoSubject: { ssoProvider: provider, ssoSubject: subject } } })) as unknown as UserRecord | null;
   }
   async create(data: UserCreate) {
     try {
-      return (await this.db.user.create({ data: { ...data, username: normalizeUsername(data.username) } })) as UserRecord;
+      return (await this.db.user.create({ data: { ...data, username: normalizeUsername(data.username) } })) as unknown as UserRecord;
     } catch (error) {
       if ((error as { code?: string }).code === "P2002") throw new DuplicateUsernameError(data.username);
       throw error;
     }
   }
-  async update(id: string, patch: UserPatch) {
+  async update(id: string, patch: UserPatch, was?: Passkey[]) {
     try {
-      return (await this.db.user.update({ where: { id }, data: patch })) as UserRecord;
+      return (await this.db.user.update({ where: { id, ...(was && { passkeys: { equals: was } }) }, data: patch })) as unknown as UserRecord;
     } catch (error) {
       if ((error as { code?: string }).code === "P2002") throw new DuplicateUsernameError(patch.email ?? id);
+      if (was && (error as { code?: string }).code === "P2025") throw new PasskeysChangedError();
       throw error;
     }
   }

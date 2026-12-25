@@ -5,7 +5,7 @@ type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "p
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
-const BECOMES: Record<string, string> = { WAN: "an internet line", VLAN_TRUNK: "a port for VLANs", SPARE: "unused", MGMT: "the management port" };
+const BECOMES: Record<string, string> = { WAN: "an internet line", VLAN_TRUNK: "a port for VLANs", SPARE: "unused", MGMT: "the management port", PAIR: "the cable to the spare device" };
 const quoted = (v: string) => "“" + v + "”";
 const same = isDeepStrictEqual;
 const portNo = (p: PortConfig) => "port " + p.portId.slice(4);
@@ -85,7 +85,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       const all = [p.portId, ...(p.bond?.with ?? [])].map((v) => v.slice(4)).sort();
       out.push(p.bond ? "Join ports " + all.slice(0, -1).join(", ") + " and " + all.at(-1) + " as one link (" + (p.bond.mode === "LACP" ? "LACP" : "one at a time") + ")" : "Port " + p.portId.slice(4) + " is no longer joined with another port");
     }
-    if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "VLAN_TRUNK"].includes(p.role) && p.name !== o.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
+    if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "PAIR", "VLAN_TRUNK"].includes(p.role) && p.name !== o.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
   });
   out.push(
     ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),

@@ -5,6 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { ControllerRecovery } from "./ControllerRecovery";
 import { useEffect, useState } from "react";
 import { backendUrl, propertyName } from "../lib/cms-config";
+import { passkeyProblem, passkeysWork, usePasskey } from "../lib/passkey";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 
 export default function AuthGate({ children, fleet = false }: { children: React.ReactNode; fleet?: boolean }) {
@@ -101,8 +102,14 @@ export default function AuthGate({ children, fleet = false }: { children: React.
   </>);
 
   if (challenge) {
-    const setup = challenge.setup;
-    return shell(setup ? "Set up your authenticator" : "Enter your code", <>
+    const setup = challenge.setup, passkey = passkeysWork() ? challenge.passkey : undefined, only = challenge.passkeyOnly;
+    const onPasskey = async () => {
+      setBusy(true);
+      setError(null);
+      try { setError(await verifyCode({ passkey: await usePasskey(passkey!) })); } catch (e) { setError(passkeyProblem(e)); } finally { setBusy(false); }
+    };
+    return shell(setup ? "Set up your authenticator" : passkey || only ? "Confirm it’s you" : "Enter your code", <>
+      {passkey && <button type="button" className="btn btn-primary" disabled={busy} autoFocus onClick={() => void onPasskey()}>{busy ? "Waiting for your device…" : "Use your passkey"}</button>}
       {setup ? (
         <>
           <p className="auth-note">Scan this with Microsoft Authenticator, Google Authenticator or a similar app, then enter the 6-digit code it shows.</p>
@@ -110,10 +117,11 @@ export default function AuthGate({ children, fleet = false }: { children: React.
           <p className="auth-note">Can&apos;t scan? Enter this key: <code className="auth-key">{setup.key.match(/.{1,4}/g)?.join(" ")}</code></p>
         </>
       ) : (
-        <p className="auth-note">Open your authenticator app and enter the 6-digit code. Lost your phone? Enter a recovery code.</p>
+        <p className="auth-note">{only ? passkey ? "Lost your device? Enter a recovery code." : "This account signs in with a passkey, and none works in this browser or on this address. A recovery code works too."
+          : passkey ? "Or enter the 6-digit code from your authenticator app, or a recovery code." : "Open your authenticator app and enter the 6-digit code. Lost your phone? Enter a recovery code."}</p>
       )}
       <label className="field">
-        <span>{setup ? "Code from the app" : "Code"}</span>
+        <span>{setup ? "Code from the app" : only ? "Recovery code" : "Code"}</span>
         <input
           className="input"
           inputMode={setup ? "numeric" : "text"}
@@ -122,11 +130,11 @@ export default function AuthGate({ children, fleet = false }: { children: React.
           value={code}
           onChange={(e) => setCode(e.target.value)}
           required
-          autoFocus
+          autoFocus={!passkey}
         />
       </label>
-      <button className="btn btn-primary" type="submit" disabled={busy}>
-        {busy ? "Checking…" : setup ? "Turn on and sign in" : "Sign in"}
+      <button className={passkey ? "btn" : "btn btn-primary"} type="submit" disabled={busy}>
+        {busy && !passkey ? "Checking…" : setup ? "Turn on and sign in" : "Sign in"}
       </button>
       <button type="button" className="btn btn-sm" onClick={() => { setError(null); cancelChallenge(); }}>
         Use a different account

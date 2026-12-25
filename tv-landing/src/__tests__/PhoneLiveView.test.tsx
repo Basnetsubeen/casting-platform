@@ -59,6 +59,18 @@ describe("PhoneLiveView", () => {
     delete (tuner as { shift?: unknown }).shift;
   });
 
+  it("offers the languages of a channel that has several", async () => {
+    const sound = { read: () => ({ list: [{ id: "eng", name: "English" }, { id: "fra", name: "Français" }], now: "eng" }), choose: vi.fn() };
+    Object.assign(tuner, { sound });
+    render(<PhoneLiveView />);
+    fireEvent.click(await screen.findByRole("button", { name: /News/ }));
+    expect(screen.queryByLabelText("Sound")).toBeNull();
+    act(() => subs.forEach((cb) => cb({ type: "playing", source: "c1" })));
+    fireEvent.change(screen.getByLabelText("Sound"), { target: { value: "fra" } });
+    expect(sound.choose).toHaveBeenCalledWith("fra");
+    delete (tuner as { sound?: unknown }).sound;
+  });
+
   it("shows why playback failed and keeps the list", async () => {
     render(<PhoneLiveView />);
     fireEvent.click(await screen.findByRole("button", { name: /News/ }));

@@ -4,6 +4,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
 import { report, WATCHING_MS } from "../utils/playbackReport";
 import { createHlsTuner } from "../tuner/hls";
+import { useSound } from "../utils/sound";
 import { behindText, useShift } from "../utils/useShift";
 import type { IptvGuide, IptvProgramme } from "../types/tvHome";
 import "@fontsource/dm-sans/latin-400.css";
@@ -50,6 +51,7 @@ export function PhoneLiveView() {
   const mount = useRef<HTMLDivElement>(null);
   const tuner = useRef<ReturnType<typeof createHlsTuner>>();
   const [shift, readShift] = useShift(tuner.current, !!onAir && onAir === current);
+  const [sound, chooseSound] = useSound(tuner.current, !!onAir && onAir === current);
   const [earlier, setEarlier] = useState<IptvProgramme[]>([]), [watching, setWatching] = useState<{ channel: Channel; item: IptvProgramme } | null>(null);
   useEffect(() => {
     setEarlier([]);
@@ -132,6 +134,11 @@ export function PhoneLiveView() {
         <button onClick={() => move(-30)} disabled={shift.back < 5}>Back 30 s</button>
         <button onClick={() => move("toggle")}>{shift.paused ? "Play" : "Pause"}</button>
         <button onClick={() => move("live")} disabled={!shift.behind && !shift.paused}>Go live</button>
+      </div>}
+      {sound && <div className="phone-controls">
+        <label>Sound <select value={sound.now} onChange={(e) => chooseSound(e.target.value)}>
+          {sound.list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select></label>
       </div>}
       {problem && <p role="alert" className="phone-live-note">{problem}</p>}
       {!!earlier.length && <details className="phone-earlier"><summary>Watch from the start</summary><ul>

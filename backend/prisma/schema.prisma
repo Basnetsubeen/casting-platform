@@ -357,6 +357,10 @@ model User {
   mfaSecret    String?
   mfaLastStep  Int?
   mfaRecovery  String[] @default([])
+  /// Public halves of the account's passkeys (passkeys.ts).
+  passkeys     Json     @default("[]")
+  /// Codes from the authenticator app no longer sign this account in.
+  passkeyOnly  Boolean  @default(false)
   email         String?  @unique
   passwordLogin Boolean  @default(true)
   ssoProvider   String?

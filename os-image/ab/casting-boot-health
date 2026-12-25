@@ -55,6 +55,14 @@ check() {
     systemctl is-active --quiet apparmor || return 1
     grep -qx Y /sys/module/apparmor/parameters/enabled || return 1
   fi
+  # A spare runs none of the hotel, so its own copy is what shows a good update.
+  if [[ -f /run/hotel-pair/standby ]]; then
+    for service in docker hotel-pair device-status ssh systemd-networkd; do
+      systemctl is-active --quiet "$service" || return 1
+    done
+    request --unix-socket /run/hotel-pair/pair.sock http://localhost/status | grep -q '"ready": true'
+    return
+  fi
   [[ -f /run/casting-backup-health-ready && -f /run/casting-monitor/ready ]] || return 1
   if systemctl is-failed --quiet casting-monitor.service; then return 1; fi
   if systemctl is-failed --quiet casting-backup-health.service; then return 1; fi

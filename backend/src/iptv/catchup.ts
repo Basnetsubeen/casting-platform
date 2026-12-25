@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requireAnyPermission } from "../auth.js";
-import type { HlsClient, Recordings } from "./hls-client.js";
+import { pids, type HlsClient, type Recordings } from "./hls-client.js";
 import { playsOutsideLg } from "./plays.js";
 import type { ChannelHealth } from "./routes.js";
 import { getIptvSettings, type IptvSettings } from "./settings.js";
@@ -25,7 +25,7 @@ export class CatchUp {
     if (!s.catchupHours && !this.told) return;
     const rows = s.catchupHours ? await this.db.iptvChannel.findMany({ where: { id: { in: s.catchupChannels }, isActive: true } }) : [];
     this.unchecked.clear();
-    const channels = rows.flatMap((c) => { const p = this.plan(c, s); if (p.playsOn === "unchecked") this.unchecked.add(c.id); return playsOutsideLg(p.playsOn) ? [{ id: c.id, kind: c.kind, interfaceName: s.interfaceName, sources: p.order.map((url) => ({ url, audioIsAac: p.aac(url), video: p.convert(url) ? "convert" as const : "copy" as const })) }] : []; });
+    const channels = rows.flatMap((c) => { const p = this.plan(c, s); if (p.playsOn === "unchecked") this.unchecked.add(c.id); return playsOutsideLg(p.playsOn) ? [{ id: c.id, kind: c.kind, interfaceName: s.interfaceName, sources: p.order.map((url) => ({ url, audioIsAac: p.aac(url), ...pids(p.tracks?.(url) ?? []), video: p.convert(url) ? "convert" as const : "copy" as const })) }] : []; });
     const answer = await this.hls.record({ hours: s.catchupHours, maxGb: s.catchupGb, maxChannels: s.maxChannels, channels });
     if (!answer) return;
     this.told = s.catchupHours > 0;

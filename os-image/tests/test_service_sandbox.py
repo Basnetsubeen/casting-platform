@@ -38,6 +38,21 @@ class ServiceSandbox(unittest.TestCase):
                 self.assertIn(setting, lines)
         self.assertIn("systemctl enable hotel-multicast.service", (base / "hooks/live/0026-enable-hotel-multicast.hook.chroot").read_text())
 
+    def test_a_silent_spare_runs_none_of_the_hotel(self):
+        base = ROOT / "os-image/live-build-config/config"
+        units = base / "includes.chroot/etc/systemd/system"
+        for name in [*(f"{s}.service" for s in SERVICES if s != "device-status"), "hotel-multicast.service", "strongswan.service", "casting-platform.service",
+                     "casting-backup.service", "casting-backup.timer", "casting-monitor.service", "casting-monitor.timer"]:
+            with self.subTest(unit=name):
+                lines = (units / f"{name}.d/hotel-pair.conf").read_text().splitlines()
+                self.assertIn("ConditionPathExists=!/run/hotel-pair/standby", lines)
+                self.assertIn("After=hotel-pair-gate.service", lines)
+        # Silent has to come before the first address.
+        self.assertIn("systemd-networkd.service", (units / "hotel-pair-gate.service").read_text().split("Before=", 1)[1].split("\n")[0])
+        for setting in ("NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes"):
+            self.assertIn(setting, (units / "hotel-pair.service").read_text().splitlines())
+        self.assertIn("hotel-pair-gate.service hotel-pair.service", (base / "hooks/live/0028-enable-hotel-pair.hook.chroot").read_text())
+
     def test_ssl_inspection_has_no_privileges_and_its_key_is_not_in_the_unit(self):
         text = (ROOT / "security-service/deploy/security-tls.service").read_text()
         for setting in ("User=security-tls", "CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict",

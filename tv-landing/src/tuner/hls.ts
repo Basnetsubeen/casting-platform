@@ -3,7 +3,8 @@ import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import { unlockHeader } from "../utils/liveUnlock";
-import type { TimeShift, Tuner, TunerEvent } from "./types";
+import { rememberSound, wantedSound } from "../utils/sound";
+import type { Sound, SoundChoice, TimeShift, Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
 const CONVERTED_TIMEOUT_MS = 20_000; // a converted channel needs longer for its first segment
@@ -15,7 +16,7 @@ const HEALTHY_TICKS = 60; // one minute of actual playback earns another recover
 const LIVE_GAP = 14;
 const HOLD_MS = 20_000; // a paused player may stop asking for the playlist, and the appliance would end the channel
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean; rewind?: number };
+type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string };
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
@@ -24,13 +25,13 @@ async function watchTicket(channelId: string, measure: boolean, roomTv:boolean):
     try { const token=getToken(); if(token) headers["X-Room-TV"]=token; } catch { /* Storage disabled. */ }
   }
   const res = await fetch(`${API_BASE}/api/iptv/watch${measure ? "?measure=1" : ""}`, { method: "POST", headers, redirect:"error",
-    signal: controller.signal, body: JSON.stringify({ channelId }) }).finally(() => clearTimeout(timeout));
+    signal: controller.signal, body: JSON.stringify({ channelId, sound: wantedSound() }) }).finally(() => clearTimeout(timeout));
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, traceId, converted, hasFallback, rewind } = await res.json();
-  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true, rewind };
+  const { url, traceId, converted, hasFallback, rewind, sounds, sound } = await res.json();
+  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true, rewind, sounds, sound };
 }
 
 export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
@@ -47,6 +48,20 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   let paused = false; // the guest paused on purpose, so a still picture is not a fault
   let hold: ReturnType<typeof setInterval> | undefined;
   let heldUrl: string | undefined;
+  let heard: { list: Sound[]; now: string } | null = null;
+  let changeSound: (() => void) | undefined; // for the channel on screen
+  let changing: ReturnType<typeof setTimeout> | undefined;
+  const sound: SoundChoice = {
+    read: () => heard,
+    choose(id) {
+      if (!heard || heard.now === id || !heard.list.some((s) => s.id === id)) return;
+      heard = { ...heard, now: id };
+      rememberSound(id);
+      // A guest stepping through the languages loads only the last one.
+      clearTimeout(changing);
+      changing = setTimeout(() => changeSound?.(), 600);
+    },
+  };
   const range = () => {
     const s = video?.seekable;
     return rewind && video && s?.length ? { v: video, start: s.start(0), end: Math.max(s.start(0), s.end(s.length - 1) - LIVE_GAP) } : null;
@@ -86,11 +101,12 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   };
   const clearReconnect = () => { clearTimeout(retry); notice?.remove(); notice = undefined; };
   const clearTimers = () => { clearReconnect(); clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
-  const teardown = () => { clearTimers(); clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; video?.remove(); video = null; };
+  const teardown = () => { clearTimers(); clearTimeout(changing); changeSound = undefined; heard = null; clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
     lastMessage: null,
     shift,
+    sound,
     tune(channelId) {
       const mine = ++generation;
       teardown();
@@ -173,6 +189,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           url = typeof ticket === "string" ? ticket : ticket.url;
           if (!alive()) return;
           rewind = (typeof ticket !== "string" && ticket.rewind) || 0;
+          heard = typeof ticket !== "string" && ticket.sounds?.length && ticket.sound ? { list: ticket.sounds, now: ticket.sound } : null;
           heldUrl = url;
           const budget = typeof ticket === "string" ? TUNE_TIMEOUT_MS
             : ticket.hasFallback ? FALLBACK_TIMEOUT_MS : ticket.converted ? CONVERTED_TIMEOUT_MS : TUNE_TIMEOUT_MS;
@@ -254,15 +271,32 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         if (state === "recovering") return; // late errors from the dead stream: the recovery deadline decides
         if (!alive() || refreshed) return failNow();
         refreshed = true;
-        if (state === "playing") {
-          state = "recovering";
-          stale = true;
-          hls?.stopLoad();
-          wasPaused = (!!opts.controls || paused) && v.paused && !v.ended; // only a guest pauses; otherwise a TV must always resume
-          clearTimers();
-          timer = setTimeout(failNow, deadline);
-        }
+        if (state === "playing") freeze();
         return load();
+      };
+      /** Keeps the last picture on screen until the next ticket plays. */
+      const freeze = () => {
+        state = "recovering";
+        stale = true;
+        hls?.stopLoad();
+        wasPaused = (!!opts.controls || paused) && v.paused && !v.ended; // only a guest pauses; otherwise a TV must always resume
+        clearTimers();
+        timer = setTimeout(failNow, deadline);
+      };
+      changeSound = () => {
+        if (state === "recovering") changing = setTimeout(() => changeSound?.(), 600);
+        if (state !== "playing") return;
+        const behind = shift.read()?.behind;
+        // A guest who went back stays at the same moment.
+        if (behind) v.addEventListener("canplay", function back() {
+          if (stale) return;
+          v.removeEventListener("canplay", back);
+          const r = range();
+          if (r) v.currentTime = Math.max(r.start, r.end - behind);
+        });
+        freeze();
+        bufferedSegment = undefined; // the same seconds again, in the other language
+        void load();
       };
       v.addEventListener("ended", () => void fail());
       v.addEventListener("error", () => void fail());

@@ -1,7 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { evaluate, type Heat, type Internet, type Report } from "./health.js";
+import { evaluate, type Heat, type Internet, type Pair, type Report } from "./health.js";
 import { NAME, TARGETS } from "./internet.js";
 import { LIGHTS, type State } from "./lights.js";
 import { neighbours, type Neighbour } from "./lldp.js";
@@ -27,6 +27,7 @@ export interface Options {
   root: string; stateDir: string; now: () => number; runner: CommandRunner;
   gateway: (body?: unknown) => Promise<{ status: number; body: unknown }>;
   inspection: () => Promise<{ state: string; infected: number } | null>;
+  pair: () => Promise<Pair | null>;
   connect: (address: string) => Promise<number | null>; resolve: (name: string) => Promise<boolean>;
 }
 
@@ -192,8 +193,8 @@ export class Monitor {
   }
 
   async tick() {
-    const [gateway, inspection, report, uptime, heat] = await Promise.all([
-      this.gatewayState().catch(() => null), this.o.inspection().catch(() => null), this.json<Report>("var/lib/casting-monitor/status.json"),
+    const [gateway, inspection, pair, report, uptime, heat] = await Promise.all([
+      this.gatewayState().catch(() => null), this.o.inspection().catch(() => null), this.o.pair().catch(() => null), this.json<Report>("var/lib/casting-monitor/status.json"),
       this.file("proc/uptime"), this.readHeat(), this.checkInternet()]);
     this.report = report?.services && typeof report.at === "number" ? report : null;
     this.uptime = Number(uptime.split(" ")[0]) || 0;
@@ -202,12 +203,12 @@ export class Monitor {
     if (gateway) this.ports = await this.readPorts(gateway.config.ports, gateway.joined);
     for (const p of this.ports) if (old.has(p.id) ? old.get(p.id) !== p.text : p.level) this.log("port", `Port ${p.id.replace("port", "")}: ${p.text}`);
     const now = this.o.now();
-    const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection,
+    const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection, pair,
       // Old port readings must not look current.
       ports: gateway ? this.ports : [], internet: gateway ? this.internet : "unknown" as const, heat };
     const before = this.result.state;
     this.result = evaluate(input);
-    if (["healthy", "attention"].includes(this.result.state)) this.settled = true;
+    if (["healthy", "standby", "attention"].includes(this.result.state)) this.settled = true;
     if (before !== this.result.state) this.log("light", "Light: " + LIGHTS[this.result.state].label);
     await this.save();
   }

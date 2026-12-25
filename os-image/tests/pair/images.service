@@ -1,0 +1,9 @@
+[Unit]
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'docker image inspect postgres:16 >/dev/null 2>&1 || docker load -i /images/postgres.tar'
+[Install]
+WantedBy=multi-user.target

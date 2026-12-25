@@ -9,13 +9,13 @@ const port = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 export const services = ["casting-proxy", "portal-service", "iptv-hls", "backend", "tv-landing", "dnsmasq", "nftables", "systemd-networkd",
   "network-config-service", "device-manager", "cms", "pms-service", "iptv-probe", "security-service"] as const;
 const problem = z.strictObject({
-  id: z.enum(["firewall", "program", "files", "disk", "memory", "inspection", "infected", "internet", "heat:Processor", "heat:Storage",
+  id: z.enum(["firewall", "program", "files", "disk", "memory", "inspection", "infected", "pair", "internet", "heat:Processor", "heat:Storage",
     ...port.options.map((p) => `port:${p}` as const), ...services.map((s) => `service:${s}` as const)]),
   level: z.enum(["alarm", "fault", "offline", "attention"]),
 });
 const socket = z.strictObject({
   id: port,
-  role: z.enum(["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE", "SPARE", "IPTV", "PMS", "LAN", "MGMT"]),
+  role: z.enum(["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE", "SPARE", "IPTV", "PMS", "LAN", "MGMT", "PAIR"]),
   light: z.enum(["ok", "attention", "lost", "off", "absent"]),
   cause: z.enum(["lost", "drops", "damaged", "slow", "weak"]).optional(),
   speed: int(1_000_000), devices: int(100_000).nullable(),

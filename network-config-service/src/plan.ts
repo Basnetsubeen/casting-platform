@@ -326,6 +326,8 @@ export function checkPlan(c: PortsConfig): string[] {
     errors.push("Assign exactly one staff network port");
   if (ports.filter((p) => p.role === "MGMT").length > 1)
     errors.push("Only one management port is supported");
+  if (ports.filter((p) => p.role === "PAIR").length > 1)
+    errors.push("Only one port can go to a spare device");
   if (ports.filter((p) => p.role === "PMS").length > 1)
     errors.push("Only one dedicated PMS link is supported");
   const segments: { start: number; end: number; label: string }[] = [];
@@ -345,7 +347,7 @@ export function checkPlan(c: PortsConfig): string[] {
       once("joined port " + other.slice(4));
       if (ports.find((v) => v.portId === other)?.role !== "SPARE") reject("Port " + other.slice(4) + " must be unused before it can be joined");
     }
-    const access = !trunk && !["SPARE", "WAN", "MGMT"].includes(role);
+    const access = !trunk && !["SPARE", "WAN", "MGMT", "PAIR"].includes(role);
     if (
       p.mode !== (trunk ? "TRUNK" : "ACCESS") ||
       (trunk

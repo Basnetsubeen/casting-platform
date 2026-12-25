@@ -1,0 +1,1319 @@
+#!/usr/bin/python3
+"""Two devices for one hotel. One serves. The other keeps a live copy, stays silent, and takes over when the first one stops.
+
+Two gateways on one network would take the whole hotel offline, so every rule here prefers no gateway to two of them:
+- They hear each other over their own cable and over the hotel network. Only both going silent together counts.
+- Before serving, a device asks the hotel network whether anything still answers on the gateway's address.
+- A device always starts silent. If this program dies on the one that serves, that device goes silent.
+- After a split, the one that took over last keeps serving and the other becomes its spare.
+"""
+import base64
+import collections
+import fcntl
+import hashlib
+import hmac
+import http.client
+import http.server
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+BEAT = 0.5
+DEAD = 4         # seconds without a word before a device counts as stopped
+TOGETHER = 2     # both ways of hearing it must end within this time of each other
+SETTLE = 3       # two devices that both start exchange what they were first
+LISTEN = 12      # the one that served last serves again after this, when nobody else is there
+ALONE = 300      # a spare that starts alone, after a power cut for example, waits this long for the other
+HANDOVER = 20    # a planned handover nobody accepts is taken back
+CABLES_OUT = 5   # every hotel cable out this long hands over
+AGAIN = 600      # but not again so soon after the last takeover
+FRESH = 60       # a copy older than this when the other device stopped is not taken into use by itself
+LOST = 300       # a database copy that receives nothing for this long, with the other device there, starts over
+
+ROOT = Path(os.environ.get("HOTEL_PAIR_ROOT", "/"))
+CONFIG, STATE, COPY_MARK = ROOT / "var/lib/hotel-pair/pair.json", ROOT / "var/lib/hotel-pair/state.json", ROOT / "var/lib/hotel-pair/copy"
+RUN = ROOT / "run/hotel-pair"
+QUIET, SOCKET, SPARE_READY = RUN / "standby", RUN / "pair.sock", RUN / "spare-ready"
+NETWORKS, LIVE_NETWORKS = ROOT / "etc/systemd/network", ROOT / "run/systemd/network"
+PLAN = ROOT / "etc/network-config-service/ports.json"
+PROJECT = "casting-platform"
+VOLUMES = ROOT / "var/lib/docker/volumes"
+ENV = ROOT / "opt/casting-platform/.env"
+COPY_DB = "hotel-pair-db"
+LINK, INSIDE = "169.254.212.", "169.254.213."
+TUNNEL, TUNNEL_PORT, TALK_PORT, FILES_PORT, DB_PORT = "wg-pair", 51830, 5481, 5480, 5432
+FRAME = 0x88B5   # set aside for local use, so no switch or phone gives it a meaning
+# In this order. The gateway comes back first, then what guests notice, then the rest.
+SERVICES = ["network-config-service", "portal-service", "security-service", "hotel-multicast", "device-manager", "pms-service",
+            "iptv-probe", "iptv-hls", "headend-service", "strongswan"]
+APPS = ["casting-platform", "casting-monitor.timer", "casting-backup.timer"]
+ALSO_STOP = ["dnsmasq", "security-engine", "security-tls.socket", "security-tls", "casting-monitor", "casting-backup"]
+NETWORK_FILE = re.compile(r"(10-port[1-6]|15-lag[1-6]|20-vlan\d{1,4}|30-wg-hotel|35-ipsec\d{1,4})\.(network|netdev)")
+MEDIA_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
+
+
+class Refused(Exception):
+    pass
+
+
+def other(side):
+    return "b" if side == "a" else "a"
+
+
+# --- Who serves -------------------------------------------------------------------------------------------------------
+
+class Machine:
+    """Decides, and does nothing itself. `local` says whether this device's copy is complete and its hotel cables are in."""
+
+    def __init__(self, side, saved, now):
+        self.side, self.was, self.term, self.copied = side, saved.get("was", "spare"), saved.get("term", 0), saved.get("copied", False)
+        self.role, self.why, self.since = "listen", "", now
+        self.peer, self.seen = {}, {"cable": None, "lan": None}
+        self.asking, self.retry, self.left, self.moved, self.out, self.idle = False, 0.0, None, None, None, None
+
+    def heard(self, path, message, now):
+        self.peer, self.seen[path] = message, now
+
+    def says(self, local):
+        return {"role": self.role, "term": self.term, "was": self.was, **local}
+
+    def hears(self, path, now):
+        return self.seen[path] is not None and now - self.seen[path] < DEAD
+
+    def able(self, now):
+        """Whether this spare would take over if the other device stopped now. After an outage one device hears the other first,
+        and until this one has heard it both ways, silence looks like a cable."""
+        return self.role == "spare" and self.hears("cable", now) and self.hears("lan", now)
+
+    def become(self, role, now, why=""):
+        self.role, self.why, self.since = role, why, now
+        self.asking, self.out, self.idle = False, None, None
+
+    def rank(self, m, side):
+        return (m.get("was") == "active", m.get("term", 0), side == "a")
+
+    def leave(self, now, why):
+        """Hands over on purpose. Returns why not, or nothing."""
+        if self.role != "active":
+            return "This device isn't the one in charge."
+        if not self.hears("cable", now):
+            return "The spare can't be reached over the cable between the two devices."
+        if not self.peer.get("ready"):
+            return "The spare is not ready to take over yet."
+        self.become("gone", now, why)
+        self.left = now
+        return None
+
+    def retire(self):
+        self.role, self.why = "removed", "Removed as a spare. Reset it to factory settings to use it again."
+
+    def ask(self, now):
+        if self.asking or now < self.retry:
+            return None
+        self.asking = True
+        return "ask"
+
+    def answer(self, busy, now):
+        """Whether something else still answers on the gateway's address."""
+        if not self.asking:
+            return
+        self.asking = False
+        if busy:
+            self.why, self.retry = "Something still answers on the gateway's address, so this device stays silent.", now + 2
+            return
+        took = self.was != "active"
+        self.become("active", now, "Took over" if took else "")
+        self.was = "active"
+        if took:
+            self.term, self.moved = max(self.term, self.peer.get("term", 0)) + 1, now
+
+    def step(self, now, local):
+        if self.role == "removed":
+            return None
+        peer = self.peer if self.hears("cable", now) or self.hears("lan", now) else None
+        theirs = peer.get("role") if peer else None
+        if theirs == "removed":
+            peer = theirs = None
+        if self.role == "active":
+            if theirs == "active" and (peer["term"], self.side == "b") > (self.term, self.side == "a"):
+                self.become("spare", now, "The other device took over while this one could not be heard.")
+            elif local["lan"]:
+                self.out = None
+            else:
+                self.out = self.out or now
+                if now - self.out >= CABLES_OUT and peer and peer.get("lan") and (self.moved is None or now - self.moved > AGAIN):
+                    self.leave(now, "Every hotel cable on this device is out.")
+            return None
+        if theirs == "active":
+            self.was, self.term = "spare", peer["term"]
+            if self.role != "spare":
+                self.become("spare", now)
+            self.asking, self.idle, self.why = False, None, ""
+            return None
+        if self.role == "gone":
+            if now - self.left >= HANDOVER:
+                self.become("listen", now, "The spare did not take over, so this device takes the hotel back.")
+            return None
+        able = local["ready"] and local["lan"]
+        if self.role == "listen":
+            if peer:
+                if now - self.since < SETTLE or self.rank(peer, other(self.side)) > self.rank(self.says({}), self.side):
+                    return None
+                return self.ask(now) if self.was == "active" or able else None
+            if self.was == "active":
+                return self.ask(now) if now - self.since >= LISTEN else None
+            return self.ask(now) if now - self.since >= ALONE and self.copied and local["lan"] else None
+        # The spare, and nobody serves.
+        if theirs == "gone":
+            return self.ask(now) if able else None
+        if peer:
+            self.idle = self.idle or now
+            mine = self.rank(self.says({}), self.side) > self.rank(peer, other(self.side))
+            return self.ask(now) if now - self.idle >= SETTLE and mine and able else None
+        cable, lan = self.seen["cable"], self.seen["lan"]
+        if cable is None or lan is None or abs(cable - lan) > TOGETHER:
+            self.why = "The other device went silent in one way before the other, which looks like a cable and not a fault. Check it before taking over by hand."
+            return None
+        if not able:
+            self.why = "The other device stopped, but this one has no hotel network." if local["ready"] else "The other device stopped before this one had a complete copy."
+            return None
+        return self.ask(now)
+
+
+class Voice:
+    """Signed messages for one path. A message only counts when it repeats something this device said in the last seconds, so a
+    recording proves nothing and neither device needs the right time."""
+
+    def __init__(self, key, side):
+        self.key, self.side, self.said, self.theirs, self.last = key, side, collections.OrderedDict(), "", -9
+
+    def sign(self, side, body):
+        return hmac.new(self.key, side.encode() + body, hashlib.sha256).digest()
+
+    def write(self, message, now):
+        word = os.urandom(8).hex()
+        self.said[word] = now
+        while self.said and now - next(iter(self.said.values())) > 3:
+            self.said.popitem(last=False)
+        body = json.dumps({"n": word, "e": self.theirs, "m": message}, separators=(",", ":")).encode()
+        return self.sign(self.side, body) + body
+
+    def read(self, data, now):
+        """Whether the other device wrote it, and its message when it is also fresh."""
+        if not 34 <= len(data) <= 1400 or not hmac.compare_digest(data[:32], self.sign(other(self.side), data[32:])):
+            return False, None
+        found = json.loads(data[32:])
+        fresh = now - self.said.get(found["e"], -9) <= 3
+        if fresh:
+            self.last = now
+        # An old message, played back, must not make this device repeat an old word. After a restart there is nothing better.
+        if fresh or now - self.last > 2:
+            self.theirs = found["n"]
+        return True, found["m"] if fresh else None
+
+
+# --- Keys and settings ------------------------------------------------------------------------------------------------
+
+def derive(secret, name):
+    return hmac.new(secret, b"hotel-pair " + name.encode(), hashlib.sha256).digest()
+
+
+def check(text):
+    return base64.b32encode(hashlib.sha256(text.encode()).digest()).decode()[:2]
+
+
+def new_key(port):
+    text = port[-1] + base64.b32encode(os.urandom(20)).decode()
+    text += check(text)
+    return "-".join(text[i:i + 5] for i in range(0, len(text), 5))
+
+
+def read_key(text):
+    """The port of the cable and the secret, from the key one device shows and the other is given."""
+    text = re.sub(r"[\s-]", "", str(text)).upper()
+    if not re.fullmatch(r"[1-6][A-Z2-7]{34}", text) or check(text[:-2]) != text[-2:]:
+        raise Refused("That is not a complete pairing key. Copy it again from the first device.")
+    return "port" + text[0], base64.b32decode(text[1:-2])
+
+
+def silent(text):
+    """The same cabling with no addresses, so the device is on the network and invisible there."""
+    match, keep, section = [], [], ""
+    for line in text.splitlines():
+        if line.startswith("["):
+            section = line
+        elif section == "[Match]" and line:
+            match.append(line)
+        elif section == "[Network]" and line.startswith(("VLAN=", "Bond=")):
+            keep.append(line)
+    return "\n".join(["[Match]", *match, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", *keep, ""])
+
+
+def first_address(subnet):
+    network, _, bits = subnet.partition("/")
+    mask = (0xFFFFFFFF << (32 - int(bits))) & 0xFFFFFFFF
+    return socket.inet_ntoa(struct.pack("!I", (struct.unpack("!I", socket.inet_aton(network))[0] & mask) + 1))
+
+
+def hotel_networks(plan):
+    """Interface and the gateway's own address on it."""
+    found = {}
+    for port in plan["ports"]:
+        role, name = port["role"], port["interfaceName"]
+        if plan.get("version") == 2:
+            for tag in port.get("tags") or []:
+                found[f"vlan{tag['id']}"] = first_address(tag["subnet"])
+            if port.get("subnet") and role not in ("WAN", "MGMT", "PAIR"):
+                found[name] = first_address(port["subnet"])
+        elif role == "VLAN_TRUNK":
+            found.update({f"vlan{v}": f"10.10.{v}.1" for v in port.get("vlanIds", [])})
+        elif role in ("HOTSPOT", "CORPORATE"):
+            found[name] = "10.10.20.1" if role == "HOTSPOT" else "10.10.40.1"
+    return found
+
+
+def settings_list():
+    """What the backup keeps, so a new settings file only has to be named once."""
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("casting_backup", str(Path(__file__).with_name("casting-backup")))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("casting_backup", loader))
+    loader.exec_module(module)
+    return set(module.SETTINGS)
+
+
+FILES = settings_list() | {
+    # A change nobody confirmed yet is undone on the spare too.
+    "etc/network-config-service/ports.json", "etc/network-config-service/ports.json.pending", "opt/casting-platform/.env",
+    # Guests stay signed in and keep their addresses.
+    "var/lib/portal-service/allowlist.json", "var/lib/portal-service/dnsmasq.leases",
+}
+
+
+def allowed(name):
+    folder, _, file = name.rpartition("/")
+    return name in FILES or (folder == "etc/systemd/network" and bool(NETWORK_FILE.fullmatch(file)))
+
+
+def place(name):
+    """Installed servers link this one file to their data disk."""
+    path = ROOT / name
+    return path.resolve() if path == ENV else path
+
+
+def list_files(root):
+    found = {}
+    names = FILES | {"etc/systemd/network/" + f.name for f in (root / "etc/systemd/network").glob("*") if NETWORK_FILE.fullmatch(f.name)}
+    for name in names:
+        path = place(name) if root == ROOT else root / name
+        if path.is_file() and not path.is_symlink():
+            info = path.stat()
+            found[name] = [info.st_size, info.st_mtime_ns, info.st_mode & 0o777, account(info.st_uid, "passwd"), account(info.st_gid, "group")]
+    return found
+
+
+def accounts(book):
+    parts = [line.split(":") for line in (ROOT / "etc" / book).read_text().splitlines()]
+    return [(p[0], int(p[2])) for p in parts if len(p) > 2 and p[2].isdigit()]
+
+
+def account(number, book):
+    """Accounts can have other numbers on the other device, so files travel with the name."""
+    return next((name for name, n in accounts(book) if n == number), "root")
+
+
+def number(name, book):
+    return next((n for found, n in accounts(book) if found == name), 0)
+
+
+def arp(kind, mac, ip, to_mac, to_ip):
+    return struct.pack("!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, kind, mac, socket.inet_aton(ip), to_mac, socket.inet_aton(to_ip))
+
+
+def arp_answer(data, ip):
+    if len(data) < 28 or struct.unpack("!HHBBH", data[:8]) != (1, 0x0800, 6, 4, 2) or data[14:18] != socket.inet_aton(ip):
+        return None
+    return data[8:14]
+
+
+# --- This computer ----------------------------------------------------------------------------------------------------
+
+def say(text):
+    print(text, flush=True)
+
+
+def run(*command, timeout=20, **options):
+    return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, **options)
+
+
+def must(*command, **options):
+    done = run(*command, **options)
+    if done.returncode:
+        raise Refused(f"{command[0]} {command[1]}: {done.stderr.strip()[-300:]}")
+    return done.stdout.strip()
+
+
+def write(path, text, mode=0o600, group=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = text if isinstance(text, bytes) else text.encode()
+    # networkd resets a link whose file was touched, even when it says the same. The cable between the two is then deaf for seconds.
+    if path.is_file() and path.lstat().st_mode == stat.S_IFREG | mode and path.read_bytes() == data:
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".pair-", delete=False) as temp:
+        temp.write(data)
+        temp.flush()
+        os.fchmod(temp.fileno(), mode)
+        if group and os.geteuid() == 0:
+            os.fchown(temp.fileno(), 0, number(group, "group"))
+        os.fsync(temp.fileno())
+    os.replace(temp.name, path)
+
+
+def load(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def the_plan():
+    return load(PLAN, {"ports": []})
+
+
+def carrier(name):
+    try:
+        return (Path("/sys/class/net") / name / "carrier").read_text().strip() == "1"
+    except OSError:
+        return False  # missing, or switched off
+
+
+def mac_of(name):
+    return bytes.fromhex((Path("/sys/class/net") / name / "address").read_text().strip().replace(":", ""))
+
+
+def addresses(side):
+    """The last digit of this device's own address on the cable, and of the other one's."""
+    return ("1", "2") if side == "a" else ("2", "1")
+
+
+def link_files(config):
+    """The cable between the two devices, encrypted with keys only they have."""
+    side, port, secret = config["side"], config["port"], bytes.fromhex(config["secret"])
+    me, them = addresses(side)
+
+    def private(who):
+        raw = bytearray(derive(secret, "tunnel " + who))
+        raw[0] &= 248
+        raw[31] = raw[31] & 127 | 64
+        return base64.b64encode(raw).decode()
+
+    public = must("wg", "pubkey", input=private(other(side)))
+    write(RUN / "tunnel.key", private(side) + "\n", 0o640, "systemd-network")
+    write(RUN / "tunnel.psk", base64.b64encode(derive(secret, "tunnel psk")).decode() + "\n", 0o640, "systemd-network")
+    network = lambda name, address: f"[Match]\nName={name}\n\n[Network]\nAddress={address}/30\nLinkLocalAddressing=no\nIPv6AcceptRA=no\nConfigureWithoutCarrier=yes\n"
+    write(LIVE_NETWORKS / "04-hotel-pair.network", network(port, LINK + me), 0o644)
+    write(LIVE_NETWORKS / f"04-{TUNNEL}.network", network(TUNNEL, INSIDE + me), 0o644)
+    write(LIVE_NETWORKS / f"04-{TUNNEL}.netdev", "\n".join([
+        "[NetDev]", f"Name={TUNNEL}", "Kind=wireguard", "", "[WireGuard]", f"PrivateKeyFile={RUN / 'tunnel.key'}", f"ListenPort={TUNNEL_PORT}", "",
+        "[WireGuardPeer]", f"PublicKey={public}", f"PresharedKeyFile={RUN / 'tunnel.psk'}", f"AllowedIPs={INSIDE}{them}/32",
+        f"Endpoint={LINK}{them}:{TUNNEL_PORT}", "PersistentKeepalive=5", ""]), 0o644)
+
+
+def quiet_files(config):
+    for old in LIVE_NETWORKS.glob("05-*.network"):
+        old.unlink()
+    management = {p["interfaceName"] for p in the_plan()["ports"] if p["role"] == "MGMT"}
+    for file in NETWORKS.glob("*.network"):
+        name = file.name.split(".")[0].partition("-")[2]
+        if NETWORK_FILE.fullmatch(file.name) and name not in management and name != config["port"]:
+            write(LIVE_NETWORKS / ("05-" + file.name), silent(file.read_text()), 0o644)
+    return management
+
+
+def quiet_rules(config, management):
+    """While silent, this device answers only its partner and its own management port."""
+    local = "".join(f'\n    iifname "{m}" udp dport 67 accept;\n    iifname "{m}" ip saddr 10.254.254.0/24 tcp dport {{ 22, 80 }} accept;' for m in sorted(management))
+    return f"""table inet hotel_pair {{}}
+delete table inet hotel_pair
+table inet hotel_pair {{
+  chain input {{
+    type filter hook input priority 0; policy drop;
+    ct state established,related accept;
+    iifname "lo" accept;
+    iifname "{config['port']}" ip saddr {LINK}0/30 udp dport {TUNNEL_PORT} accept;
+    iifname "{TUNNEL}" ip saddr {INSIDE}0/30 accept;{local}
+  }}
+  chain forward {{ type filter hook forward priority 0; policy drop; }}
+}}
+"""
+
+
+def gate(config):
+    """Before anything has an address. A device in a pair always starts silent."""
+    LIVE_NETWORKS.mkdir(parents=True, exist_ok=True)
+    write(QUIET, "")
+    link_files(config)
+    return quiet_files(config)
+
+
+def silence(config):
+    management = gate(config)
+    run("networkctl", "reload", timeout=5)
+    plan = the_plan()
+    for name in {*hotel_networks(plan), *(p["interfaceName"] for p in plan["ports"] if p["role"] == "WAN")}:
+        run("ip", "address", "flush", "dev", name, "scope", "global", timeout=2)
+    must("nft", "-f", "-", input=quiet_rules(config, management), timeout=5)
+    run("nft", "delete", "table", "inet", "hotelgw", timeout=5)
+    run("systemctl", "stop", "--no-block", *APPS, *reversed(SERVICES), *ALSO_STOP, timeout=5)
+
+
+def unsilence():
+    """The network service writes the addresses back from the plan and loads the firewall when it starts."""
+    QUIET.unlink(missing_ok=True)
+    for old in LIVE_NETWORKS.glob("05-*.network"):
+        old.unlink()
+    must("systemctl", "start", SERVICES[0], timeout=30)
+    end = time.monotonic() + 60
+    while run("nft", "list", "table", "inet", "hotelgw", timeout=5).returncode:
+        if time.monotonic() > end:
+            raise Refused("The firewall did not start, so this device stays closed.")
+        time.sleep(0.1)
+    run("networkctl", "reload", timeout=5)
+    run("nft", "delete", "table", "inet", "hotel_pair", timeout=5)
+    run("systemctl", "start", "--no-block", *SERVICES[1:], timeout=5)
+
+
+def gateway_addresses():
+    """Where another gateway would answer. A fixed internet address counts too."""
+    plan = the_plan()
+    found = list(hotel_networks(plan).items())
+    found += [(p["interfaceName"], p["staticWan"]["address"].split("/")[0]) for p in plan["ports"] if p["role"] == "WAN" and p.get("staticWan")]
+    return [(name, ip) for name, ip in found if carrier(name)]
+
+
+def is_gateway(mac, own, partner):
+    """Whether an answer counts. A stranger who claims the gateway's address must not be able to keep the spare out."""
+    return mac is not None and mac != own and (not partner or mac.hex() in partner)
+
+
+def someone_answers(partner):
+    targets = gateway_addresses()
+    with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0806)) as line:
+        line.settimeout(0.05)
+        for _ in range(3):
+            for name, ip in targets:
+                try:
+                    line.sendto(arp(1, mac_of(name), "0.0.0.0", b"\0" * 6, ip), (name, 0x0806, 0, 1, b"\xff" * 6))
+                except OSError:
+                    pass
+            end = time.monotonic() + 0.3
+            while time.monotonic() < end:
+                try:
+                    data, (name, *_) = line.recvfrom(64)
+                except OSError:
+                    continue
+                if any(name == n and is_gateway(arp_answer(data, ip), mac_of(n), partner) for n, ip in targets):
+                    return True
+    return False
+
+
+def announce():
+    """Phones and TVs learn at once that the gateway's address is now at this device."""
+    with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0806)) as line:
+        for _ in range(10):
+            for name, ip in gateway_addresses():
+                try:
+                    line.sendto(arp(1, mac_of(name), ip, b"\0" * 6, ip), (name, 0x0806, 0, 1, b"\xff" * 6))
+                except OSError:
+                    pass
+            time.sleep(0.5)
+
+
+# --- The database -----------------------------------------------------------------------------------------------------
+
+def environment():
+    found = {}
+    for line in ENV.read_text().splitlines() if ENV.exists() else []:
+        name, equals, value = line.partition("=")
+        if equals and not name.startswith("#"):
+            found[name.strip()] = value.strip().strip("\"'")
+    return found
+
+
+def project_containers(*options):
+    return must("docker", "ps", *options, "--filter", "label=com.docker.compose.project=" + PROJECT).split()
+
+
+class Database:
+    """PostgreSQL copies itself to the spare as it changes. Nothing here is reachable from a hotel network."""
+
+    def __init__(self, config):
+        self.password = derive(bytes.fromhex(config["secret"]), "database").hex()
+        self.partner = INSIDE + addresses(config["side"])[1]
+        self.data = VOLUMES / f"{PROJECT}_pgdata/_data"
+        self.busy, self.broken = threading.Lock(), None
+
+    def container(self):
+        found = project_containers("-q", "--filter", "label=com.docker.compose.service=db")
+        if not found:
+            raise Refused("The database has not started yet.")
+        return found[0]
+
+    def sql(self, container, text, timeout=20):
+        env = environment()
+        return must("docker", "exec", "-i", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", env.get("POSTGRES_USER", "casting"),
+                    "-d", env.get("POSTGRES_DB", "casting_platform"), input=text, timeout=timeout)
+
+    def offer(self):
+        """On the device that serves: lets the spare, and only the spare, follow."""
+        db = self.container()
+        must("docker", "exec", db, "sh", "-ec", 'f="$PGDATA/pg_hba.conf"; grep -q "^host replication hotel_pair" "$f" || echo "host replication hotel_pair all scram-sha-256" >> "$f"')
+        # A spare that is away for long must not fill the disk of the one that serves. It then copies everything again.
+        self.sql(db, f"""
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='hotel_pair') THEN CREATE ROLE hotel_pair LOGIN REPLICATION; END IF; END $$;
+ALTER ROLE hotel_pair PASSWORD '{self.password}';
+ALTER SYSTEM SET max_slot_wal_keep_size='2GB';
+ALTER SYSTEM RESET primary_conninfo;
+ALTER SYSTEM RESET primary_slot_name;
+SELECT pg_reload_conf();
+SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name='hotel_pair' AND wal_status='lost' AND NOT active;
+SELECT pg_create_physical_replication_slot('hotel_pair') WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name='hotel_pair');
+""")
+
+    def withdraw(self):
+        """No spare any more, so nothing is kept for one."""
+        db = self.container()
+        self.sql(db, "ALTER ROLE hotel_pair NOLOGIN; SELECT pg_terminate_backend(active_pid) FROM pg_replication_slots WHERE slot_name='hotel_pair' AND active;")
+        time.sleep(1)
+        self.sql(db, "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name='hotel_pair'; DROP ROLE hotel_pair;")
+
+    def address(self):
+        found = must("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", self.container()).split()
+        if not found:
+            raise Refused("The database has no address.")
+        return found[0]
+
+    def drain(self):
+        """Stops the apps, then waits until the spare has everything they wrote."""
+        db = self.container()
+        others = [i for i in project_containers("-q") if i != db]
+        if others:
+            run("docker", "stop", "-t", "5", *others, timeout=90)
+        for _ in range(50):
+            if self.sql(db, "SELECT bool_or(replay_lsn >= pg_current_wal_lsn()) FROM pg_stat_replication WHERE usename='hotel_pair';") == "t":
+                return
+            time.sleep(0.2)
+        raise Refused("The spare did not receive the last changes in time.")
+
+    def whole(self):
+        return COPY_MARK.exists() and (self.data / "standby.signal").exists()
+
+    def running(self):
+        return COPY_DB in must("docker", "ps", "--format", "{{.Names}}").split()
+
+    def follow(self, still):
+        """On the spare. Returns how far behind the copy is, in seconds."""
+        if not self.running():
+            self.start()
+        try:
+            status, behind = self.sql(COPY_DB, "SELECT COALESCE((SELECT status FROM pg_stat_wal_receiver),''), CASE WHEN pg_last_wal_receive_lsn()=pg_last_wal_replay_lsn() THEN 0 ELSE COALESCE(extract(epoch FROM now()-pg_last_xact_replay_timestamp()),999) END;").split("|")
+        except Refused:
+            status = ""  # still starting
+        if status == "streaming":
+            self.broken = None
+            return float(behind)
+        now = time.monotonic()
+        self.broken = self.broken or now
+        # Only when the other device is there all along and still nothing comes. Otherwise this copy may be the last one.
+        if now - self.broken > LOST and still():
+            self.broken = None
+            run("docker", "rm", "-f", COPY_DB)
+            (self.data / "standby.signal").unlink(missing_ok=True)
+            raise Refused("The copy lost its place and starts again.")
+        raise Refused("Waiting for changes from the other device.")
+
+    def volumes(self):
+        for volume in ("pgdata", "media"):
+            must("docker", "volume", "create", "--label", "com.docker.compose.project=" + PROJECT, "--label", "com.docker.compose.volume=" + volume, f"{PROJECT}_{volume}")
+
+    def seed(self):
+        self.volumes()
+        run("docker", "rm", "-f", COPY_DB, COPY_DB + "-seed")
+        old = project_containers("-aq")
+        if old:
+            run("docker", "stop", "-t", "20", *old, timeout=120)
+            must("docker", "rm", "-f", *old, timeout=60)
+        if COPY_MARK.exists():
+            empty(self.data)
+        elif any(self.data.iterdir()):
+            # Changes only this device had are kept once, for whoever has to look for them after a split.
+            must("docker", "volume", "create", f"{PROJECT}_pair-replaced")
+            kept = VOLUMES / f"{PROJECT}_pair-replaced/_data"
+            empty(kept)
+            for entry in list(self.data.iterdir()):
+                os.rename(entry, kept / entry.name)
+        write(COPY_MARK, "")
+        os.chown(self.data, 999, 999)
+        must("docker", "run", "--rm", "--name", COPY_DB + "-seed", "--network", "host", "--user", "postgres", "-e", "PGPASSWORD", "-v", f"{PROJECT}_pgdata:/var/lib/postgresql/data",
+             "postgres:16", "pg_basebackup", "-h", self.partner, "-p", str(DB_PORT), "-U", "hotel_pair", "-D", "/var/lib/postgresql/data", "-R", "-X", "stream", "-S", "hotel_pair", "-c", "fast",
+             env={**os.environ, "PGPASSWORD": self.password}, timeout=3 * 3600)
+
+    def start(self):
+        run("docker", "rm", "-f", COPY_DB)
+        must("docker", "run", "-d", "--name", COPY_DB, "--network", "host", "--security-opt", "no-new-privileges:true", "--pids-limit", "512",
+             "-v", f"{PROJECT}_pgdata:/var/lib/postgresql/data", "postgres:16", "postgres", "-c", "listen_addresses=", timeout=60)
+
+    def promote(self):
+        """The copy becomes the hotel's database. The apps then open the same files."""
+        if not COPY_MARK.exists():
+            return
+        if (self.data / "standby.signal").exists():
+            if not self.running():
+                self.start()
+            for _ in range(120):
+                try:
+                    if self.sql(COPY_DB, "SELECT CASE WHEN pg_is_in_recovery() THEN pg_promote(true, 60) ELSE true END;", timeout=90) == "t":
+                        break
+                except Refused:
+                    pass
+                time.sleep(0.5)
+            else:
+                raise Refused("The copied database did not open.")
+        elif not (self.data / "PG_VERSION").exists():
+            raise Refused("There is no complete copy of the database.")
+        run("docker", "stop", "-t", "30", COPY_DB, timeout=60)
+        run("docker", "rm", "-f", COPY_DB)
+        COPY_MARK.unlink()
+
+
+def empty(folder):
+    if folder.parent.parent != VOLUMES or folder.name != "_data" or folder.parent.name not in (f"{PROJECT}_pgdata", f"{PROJECT}_pair-replaced") or folder.is_symlink():
+        raise Refused("Refusing to empty " + str(folder))
+    for entry in list(folder.iterdir()):
+        shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+
+
+# --- Files, from the one that serves to the spare ---------------------------------------------------------------------
+
+def media_folder():
+    return VOLUMES / f"{PROJECT}_media/_data"
+
+
+def list_media():
+    folder = media_folder()
+    return {f.name: f.stat().st_size for f in folder.iterdir() if MEDIA_FILE.fullmatch(f.name) and f.is_file() and not f.is_symlink()} if folder.is_dir() else {}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version, sys_version = "hotel-pair", ""
+    timeout = 60
+
+    def log_message(self, *_):
+        pass
+
+    def address_string(self):
+        return "partner"
+
+    def reply(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Files(Handler):
+    """Only answers on the encrypted cable, and only with the files on the list."""
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        name = urllib.parse.unquote(url.query)
+        if url.path == "/list":
+            return self.reply(200, {"files": list_files(ROOT), "media": list_media()})
+        path = place(name) if url.path == "/file" and allowed(name) else media_folder() / name if url.path == "/media" and MEDIA_FILE.fullmatch(name) else None
+        if path is None or path.is_symlink() or not path.is_file():
+            return self.reply(404, {})
+        with path.open("rb") as source:
+            size = os.fstat(source.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            sent = 0
+            while sent < size and (chunk := source.read(min(1 << 20, size - sent))):
+                self.wfile.write(chunk)
+                sent += len(chunk)
+
+
+def cable_server(base, address, partner, handler):
+    """Listens on the tunnel's address even while the cable is out. Staff computers may talk to every address of the gateway, so
+    this one has to refuse all but the partner itself. An answer to its address only ever leaves through the tunnel."""
+    class Server(base):
+        allow_reuse_address = daemon_threads = True
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.IPPROTO_IP, 15, 1)  # IP_FREEBIND
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = "", address[1]
+
+        def verify_request(self, _, client):
+            return client[0] == partner
+
+        def handle_error(self, *_):
+            pass  # the other device went away in the middle of a file
+    server = Server(address, handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class Relay(socketserver.BaseRequestHandler):
+    """The spare's database reaches this one's through here. The apps' own network stays closed."""
+
+    def handle(self):
+        with socket.create_connection((self.server.database.address(), DB_PORT), 5) as inner:
+            inner.settimeout(None)
+            sides = {self.request: inner, inner: self.request}
+            while True:
+                for side in select.select(list(sides), [], [])[0]:
+                    data = side.recv(1 << 16)
+                    if not data:
+                        return
+                    sides[side].sendall(data)
+
+
+class Copier:
+    def __init__(self, partner):
+        self.partner, self.have = partner, {}
+
+    def get(self, path, sink=None):
+        link = http.client.HTTPConnection(self.partner, FILES_PORT, timeout=20)
+        try:
+            link.request("GET", path)
+            answer = link.getresponse()
+            if answer.status != 200:
+                raise Refused("The other device refused " + path.split("?")[0])
+            if sink is None:
+                return answer.read()
+            shutil.copyfileobj(answer, sink, 1 << 20)
+        finally:
+            link.close()
+
+    def once(self, progress, still):
+        """Returns whether a network file changed."""
+        listed = json.loads(self.get("/list"))
+        changed = False
+        files = {n: v for n, v in listed["files"].items() if allowed(n)}
+        for name, info in files.items():
+            path = place(name)
+            if self.have.get(name) == info and path.exists():
+                continue
+            size, _, mode, user, group = info
+            body = self.get("/file?" + urllib.parse.quote(name))
+            if len(body) != size:
+                continue  # it was changing just then, and the next round has it
+            if not still():
+                raise Refused("The other device stopped while its files were copied.")
+            write(path, body, mode & 0o777)
+            os.chown(path, number(user, "passwd"), number(group, "group"))
+            self.have[name] = info
+            changed = changed or name.startswith("etc/")
+        for name in list_files(ROOT):
+            if name not in files and name != "opt/casting-platform/.env" and still():
+                (ROOT / name).unlink()
+                self.have.pop(name, None)
+                changed = True
+        folder, mine = media_folder(), list_media()
+        theirs = {n: s for n, s in listed["media"].items() if MEDIA_FILE.fullmatch(n)}
+        missing = [n for n, s in theirs.items() if mine.get(n) != s]
+        for done, name in enumerate(missing):
+            progress(f"Copying pictures and films, {done + 1} of {len(missing)}")
+            with tempfile.NamedTemporaryFile(dir=folder, prefix=".pair-", delete=False) as temp:
+                try:
+                    self.get("/media?" + urllib.parse.quote(name), temp)
+                    temp.flush()
+                    if os.path.getsize(temp.name) != theirs[name]:
+                        raise Refused("A picture or film changed while it was copied.")
+                except BaseException:
+                    os.unlink(temp.name)
+                    raise
+            os.chown(temp.name, folder.stat().st_uid, folder.stat().st_gid)
+            os.chmod(temp.name, 0o644)
+            os.replace(temp.name, folder / name)
+        for name in mine.keys() - theirs.keys():
+            if still():
+                (folder / name).unlink(missing_ok=True)
+        return changed
+
+
+# --- Putting it together ----------------------------------------------------------------------------------------------
+
+class Pair:
+    def __init__(self):
+        self.lock, self.stop = threading.RLock(), threading.Event()
+        self.saved = load(STATE, {})
+        self.config, self.machine, self.servers, self.applied, self.note, self.fresh, self.copy = None, None, [], None, "", None, {}
+        self.partner_macs = []
+        self.now_local, self.switching = {"ready": False, "lan": False, "macs": []}, False
+        release = ROOT / "etc/casting-release"
+        self.release = release.read_text().strip()[:40] if release.exists() else None
+        self.udp, self.raw = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(FRAME))
+        self.udp.bind(("0.0.0.0", TALK_PORT))
+        self.udp.setblocking(False)
+        self.raw.setblocking(False)
+        self.look_at_plan()
+        config = load(CONFIG)
+        if config:
+            self.begin(config, serving=not QUIET.exists() and self.saved.get("was") == "active")
+
+    def remember(self, text=None):
+        if text:
+            say(text)
+            self.saved["history"] = [{"at": int(time.time() * 1000), "text": text}, *self.saved.get("history", [])][:30]
+        if self.machine:
+            self.saved.update(was=self.machine.was, term=self.machine.term, copied=self.machine.copied, removed=self.machine.role == "removed")
+        write(STATE, json.dumps(self.saved))
+
+    def begin(self, config, serving):
+        now, secret = time.monotonic(), bytes.fromhex(config["secret"])
+        self.voices = {path: Voice(derive(secret, "voice " + path), config["side"]) for path in ("cable", "lan")}
+        self.database, self.copier = Database(config), Copier(INSIDE + addresses(config["side"])[1])
+        machine = Machine(config["side"], self.saved, now)
+        if self.saved.get("removed"):
+            machine.retire()
+        elif serving:
+            machine.role, self.applied = "active", "active"
+            LIVE_NETWORKS.mkdir(parents=True, exist_ok=True)
+            link_files(config)
+            run("networkctl", "reload", timeout=5)
+            self.serve_files(config)
+        self.config, self.machine = config, machine
+
+    # Commands from the console. Each returns what to show, or refuses with a reason.
+    def create(self, port):
+        with self.lock:
+            if self.config:
+                raise Refused("This device already belongs to a pair.")
+            if not any(p["interfaceName"] == port and p["role"] == "PAIR" for p in the_plan()["ports"]):
+                raise Refused("First give one unused port the role Spare device under Interfaces.")
+            key = new_key(port)
+            config = {"side": "a", "port": port, "secret": read_key(key)[1].hex()}
+            self.saved = {"was": "active", "term": 1, "history": self.saved.get("history", [])}
+            self.begin(config, serving=True)
+            write(CONFIG, json.dumps(config))
+            self.remember("Pairing key made")
+            return {"key": key}
+
+    def join(self, key):
+        with self.lock:
+            if self.config:
+                raise Refused("This device already belongs to a pair.")
+            port, secret = read_key(key)
+            self.config = {"side": "b", "port": port, "secret": secret.hex()}
+            self.saved = {"was": "spare", "term": 0, "history": self.saved.get("history", [])}
+            write(CONFIG, json.dumps(self.config))
+            self.remember("Joined as the spare")
+            # The person who asked is on this device's own network. They get their answer before it goes silent.
+            threading.Timer(2, self.begin, (self.config, False)).start()
+            return {"ok": True}
+
+    def switch(self):
+        with self.lock:
+            m, now = self.machine, time.monotonic()
+            if not m:
+                raise Refused("There is no spare device.")
+            if m.role == "spare":
+                if m.hears("cable", now) or m.hears("lan", now):
+                    raise Refused("The other device still answers. Switch from its console.")
+                if not m.copied:
+                    raise Refused("This device never had a complete copy.")
+                m.asking = True
+                threading.Thread(target=self.probe, daemon=True).start()
+            else:
+                # Say no before the apps are stopped, not after.
+                if m.role != "active" or self.switching:
+                    raise Refused("A switch is already under way.")
+                if not m.hears("cable", now) or not m.peer.get("ready") or not m.peer.get("lan"):
+                    raise Refused("The spare is not ready to take over yet.")
+                self.switching = True
+                threading.Thread(target=self.hand_over, daemon=True).start()
+            return {"ok": True}
+
+    def hand_over(self):
+        try:
+            self.database.drain()
+            with self.lock:
+                no = self.machine.leave(time.monotonic(), "Someone asked for the switch.")
+        except Exception as error:  # whatever went wrong, the apps have to come back
+            no = str(error)
+        if no:
+            self.remember(f"Switch cancelled. {no}")
+            run("systemctl", "restart", "--no-block", "casting-platform")
+        self.switching = False
+
+    def remove(self, gone):
+        """Tells the spare first. One that never hears this would take over once this device goes quiet."""
+        with self.lock:
+            if not self.machine or self.machine.role != "active":
+                raise Refused("Remove the spare from the device in charge.")
+            if not gone and not self.talk(lambda: self.machine.peer.get("role") == "removed", retire=True):
+                raise Refused("The spare did not answer. Switch it off, then remove it with the box ticked that says it is off.")
+            CONFIG.unlink()
+            for old in LIVE_NETWORKS.glob("04-*"):
+                old.unlink()
+            self.stop_servers()
+            SPARE_READY.unlink(missing_ok=True)
+            self.config, self.machine, self.applied = None, None, None
+            run("networkctl", "delete", TUNNEL, timeout=5)
+            run("networkctl", "reload", timeout=5)
+            threading.Thread(target=self.withdraw, daemon=True).start()
+            self.saved = {"history": self.saved.get("history", [])}
+            self.remember("Spare removed")
+            return {"ok": True}
+
+    def withdraw(self):
+        try:
+            self.database.withdraw()
+        except Exception as error:
+            say(f"The database still keeps changes for the removed spare, up to 2 GB: {error}")
+
+    def talk(self, done, **extra):
+        """A few seconds of conversation without the main loop."""
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            self.speak(time.monotonic(), **extra)
+            time.sleep(0.1)
+            for line in (self.udp, self.raw):
+                self.listen(line, time.monotonic())
+            if done():
+                return True
+        return False
+
+    def serve_files(self, config):
+        if self.servers:
+            return
+        me, them = (INSIDE + digit for digit in addresses(config["side"]))
+        relay = cable_server(socketserver.ThreadingTCPServer, (me, DB_PORT), them, Relay)
+        relay.database = self.database
+        self.servers = [relay, cable_server(http.server.ThreadingHTTPServer, (me, FILES_PORT), them, Files)]
+
+    def stop_servers(self):
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        self.servers = []
+
+    def local(self):
+        now = time.monotonic()
+        heard = max((t for t in self.machine.seen.values() if t is not None), default=now)
+        ready = self.machine.role == "active" or (self.fresh is not None and heard - self.fresh < FRESH)
+        return {"ready": ready, "lan": any(carrier(n) for n in self.hotel), "macs": self.macs}
+
+    def speak(self, now, **extra):
+        message = {**self.machine.says(self.now_local), "note": self.note[:200], "release": self.release, "able": self.machine.able(now), **extra}
+        them = INSIDE + addresses(self.config["side"])[1]
+        ways = [(self.udp, self.voices["cable"], (them, TALK_PORT))] + [(self.raw, self.voices["lan"], (n, FRAME, 0, 1, b"\xff" * 6)) for n in self.private]
+        for line, voice, target in ways:
+            try:
+                line.sendto(voice.write(message, now), target)
+            except OSError:
+                pass  # no cable, or the interface is just changing
+
+    def look_at_plan(self):
+        plan = the_plan()
+        self.hotel = hotel_networks(plan)
+        guest = {n for p in plan["ports"] for n in ([p["interfaceName"]] if p["role"] == "HOTSPOT" else [f"vlan{t['id']}" for t in p.get("tags") or [] if t.get("service") == "GUEST"])}
+        self.macs = sorted({mac_of(n).hex() for n in self.hotel if carrier(n)})
+        self.private = [n for n in self.hotel if n not in guest] or list(self.hotel)
+
+    def probe(self):
+        try:
+            busy = someone_answers(self.partner_macs)
+        except OSError as error:
+            say(f"Could not ask the hotel network: {error}")
+            busy = True
+        with self.lock:
+            if self.machine:
+                self.machine.answer(busy, time.monotonic())
+
+    def in_charge(self):
+        return bool(self.machine) and self.machine.role == "active"
+
+    def following(self):
+        """The other device serves and its cable works."""
+        with self.lock:
+            m = self.machine
+            return bool(m) and m.role == "spare" and m.hears("cable", time.monotonic()) and m.peer.get("role") == "active"
+
+    def start_serving(self):
+        """The gateway first. Guests are back online while the apps still start."""
+        try:
+            unsilence()
+            threading.Thread(target=announce, daemon=True).start()
+            self.remember("The hotel network runs on this device")
+            with self.database.busy:
+                if self.in_charge():
+                    self.database.promote()
+            if self.in_charge():
+                must("systemctl", "start", "--no-block", APPS[0])
+                run("systemctl", "start", "--no-block", *APPS[1:])
+                self.remember("The apps are starting on this device")
+        except Exception as error:
+            self.remember(f"Taking over is incomplete. {error}")
+
+    def follow(self):
+        """In the background: the spare copies, the one that serves lets it."""
+        offered, told = -999.0, ""
+        while not self.stop.wait(3):
+            problem = ""
+            try:
+                if self.in_charge() and time.monotonic() - offered > 60:
+                    self.database.offer()
+                    offered = time.monotonic()
+                elif self.following():
+                    offered = -999.0
+                    self.copy_once()
+            except Exception as error:  # the next round tries again, and the console shows why it waits
+                problem = str(error)[-300:]
+                if self.machine and self.machine.role == "spare":
+                    self.note = problem
+            if problem and problem != told:
+                say(problem)
+            told = problem
+
+    def copy_once(self):
+        if not media_folder().is_dir():
+            self.database.volumes()
+        if self.copier.once(self.progress, self.following):
+            with self.lock:
+                if self.machine.role == "spare":
+                    self.look_at_plan()
+                    quiet_files(self.config)
+                    run("networkctl", "reload", timeout=5)
+        with self.database.busy:
+            if not self.following():
+                return
+            if not self.database.whole():
+                self.fresh, self.machine.copied = None, False
+                self.remember()
+                self.progress("Copying the database")
+                self.database.seed()
+            behind = self.database.follow(self.following)
+        self.copy = {"behind": round(behind), "at": int(time.time() * 1000)}
+        if behind >= 30:
+            self.progress(f"The database copy is {round(behind)} seconds behind")
+            return
+        self.fresh = time.monotonic()
+        self.progress("")
+        if not self.machine.copied:
+            self.machine.copied = True
+            self.remember("The copy is complete")
+
+    def progress(self, text):
+        self.note = text
+
+    def status(self):
+        with self.lock:
+            m, now = self.machine, time.monotonic()
+            history = self.saved.get("history", [])
+            if not m:
+                return {"paired": False, "history": history, "release": self.release}
+            ago = lambda path: None if m.seen[path] is None else round(now - m.seen[path], 1)
+            live = m.hears("cable", now) or m.hears("lan", now)
+            return {"paired": True, "side": m.side, "role": m.role, "port": self.config["port"], "why": m.why, "note": self.note, "problem": self.problem(m, now, live),
+                    "ready": self.now_local["ready"], "release": self.release, "copy": self.copy, "history": history, "heard": {"cable": ago("cable"), "network": ago("lan")},
+                    "partner": {k: m.peer.get(k) for k in ("role", "ready", "lan", "note", "release")} if live else None}
+
+    def problem(self, m, now, live):
+        if m.role != "active":
+            return None
+        if not live:
+            return "The spare can't be heard. Nothing takes over if this device stops."
+        if not m.hears("cable", now):
+            return "The cable between the two devices is out. The spare gets no new copy and won't take over by itself."
+        if not m.hears("lan", now):
+            return "The spare can't be heard on the hotel network, so it won't take over by itself. Check its hotel cables and the switch."
+        if not m.peer.get("ready"):
+            return m.peer.get("note") or "The spare is making its copy."
+        if not m.peer.get("able"):
+            return "The spare is not ready to take over yet."
+        if not m.peer.get("lan"):
+            return "The spare has no hotel network cable."
+        if m.peer.get("release") != self.release:
+            return "The two devices run different releases. Update the spare."
+        return None
+
+    def loop(self):
+        spoke = looked = 0.0
+        threading.Thread(target=self.follow, daemon=True).start()
+        notify("READY=1")
+        while not self.stop.is_set():
+            notify("WATCHDOG=1")
+            select.select([self.udp, self.raw], [], [], 0.1)
+            with self.lock:
+                now, m = time.monotonic(), self.machine
+                for line in (self.udp, self.raw):
+                    self.listen(line, now)
+                if not m:
+                    continue
+                if now - looked > 5:
+                    self.look_at_plan()
+                    if m.role not in ("active", "listen") and not QUIET.exists():
+                        silence(self.config)
+                    looked = now
+                self.now_local = self.local()
+                if m.step(now, self.now_local) == "ask":
+                    threading.Thread(target=self.probe, daemon=True).start()
+                self.apply(m)
+                # What the fence goes by if this program dies: silence is only better when somebody else can serve.
+                if m.role == "active" and self.problem(m, now, True) is None:
+                    SPARE_READY.touch()
+                else:
+                    SPARE_READY.unlink(missing_ok=True)
+                if now - spoke >= BEAT:
+                    self.speak(now)
+                    spoke = now
+
+    def listen(self, line, now):
+        try:
+            data, sender = line.recvfrom(2048)
+        except OSError:
+            return  # nothing there
+        path = "cable" if line is self.udp else "lan"
+        if not self.machine or (not sender[0].startswith(INSIDE) if path == "cable" else sender[0] not in self.hotel):
+            return
+        message = self.voices[path].read(data, now)[1]
+        if message is None:
+            return
+        if message.get("retire") and self.machine.role not in ("active", "removed"):
+            self.machine.retire()
+            self.remember("Removed as a spare. This device stays silent until it is reset")
+        self.machine.heard(path, message, now)
+        # Kept from its last turn as the gateway: a device that loses its cables no longer lists them.
+        self.partner_macs = message.get("macs") or self.partner_macs
+
+    def apply(self, m):
+        if m.role == self.applied:
+            return
+        was, self.applied = self.applied, m.role
+        if m.role == "active":
+            self.fresh = None
+            self.serve_files(self.config)
+            self.remember("This device takes over" if m.moved else "This device serves the hotel")
+            threading.Thread(target=self.start_serving, daemon=True).start()
+            return
+        if was in (None, "active"):
+            silence(self.config)
+            self.stop_servers()
+            self.fresh = None
+        text = {"gone": "Handing over to the spare", "spare": "This device is the spare"}.get(m.role)
+        self.remember(f"{text}. {m.why}" if text and m.why else text)
+
+    def finish(self):
+        """The computer restarts, or the service is stopped. The spare can start at once instead of waiting to be sure."""
+        with self.lock:
+            m = self.machine
+            if not m or m.leave(time.monotonic(), "This device is shutting down.") is not None:
+                return
+            silence(self.config)
+            if self.talk(lambda: m.peer.get("role") == "active"):
+                # Known for sure, so this device doesn't come back with old data before it has heard from the other.
+                m.was, m.term = "spare", m.peer["term"]
+            self.remember("Shut down. The spare serves the hotel" if m.was == "spare" else "Shut down")
+
+
+class Control(Handler):
+    def do_GET(self):
+        self.reply(200, self.server.pair.status()) if self.path == "/status" else self.reply(404, {})
+
+    def do_POST(self):
+        pair = self.server.pair
+        try:
+            sent = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+            if self.path == "/create" and re.fullmatch(r"port[1-6]", str(sent.get("port"))):
+                return self.reply(200, pair.create(sent["port"]))
+            if self.path == "/join":
+                return self.reply(200, pair.join(sent.get("key", "")))
+            if self.path == "/switch":
+                return self.reply(200, pair.switch())
+            if self.path == "/remove":
+                return self.reply(200, pair.remove(sent.get("off") is True))
+            self.reply(404, {})
+        except Refused as error:
+            self.reply(409, {"message": str(error)})
+        except (ValueError, AttributeError):
+            self.reply(400, {"message": "That request can't be read."})
+
+
+NOTIFY = os.environ.pop("NOTIFY_SOCKET", None)  # not for the commands this program starts
+
+
+def notify(text):
+    where = NOTIFY
+    if where:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as line:
+            line.sendto(text.encode(), "\0" + where[1:] if where.startswith("@") else where)
+
+
+def call(method, path):
+    """For the menu on the device's own screen, which works when nothing else does."""
+    with socket.socket(socket.AF_UNIX) as line:
+        line.connect(str(SOCKET))
+        line.sendall(f"{method} {path} HTTP/1.0\r\n\r\n".encode())
+        answer = b"".join(iter(lambda: line.recv(65536), b""))
+    head, _, body = answer.partition(b"\r\n\r\n")
+    print(body.decode())
+    return 0 if b" 200 " in head.split(b"\r\n")[0] else 1
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if action in ("status", "switch"):
+        return call("GET" if action == "status" else "POST", "/" + action)
+    RUN.mkdir(parents=True, exist_ok=True, mode=0o755)
+    config = load(CONFIG)
+    if action == "gate":
+        if config:
+            gate(config)
+        return 0
+    if action == "fence":
+        # Runs after the service ended. A crash on the device that serves, with a spare that is ready, ends in silence.
+        if config and os.environ.get("SERVICE_RESULT", "success") != "success" and not QUIET.exists() and SPARE_READY.exists():
+            say("The pair service failed. This device goes silent so the spare can serve.")
+            silence(config)
+        return 0
+    keep = (RUN / "lock").open("w")
+    fcntl.flock(keep, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    pair = Pair()
+    SOCKET.unlink(missing_ok=True)
+
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+    before = os.umask(0o177)
+    control = Server(str(SOCKET), Control)
+    os.umask(before)
+    control.pair = pair
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+    for name in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(name, lambda *_: pair.stop.set())
+    pair.loop()
+    pair.finish()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

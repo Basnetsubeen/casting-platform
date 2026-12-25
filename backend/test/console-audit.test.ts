@@ -20,6 +20,7 @@ it("says what was changed and where", () => {
   expect(describeChange("POST", "/api/dm/*", "/api/dm/equipment/e1/check")).toBe("Checked a switch or access point");
   expect(describeChange("PATCH", "/api/dm/*", "/api/dm/equipment/e1")).toBe("Changed a switch or access point");
   expect(describeChange("POST", "/api/network/gateway", "/api/network/gateway")).toBe("Applied or checked gateway settings");
+  expect(describeChange("POST", "/api/network/gateway/pair", "/api/network/gateway/pair")).toBe("Paired, switched or removed the spare device");
   expect(describeChange("DELETE", "/api/menus/items/:itemId", "/api/menus/items/i")).toBe("Deleted a dish");
   expect(describeChange("POST", "/api/new-thing", "/api/new-thing")).toBeUndefined();
   expect(describeChange("PUT", "/api/rooms/:roomNumber/guest", "/api/rooms/%zz/guest")).toBe("Changed the guest in room %zz");

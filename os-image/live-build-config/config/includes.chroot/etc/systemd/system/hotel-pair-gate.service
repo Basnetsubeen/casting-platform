@@ -1,0 +1,19 @@
+[Unit]
+Description=Keep a device that belongs to a pair silent until it knows whether the other one serves
+DefaultDependencies=no
+ConditionPathExists=/var/lib/hotel-pair/pair.json
+# A factory reset is about to end the pair.
+ConditionPathExists=!/var/lib/device-status/factory-reset
+After=local-fs.target
+Before=network-pre.target systemd-networkd.service hotel-pair.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=hotel-pair
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/hotel-pair gate
+
+[Install]
+WantedBy=multi-user.target

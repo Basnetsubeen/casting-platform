@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
 import { readMulticast } from "./multicast.js";
+import { askPair, type PairStatus } from "./pair.js";
 import { joinedLinks, staleLinks } from "./bonds.js";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
@@ -28,6 +29,7 @@ export interface GatewayOptions {
   tunnelKeysPath?: string;
   tunnelConfPath?: string;
   multicastPath?: string;
+  pairSocket?: string;
   timeoutMs?: number;
 }
 export async function inventory(simulation: boolean) {
@@ -176,6 +178,11 @@ export class Gateway {
     this.uplinks.close();
   }
   multicast = () => fs.readFile(this.options.multicastPath ?? "/run/hotel-multicast/status.json", "utf8").then((text) => readMulticast(text), () => null);
+  get pairSocket() {
+    return this.options.pairSocket ?? "/run/hotel-pair/pair.sock";
+  }
+  /** Null when the service can't be asked. */
+  pair = () => askPair(this.pairSocket, "/status").then((r) => (r.status === 200 ? (r.body as PairStatus) : null), () => null);
   checks() {
     return this.uplinks.take();
   }
@@ -244,6 +251,8 @@ export class Gateway {
       uplinks: this.uplinks.snapshot(),
       joined: this.options.simulation ? [] : await joinedLinks(live),
       multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
+      ...(await this.pair().then((p) => p?.paired ? { pair: { role: p.role, problem: p.problem ?? null } }
+        : !p && !this.options.simulation && config.ports.some((v) => v.role === "PAIR") ? { pair: { role: "unknown", problem: "The spare device service does not answer." } } : {})),
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
       history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
@@ -442,6 +451,9 @@ export class Gateway {
     if (keyless) return error(`Enter or create the shared key for ${keyless.name}.`, 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
       return error("Physical port inventory changed. Reload the port list.");
+    const spare = await this.pair();
+    if (spare?.paired && next.ports.find((p) => p.portId === spare.port)?.role !== "PAIR")
+      return error("Remove the spare device first. Port " + spare.port!.slice(4) + " is its cable.");
     const changes = describeChanges(current.config, next);
     // Never hide a difference the wording above does not know about.
     if (!changes.length && !isDeepStrictEqual(next, current.config)) changes.push("Other settings");

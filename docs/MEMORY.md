@@ -6,7 +6,8 @@ Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `auto-defence` adds [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
+- Branch `paired-devices` (on top of `auto-defence`) adds [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
+- PR #36 (`auto-defence`, open) adds [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
 - PR #35 (`pro-platform`, merged) added [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
 - PR #34 (`deep-platform`, merged) added [security incidents, categories and lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), and [casting tests, earlier programmes and an emergency message](CONSOLE.md#casting-quality-and-tests). No migration. The hub and the hotels can be updated in any order except that hub standards with categories need the new hotels. Nothing was tried on real TVs, Chromecasts or access points.
 - PR #33 (`lag-igmp`, merged) added [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
@@ -55,6 +56,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- FFmpeg waits up to ten seconds for a sound track that falls silent, and the picture stops with it. `iptv-hls` limits that with `-max_interleave_delta`, and only maps tracks the channel check really heard.
+- Passkeys store the address they were made on. Changing the hub's public name means adding them again.
+- Only the firewall and `hotel-pair` itself keep the hotel network away from the pair's database. A Linux device answers on every one of its addresses from every cable, so `169.254.213.x` needs its own rule.
 - The `inet hotelgw_security` table never sees ARP. The check for a false gateway lives in its own table, `arp hotelgw_arp`, loaded from a second file.
 - A device that is cut off still gets DHCP answers, so its address stays known and staff can find it.
 - `app.addHook` throws once the server is listening. Register the hook with the routes, never inside a `start()` that `index.ts` calls after `listen`. Unit tests miss it unless they call `start()` after a request.

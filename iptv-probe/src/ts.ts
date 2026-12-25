@@ -31,19 +31,28 @@ export type Audio = "aac" | "mp2" | "ac3" | "eac3" | "other";
 const VIDEO: Record<number, Video> = { 0x01: "mpeg2", 0x02: "mpeg2", 0x10: "other", 0x1b: "h264", 0x24: "h265" };
 const AUDIO: Record<number, Audio> = { 0x03: "mp2", 0x04: "mp2", 0x0f: "aac", 0x11: "aac", 0x81: "ac3", 0x87: "eac3" };
 
+/** A sound track that sent data. `described` is a commentary for guests who can't see the picture. */
+export type Track = { pid: number; language: string; described: boolean };
+
 // Learns the first program's video/audio codecs from its PAT and PMT. No CRC check: a bad section just yields a wrong guess.
 export class FormatReader {
   private pmtPid = -1;
   private bufs = new Map<number, Buffer>();
   private fmt: { video: Video; audio: Audio | null } | null = null;
 
+  private listed: Track[] = [];
+  private heard = new Set<number>();
+
   get() { return this.fmt; }
+  /** The first four that really send something: one that is only announced would hold the picture back. */
+  tracks(): Track[] { return this.listed.filter((t) => this.heard.has(t.pid)).slice(0, 4); }
 
   push(buf: Buffer, rtp: boolean): void {
     const range = tsRange(buf, rtp);
-    if (!range || this.fmt) return;
-    for (let i = range[0]; i < range[1] && !this.fmt; i += 188) {
+    if (!range || (this.fmt && this.heard.size === this.listed.length)) return;
+    for (let i = range[0]; i < range[1]; i += 188) {
       const pid = ((buf[i + 1] & 0x1f) << 8) | buf[i + 2];
+      if (this.fmt) { if (this.listed.some((t) => t.pid === pid) && buf[i + 3] & 0x10) this.heard.add(pid); continue; }
       if (pid !== 0 && pid !== this.pmtPid) continue;
       if (!(buf[i + 3] & 0x10)) continue; // no payload
       let off = i + 4;
@@ -83,6 +92,16 @@ export class FormatReader {
       const type = sec[o];
       const end = o + 5 + (sec.readUInt16BE(o + 3) & 0x0fff);
       if (end > sec.length - 4) break;
+      let sound = type in AUDIO, language = "und", described = false;
+      for (let d = o + 5; d + 2 <= end; d += 2 + sec[d + 1]) {
+        if (sec[d] === 0x6a || sec[d] === 0x7a) sound = true;
+        else if (sec[d] === 0x0a && sec[d + 1] >= 4 && d + 6 <= end) {
+          const code = sec.toString("latin1", d + 2, d + 5).toLowerCase();
+          if (/^[a-z]{3}$/.test(code)) language = code;
+          described = sec[d + 5] === 3;
+        }
+      }
+      if (sound) this.listed.push({ pid: sec.readUInt16BE(o + 1) & 0x1fff, language, described });
       if (type in VIDEO && !seenVideo) { video = VIDEO[type]; seenVideo = true; }
       else if (type in AUDIO && !audio) audio = AUDIO[type];
       else if (type === 0x06 && !audio) {

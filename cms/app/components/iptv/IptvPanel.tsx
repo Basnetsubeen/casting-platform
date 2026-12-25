@@ -22,6 +22,8 @@ type Channel = {
   version: number;
   health: { primary: Health; backup: Health | null; preferred: "primary" | "backup" };
   playsOn: PlaysOn;
+  /** The languages guests can choose. Only with more than one. */
+  sounds?: string[];
 };
 type Settings = { interfaceName: string | null; maxChannels: number; phoneLiveTv: boolean; maxConversions: "auto" | number; rewindMinutes?: number };
 type Lineup = { channels: Channel[]; streaming: { running: number; max: number; viewers?: number; converting?: number; maxConversions?: number; autoMaxConversions?: number; encoder?: "hardware" | "software"; encoderReason?: string } | null; probeStale: boolean; interfaceName: string | null; interfaceFound: boolean | null };
@@ -195,7 +197,7 @@ export default function IptvPanel() {
                   <td>{c.name}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
-                  <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}</td>
+                  <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}{c.sounds && <div className="muted">Sound: {c.sounds.join("; ")}</div>}</td>
                   <td>
                     <SourceHealth label="Primary" health={c.health.primary} />
                     {c.health.backup && <SourceHealth label="Backup" health={c.health.backup} />}

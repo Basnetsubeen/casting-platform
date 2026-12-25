@@ -66,6 +66,22 @@ describe("FormatReader", () => {
     expect(fmt(pat(), pmt(es(0x1b, 0x101), es(0x06, 0x102))).audio).toBe("other");
     expect(fmt(pat(), pmt(es(0x1b, 0x101), es(0x06, 0x102, [0x59, 0]))).audio).toBeNull(); // subtitles, not audio
   });
+  it("lists the sound tracks that really send something, with their language", () => {
+    const lang = (code: string, type = 0) => [0x0a, 4, ...Buffer.from(code), type], data = (pid: number) => { const p = Buffer.alloc(188, 0xff); p.set([0x47, pid >> 8, pid & 0xff, 0x10]); return p; };
+    const table = pmt(es(0x1b, 0x101), es(0x03, 0x102, lang("eng")), es(0x06, 0x103, [0x6a, 0, ...lang("FRA")]), es(0x03, 0x104, lang("deu")), es(0x0f, 0x105, lang("eng", 3)), es(0x06, 0x106, [0x59, 0]));
+    const r = new FormatReader();
+    r.push(Buffer.concat([pat(), table, data(0x101), data(0x102), data(0x103)]), false);
+    r.push(Buffer.concat([data(0x105), data(0x106)]), false);
+    expect(r.get()).toEqual({ video: "h264", audio: "mp2" });
+    // German is announced but silent, and subtitles are not sound.
+    expect(r.tracks()).toEqual([{ pid: 0x102, language: "eng", described: false }, { pid: 0x103, language: "fra", described: false }, { pid: 0x105, language: "eng", described: true }]);
+  });
+  it("survives a sound track with a broken description", () => {
+    const r = new FormatReader();
+    r.push(Buffer.concat([pat(), pmt(es(0x1b, 0x101), es(0x03, 0x102, [0x0a, 200, 1]), es(0x03, 0x103, [0x0a, 4, 1, 2, 3, 0]))]), false);
+    expect(r.get()).toEqual({ video: "h264", audio: "mp2" });
+    expect(r.tracks()).toEqual([]);
+  });
   it("audio-only has video none", () => {
     expect(fmt(pat(), pmt(es(0x0f, 0x102)))).toEqual({ video: "none", audio: "aac" });
   });

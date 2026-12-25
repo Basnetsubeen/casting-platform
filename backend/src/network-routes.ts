@@ -40,14 +40,14 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
         }
       },
     });
-  // An internet line's history, and a speed test of it.
-  app.route({
+  // An internet line's history and speed test, and the spare device. The gateway checks what was sent.
+  for (const page of ["/lines", "/pair"]) app.route({
     method: ["GET", "POST"],
-    url: "/api/network/gateway/lines",
+    url: "/api/network/gateway" + page,
     preHandler: requirePermission("network.manage"),
     handler: async (req, reply) => {
       try {
-        const { status, body } = await gatewayRequest(networkConfigSocketPath, req.method === "POST" ? (req.body ?? {}) : undefined, "/lines");
+        const { status, body } = await gatewayRequest(networkConfigSocketPath, req.method === "POST" ? (req.body ?? {}) : undefined, page);
         return reply.header("Cache-Control", "no-store").code(status).send(body);
       } catch (error) {
         req.log.error({ error }, "Gateway service unavailable");

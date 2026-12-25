@@ -20,7 +20,7 @@ export type SessionJwtPayload = { sub: string; username: string; role: Role; ver
 /** Live single-request tokens for actions relayed from the hub (fleet/delegate.ts). Never leave this process. */
 export const relayTokens = new Set<string>();
 /** Only completes the authenticator step. `setup` carries a new secret for first-time setup. */
-export type MfaTicket = { sub: string; purpose: "mfa"; setup?: string };
+export type MfaTicket = { sub: string; purpose: "mfa"; setup?: string; /** What a passkey has to sign. */ passkey?: string };
 
 // Every password write generates a fresh, public scrypt salt. Never include the derived key.
 export const credentialVersion = (user: UserRecord) => user.passwordHash.split("$")[1] ?? "";
@@ -42,7 +42,7 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
     req.account = {
       id: "fleet-relay", username: payload.username, displayName: payload.username, passwordHash: "", role: payload.role,
       active: true, failedLogins: 0, lockedUntil: null, lastLoginAt: null, createdAt: new Date(0),
-      mfaSecret: null, mfaLastStep: null, mfaRecovery: [], email: null, passwordLogin: false, ssoProvider: null, ssoSubject: null,
+      mfaSecret: null, mfaLastStep: null, mfaRecovery: [], passkeys: [], passkeyOnly: false, email: null, passwordLogin: false, ssoProvider: null, ssoSubject: null,
       fleetUnits: [], fleetGroups: [], fleetSites: [], fleetBrands: [], fleetRegions: [], fleetHotels: [], siteRights: [],
     };
     return;
