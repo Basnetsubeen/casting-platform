@@ -591,7 +591,7 @@ Wait for the first probe cycle. Open [live TV and radio](http://localhost:5173/?
 | --- | --- |
 | TV 1 | `udp://239.1.1.1:1234` with alternate `udp://239.1.9.1:1234` |
 | TV 2 | `rtp://239.1.1.2:5000` |
-| TV 3 | `udp://239.1.1.3:1234` |
+| TV 3 | `udp://239.1.1.3:1234`, with two sound languages: a low tone for English and a higher one for French |
 | Radio 10 | `udp://239.1.2.10:1234` |
 
 ### Check playback and automatic switching

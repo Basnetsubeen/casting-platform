@@ -16,7 +16,7 @@ const feeds = [
   ["239.1.1.1",1234,"TV 1 PRIMARY",330],
   ["239.1.9.1",1234,"TV 1 BACKUP",550],
   ["239.1.1.2",5000,"TV 2 RTP",440],
-  ["239.1.1.3",1234,"TV 3",660],
+  ["239.1.1.3",1234,"TV 3",660,990], // two sound languages: a low tone in English, a high one in French
   ["239.1.2.10",1234,"RADIO 10",392],
 ];
 const sender = createSocket("udp4");
@@ -27,11 +27,12 @@ sender.setMulticastTTL(0);
 
 let stopping=false;
 const encoders=[];
-for (const [group,port,label,tone] of feeds) {
+for (const [group,port,label,tone,second] of feeds) {
   const video=label.startsWith("TV");
   const args = ["-nostdin","-hide_banner","-loglevel","error","-filter_threads","1",
     ...(video ? ["-re","-f","lavfi","-i","testsrc2=size=480x270:rate=15"] : []),
     ...(!video ? ["-re"] : []),"-f","lavfi","-i","sine=frequency="+tone+":sample_rate=48000",
+    ...(second ? ["-f","lavfi","-i","sine=frequency="+second+":sample_rate=48000","-map","0:v","-map","1:a","-map","2:a","-metadata:s:a:0","language=eng","-metadata:s:a:1","language=fra"] : []),
     ...(video ? ["-vf","drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='LOCAL TEST   "+label+"':x=18:y=18:fontsize=21:fontcolor=white:box=1:boxcolor=black@0.85:boxborderw=8",
       "-c:v","libx264","-preset","ultrafast","-g","15","-bf","0","-threads","1","-b:v","460k"] : []),
     "-af","volume=0.15","-c:a","aac","-b:a","64k","-f","mpegts","pipe:1"];
