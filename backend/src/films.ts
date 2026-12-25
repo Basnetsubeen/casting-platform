@@ -151,9 +151,10 @@ export function registerFilms(app: FastifyInstance, db: PrismaClient, opts: { di
 
   /** Once a guest has left, a rental keeps only the film, the day and the price. */
   const forget = () => db.$executeRaw`UPDATE "FilmRental" f SET "roomId" = NULL, "stayId" = NULL WHERE f."stayId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Room" r WHERE r.id = f."roomId" AND r."stayId" = f."stayId")`;
+  let timer: NodeJS.Timeout | undefined;
+  app.addHook("onClose", async () => clearInterval(timer));
   return { forget, start() {
     const run = () => void forget().catch(() => app.log.warn("Film rentals of guests who left could not be tidied"));
-    const timer = setInterval(run, HOUR); timer.unref(); run();
-    app.addHook("onClose", async () => clearInterval(timer));
+    timer = setInterval(run, HOUR); timer.unref(); run();
   } };
 }

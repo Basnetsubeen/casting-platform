@@ -24,7 +24,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Every device in one list, unknown ones marked | Yes | Yes | Yes, without the maker of each device |
 | Ping, route trace, name lookup, device and route tables | Yes | Yes | Yes |
 | Packet recording | Yes, full packets | Yes | Headers only, because this is guest traffic |
-| VPN between sites, VPN for staff | Yes | Yes | Yes, with WireGuard. No IPsec, so a site with another brand needs WireGuard too |
+| VPN between sites, VPN for staff | Yes | Yes | Yes. WireGuard for staff and our own hotels, [IPsec](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls) (IKEv2 with a shared key) for other makers' firewalls. Not tried with a real one yet |
+| A spare device that takes over by itself | Yes | Yes | No. A [backup](SITE_CONTINUITY.md#a-spare-device) makes a replacement complete, but a person has to swap it in |
 | Trial changes that undo themselves | Partly | Partly | Yes. Every change reverts after two minutes unless confirmed |
 | Settings export and import, change history | Yes | Yes | Yes |
 | Restart and factory reset button, console, management port | Yes | Partly | Yes |
@@ -50,4 +51,4 @@ Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) sho
 ## Not covered
 
 - **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP but never change them, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
-- **Order to build next:** a hotspot as backup internet, IPsec, then gateway settings sent from the hub.
+- **Order to build next:** a spare device that takes over by itself, a hotspot as backup internet, then gateway settings sent from the hub.

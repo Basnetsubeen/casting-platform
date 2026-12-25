@@ -49,6 +49,7 @@ describe.skipIf(!url)("casting in meeting rooms on PostgreSQL", () => {
     shift = 25;
     const first = (await code()).json().pairingCode, phone = (await pair(first)).json();
     expect(await allowed(phone)).toBe(200);
+    rooms.start(); // the server is already running by then, as in index.ts
     shift = 85; await rooms.sync();
     expect(await allowed(phone)).toBe(200); // the next event is near, but this one still has the room
     shift = 90; await rooms.sync();

@@ -78,9 +78,10 @@ export function registerMeetingCasting(app: FastifyInstance, db: PrismaClient, c
     return { meeting: body.data.meeting };
   });
 
+  let timer: NodeJS.Timeout | undefined;
+  app.addHook("onClose", async () => clearInterval(timer));
   return { gate, sync, start() {
     const run = () => void sync().catch((error: unknown) => app.log.warn({ error }, "Meeting rooms were not checked"));
-    const timer = setInterval(run, 15_000); timer.unref(); run();
-    app.addHook("onClose", async () => clearInterval(timer));
+    timer = setInterval(run, 15_000); timer.unref(); run();
   } };
 }

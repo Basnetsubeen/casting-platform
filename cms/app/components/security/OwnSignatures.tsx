@@ -32,7 +32,7 @@ export default function OwnSignatures({ use }: { use: Ready }) {
       <form onSubmit={(e) => { e.preventDefault(); void save([...own.filter((o) => o.id !== one.id), one].sort((a, b) => a.id - b.id)); }}>
         <div className="form-grid">
           <Text label="Name" wide value={one.name} placeholder="Old camera login page" onChange={(name) => setOne({ ...one, name })} />
-          <div className="span-2"><Choice label="When it matches" value={one.action} options={[["watch", "Report only"], ["block", "Block"]]} onChange={(action) => setOne({ ...one, action })} /></div>
+          <fieldset className="cx-plain span-2"><legend className="cx-label">When it matches</legend><Choice hidden label="When it matches" value={one.action} options={[["watch", "Report only"], ["block", "Block"]]} onChange={(action) => setOne({ ...one, action })} /></fieldset>
           <label className="field span-2"><span>Start from</span><select className="input" value={START.find(([, r]) => r === one.rule)?.[1] ?? ""} onChange={(e) => e.target.value && setOne({ ...one, rule: e.target.value })}>
             <option value="">What is written below</option>{START.map(([name, rule]) => <option key={name} value={rule}>{name}</option>)}</select></label>
           <label className="field span-2"><span>Signature, in Suricata’s format</span><textarea className="input mono" rows={7} spellCheck={false} value={one.rule} onChange={(e) => setOne({ ...one, rule: e.target.value.replace(/\s*\n\s*/g, " ") })} />
