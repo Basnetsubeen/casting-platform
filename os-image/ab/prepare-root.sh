@@ -128,8 +128,8 @@ After=systemd-tmpfiles-setup.service
 StateDirectory=
 ReadWritePaths=/srv/casting/casting-monitor
 EOF
-# Security, device and headend settings follow the same pattern, because older state images have no folder for them.
-for name in security-service device-status headend-service; do
+# Security, device, headend and spare device settings follow the same pattern, because older state images have no folder for them.
+for name in security-service device-status headend-service hotel-pair; do
 printf 'd /srv/casting/%s 0755 root root -\n' "$name" > "$root/etc/tmpfiles.d/$name.conf"
 ln -sT "/srv/casting/$name" "$root/var/lib/$name"
 install -d "$root/etc/systemd/system/$name.service.d"

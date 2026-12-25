@@ -5,7 +5,7 @@ set -euo pipefail
 root=${1:-}
 # device-status comes last. It holds the request, so an erase cut short by a power loss runs again.
 for dir in /var/lib/docker /etc/network-config-service /var/lib/portal-service /var/lib/pms-service \
-  /var/lib/device-manager /var/lib/security-service /var/lib/headend-service /var/lib/casting-monitor /var/lib/device-status; do
+  /var/lib/device-manager /var/lib/security-service /var/lib/headend-service /var/lib/hotel-pair /var/lib/casting-monitor /var/lib/device-status; do
   [[ -d $root$dir ]] || continue
   echo "casting-factory-reset: erasing $dir"
   find "$root$dir/" -xdev -mindepth 1 -delete

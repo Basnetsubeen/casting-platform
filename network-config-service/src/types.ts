@@ -9,6 +9,7 @@ export const PORT_ROLES = [
   "PMS",
   "LAN",
   "MGMT",
+  "PAIR",
 ] as const;
 export type PortRole = (typeof PORT_ROLES)[number];
 

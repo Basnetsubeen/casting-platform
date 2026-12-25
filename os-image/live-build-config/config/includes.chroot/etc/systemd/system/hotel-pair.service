@@ -1,0 +1,26 @@
+[Unit]
+Description=Spare device: a live copy on a second device that takes over when the first one stops
+# Stopping comes before the network and Docker go, so the spare hears about a restart.
+After=hotel-pair-gate.service systemd-networkd.service network.target docker.service nftables.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/hotel-pair
+ExecStopPost=/usr/bin/python3 -B /usr/local/sbin/hotel-pair fence
+RuntimeDirectory=hotel-pair
+RuntimeDirectoryPreserve=yes
+StateDirectory=hotel-pair
+WatchdogSec=20
+TimeoutStopSec=30
+Restart=always
+RestartSec=2
+# Root: it stops and starts the hotel's services, moves the database and answers for the gateway's addresses.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc /run /var/lib /opt/casting-platform -/srv/casting
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+
+[Install]
+WantedBy=multi-user.target

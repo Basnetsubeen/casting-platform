@@ -152,6 +152,14 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       `    iifname "${local}" ip saddr ${MANAGEMENT_SUBNET} tcp dport { 22, 80 } accept comment "Management port: SSH and status page"`,
       `    iifname "${local}" icmp type echo-request accept`,
     );
+  // The addresses and ports of os-image/…/hotel-pair. Everything on the cable itself is encrypted.
+  const spare = config.ports.find((p) => p.role === "PAIR")?.interfaceName;
+  if (spare)
+    lines.push(
+      `    iifname "${spare}" ip saddr 169.254.212.0/30 udp dport 51830 accept comment "Spare device"`,
+      '    iifname "wg-pair" ip saddr 169.254.213.0/30 udp dport 5481 accept comment "Spare device"',
+      '    iifname "wg-pair" ip saddr 169.254.213.0/30 tcp dport { 5432, 5480 } accept comment "Spare device"',
+    );
   if (!managed)
     lines.push(
       `    iifname "${wanPort.interfaceName}" tcp dport 22 accept comment "SSH (key-only) for remote support"`,

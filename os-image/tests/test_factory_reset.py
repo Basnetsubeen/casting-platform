@@ -13,7 +13,7 @@ class FactoryReset(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             gone = ["var/lib/docker/volumes/db/data", "etc/network-config-service/ports.json", "var/lib/portal-service/dnsmasq.leases",
-                    "var/lib/pms-service/state.json", "var/lib/device-manager/adb/key", "srv/casting/device-status/factory-reset"]
+                    "var/lib/pms-service/state.json", "var/lib/hotel-pair/pair.json", "var/lib/device-manager/adb/key", "srv/casting/device-status/factory-reset"]
             kept = ["srv/casting/commission/platform.env", "var/lib/casting-backup/backup.age", "opt/casting-platform/.env", "etc/hotelgw/port-map"]
             for name in gone + kept:
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -35,7 +35,7 @@ class FactoryReset(unittest.TestCase):
     def test_runs_before_anything_opens_the_files(self):
         unit = (ROOT / "device-status/deploy/casting-factory-reset.service").read_text()
         before = {name for line in unit.splitlines() if line.startswith("Before=") for name in line[7:].split()}
-        for name in ["docker", "containerd", "network-config-service", "portal-service", "pms-service", "device-manager", "security-service", "headend-service", "device-status"]:
+        for name in ["docker", "containerd", "network-config-service", "portal-service", "pms-service", "device-manager", "security-service", "headend-service", "hotel-pair", "device-status"]:
             self.assertIn(name + ".service", before)
 
 
