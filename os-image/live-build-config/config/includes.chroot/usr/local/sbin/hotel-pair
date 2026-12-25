@@ -95,6 +95,11 @@ class Machine:
     def hears(self, path, now):
         return self.seen[path] is not None and now - self.seen[path] < DEAD
 
+    def able(self, now):
+        """Whether this spare would take over if the other device stopped now. After an outage one device hears the other first,
+        and until this one has heard it both ways, silence looks like a cable."""
+        return self.role == "spare" and self.hears("cable", now) and self.hears("lan", now)
+
     def become(self, role, now, why=""):
         self.role, self.why, self.since = role, why, now
         self.asking, self.out, self.idle = False, None, None
@@ -1015,7 +1020,7 @@ class Pair:
         return {"ready": ready, "lan": any(carrier(n) for n in self.hotel), "macs": self.macs}
 
     def speak(self, now, **extra):
-        message = {**self.machine.says(self.now_local), "note": self.note[:200], "release": self.release, "both": self.machine.hears("cable", now) and self.machine.hears("lan", now), **extra}
+        message = {**self.machine.says(self.now_local), "note": self.note[:200], "release": self.release, "able": self.machine.able(now), **extra}
         them = INSIDE + addresses(self.config["side"])[1]
         ways = [(self.udp, self.voices["cable"], (them, TALK_PORT))] + [(self.raw, self.voices["lan"], (n, FRAME, 0, 1, b"\xff" * 6)) for n in self.private]
         for line, voice, target in ways:
@@ -1138,11 +1143,10 @@ class Pair:
             return "The cable between the two devices is out. The spare gets no new copy and won't take over by itself."
         if not m.hears("lan", now):
             return "The spare can't be heard on the hotel network, so it won't take over by itself. Check its hotel cables and the switch."
-        # After an outage one device hears the other first. The spare only takes over once it has heard this one both ways.
-        if not m.peer.get("both"):
-            return "The spare doesn't hear this device both ways yet."
         if not m.peer.get("ready"):
             return m.peer.get("note") or "The spare is making its copy."
+        if not m.peer.get("able"):
+            return "The spare is not ready to take over yet."
         if not m.peer.get("lan"):
             return "The spare has no hotel network cable."
         if m.peer.get("release") != self.release:

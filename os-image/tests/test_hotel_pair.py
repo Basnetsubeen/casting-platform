@@ -72,13 +72,20 @@ class Deciding(unittest.TestCase):
         self.assertEqual(w.roles(), {"b": "active"})
         self.assertEqual(w.m["b"].term, 2)
 
-    def test_says_protected_only_when_the_spare_hears_it_both_ways(self):
-        w = World()
+    def test_says_protected_only_while_the_spare_could_take_over_now(self):
+        w, pair = World(), types.SimpleNamespace(release="1")
         w.run(10)
-        pair = types.SimpleNamespace(release="1")
-        for spare_hears_both, problem in ((True, None), (False, "The spare doesn't hear this device both ways yet.")):
-            w.m["a"].heard("cable", {**w.m["b"].says(GOOD), "both": spare_hears_both, "release": "1"}, w.now)
-            self.assertEqual(p.Pair.problem(pair, w.m["a"], w.now, True), problem)
+
+        def problem():
+            w.m["a"].heard("cable", {**w.m["b"].says(GOOD), "able": w.m["b"].able(w.now), "release": "1"}, w.now)
+            return p.Pair.problem(pair, w.m["a"], w.now, True)
+        self.assertIsNone(problem())
+        w.m["b"].seen["cable"] = w.now - 20  # the cable is back, but the spare has not heard anything over it yet
+        self.assertEqual(problem(), "The spare is not ready to take over yet.")
+        w.run(1)
+        self.assertIsNone(problem())
+        w.m["b"].become("gone", w.now)  # its last words while it shuts down
+        self.assertEqual(problem(), "The spare is not ready to take over yet.")
 
     def test_the_old_one_comes_back_as_the_spare(self):
         w = World()
