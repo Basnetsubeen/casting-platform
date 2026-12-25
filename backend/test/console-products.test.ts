@@ -38,6 +38,7 @@ it("shows each role only the pages it may use", () => {
 it("finds a page by its name or by what people call it", () => {
   const all = () => true;
   expect(search("dnat", all)[0].href).toBe("/security/nat");
+  expect(search("failover", all).map((v) => v.href)).toContain("/network/spare");
   expect(search("captive", all)[0].href).toBe("/gateway/portals");
   expect(search("dhcp", all)[0].href).toBe("/network/dhcp");
   expect(search("dhcp", () => false)).toEqual([]);

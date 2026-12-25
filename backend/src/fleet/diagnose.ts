@@ -25,6 +25,7 @@ export const PLAYBOOK = {
   "disk": ["Storage is nearly full", "Delete unused videos in the media library.", "Call support if it fills again."],
   "memory": ["Memory is nearly full", "Restart the device at a quiet time.", "Call support if it returns."],
   "inspection": ["Traffic inspection has stopped", "Open Security in the hotel’s console and read the error.", "Turn the check off and on again."],
+  "pair": ["The spare device can’t take over", "Open Network → Spare device in the hotel’s console. It names the reason.", "Check the cable between the two devices, and that both have power."],
   "silent": ["The hotel stopped reporting", "Call the hotel. Ask what colour the status light is and whether guests have internet.", "Light off: check the power. Red with 2 flashes: restart the provider’s modem.", "Light green: check the reporting key and the hub’s address."],
 } as const satisfies Record<string, readonly [title: string, ...checks: string[]]>;
 export type Key = keyof typeof PLAYBOOK;
@@ -34,7 +35,7 @@ export type Diagnosis = { state: Gateway["light"] | "silent"; findings: Finding[
 const URGENT: Key[] = ["program", "firewall", "silent", "port-lost", "internet-down", "names-down", "service"];
 const NETWORK: Key[] = ["internet-down", "names-down", "backup-line", "internet-unstable", "internet-slow", "service"];
 const ORDER = Object.keys(PLAYBOOK) as Key[];
-const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", SPARE: "not used" };
+const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", PAIR: "spare device", SPARE: "not used" };
 const SERVICE: Record<string, string> = { "casting-proxy": "Casting", "portal-service": "Guest Wi-Fi sign-in", "iptv-hls": "TV streaming", backend: "The main application", "tv-landing": "The TV home screen",
   dnsmasq: "Guest addresses and names", nftables: "The firewall", "systemd-networkd": "The network", "network-config-service": "Network settings", "device-manager": "TV control",
   cms: "The staff console", "pms-service": "The booking system link", "iptv-probe": "TV signal checks", "security-service": "Traffic security" };

@@ -1,7 +1,7 @@
 // Mirrors network-config-service/src/types.ts. The gateway checks every change; this only helps staff write one.
 export const ROLES = {
   WAN: "Internet", HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Private network", IPTV: "TV network",
-  PMS: "Property system", VLAN_TRUNK: "Shared (VLANs)", MGMT: "Management port", SPARE: "Unused",
+  PMS: "Property system", VLAN_TRUNK: "Shared (VLANs)", MGMT: "Management port", PAIR: "Spare device", SPARE: "Unused",
 } as const;
 export type Role = keyof typeof ROLES;
 export type Pool = {
@@ -170,7 +170,7 @@ export function assign(d: Plan, p: Port, role: Role) {
     whole.bond!.with = whole.bond!.with.filter((v) => v !== p.portId);
     if (!whole.bond!.with.length) delete whole.bond;
   }
-  const holder = ["CORPORATE", "PMS", "MGMT"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
+  const holder = ["CORPORATE", "PMS", "MGMT", "PAIR"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
   if (holder) {
     const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: id });
     const [a, b] = [p.portId, holder.portId];

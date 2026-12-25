@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { backendUrl } from "../lib/cms-config";
 
-export type PortRole = "WAN" | "HOTSPOT" | "VLAN_TRUNK" | "CORPORATE" | "SPARE" | "IPTV" | "PMS" | "LAN" | "MGMT";
+export type PortRole = "WAN" | "HOTSPOT" | "VLAN_TRUNK" | "CORPORATE" | "SPARE" | "IPTV" | "PMS" | "LAN" | "MGMT" | "PAIR";
 export type PortMode = "ACCESS" | "TRUNK";
 
 export type PortConfig = {

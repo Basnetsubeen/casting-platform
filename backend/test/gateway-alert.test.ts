@@ -19,6 +19,10 @@ it("warns when TV multicast has stopped, and stays quiet while a change is tried
   expect(status({ multicast: "stopped" }).detail).toContain("TV multicast has stopped");
   expect(status({ multicast: "stopped", pending: { deadline: now + 1000 } }).state).toBe("up");
 });
+it("warns when the spare can't take over", () => {
+  expect(status({ pair: { role: "active", problem: null } }).state).toBe("up");
+  expect(status({ pair: { role: "active", problem: "The spare can't be heard." } })).toMatchObject({ state: "warning", detail: "Spare device: The spare can't be heard." });
+});
 it("never hides a lost internet line", () => {
   expect(status({ joined: joined("no-link"), ports: [{ portId: "port1", state: "down" }] }).state).toBe("down");
 });

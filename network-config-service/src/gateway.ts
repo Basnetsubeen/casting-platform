@@ -251,7 +251,8 @@ export class Gateway {
       uplinks: this.uplinks.snapshot(),
       joined: this.options.simulation ? [] : await joinedLinks(live),
       multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
-      ...(await this.pair().then((p) => (p?.paired ? { pair: { role: p.role, problem: p.problem ?? null } } : {}))),
+      ...(await this.pair().then((p) => p?.paired ? { pair: { role: p.role, problem: p.problem ?? null } }
+        : !p && !this.options.simulation && config.ports.some((v) => v.role === "PAIR") ? { pair: { role: "unknown", problem: "The spare device service does not answer." } } : {})),
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
       history: (await read<Entry[]>(this.audit, [])).slice(0, 30),

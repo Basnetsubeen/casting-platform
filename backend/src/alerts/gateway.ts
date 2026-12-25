@@ -16,6 +16,7 @@ export const gateway = z.object({
     error: z.string().nullable().optional(),
   }).optional().catch(undefined),
   joined: z.array(z.object({ portId: z.string(), ports: z.array(z.object({ portId: z.string(), state: z.string() })).nullable() })).optional().catch(undefined),
+  pair: z.object({ role: z.string(), problem: z.string().max(300).nullable() }).optional().catch(undefined),
   multicast: z.string().optional().catch(undefined),
 });
 
@@ -31,7 +32,8 @@ function insideProblem(g: z.infer<typeof gateway>): string | null {
     if (lost.length) return "Joined link reduced. No cable on port " + lost.map((p) => number(p.portId)).join(", ") + ".";
     if (apart.length) return "The switch has not joined port " + apart.map((p) => number(p.portId)).join(", ") + ". Set up LACP on its side.";
   }
-  return g.multicast === "stopped" ? "TV multicast has stopped. TVs may lose their channels." : null;
+  if (g.multicast === "stopped") return "TV multicast has stopped. TVs may lose their channels.";
+  return g.pair?.problem ? "Spare device: " + g.pair.problem : null;
 }
 export function gatewayStatus(g: z.infer<typeof gateway>, now: number): Status {
   const status = lineStatus(g, now), inside = insideProblem(g);

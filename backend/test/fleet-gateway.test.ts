@@ -75,6 +75,8 @@ describe("diagnosis", () => {
 
   it("puts a possible break-in first", () =>
     expect(keys(site("a", { problems: [{ id: "service:portal-service", level: "fault" }, { id: "program", level: "alarm" }] }))).toEqual(["program", "service"]));
+  it("reports a spare device that can't take over", () =>
+    expect(keys(site("a", { problems: [{ id: "pair", level: "attention" }], ports: [{ ...sockets[0], role: "PAIR" }] }))).toEqual(["pair"]));
 
   it("treats a silent hotel as silent, and uses its last readings as a hint only", () => {
     const quiet = { received: new Date(now - 40 * 60_000) };

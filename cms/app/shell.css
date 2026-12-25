@@ -70,6 +70,8 @@
 .cx-pad { padding: 18px 20px; }
 .cx-pad + .cx-pad { padding-top: 0; }
 p.cx-pad { margin: 0; line-height: 1.6; }
+.cx-steps { margin: 0; padding-left: 40px; display: grid; gap: 12px; font-size: 14px; line-height: 1.6; }
+.cx-steps .btn { margin-left: 6px; }
 .cx-hint { display: block; margin: 0; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.5; }
 .panel-title + .cx-hint { margin-top: 3px; }
 .cx-label { display: block; margin-bottom: 6px; color: var(--ink-soft); font-size: 14px; font-weight: 500; }

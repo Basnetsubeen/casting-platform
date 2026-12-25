@@ -12,11 +12,13 @@ export type Report = {
 export type Internet = "ok" | "names" | "down" | "unknown";
 export type Problem = { id: string; level: Level | "alarm" | "offline"; what: string; fix: string; port?: string };
 export type Heat = { name: string; celsius: number; limit: number };
+/** What hotel-pair says. Null when it doesn't answer. */
+export type Pair = { paired: boolean; role?: string; ready?: boolean; problem?: string | null; why?: string; note?: string; partner?: object | null };
 export type Inputs = {
   now: number; uptime: number;
   /** True once everything has worked since the device started. */
   settled: boolean; locating: boolean; report: Report | null; pendingChange: boolean;
-  inspection: { state: string; infected: number } | null;
+  inspection: { state: string; infected: number } | null; pair: Pair | null;
   ports: ({ id: string; role: string } & Verdict)[]; internet: Internet; heat: Heat[];
 };
 
@@ -33,6 +35,19 @@ const RESTART = "It restarts by itself. If this stays for ten minutes, restart t
 export function evaluate(i: Inputs): { state: State; problems: Problem[] } {
   const problems: Problem[] = [];
   const add = (level: Problem["level"], id: string, what: string, fix: string, port?: string) => problems.push({ id, level, what, fix, ...(port ? { port } : {}) });
+  const order = { alarm: 0, fault: 1, offline: 2, attention: 3 };
+  for (const h of i.heat) if (h.celsius >= h.limit - 5)
+    add(h.celsius >= h.limit ? "fault" : "attention", "heat:" + h.name, `${h.name} is too hot at ${h.celsius} °C`, "Check that the fans turn and the vents are clear. Cool the room.");
+  // Nothing else runs on a spare, so nothing below can be checked there.
+  if (i.pair?.paired && i.pair.role !== "active") {
+    const { role, ready, partner, why, note } = i.pair;
+    if (role === "removed") add("attention", "pair", "This device was taken out of its pair", "It stays silent. Hold the reset button for a factory reset to use it again.");
+    else if (role === "spare" && !partner) add("fault", "pair", "The other device doesn’t answer, and this one hasn’t taken over", `${why || "Check the cable between the two."} If the other device is off, choose 6 in the menu on this device’s console port.`);
+    else if (role === "spare" && !ready) add("attention", "pair", "This spare can’t take over yet", note || why || "It makes its copy of the hotel first.");
+    problems.sort((a, b) => order[a.level] - order[b.level]);
+    const worst = problems[0]?.level;
+    return { state: i.locating ? "locate" : worst === "fault" ? "fault" : worst ? "attention" : role === "spare" ? "standby" : "starting", problems };
+  }
   const age = i.report ? i.now - i.report.at * 1000 : Infinity;
   const report = age > -10_000 && age < 100_000 ? i.report : null;
 
@@ -50,8 +65,8 @@ export function evaluate(i: Inputs): { state: State; problems: Problem[] } {
     if (diskFree != null && diskFree < 10) add("attention", "disk", "Storage is nearly full", "Delete unused videos in the media library, or call support.");
     if (memoryFree != null && memoryFree < 5) add("attention", "memory", "Memory is nearly full", "Restart the device at a quiet time. If it returns, call support.");
   }
-  for (const h of i.heat) if (h.celsius >= h.limit - 5)
-    add(h.celsius >= h.limit ? "fault" : "attention", "heat:" + h.name, `${h.name} is too hot at ${h.celsius} °C`, "Check that the fans turn and the vents are clear. Cool the room.");
+  if (i.pair?.problem) add("attention", "pair", "The spare device can’t take over", i.pair.problem);
+  if (!i.pair && i.ports.some((p) => p.role === "PAIR")) add("attention", "pair", "The spare device can’t be checked", "Restart this device at a quiet time. If it returns, call support.");
   for (const p of i.ports) if (p.level) add(p.level, "port:" + p.id, `${portName(p.id)}: ${p.text}`, p.fix ?? "Check the cable.", p.id);
   if (i.inspection?.state === "down") add("attention", "inspection", "Traffic inspection has stopped", "Open Configuration, Security in the staff console.");
   if (i.inspection?.infected) add("attention", "infected", `${i.inspection.infected} infected ${i.inspection.infected === 1 ? "device" : "devices"} on the network`, "Open Configuration, Security in the staff console.");
@@ -63,7 +78,6 @@ export function evaluate(i: Inputs): { state: State; problems: Problem[] } {
     add("offline", "internet", i.internet === "names" ? "Website names don’t work" : "The internet doesn’t answer",
       i.internet === "names" ? "Check the DNS servers under Management → DNS, then call the internet provider." : "Restart the provider’s modem. If that doesn’t help, call the internet provider.");
 
-  const order = { alarm: 0, fault: 1, offline: 2, attention: 3 };
   problems.sort((a, b) => order[a.level] - order[b.level]);
   const has = (level: Problem["level"]) => problems.some((p) => p.level === level);
   const state = ((): State => {

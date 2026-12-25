@@ -1,12 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
+import type { Pair } from "./health.js";
 import type { Monitor, Step } from "./monitor.js";
 import { ADDRESS } from "./page.js";
 import { ask } from "./request.js";
 import { ROLES } from "./roles.js";
 
 const SOCKET = process.env.DEVICE_STATUS_SOCKET_PATH ?? "/run/device-status/status.sock";
+/** Asked directly, so it works on a silent spare and when the status service is broken. */
+const PAIR = process.env.HOTEL_PAIR_SOCKET_PATH ?? "/run/hotel-pair/pair.sock";
 type Status = ReturnType<Monitor["status"]>;
 
 /** Serial terminals may only show plain characters. */
@@ -39,6 +42,7 @@ const MENU = `
   3  Find this device (blink the light for 5 minutes)
   4  Recent changes
   5  How to connect a laptop
+  6  Switch to the other device of a pair, or let this spare take over
   8  Set network ports back to factory settings (needs the PIN)
   9  Restart the device
 `;
@@ -71,6 +75,20 @@ async function main() {
       say(`  1. Plug the laptop into the port marked Management.\n  2. Leave its network settings on automatic.\n  3. Open http://${ADDRESS} for status, or http://${ADDRESS}:3000 for the staff console.`);
       const found = addresses(spawnSync("ip", ["-j", "-4", "addr", "show"], { encoding: "utf8" }).stdout ?? "");
       say(["  This device's own addresses:", ...(found.length ? found : ["None yet"]).map((line) => "    " + line)].join("\n"));
+    },
+    "6": async () => {
+      const pair = async (method: string, path: string, body?: unknown) => {
+        const r = await ask(PAIR, method, path, body, 15_000).catch(() => { throw Error("The spare device service doesn't answer."); });
+        if (r.status !== 200) throw Error((r.body as { message?: string }).message ?? "That didn't work.");
+        return r.body as Pair;
+      };
+      const now = await pair("GET", "/status");
+      if (!now.paired) throw Error("This device has no spare.");
+      say(now.role === "active" ? "  This device serves the hotel. The spare takes over, and open connections drop for a few seconds."
+        : "  This device is the spare. First make sure the other device is off: two devices serving at once break the hotel network.\n  Anything saved on the other device since the last copy is lost.");
+      if ((await lines.question("  Type SWITCH to go on: ")).trim() !== "SWITCH") return;
+      await pair("POST", "/switch", {});
+      say("  Switching. Show the status again in a minute.");
     },
     "8": async () => {
       say("  Guests, TVs and staff lose their connection for about a minute.\n  Every network setting made in the staff console is replaced.");
