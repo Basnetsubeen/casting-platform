@@ -708,9 +708,11 @@ echo "PASS: a new device with three ports sets itself up, with management on the
 echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
 power() {
   local out
-  out=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 - $1" < "$REPO_ROOT/os-image/tests/power-cut.py" 2>&1 | grep -v '^Warning: Permanently added' || true)
+  # Programs print harmless warnings beside the answer, so only the answer itself is compared.
+  out=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 - $1" < "$REPO_ROOT/os-image/tests/power-cut.py" 2>/tmp/power-cut.err || true)
   [ "$(echo $out)" = "$2" ] && return 0
   echo "FAIL: $3. The check answered: $out" >&2
+  tail -n 20 /tmp/power-cut.err >&2
   ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u network-config-service -u security-service --no-pager -l | tail -40; ls -la /etc/network-config-service /var/lib/security-service" >&2 || true
   exit 1
 }

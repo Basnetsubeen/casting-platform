@@ -107,6 +107,8 @@ def damage():
     subprocess.check_call(["systemctl", "restart", "network-config-service"])
     state = until("The network service", lambda: gateway(), 90)
     assert [r["port"] for r in state["config"]["rules"]] == [9001] and PLAN.stat().st_size > 100
+    # Kept for whoever looks into it. The next check would take it for new damage.
+    Path(str(PLAN) + ".damaged").unlink()
     print("repaired", flush=True)
 
 
