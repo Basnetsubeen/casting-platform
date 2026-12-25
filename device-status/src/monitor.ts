@@ -1,7 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { evaluate, type Heat, type Internet, type Pair, type Report } from "./health.js";
+import { evaluate, type Heat, type Internet, type Pair, type Report, type Stopped } from "./health.js";
 import { NAME, TARGETS } from "./internet.js";
 import { LIGHTS, type State } from "./lights.js";
 import { neighbours, type Neighbour } from "./lldp.js";
@@ -18,7 +18,9 @@ type Gateway = { joined?: Joined; base: string; pending: { id: string; deadline:
 type Entry = { at: number; kind: "light" | "port" | "action"; text: string };
 /** Ten minutes of internet checks. `ms` is the average answer time, null when nothing answered. */
 type Bucket = { at: number; checks: number; failed: number; ms: number | null };
-type Saved = { internet: Bucket[]; seen: Record<string, string>; history: Entry[]; pin: { salt: string; hash: string } | null; guesses: number; lockedUntil: number };
+type Saved = { internet: Bucket[]; seen: Record<string, string>; history: Entry[]; pin: { salt: string; hash: string } | null; guesses: number; lockedUntil: number;
+  /** Written every few minutes. After a restart it says when this device was last running, and whether it was told to stop. */
+  alive: { boot: string; at: number; asked?: boolean } | null; stopped: Stopped | null };
 type Port = Verdict & { id: string; role: string; speed: number; devices: number | null; mbpsIn: number | null; mbpsOut: number | null; neighbour: Neighbour | null; module: Module | null };
 type Sample = Reading & { at: number; rx: number; tx: number };
 export type Step = { name: string; ok: boolean; detail: string };
@@ -32,11 +34,11 @@ export interface Options {
   connect: (address: string) => Promise<number | null>; resolve: (name: string) => Promise<boolean>;
 }
 
-const WINDOW = 10 * 60_000, DAY = 24 * 3_600_000, LOCK = 15 * 60_000;
+const WINDOW = 10 * 60_000, DAY = 24 * 3_600_000, LOCK = 15 * 60_000, ALIVE = 5 * 60_000;
 const hash = (pin: string, salt: string) => scryptSync(pin, Buffer.from(salt, "hex"), 32);
 
 export class Monitor {
-  private saved: Saved = { internet: [], seen: {}, history: [], pin: null, guesses: 0, lockedUntil: 0 };
+  private saved: Saved = { internet: [], seen: {}, history: [], pin: null, guesses: 0, lockedUntil: 0, alive: null, stopped: null };
   private samples = new Map<string, Sample[]>();
   private modules = new Map<string, { at: number; found: Module | null }>();
   private ports: Port[] = [];
@@ -54,6 +56,7 @@ export class Monitor {
   private uptime = 0;
   private lastChange = "";
   lightFitted = false;
+  private watchdog = false;
 
   constructor(private readonly o: Options) {}
 
@@ -64,8 +67,23 @@ export class Monitor {
   async start() {
     try { this.saved = { ...this.saved, ...(await kept(join(this.o.stateDir, "state.json"), (t) => JSON.parse(t) as object)) }; }
     catch { console.error("device-status: saved state was unreadable, starting a new one"); }
+    await this.returned();
     await this.tick();
   }
+
+  /** A restart nobody asked for is a power cut or a freeze. Staff should hear of it, not work it out from complaints. */
+  private async returned() {
+    const boot = await this.file("proc/sys/kernel/random/boot_id"), last = this.saved.alive, now = this.o.now();
+    if (!boot) return;
+    if (last && last.boot !== boot && !last.asked) {
+      const up = (Number((await this.file("proc/uptime")).split(" ")[0]) || 0) * 1000, froze = !!(Number(await this.file("sys/class/watchdog/watchdog0/bootstatus")) & 32);
+      this.saved.stopped = { back: Math.round(now - up), minutes: Math.max(1, Math.round((now - up - last.at) / 60_000)), froze };
+      this.log("action", froze ? "Froze, and restarted by itself" : `Stopped without warning, and was off for up to ${this.saved.stopped.minutes} min. The power went, or it froze`);
+    }
+    this.saved.alive = { boot, at: now };
+  }
+  /** The whole device is stopping because someone asked it to. */
+  async goodbye() { if (this.saved.alive) { this.saved.alive = { ...this.saved.alive, asked: true }; await this.save(); } }
 
   private async save() {
     const next = JSON.stringify(this.saved);
@@ -81,7 +99,7 @@ export class Monitor {
   }
 
   private async read(plan: Plan): Promise<Sample> {
-    const at = "sys/class/net/" + plan.interfaceName + "/";
+    const at = "sys/class/net/" + plan.portId + "/";
     const [mac, carrier, speed, duplex, changes, rxErrors, txErrors, packets, rx, tx] = await Promise.all(
       ["address", "carrier", "speed", "duplex", "carrier_changes", "statistics/rx_errors", "statistics/tx_errors", "statistics/rx_packets", "statistics/rx_bytes", "statistics/tx_bytes"]
         .map((k) => this.file(at + k)));
@@ -119,12 +137,12 @@ export class Monitor {
       this.samples.set(plan.portId, [...before, now]);
       if (now.carrier) this.saved.seen[plan.portId] = plan.role;
       const verdict = judge(now, before, this.saved.seen[plan.portId] === plan.role);
-      const module = now.present ? await this.module(plan.interfaceName) : null;
+      const module = now.present ? await this.module(plan.portId) : null;
       if (module?.weak && verdict.light === "ok")
         Object.assign(verdict, { light: "attention", level: "attention", cause: "weak", text: "Weak light in the fibre cable", fix: "Clean or replace the fibre cable, then the module." });
       const last = before.at(-1), seconds = last ? (now.at - last.at) / 1000 : 0;
       const rate = (key: "rx" | "tx") => now.carrier && last && seconds > 0 && now[key] >= last[key] ? Math.round(((now[key] - last[key]) * 8) / seconds / 10_000) / 100 : null;
-      const heard = now.carrier ? neighbours(await fs.readFile(join(this.o.root, "run/systemd/netif/lldp", await this.file(`sys/class/net/${plan.interfaceName}/ifindex`))).catch(() => Buffer.alloc(0))) : [];
+      const heard = now.carrier ? neighbours(await fs.readFile(join(this.o.root, "run/systemd/netif/lldp", await this.file(`sys/class/net/${plan.portId}/ifindex`))).catch(() => Buffer.alloc(0))) : [];
       return { id: plan.portId, role: plan.role, ...verdict, speed: now.carrier ? now.speed : 0,
         devices: counts && [plan.interfaceName, ...(plan.vlanIds ?? []).map((v) => "vlan" + v)].reduce((n, dev) => n + (counts.get(dev) ?? 0), 0),
         mbpsIn: rate("rx"), mbpsOut: rate("tx"), neighbour: heard[0] ?? null, module };
@@ -201,13 +219,15 @@ export class Monitor {
     if (gateway) this.ports = await this.readPorts(gateway.config.ports, gateway.joined);
     for (const p of this.ports) if (old.has(p.id) ? old.get(p.id) !== p.text : p.level) this.log("port", `Port ${p.id.replace("port", "")}: ${p.text}`);
     const now = this.o.now();
-    const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection, pair,
+    const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection, pair, stopped: this.saved.stopped,
       // Old port readings must not look current.
       ports: gateway ? this.ports : [], internet: gateway ? this.internet : "unknown" as const, heat };
     const before = this.result.state;
     this.result = evaluate(input);
     if (["healthy", "standby", "attention"].includes(this.result.state)) this.settled = true;
     if (before !== this.result.state) this.log("light", "Light: " + LIGHTS[this.result.state].label);
+    if (this.saved.alive && now - this.saved.alive.at >= ALIVE) this.saved.alive = { ...this.saved.alive, at: now };
+    this.watchdog = !!(await this.file("sys/class/watchdog/watchdog0/identity"));
     await this.save();
   }
 
@@ -220,7 +240,7 @@ export class Monitor {
       problems: this.result.problems, ports: this.ports, internet: { state: this.internet, latencyMs: this.latency, checkedAt: this.internetAt || null, history: this.day() },
       heat: this.heat, uptimeSeconds: Math.round(this.uptime), release: this.report?.resources?.release ?? null,
       memoryFree: this.report?.resources?.memoryFree ?? null, diskFree: this.report?.resources?.diskFree ?? null,
-      pinSet: !!this.saved.pin, checkedAt: this.o.now(),
+      pinSet: !!this.saved.pin, stopped: this.saved.stopped, watchdog: this.watchdog, checkedAt: this.o.now(),
     };
   }
 
@@ -241,15 +261,17 @@ export class Monitor {
   async test(): Promise<Step[]> {
     const wans = this.ports.filter((p) => p.role === "WAN");
     const out = await this.o.runner.run("ip", ["-j", "-4", "route", "show", "default"]);
-    const hop = (out.code === 0 ? (JSON.parse(text(out) || "[]") as { gateway?: string }[]) : []).find((r) => r.gateway)?.gateway;
+    const routes = out.code === 0 ? (JSON.parse(text(out) || "[]") as { gateway?: string; dev?: string; nexthops?: { gateway?: string; dev?: string }[] }[]).flatMap((r) => [r, ...(r.nexthops ?? [])]) : [];
+    // A PPPoE line has no router of its own to ask.
+    const hop = routes.find((r) => r.gateway)?.gateway, dialled = !hop && routes.some((r) => r.dev?.startsWith("pppoe"));
     const [ping, times, names] = await Promise.all([hop ? this.o.runner.run("ping", ["-n", "-c", "2", "-i", "0.3", "-W", "1", hop]) : null,
       Promise.all(TARGETS.map((t) => this.o.connect(t))), this.o.resolve(NAME)]);
     const best = Math.min(...times.map((t) => t ?? Infinity));
     const cable = wans.some((p) => !["lost", "absent", "off"].includes(p.light));
     return [
       { name: "Cable", ok: cable, detail: wans.map((p) => `Port ${p.id.replace("port", "")}: ${p.text}`).join(". ") || "No port is set to internet" },
-      { name: "Address from the provider", ok: !!hop, detail: hop ? "Received" : "None. Restart the provider’s modem." },
-      { name: "Provider’s modem", ok: ping?.code === 0, detail: !ping ? "Not tested" : ping.code === 0 ? "Answers" : "No answer. Some modems never answer this." },
+      { name: "Address from the provider", ok: !!hop || dialled, detail: hop || dialled ? "Received" : "None. Restart the provider’s modem." },
+      ...(dialled ? [] : [{ name: "Provider’s modem", ok: ping?.code === 0, detail: !ping ? "Not tested" : ping.code === 0 ? "Answers" : "No answer. Some modems never answer this." }]),
       { name: "Internet", ok: best < Infinity, detail: best < Infinity ? `Answers in ${best} ms` : "No answer. Call the internet provider." },
       { name: "Website names", ok: names, detail: names ? "Work" : "Not found. Check the DNS servers." },
     ];

@@ -106,3 +106,6 @@ openssl
 charon-systemd
 strongswan-swanctl
 libstrongswan-standard-plugins
+
+# Internet lines that dial in with a name and password
+ppp

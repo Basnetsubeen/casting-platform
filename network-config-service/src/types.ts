@@ -64,6 +64,8 @@ export interface PortConfig {
   subnet?: string;
   tags?: VlanNetwork[];
   staticWan?: { address: string; gateway: string; dns: string[] };
+  /** Dials in with a name and password. `key` names the password, which is kept elsewhere. The line's interface is then pppoe1 to pppoe6. */
+  pppoe?: { user: string; key: string; dns: string[]; vlan?: number; service?: string };
   pool?: DhcpPool;
   internet?: boolean;
   access?: boolean;

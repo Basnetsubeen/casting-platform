@@ -47,7 +47,7 @@ function changed(now: Net, was: Net) {
 }
 function line(p: PortConfig, was?: PortConfig) {
   return [
-    ...(same(p.staticWan, was?.staticWan) ? [] : [p.staticWan ? "address " + p.staticWan.address : "address from the provider"]),
+    ...(same([p.staticWan, p.pppoe], [was?.staticWan, was?.pppoe]) ? [] : [p.staticWan ? "address " + p.staticWan.address : !p.pppoe ? "address from the provider" : "PPPoE as " + p.pppoe.user + (p.pppoe.vlan ? " on VLAN " + p.pppoe.vlan : "") + (was?.pppoe && was.pppoe.key !== p.pppoe.key ? ", new password" : "")]),
     ...(same(p.uplink, was?.uplink) ? [] : [p.uplink ? "priority " + p.uplink.tier : "no line check"]),
   ];
 }

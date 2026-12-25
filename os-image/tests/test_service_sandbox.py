@@ -38,6 +38,15 @@ class ServiceSandbox(unittest.TestCase):
                 self.assertIn(setting, lines)
         self.assertIn("systemctl enable hotel-multicast.service", (base / "hooks/live/0026-enable-hotel-multicast.hook.chroot").read_text())
 
+    def test_an_internet_line_is_dialled_with_only_the_powers_it_needs_and_never_by_a_silent_spare(self):
+        base = ROOT / "os-image/live-build-config/config"
+        lines = (base / "includes.chroot/etc/systemd/system/hotel-pppoe@.service").read_text().splitlines()
+        for setting in ("CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
+                        "PrivateTmp=yes", "DevicePolicy=closed", "ConditionPathExists=!/run/hotel-pair/standby"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, lines)
+        self.assertIn("ppp", (base / "package-lists/hotel-gateway.list.chroot").read_text().splitlines())
+
     def test_a_silent_spare_runs_none_of_the_hotel(self):
         base = ROOT / "os-image/live-build-config/config"
         units = base / "includes.chroot/etc/systemd/system"

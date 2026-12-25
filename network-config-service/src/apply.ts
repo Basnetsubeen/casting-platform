@@ -17,7 +17,7 @@ const execFileAsync = promisify(execFile);
 // below must only remove files this service actually owns, so it doesn't
 // clobber unrelated units (e.g. a WiFi AP's .network file) that happen to
 // live in the same directory.
-const OWNED_NETWORKD_FILE_PATTERNS = [/^10-port[1-6]\.network$/, /^15-lag[1-6]\.(network|netdev)$/, /^20-vlan\d+\.(network|netdev)$/, /^30-wg-hotel\.(network|netdev)$/, /^35-ipsec\d+\.(network|netdev)$/];
+const OWNED_NETWORKD_FILE_PATTERNS = [/^10-(port|pppoe)[1-6]\.network$/, /^20-line[1-6]\.(network|netdev)$/, /^15-lag[1-6]\.(network|netdev)$/, /^20-vlan\d+\.(network|netdev)$/, /^30-wg-hotel\.(network|netdev)$/, /^35-ipsec\d+\.(network|netdev)$/];
 
 function isOwnedNetworkdFile(filename: string): boolean {
   return OWNED_NETWORKD_FILE_PATTERNS.some((pattern) => pattern.test(filename));

@@ -15,6 +15,7 @@ type Status = {
   light: Light & { fitted: boolean }; legend: Light[]; problems: { id: string; what: string; fix: string; port?: string }[]; ports: Port[];
   internet: { state: "ok" | "names" | "down" | "unknown"; latencyMs: number | null; checkedAt: number | null; history?: Bucket[] };
   heat: { name: string; celsius: number; limit: number }[]; uptimeSeconds: number; release: string | null; memoryFree: number | null; diskFree: number | null; pinSet: boolean;
+  stopped?: { back: number; minutes: number; froze: boolean } | null; watchdog?: boolean;
 };
 type Step = { name: string; ok: boolean; detail: string };
 type Data = { status: Status; history: { at: number; kind: string; text: string }[] };
@@ -128,6 +129,8 @@ export default function DevicePanel({ token }: { token: string }) {
       <div className={s.body}><dl className={s.facts}>
         <div><dt>Internet</dt><dd>{INTERNET[status.internet.state]}{status.internet.state === "ok" && status.internet.latencyMs != null && ` (${status.internet.latencyMs} ms)`}</dd></div>
         <div><dt>On for</dt><dd>{uptime(status.uptimeSeconds)}</dd></div>
+        {status.stopped && <div><dt>Last stopped by itself</dt><dd>{new Date(status.stopped.back).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, {status.stopped.froze ? "it froze" : `off for up to ${status.stopped.minutes} min`}</dd></div>}
+        {status.watchdog !== undefined && <div><dt>Restarts itself if frozen</dt><dd>{status.watchdog ? "Yes" : "This board can’t"}</dd></div>}
         <div><dt>Version</dt><dd>{status.release ?? "Not reported"}</dd></div>
         <div><dt>Free storage</dt><dd>{status.diskFree == null ? "Not measured" : status.diskFree + "%"}</dd></div>
         <div><dt>Free memory</dt><dd>{status.memoryFree == null ? "Not measured" : status.memoryFree + "%"}</dd></div>

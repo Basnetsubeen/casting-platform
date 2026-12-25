@@ -150,7 +150,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
   const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
   if (config.version === 2)
     return [...config.ports.flatMap((port) => {
-      const name = port.interfaceName;
+      const name = port.portId;
       // LLDP only listens. It tells staff which switch and socket each cable goes to.
       const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
       const files: NetworkdFile[] = [];
@@ -166,8 +166,25 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             ...(port.uplink ? [] : ["Gateway=" + port.staticWan.gateway]),
             ...port.staticWan.dns.map((v) => "DNS=" + v),
           );
-        else lines.push("DHCP=ipv4");
+        else if (port.pppoe?.vlan) {
+          const line = "line" + name.slice(4);
+          lines.push("VLAN=" + line);
+          files.push(
+            { filename: "20-" + line + ".netdev", content: ["[NetDev]", "Name=" + line, "Kind=vlan", "", "[VLAN]", "Id=" + port.pppoe.vlan, ""].join("\n") },
+            { filename: "20-" + line + ".network", content: ["[Match]", "Name=" + line, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") },
+          );
+        } else if (!port.pppoe) lines.push("DHCP=ipv4");
         lines.push("IPForward=ipv4");
+        // With several lines, each default route stays in a table of its own and uplinks.ts chooses between them.
+        const own = port.uplink ? "Table=" + (12400 + Number(name.slice(4))) : null;
+        if (own && !port.staticWan && !port.pppoe) lines.push("", "[DHCPv4]", "Route" + own);
+        if (port.pppoe)
+          files.push({
+            filename: "10-" + port.interfaceName + ".network",
+            // pppd sets the address. networkd leaves it alone and adds the route.
+            content: ["[Match]", "Name=" + port.interfaceName, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", "KeepConfiguration=static", "IPForward=ipv4", ...port.pppoe.dns.map((v) => "DNS=" + v),
+              "", "[Route]", "Destination=0.0.0.0/0", "Scope=link", ...(own ? [own] : []), ""].join("\n"),
+          });
         // Bind each health check to its provider even when the main default has failed over.
         if (port.uplink && port.staticWan) {
           const table = 12400 + Number(name.slice(4));

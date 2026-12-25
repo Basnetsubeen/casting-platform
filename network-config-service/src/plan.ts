@@ -90,7 +90,7 @@ const schema = z
         z
           .object({
             portId: id,
-            interfaceName: id,
+            interfaceName: z.string().regex(/^(port|pppoe)[1-6]$/),
             role: z.enum(PORT_ROLES),
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
@@ -118,6 +118,16 @@ const schema = z
               .optional(),
             staticWan: z
               .object({ address: net, gateway: ip, dns: z.array(ip).min(1).max(3) })
+              .strict()
+              .optional(),
+            pppoe: z
+              .object({
+                user: z.string().regex(/^[\x21-\x7e]{1,128}$/, "Enter the PPPoE username from the provider").refine((v) => !/["'\\]/.test(v), "Quotes and backslashes can’t be used in the PPPoE username"),
+                key: z.string().regex(/^[a-f0-9]{32}$/, "Enter the PPPoE password"),
+                dns: z.array(ip).min(1).max(3),
+                vlan: vid.optional(),
+                service: z.string().regex(/^[A-Za-z0-9 ._-]{1,64}$/, "Use letters, numbers and spaces for the PPPoE service name").optional(),
+              })
               .strict()
               .optional(),
             pool,
@@ -338,11 +348,11 @@ export function checkPlan(c: PortsConfig): string[] {
       role = p.role;
     once(name);
     const reject = (msg: string) => errors.push(name + " · " + msg);
-    if (p.interfaceName !== name) reject("Invalid interface");
+    if (p.interfaceName !== (p.pppoe ? "pppoe" + name.slice(4) : name)) reject("Invalid interface");
     if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
     if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
-    if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
-      reject("Set static addressing and a TCP health target for each WAN");
+    if (role === "WAN" && wans.length > 1 && !p.uplink) reject("Set an address to check for each internet line");
+    if (p.pppoe && p.staticWan) reject("Use either PPPoE or a fixed address");
     const trunk = role === "VLAN_TRUNK";
     if (p.bond && !trunk) reject("Only a port used for Shared (VLANs) can be joined with others");
     for (const other of p.bond?.with ?? []) {
@@ -359,7 +369,7 @@ export function checkPlan(c: PortsConfig): string[] {
       reject("Check VLAN tagging");
     if (
       !!p.subnet !== access ||
-      (role !== "WAN" && p.staticWan) ||
+      (role !== "WAN" && (p.staticWan || p.pppoe)) ||
       ((p.preAuthHttps || p.preAuthSites) && role !== "HOTSPOT") ||
       (p.pool && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
@@ -416,7 +426,7 @@ export function checkPlan(c: PortsConfig): string[] {
     }
   }
   for (const wan of wans) {
-    if (!wan.uplink || !wan.staticWan) continue;
+    if (!wan.uplink) continue;
     const { target } = wan.uplink;
     const addr = range(target + "/32");
     if (

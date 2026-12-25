@@ -310,4 +310,27 @@ describe("Gateway", () => {
     expect(result.base).toBe(changed.base);
     expect(result.history[0]).toMatchObject({ actor: "admin", event: "Confirmed" });
   });
+  it("keeps every confirmed version, so staff can go back to any of them", async () => {
+    const g = service(), first = await g.state();
+    const change = async (port: number, keep = true) => {
+      const s = await g.state(), next = plan();
+      next.rules![0].port = port;
+      await g.run({ action: "apply", actor: "tech", base: s.base, plan: next });
+      const trial = await g.state();
+      await g.run({ action: keep ? "confirm" : "revert", actor: "admin", base: trial.base, changeId: trial.pending!.id });
+    };
+    await change(9001); await change(9002, false); await change(9003);
+    const list = await g.versions();
+    // Newest first: two kept changes, and what the hotel had before them. The one that was undone isn't there.
+    expect(list.map((v) => [v.actor, v.current])).toEqual([["admin", true], ["admin", false], [null, false]]);
+    expect(list[0].changes.join(" ")).toContain("9003");
+    expect(JSON.stringify(list)).not.toContain("interfaceName");
+    expect((await g.version(list[1].id))!.rules![0].port).toBe(9001);
+    expect((await g.version(list[2].id))!.ports).toEqual(first.config.ports);
+    expect(await g.version("nothing")).toBeNull();
+    // Going back is an ordinary change, with a review and two minutes to keep it.
+    const back = await g.run({ action: "apply", actor: "tech", base: (await g.state()).base, plan: await g.version(list[1].id) });
+    expect(back.status).toBe(200);
+    expect((await g.state()).pending).not.toBeNull();
+  });
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, assign, freePorts, freeSubnet, joinedTo, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, serviceText, setReach, settingsOf, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, address, assign, freePorts, freeSubnet, joinedTo, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, serviceText, setReach, setLine, settingsOf, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -53,9 +53,32 @@ it("moves a one-off port with its rules instead of making a second one", () => {
   d.rules.push({ from: "port5", to: "vlan30", protocol: "tcp", port: 443, action: "accept" });
   assign(d, d.ports[3], "CORPORATE");
   expect([d.ports[3].role, d.ports[4].role, d.rules[0].from]).toEqual(["CORPORATE", "SPARE", "port4"]);
-  // A second internet port needs a fixed address and a health check on both.
+  // A second internet port needs a health check on both, and starts as a backup.
   assign(d, d.ports[5], "WAN");
-  expect(d.ports.filter((p) => p.uplink).length).toBe(2);
+  expect(d.ports.filter((p) => p.uplink).map((p) => p.uplink!.tier)).toEqual([1, 2]);
+});
+
+it("makes a second line a valid backup without asking for anything, and dials one with PPPoE", () => {
+  const d = plan();
+  assign(d, d.ports[3], "WAN");
+  expect(checkPlan(d as never)).toEqual([]);
+  setLine(d.ports[3], "pppoe");
+  expect(d.ports[3].interfaceName).toBe("pppoe4");
+  expect(checkPlan(d as never)).not.toEqual([]);
+  Object.assign(d.ports[3].pppoe!, { user: "hotel@isp.example", key: "a".repeat(32) });
+  expect(checkPlan(d as never)).toEqual([]);
+  // The staff network moves onto its port, and the line keeps its own interface.
+  assign(d, d.ports[3], "CORPORATE");
+  setLine(d.ports.find((p) => p.pppoe)!, "static");
+  expect(d.ports.find((p) => p.staticWan)!.interfaceName).toBe("port5");
+});
+
+it("says what a line has now, or why it has nothing", () => {
+  const p = { ...plan().ports[0] }, now = (v: object) => lineNow(p, [{ id: "port1", address: null, router: null, clash: null, trouble: null, ...v }]);
+  expect(now({ address: "203.0.113.9" })).toEqual({ text: "203.0.113.9" });
+  expect(now({ trouble: "password" }).problem).toContain("refused");
+  expect(now({ address: "10.10.20.9", clash: "port2" }).problem).toContain("same addresses");
+  expect(lineNow(p, undefined)).toEqual({ text: "Automatic" });
 });
 
 it("writes a policy's service the way people say it", () => {

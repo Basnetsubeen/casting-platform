@@ -130,6 +130,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       }
     });
     app.get("/gateway", () => serial(() => gateway.state()));
+    app.get("/versions", () => gateway.versions());
+    app.post("/version", async (req, reply) => {
+      const id = z.strictObject({ id: z.guid() }).safeParse(req.body), plan = id.success ? await gateway.version(id.data.id) : null;
+      return plan ? { plan } : reply.notFound("That version is no longer kept.");
+    });
     app.post("/gateway", async (req, reply) => {
       const result = await serial(() => gateway.run(req.body));
       return reply.code(result.status).send(result.body);
@@ -169,6 +174,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   app.post("/tunnel-key", async (req, reply) => {
     const parsed = z.object({ secret: z.string().regex(/^[\x21-\x7e]{16,128}$/).optional() }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return reply.badRequest("Use 16 to 128 letters, numbers or symbols, without spaces.");
+    return serial(() => saveTunnelKey(parsed.data.secret, options.gateway?.tunnelKeysPath));
+  });
+  // An internet provider's PPPoE password. It is never sent back.
+  app.post("/line-key", async (req, reply) => {
+    const parsed = z.object({ secret: z.string().regex(/^[\x20-\x7e]{1,128}$/) }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.badRequest("Enter the PPPoE password, up to 128 letters, numbers or symbols.");
     return serial(() => saveTunnelKey(parsed.data.secret, options.gateway?.tunnelKeysPath));
   });
   app.post("/lookup", async (req, reply) => {

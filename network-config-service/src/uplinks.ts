@@ -1,6 +1,6 @@
 import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
-import { limited, LINE_MASK, lineMark, type PortsConfig } from "./types.js";
+import { limited, LINE_MASK, lineMark, type PortConfig, type PortsConfig } from "./types.js";
 import { checkPlan } from "./plan.js";
 import type { Tally } from "./lines.js";
 
@@ -34,11 +34,27 @@ const table = (portId: string) => 12400 + Number(portId.slice(4));
 /**
  * Sends connections marked for a line out on that line, while it is healthy. Everything inside the hotel is
  * looked up first (the main table without its default route), so a mark never pulls local traffic outside.
+ * Anything this computer sends from a line's own address always uses that line: line checks, speed tests and VPN
+ * replies. Without it the kernel would also drop the answer to the first check, having no route back yet.
  */
-export const lineRules = (healthy: string[]) => [
+export const lineRules = (healthy: string[], lines: { id: string; from: string }[]) => [
   ["priority", "12300", "lookup", "main", "suppress_prefixlength", "0"],
   ...healthy.map((id) => ["priority", String(table(id) - 90), "fwmark", lineMark(id) + "/" + LINE_MASK, "lookup", String(table(id))]),
+  ...lines.map(({ id, from }) => ["priority", String(table(id) - 80), "from", from, "lookup", String(table(id))]),
 ];
+export type Lease = { address: string | null; router: string | null };
+/** What the automatic lines have been given. */
+export async function leases(runner: CommandRunner, ports: PortConfig[]): Promise<Map<string, Lease>> {
+  const [addresses, routes] = await Promise.all([["addr", "show"], ["route", "show", "table", "all", "exact", "default"]].map((a) => runner.run("ip", ["-j", "-4", ...a]).then((r) => JSON.parse(r.stdout || "[]") as Record<string, unknown>[])));
+  return new Map(ports.map((p) => {
+    const at = addresses.find((v) => v.ifname === p.interfaceName) as { addr_info?: { local?: string; scope?: string }[] } | undefined;
+    return [p.portId, {
+      address: at?.addr_info?.find((v) => v.scope === "global")?.local ?? null,
+      router: (routes.find((v) => v.dev === p.interfaceName && v.gateway && (!p.uplink || String(v.table) === String(table(p.portId))))?.gateway as string) ?? null,
+    }];
+  }));
+}
+const keyOf = (healthy: Link[], lines: Link[]) => healthy.map((p) => p.portId).join() + "/" + lines.map((p) => p.portId + " " + p.from).join();
 // Called inside the same serialization boundary as gateway changes and rollback.
 export class Uplinks {
   private fingerprint = "";
@@ -54,6 +70,8 @@ export class Uplinks {
   private cleaned = false;
   private sampler = new Sampler();
   private auditAt = 0;
+  private given = new Map<string, Lease>();
+  private givenAt = -Infinity;
   private tally: Tally = new Map();
   /** The line a speed test is filling, if any. */
   held: string | null = null;
@@ -83,16 +101,30 @@ export class Uplinks {
       throw error;
     }
   }
-  private async steer(healthy: string[]) {
+  /** Lines with an address now. The others count as down. */
+  private async ready(lines: PortConfig[]): Promise<Link[]> {
+    const auto = lines.filter((p) => !p.staticWan);
+    // Read again now and then, and four times as often while one of them isn't answering.
+    const missing = auto.some((p) => !this.given.get(p.portId)?.address || this.state.find((s) => s.id === p.portId)?.latency == null);
+    if (auto.length && performance.now() - this.givenAt >= this.auditInterval / (missing ? 4 : 1)) {
+      this.given = await leases(this.runner, auto);
+      this.givenAt = performance.now();
+    }
+    return lines.flatMap((p) => {
+      const lease = this.given.get(p.portId), [from, via] = p.staticWan ? [p.staticWan.address.split("/")[0], p.staticWan.gateway] : [lease?.address, lease?.router ?? null];
+      return from && (via || p.pppoe) ? [{ ...p, uplink: p.uplink!, from, via }] : [];
+    });
+  }
+  private async steer(healthy: Link[], lines: Link[] = []) {
     const rule = (...args: string[]) => this.runner.run("ip", ["-4", "rule", ...args]);
     this.steered = null;
     if ((await rule("show", "proto", protocol)).stdout.trim()) await rule("flush", "proto", protocol);
-    if (healthy.length) for (const r of lineRules(healthy)) await rule("add", ...r, "proto", protocol);
-    this.steered = healthy.join();
+    if (lines.length) for (const r of lineRules(healthy.map((p) => p.portId), lines.map((p) => ({ id: p.portId, from: p.from })))) await rule("add", ...r, "proto", protocol);
+    this.steered = keyOf(healthy, lines);
   }
   private async update(c: PortsConfig) {
-    const ports = c.ports.filter((p) => p.role === "WAN" && p.uplink && p.staticWan) as Link[];
-    const next = JSON.stringify(ports);
+    const all = c.ports.filter((p) => p.role === "WAN" && p.uplink);
+    const next = JSON.stringify(all);
     if (this.fingerprint !== next) {
       this.state = [];
       this.seen.clear();
@@ -102,7 +134,7 @@ export class Uplinks {
       this.cleaned = false;
     }
     const ip = (...args: string[]) => this.runner.run("ip", ["-4", "route", ...args]);
-    if (!ports.length) {
+    if (!all.length) {
       this.close();
       if (!this.cleaned && (await ip("show", "default", "proto", protocol)).stdout.trim())
         await ip("flush", "exact", "default", "proto", protocol);
@@ -118,8 +150,9 @@ export class Uplinks {
       // New rules begin with their own first choice.
       this.chains.clear();
     }
-    const samples = await this.probe(ports);
-    const measured = ports.map((p, i) => {
+    const ports = await this.ready(all);
+    const seen = ports.length ? await this.probe(ports) : [], samples = all.map((p) => { const i = ports.findIndex((v) => v.portId === p.portId); return i < 0 ? ("down" as const) : seen[i]; });
+    const measured = all.map((p, i) => {
       const old = this.state.find((x) => x.id === p.portId);
       const latency = typeof samples[i] === "number" ? samples[i] : null;
       // Our own speed test makes a line slow. Only a lost link counts against it then.
@@ -132,11 +165,11 @@ export class Uplinks {
       s.bad = latency === null ? s.bad + 1 : 0;
       s.answers = samples[i] !== "down" && (s.answers ? s.bad < 2 : s.good >= 3);
       s.samples = [...s.samples, latency].slice(-WINDOW);
-      const q = s.samples.length < ENOUGH ? null : quality(s.samples), { maxJitter = Infinity, maxLoss = Infinity } = p.uplink;
+      const q = s.samples.length < ENOUGH ? null : quality(s.samples), { maxJitter = Infinity, maxLoss = Infinity } = p.uplink!;
       // Out when over a limit, and back at half of it, so a line on the edge doesn't come and go.
       s.over = !!q && [[q.jitter, maxJitter], [q.loss, maxLoss]].some(([v, limit]) => v > (s.over ? limit / 2 : limit));
       // Too slow counts as not answering, but the reading is still shown.
-      const failed = latency === null || latency > (p.uplink.maxMs ?? Infinity);
+      const failed = latency === null || latency > (p.uplink!.maxMs ?? Infinity);
       const successes = failed ? 0 : (old?.successes ?? 0) + 1;
       const failures = failed ? (old?.failures ?? 0) + 1 : 0;
       // Carrier loss is definitive. Debounce silent or refusing targets.
@@ -144,19 +177,20 @@ export class Uplinks {
         !s.over && samples[i] !== "down" && (!old ? !failed : old.healthy ? failures < 2 : successes >= 3);
       return { id: p.portId, healthy, successes, failures, latency, jitter: q?.jitter ?? null, loss: q?.loss ?? null, score: q ? Math.round(q.score * 100) / 100 : null, checked: Date.now(), active: false };
     });
-    const answering = ports.filter((p) => this.seen.get(p.portId)!.answers), within = ports.filter((_, i) => measured[i].healthy);
+    const answering = ports.filter((p) => this.seen.get(p.portId)!.answers), within = ports.filter((p) => measured.find((r) => r.id === p.portId)!.healthy);
     // A poor line is better than none.
     const healthy = within.length ? within : answering;
     const tier = Math.min(...healthy.map((p) => p.uplink.tier));
     const active = healthy.filter((p) => p.uplink.tier === tier);
     const hops = active.flatMap((p) => [
       "nexthop",
-      "via",
-      p.staticWan.gateway,
+      ...(p.via ? ["via", p.via] : []),
       "dev",
       p.interfaceName,
       "weight",
       String(p.uplink.weight),
+      // An automatic line's own network is only in its own table.
+      ...(p.via && !p.staticWan ? ["onlink"] : []),
     ]);
     const key = JSON.stringify(hops);
     const changed = key !== this.applied;
@@ -164,11 +198,11 @@ export class Uplinks {
     // Do not queue an ip process between consecutive confirmation probes.
     const settling = measured.some((r) => (r.healthy ? r.failures === 1 : r.successes > 0));
     // Connections already on a line over its limit may finish there.
-    const lines = ports.filter((p) => healthy.includes(p) || answering.includes(p)).map((p) => p.portId).sort();
+    const lines = ports.filter((p) => healthy.includes(p) || answering.includes(p));
     if (!changed && !settling && performance.now() >= this.auditAt) {
       // networkd clears rules it did not make when a port is reconfigured.
-      if ((await this.runner.run("ip", ["-4", "rule", "show", "proto", protocol])).stdout.trim().split("\n").filter(Boolean).length !== (lines.length ? lines.length + 1 : 0))
-        await this.steer(lines);
+      if ((await this.runner.run("ip", ["-4", "rule", "show", "proto", protocol])).stdout.trim().split("\n").filter(Boolean).length !== (ports.length && lines.length + ports.length + 1))
+        await this.steer(lines, ports);
       for (const [chain, mark] of this.chains)
         if ((/ct mark set (0x\w+)/.exec((await this.runner.run("nft", ["list", "chain", "inet", "hotelgw", chain])).stdout)?.[1] ?? "") !== mark) this.chains.delete(chain);
       const current = (await ip("show", "default", "proto", protocol)).stdout.trim();
@@ -189,7 +223,7 @@ export class Uplinks {
       this.applied = key;
     }
     // After the default route, so a slow rule change never holds up failover.
-    if (this.steered !== lines.join()) await this.steer(lines);
+    if (this.steered !== keyOf(lines, ports)) await this.steer(lines, ports);
     this.state = measured;
     for (const r of measured) r.active = active.some((p) => p.portId === r.id);
     await this.choose(c, healthy, measured);

@@ -128,7 +128,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
   }
   // The iptv-probe joins channel groups on the headend-facing port (WAN or a TV VLAN). Never on the guest interface.
-  for (const iif of [...wans.map((w) => w.interfaceName), ...tvInterfaces]) {
+  for (const iif of [...wans.map((w) => w.portId), ...tvInterfaces]) {
     lines.push(
       `    iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`,
     );
@@ -137,9 +137,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   if (managed) {
     const tv = config.multicast;
     for (const n of new Set([...(tv?.networks ?? []), ...(tv?.from ? [tv.from] : [])]))
-      if (!tvInterfaces.includes(n) && !wans.some((w) => w.interfaceName === n)) lines.push(`    iifname "${n}" ip protocol igmp accept comment "IGMP";`);
-    if (!wanPort.staticWan)
-      lines.push(`    iifname "${wanPort.interfaceName}" udp sport 67 udp dport 68 accept`);
+      if (!tvInterfaces.includes(n) && !wans.some((w) => w.portId === n)) lines.push(`    iifname "${n}" ip protocol igmp accept comment "IGMP";`);
+    for (const wan of wans) if (!wan.staticWan && !wan.pppoe) lines.push(`    iifname "${wan.interfaceName}" udp sport 67 udp dport 68 accept`);
     for (const n of inside) if (n.pool && n.dhcp && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
     if (config.vpn) {
       for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" udp dport ${config.vpn.port} accept comment "VPN";`);
@@ -196,6 +195,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
+  if (wans.some((w) => w.pppoe)) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "pppoe*" tcp flags syn / syn,rst tcp option maxseg size > 1452 tcp option maxseg size set 1452;`);
   lines.push("    ct state established,related accept;");
   if (managed && config.multicast?.from) {
     const { from: source, networks: to, channels } = config.multicast, others = to.filter((n) => n !== source);

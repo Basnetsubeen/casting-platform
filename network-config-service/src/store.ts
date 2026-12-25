@@ -8,7 +8,7 @@ export async function loadPortsConfig(configPath: string): Promise<PortsConfig> 
     // saved when NICs were eth0..eth5 in kernel probe order.
     for (const port of config.ports ?? []) {
       const physical = PHYSICAL_PORTS.find((p) => p.portId === port.portId);
-      if (physical) port.interfaceName = physical.interfaceName;
+      if (physical) port.interfaceName = port.pppoe ? "pppoe" + port.portId.slice(4) : physical.interfaceName;
     }
     return config;
   })) ?? defaultPortsConfig();

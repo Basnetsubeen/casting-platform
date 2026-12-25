@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { CommandRunner } from "./apply.js";
 import { host } from "./plan.js";
 
-const ours = /^(port[1-6]|vlan\d{1,4})$/;
+const ours = /^(port[1-6]|pppoe[1-6]|vlan\d{1,4})$/;
 const neighbour = z.array(z.object({ dst: z.string(), dev: z.string(), lladdr: z.string().optional(), state: z.array(z.string()).default([]) }));
 const route = z.array(z.object({ dst: z.string(), dev: z.string().optional(), gateway: z.string().optional(), metric: z.number().default(0) }));
 

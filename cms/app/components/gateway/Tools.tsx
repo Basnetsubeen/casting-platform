@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Network, RefreshCw, Upload } from "lucide-react";
 import { api } from "../../lib/api";
@@ -14,7 +14,7 @@ import { Panel, Table, WithPlan } from "./kit";
 
 const label = (p: Port) => "Port " + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
 const describe = (p: Port) =>
-  p.subnet || p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.0/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
+  p.subnet || p.staticWan?.address || (p.role === "WAN" ? (p.pppoe ? "PPPoE" : "Automatic (DHCP)") : p.role === "MGMT" ? "10.254.254.0/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
 
 /** Management → Network map. */
 export function NetworkMap() {
@@ -51,11 +51,28 @@ export function History() {
       }} /></label>
       <button type="button" className="btn btn-sm" disabled={locked} onClick={() => { if (!dirty || confirm("Discard your changes and read the gateway again?")) void load(); }}><RefreshCw size={15} /> Reload</button></div>}>
       <span /></Panel>
+    <Versions />
     <Panel title="Changes"><Table head={["When", "Who", "Result", "What changed"]} empty="No changes recorded yet.">
       {state!.history.map((h, i) => <tr key={i} style={{ cursor: "default" }}><td>{new Date(h.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td><td>{h.actor}</td><td>{h.event}</td>
         <td style={{ whiteSpace: "normal" }}>{h.changes.length > 1 ? <details><summary>{h.changes[0]} and {h.changes.length - 1} more</summary>{h.changes.slice(1).map((c, j) => <div key={j}>{c}</div>)}</details> : h.changes[0] ?? "—"}</td></tr>)}
     </Table></Panel>
   </>}</WithPlan>;
+}
+
+type Version = { id: string; time: number; actor: string | null; changes: string[]; current: boolean };
+/** Going back is an ordinary change: it opens for review, and undoes itself unless someone keeps it. */
+function Versions() {
+  const { token } = useCmsAuth();
+  const { state, locked, openVersion } = useGateway();
+  const [list, setList] = useState<Version[]>(), [error, setError] = useState("");
+  useEffect(() => { api<Version[]>(token!, GATEWAY + "/versions").then((v) => { setList(v); setError(""); }, (e: Error) => setError(e.message)); }, [token, state?.base, state?.pending]);
+  const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  return <Panel title="Saved versions" note="The last 40 changes that were kept. Go back to any of them, and review the difference first.">
+    {error ? <p className="notice notice-error" role="alert">{error}</p> : <Table head={["Kept", "Who", "What changed", ""]} empty={list ? "The first version is saved when a network change is kept." : "Loading…"}>
+      {(list ?? []).map((v) => <tr key={v.id} style={{ cursor: "default" }}><td>{when(v.time)}</td><td>{v.actor ?? "—"}</td><td style={{ whiteSpace: "normal" }}>{v.changes[0]}{v.changes.length > 1 && ` and ${v.changes.length - 1} more`}</td>
+        <td>{v.current ? <span className="status status-online">In use</span> : <button type="button" className="btn btn-sm" disabled={locked} onClick={() => void openVersion(v.id, "the version from " + when(v.time))}>Go back to this</button>}</td></tr>)}
+    </Table>}
+  </Panel>;
 }
 
 type Reach = { address: string; sent: number; received: number; averageMs: number | null; hops: (string | null)[] };

@@ -2,6 +2,8 @@ import type { State } from "./lights.js";
 import type { Level, Verdict } from "./ports.js";
 
 /** What casting-monitor wrote. Only the fields used here; anything missing stays unknown. */
+/** The last time it stopped without being asked. `back` is when it started again, `minutes` how long it was off at most. */
+export type Stopped = { back: number; minutes: number; froze: boolean };
 export type Report = {
   at: number; maintenance?: boolean;
   services: Record<string, { ok: boolean; incident?: number }>;
@@ -15,7 +17,7 @@ export type Heat = { name: string; celsius: number; limit: number };
 /** What hotel-pair says. Null when it doesn't answer. */
 export type Pair = { paired: boolean; role?: string; ready?: boolean; problem?: string | null; why?: string; note?: string; partner?: object | null };
 export type Inputs = {
-  now: number; uptime: number;
+  now: number; uptime: number; stopped?: Stopped | null;
   /** True once everything has worked since the device started. */
   settled: boolean; locating: boolean; report: Report | null; pendingChange: boolean;
   inspection: { state: string; infected: number } | null; pair: Pair | null;
@@ -65,6 +67,10 @@ export function evaluate(i: Inputs): { state: State; problems: Problem[] } {
     if (diskFree != null && diskFree < 10) add("attention", "disk", "Storage is nearly full", "Delete unused videos in the media library, or call support.");
     if (memoryFree != null && memoryFree < 5) add("attention", "memory", "Memory is nearly full", "Restart the device at a quiet time. If it returns, call support.");
   }
+  // Said for an hour after it is back, long enough for an alert to reach someone.
+  if (i.stopped && i.now - i.stopped.back < 3_600_000 && i.now >= i.stopped.back)
+    add("attention", "stopped", i.stopped.froze ? "This device froze and restarted by itself" : `This device was off for up to ${i.stopped.minutes} min without being asked`,
+      i.stopped.froze ? "If it happens again, call support." : "Every setting was kept. If the power was not cut, check the plug and the socket. A battery backup (UPS) carries it through short cuts.");
   if (i.pair?.problem) add("attention", "pair", "The spare device can’t take over", i.pair.problem);
   if (!i.pair && i.ports.some((p) => p.role === "PAIR")) add("attention", "pair", "The spare device can’t be checked", "Restart this device at a quiet time. If it returns, call support.");
   for (const p of i.ports) if (p.level) add(p.level, "port:" + p.id, `${portName(p.id)}: ${p.text}`, p.fix ?? "Check the cable.", p.id);

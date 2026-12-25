@@ -70,7 +70,11 @@ async function main() {
       }
     }
   })();
-  const stop = async () => { running = false; await Promise.all([app.close(), ...others.map((o) => o.close())]); await blink; process.exit(0); };
+  const stop = async () => {
+    running = false;
+    const { stdout } = await new SystemCommandRunner().run("systemctl", ["is-system-running"]);
+    if (stdout.toString().trim() === "stopping") await monitor.goodbye().catch(failed);
+    await Promise.all([app.close(), ...others.map((o) => o.close())]); await blink; process.exit(0); };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   await Promise.all([watch, blink]);

@@ -1,0 +1,20 @@
+[Unit]
+Description=Internet line on port %i, dialled with PPPoE
+After=systemd-networkd.service network-config-service.service hotel-pair-gate.service
+# A spare device must not dial with the hotel's name while the other one is online.
+ConditionPathExists=!/run/hotel-pair/standby
+StartLimitIntervalSec=0
+
+[Service]
+# network-config-service writes the settings, then starts and stops this.
+ExecStart=/usr/sbin/pppd call hotel-%i nodetach
+Restart=always
+RestartSec=5
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/ppp rw
