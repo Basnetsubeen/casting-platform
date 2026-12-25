@@ -5,10 +5,10 @@ Updated 2026-12-25. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 ## Waiting to merge
 
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
-- [ ] `lag-igmp` (PR #33): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
+- [x] `lag-igmp` (PR #33, merged): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
 - [ ] `deep-platform` (on top of `lag-igmp`): [incidents, categories, threat lists, hidden data and floods](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), lines chosen by quality, [earlier programmes](CONSOLE.md#earlier-programmes), [an emergency message](CONSOLE.md#emergency-message), and [casting quality and tests](CONSOLE.md#casting-quality-and-tests). No migration. Needs a new appliance image
 
-PRs #1 to #31 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
+PRs #1 to #33 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
 ## Before deploying
 
