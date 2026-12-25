@@ -54,10 +54,13 @@ export function History() {
     <Versions />
     <Panel title="Changes"><Table head={["When", "Who", "Result", "What changed"]} empty="No changes recorded yet.">
       {state!.history.map((h, i) => <tr key={i} style={{ cursor: "default" }}><td>{new Date(h.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td><td>{h.actor}</td><td>{h.event}</td>
-        <td style={{ whiteSpace: "normal" }}>{h.changes.length > 1 ? <details><summary>{h.changes[0]} and {h.changes.length - 1} more</summary>{h.changes.slice(1).map((c, j) => <div key={j}>{c}</div>)}</details> : h.changes[0] ?? "—"}</td></tr>)}
+        <td style={{ whiteSpace: "normal" }}>{words(h.changes).length > 1 ? <details><summary>{words(h.changes)[0]} and {words(h.changes).length - 1} more</summary>{words(h.changes).slice(1).map((c, j) => <div key={j}>{c}</div>)}</details> : words(h.changes)[0] ?? "—"}</td></tr>)}
     </Table></Panel>
   </>}</WithPlan>;
 }
+
+/** The gateway also writes down the number of each change, which means nothing to staff. */
+const words = (changes: string[]) => changes.filter((c) => !/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(c));
 
 type Version = { id: string; time: number; actor: string | null; changes: string[]; current: boolean };
 /** Going back is an ordinary change: it opens for review, and undoes itself unless someone keeps it. */

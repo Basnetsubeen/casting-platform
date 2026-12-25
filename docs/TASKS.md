@@ -4,6 +4,7 @@ Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [x] `any-line` (on top of `linked-services`): [PPPoE and automatic lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze or crash](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub a chosen version for each TV model and threats per hotel. Update the hub first (one migration)
 - [x] `linked-services`: [switches on each network](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), a check that follows each network to its area, page and codes, [a sign-in page run by the brand](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). One migration and a new appliance image
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
 - [x] `lag-igmp` (PR #33, merged): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
@@ -17,6 +18,8 @@ PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Try a real PPPoE line and a real 4G router as backup, and pull each cable during a call
+- [ ] Check that the chosen computer has a hardware watchdog (**System → Ports, light and console**)
 - [ ] Pull the plug of a real appliance during a save, a few times, and check it starts by itself when power returns
 - [ ] Open the controller of a real hotel from the hub over its own internet line, and lose that line in the middle of a network change
 - [ ] Try a brand's real sign-in page, and turn NAT off with a real internet provider's route
@@ -152,7 +155,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Try the spare device on two real devices with a real switch, internet line and TVs. Pull each cable and the power
 - [ ] Try sound languages with a real headend, and on real Samsung and Android TVs
 - [ ] Subtitles in Live TV
-- [ ] OSPF and BGP, IPv6, and PPPoE internet lines
+- [ ] OSPF and BGP, and IPv6
 - [x] Own signatures and learned device behaviour (`pro-platform`)
 - [ ] A sandbox for unknown files
 - [ ] Secure Boot on certified hardware

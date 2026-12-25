@@ -45,7 +45,17 @@ Ticking **Captive portal** on another kind of network makes it a guest network, 
 
 ## Automatic WAN selection
 
-Assign another unused port to **WAN uplink**. Give each provider a static IPv4 address, distinct connected network, gateway, DNS and a trusted TCP health endpoint reachable through that provider. A single WAN can still use DHCP. Choose a target beyond the gateway if upstream connectivity matters. An outage of that endpoint counts as a path failure. A successful TCP connection does not verify DNS, TLS or application content.
+Set another unused port to **Internet**. Each line can get its address in any of three ways, and any mix can share the load or stand in for each other:
+
+| Address | Use it for |
+|---|---|
+| Automatic from the provider (DHCP) | A provider's modem, or a 4G or 5G router as the backup |
+| Username and password (PPPoE) | DSL and many fibre lines. Add the provider's VLAN if they gave a number |
+| Fixed address | A business line with its own addresses |
+
+A PPPoE password is kept on the device, never in the settings or an exported file. After moving settings to another device, enter it again. **Interfaces and IPs** says when a provider refuses the password, doesn't answer, or gives an address that clashes with a hotel network. Two lines must not give addresses from the same network, so change one modem if both use 192.168.1.x.
+
+Give each line a trusted TCP address to check through that provider. Choose a target beyond the gateway if upstream connectivity matters. An outage of that endpoint counts as a path failure. A successful TCP connection does not verify DNS, TLS or application content.
 
 - Set both links to tier 1 for sharing. Weights of 3 and 1 aim for a 3-to-1 split across many independent routes. Linux hashes flows, so one transfer or a small sample can favour a single provider. Use tier 2 for a standby link. The lowest healthy tier wins.
 - Aurora checks both the source IP and interface using a resident Python 3 sampler. Allow about four TCP connections per second per WAN to a nearby, stable endpoint. A round targets 250 ms between starts with a shared 350 ms timeout. Slow rounds finish before another starts. Scheduling, route updates and concurrent gateway edits can add delay.
@@ -54,6 +64,10 @@ Assign another unused port to **WAN uplink**. Give each provider a static IPv4 a
 - Reserve IPv4 routing tables and rule priorities 12401 through 12406 and the main-table default with protocol 196 and metric 42 for Aurora. Avoid competing default routes. Preserve the management network. Use upstream-independent DNS reachable through both paths.
 - Verify **Live topology** during the trial and confirm only after testing guest traffic. The map reads active interface state, negotiated speeds, counters, VLANs, DHCP scopes and WAN checks every four seconds. Rates are differences between samples. Counter resets and missing telemetry show a dash. Traffic drops are cumulative. The simulator displays configured connections only. History records changes to the set of routing paths.
 - A new WAN or guest role now adds a segment. To move the only uplink, review addressing and all rules or routes referencing the old port before removing it. Internet block rules follow every provider.
+
+## Go back to an earlier version
+
+**Network → Change history → Saved versions** keeps the last 40 network changes that someone confirmed, and what the hotel had before the first. **Go back to this** opens the old version for review with the differences listed. Applying it works like any change: it undoes itself after two minutes unless someone keeps it. The versions are part of a complete backup. Passwords and keys are not in them. The device keeps the ones it was given, so an old VPN or PPPoE line works again on the same device. On another device, enter them again.
 
 ## Joined ports (LAG)
 

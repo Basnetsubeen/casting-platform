@@ -11,7 +11,7 @@ describe("boot-time guest block", () => {
     const block = deploy("portal-block.nft");
     expect(block).toContain("table inet hotelgw_portal {");
     expect(block).toContain("type filter hook forward priority -10; policy accept;");
-    expect(block).toContain('iifname "port*" oifname "port*" drop');
+    expect(block).toContain('iifname { "port*", "pppoe*" } oifname { "port*", "pppoe*" } drop');
     expect(block).not.toContain(GUEST_SUBNET);
     const real = nftRuleset({ guestIf: "port2", wanIf: "port1", gateway: "10.10.20.1", subnet: GUEST_SUBNET } as never, []);
     expect(real.startsWith("table inet hotelgw_portal {}\ndelete table inet hotelgw_portal;")).toBe(true);

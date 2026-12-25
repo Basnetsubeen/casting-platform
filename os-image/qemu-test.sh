@@ -698,7 +698,8 @@ fi
 echo "==> Starting once more as a new device with three ports"
 ssh "${SSH_OPTS[@]}" root@localhost "rm -f /etc/network-config-service/ports.json*; poweroff" || true
 machine_off
-STAFF_PORT=(-netdev user,id=net2,restrict=on,net=10.10.40.0/24,host=10.10.40.2,dns=10.10.40.3,dhcpstart=10.10.40.15,hostfwd=tcp:127.0.0.1:2223-10.10.40.1:22 -device virtio-net-pci,netdev=net2)
+STAFF_PORT=(-netdev user,id=net2,restrict=on,net=10.10.40.0/24,host=10.10.40.2,dns=10.10.40.3,dhcpstart=10.10.40.15,hostfwd=tcp:127.0.0.1:2223-10.10.40.1:22 -device virtio-net-pci,netdev=net2
+  -device i6300esb)
 SSH_OPTS[3]=2223
 start_machine
 for i in $(seq 1 72); do ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null && break; [ "$i" -lt 72 ] || { echo "FAIL: a new device with three ports can't be managed on its staff port" >&2; tail -c 1500 "$SERIAL_LOG" >&2; exit 1; }; sleep 5; done
@@ -727,5 +728,35 @@ power check "$WHOLE" "settings were lost by a planned shutdown"
 echo "PASS: a planned shutdown and start keeps everything"
 power damage repaired "a damaged settings file was not repaired"
 echo "PASS: a settings file emptied by a failing disk comes back from the save before it"
+
+echo "==> Checking a frozen or crashed device brings itself back, and staff are told"
+STOPS="curl -s -m 5 --unix-socket /run/device-status/status.sock http://localhost/history | grep -o 'Stopped without warning' | wc -l"
+stops() {
+  local n i
+  for i in $(seq 1 24); do n=$(ssh "${SSH_OPTS[@]}" root@localhost "$STOPS" 2>/dev/null | tr -d ' ' || true); [ "$n" = "$1" ] && return 0; sleep 5; done
+  echo "FAIL: the device should have noticed $1 stops nobody asked for, and noticed ${n:-none}" >&2
+  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u device-status --no-pager | tail -20; cat /var/lib/device-status/state.json | head -c 1500" >&2 || true
+  exit 1
+}
+stops 2
+echo "PASS: both power cuts were noticed, and the planned shutdown was not taken for one"
+ssh "${SSH_OPTS[@]}" root@localhost "for i in \$(seq 1 20); do grep -qx active /sys/class/watchdog/watchdog0/state && exit 0; sleep 2; done; ls /sys/class/watchdog; systemctl show -p RuntimeWatchdogUSec; exit 1" \
+  || { echo "FAIL: the board's own timer is not running, so a frozen device would stay frozen" >&2; exit 1; }
+echo "PASS: the board's own timer is running and would restart a frozen device"
+crash() { ssh -o ServerAliveInterval=2 -o ServerAliveCountMax=3 "${SSH_OPTS[@]}" root@localhost "sync; echo c > /proc/sysrq-trigger" || true; }
+reboot_and_wait_for_new_boot crash
+power check "$WHOLE" "settings were lost when the system crashed"
+stops 3
+echo "PASS: a crashed system restarted by itself with every setting"
+
+echo "==> Checking the PPPoE service can dial from inside its sandbox"
+ssh "${SSH_OPTS[@]}" root@localhost 'mkdir -p /etc/ppp/peers
+printf "%s\n" "plugin pppoe.so" nic-port2 "ifname pppoe2" "user \"test\"" "password \"test\"" hide-password noauth noipdefault nodefaultroute noipv6 "mtu 1492" "mru 1492" persist "maxfail 0" "holdoff 5" > /etc/ppp/peers/hotel-2
+systemctl start hotel-pppoe@2; found=1
+for i in $(seq 1 45); do journalctl -b -u hotel-pppoe@2 --no-pager | grep -q "Timeout waiting for PADO" && { found=0; break; }; sleep 2; done
+[ $found = 0 ] || journalctl -b -u hotel-pppoe@2 --no-pager | tail -20
+systemctl stop hotel-pppoe@2; rm -f /etc/ppp/peers/hotel-2; exit $found' \
+  || { echo "FAIL: the PPPoE service could not call a provider" >&2; exit 1; }
+echo "PASS: the PPPoE service called for a provider, and nobody answered"
 
 echo "==> ALL CHECKS PASSED"

@@ -61,7 +61,7 @@ export function Devices({ tree, admin, showHotel, showRoom }: { admin: boolean; 
         {(data?.models ?? []).map((m) => <tr key={m.model + m.firmware} onClick={() => { set({ model: m.model, firmware: m.firmware, status: "all" }); window.scrollTo({ top: 0 }); }}>
           <td><Open onClick={() => { set({ model: m.model, firmware: m.firmware, status: "all" }); window.scrollTo({ top: 0 }); }}>{m.model}</Open></td><td>{m.firmware || "Not reported"}</td>
           <td className="cx-num">{m.devices.toLocaleString()}</td><td className="cx-num">{m.hotels.toLocaleString()}</td><td className="cx-num">{m.faults ? <span className="status status-offline">{m.faults.toLocaleString()}</span> : "None"}</td>
-          <td onClick={(e) => e.stopPropagation()}>{m.target && m.target === m.firmware ? <><span className="status status-online">Chosen version</span>{admin && <button type="button" className="btn btn-sm" onClick={() => void choose(m.model, null)}>Clear</button>}</>
+          <td onClick={(e) => e.stopPropagation()}>{m.target && m.target === m.firmware ? <><span className="status status-online">Chosen version</span>{" "}{admin && <button type="button" className="btn btn-sm" style={{ marginLeft: 8 }} onClick={() => void choose(m.model, null)}>Clear</button>}</>
             : admin && m.firmware ? <button type="button" className="btn btn-sm" onClick={() => void choose(m.model, m.firmware)}>Use this version</button> : null}</td></tr>)}
       </Table>
     </Panel>

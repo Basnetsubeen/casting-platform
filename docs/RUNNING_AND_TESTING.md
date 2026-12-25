@@ -171,6 +171,8 @@ npx tsx test/print-switches.mts /tmp/sw
 docker run --rm --privileged -v /tmp/sw:/c:ro -v "$PWD/test/switches.sh:/t.sh:ro" debian:12-slim timeout 170 bash /t.sh
 ```
 
+`test/auto-lines.sh` does the same for internet lines: a real PPPoE provider on a VLAN and a DHCP modem, which back each other up. Its first lines hold the commands.
+
 ---
 
 ## 3. `device-manager` (TVs and Cast dongles)

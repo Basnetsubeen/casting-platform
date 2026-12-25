@@ -82,6 +82,12 @@ It has no internet and can't reach guests, TVs or staff devices. The status page
 
 An existing hotel keeps its ports as they are. Choose **Management port** for a port under **Gateway & ports**. A device with fewer than six ports may have none left for it.
 
+## Power cuts, freezes and crashes
+
+- The board's own timer restarts a device that froze for a minute. **System → Ports, light and console** says whether the board has one.
+- After a crash the system restarts itself in about ten seconds.
+- When the device stopped without being asked, it says so for an hour, with how long it was off at most. It is in the history and can go out as a staff alert. A restart someone asked for is never reported.
+
 ## Limits
 
 - If Linux itself freezes, the light keeps its last colour.

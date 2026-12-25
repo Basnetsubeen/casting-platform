@@ -227,6 +227,8 @@ Measured on one laptop with 5,000 made-up hotels and 538,854 devices: hotel list
 
 ### Floors, rooms and devices
 
+**Hotels → Devices → Models and versions** shows which versions each TV and Chromecast model runs. An administrator picks **Use this version** for a model, and **Not on the chosen version** then lists the devices to update. A device that doesn't report its version is not counted. The hub never updates a TV by itself.
+
 Expand a hotel in the site directory to see its floors and rooms. Choose a room to list its devices with brand, model and firmware. See [automatic device setup](DEVICE_SETUP.md).
 
 ### Hotel brands
@@ -395,5 +397,7 @@ Use the administrator-only [Site access](http://localhost:3080/fleet#access) tab
 For recovered sites, filter **Awaiting acknowledgement** and check the last report. **Resend license** preserves the current term. Use **Restore for one year** after expiry. Engineers can view their own device templates and revoke their own grants under [My VPN](http://localhost:3080/fleet#vpn).
 
 ## Security review
+
+**Threats, 24 hours** adds up what each hotel's traffic inspection found and blocked. Until 2026-12-26 the hub kept one five-minute reading in twelve, so older charts show too few. The monthly report leaves threats out for that reason.
 
 [Security](http://localhost:3080/fleet#security) lists reported access anomalies and missing measurements for the signed-in administrator or technician. [Security review and local incident triage](SECURITY_REVIEW.md) covers thresholds, optional local model setup and the boundary between advice and automatic service recovery.
