@@ -30,6 +30,9 @@ describe("ffmpegArgs", () => {
       .toEqual([...tv, "-i", "rtp://@239.2.0.1:5000?localaddr=10.0.0.2&fifo_size=50000&overrun_nonfatal=1&timeout=10000000",
         ...maps, "-c:v", "copy", "-c:a", "copy", ...initial, ...hls]);
   });
+  it("plays only the senders the hotel accepted", () => {
+    expect(ffmpegArgs({ ...o, from: ["10.0.5.2", "10.0.5.3"], kind: "TV", audioIsAac: true })).toContain(udpIn[1] + "&sources=10.0.5.2,10.0.5.3");
+  });
   it("test input uses lavfi and encodes H.264 + AAC", () => {
     expect(ffmpegArgs({ ...o, kind: "TV", audioIsAac: true, testInput: true })).toEqual([...base,
       "-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-re", "-f", "lavfi", "-i", "sine=frequency=440",

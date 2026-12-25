@@ -42,6 +42,13 @@ describe("Prober", () => {
     await p.idle();
   });
 
+  it("names who sent the stream, and ignores what isn't one", async () => {
+    const p = new Prober({ join: async (_g, _p, _a, _ms, onPacket) => { onPacket(ts, "10.0.5.66"); onPacket(ts, "10.0.5.2"); onPacket(Buffer.from("noise"), "10.0.5.9"); }, windowMs: 1 });
+    p.setTargets({ interfaceName: iface, sources: ["udp://239.1.1.1:1"] });
+    await p.idle();
+    expect(p.results()["udp://239.1.1.1:1"].senders).toEqual(["10.0.5.2", "10.0.5.66"]);
+  });
+
   it("does not join without a usable interface", async () => {
     let joins = 0;
     const p = new Prober({ join: async () => void joins++ });

@@ -1,13 +1,14 @@
 import { forKind, measure, qualityTarget } from "./quality.js";
 import { headendRevision } from "../guest-network.js";
 import type { PrismaClient } from "@prisma/client";
+import { isIPv4 } from "node:net";
 import { Agent, fetch } from "undici";
 import type { ChannelHealth, Health } from "./routes.js";
 import { convertible, playsOn, sourceQualifies, type Formats } from "./plays.js";
 import { getIptvSettings } from "./settings.js";
 
 export type ProbeResults = {
-  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string; quality?:unknown } & Partial<Formats>>;
+  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string; quality?:unknown; senders?: unknown } & Partial<Formats>>;
   interfaceFound?: boolean;
   targetCount?: number; // sources the probe holds; 0 after it restarts
 };
@@ -34,6 +35,7 @@ export class ProbeHealth implements ChannelHealth {
   private pairs: [string,string,string][] = [];
   private scheduled = new Map<string,number>();
   private readings = new Map<string, Health>();
+  private from = new Map<string, string[]>();
   private formats = new Map<string, Formats>(); // not subject to STALE_MS: the last known format stands
   private revision=0;
   private iface:string|null|undefined;
@@ -141,6 +143,7 @@ export class ProbeHealth implements ChannelHealth {
               this.now() - Date.parse(r.checkedAt) <= 30000) suspects.add(source);
           next.set(source,{status:r.status,checkedAt:r.checkedAt,...(quality && {quality})});
         }
+        if (Array.isArray(r?.senders)) this.from.set(source, r.senders.filter((s): s is string => typeof s === "string" && isIPv4(s)).slice(0, 8));
         // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
         // An answer older than the last push may still list a source that was pruned since: skip it.
         if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null });
@@ -211,6 +214,7 @@ export class ProbeHealth implements ChannelHealth {
       this.targetCount = targets.sources.length;
       const keep = (this.watched = new Set(targets.sources)); // formats are pruned only here, for sources the backend no longer watches
       for (const s of this.readings.keys()) if (!keep.has(s)) this.readings.delete(s);
+      for (const s of this.from.keys()) if (!keep.has(s)) this.from.delete(s);
       for (const s of this.formats.keys()) if (!keep.has(s)) this.formats.delete(s);
       this.pushed = true;
     } catch { /* the next refresh or poll will retry */ }
@@ -249,6 +253,11 @@ export class ProbeHealth implements ChannelHealth {
     const better=choice==="backup" ? c.backupSource : choice==="primary" ? c.source : null;
     if (better && order.includes(better) && order[0]!==better) order.unshift(...order.splice(order.indexOf(better),1));
     return { playsOn: playsOn(c.kind, fp, fb, c.convert), order, aac: (src: string) => this.formats.get(src)?.audio === "aac", convert: (src: string) => converted.includes(src) };
+  }
+
+  /** Which addresses sent this stream in the last check. Empty when the probe can't tell. */
+  senders(source: string): string[] {
+    return this.reading(source).status === "healthy" ? this.from.get(source) ?? [] : [];
   }
 
   probeStale() {

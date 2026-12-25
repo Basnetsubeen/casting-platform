@@ -40,7 +40,12 @@ import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
 import { registerApplianceRoutes } from "./appliance-routes.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
+import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
+import { registerReview, securityReview } from "./review.js";
+import { SignIns } from "./sign-ins.js";
+import { occupied } from "./guest-services/occupied.js";
+import { registerChannelCare, sendersOf } from "./iptv/care.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
 import { registerTrends } from "./trends.js";
@@ -187,7 +192,11 @@ wirePms(app, {
   store: new PrismaPmsStore(prisma),
   rotatePairing: async (room) => void (await rotateCodeByRoomNumber(room)),
 });
-registerShield(app, { property: true, consoleOnly: appliance });
+const hostSecurity = hostService(app, securityService, "");
+/** Tells the security engine about a device that attacks this system. It knows the device behind the address, and may cut it off. */
+const attacked = (ip: string, kind: "probe" | "staff" | "codes" | "feed") => hostSecurity.call("/told", "POST", { ip, kind });
+const tellAttack = (ip: string, kind: "probe" | "staff" | "codes") => void attacked(ip, kind).catch(() => app.log.warn({ kind }, "The security service was not told about an attack"));
+registerShield(app, { property: true, consoleOnly: appliance, tell: tellAttack });
 registerAudit(app);
 registerProtection(app, prisma);
 const journeys = new JourneyMeter();
@@ -195,7 +204,9 @@ observe(app,journeys);
 const pageMeter = new JourneyMeter();
 const sessionMeter = new JourneyMeter();
 observePages(app, pageMeter, sessionMeter);
-registerUserRoutes(app);
+const signIns = new SignIns(prisma, () => app.users.list());
+registerUserRoutes(app, { signIns });
+signIns.register(app);
 registerControllerRecovery(app, prisma);
 
 app.get("/", async () => ({
@@ -286,7 +297,7 @@ app.put(
 
 registerCastingInsights(app,prisma);
 const meetingRooms = registerMeetingCasting(app, prisma);
-registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber, gate: meetingRooms.gate });
+registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber, gate: meetingRooms.gate, tell: tellAttack });
 
 app.post(
   "/api/rooms/:roomNumber/end-session",
@@ -413,7 +424,23 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerKnownDevices(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
-const callDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const deviceManagerCall = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+// Every casting test passes here, so a failed one is looked after whoever started it.
+const callDevices: typeof deviceManagerCall = async (method, path, ...rest) => {
+  const answer = await deviceManagerCall(method, path, ...rest), tested = method === "POST" && answer.status === 200 && /^casting\/test\/([^/?]+)$/.exec(path);
+  if (tested) void castResult(decodeURIComponent(tested[1]), answer.body as { ok: boolean; step: string | null }).catch((error: unknown) => app.log.warn({ error }, "A casting test result was not looked after"));
+  return answer;
+};
+const casting = async (id: string) => ((await answered(deviceManagerCall("GET", "casting/quality"))) as { devices: { id: string; room: string | null; casting: boolean }[] }).devices.find((d) => d.id === id);
+const castCare = registerCastCare(app, prisma, {
+  restart: (id) => restartDevice(id),
+  test: async (id) => (await answered(deviceManagerCall("POST", `casting/test/${encodeURIComponent(id)}`, {}, "repair"))) as { ok: boolean; step: string | null },
+  empty: async (roomNumber) => {
+    const room = await prisma.room.findUnique({ where: { roomNumber }, include: { castSessions: { where: { status: "ACTIVE", expiresAt: { gt: new Date() } }, select: { id: true }, take: 1 } } });
+    return !!room && !occupied(room) && !room.castSessions.length;
+  },
+});
+const castResult = async (id: string, result: { ok: boolean; step: string | null }) => castCare.heard(id, (await casting(id))?.room ?? null, result);
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
 registerCastTests(app, prisma, callDevices).start();
 app.decorate("castEnded", async (room: string) => {
@@ -462,10 +489,19 @@ const iptvHealth = new ProbeHealth({
 const hlsClient = new HlsClient({
   socketPath: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock",
   url: process.env.IPTV_HLS_URL || undefined,
+  senders: () => sendersOf(prisma),
 });
+const channelCare = registerChannelCare(app, prisma, iptvHealth, (ip) => attacked(ip, "feed").then(({ status }) => { if (status !== 200 && status !== 404) throw new Error("security-service answered " + status); }));
+const review = registerReview(app, [
+  securityReview((path, method, body) => hostSecurity.call(path, method, body), async () => {
+    const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
+    return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
+  }),
+  signIns.review(), castCare.review, channelCare.review,
+]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
-const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, [
+const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits] = await Promise.all([collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
   { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
@@ -476,7 +512,7 @@ const monitor = registerMonitor(app, prisma, now => collect(prisma, iptvHealth, 
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "headend-service", socket: headendService.socketPath, url: headendService.url, path: "/status" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
+], now), review.check()]); return { ...snapshot, conditions: [...snapshot.conditions, ...waits.conditions], skipped: [...snapshot.skipped, ...waits.skipped] }; }, async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
   pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
   channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
@@ -487,7 +523,7 @@ registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), 
 registerIptvExport(app, prisma);
 registerFilms(app, prisma, { dir: MEDIA_DIR, money, pin: registerChannelPackages(app, prisma) }).start();
 registerHeadend(app, prisma, headendService, () => void iptvHealth.refreshTargets().catch(() => {})).start();
-const hostDevice = hostService(app, deviceStatus, ""), hostSecurity = hostService(app, securityService, "");
+const hostDevice = hostService(app, deviceStatus, "");
 registerLogExport(app, prisma, async (path) => {
   const { status, body } = await hostSecurity.call(path);
   if (status !== 200) throw new Error("security-service answered " + status);
@@ -497,12 +533,20 @@ const trends = registerTrends(app, prisma, [...hotelReadings({
   db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
 }), async () => ({ rating: await rating.score() })]);
+async function restartDevice(id: string) {
+  const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
+  if (!reboot) throw new Error("This device can’t be restarted from here.");
+  if (device.state.nowPlaying) throw new Error("Not restarted, because a guest is casting.");
+  const { status, body } = await callDevices("POST", `${at}/actions/${reboot.key}`, {}, "automation"), text = (body as { message?: string } | null)?.message;
+  if (status !== 200) throw new Error(text ?? "The device did not restart.");
+  return text ?? "Restarting.";
+}
 /** The answer of a host service. Anything but success counts as not known. */
-const answered = async (work: Promise<{ status: number; body: unknown }>) => {
+async function answered(work: Promise<{ status: number; body: unknown }>) {
   const { status, body } = await work;
   if (status !== 200) throw new Error("answered " + status);
   return body;
-};
+}
 const askGateway = (path?: string) => answered(gatewayRequest(networkConfigSocketPath, undefined, path)), askSecurity = (path: string) => answered(hostSecurity.call(path)), askDevices = <T,>(path: string) => answered(callDevices("GET", path)) as Promise<T>;
 const rating = registerRating(app, prisma, {
   gateway: askGateway, security: () => askSecurity("/status"), devices: () => askDevices("devices"), weakKey: () => weakKey, firewall: async () => (await securitySample(prisma, Date.now())).firewall,
@@ -525,15 +569,8 @@ const reports = registerReports(app, prisma, { equipment: equipmentDays, mail: a
 } });
 const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => askGateway("/tables"));
 const automation = registerAutomation(app, prisma, hotelEvents, {
-  isolate: async (mac, minutes) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes })); },
-  restart: async (id) => {
-    const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
-    if (!reboot) throw new Error("This device can’t be restarted from here.");
-    if (device.state.nowPlaying) throw new Error("Not restarted, because a guest is casting.");
-    const { status, body } = await callDevices("POST", `${at}/actions/${reboot.key}`, {}, "automation"), text = (body as { message?: string } | null)?.message;
-    if (status !== 200) throw new Error(text ?? "The device did not restart.");
-    return text ?? "Restarting.";
-  },
+  isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
+  restart: (id) => restartDevice(id),
   email: alertEmail.notify,
 });
 let worked: Uptime | undefined;
@@ -1193,6 +1230,8 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       automation.start();
       trafficHistory.start();
       meetingRooms.start();
+      castCare.start();
+      channelCare.start();
     }
   })
   .catch((err) => {

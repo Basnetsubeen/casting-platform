@@ -6,7 +6,8 @@ Last updated: 2026-12-25
 
 ## Current state
 
-- Branch `pro-platform` adds [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
+- Branch `auto-defence` adds [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
+- PR #35 (`pro-platform`, merged) added [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
 - PR #34 (`deep-platform`, merged) added [security incidents, categories and lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), [a Wi-Fi password for each room](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), and [casting tests, earlier programmes and an emergency message](CONSOLE.md#casting-quality-and-tests). No migration. The hub and the hotels can be updated in any order except that hub standards with categories need the new hotels. Nothing was tried on real TVs, Chromecasts or access points.
 - PR #33 (`lag-igmp`, merged) added [joined ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp). No migration, but it needs a new appliance image for `hotel-multicast`. Tested on real Linux kernels in containers, not with a real switch or TV.
 - PR #32 (`network-equipment`, merged) added [switches and access points, meetings and events, availability and scheduled reports](CONSOLE.md#switches-and-access-points), [availability across hotels](FLEET.md#availability-across-hotels) and a line per app. It adds the `net-snmp` package to `device-manager`. Migrate hotel databases first, and update the hub before the hotels.
@@ -37,6 +38,8 @@ Last updated: 2026-12-25
 
 | Decision | Reason |
 |---|---|
+| An automatic hold lasts until a person decides, but at most 10 an hour and 3 for one cause a day | The owner wants to review, and one wrong signature must not cut off a whole hotel |
+| Held staff sign-ins can't be approved from the hub | One stolen hub account would otherwise open every hotel |
 | Channel packages use the channel group and sit in site settings, not in the TV class | One screen for every class, and no new publish step |
 | Viewing is counted per channel and day only | Nobody needs to know what a room watched |
 | HTTP discovery instead of multicast | The multicast responder exposed guest session IDs |
@@ -52,6 +55,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- The `inet hotelgw_security` table never sees ARP. The check for a false gateway lives in its own table, `arp hotelgw_arp`, loaded from a second file.
+- A device that is cut off still gets DHCP answers, so its address stays known and staff can find it.
 - `app.addHook` throws once the server is listening. Register the hook with the routes, never inside a `start()` that `index.ts` calls after `listen`. Unit tests miss it unless they call `start()` after a request.
 - A meeting room's `stayId` is `event:` plus the event's id. Check-in code must not treat it as a guest's stay.
 - A new settings or key file kept by a host service must be added to `SETTINGS` in `casting-backup`, or a replacement device comes back without it.
@@ -113,6 +118,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-25: Added Review, automatic holds, approval of new devices and browsers, casting repairs and channel care (`auto-defence`).
 - 2026-12-25: Added incidents, website categories, threat lists, room Wi-Fi passwords, earlier programmes, the emergency message and casting tests.
 - 2026-12-25: Added switch monitoring, events, availability targets, scheduled reports and app line rules.
 - 2026-12-24: Merged PRs #28 to #30. Added the rating, timeline, automations, traffic history and live map.

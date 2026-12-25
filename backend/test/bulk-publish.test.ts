@@ -255,6 +255,7 @@ describe("bulk publishing", () => {
   it("filters TV and radio by room and applies a room iPad policy ahead of defaults", async () => {
     const pub = { lineup: { channelIds: ["local"] }, tablet: { tablet: patch.tablet } };
     const db = {
+      siteConfig: { findUnique: async () => null },
       room: {
         findUnique: vi
           .fn()

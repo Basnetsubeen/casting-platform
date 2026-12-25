@@ -5,6 +5,7 @@ import { registerAudit } from "../src/audit.js";
 import { runSite } from "../src/fleet/delegate.js";
 import { execute } from "../src/fleet/execute.js";
 import { registerFleet } from "../src/fleet/routes.js";
+import { registerReview, type ReviewItem, type ReviewSource } from "../src/review.js";
 import { holdImage, keepResult, siteAction, takeResult } from "../src/fleet/site-actions.js";
 import { registerSite } from "../src/fleet/site.js";
 import type { WifiReconciler } from "../src/wifi-reconcile.js";
@@ -183,6 +184,43 @@ describe("images uploaded from the hub", () => {
     expect(ok("image/png", "not base64!")).toBe(false);
     expect(ok("image/png", "A".repeat(5_600_004))).toBe(false);
     holdImage("unused", PNG);
+  });
+});
+
+describe("decisions relayed to the hotel", () => {
+  const MAC = "02:00:00:00:be:ef";
+  async function waiting() {
+    process.env.FLEET_DELEGATION_ENABLED = "1";
+    const decided: string[] = [], item = (id: string, title: string, facts: ReviewItem["facts"]): ReviewItem => ({ id, product: "security", title, detail: `Seen at 10.1.2.3 as ${MAC}`, at: 1, level: "critical", facts, alert: title,
+      choices: [{ id: "keep", label: "Keep it out", does: "It stays cut off." }] });
+    const source = (id: string, needs: ReviewSource["needs"], items: ReviewItem[]): ReviewSource => ({ id, name: id, needs, kind: "security", list: async () => ({ items, past: [] }), decide: async (i, choice, who, note) => { decided.push([id, i, choice, who.name, note].join("|")); } });
+    const built = await buildTestApp((a) => { registerReview(a, [
+      source("security", "network.manage", [item("hold/" + MAC, "Talked to malware", [{ label: "Device", value: "Guest phone" }, { label: "Hardware address", value: MAC }, { label: "Address", value: "10.1.2.3" }, { label: "Network", value: "Guest Wi-Fi" }])]),
+      source("iptv", "content.manage", [item("dark/c1", "40 Jazz Radio is off the guest list", [])]),
+      source("staff", "users.manage", [item("signin/1", "boss signs in from a new browser", [])]),
+    ]); });
+    return { ...built, decided };
+  }
+  type Row = { id: string; title: string; facts: { label: string; value: string }[] };
+
+  it("sends the hub what waits, without the device's address, its name or a held sign-in", async () => {
+    const { app } = await waiting();
+    try {
+      const r = await runSite(app, { action: "review.list" }, "desk"), rows = (r.data as { items: Row[] }).items;
+      expect(rows.map((i) => i.title)).toEqual(["Talked to malware", "40 Jazz Radio is off the guest list"]);
+      expect(rows[0].facts).toEqual([{ label: "Hardware address", value: "…BEEF" }, { label: "Network", value: "Guest Wi-Fi" }]);
+      expect(JSON.stringify(r)).not.toMatch(/02:00:00|10\.1\.2\.3|Guest phone|boss/);
+    } finally { await app.close(); }
+  });
+
+  it("decides through the hotel's own route, and says so when it is already settled", async () => {
+    const { app, decided } = await waiting();
+    try {
+      const [first] = ((await runSite(app, { action: "review.list" }, "desk")).data as { items: Row[] }).items;
+      expect(await runSite(app, { action: "review.decide", item: first.id, choice: "keep", note: "Called the hotel" }, "desk")).toMatchObject({ state: "completed" });
+      expect(decided).toEqual([`security|hold/${MAC}|keep|hub:desk|Called the hotel`]);
+      expect(await runSite(app, { action: "review.decide", item: "0123456789abcdef", choice: "keep", note: "" }, "desk")).toMatchObject({ state: "failed", outcome: expect.stringContaining("already") });
+    } finally { await app.close(); }
   });
 });
 

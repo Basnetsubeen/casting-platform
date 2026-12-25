@@ -5,9 +5,9 @@ import { ROLE_PERMISSIONS } from "../src/permissions.js";
 const path = (link: string) => link.split("?")[0];
 const paths = PRODUCTS.flatMap((p) => p.groups.flatMap((g) => g.pages.map((v) => "/" + p.id + (v.id ? "/" + v.id : ""))));
 
-it("gives every page one address and every product an overview", () => {
+it("gives every page one address, and every product an overview except the review list, which starts with what is waiting", () => {
   expect(new Set(paths).size).toBe(paths.length);
-  for (const p of PRODUCTS) expect(find(p.id, "")?.page.label).toBe("Overview");
+  for (const p of PRODUCTS) expect(find(p.id, "")?.page.label).toBe(p.id === "review" ? "Waiting for you" : "Overview");
 });
 
 it("keeps the menu to two levels: a short list per product, with tabs for what belongs together", () => {
@@ -31,7 +31,7 @@ it("sends every address from the old menus to a page that exists", () => {
 it("shows each role only the pages it may use", () => {
   const see = (role: keyof typeof ROLE_PERMISSIONS) => pagesFor((p) => ROLE_PERMISSIONS[role].includes(p)).map((p) => p.id);
   expect(see("ADMINISTRATOR")).toEqual(PRODUCTS.map((p) => p.id));
-  expect(see("CONTENT_EDITOR")).toEqual(["casting", "iptv", "rooms"]);
+  expect(see("CONTENT_EDITOR")).toEqual(["review", "casting", "iptv", "rooms"]);
   expect(see("FRONT_DESK")).not.toContain("security");
 });
 

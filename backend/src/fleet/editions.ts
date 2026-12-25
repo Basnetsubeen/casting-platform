@@ -1,3 +1,4 @@
+import { offList } from "../iptv/care.js";
 import { images, transition, wireless } from "./wireless.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -199,15 +200,15 @@ export function mediaPolicy(pub: RoomMedia | null | undefined, base: z.infer<typ
   return pub?.tablet ? tablet.parse(pub.tablet.tablet) : base;
 }
 export async function channelScope(db: PrismaClient, query: unknown) {
-  const room = (query as { room?: unknown })?.room;
-  if (room === undefined) return {};
+  const room = (query as { room?: unknown })?.room, off = await offList(db), kept = off.length ? { notIn: off } : {};
+  if (room === undefined) return off.length ? { id: kept } : {};
   if (typeof room !== "string" || !room || room.length > 128) return { id: { in: [] as string[] } };
   const row = await db.room.findUnique({
     where: { roomNumber: room },
     select: { isActive: true, publication: { select: { lineup: { select: { channelIds: true } } } } },
   });
   if (!row?.isActive) return { id: { in: [] as string[] } };
-  return row.publication?.lineup ? { id: { in: row.publication.lineup.channelIds } } : {};
+  return row.publication?.lineup ? { id: { in: row.publication.lineup.channelIds, ...kept } } : off.length ? { id: kept } : {};
 }
 export function withLanding(home: TvHome, raw: unknown) {
   if (!raw) return home;

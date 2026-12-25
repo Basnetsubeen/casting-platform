@@ -19,6 +19,8 @@ export function registerSecurityRoutes(app: FastifyInstance, target: HostTarget)
     answer(req, reply, () => call("/incidents/" + encodeURIComponent((req.params as { id: string }).id), "PUT", { ...(req.body as object ?? {}), by: req.account!.username })));
   app.delete("/api/security/held/:name", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/held/" + encodeURIComponent((req.params as { name: string }).name), "DELETE")));
+  app.delete("/api/security/banned/:ip", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/banned/" + encodeURIComponent((req.params as { ip: string }).ip), "DELETE")));
   app.get("/api/security/habits", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/habits")));
   app.delete("/api/security/habits/:mac", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/habits/" + encodeURIComponent((req.params as { mac: string }).mac), "DELETE")));

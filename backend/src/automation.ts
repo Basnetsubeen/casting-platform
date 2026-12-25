@@ -17,7 +17,7 @@ const RESTART = 6 * HOUR;
 const line = (max: number, what: string) => z.string().trim().min(1, `Enter ${what}`).max(max, `Keep it to ${max} characters`).regex(/^[^\p{Cc}]*$/u, "Use one line of plain text");
 const minute = z.number().int().min(0).max(1439);
 const action = z.discriminatedUnion("do", [
-  z.strictObject({ do: z.literal("isolate"), minutes: z.number().int().min(5).max(1440) }),
+  z.strictObject({ do: z.literal("isolate"), /** Null: until a person decides under Review. */ minutes: z.number().int().min(5).max(1440).nullable() }),
   z.strictObject({ do: z.literal("restart") }),
   z.strictObject({ do: z.literal("screen"), text: line(300, "the message for the screens"), minutes: z.number().int().min(1).max(720) }),
   z.strictObject({ do: z.literal("message"), title: line(60, "a title for the message"), body: line(500, "the message for guests"), rooms: z.enum(["event", "all"]) }),
@@ -69,7 +69,7 @@ export function simulate(r: Rule, events: HotelEvent[], before: Ran[] = []): (Ra
 }
 
 export interface Hands {
-  isolate: (mac: string, minutes: number) => Promise<void>;
+  isolate: (mac: string, minutes: number | null, name: string) => Promise<void>;
   /** What the device answered. Throws when it could not. */
   restart: (id: string) => Promise<string>;
   email: (subject: string, lines: string[]) => Promise<boolean>;
@@ -87,8 +87,8 @@ export function registerAutomation(app: FastifyInstance, db: PrismaClient, event
         const mac = e.device?.mac ?? no("The device is no longer connected.");
         // Cutting off the target of an attack would finish the attacker's work.
         if (!e.outgoing) no("Not cut off, because this device was the target.");
-        await hands.isolate(mac, a.minutes);
-        return `Cut off for ${a.minutes} minutes.`;
+        await hands.isolate(mac, a.minutes, r.name);
+        return a.minutes === null ? "Cut off until someone decides under Review." : `Cut off for ${a.minutes} minutes.`;
       }
       case "restart": {
         const id = e.device?.id ?? no("The device was removed.");

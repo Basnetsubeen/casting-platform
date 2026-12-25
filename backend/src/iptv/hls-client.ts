@@ -12,7 +12,9 @@ export class HlsClient {
   private agent: Agent | null = null;
   private readonly base: string;
 
-  constructor(private readonly opts: { socketPath: string; url?: string; headersTimeoutMs?: number }) {
+  constructor(private readonly opts: { socketPath: string; url?: string; headersTimeoutMs?: number;
+    /** Where each stream may come from, when the hotel checks that. */
+    senders?: () => Promise<(source: string) => string[]> }) {
     this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
   }
 
@@ -27,11 +29,18 @@ export class HlsClient {
     });
   }
 
+  private async from() {
+    // Playing without the check beats not playing. The guard itself reports a strange sender.
+    const of = await this.opts.senders?.().catch(() => undefined);
+    return (url: string) => { const from = of?.(url) ?? []; return from.length ? { from } : {}; };
+  }
+
   async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean): Promise<StartResult> {
     try {
+      const from = await this.from();
       const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {
         method: "PUT",
-        body: { kind: channel.kind, sources: order.map((url) => ({ url, audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions, rewindMinutes: settings.rewindMinutes },
+        body: { kind: channel.kind, sources: order.map((url) => ({ url, ...from(url), audioIsAac: aac(url), video: convert(url) ? "convert" : "copy" })), interfaceName: settings.interfaceName, maxChannels: settings.maxChannels, maxConversions: settings.maxConversions, rewindMinutes: settings.rewindMinutes },
       });
       if (res.status < 200 || res.status > 299) {
         await res.body?.cancel();
@@ -45,7 +54,8 @@ export class HlsClient {
   /** Which channels to keep on disk. Null from a service that can't, or doesn't answer. */
   async record(body: { hours: number; maxGb: number; maxChannels: number; channels: Station[] }): Promise<Recordings | null> {
     try {
-      const res = await this.req("/recording", { method: "PUT", body });
+      const from = await this.from();
+      const res = await this.req("/recording", { method: "PUT", body: { ...body, channels: body.channels.map((c) => ({ ...c, sources: c.sources.map((s) => ({ ...s, ...from(s.url) })) })) } });
       if (!res.ok) { await res.body?.cancel(); return null; }
       return (await res.json()) as Recordings;
     } catch { return null; }

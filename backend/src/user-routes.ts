@@ -11,11 +11,14 @@ import { DuplicateUsernameError, normalizeUsername, toPublicUser, type UserPatch
 import { zodMessage } from "./zod-message.js";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { clientAddress } from "./shield.js";
+import { browserKey, type SignIns } from "./sign-ins.js";
 
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 
-const loginBody = z.object({ username: z.string().min(1), password: z.string().min(1) });
+const loginBody = z.object({ username: z.string().min(1), password: z.string().min(1), browser: browserKey.optional() });
+/** Only asks whether a colleague allowed this sign-in yet. */
+type BrowserTicket = { sub: string; purpose: "browser"; asked: string; passwordOf: string };
 const passwordChangeBody = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const createBody = z.object({
@@ -57,7 +60,7 @@ let dummyHash: Promise<string> | undefined;
  */
 export function registerUserRoutes(
   app: FastifyInstance,
-  { fleet = false, mfaKey, sso = false }: { fleet?: boolean; mfaKey?: Buffer; sso?: boolean } = {},
+  { fleet = false, mfaKey, sso = false, signIns }: { fleet?: boolean; mfaKey?: Buffer; sso?: boolean; signIns?: SignIns } = {},
 ) {
   const users = () => app.users;
   if (mfaKey) app.decorate("mfaRequired", true);
@@ -113,13 +116,39 @@ export function registerUserRoutes(
     // The failure count is only cleared after the code, so a known password can't reset code guessing.
     if (mfaKey) return challenge(user);
 
+    const gate = await signIns?.gate(user, parsed.data.browser, clientAddress(req), req.headers["user-agent"]);
+    if (gate?.state === "refused") return fail(reply, username, 403, gate.message);
+    if (gate?.state === "wait") {
+      await audit(username, 202);
+      // Not a session: `purpose` keeps every other route from accepting it. The version ends it when the password changes.
+      const ticket = app.jwt.sign({ sub: user.id, purpose: "browser", asked: gate.id, passwordOf: credentialVersion(user) } satisfies BrowserTicket, { expiresIn: "30m" });
+      return reply.code(202).send({ waiting: { ticket, until: gate.until } });
+    }
+    return open(user);
+  });
+
+  async function open(user: UserRecord) {
     const updated = await users().update(user.id, { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() });
-    await audit(username, 200);
+    await audit(user.username, 200);
     const token = app.jwt.sign(
       { sub: user.id, username: user.username, role: user.role, version: credentialVersion(user) } satisfies SessionJwtPayload,
       { expiresIn: "12h" },
     );
     return { token, user: toPublicUser(updated) };
+  }
+
+  // A sign-in from a new browser asks here until a colleague decides.
+  if (signIns) app.post("/api/auth/waiting", async (req, reply) => {
+    const parsed = ticketBody.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    let ticket: BrowserTicket;
+    try { ticket = app.jwt.verify<BrowserTicket>(parsed.data.ticket); } catch { return reply.unauthorized("Sign in again."); }
+    const user = ticket.purpose === "browser" && typeof ticket.sub === "string" ? await users().findById(ticket.sub) : null;
+    if (!user || !user.active || ticket.passwordOf !== credentialVersion(user)) return reply.unauthorized("Sign in again.");
+    const outcome = await signIns.outcome(ticket.asked, user.id);
+    if (outcome === "waiting") return reply.code(202).send({ waiting: true });
+    if (outcome === "refused") return fail(reply, user.username, 403, "This sign-in was refused, or nobody answered in time.");
+    return open(user);
   });
 
   // The next step after a password or Microsoft/Google sign-in: a code, or first-time setup.

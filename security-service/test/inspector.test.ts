@@ -10,7 +10,7 @@ const threat = (sid: number) => `alert tcp $HOME_NET any -> $EXTERNAL_NET any (m
 const feed = (n: number) => Array.from({ length: n }, (_, i) => threat(2_000_001 + i)).join("\n");
 const blockNetflix = { networks: { port2: { mode: "block", apps: ["netflix"], sites: [] } } };
 
-let hits = "", counters = "", google: string[] = [], registry: string[] = [];
+let lists: Record<string, string> = {}, hits = "", counters = "", google: string[] = [], registry: string[] = [];
 let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, up: Set<string>, inspector: Inspector;
 const make = () => new Inspector({
   run: async (cmd, args) => {
@@ -18,7 +18,8 @@ const make = () => new Inspector({
     calls.push(line);
     const code = fail?.test(line) || (line.includes("is-active") && !args.slice(2).every((u) => up.has(u))) ? 1 : 0;
     if (!code && cmd === "systemctl") for (const unit of args.slice(1)) /^(re)?start$/.test(args[0]) ? up.add(unit) : args[0] === "stop" && up.delete(unit);
-    const stdout = hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "";
+    const wanted = cmd === "nft" && line.includes(" list set ") ? lists[args.at(-1)!] : undefined;
+    const stdout = wanted ?? (hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "");
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
 }, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, cpus: 4,
@@ -106,7 +107,7 @@ describe("applying a policy", () => {
   test("puts its firewall table back if something removed it", async () => {
     calls = []; fail = /nft list table/;
     await inspector.tick();
-    expect(ran("nft -f")).toBe(1);
+    expect(calls.filter((c) => /nft -f .*security\.nft/.test(c))).toHaveLength(1);
   });
 });
 
@@ -205,7 +206,7 @@ describe("isolation", () => {
     await inspector.release("02:00:00:00:00:50");
     expect(firewall()).not.toContain("02:00:00:00:00:50");
   });
-  test("happens on its own only when chosen, for serious outgoing threats, three times an hour at most", async () => {
+  test("happens on its own only when chosen, for serious outgoing threats, and one signature only three times a day", async () => {
     await inspector.onEvent(alert());
     expect(inspector.status().isolated).toEqual([]);
     await inspector.setPolicy({ threats: "block", autoIsolate: true }); await inspector.idle();
@@ -213,8 +214,66 @@ describe("isolation", () => {
     expect(inspector.status().isolated).toEqual([]);
     await inspector.onEvent(alert());
     expect(inspector.status().isolated).toEqual([expect.objectContaining({ by: "automatic" })]);
-    for (let i = 0; i < 4; i++) { await inspector.release("02:00:00:00:00:50").catch(() => undefined); now += 11 * 60_000 / 4; await inspector.onEvent(alert({}, { signature_id: 2_000_010 + i })); }
+    now += 90 * 24 * 3_600_000; await inspector.tick();
+    expect(inspector.status().isolated).toHaveLength(1);
+    for (let i = 0; i < 4; i++) { await inspector.release("02:00:00:00:00:50").catch(() => undefined); now += 60_000; await inspector.onEvent(alert()); }
+    expect(inspector.status()).toMatchObject({ isolated: [], paused: { reason: "ET MALWARE T" } });
+  });
+});
+
+describe("defending by itself", () => {
+  const MAC = "02:00:00:00:00:50";
+  const set = (name: string, ...rows: unknown[][]) => JSON.stringify({ nftables: [{ set: { name, elem: rows.map((concat) => ({ elem: { val: { concat } } })) } }] });
+  test("a device that gives out addresses or claims to be the gateway is cut off, even from a foreign address", async () => {
+    await inspector.setPolicy({ autoIsolate: true }); await inspector.idle();
+    lists = { givers: set("givers", ["port2", MAC, "192.168.1.1"]), claims: set("claims", ["port2", "02:00:00:00:00:51"]) };
+    await inspector.tick(); lists = {};
+    expect(inspector.status().isolated).toMatchObject([{ mac: MAC, signal: "impostor", until: null, network: "port2" }, { mac: "02:00:00:00:00:51", signal: "impostor" }]);
+    expect(inspector.incidents()[0]).toMatchObject({ stages: ["Credential access"], techniques: ["T1557"] });
+    expect(firewall()).toContain(MAC);
+  });
+  test("the hotel's own system can report an attacker, and only a new attack holds it again", async () => {
+    await inspector.setPolicy({ autoIsolate: true }); await inspector.idle();
+    expect(await inspector.told("10.10.20.50", "probe")).toEqual({ held: true });
+    expect(firewall()).toContain(MAC);
+    await inspector.decide(MAC, "release", "sam", "It was our tester");
+    expect(inspector.status()).toMatchObject({ isolated: [], decided: [{ by: "sam", decision: "release" }] });
+    await inspector.tick();
     expect(inspector.status().isolated).toEqual([]);
+    await inspector.told("10.10.20.50", "staff");
+    await inspector.decide(MAC, "trust", "sam", "");
+    expect(await inspector.told("10.10.20.50", "probe")).toEqual({ held: false });
+    await expect(inspector.told("8.8.8.8", "probe")).rejects.toThrow(/hotel network/);
+  });
+  test("closing a network keeps everyone who is on it, and holds the rest at the door", async () => {
+    ports.push({ role: "CORPORATE", interfaceName: "port5", subnet: "10.10.20.0/24" }); ports[1].subnet = "10.10.30.0/24"; await inspector.tick();
+    await expect(inspector.setPolicy({ approve: ["port2"] })).rejects.toThrow(/Guest/);
+    fail = /neigh show/;
+    await expect(inspector.setPolicy({ approve: ["port5"] })).rejects.toThrow(/nothing was changed/);
+    fail = null; await inspector.setPolicy({ approve: ["port5"] }); await inspector.idle();
+    expect(firewall()).toMatch(/set admitted \{\s+type ether_addr;\s+elements = \{ 02:00:00:00:00:50 \}/);
+    lists = { newcomers: set("newcomers", ["port5", "02:00:00:00:00:77"]) }; await inspector.tick(); lists = {};
+    expect(inspector.status().waiting).toMatchObject([{ mac: "02:00:00:00:00:77", network: "port5" }]);
+    await inspector.answer("02:00:00:00:00:77", true, "sam", "");
+    expect(firewall()).toContain("02:00:00:00:00:50, 02:00:00:00:00:77");
+    inspector = make(); await inspector.start();
+    expect(firewall()).toContain("02:00:00:00:00:77");
+  });
+  test("an attacker from the internet is shut out, a website that answers badly is not", async () => {
+    await inspector.setPolicy({ threats: "block", visitors: "block" }); await inspector.idle();
+    await inspector.onEvent(alert({ src_ip: "203.0.113.7", dest_ip: "10.10.20.50", direction: "to_client" }));
+    await inspector.onEvent(alert({ src_ip: "203.0.113.8", dest_ip: "10.10.20.50", direction: "to_server", proto: "UDP" }));
+    expect(inspector.status().banned).toEqual([]);
+    await inspector.onEvent(alert({ src_ip: "203.0.113.9", dest_ip: "10.10.20.50", direction: "to_server" }));
+    expect(inspector.status().banned).toMatchObject([{ ip: "203.0.113.9", times: 1 }]);
+    expect(ran("banned { 203.0.113.9 timeout 3600s }")).toBe(1);
+    await inspector.unban("203.0.113.9");
+    expect(firewall()).not.toContain("203.0.113.9");
+  });
+  test("an automation can leave the decision to staff", async () => {
+    await inspector.isolate({ ip: "10.10.20.50" }, null, "Night watch");
+    expect(inspector.status().isolated).toMatchObject([{ by: "automatic", until: null, reason: "Automation: Night watch" }]);
+    expect(inspector.status().isolated[0].kept).toBeUndefined();
   });
 });
 
@@ -341,7 +400,7 @@ describe("countries, safe search and decoys", () => {
     hits = touch(22, 80, 443); await inspector.tick();
     expect(inspector.events().threats).toHaveLength(1);
     expect(inspector.status().isolated).toMatchObject([{ mac: "02:00:00:00:00:50", by: "automatic" }]);
-    expect(firewall()).toContain("02:00:00:00:00:50 timeout");
+    expect(firewall()).toContain("elements = { 02:00:00:00:00:50 }");
     hits = ""; await inspector.setPolicy({}); await inspector.idle();
     expect(ran("ip addr del 10.10.20.5/32 dev port2")).toBe(1);
   });

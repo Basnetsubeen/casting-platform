@@ -13,6 +13,15 @@ const NET = "network.manage", CONTENT = "content.manage", GUESTS = "guests.manag
 /** Every console page, in menu order. Menus, tabs, search, page titles, permissions and addresses all come from here. */
 export const PRODUCTS: Product[] = [
   {
+    id: "review", label: "Review", icon: "bell",
+    groups: [{ pages: [
+      { id: "", label: "Waiting for you", note: "What the platform stopped by itself. It stays stopped until someone decides.", perm: [NET, "users.manage", "devices.control", CONTENT], words: "review queue approve quarantine blocked held approval pending decide" },
+      { id: "automatic", label: "Automatic actions", note: "Everything the platform may do without asking, and where it stops.", perm: [NET, "users.manage", "devices.manage", CONTENT], words: "automation response autopilot isolate quarantine ban repair self-healing defence" },
+      { id: "browsers", label: "Known browsers", note: "Where each staff account has signed in from.", perm: "users.manage", words: "trusted device sign-in login approval" },
+      { id: "decisions", label: "Decisions", note: "What people decided, and what repaired itself.", perm: [NET, "users.manage", "devices.control", CONTENT], words: "history released approved" },
+    ] }],
+  },
+  {
     id: "casting", label: "Casting", icon: "cast",
     groups: [{ pages: [
       { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
@@ -246,7 +255,7 @@ export function search(text: string, can: Can): { href: string; label: string; w
 /** Addresses from the menus before products. Bookmarks, alert emails and guides still use them. */
 export const OLD_LINKS: Record<string, Record<string, string>> = {
   management: {
-    "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
+    review: "/review", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
     "backend-detail": "/system/server", "network-iptv": "/network/interfaces", "pms-integration": "/system/pms", maintenance: "/system/backups",
     announcements: "/iptv/announcements", media: "/iptv/media", landing: "/casting/landing", iptv: "/iptv/channels", "guest-requests": "/rooms/requests",
     "guest-survey": "/rooms/survey", "room-tablets": "/rooms/tablets", "wake-up-calls": "/rooms/wake-ups", "guest-list": "/rooms/guests",

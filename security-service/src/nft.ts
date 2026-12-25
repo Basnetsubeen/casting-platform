@@ -1,14 +1,29 @@
-import { INNER_NET, INNER_PORT, OPENED_MARK, OPENER_PORT, PRIVATE, TLS_PORTS } from "./address.js";
+import { gatewayOf, INNER_NET, INNER_PORT, OPENED_MARK, OPENER_PORT, PRIVATE, TLS_PORTS } from "./address.js";
+import { approvable, holdable } from "./holds.js";
 import type { Network } from "./networks.js";
 import { inspects, type Policy } from "./policy.js";
 import { locks } from "./safesearch.js";
+
+const guarded = (p: Policy) => p.autoIsolate || p.threats !== "off";
+/** Watches for a device that claims the gateway's own address. In a table of its own, because it is another kind of traffic. */
+export function arpRuleset(networks: Network[], policy: Policy): string {
+  const nets = guarded(policy) ? networks.filter(holdable) : [];
+  return ["table arp hotelgw_arp {}", "delete table arp hotelgw_arp;", ...(nets.length ? [
+    "table arp hotelgw_arp {", "  set claims {", "    type ifname . ether_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
+    "  chain claims {", "    type filter hook input priority 0; policy accept;",
+    ...nets.map((n) => `    iifname "${n.id}" arp saddr ip ${gatewayOf(n.subnet)} update @claims { iifname . arp saddr ether } drop`),
+    "  }", "}"] : []), ""].join("\n");
+}
 
 /** Marks a connection the engine has finished with. Bit 31 is unused by portal-service's SITE_MARK. */
 export const DONE_MARK = "0x80000000";
 const quoted = (names: string[]) => `{ ${names.map((n) => `"${n}"`).join(", ")} }`;
 
-export function nftRuleset({ networks, wans, queues, policy, isolated, blocked = [], listed = { block: [], watch: [] } }: {
-  networks: Network[]; wans: string[]; queues: number; policy: Policy; isolated: { mac: string; seconds: number }[];
+export function nftRuleset({ networks, wans, queues, policy, isolated, blocked = [], listed = { block: [], watch: [] }, admitted = [], banned = [] }: {
+  networks: Network[]; wans: string[]; queues: number; policy: Policy;
+  /** Without a time, until a person lets it back in. */
+  isolated: { mac: string; seconds: number | null }[];
+  admitted?: string[]; banned?: { ip: string; seconds: number }[];
   /** Address blocks of the chosen countries. */
   blocked?: string[];
   /** Addresses on the hotel's lists. */
@@ -20,14 +35,46 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
     "table inet hotelgw_security {",
     "  set isolated {",
     "    type ether_addr; flags timeout;",
-    ...(isolated.length ? [`    elements = { ${isolated.map((d) => `${d.mac} timeout ${d.seconds}s`).join(", ")} }`] : []),
+    ...(isolated.length ? [`    elements = { ${isolated.map((d) => d.mac + (d.seconds === null ? "" : ` timeout ${d.seconds}s`)).join(", ")} }`] : []),
     "  }",
     "  chain isolate {",
     "    type filter hook forward priority -20; policy accept;",
     "    ether saddr @isolated drop",
     "  }",
   ];
-  const all = networks.map((n) => n.id), guests = networks.filter((n) => n.role === "HOTSPOT").map((n) => n.id);
+  const all = networks.map((n) => n.id), held = networks.filter(holdable).map((n) => n.id), doors = networks.filter((n) => approvable(n) && policy.approve.includes(n.id)).map((n) => n.id);
+  if (held.length)
+    lines.push(
+      // The console and the TV server are here too. It may still ask for an address, so staff can see it.
+      "  chain isolate_in {", "    type filter hook input priority -20; policy accept;",
+      "    udp dport 67 accept", `    iifname ${quoted(held)} ether saddr @isolated drop`, "  }",
+    );
+  if (doors.length) {
+    const wait = `iifname ${quoted(doors)} ether saddr != @admitted update @newcomers { iifname . ether saddr } drop`;
+    lines.push(
+      "  set admitted {", "    type ether_addr;", ...(admitted.length ? [`    elements = { ${admitted.join(", ")} }`] : []), "  }",
+      "  set newcomers {", "    type ifname . ether_addr; flags dynamic,timeout; size 4096; timeout 10m;", "  }",
+      "  chain door {", "    type filter hook forward priority -21; policy accept;", "    " + wait, "  }",
+      "  chain door_in {", "    type filter hook input priority -21; policy accept;",
+      `    iifname ${quoted(doors)} ether saddr != @admitted udp dport 67 update @newcomers { iifname . ether saddr } accept`, "    " + wait, "  }",
+    );
+  }
+  if (guarded(policy) && held.length)
+    lines.push(
+      // Only the gateway gives out addresses. A second one sends every device it answers through itself.
+      "  set givers {", "    type ifname . ether_addr . ipv4_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
+      "  chain givers {", "    type filter hook prerouting priority -152; policy accept;",
+      `    iifname ${quoted(held)} udp sport 67 udp dport 68 update @givers { iifname . ether saddr . ip saddr } drop`, "  }",
+    );
+  if (policy.visitors === "block" && wans.length)
+    lines.push(
+      "  set banned {", "    type ipv4_addr; flags timeout; size 65535;", ...(banned.length ? [`    elements = { ${banned.map((b) => `${b.ip} timeout ${b.seconds}s`).join(", ")} }`] : []), "  }",
+      "  counter banned_in {}",
+      "  chain banned {", "    type filter hook prerouting priority -148; policy accept;",
+      // New visits only, so the hotel's own calls to that address still get their answers.
+      `    iifname ${quoted(wans)} ct state new ip saddr @banned counter name banned_in drop`, "  }",
+    );
+  const guests = networks.filter((n) => n.role === "HOTSPOT").map((n) => n.id);
   const decoys = networks.filter((n) => policy.decoys[n.id]);
   if (blocked.length && wans.length)
     lines.push(

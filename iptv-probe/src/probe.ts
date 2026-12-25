@@ -5,9 +5,9 @@ import { Decoders, unknown, type Media } from "./media.js";
 import { Transport } from "./transport.js";
 import { FormatReader, tsRange, type Audio, type Video } from "./ts.js";
 
-export type JoinFn = (group: string, port: number, ifaceAddress: string, ms: number, onPacket: (b: Buffer) => void) => Promise<void>;
+export type JoinFn = (group: string, port: number, ifaceAddress: string, ms: number, onPacket: (b: Buffer, from?: string) => void) => Promise<void>;
 type Interval = Pick<ReturnType<Transport["result"]>,"jitterMs"|"missing"|"lossPct">;
-export type Result = { status: "healthy" | "unhealthy"; checkedAt: string; video: Video | null; audio: Audio | null; quality?: { halves?: Interval[] } & Media & ReturnType<Transport["result"]> };
+export type Result = { status: "healthy" | "unhealthy"; checkedAt: string; video: Video | null; audio: Audio | null; /** Addresses that sent real TV packets. */ senders?: string[]; quality?: { halves?: Interval[] } & Media & ReturnType<Transport["result"]> };
 
 const SOURCE = /^(udp|rtp):\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 
@@ -48,7 +48,7 @@ export const dgramJoin: JoinFn = (group, port, iface, ms, onPacket) =>
         void sharedJoin(group,port,iface,ms,onPacket).then(resolve,reject);
       } else finish(e);
     });
-    sock.on("message", onPacket);
+    sock.on("message", (b, r) => onPacket(b, r.address));
     // Bound to the group, not 0.0.0.0, so parallel probes sharing a port don't see each other's streams.
     sock.bind({ port, address: group }, () => {
       try { sock.addMembership(group, iface); joined = true; } catch (e) { finish(e as Error); }
@@ -215,17 +215,18 @@ export class Prober {
     const limitBytes=8*1024*1024;
     let capture:Buffer|undefined;
     let open=true;
-    const reader = new FormatReader();
+    const reader = new FormatReader(), senders = new Set<string>();
     if (p) {
       try {
         // The join should end itself after windowMs; give up 2 s later so one stuck socket can't stall the sweep.
         let limit: NodeJS.Timeout | undefined;
         const stuck = new Promise<void>((resolve) => { limit = setTimeout(resolve, windowMs + 2000); });
-        await Promise.race([this.join(p.group, p.port, addr, windowMs, (b) => {
+        await Promise.race([this.join(p.group, p.port, addr, windowMs, (b, from) => {
           if (!open) return;
           const range=tsRange(b,p.rtp);
           if (!range) return;
           ok=true;
+          if (from && senders.size < 8) senders.add(from);
           const arrival=performance.now();
           transport.push(b,range,arrival);
           halves?.[arrival<midpoint ? 0 : 1].push(b,range,arrival);
@@ -258,7 +259,7 @@ export class Prober {
       else this.longCapture.delete(source);
       const quality={ ...transport.result(), ...media, ...(halves && {halves:halves.map(h=>h.result())}) };
       if (incomplete) quality.picture="unchecked";
-      this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt, quality,
+      this.data.set(source, { status: ok ? "healthy" : "unhealthy", checkedAt, quality, ...(senders.size && { senders: [...senders].sort() }),
         video: fmt?.video ?? null, audio: fmt?.audio ?? null });
     }
   }

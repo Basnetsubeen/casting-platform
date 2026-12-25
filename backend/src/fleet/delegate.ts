@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { relayTokens } from "../auth.js";
 import type { Role } from "../permissions.js";
+import type { ReviewItem } from "../review.js";
 import type { Outcome } from "./commands.js";
 import { runDevice } from "./execute.js";
 import type { SiteAction } from "./site-actions.js";
@@ -105,6 +106,18 @@ export async function runSite(app: FastifyInstance, c: SiteAction, actor: string
       const list = await call("IT_TECHNICIAN", "GET", "/api/wifi/allowed-devices");
       return done("Device removed.", devicesOut(list.body));
     }
+    case "review.list": {
+      const { items, missing } = await waitingFor(call);
+      const waits = items.filter((i) => !i.settled).length;
+      return done(waits ? `${waits} waiting for a decision.` : "Nothing is waiting.", { missing, items: items.map(reviewOut) });
+    }
+    case "review.decide": {
+      const item = (await waitingFor(call)).items.find((i) => reviewId(i) === c.item);
+      if (!item) return failed("This is already settled. Refresh the list.");
+      const r = await call(REVIEWERS[item.source], "POST", "/api/ops/review/" + item.source, { id: item.id, choice: c.choice, note: c.note });
+      if (r.status !== 204) return failed(r.status === 409 || r.status === 404 ? "This is already settled. Refresh the list." : "The hotel could not do that now.");
+      return done("Decided.", { missing: [], items: (await waitingFor(call)).items.map(reviewOut) });
+    }
     case "media.upload": {
       // Goes into the hotel's media library, which checks the file really is an image.
       const bytes = Buffer.from(c.dataBase64, "base64");
@@ -194,3 +207,21 @@ async function publish(call: Call, kind: "themes" | "classes", row: TvRow, draft
 
 // Hotel equipment, not guest data, so the full MAC is shown to the staff who manage it.
 const devicesOut = (body: unknown) => ((body ?? []) as Record<string, unknown>[]).map(({ id, name, kind, mac, ip, downKbps, upKbps }) => ({ id, name, kind, mac, ip, downKbps, upKbps }));
+
+/** Which built-in role may answer for each product. A held sign-in is only ever answered at the hotel, so a stolen hub account can't let anyone in. */
+const REVIEWERS: Record<string, Role> = { security: "IT_TECHNICIAN", casting: "IT_TECHNICIAN", iptv: "CONTENT_EDITOR" };
+type Waiting = ReviewItem & { source: string };
+async function waitingFor(call: Call) {
+  const answers = await Promise.all((["IT_TECHNICIAN", "CONTENT_EDITOR"] as const).map(async (role) => ({ role, ...(await call(role, "GET", "/api/ops/review")) })));
+  if (answers.some((a) => a.status !== 200)) throw Error("Review unavailable");
+  const all = answers.map((a) => ({ role: a.role, ...(a.body as { items: Waiting[]; missing: string[] }) }));
+  return { items: all.flatMap((a) => a.items.filter((i) => REVIEWERS[i.source] === a.role)), missing: all.flatMap((a) => a.missing) };
+}
+/** The hotel's own id holds a hardware address, so the hub gets a fingerprint of it. */
+const reviewId = (i: Waiting) => createHash("sha256").update([i.source, i.id, i.at].join("/")).digest("hex").slice(0, 16);
+const SHARED = ["Network", "Room", "Restarted", "Hidden for", "Backup source", "What it did", "Last tried"];
+const bare = (v: string) => v.replace(/(?:[0-9a-f]{2}:){5}[0-9a-f]{2}/gi, "a device").replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "an address");
+const reviewOut = (i: Waiting) => ({
+  id: reviewId(i), product: i.product, title: bare(i.title), detail: bare(i.detail), at: i.at, level: i.level, choices: i.choices, settled: !!i.settled,
+  facts: i.facts.flatMap((f) => f.label === "Hardware address" ? [{ label: f.label, value: "…" + f.value.replace(/[^0-9a-f]/gi, "").slice(-4).toUpperCase() }] : SHARED.includes(f.label) ? [{ label: f.label, value: bare(f.value) }] : []),
+});

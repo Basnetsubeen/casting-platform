@@ -15,13 +15,13 @@ import { Open, Panel, Pick, Table, Text, WithPlan } from "./kit";
 type Heard = { neighbours: { address: string; mac: string; port: string; active: boolean }[] };
 type Managed = { name: string; kind: string; brand: string; model?: string; mac?: string; ip: string; roomNumber?: string };
 type Session = { mac: string; room: string | null; label: string; now: { downKbps: number; upKbps: number } | null };
-type Security = { status: { isolated: { mac: string; until: number }[] } };
+type Security = { status: { isolated: { mac: string; until: number | null }[] } };
 type Traffic = { seconds: number; devices: { ip: string; down: number; up: number }[] };
 type Sort = "unknown" | "hotel" | "guest";
-type Row = { key: string; mac: string; address: string; net: string; active: boolean; sort: Sort; name: string; about: string; rate: { down: number; up: number } | null; until?: number; named: boolean };
+type Row = { key: string; mac: string; address: string; net: string; active: boolean; sort: Sort; name: string; about: string; rate: { down: number; up: number } | null; until: boolean; named: boolean };
 const KINDS: Record<string, string> = { tv: "TV", "cast-dongle": "Chromecast", stb: "TV box" };
 const FILTER: Record<"all" | Sort, string> = { all: "All", unknown: "Not recognised", hotel: "Hotel devices", guest: "Guest devices" };
-const PAGE = 100, HOUR = 60;
+const PAGE = 100;
 /** Phones and laptops make up an address like this for privacy, and change it. */
 const madeUp = (mac: string) => (parseInt(mac.slice(0, 2), 16) & 2) === 2;
 
@@ -48,7 +48,7 @@ function Devices() {
     const who: Pick<Row, "sort" | "name" | "about"> = m ? { sort: "hotel", name: m.name, about: [KINDS[m.kind] ?? "Device", m.roomNumber && "room " + m.roomNumber].filter(Boolean).join(", ") } : k ? { sort: "hotel", name: k.name, about: "Named by staff" }
       : f ? { sort: "hotel", name: f.name, about: "Allowed without sign-in" } : onGuest ? { sort: "guest", name: s?.label || "Guest device", about: s ? (s.room ? "Signed in, room " + s.room : "Signed in") : sessions === null ? "Sign-in not known" : "Not signed in" }
       : { sort: "unknown", name: "Not recognised", about: madeUp(mac) ? "Hides its real address, like a phone" : "Nobody has named it" };
-    return { key: mac + n.address + n.port, mac, address: n.address, net: n.port, active: n.active, ...who, rate: s?.now ? { down: s.now.downKbps, up: s.now.upKbps } : u ? { down: u.down * 1000, up: u.up * 1000 } : null, until: held.get(mac)?.until, named: !!k };
+    return { key: mac + n.address + n.port, mac, address: n.address, net: n.port, active: n.active, ...who, rate: s?.now ? { down: s.now.downKbps, up: s.now.upKbps } : u ? { down: u.down * 1000, up: u.up * 1000 } : null, until: held.has(mac), named: !!k };
   });
   const order = { unknown: 0, hotel: 1, guest: 2 }, needle = find.trim().toLowerCase();
   const near = rows.filter((r) => (!net || r.net === net) && (!needle || [r.name, r.about, r.address, r.mac, nameOf(d, r.net)].some((v) => v.toLowerCase().includes(needle))));
@@ -60,8 +60,8 @@ function Devices() {
     again((n) => n + 1); setBusy(false);
   };
   const post = (path: string, body: object) => api(token!, path, { method: "POST", body });
-  const isolate = (which: Row[]) => confirm(`Cut ${which.length === 1 ? which[0].address : which.length + " devices"} off for one hour? ${which.length === 1 ? "It loses" : "They lose"} the internet and every other hotel network.`)
-    && void run(async () => { for (const r of which) await post("/api/security/isolate", { mac: r.mac, ip: r.address, minutes: HOUR }); }, which.length === 1 ? "Cut off for one hour." : `${which.length} devices cut off for one hour.`);
+  const isolate = (which: Row[]) => confirm(`Cut ${which.length === 1 ? which[0].address : which.length + " devices"} off until someone lets ${which.length === 1 ? "it" : "them"} back in? ${which.length === 1 ? "It loses" : "They lose"} the internet and every hotel network.`)
+    && void run(async () => { for (const r of which) await post("/api/security/isolate", { mac: r.mac, ip: r.address, minutes: null }); }, which.length === 1 ? "Cut off." : `${which.length} devices cut off.`);
   const open = (r: Row) => { edit(r); setName(r.named ? r.name : ""); say(undefined); };
   const recognised = chosen.filter((r) => r.sort === "unknown");
   return <>

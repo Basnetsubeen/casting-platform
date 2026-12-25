@@ -39,7 +39,7 @@ export default function Boundaries() {
       <Panel title="Decoy addresses" note="An address nothing uses. A device that calls it is looking around the network, so it is reported under Threat protection.">
         <div className={s.body}><div className="form-grid">{status.networks.map((n) => <Text key={n.id} label={nameOf(n.id)} mono value={policy.decoys?.[n.id] ?? ""} placeholder="No decoy" hint={"Free address in " + n.subnet}
           onChange={(v) => { const { [n.id]: _, ...rest } = policy.decoys ?? {}; edit({ decoys: v.trim() ? { ...rest, [n.id]: v.trim() } : rest }); }} />)}</div>
-          <p className="cx-hint">{policy.autoIsolate ? "A device that tries several ports there is isolated for one hour." : "Turn on automatic isolation under Threat protection to cut off a device that tries several ports there."}</p></div>
+          <p className="cx-hint">{policy.autoIsolate ? "A device that tries several ports there is cut off and waits under Review." : "Turn on “Cut off a device that attacks” under Review, Automatic actions to stop a device that tries several ports there."}</p></div>
       </Panel>
       {picking && <CountryPicker value={mine} close={() => setPicking(false)} done={(countries) => { edit({ countries }); setPicking(false); }} />}
     </>;

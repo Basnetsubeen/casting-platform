@@ -11,7 +11,7 @@ const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
 
 const station = z.object({
   kind: z.enum(["TV", "RADIO"]),
-  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), audioIsAac: z.boolean(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
+  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), /** Only play what these addresses send. */ from: z.array(z.ipv4()).max(8).optional(), audioIsAac: z.boolean(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
   interfaceName: z.string().min(1).max(64).nullable(),
 });
 const body = station.extend({

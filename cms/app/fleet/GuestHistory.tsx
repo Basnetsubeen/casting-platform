@@ -114,7 +114,7 @@ function HotelTrend({
                 location.hash = "automation";
               }}
             >
-              Review alerts
+              See alerts
             </button>
           )}
         </div>

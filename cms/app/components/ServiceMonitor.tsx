@@ -65,7 +65,7 @@ export function MonitorNotice({ token, here }: { token: string; here: boolean })
   return <div role="alert" className={styles.notice}>
     <BellRing size={19} aria-hidden />
     <strong>{offline ? "Live monitoring unavailable" : count + (count === 1 ? " service alert needs attention" : " service alerts need attention")}</strong>
-    <Link href="/system/monitor">Review alerts</Link>
+    <Link href="/system/monitor">See alerts</Link>
   </div>;
 }
 

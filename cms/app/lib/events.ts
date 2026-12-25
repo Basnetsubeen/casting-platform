@@ -31,12 +31,12 @@ export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): str
 }
 
 export type Action =
-  | { do: "isolate"; minutes: number } | { do: "restart" } | { do: "screen"; text: string; minutes: number }
+  | { do: "isolate"; /** Null until someone decides under Review. */ minutes: number | null } | { do: "restart" } | { do: "screen"; text: string; minutes: number }
   | { do: "message"; title: string; body: string; rooms: "event" | "all" } | { do: "task"; title: string } | { do: "email" };
 export type Do = Action["do"];
 export type Rule = { name: string; on: boolean; trial: boolean; when: { kind: Kind; level?: Level; network?: string; text?: string; count: number; minutes: number; from?: number; to?: number }; actions: Action[]; cooldown: number; perHour: number };
 export const ACTIONS: Record<Do, { label: string; note: string; start: Action }> = {
-  isolate: { label: "Cut the device off", note: "Blocks it from every network for a while, then lets it back.", start: { do: "isolate", minutes: 60 } },
+  isolate: { label: "Cut the device off", note: "Blocks it from every network until someone decides, or for a while.", start: { do: "isolate", minutes: null } },
   restart: { label: "Restart the device", note: "At most once in six hours, and never while a guest is casting.", start: { do: "restart" } },
   screen: { label: "Show a message on lobby screens", note: "Never replaces an urgent message that is already showing.", start: { do: "screen", text: "", minutes: 30 } },
   message: { label: "Message guests", note: "On the room’s TV and iPad. You can write {guest} and {room}.", start: { do: "message", title: "", body: "", rooms: "event" } },
@@ -51,8 +51,8 @@ export const fits = (k: Kind, d: Do) => (d === "isolate" ? k === "threat" || k =
 const rule = (name: string, when: Partial<Rule["when"]> & { kind: Kind }, actions: Action[], more: Partial<Rule> = {}): Rule => ({ name, on: true, trial: true, when: { count: 1, minutes: 10, ...when }, actions, cooldown: 60, perHour: 10, ...more });
 /** Starting points that join two products. All of them start on trial. */
 export const RECIPES: { rule: Rule; note: string }[] = [
-  { note: "Security and network", rule: rule("Cut off infected hotel devices", { kind: "threat", level: "high" }, [{ do: "isolate", minutes: 60 }, { do: "email" }]) },
-  { note: "Security and network", rule: rule("Hold unknown devices", { kind: "device.unknown" }, [{ do: "isolate", minutes: 60 }, { do: "email" }]) },
+  { note: "Security and network", rule: rule("Cut off infected hotel devices", { kind: "threat", level: "high" }, [{ do: "isolate", minutes: null }, { do: "email" }]) },
+  { note: "Security and network", rule: rule("Hold unknown devices", { kind: "device.unknown" }, [{ do: "isolate", minutes: null }, { do: "email" }]) },
   { note: "Casting and rooms", rule: rule("Look after offline Chromecasts", { kind: "device.offline" }, [{ do: "restart" }, { do: "task", title: "Check the Chromecast or TV" }], { cooldown: 720, perHour: 20 }) },
   { note: "Casting and rooms", rule: rule("Repair Chromecasts that fail their test", { kind: "casting.failed" }, [{ do: "restart" }, { do: "task", title: "Try casting in this room, and check the Chromecast" }], { cooldown: 720, perHour: 10 }) },
   { note: "Internet and lobby screens", rule: rule("Tell guests when the internet is down", { kind: "line.down" }, [{ do: "screen", text: "Our internet connection has a fault. We are working on it.", minutes: 30 }, { do: "email" }]) },

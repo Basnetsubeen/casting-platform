@@ -15,7 +15,9 @@ App control and threat blocking for every network that reaches the internet thro
 | Allow only | Lets a network use only the chosen apps and websites, plus the checks phones and computers make to confirm they are online |
 | Threats, report only | Lists attacks and devices that behave as if infected. Blocks nothing. Start here for a week |
 | Threats, block | Also stops traffic that matches a serious threat rule |
-| Isolate a device | Cuts one device off the internet for a set time. It can be automatic for serious, high-confidence signs of infection (60 minutes) |
+| Isolate a device | Cuts one device off the internet, every hotel network and the gateway itself until someone lets it back in. It can be [automatic](#automatic-holds-and-review) |
+| Approve new devices | On chosen staff, TV and private networks, a device nobody approved gets nothing but an address |
+| Shut out attackers | Drops everything new from an internet address that attacks a forwarded service: 1 hour, then 6 hours, a day, a week and 30 days |
 | Countries | Blocks traffic to and from chosen countries, on every network |
 | Safe search | Locks strict results on Google, Bing and DuckDuckGo, and restricted YouTube, for guests |
 | Decoy addresses | Unused addresses nobody should contact. A device that tries one is reported, and can be isolated |
@@ -44,6 +46,29 @@ It needs no port of its own. The firewall sends the start of each internet conne
 - `security-engine` reads hostile traffic, so it runs as its own user with one network power. It runs only while a check is on.
 - Threat rules come from the [ET Open set](https://rules.emergingthreats.net/open/suricata-7.0.3/LICENSE) once a day over HTTPS. Only BSD-licensed rules are used. Rules that write files, run scripts or use address lists from other sources are left out.
 - The service monitor shows **Traffic security**. Off and starting show as unknown, never healthy.
+
+## Automatic holds and review
+
+**Review** in the console lists what the platform stopped by itself. It stays stopped until someone decides, and each answer is kept with who gave it and why. **Review → Automatic actions** turns each one on. All start off.
+
+| What happens | What the gateway does | Where it stops |
+|---|---|---|
+| A device talks to malware, scans a decoy, claims the gateway's address, hands out addresses, attacks the console, guesses casting codes, or reaches three stages of an attack | Cuts it off | 10 devices an hour and 3 for the same cause in a day. After that it only reports |
+| An unapproved device joins a network that needs approval | Gives it an address and nothing else | Guest Wi-Fi and the management network never wait |
+| An internet address attacks a forwarded service | Drops everything new from it | The hotel's own connections to it continue |
+
+- **The answers** are keep it out, let it back in, or let it in and never cut it off again. Threats from a trusted device are still reported.
+- **Turning on approval** admits every device connected at that moment. One that is switched off then has to be approved later.
+- **Guest devices** can be set to come back after one hour, for hotels with nobody on duty at night.
+- **Someone is told** through the usual alert emails and the hub. Those never name a device or an address.
+
+What it can't do:
+
+- A device that copies an approved device's hardware address gets past approval. Keep Wi-Fi passwords and locked switch ports. Device certificates (802.1X) are not built yet.
+- An attacker on the same network can send traffic with another device's hardware address and get that one cut off. Add devices that must never stop to **Never cut off**.
+- The gateway can't stop two devices on the same switch or access point from reaching each other. Turn on client isolation there.
+
+`bash test/packets.sh defend` checks this with real traffic, including an impostor DHCP server and a device that claims the gateway's address.
 
 ## Incidents, lists and hidden data
 

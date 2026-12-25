@@ -17,6 +17,7 @@ export type Policy = {
   files: Record<string, string[]>; depth: "start" | "full"; traffic: boolean; categories: Record<string, Action>; signatures: Record<string, "watch" | "block">;
   /** Missing on an older security service. */
   countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>; lists?: ThreatList[]; flood?: Flood; habits?: boolean; own?: OwnSignature[];
+  respond?: { hotel: "review" | "hour"; guests: "review" | "hour"; never: string[] }; approve?: string[]; visitors?: "off" | "block";
 };
 export type OwnSignature = { id: number; name: string; action: "watch" | "block"; rule: string };
 export type SafeSearch = { search: boolean; youtube: "off" | "moderate" | "strict" };
@@ -31,12 +32,14 @@ export type Status = {
   lists?: { id: string; names: number; addresses: number; skipped: number; updated: number | null; error: string | null }[];
   held?: { name: string; until: number }[]; stopped?: { listed_in: number; flood_in: number; odd_packets: number };
   state: "off" | "starting" | "running" | "down"; applying: boolean; error: string | null; policy: Policy;
-  networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean }[];
+  networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean; mayApprove?: boolean }[];
   catalog: { id: string; name: string; group: string; note?: string }[];
   categories: Named[]; fileTypes: Named[];
   traffic: { mbps: number | null; loaded: number } | null;
   rules: { count: number; blocking: number; updated: number | null; error: string | null };
-  isolated: { mac: string; ip: string | null; until: number; by: "staff" | "automatic"; reason: string }[];
+  isolated: { mac: string; ip: string | null; /** Null until someone decides. */ until: number | null; by: "staff" | "automatic"; reason: string }[];
+  /** Missing on an older security service. */
+  waiting?: { mac: string }[]; banned?: { ip: string; until: number; times: number; reason: string }[]; paused?: { at: number; reason: string } | null;
   tls: { state: "off" | "starting" | "running" | "down"; counts: Record<string, Record<string, number>>; problems: { host: string; network: string; action: string; reason: string | null; count: number; last: number }[]; groups: (Named & { domains: string[] })[] };
   certificate: { name: string; fingerprint: string; from: number; until: number } | null;
 };

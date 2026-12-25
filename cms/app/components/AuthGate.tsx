@@ -8,7 +8,7 @@ import { backendUrl, propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 
 export default function AuthGate({ children, fleet = false }: { children: React.ReactNode; fleet?: boolean }) {
-  const { authState, signIn, challenge, verifyCode, cancelChallenge, continueSso, recoveryCodes, finishRecovery } = useCmsAuth();
+  const { authState, signIn, challenge, verifyCode, cancelChallenge, continueSso, recoveryCodes, finishRecovery, waiting, askWaiting, cancelWaiting } = useCmsAuth();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +31,12 @@ export default function AuthGate({ children, fleet = false }: { children: React.
       .then((b: { providers?: { id: string; label: string }[] }) => setProviders(b.providers ?? []))
       .catch(() => setProviders([]));
   }, [fleet, authState, continueSso]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void askWaiting().then((problem) => { if (problem) setError(problem); }), 4_000);
+    return () => clearInterval(timer);
+  }, [waiting, askWaiting]);
 
   const [recovery, recover] = useState(false);
   const [changed, success] = useState(false);
@@ -87,6 +93,12 @@ export default function AuthGate({ children, fleet = false }: { children: React.
       <button type="button" className="btn btn-primary" onClick={finishRecovery}>I&apos;ve saved these codes</button>
     </>);
   }
+
+  if (waiting) return shell("Waiting for approval", <>
+    <p className="auth-note" role="status">Your password is correct, but {username} hasn&apos;t used this browser here before. Ask another administrator to open <strong>Review</strong> and confirm it&apos;s you. This page continues by itself.</p>
+    <p className="auth-note">The request ends at {new Date(waiting.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>
+    <button type="button" className="btn btn-sm" onClick={() => { setError(null); cancelWaiting(); }}>Use a different account</button>
+  </>);
 
   if (challenge) {
     const setup = challenge.setup;

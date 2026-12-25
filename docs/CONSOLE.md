@@ -8,6 +8,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 
 | Product | Pages |
 |---|---|
+| **Review** | [What waits for a person](#review), automatic actions, known browsers, decisions |
 | **Casting** | Live, [quality and tests](#casting-quality-and-tests), Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
 | **TV and IPTV** | TVs, rooms, channels, channel packages, [earlier programmes](#earlier-programmes), what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
@@ -17,6 +18,24 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
+
+### Review
+
+One list for everything the platform stopped or could not fix by itself. The menu shows how many wait. Each person sees only what their role can decide.
+
+| Product | What lands here | Who decides |
+|---|---|---|
+| Security and gateway | [Blocked devices and new devices](SECURITY_GATEWAY.md#automatic-holds-and-review) | Administrators and IT technicians |
+| Staff sign-in | A correct password in a browser that account never used here | Another administrator |
+| Casting | A Chromecast that failed its test, was restarted, and failed again | Also the front desk |
+| IPTV | A channel without a picture that was hidden, or a second device sending a picture on a channel | Administrators and content editors |
+
+**Automatic actions** shows what sets each one off, what it does and where it stops. All start off.
+
+- **New browsers.** The person waits on the sign-in page for up to 30 minutes and gets in as soon as a second administrator confirms. It needs two administrators to turn on. If only one is left, their sign-in is not held, so the hotel can't lock itself out. Hub sign-ins already ask for an authenticator code.
+- **Casting repairs** need casting tests. A Chromecast is restarted at most once in six hours, three at a time, and never while a guest has the room.
+- **Dead channels** leave the guest list after ten minutes without a picture from either source, and return after five minutes with one. Above 30% of channels nothing is hidden, because then the headend or the network has failed.
+- **Only the hotel's own TV signal** remembers which device sends each channel. Phones, Samsung and Android TVs then play only that sender. LG TVs that play the stream directly are not covered, and a forged sender address isn't noticed.
 
 ### History on every overview
 
@@ -46,7 +65,7 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 
 | When | Then |
 |---|---|
-| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off for a while, restart it, show a message on lobby screens, message guests, add a job for staff, or email the alert list |
+| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off until someone decides or for a while, restart it, show a message on lobby screens, message guests, add a job for staff, or email the alert list |
 
 - New ones start on trial. They write down what they would do and do nothing. **Try it on the last 7 days** shows what would have happened.
 - Each has a wait before repeating and an hourly limit. One device is restarted at most every six hours.
@@ -175,10 +194,12 @@ Create the account under **Management → Users**, choose **Site staff**, then t
 |---|---|
 | View only | See TVs, Chromecasts and rooms |
 | Front desk | Also check a device, see guest devices, change their speed, manage access codes |
-| Hotel IT | Also restart a device, and allow printers, phones and scanners |
+| Hotel IT | Also restart a device, allow printers, phones and scanners, and decide about blocked and new devices |
 | Marketing | TV images and icons, casting page, guest page |
 | Hotel manager | Everything above |
 
 Each hotel must also allow a right on its hub page, under **Site staff at this hotel**. New rights start off. Another hotel answers "not found".
+
+**Waiting for a decision** shows what the hotel blocked, with only the last four characters of a device address. Held staff sign-ins are answered at the hotel, so a stolen hub account can't let anyone in.
 
 **Check** runs the hotel's own device checks and says what to try first. It returns only which checks passed, never an address. **Restart** warns that anyone watching is interrupted. The same device waits 10 minutes before another restart, and a hotel can have 20 in an hour. Both need `FLEET_REMOTE_ENABLED=1` and `FLEET_DELEGATION_ENABLED=1` at the hotel, and appear in its audit log under the staff member's name.

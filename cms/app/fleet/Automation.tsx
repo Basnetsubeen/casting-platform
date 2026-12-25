@@ -65,7 +65,7 @@ export function Automation({active,open,showHotel}:{active:boolean;open:()=>void
   if(!active) return data && (data.open>0 || !data.settings.enabled) ?
     <button className="fa-banner" onClick={open}><BellRing size={18}/>
       {!data.settings.enabled && "Automation paused, "}{data.open} open {data.open===1?"incident":"incidents"}, {data.urgent} urgent
-      <span>Review alerts <ArrowRight size={16}/></span></button> : null;
+      <span>See alerts <ArrowRight size={16}/></span></button> : null;
 
   async function send(path:string,body:unknown,success:string){
     if(busy || !token) return;

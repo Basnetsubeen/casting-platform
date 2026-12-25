@@ -49,7 +49,7 @@ describe("policy", () => {
 });
 
 describe("firewall table", () => {
-  const input = { networks, wans, queues: 2, isolated: [] as { mac: string; seconds: number }[] };
+  const input = { networks, wans, queues: 2, isolated: [] as { mac: string; seconds: number | null }[] };
   test("sends nothing to the engine while everything is off", () => {
     expect(nftRuleset({ ...input, policy: DEFAULT_POLICY })).not.toContain("queue");
   });

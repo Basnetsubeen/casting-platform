@@ -1,0 +1,108 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useAct } from "../../hooks/useAct";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import Said from "../Said";
+import { usePoll } from "../console/bits";
+import { List, Panel, Pick, Table, Tick } from "../gateway/kit";
+import { time, useSecurity } from "../security/useSecurity";
+
+/** One thing the platform may do by itself: what sets it off, what it does, and where it stops. */
+function Act({ title, on, busy, onToggle, when, does, limit, state, children, off }: { title: string; on: boolean | undefined; busy?: boolean; onToggle: (on: boolean) => void; when: string; does: string; limit: string; state?: React.ReactNode; children?: React.ReactNode; /** Why it can't be turned on. */ off?: React.ReactNode }) {
+  return <section className="rv-act">
+    <label className="rv-switch"><input type="checkbox" role="switch" checked={!!on} disabled={on === undefined || busy || (!on && !!off)} onChange={(e) => onToggle(e.target.checked)} /><strong>{title}</strong><span>{on === undefined ? "Not known" : on ? "On" : "Off"}</span></label>
+    <dl><div><dt>When</dt><dd>{when}</dd></div><div><dt>It does</dt><dd>{does}</dd></div><div><dt>It stops at</dt><dd>{limit}</dd></div></dl>
+    {off && !on && <p className="cx-hint">{off}</p>}
+    {state && on && <p className="rv-state">{state}</p>}
+    {on && children}
+  </section>;
+}
+
+function Security() {
+  const { status, policy, error, failed, busy, now, nameOf, act, call } = useSecurity(), [never, setNever] = useState<string[] | null>(null);
+  if (!status || !policy) return <Panel title="Security and gateway"><div className="empty">{error ? <p role="alert">{error}</p> : "Loading…"}</div></Panel>;
+  const respond = policy.respond, doors = status.networks.filter((n) => n.mayApprove), banned = status.banned ?? [], macs = never ?? respond?.never ?? [];
+  if (!respond) return <Panel title="Security and gateway"><div className="empty">The security service on this server is older than this console. Update the server to use automatic holds.</div></Panel>;
+  const close = (id: string, on: boolean) => {
+    const name = nameOf(id);
+    if (on && !confirm(`Close ${name} to new devices? Everything connected now stays. Any other device gets nothing until someone allows it, including one that is switched off now.`)) return;
+    void now((p) => ({ approve: on ? [...(p.approve ?? []), id] : (p.approve ?? []).filter((v) => v !== id) }));
+  };
+  return <>
+    {failed && <p className="notice notice-error" role="alert">{failed}</p>}
+    <Panel title="Security" note={status.applying ? "Applying changes…" : undefined}>
+      <Act title="Cut off a device that attacks" on={policy.autoIsolate} busy={busy} onToggle={(autoIsolate) => void now(() => ({ autoIsolate }))}
+        when="A device talks to malware, scans the decoy, pretends to be the gateway, hands out addresses, attacks this console, guesses casting codes, or goes through several stages of an attack."
+        does="Cuts it off from the internet, every hotel network and this gateway." limit="10 devices an hour, and 3 for the same cause in a day. After that it only reports, because a wrong signature would hit many devices at once."
+        state={status.paused ? <span className="status status-degraded">Stepped back on {time(status.paused.at)}. “{status.paused.reason}” was reported but not cut off.</span> : <>{status.isolated.length ? <Link href="/review">{status.isolated.length} cut off now</Link> : "Nothing is cut off now."}{policy.threats === "off" && " Malware isn’t looked for, because threat checks are off."}</>}>
+        <div className="form-grid">
+          <Pick label="Hotel devices come back" value={respond.hotel} options={[["review", "When someone decides"], ["hour", "After one hour"]]} onChange={(hotel) => void now((p) => ({ respond: { ...p.respond!, hotel: hotel as "review" } }))} />
+          <Pick label="Guest devices come back" value={respond.guests} options={[["review", "When someone decides"], ["hour", "After one hour"]]} onChange={(guests) => void now((p) => ({ respond: { ...p.respond!, guests: guests as "review" } }))} />
+          <List label="Never cut off" wide mono value={macs} placeholder="02:00:00:aa:bb:cc" hint="Hardware addresses of devices that must keep working whatever happens. Threats from them are still reported." onChange={(v) => setNever(v.map((x) => x.toLowerCase().replace(/-/g, ":")))} />
+        </div>
+        {never && <div className="cx-actions"><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void now((p) => ({ respond: { ...p.respond!, never } })).then((ok) => ok && setNever(null))}>Save the list</button><button type="button" className="btn" onClick={() => setNever(null)}>Discard</button></div>}
+      </Act>
+      <Act title="Shut out attackers from the internet" on={policy.visitors === "block"} busy={busy} onToggle={(on) => void now(() => ({ visitors: on ? "block" : "off" }))} off={policy.threats === "off" ? <>Turn on <Link href="/security/threats">threat checks</Link> first. They find the attacks.</> : undefined}
+        when="An address on the internet attacks a service you opened with port forwarding." does="Drops everything new from that address: 1 hour, then 6 hours, a day, a week and 30 days if it comes back." limit="Your own connections to that address keep working."
+        state={banned.length ? `${banned.length} shut out now.` : "Nobody is shut out now."}>
+        {!!banned.length && <Table head={["Address", "Why", "Times", "Until", ""]} empty="">{banned.slice(0, 50).map((b) => <tr key={b.ip} style={{ cursor: "default" }}><td className="mono">{b.ip}</td><td style={{ whiteSpace: "normal" }}>{b.reason}</td><td>{b.times}</td><td>{time(b.until)}</td>
+          <td><button type="button" className="btn btn-sm" disabled={busy} aria-label={"Let " + b.ip + " back in"} onClick={() => void act(() => call("/api/security/banned/" + encodeURIComponent(b.ip), "DELETE"))}>Let back in</button></td></tr>)}</Table>}
+      </Act>
+    </Panel>
+    <Panel title="Gateway">
+      <section className="rv-act">
+        <h3>Approve new devices</h3>
+        <dl><div><dt>When</dt><dd>A device this hotel never approved joins a network you choose here.</dd></div><div><dt>It does</dt><dd>Gives it nothing but an address until someone allows it.</dd></div><div><dt>It stops at</dt><dd>Guest Wi-Fi and the management network, which never wait. Someone who copies an approved device’s hardware address gets past this, so keep Wi-Fi passwords and locked ports too.</dd></div></dl>
+        {doors.length ? <div>{doors.map((n) => <Tick key={n.id} label={nameOf(n.id)} hint={n.subnet} checked={(policy.approve ?? []).includes(n.id)} onChange={(on) => close(n.id, on)} />)}</div> : <p className="cx-hint">There is no staff, TV or private network to close yet.</p>}
+        {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
+      </section>
+    </Panel>
+  </>;
+}
+
+function SignIn() {
+  const { act, busy, version, said } = useAct(), data = usePoll<{ on: boolean; approvers: number }>("/api/auth/browsers?v=" + version, 60_000);
+  return <><Said said={said} /><Panel title="Staff sign-in">
+    <Act title="Hold a sign-in from a new browser" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/auth/browsers", { on }, on ? "New browsers now wait for a second administrator." : "New browsers no longer wait.")} off={data && data.approvers < 2 ? <>Add a second administrator under <Link href="/system/users">Users and roles</Link> first. Someone else has to approve.</> : undefined}
+      when="Someone enters a correct password in a browser that account never used here." does="Keeps them on a waiting page until another administrator says it is them." limit="30 minutes, then they sign in again. If only one administrator is left, their sign-in isn’t held, so the hotel can’t lock itself out."
+      state={<Link href="/review/browsers">See known browsers</Link>} />
+  </Panel></>;
+}
+
+function Casting() {
+  const { act, busy, version, said } = useAct(), data = usePoll<{ on: boolean; cases: { state: string }[] }>("/api/ops/cast-care?v=" + version, 30_000), tests = usePoll<{ on: boolean }>("/api/ops/cast-tests", 60_000);
+  const n = (s: string) => data?.cases.filter((c) => c.state === s).length ?? 0;
+  return <><Said said={said} /><Panel title="Casting">
+    <Act title="Repair a Chromecast that can’t cast" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/cast-care", { on }, on ? "Failed tests are now repaired where possible." : "Failed tests are only reported.")}
+      when="A casting test fails in an empty room." does="Restarts the Chromecast, waits four minutes and tests again. If it still fails, staff get a job and it waits under Review." limit="One restart in six hours for each device, 3 at a time, and never while a guest has the room."
+      state={<>{n("restarting")} being repaired, {n("staff")} waiting for staff.{tests?.on === false && <> Rooms aren’t tested by themselves yet. <Link href="/casting/quality">Choose the hours</Link></>}</>} />
+  </Panel></>;
+}
+
+type Care = { on: boolean; guard: boolean; held: boolean; learned: number; sources: number; hidden: { id: string; number: number; name: string }[] };
+function Television() {
+  const { act, busy, version, said } = useAct(), data = usePoll<Care>("/api/admin/iptv/care?v=" + version, 30_000);
+  const set = (change: Partial<Care>, done: string) => data && void act("PUT", "/api/admin/iptv/care", { on: data.on, guard: data.guard, ...change }, done);
+  return <><Said said={said} /><Panel title="IPTV">
+    <Act title="Take dead channels off the list" on={data?.on} busy={busy} onToggle={(on) => set({ on }, on ? "Dead channels now leave the guest list." : "Every channel is on the guest list.")}
+      when="A channel has had no picture for ten minutes, from its main source and its backup." does="Hides it from TVs, iPads and phones, and brings it back after five minutes with a picture." limit="30% of the channels. Above that the headend or the network has failed, so the list stays as it is."
+      state={data?.held ? <span className="status status-degraded">Too many channels are dark at once, so none are being hidden. Check the headend.</span> : data?.hidden.length ? `Hidden now: ${data.hidden.map((c) => `${c.number} ${c.name}`).join(", ")}` : "Nothing is hidden now."} />
+    <Act title="Accept only the hotel’s own TV signal" on={data?.guard} busy={busy} onToggle={(guard) => (!guard || confirm("Turn this on only while every channel shows the right picture. The device sending each channel now is remembered as yours.")) && set({ guard }, guard ? "Learning who sends each channel." : "Any sender is accepted.")}
+      when="A second device sends a picture on one of your channels." does="Phones, Samsung and Android TVs keep playing the sender it knows, and you decide about the other one." limit="LG TVs that play the stream directly can’t be protected this way. A sender that forges the headend’s address isn’t noticed."
+      state={data && `${data.learned} of ${data.sources} sources have a known sender.`} />
+  </Panel></>;
+}
+
+/** Review, Automatic actions: everything the platform may do without asking, on one page. */
+export default function Automatic() {
+  const { can } = useCmsAuth();
+  return <>
+    {can("network.manage") && <Security />}
+    {can("users.manage") && <SignIn />}
+    {can("devices.manage") && <Casting />}
+    {can("content.manage") && <Television />}
+    {can("config.manage") && <Panel title="Your own rules"><div className="empty"><p>For anything else, write “when this happens, do that” under <Link href="/system/automations">Automations</Link>.</p></div></Panel>}
+  </>;
+}
