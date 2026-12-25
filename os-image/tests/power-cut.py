@@ -1,6 +1,7 @@
 """Runs inside the disposable emulator machine only. qemu-test.sh cuts its power between "save" and "check"."""
 import copy
 import json
+import re
 import subprocess
 import sys
 import time
@@ -86,7 +87,9 @@ def check():
     state = until("The network service", lambda: (s := gateway()) and not s["pending"] and s)
     assert [r["port"] for r in state["config"]["rules"]] == [9001], state["config"]["rules"]
     rules = subprocess.check_output(["nft", "list", "ruleset"], text=True)
-    assert "tcp dport 9001 drop" in rules and "tcp dport 9002" not in rules and "hotelgw_switch" not in rules
+    # The kernel prints its counters between the port and the action.
+    assert re.search(r"tcp dport 9001 counter .*drop", rules), "The saved rule is not in the firewall: " + "; ".join(line.strip() for line in rules.splitlines() if "policy" in line)
+    assert "tcp dport 9002" not in rules and "hotelgw_switch" not in rules, "The firewall still holds the change nobody confirmed"
     print("network", flush=True)
     status = until("Security", lambda: (s := security()) and s["state"] == "running" and not s["applying"] and s)
     assert status["policy"]["networks"]["port2"] == {**status["policy"]["networks"]["port2"], **POLICY["networks"]["port2"]}, status["policy"]
