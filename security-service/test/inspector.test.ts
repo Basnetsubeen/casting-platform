@@ -244,6 +244,52 @@ describe("events", () => {
 });
 
 describe("isolation", () => {
+  const signal = (sid:number, tactic:string, action="allowed") => alert({}, {
+    signature_id:sid, signature:"Independent alert", action,
+    metadata:{confidence:["High"], signature_severity:["Critical"], mitre_tactic_name:[tactic]}
+  });
+  test("contains a confirmed sequence only with automatic isolation and blocking enabled", async () => {
+    await inspector.setPolicy({autoIsolate:true, threats:"watch"}); await inspector.idle();
+    await inspector.onEvent(signal(2000010,"command_and_control"));
+    now += 1000; await inspector.onEvent(signal(2000011,"exfiltration"));
+    expect(inspector.status().isolated).toEqual([]);
+    now += 12 * 60_000;
+    await inspector.setPolicy({autoIsolate:true, threats:"block"}); await inspector.idle();
+    await inspector.onEvent(signal(2000011,"exfiltration"));
+    expect(inspector.status().isolated).toEqual([]);
+    now += 1000; await inspector.onEvent(signal(2000010,"command_and_control"));
+    now += 1000; await inspector.onEvent(signal(2000011,"exfiltration","blocked"));
+    expect(inspector.status().isolated).toEqual([]);
+    now += 1000; await inspector.onEvent(signal(2000011,"exfiltration"));
+    expect(inspector.status().isolated).toMatchObject([{signal:"incident",network:"port2"}]);
+    expect(inspector.status().decided[0]).toMatchObject({decision:"contain",by:"Aurora"});
+    expect(firewall()).toContain("02:00:00:00:00:50");
+  });
+  test("retries a failed containment on the next monitor cycle and records automatic release", async () => {
+    await inspector.setPolicy({autoIsolate:true, threats:"block", respond:{guests:"hour"}}); await inspector.idle();
+    fail = /nft -f .*security\.nft/;
+    await expect(inspector.onEvent(alert())).rejects.toThrow();
+    expect(inspector.status().containmentPending).toBe(true);
+    calls = [];
+    await inspector.onEvent(alert());
+    expect(ran("nft -f")).toBe(0);
+    fail = null; now += 30000; await inspector.tick();
+    expect(inspector.status().containmentPending).toBe(false);
+    expect(ran("nft -f")).toBeGreaterThan(0);
+    now += 3600000; await inspector.tick();
+    expect(inspector.status().decided.map(d=>d.decision)).toEqual(["expired","contain"]);
+  });
+  test("restarting the inspector cannot reset the same-cause isolation limit", async () => {
+    await inspector.setPolicy({autoIsolate:true, threats:"block"}); await inspector.idle();
+    for (let i=0;i<3;i++) {
+      await inspector.onEvent(alert());
+      await inspector.release("02:00:00:00:00:50");
+      now += 1000;
+    }
+    const restarted = make(); await restarted.start();
+    await restarted.onEvent(alert());
+    expect(restarted.status()).toMatchObject({isolated:[],paused:{reason:"ET MALWARE T"}});
+  });
   test("cuts a device off by its hardware address for a set time, and can be undone", async () => {
     await inspector.isolate({ ip: "10.10.20.50" }, 60);
     expect(firewall()).toContain("02:00:00:00:00:50 timeout 3600s");
@@ -283,7 +329,7 @@ describe("defending by itself", () => {
     expect(await inspector.told("10.10.20.50", "probe")).toEqual({ held: true });
     expect(firewall()).toContain(MAC);
     await inspector.decide(MAC, "release", "sam", "It was our tester");
-    expect(inspector.status()).toMatchObject({ isolated: [], decided: [{ by: "sam", decision: "release" }] });
+    expect(inspector.status()).toMatchObject({ isolated: [], decided: [{ by: "sam", decision: "release" }, { by:"Aurora", decision:"contain" }] });
     await inspector.tick();
     expect(inspector.status().isolated).toEqual([]);
     await inspector.told("10.10.20.50", "staff");

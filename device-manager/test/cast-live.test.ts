@@ -84,6 +84,22 @@ describe("live casting", () => {
     await vi.waitFor(() => expect(a.unit.app).toBeNull());
     expect(b.unit.app).toBe("Netflix");
   });
+  it("retries checkout on reconnect only for the same session, even when the new guest opens the same app", async () => {
+    const {live,units:[a,b],store}=await hotel(["101","102"]);
+    a.open("Player"); b.open("Player");
+    await vi.waitFor(()=>expect(live.view().devices.every(d=>d.app)).toBe(true));
+    for (const id of ["101","102"]) store.get(id)!.state.status="offline";
+    live.sync();
+    for (const id of ["101","102"]) live.ended(id);
+    expect(live.view().devices.every(d=>d.checkoutPending)).toBe(true);
+    b.open("Player");
+    for (const id of ["101","102"]) store.get(id)!.state.status="online";
+    live.sync();
+    await vi.waitFor(()=>expect(live.view().devices.every(d=>d.live && !d.checkoutPending)).toBe(true));
+    expect(a.unit.app).toBeNull();
+    expect(b.unit.app).toBe("Player");
+    expect(b.unit.asked).not.toContain("STOP");
+  });
   it("counts starts and time for the hotel, and still has them after a restart", async () => {
     let t = new Date(2026, 11, 24, 12).getTime();
     const { live, units: [a], file, store } = await hotel(["101"], { now: () => t });

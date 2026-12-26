@@ -81,3 +81,25 @@ docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add
   -v "$PWD/test/steering-drift.mjs:/fixture/test/steering-drift.mjs:ro" \
   --entrypoint node casting-appliance-local:dev /fixture/test/steering-drift.mjs
 ```
+
+## Checkout and automatic responses
+
+### What changes between guests
+
+Deploy the backend and device manager with the updated TV app and management console. Enrol each room TV, connect PMS checkout or use front desk checkout, and enable stop on checkout for managed Cast receivers. Validate two consecutive stays in one room and keep a second occupied room as a control.
+
+* On a stay change the database terminates the old cast and expires its pairing code. Checkout drops room-bound IPTV tickets. Enrolled live and catch-up playback checks the room, TV and stay on subsequent requests. Room-code phone playback checks for revoked access. The next stay needs its own PIN unlock.
+* The enrolled TV polls every 20 seconds and refreshes on reconnect or return to the foreground. A changed stay remounts the screen, stops the player, clears the audio selection and PIN grant, and returns to the room welcome. The vacant guest screen hides the name and pairing code. The hotel keeps its TV enrolment, configuration and audit history.
+* A known Cast session can receive up to three stop attempts within ten minutes. **Checkout stop pending** means the receiver has yet to confirm. A changed device, address, room, app or session cancels the retry. Pending stops live in device-manager memory. Check the receiver manually after a timeout, service restart or missed checkout event.
+* Do a physical acceptance test for each receiver and TV model. An offline screen can keep its last picture until it reconnects. Legacy screens without room enrolment, third-party app accounts, AirPlay receiver state and access independent of a room code need separate verification.
+
+### How to use the controls
+
+* **Security** supports an earlier containment decision when blocking and automatic isolation are enabled. Two different high-confidence outbound signatures must link command and control to critical exfiltration or impact within ten minutes on the same network, MAC and IP. Exceptions and isolation limits still apply. Review pending enforcement, containment, release and expiry in the console. The service retries a failed firewall apply after a 30-second delay.
+* **WAN steering** projects delay from three consecutive groups of eight probes. A prediction must cross the configured latency limit (200 ms by default) and a comparable healthy alternative must win three consecutive checks. The forecast affects new connections on best-line policies. Explicit pins and default routes retain their policy.
+* **Casting quality** lists empty rooms with repeated drops, a drop with weak Wi-Fi, or a stalled test with slow responses under **Check before arrival**. Enable proactive testing within hotel-approved hours. A clip may wake the TV. Pending checkout, active casts, occupied rooms and meeting rooms are excluded. Rechecks run at most once daily per receiver.
+* **IPTV recovery** now requests a second frame callback to check a suspected stall. When the clock advances, five missed one-second checks can start recovery. Ordinary buffering keeps the longer threshold. In the local Chrome test the replacement request moved from about 12 to 7 seconds after playback began, including initial healthy playback. This measures detection and retry initiation under simulated callback loss. Actual picture restoration also depends on the feed and player.
+
+### Local checkout evidence
+
+PostgreSQL tests covered two stays, termination of the original cast, expiry of its code, rejection of old IPTV access and a fresh PIN unlock. A Chrome fixture used live room and casting endpoints with a sample TV home and greeting. It confirmed that the welcome changed, the old audio preference disappeared and enrolment survived. Simulated receivers confirmed that reconnecting to the old session stops it while a different session in the same app continues.

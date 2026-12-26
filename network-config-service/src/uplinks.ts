@@ -16,6 +16,8 @@ type Reading = {
   loss: number | null;
   /** How a call would sound, 1 to 4.4. */
   score: number | null;
+  forecast?: { delay: number; risk: boolean } | null;
+  preferred?: boolean;
   active: boolean;
   checked: number;
 };
@@ -28,6 +30,22 @@ export function quality(seen: (number | null)[]) {
   const r = Math.max(0, 93.2 - (delay < 160 ? delay / 40 : (delay - 120) / 10) - loss * 2.5);
   return { loss: Math.round(loss * 10) / 10, jitter: Math.round(jitter * 10) / 10, score: got.length ? 1 + 0.035 * r + 0.000007 * r * (r - 60) * (100 - r) : 1 };
 }
+// Three short windows must agree. A single delayed probe or a gap cannot
+// project a trend. Extrapolate one window and cap the extra delay at 100 ms.
+function forecast(samples: (number | null)[], limit = 200) {
+  if (samples.length < 24) return null;
+  const median = (end: number) => {
+    const values = samples.slice(end - 8, end).filter(v => v !== null).sort((a,b) => a-b);
+    return values.length >= 7 ? values[3] : null;
+  };
+  const n = samples.length, a = median(n - 16), b = median(n - 8), c = median(n);
+  if (a === null || b === null || c === null) return null;
+  const rise = Math.min(b - a, c - b, 100);
+  if (rise < Math.max(5, limit * 0.04)) return null;
+  const delay = Math.round(c + rise);
+  return { delay, risk: delay >= limit };
+}
+
 const protocol = "196",
   metric = "42";
 const table = (portId: string) => 12400 + Number(portId.slice(4));
@@ -79,6 +97,8 @@ export class Uplinks {
   private seen = new Map<string, { samples: (number | null)[]; answers: boolean; good: number; bad: number; over: boolean }>();
   private chains = new Map<string, string>();
   private best: string | null = null;
+  private candidate = "";
+  private confirmations = 0;
   private error: string | null = null;
   private lastChange = 0;
   private cleaned = false;
@@ -167,6 +187,7 @@ export class Uplinks {
       this.state = [];
       this.seen.clear();
       this.best = null;
+      this.confirmations = 0;
       this.applied = "";
       this.fingerprint = next;
       this.given.clear();
@@ -198,7 +219,7 @@ export class Uplinks {
       // Our own speed test makes a line slow. Only a lost link counts against it then.
       const s = this.seen.get(p.portId) ?? { samples: [], answers: latency !== null, good: 0, bad: 0, over: false };
       this.seen.set(p.portId, s);
-      if (this.held === p.portId && samples[i] !== "down" && old) return { ...old, latency, checked: Date.now(), active: false };
+      if (this.held === p.portId && samples[i] !== "down" && old) return { ...old, preferred: false, forecast: null, latency, checked: Date.now(), active: false };
       const t = this.tally.get(p.portId) ?? { checks: 0, lost: 0, total: 0 };
       this.tally.set(p.portId, { checks: t.checks + 1, lost: t.lost + Number(latency === null), total: t.total + (latency ?? 0) });
       s.good = latency === null ? 0 : s.good + 1;
@@ -215,7 +236,7 @@ export class Uplinks {
       // Carrier loss is definitive. Debounce silent or refusing targets.
       const healthy =
         !s.over && samples[i] !== "down" && (!old ? !failed : old.healthy ? failures < 2 : successes >= 3);
-      return { id: p.portId, healthy, successes, failures, latency, jitter: q?.jitter ?? null, loss: q?.loss ?? null, score: q ? Math.round(q.score * 100) / 100 : null, checked: Date.now(), active: false };
+      return { id: p.portId, healthy, successes, failures, latency, forecast: healthy && !failed ? forecast(s.samples, p.uplink!.maxMs) : null, jitter: q?.jitter ?? null, loss: q?.loss ?? null, score: q ? Math.round(q.score * 100) / 100 : null, checked: Date.now(), active: false };
     });
     const answering = ports.filter((p) => this.seen.get(p.portId)!.answers), within = ports.filter((p) => measured.find((r) => r.id === p.portId)!.healthy);
     // A poor line is better than none.
@@ -266,9 +287,30 @@ export class Uplinks {
   private async choose(c: PortsConfig, usable: Link[], read: Reading[]) {
     const score = (id: string) => read.find((r) => r.id === id)!.score ?? 0, rules = (c.steering ?? []).filter((s) => !s.only), want = new Map<string, string>();
     if (usable.length && rules.some((s) => s.wan === "best")) {
-      const top = usable.map((p) => p.portId).sort((a, b) => score(b) - score(a))[0];
-      if (!usable.some((p) => p.portId === this.best) || score(top) >= score(this.best!) + BETTER) this.best = top;
+      const eligible = usable.map(p => read.find(r => r.id === p.portId)!);
+      const incumbent = eligible.find(r => r.id === this.best);
+      const reliable = eligible.filter(r => r.healthy && !r.failures && r.score !== null && !r.forecast?.risk && r.id !== this.held);
+      const rank = (a: Reading, b: Reading) => score(b.id) - score(a.id);
+      const top = eligible.sort(rank)[0], alternative = reliable.sort(rank)[0];
+      // A hard failure bypasses the trend debounce. Forecasts only steer
+      // new "best" connections, never pinned services or the default route.
+      if (!incumbent) {
+        this.best = top.id;
+        this.confirmations = 0;
+      } else if (incumbent.forecast?.risk && alternative && score(alternative.id) >= score(incumbent.id) - BETTER) {
+        this.confirmations = this.candidate === alternative.id ? this.confirmations + 1 : 1;
+        this.candidate = alternative.id;
+        if (this.confirmations >= 3) this.best = alternative.id;
+      } else {
+        this.confirmations = 0;
+        const next = alternative ?? top;
+        if (score(next.id) >= score(incumbent.id) + BETTER) this.best = next.id;
+      }
+      read.find(r => r.id === this.best)!.preferred = true;
       want.set("best_line", lineMark(this.best!));
+    } else {
+      this.best = null;
+      this.confirmations = 0;
     }
     for (const { wan } of rules)
       if (wan !== "best" && limited(c.ports.find((p) => p.portId === wan))) want.set("line_" + wan, !usable.length || usable.some((p) => p.portId === wan) ? lineMark(wan) : "");

@@ -1,3 +1,4 @@
+import { bindPlayback } from "../utils/liveUnlock";
 import { useSyncExternalStore } from "react";
 import { getToken, onPairingChange, roomFetch, type RoomCommand, type RoomState } from "./roomTv";
 
@@ -21,6 +22,7 @@ async function load() {
     const res = await roomFetch("/api/tv/room");
     if (!res.ok) {
       if (mine === seq && [401, 403, 404].includes(res.status)) {
+        bindPlayback(null);
         set({ generation: snap.generation + (lastRoom ? 1 : 0), state: null, clockOffsetMs: 0 });
         lastRoom = null;
       }
@@ -30,6 +32,17 @@ async function load() {
     // A newer request started meanwhile (or the TV was forgotten): this answer is stale.
     if (mine !== seq || !getToken()) return;
     const changed = lastRoom && (lastRoom.room !== next.room || lastRoom.stay !== next.stay);
+    if (!lastRoom || changed) bindPlayback(next.stay);
+    if (changed) {
+      const current = new URL(window.location.href);
+      if (current.searchParams.get("view") !== "meeting") {
+        const q = new URLSearchParams({ view: "tv", room: next.room });
+        const tv = current.searchParams.get("tv");
+        if (tv) q.set("tv", tv);
+        try { window.history.replaceState(null, "", "?" + q); }
+        catch { /* Restricted TV browsers must still clear the previous screen. */ }
+      }
+    }
     lastRoom = { room: next.room, stay: next.stay };
     set({ generation: snap.generation + (changed ? 1 : 0), state: next, clockOffsetMs: Date.parse(next.now) - Date.now() });
   } catch {
@@ -44,6 +57,7 @@ function sync() {
   window.clearInterval(timer);
   timer = undefined;
   seq++;
+  if (token !== snap.token) bindPlayback(null);
   lastRoom = null;
   set({ generation: snap.generation + (token !== snap.token ? 1 : 0), token, state: null, clockOffsetMs: 0 });
   if (!token) return;

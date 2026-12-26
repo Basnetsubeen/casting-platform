@@ -118,6 +118,10 @@ const WINDOW = 10 * 60_000, OFTEN = 10, REST = 60_000, KEEP_DAYS = 400, MAX_APPS
  */
 export class CastLive {
   private links = new Map<string, Now>();
+  // Only retry a checkout against the exact session seen before the guest
+  // left. Never send a blind delayed STOP or restore volume to a new guest.
+  private sessions = new Map<string, { room: string; ip: string; app: string; session: string;
+    at: number; checkout?: { until:number; tries:number; next:number } }>();
   private data: z.infer<typeof saved> = { rules: DEFAULT_RULES, days: {} };
   private dirty = false;
   private writing: Promise<unknown> = Promise.resolve();
@@ -158,6 +162,16 @@ export class CastLive {
 
   /** Follows the device list: new, moved and removed receivers. A receiver that is off is left alone until the regular check finds it again. */
   sync() {
+    for (const [id, entry] of this.sessions) {
+      const d = this.store.get(id);
+      if (this.links.get(id)?.link.up) entry.at = this.now();
+      if (d?.ip !== entry.ip || d.roomNumber !== entry.room || (!entry.checkout && this.now() - entry.at > WINDOW))
+        this.sessions.delete(id);
+      else if (entry.checkout && this.now() >= entry.checkout.until) {
+        this.log(d, "Checkout stop unconfirmed. Check this receiver before the next arrival.");
+        this.sessions.delete(id);
+      }
+    }
     const wanted = new Map(this.store.devices().filter((d) => (d.platform === "chromecast" || d.castBuiltIn) && !d.addressLost && d.state.status !== "offline").map((d) => [d.id, d]));
     for (const [id, n] of this.links) if (wanted.get(id)?.ip !== n.link.ip) { n.link.close(); this.links.delete(id); }
     for (const [id, d] of wanted) if (!this.links.has(id)) {
@@ -205,6 +219,11 @@ export class CastLive {
       n.away = undefined;
       if (n.app && !back) { this.add(n.app.name, 1, 0); this.today().peak = Math.max(this.today().peak, this.casting()); }
     }
+    const known = this.sessions.get(id);
+    if (!app?.sessionId || !device.roomNumber) this.sessions.delete(id);
+    else if (known && known.session === app.sessionId && known.app === app.appId &&
+        known.room === device.roomNumber && known.ip === device.ip) known.at = this.now();
+    else this.sessions.set(id, {room:device.roomNumber, ip:device.ip, app:app.appId, session:app.sessionId, at:this.now()});
     device.state.nowPlaying = n.app ? { appId: n.app.id, title: n.app.name } : null;
     if (n.volume) device.state.volume = { level: n.volume.level, muted: n.volume.muted };
     this.enforce(device, n);
@@ -226,6 +245,17 @@ export class CastLive {
   private enforce(device: Device, n: Now) {
     if (!n.link.up) return;
     const { rule } = this.ruleFor(device.roomNumber), now = this.now(), app = n.app;
+    const entry = this.sessions.get(device.id), pending = entry?.checkout;
+    if (entry && pending && this.data.rules.checkout.stop && now < pending.until && entry.ip === device.ip &&
+        entry.room === device.roomNumber && entry.session === app?.session && entry.app === app.id) {
+      if (pending.tries < 3 && now >= pending.next) {
+        pending.tries++;
+        pending.next = now + 5000;
+        n.link.send({type:"STOP",sessionId:entry.session});
+        this.log(device, "Retried checkout for the previous casting session.");
+      }
+      return;
+    }
     if (app) {
       const no = !allowed(rule, app.name), long = rule.maxHours !== null && now - app.since > rule.maxHours * 3_600_000;
       if ((no || long) && this.may(n)) {
@@ -245,10 +275,18 @@ export class CastLive {
   ended(room: string) {
     const { stop, volume } = this.data.rules.checkout;
     let stopped = 0;
+    if (stop) for (const [id, entry] of this.sessions) {
+      const d = this.store.get(id);
+      if (entry.room !== room || d?.roomNumber !== room || d.ip !== entry.ip || entry.checkout) continue;
+      const connected = this.links.get(id)?.link.up;
+      if (!connected && this.now() - entry.at > WINDOW) continue;
+      entry.checkout = {until:this.now() + WINDOW, tries:connected ? 1 : 0, next:this.now() + (connected ? 5000 : 0)};
+      if (!connected) this.log(d, "Checkout pending. Waiting for this receiver to reconnect.");
+    }
     for (const [id, n] of this.links) {
       const device = this.store.get(id);
       if (device?.roomNumber !== room || !n.link.up) continue;
-      if (stop && n.app) { n.link.send({ type: "STOP", sessionId: n.app.session }); stopped++; this.log(device, `Closed ${n.app.name}, because the room’s guest changed.`); }
+      if (stop && n.app) { n.link.send({ type: "STOP", sessionId: n.app.session }); stopped++; this.log(device, "Requested a stop for the departing guest’s casting session."); }
       if (volume !== null && n.volume && !n.volume.fixed) n.link.send({ type: "SET_VOLUME", volume: { level: volume / 100 } });
     }
     return { stopped };
@@ -258,7 +296,7 @@ export class CastLive {
   async test(id: string, actor: string): Promise<TestResult | "unknown" | "busy"> {
     const device = this.store.get(id), n = this.links.get(id);
     if (!device || !this.opts.clip || !(device.platform === "chromecast" || device.castBuiltIn)) return "unknown";
-    if (this.testing.has(id) || this.testing.size >= TESTS) return "busy";
+    if (this.sessions.get(id)?.checkout || this.testing.has(id) || this.testing.size >= TESTS) return "busy";
     if (n?.app) return { at: this.now(), ok: false, step: "busy", openMs: null, playMs: null, stalls: 0, message: "Something is being cast, so it was not tested." };
     this.testing.add(id);
     try {
@@ -278,7 +316,7 @@ export class CastLive {
   quality() {
     const devices = this.store.devices().filter((d) => d.platform === "chromecast" || d.castBuiltIn);
     this.opts.quality?.keep(new Set(devices.map((d) => d.id)));
-    return { at: this.now(), devices: this.opts.quality ? devices.map((d) => ({ id: d.id, name: d.name, room: d.roomNumber ?? null, live: !!this.links.get(d.id)?.link.up, casting: !!this.links.get(d.id)?.app, ...this.opts.quality!.view(d.id) })) : [] };
+    return { at: this.now(), devices: this.opts.quality ? devices.map((d) => ({ id: d.id, name: d.name, room: d.roomNumber ?? null, live: !!this.links.get(d.id)?.link.up, casting: !!this.links.get(d.id)?.app, checkoutPending: !!this.sessions.get(d.id)?.checkout, ...this.opts.quality!.view(d.id) })) : [] };
   }
 
   get rules() { return this.data.rules; }
@@ -287,6 +325,7 @@ export class CastLive {
     this.data.rules = next;
     try { await this.save(); } catch (e) { this.data.rules = before; throw e; }
     await this.store.mutate((data) => this.store.log(data, { type: "action", message: `Casting rules changed by ${actor}.` }));
+    if (!next.checkout.stop) for (const entry of this.sessions.values()) delete entry.checkout;
     this.tick();
     return next;
   }
@@ -294,7 +333,7 @@ export class CastLive {
     const at = new Date(this.now());
     const devices = this.store.devices().filter((d) => d.platform === "chromecast" || d.castBuiltIn).map((d) => {
       const n = this.links.get(d.id), { name, rule } = this.ruleFor(d.roomNumber);
-      return { id: d.id, name: d.name, room: d.roomNumber ?? null, status: d.state.status, live: !!n?.link.up, app: n?.app ? { name: n.app.name, since: n.app.since } : null,
+      return { id: d.id, name: d.name, room: d.roomNumber ?? null, status: d.state.status, checkoutPending: !!this.sessions.get(d.id)?.checkout, live: !!n?.link.up, app: n?.app ? { name: n.app.name, since: n.app.since } : null,
         volume: n?.link.up && n.volume ? n.volume : null, wifi: d.state.wifiSignal ?? null, group: name, loudest: loudest(rule, at) };
     });
     return { at: +at, devices };

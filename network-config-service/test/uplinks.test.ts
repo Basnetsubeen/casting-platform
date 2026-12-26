@@ -397,3 +397,34 @@ it("sends calls elsewhere at once when their line fails, and again after the rul
   await times(1);
   expect(moves()).toEqual(["1", "4", "4"]);
 });
+
+it("anticipates a sustained delay rise before the limit without changing default routes", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  c.steering = [{ name: "Calls", from: "port6", wan: "best" }];
+  let delay = 20;
+  const { times, link, ran } = answers(c, () => ({port1: delay, port4: 30}));
+  await times(32);
+  delay = 95; await times(1);
+  delay = 20; await times(24);
+  expect(link("port1").forecast).toBeNull();
+  expect(link("port1").preferred).toBe(true);
+  delay = 50; await times(8);
+  delay = 80; await times(8);
+  expect(link("port1")).toMatchObject({ healthy: true, active: true, forecast: { delay: 110, risk: true } });
+  expect(link("port4").preferred).toBe(true);
+  expect(ran.filter(s => s.includes("best_line"))).toHaveLength(2);
+  expect(ran.filter(s => s.includes("route replace"))).toHaveLength(1);
+  delay = 20; await times(40);
+  expect(link("port4").preferred).toBe(true);
+});
+
+it("keeps the last usable WAN when its delay is rising", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  c.steering = [{ name: "Calls", from: "port6", wan: "best" }];
+  let delay = 20;
+  const { times, link } = answers(c, () => ({port1: delay, port4: "down"}));
+  for (delay of [20,50,80]) await times(8);
+  expect(link("port1")).toMatchObject({preferred:true, healthy:true, forecast:{risk:true}});
+});

@@ -77,13 +77,14 @@ export function registerReview(app: FastifyInstance, sources: ReviewSource[]) {
 const hold = z.looseObject({ mac: z.string(), ip: z.string().nullable(), until: z.number().nullable(), by: z.enum(["staff", "automatic"]), reason: z.string(), at: z.number(), network: z.string().nullable(), signal: z.string(),
   kept: z.object({ at: z.number(), by: z.string(), note: z.string() }).optional() });
 const statusShape = z.looseObject({
+  containmentPending: z.boolean().optional(),
   networks: z.array(z.looseObject({ id: z.string(), name: z.string().nullish(), mayOpen: z.boolean() })), isolated: z.array(hold),
   // Missing on an appliance whose security service wasn't upgraded with this console.
   waiting: z.array(z.object({ mac: z.string(), network: z.string(), ip: z.string().nullable(), at: z.number(), last: z.number() })).default([]),
   decided: z.array(z.object({ at: z.number(), by: z.string(), decision: z.string(), mac: z.string(), reason: z.string(), network: z.string().nullable(), note: z.string(), held: z.number() })).default([]),
 });
 const threatsShape = z.object({ threats: z.array(z.looseObject({ title: z.string(), last: z.number(), count: z.number(), device: z.looseObject({ mac: z.string().nullish() }), outgoing: z.boolean() })) });
-const SAID: Record<string, string> = { release: "Let back in", trust: "Let back in and trusted", keep: "Kept out", admit: "Allowed on the network", refuse: "Kept off the network" };
+const SAID: Record<string, string> = { contain: "Automatic containment requested", expired: "Timed isolation expired", release: "Let back in", trust: "Let back in and trusted", keep: "Kept out", admit: "Allowed on the network", refuse: "Kept off the network" };
 export const span = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
 
 /** Devices the security engine cut off, and new ones waiting at the door. */
@@ -99,12 +100,12 @@ export function securityReview(call: (path: string, method?: string, body?: unkn
         const did = events.filter((t) => t.outgoing && t.device.mac?.toLowerCase() === d.mac).sort((a, b) => b.last - a.last).slice(0, 4);
         return {
           id: "hold/" + d.mac, product: "security", at: d.at, level: "critical", title: d.reason,
-          detail: d.until === null ? "Cut off from the internet, the hotel’s networks and this gateway until you decide." : `Cut off now. It comes back by itself in ${span(d.until - now())}.`,
+          detail: status.containmentPending ? "Firewall update pending. Verify containment on the gateway." : d.until === null ? "Cut off from the internet, the hotel’s networks and this gateway until you decide." : `Cut off now. It comes back by itself in ${span(d.until - now())}.`,
           facts: [...about(d.mac, d.ip, d.network), ...(did.length ? [{ label: "What it did", value: did.map((t) => (t.count > 1 ? `${t.title} (${t.count} times)` : t.title)).join("\n") }] : [])],
           choices: [...(d.kept && d.until === null ? [] : [{ id: "keep", label: "Keep it out", does: "It stays cut off, and leaves this list." }]),
             { id: "release", label: "Let it back in", does: "It works again now. A new attack cuts it off again." },
             { id: "trust", label: "Let it in and trust it", does: "It is never cut off by itself again. Threats are still reported.", danger: true }],
-          ...(d.kept ? { settled: d.kept } : {}), alert: "A device was cut off and waits for review",
+          ...(d.kept ? { settled: d.kept } : {}), alert: status.containmentPending ? "Confirm device isolation on the gateway" : "A device was cut off and waits for review",
         };
       });
       for (const w of status.waiting) items.push({
@@ -113,7 +114,7 @@ export function securityReview(call: (path: string, method?: string, body?: unkn
         choices: [{ id: "admit", label: "Allow it", does: "It works now and is remembered." }, { id: "refuse", label: "Keep it off", does: "It is cut off on every network.", danger: true }],
         alert: "A new device waits for approval",
       });
-      return { items, past: status.decided.map((d) => ({ id: `security/${d.mac}/${d.at}`, at: d.at, by: d.by, product: d.reason === "New device" ? "gateway" as const : "security" as const, title: `${known.get(d.mac.toLowerCase()) ?? d.mac}: ${d.reason}`, decision: SAID[d.decision] ?? d.decision, note: d.note })) };
+      return { items, past: status.decided.map((d) => ({ id: `security/${d.mac}/${d.at}/${d.decision}`, at: d.at, by: d.by, product: d.reason === "New device" ? "gateway" as const : "security" as const, title: `${known.get(d.mac.toLowerCase()) ?? d.mac}: ${d.reason}`, decision: SAID[d.decision] ?? d.decision, note: d.note })) };
     },
     async decide(id, choice, who, note) {
       const [what, mac, extra] = id.split("/");

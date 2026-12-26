@@ -34,7 +34,7 @@ function Security() {
     {failed && <p className="notice notice-error" role="alert">{failed}</p>}
     <Panel title="Security" note={status.applying ? "Applying changes…" : undefined}>
       <Act title="Cut off a device that attacks" on={policy.autoIsolate} busy={busy} onToggle={(autoIsolate) => void now(() => ({ autoIsolate }))}
-        when="A device talks to malware, scans the decoy, pretends to be the gateway, hands out addresses, attacks this console, guesses casting codes, or goes through several stages of an attack."
+        when="A device talks to malware, scans the decoy, pretends to be the gateway, hands out addresses, attacks this console, guesses casting codes, or goes through several stages of an attack. In blocking mode, two high-confidence alerts showing command and control followed by critical data loss or impact within ten minutes also trigger isolation."
         does="Cuts it off from the internet, every hotel network and this gateway." limit="10 devices an hour, and 3 for the same cause in a day. After that it only reports, because a wrong signature would hit many devices at once."
         state={status.paused ? <span className="status status-degraded">Stepped back on {time(status.paused.at)}. “{status.paused.reason}” was reported but not cut off.</span> : <>{status.isolated.length ? <Link href="/review">{status.isolated.length} cut off now</Link> : "Nothing is cut off now."}{policy.threats === "off" && " Malware isn’t looked for, because threat checks are off."}</>}>
         <div className="form-grid">

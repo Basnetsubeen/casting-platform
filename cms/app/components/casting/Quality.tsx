@@ -9,7 +9,7 @@ import Drawer from "../Drawer";
 import { Open, Panel, Pick, Table, Tick } from "../gateway/kit";
 import Said from "../Said";
 
-type Plan = { on: boolean; from: number; to: number; every: 1 | 7 | 30; held: boolean; waiting: number | null };
+type Plan = { on: boolean; proactive?: boolean; warnings?: {id:string;room:string;reason:string}[] | null; from: number; to: number; every: 1 | 7 | 30; held: boolean; waiting: number | null };
 const SHOW = [["all", "All"], ["Poor", "Poor"], ["Fair", "Fair"], ["Good", "Good"], ["Not known yet", "Not known"]] as const;
 const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`, mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -31,20 +31,24 @@ export default function Quality() {
       <div className="kpi"><div className="kpi-label">Hours cast this week</div><div className="kpi-value">{data ? Math.round(week.h).toLocaleString() : "Not known"}</div></div>
       <div className="kpi"><div className="kpi-label">Drops while casting</div><div className="kpi-value">{data ? week.c.toLocaleString() : "Not known"}</div></div>
     </section>
+    {plan?.warnings === null && <p role="status" className="notice">Receiver diagnostics unavailable. Check the device manager.</p>}
+    {!!plan?.warnings?.length && <Panel title="Check before arrival" note="Empty rooms with recent drops or a slow, stalled receiver. Open a room to inspect the readings.">
+      <div className="cx-pad">{plan.warnings.map(w => <button type="button" key={w.id} className="btn btn-sm" onClick={() => { setShow("all"); setOpen(w.id); }}>Room {w.room} · {w.reason}</button>)}</div>
+    </Panel>}
     <Panel title="Rooms, worst first" note="Out of 100, from drops while guests cast, reply times and Wi-Fi over seven days, and the last test. A TV that is switched off never lowers it.">
       <div className="cx-tools"><div className="segmented" role="group" aria-label="Show">{SHOW.map(([k, label]) => <button key={k} type="button" className="btn btn-sm" aria-pressed={show === k} onClick={() => setShow(k)}>{label} {k === "all" ? all.length : all.filter((d) => grade(d.score)[1] === k).length}</button>)}</div></div>
       <Table head={["Room", "Quality", "Why", "Cast this week", "Wi-Fi", "Last test"]} empty={data === undefined ? "Loading…" : data === null ? "The Chromecasts can’t be read right now." : all.length ? "No room matches." : "No Chromecasts yet."}>
         {shown.map((d) => { const [cls, text] = grade(d.score); return <tr key={d.id} onClick={() => setOpen(d.id)}>
           <td><Open onClick={() => setOpen(d.id)}>{d.room ?? d.name}</Open></td><td><span className={"status " + cls}>{text}{d.score !== null && `, ${d.score}`}</span></td>
-          <td>{d.reasons.length ? d.reasons.map((r) => REASON[r][0]).join(". ") : d.score === null ? "It has not been on since readings began" : "Nothing found"}</td>
+          <td>{d.checkoutPending && <div className="status status-degraded">Checkout stop pending</div>}{d.reasons.length ? d.reasons.map((r) => REASON[r][0]).join(". ") : d.checkoutPending ? null : d.score === null ? "It has not been on since readings began" : "Nothing found"}</td>
           <td>{hours(d.hours)}{d.cuts > 0 && `, ${d.cuts} ${d.cuts === 1 ? "drop" : "drops"}`}</td><td>{d.wifi === null ? "Not reported" : d.wifi + " dBm"}</td><td>{d.test ? (d.test.ok ? "Played, " : "Failed, ") + when(d.test.at) : "Never"}</td></tr>; })}
       </Table>
     </Panel>
     {p && <Panel title="Test empty rooms by themselves" note="Each test opens a player, shows a dark, silent clip for a few seconds and closes it. A room with a guest, a paired phone or anything playing is left alone. To act on failures, add an automation for “A casting test fails”.">
-      <form className="cx-pad" onSubmit={(e) => { e.preventDefault(); void act("PUT", "/api/ops/cast-tests", { on: p.on, from: p.from, to: p.to, every: p.every }, "Saved.").then((ok) => ok && setDraft(null)); }}>
+      <form className="cx-pad" onSubmit={(e) => { e.preventDefault(); void act("PUT", "/api/ops/cast-tests", { on: p.on, proactive: !!p.proactive, from: p.from, to: p.to, every: p.every }, "Saved.").then((ok) => ok && setDraft(null)); }}>
         <fieldset className="cx-plain" disabled={busy || !can("devices.manage")}><div className="form-grid">
           <Tick label="Test empty rooms" checked={p.on} onChange={(on) => set({ on })} hint="Casting can switch a TV on, and it may stay on. Choose hours when nobody minds." />
-          {p.on && <><label className="field"><span>From</span><input type="time" className="input" required value={clock(p.from)} onChange={(e) => e.target.value && set({ from: mins(e.target.value) })} /></label>
+          {p.on && <><Tick label="Recheck at-risk rooms early" checked={!!p.proactive} onChange={proactive => set({ proactive })} hint="Within these hours, check an empty room with warning signs up to once a day, even on a weekly or monthly schedule." /><label className="field"><span>From</span><input type="time" className="input" required value={clock(p.from)} onChange={(e) => e.target.value && set({ from: mins(e.target.value) })} /></label>
             <label className="field"><span>Until</span><input type="time" className="input" required value={clock(p.to)} onChange={(e) => e.target.value && set({ to: mins(e.target.value) })} /></label>
             <Pick label="Each room" value={String(p.every)} options={[["1", "Every day"], ["7", "Every week"], ["30", "Every month"]]} onChange={(v) => set({ every: Number(v) as Plan["every"] })} /></>}</div>
           {plan?.held && <p className="notice notice-error" role="alert">Stopped for today: five rooms in a row failed the same way. That points to the internet or this server, not the Chromecasts.</p>}

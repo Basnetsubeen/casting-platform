@@ -54,6 +54,24 @@ describe.skipIf(!url)("scheduled casting tests on PostgreSQL", () => {
     now += 6 * DAY; await minutes(3);
     expect(ran).toHaveLength(12);
   });
+  it("prioritises repeated drops, rechecking only eligible rooms in the approved window", async () => {
+    const plan = {on:true,from:660,to:900,every:30};
+    await put(plan);
+    now += DAY;
+    for (const d of devices.slice(0,5)) Object.assign(d,{days:[{cuts:0},{cuts:1},{cuts:2}]});
+    const get = async () => (await app.inject({url:"/api/ops/cast-tests",headers:it_})).json();
+    expect(await get()).toMatchObject({waiting:0,warnings:[{room:"CT5",reason:"Repeated casting drops"}]});
+    await put({...plan,proactive:true});
+    Object.assign(devices[4], {checkoutPending:true});
+    expect(await get()).toMatchObject({waiting:0,warnings:[]});
+    Object.assign(devices[4], {checkoutPending:false});
+    expect((await get()).waiting).toBe(1);
+    ran = [];
+    await minutes(3);
+    expect(ran).toEqual(["d5"]);
+    expect((await get()).warnings).toEqual([]);
+    await put(plan);
+  });
   it("stops for the day when every room fails the same way", async () => {
     await put({ on: true, from: 660, to: 900, every: 1 });
     devices.push(...["9", "10", "11", "12", "13"].map((n) => ({ id: "d" + n, room: "CT" + n, live: true, casting: false })));

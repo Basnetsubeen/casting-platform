@@ -39,6 +39,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
     : age > 48 * 3_600_000 ? "Threat rules are over 48 hours old. Check updates before relying on inspection." : null;
   const extra = one ? [...one.apps.map(appName), ...(one.categories ?? []).map((c) => appName("in-" + c)), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
   return <>
+    {status.containmentPending && <p role="alert" className="notice notice-error">Device isolation is awaiting a firewall update. Check the gateway before assuming the device is contained.</p>}
     {view === "threats" && asked && asked.threats !== "off" && <p className="notice">Head office asks for at least “{asked.threats === "block" ? "Block" : "Report only"}”. A weaker choice here has no effect.</p>}
     {extra.length > 0 && <p className="notice">Head office also blocks these on {nameOf(network.id)}: {extra.join(", ")}.</p>}
     {view === "threats" && <section className="panel">

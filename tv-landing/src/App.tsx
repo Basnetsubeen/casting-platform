@@ -81,7 +81,8 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
     view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`) : null, 60_000,
     // Another event has another code.
     [roomNumber, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
-  const needsCode = !!roomNumber && view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
+  const vacant = enrollment?.state?.occupied === false;
+  const needsCode = !vacant && !!roomNumber && view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
     !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
@@ -92,9 +93,9 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
   );
   const guest = useLiveData(
     // The console preview must never show a real guest's name.
-    !roomNumber || wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomNumber)}/guest-experience`),
+    vacant || !roomNumber || wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomNumber)}/guest-experience`),
     15_000,
-    [roomNumber, wantsPair, preview], undefined, true,
+    [roomNumber, wantsPair, preview, vacant], undefined, true,
   );
 
   const homeQuery = `room=${encodeURIComponent(roomNumber)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
@@ -128,7 +129,7 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
   const home = preview ? previewHome : live.data;
 
   const landingPageData = castPreview ? castDraft ?? landing.data : landing.data;
-  const guestExperience = guest.failing ? null : guest.data;
+  const guestExperience = vacant || guest.failing ? null : guest.data;
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
 
@@ -199,6 +200,7 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
       homeHref={preview ? undefined : `?view=tv&${homeQuery}`}
       data={landingPageData}
       roomNumber={roomNumber}
+      vacant={vacant}
       pairingUrl={pairUrl}
       resetCasting={enrollment?.state?.canResetCasting && enrollment.state.occupied &&
         enrollment.state.room === roomNumber && enrollment.state.stay ? async expiresAt => {

@@ -41,6 +41,8 @@ export function registerCastCare(app: FastifyInstance, db: PrismaClient, hands: 
   }
   /** The result of any casting test, whoever started it. */
   const heard = (id: string, room: string | null, result: { ok: boolean; step: string | null }) => serial(async () => {
+    // A guest starting a cast can interrupt a scheduled diagnostic.
+    if (!result.ok && (result.step === "busy" || result.step === "interrupted")) return;
     const k = await load(), old = k.cases.find((c) => c.id === id);
     if (result.ok) {
       if (!old || old.state === "fixed") return;

@@ -260,7 +260,8 @@ app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
   });
   const hotelName = landing?.hotelName ?? "Hotel";
   // Guest Wi-Fi can reach this API (pairing); names go only to TV and staff networks.
-  const guestName = fromGuestWifi(req.ip) ? undefined : room.guestDisplayName?.trim();
+  reply.header("Cache-Control", "no-store");
+  const guestName = fromGuestWifi(req.ip) || !occupied(room) ? undefined : room.guestDisplayName?.trim();
 
   return {
     roomNumber,

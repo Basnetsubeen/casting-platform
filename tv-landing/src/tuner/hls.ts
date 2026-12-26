@@ -1,6 +1,5 @@
 // Samsung / Android TV: the appliance repackages multicast into HLS; this plays it in a full-screen <video>.
 import { report } from "../utils/playbackReport";
-import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import { unlockHeader } from "../utils/liveUnlock";
@@ -21,10 +20,7 @@ type Ticket = string | { url: string; kind?: "TV" | "RADIO"; traceId?: string; r
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
-  const headers:Record<string,string>={"Content-Type":"application/json",...unlockHeader()};
-  if (roomTv && measure) {
-    try { const token=getToken(); if(token) headers["X-Room-TV"]=token; } catch { /* Storage disabled. */ }
-  }
+  const headers:Record<string,string>={"Content-Type":"application/json",...(roomTv && unlockHeader())};
   const res = await fetch(`${API_BASE}/api/iptv/watch${measure ? "?measure=1" : ""}`, { method: "POST", headers, redirect:"error",
     signal: controller.signal, body: JSON.stringify({ channelId, sound: wantedSound() }) }).finally(() => clearTimeout(timeout));
   if (!res.ok) {
@@ -172,15 +168,22 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         const current = attachment;
         const requestPicture = () => {
           if (!expectPicture || typeof v.requestVideoFrameCallback !== "function" || probe !== undefined) return;
-          probe = v.requestVideoFrameCallback(() => {
-            if (current === attachment) probe = undefined;
+          const id = v.requestVideoFrameCallback(() => {
+            if (current === attachment && probe === id) probe = undefined;
           });
+          probe = id;
         };
         requestPicture();
         watchdog = setInterval(() => {
           const progress = sample();
           missing = progress !== "idle" && probe !== undefined ? missing + 1 : 0;
-          if (progress === "stalled" || missing >= 10) return void fail();
+          // Confirm silence with a second request. One lost callback should
+          // not interrupt a working TV. Allow normal buffering on a stopped clock.
+          if (missing === 2 && probe !== undefined) {
+            v.cancelVideoFrameCallback?.(probe);
+            probe = undefined;
+          }
+          if (progress === "stalled" || missing >= 10 || (missing >= 5 && progress === "moving")) return void fail();
           if (progress !== "idle") requestPicture();
           if (progress === "moving" && !missing) {
             if (++healthy >= HEALTHY_TICKS) refreshed = false;
@@ -209,6 +212,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
               if (!bufferedSegment || !stale || wasPaused) return "ok";
               const segments = (await res.text()).match(/^seg\d+\.ts(?=\r?$)/gm);
               if (segments?.length && segments[segments.length - 1] !== bufferedSegment) return "ok";
+              // Poll just the stale tail sooner during the short recovery.
+              wait = 350 + Math.random() * 150;
             } else {
               if (res.status === 403) return "forbidden";
               if (res.status !== 503) return "gone";

@@ -42,7 +42,7 @@ describe("a person decides", () => {
   test("letting a device back in is written down with who and why", () => {
     holds.hold(on, office, bad(1)); now += 5 * 60_000;
     expect(holds.decide(mac(1), "release", "sam", "Cleaned it")).toBe(true);
-    expect(state).toMatchObject({ isolated: [], cleared: { [mac(1)]: now }, decided: [{ by: "sam", decision: "release", note: "Cleaned it", held: 5 * 60_000 }] });
+    expect(state).toMatchObject({ isolated: [], cleared: { [mac(1)]: now }, decided: [{ by: "sam", decision: "release", note: "Cleaned it", held: 5 * 60_000 }, { by:"Aurora", decision:"contain" }] });
     expect(holds.decide(mac(1), "release", "sam", "")).toBe(false);
   });
   test("keeping it cut off turns an hour into for good", () => {

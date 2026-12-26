@@ -18,18 +18,17 @@ export interface Hold {
 }
 export interface Newcomer { mac: string; network: string; ip: string | null; at: number; last: number }
 export interface Ban { ip: string; until: number; times: number; at: number; reason: string }
-export interface Decided { at: number; by: string; decision: Decision | "admit" | "refuse"; mac: string; reason: string; network: string | null; note: string; held: number }
+export interface Decided { at: number; by: string; decision: Decision | "admit" | "refuse" | "contain" | "expired"; mac: string; reason: string; network: string | null; note: string; held: number }
 
 /** Networks where a device may be cut off or made to wait. Never the one kept for managing the gateway. */
 export const holdable = (n: Network) => n.role !== "MGMT";
 /** Guests come and go all day, so their network never waits for approval. */
 export const approvable = (n: Network) => holdable(n) && n.role !== "HOTSPOT";
 
-export interface HoldState { isolated: Hold[]; admitted: string[]; waiting: Newcomer[]; banned: Ban[]; cleared: Record<string, number>; decided: Decided[] }
+export interface HoldState { automatic?: { at:number; cause:string }[]; isolated: Hold[]; admitted: string[]; waiting: Newcomer[]; banned: Ban[]; cleared: Record<string, number>; decided: Decided[] }
 
 /** Who is cut off, who waits at the door, and what people decided. Changes the state it is given and touches nothing else. */
 export class Holds {
-  private automatic: { at: number; cause: string }[] = [];
   /** Set when a limit stopped an automatic hold, so staff can see the platform stepped back. */
   paused: { at: number; reason: string } | null = null;
   constructor(private readonly state: () => HoldState, private readonly now: () => number) {}
@@ -39,18 +38,28 @@ export class Holds {
   hold(policy: Policy, network: Network | undefined, d: { mac: string; ip: string | null; reason: string; signal: Signal; cause: string }): boolean {
     const now = this.now(), state = this.state();
     if (!policy.autoIsolate || !network || !holdable(network) || policy.respond.never.includes(d.mac) || this.held(d.mac)) return false;
-    this.automatic = this.automatic.filter((a) => now - a.at < DAY);
-    if (this.automatic.filter((a) => now - a.at < HOUR).length >= PER_HOUR || this.automatic.filter((a) => a.cause === d.cause).length >= SAME_CAUSE) {
+    // Persist the circuit breaker, including releases. A service restart
+    // during an incident must not grant a second isolation budget.
+    state.automatic = (state.automatic ?? state.isolated.filter(d => d.by === "automatic")
+      .map(({ at, cause }) => ({ at, cause }))).filter(a => now - a.at < DAY);
+    if (state.automatic.filter((a) => now - a.at < HOUR).length >= PER_HOUR || state.automatic.filter((a) => a.cause === d.cause).length >= SAME_CAUSE) {
       this.paused = { at: now, reason: d.reason };
       return false;
     }
-    this.automatic.push({ at: now, cause: d.cause });
+    state.automatic.push({ at: now, cause: d.cause });
     const review = policy.respond[network.role === "HOTSPOT" ? "guests" : "hotel"] === "review";
+    this.log({ by:"Aurora", decision:"contain", mac:d.mac, reason:d.reason, network:network.id,
+      note:review ? "Awaiting staff review" : "One hour", held:0 });
     state.isolated.push({ ...d, by: "automatic", at: now, network: network.id, until: review ? null : now + HOUR });
     return true;
   }
   expire() {
     const now = this.now(), state = this.state(), before = state.isolated.length;
+    for (const d of state.isolated) {
+      if (d.until === null || d.until > now) continue;
+      this.log({by:"Aurora", decision:"expired", mac:d.mac, reason:d.reason, network:d.network, note:"Timer elapsed", held:d.until-d.at});
+      state.cleared[d.mac] = d.until;
+    }
     state.isolated = state.isolated.filter((d) => d.until === null || d.until > now);
     if (this.paused && now - this.paused.at > DAY) this.paused = null;
     state.waiting = state.waiting.filter((w) => now - w.last < DAY);

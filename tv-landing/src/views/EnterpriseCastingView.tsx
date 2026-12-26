@@ -14,6 +14,7 @@ type Props = {
   pairingUrl: string;
   pairingCode?: string | null;
   preview?: boolean;
+  vacant?: boolean;
   pairingLoading: boolean;
   expiresAt?: string;
   pairingFailed?: boolean;
@@ -30,6 +31,7 @@ export function EnterpriseCastingView({
   pairingUrl,
   pairingCode,
   preview,
+  vacant,
   pairingLoading,
   expiresAt,
   pairingFailed,
@@ -53,7 +55,7 @@ export function EnterpriseCastingView({
   const hasQr = sorted.some((step) => step.iconType === "qr");
   const expiry = Date.parse(expiresAt ?? "");
   const seconds = Math.ceil((expiry - Math.max(now, Date.now())) / 1000);
-  const valid = !preview && hasQr && !pairingLoading && !pairingFailed && pairingUrl && seconds > 0;
+  const valid = !vacant && !preview && hasQr && !pairingLoading && !pairingFailed && pairingUrl && seconds > 0;
   const zoomed = !!valid && large;
   const canReset = !!(valid && expiresAt && resetCasting && !zoomed);
   const dialog = !!confirming && (busy || (canReset && confirming === expiresAt));
@@ -263,7 +265,7 @@ export function EnterpriseCastingView({
         ) : (
           <div className="cast-placeholder" role="status">
             <CastBrandIcon size={60} />
-            {hasQr
+            {vacant ? "Casting opens at check-in" : hasQr
               ? preview
                 ? "Room code hidden in preview"
                 : pairingFailed

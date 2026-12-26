@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setUnlock, unlockHeader } from "../utils/liveUnlock";
 import { useRoomState } from "../guest/useRoomState";
 
 let gets = 0;
@@ -17,7 +18,7 @@ beforeEach(() => {
       wakeUp: null, survey: null, requests: open ? [{ id: "r1", title: "Towels", createdAt: new Date().toISOString(), doneAt: null, source: "tv" }] : [] }));
   }));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 function Reader({ name }: { name: string }) {
   const { state, act: send } = useRoomState();
@@ -44,6 +45,10 @@ it("resets the guest screen on checkout and a new stay, never on a transient pol
   const poll = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   await poll(0);
   expect(screen.getByText("v0")).toBeTruthy();
+  window.history.replaceState(null, "", "?view=iptv&room=204&channel=late&tv=panel");
+  sessionStorage.setItem("live.sound", "fra");
+  setUnlock("prior");
+  expect(unlockHeader()["X-Room-Stay"]).toBe("s1");
   vi.mocked(fetch).mockRejectedValueOnce(Error()).mockResolvedValueOnce(new Response(JSON.stringify({
     room: "204", now: new Date().toISOString(), occupied: false, stay: null,
   })));
@@ -51,6 +56,9 @@ it("resets the guest screen on checkout and a new stay, never on a transient pol
   expect(screen.getByText("v0")).toBeTruthy();
   await poll(20000);
   expect(screen.getByText("v1")).toBeTruthy();
+  expect(window.location.search).toBe("?view=tv&room=204&tv=panel");
+  expect(sessionStorage.getItem("live.sound")).toBeNull();
+  expect(unlockHeader()).toEqual({"X-Room-TV":"tok"});
   await poll(20000);
   expect(screen.getByText("v2")).toBeTruthy();
   vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }))

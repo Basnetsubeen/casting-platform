@@ -187,18 +187,38 @@ describe("hls tuner", () => {
     const hidden = vi.spyOn(document,"hidden","get").mockReturnValue(true);
     await vi.advanceTimersByTimeAsync(12_000);
     hidden.mockReturnValue(false);
-    await vi.advanceTimersByTimeAsync(9_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(ticket).toHaveBeenCalledTimes(1);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
+    frames[1](); // a late callback from the original request is insufficient
     await vi.advanceTimersByTimeAsync(1_000);
     expect(ticket).toHaveBeenCalledTimes(2);
     expect(cancel).toHaveBeenCalledWith(2);
     v.dispatchEvent(new Event("playing"));
-    frames[1](); // late response to the cancelled probe
+    frames[2](); // late response to the cancelled probe
     await vi.advanceTimersByTimeAsync(10_100);
     expect(seen).toEqual([{type:"playing",source:"channel",traceId},{type:"failed",reason:"no_signal",source:"channel"}]);
     t.stop();
   });
+  it("gives a dropped callback a second chance before replacing the stream", async () => {
+    const callbacks: Array<() => void> = [];
+    const ticket = vi.fn().mockResolvedValue({url:"/one",kind:"TV"});
+    const {t,seen}=setup(ticket);
+    t.tune("channel");
+    const v=document.querySelector("video")!;
+    Object.defineProperty(v,"currentTime",{get:()=>Date.now()/1000});
+    Object.defineProperty(v,"requestVideoFrameCallback",{value:(cb:()=>void)=>callbacks.push(cb)});
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    callbacks[0]();
+    await vi.advanceTimersByTimeAsync(3000);
+    callbacks[2]();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ticket).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveLength(1);
+    t.stop();
+  });
+
   it("refreshes a silent TV startup once and preserves its receipt", async () => {
     const fetchTicket = vi.fn(async () => ({url:"http://b/live/x/index.m3u8",traceId:"receipt",recovery:true}));
     const { t, seen } = setup(fetchTicket);

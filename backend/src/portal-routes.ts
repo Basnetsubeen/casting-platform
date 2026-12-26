@@ -34,6 +34,7 @@ const signinBody = z.discriminatedUnion("method", [
 
 declare module "fastify" {
   interface FastifyInstance {
+    iptvEnded?: (room: string) => void;
     /** Closes whatever is cast in a room. Unset where there is no device manager. */
     castEnded?: (room: string) => Promise<unknown>;
   }
@@ -47,6 +48,7 @@ const FAIL_WINDOW_MS = 10 * 60_000;
 
 /** Checkout: close what the guest left on the TV, and revoke the room's sign-in code so the reconciler disconnects its devices. */
 export async function endRoomStay(app: FastifyInstance, roomNumber: string): Promise<void> {
+  app.iptvEnded?.(roomNumber);
   // A Chromecast that can't be reached must not hold up a checkout.
   void app.castEnded?.(roomNumber).catch((error: unknown) => app.log.warn({ error }, "The TV of a room that checked out could not be cleared"));
   const codes = await app.wifi.roomCodes(roomNumber);
