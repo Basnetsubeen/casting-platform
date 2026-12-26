@@ -1,4 +1,5 @@
 import { gateway, gatewayStatus } from "./gateway.js";
+import { ruleProblem, ruleAdvice } from "./inspection.js";
 import { securitySample, securityFindings } from "./security.js";
 import { resources, type Resources } from "./quality.js";
 import { existsSync } from "node:fs";
@@ -125,6 +126,8 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       if (state === "starting") return row("unknown", "Starting");
       if (state === "down") return row("down", "Traffic inspection has stopped. Open Configuration, Security.");
       if (infected) return row("warning", `${infected} ${infected === 1 ? "device" : "devices"} contacted a harmful address in the last hour. Open Configuration, Security.`);
+      const issue = ruleProblem(data, now);
+      if (issue) return row("warning", ruleAdvice[issue] + " Review updates in Configuration, Security.");
       if (error || rules.error) return row("warning", "Rules could not be updated. Open Configuration, Security.");
     }
     if (e.name === "device-status") {

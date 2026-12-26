@@ -9,13 +9,14 @@ import type { ChannelViewing } from "./viewing.js";
 const target = z.object({ traceId: z.string().uuid().optional(), channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
 const reason = z.enum(["tune_failed", "no_signal"]);
 const schema = z.discriminatedUnion("event", [
-  target.extend({ event: z.literal("started") }).strict(),
+  target.extend({ event: z.literal("started"), retried:z.literal(true).optional() }).strict(),
+  target.extend({ event: z.literal("cancelled"), traceId:z.string().uuid() }).strict(),
   target.extend({ event: z.literal("source_error"), reason }).strict(),
   target.extend({ event: z.literal("fallback"), reason }).strict(),
   target.extend({ event: z.literal("unavailable"), reason }).strict(),
   target.extend({ event: z.literal("watching") }).strict(),
 ]);
-type Report = Exclude<z.infer<typeof schema>, { event: "watching" }>;
+type Report = Exclude<z.infer<typeof schema>, { event: "watching" | "cancelled" }>;
 type Sample = { at: number; report: Report };
 type Summary = {
   starts: number;
@@ -111,6 +112,10 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     if (!channel?.isActive || (parsed.data.source === "backup" && !channel.backupSource)) {
       return reply.notFound("Channel is unavailable");
     }
+    if (parsed.data.event==="cancelled") {
+      app.experience?.cancel("iptv",JSON.stringify([parsed.data.channelId,req.ip,parsed.data.traceId]));
+      return reply.code(204).send();
+    }
     if (parsed.data.event === "watching") {
       viewing?.watching(parsed.data.channelId, req.ip);
       return reply.code(204).send();
@@ -118,7 +123,9 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     if (parsed.data.event === "started") viewing?.started(parsed.data.channelId);
     const {traceId,...report}=parsed.data;
     if (traceId && (report.event==="started" || report.event==="unavailable")) {
-      app.experience?.finish("iptv",JSON.stringify([report.channelId,req.ip,traceId]),report.event==="started");
+      const key=JSON.stringify([report.channelId,req.ip,traceId]);
+      if(report.event==="started" && report.retried) app.experience?.markRetried("iptv",key);
+      app.experience?.finish("iptv",key,report.event==="started");
     }
     diagnostics.record(report);
     return reply.code(204).send();

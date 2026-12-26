@@ -20,6 +20,9 @@ const thresholds = [
   ["slowPercent", "Slow confirmations (%)", 1, 100],
   ["baselineMinimum", "Prior 24 h minimum", 10, 100000],
   ["dropPoints", "Drop (percentage points)", 1, 100],
+  ["minimumTimeouts", "Minimum timeouts", 1, 1000],
+  ["timeoutPercent", "Timeout rate (%)", 1, 100],
+  ["launchTimeoutPercent", "App launch timeout rate (%)", 1, 100],
 ] as const;
 type Limits = Record<(typeof thresholds)[number][0], number>;
 type Policy = Limits & {
@@ -221,7 +224,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
           together.
         </p>
         <div className={css.fields}>
-          {thresholds.map(([k, title, min, max]) => (
+          {thresholds.slice(0, 6).map(([k, title, min, max]) => (
             <label key={k}>
               {title}
               <input name={k} type="number" min={min} max={max} required defaultValue={s[k]} />
@@ -232,6 +235,18 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
           The drop rule uses the minimum failure count and compares confirmation rates with the preceding 24
           full hours.
         </p>
+        <h3>Missing confirmations</h3>
+        <p>Count requests that pass their deadline. Both the minimum and the rate must be reached.
+          Choosing an app after pairing is optional, so it has a separate rate.
+          These alerts use the escalation delay and never trigger a device restart.</p>
+        <div className={css.fields}>
+          {thresholds.slice(6).map(([k, title, min, max]) => (
+            <label key={k}>
+              {title}
+              <input name={k} type="number" min={min} max={max} required defaultValue={s[k]} />
+            </label>
+          ))}
+        </div>
         <h3>Hotel reporting</h3>
         <div className={css.fields}>
           <label>

@@ -16,13 +16,14 @@ const path = z
     failed: count,
     pending: count,
     unconfirmed: count,
+    timedOut: count.optional(),
     slow: count,
     recovered: count,
     retried: count,
     restored: count,
     p95: z.number().int().min(0).max(300000).nullable(),
   })
-  .refine((p) => p.recovered <= p.confirmed && p.slow <= p.confirmed && p.restored <= p.retried);
+  .refine((p) => (p.timedOut ?? 0) <= p.unconfirmed && p.recovered <= p.confirmed && p.slow <= p.confirmed && p.restored <= p.retried);
 export const summary = z.strictObject({
   at: stamp,
   simulated: z.literal(true).optional(),
@@ -37,7 +38,7 @@ const event = z.strictObject({
   path: service,
   at: stamp,
   room: z.string().min(1).max(128).nullable(),
-  result: z.enum(["failed", "recovered", "unconfirmed", "slow"]),
+  result: z.enum(["failed", "recovered", "unconfirmed", "timedOut", "slow"]),
 });
 const events = z.array(event).max(250);
 export type JourneyEvent = z.infer<typeof event>;
@@ -45,7 +46,10 @@ export const journeyReport = summary.extend({ events }).superRefine((s, ctx) => 
   const counts = new Map(s.paths.map((p) => [p.id, { ...p }]));
   for (const e of s.events) {
     const p = counts.get(e.path);
-    if (!p || e.at > s.at || e.at <= s.at - 900000 || --p[e.result] < 0) {
+    if (!p || e.at > s.at || e.at <= s.at - 900000 ||
+        (e.result === "timedOut"
+          ? p.timedOut === undefined || --p.timedOut < 0 || --p.unconfirmed < 0
+          : --p[e.result] < 0)) {
       ctx.addIssue({ code: "custom", message: "Invalid journey evidence" });
       break;
     }
@@ -57,7 +61,7 @@ export const journeySearch = z.strictObject({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   source: z.enum(["all", "live", "simulated"]).default("all"),
   service: z.enum(["all", ...services]).default("all"),
-  filter: z.enum(["all", "failed", "slow", "unconfirmed", "recovered", "missing"]).default("all"),
+  filter: z.enum(["all", "failed", "slow", "unconfirmed", "timedOut", "recovered", "missing"]).default("all"),
 });
 type Hotel = {
   id: string;
@@ -98,12 +102,13 @@ export function compareJourneys(hotels: Hotel[], input: z.infer<typeof journeySe
       confirmed: 0,
       recovered: 0,
       unconfirmed: 0,
+      timedOut: 0,
       slow: 0,
       pending: 0,
       retried: 0,
       restored: 0,
     };
-    for (const p of paths ?? []) for (const k of Object.keys(n) as (keyof typeof n)[]) n[k] += p[k];
+    for (const p of paths ?? []) for (const k of Object.keys(n) as (keyof typeof n)[]) n[k] += p[k] ?? 0;
     if (input.filter === "missing" ? observed : input.filter !== "all" && !n[input.filter]) continue;
     if (observed) reporting++;
     if (sample?.simulated) simulated++;
@@ -126,6 +131,7 @@ export function compareJourneys(hotels: Hotel[], input: z.infer<typeof journeySe
   rows.sort(
     (a, b) =>
       b.failed - a.failed ||
+      b.timedOut - a.timedOut ||
       b.unconfirmed - a.unconfirmed ||
       b.slow - a.slow ||
       b.recovered - a.recovered ||

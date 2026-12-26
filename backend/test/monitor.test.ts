@@ -224,6 +224,12 @@ it("reports traffic inspection without naming devices, and never calls it health
     expect((await sample({ state: "running" })).services[0].state).toBe("up");
     expect((await sample({ infected: 2 })).services[0]).toMatchObject({ state: "warning", detail: expect.stringContaining("2 devices") });
     expect((await sample({ infected: 0, rules: { error: "Update failed" } })).services[0].state).toBe("warning");
+    const rules = {count: 25000, updated: Date.now(), error: null};
+    expect((await sample({policy:{threats:"off"}, standard:{threats:"block"}, rules})).services[0].state).toBe("up");
+    for (const patch of [{count:0},{updated:null},{updated:Date.now()+180000},{updated:Date.now()-49*3600000}]) {
+      expect((await sample({rules:{...rules,...patch}})).services[0].state).toBe("warning");
+    }
+    expect((await sample({standard:{threats:"off"}})).services[0].state).toBe("up");
     expect((await sample({ state: "down" })).services[0].state).toBe("down");
   } finally { server.closeAllConnections(); server.close(); }
 });

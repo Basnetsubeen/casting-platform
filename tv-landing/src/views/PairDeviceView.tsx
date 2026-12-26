@@ -20,6 +20,7 @@ type Connected = {
   proxyToken: string;
   expiresAt?: string;
   websiteUrl?: string | null;
+  recovery?: boolean;
   device: string;
 };
 
@@ -113,12 +114,13 @@ export function PairDeviceView() {
       const timeout = window.setTimeout(() => request.abort(), PAIR_TIMEOUT_MS);
       try {
         const res = await fetch(
-          CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId),
+          CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId) + (attempt ? "?retry=1" : ""),
           { cache: "no-store", redirect: "error", signal: request.signal, headers: {
             Authorization: "Bearer " + session.proxyToken, "x-guest-device-id": session.device,
           } });
         if (pending !== request) return;
         if ([401, 403, 410].includes(res.status)) return expire();
+        if (res.status >= 400 && res.status < 500 && res.status !== 408) return setCheck("failed");
         if (!res.ok) throw Error();
         const mapping = await res.json();
         if (pending !== request) return;
@@ -133,7 +135,15 @@ export function PairDeviceView() {
         if (attempt < 2) {
           setCheck("checking");
           timer = window.setTimeout(discover, 1500 * 2 ** attempt++);
-        } else setCheck("failed");
+        } else {
+          setCheck("failed");
+          // A silent proxy may outlast the quick retries. Keep the manual
+          // button visible and retry only discovery while this session is live.
+          if (session.recovery && attempt < 5) {
+            const delay=20_000 * 2 ** (attempt++ - 2);
+            timer=window.setTimeout(discover,delay + Math.random()*4000);
+          }
+        }
       } finally {
         window.clearTimeout(timeout);
         if (pending === request) pending = undefined;

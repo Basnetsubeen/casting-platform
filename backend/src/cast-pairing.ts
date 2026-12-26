@@ -22,7 +22,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
   rotateCodeByRoomNumber: (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
   gate?: CastGate; tell?: (ip: string, what: "codes") => void;
 }) {
-  type SessionRequest = FastifyRequest<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string } }>;
+  type SessionRequest = FastifyRequest<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string; retry?:string } }>;
   function proof(req: SessionRequest) {
     const { guestSessionId } = req.params;
     const device = req.query.guestDeviceId ?? req.headers["x-guest-device-id"];
@@ -49,6 +49,8 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
         room: { roomNumber: claim.roomNumber, stayId: claim.stay, chromecastIp: claim.receiver } },
       data: { status: "TERMINATED", endedAt: new Date() },
     });
+    app.experience?.cancel("cast",guestSessionId);
+    app.experience?.cancel("launch",guestSessionId);
     return reply.code(204).send();
   });
 
@@ -64,9 +66,16 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       if (!session || session.status !== "ACTIVE" || session.expiresAt.getTime() <= Date.now() ||
           session.guestDeviceId !== device || !session.room.isActive || session.room.stayId !== claim.stay ||
           session.room.roomNumber !== claim.roomNumber || session.room.chromecastIp !== claim.receiver)
+      {
+        app.experience?.cancel("cast",guestSessionId);
+        app.experience?.cancel("launch",guestSessionId);
         return reply.unauthorized("Session expired or invalid");
+      }
       const mapping = { roomNumber: session.room.roomNumber, chromecastIp: session.room.chromecastIp };
-      if (path.endsWith("/authorize-proxy")) app.experience?.finish("cast",guestSessionId);
+      if (path.endsWith("/authorize-proxy")) {
+        if (req.query.retry==="1") app.experience?.markRetried("cast",guestSessionId);
+        app.experience?.finish("cast",guestSessionId);
+      }
       return path.endsWith("/authorize-proxy") ? { authorized: true, ...mapping, expiresAt: session.expiresAt }
         : { guestSessionId, guestDeviceId: device, ...mapping };
     });
@@ -159,6 +168,6 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
     app.experience?.begin("launch",guestSessionId,undefined,roomNumber);
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
-      proxyToken, roomNumber, chromecastIp: room.chromecastIp, expiresAt, websiteUrl: await hotelWebsite(db) });
+      proxyToken, roomNumber, recovery: app.experience?.canRetry(), chromecastIp: room.chromecastIp, expiresAt, websiteUrl: await hotelWebsite(db) });
   });
 }

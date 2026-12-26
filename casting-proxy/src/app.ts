@@ -36,9 +36,10 @@ export function createProxy(options: {
     return { ok: true };
   });
 
-  async function resolve(proof: Proof) {
+  async function resolve(proof: Proof, retried=false) {
     const url = new URL("/api/sessions/" + proof.session + "/authorize-proxy", options.backendUrl);
     url.searchParams.set("guestDeviceId", proof.device);
+    if(retried) url.searchParams.set("retry","1");
     const res = await (options.request ?? fetch)(url, {
       headers: { Authorization: proof.authorization }, redirect: "error", signal: AbortSignal.timeout(10000),
     });
@@ -70,7 +71,7 @@ export function createProxy(options: {
       return reply.code(401).send({ error: "Missing or invalid credentials" });
     try {
       const proof = { session, device, authorization };
-      const mapping = await resolve(proof);
+      const mapping = await resolve(proof,(req.query as {retry?:string}).retry==="1");
       if (!mapping) return reply.code(401).send({ error: "Pairing expired or no longer active" });
       if (options.isolatedRoom === mapping.roomNumber) {
         last = proof;

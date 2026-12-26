@@ -172,3 +172,15 @@ it.each([null, "javascript:alert(1)", "http://plain.example.com"])("stays put wh
   expect(screen.queryByText("Open hotel website")).toBeNull();
   done();
 });
+
+it("recovers discovery after a longer outage without pairing twice", async () => {
+  const api = vi.fn().mockResolvedValueOnce(json({...packet, recovery:true}))
+    .mockRejectedValueOnce(Error()).mockRejectedValueOnce(Error()).mockRejectedValueOnce(Error())
+    .mockResolvedValueOnce(json(packet));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  await advance(31000);
+  expect(screen.getByText("Ready to cast")).toBeTruthy();
+  expect(api.mock.calls.filter(c => c[1]?.method === "POST")).toHaveLength(1);
+  expect(api.mock.calls[4][0]).toContain("?retry=1");
+});

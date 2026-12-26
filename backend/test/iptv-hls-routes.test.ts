@@ -80,7 +80,11 @@ it("confirms a recovered tune only on one matching player receipt, bound to addr
   const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="iptv");
   hls.start.mockResolvedValueOnce("down");
   const watch=()=>app.inject({method:"POST",url:"/api/iptv/watch?measure=1",remoteAddress:TV_IP,payload:{channelId:"c1"}});
-  const {traceId}= (await watch()).json();
+  const { traceId, recovery }= (await watch()).json();
+  expect(recovery).toBe(true);
+  const cancel=(remoteAddress:string)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
+    payload:{event:"cancelled",channelId:"c1",source:"primary",traceId}});
+  await cancel("10.20.0.6");
   expect(traceId).toBeTruthy();
   expect(stats()).toMatchObject({pending:1,confirmed:0,restored:1});
   const play=(remoteAddress=TV_IP,channelId="c1",id=traceId)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
@@ -95,6 +99,10 @@ it("confirms a recovered tune only on one matching player receipt, bound to addr
   hls.start.mockResolvedValueOnce("no-interface");
   expect((await watch()).statusCode).toBe(503);
   expect(stats()).toMatchObject({failed:1,retried:1});
+  const next=(await watch()).json();
+  expect((await app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress:TV_IP,
+    payload:{event:"cancelled",channelId:"c1",source:"primary",traceId:next.traceId}})).statusCode).toBe(204);
+  expect(stats()).toMatchObject({confirmed:1,pending:0,failed:1,unconfirmed:0});
 });
 it("attributes HLS trouble only via an enrolled TV token",async()=>{
   const x=app.experience=new Experience();

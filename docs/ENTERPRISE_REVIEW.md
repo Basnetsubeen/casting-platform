@@ -2,6 +2,8 @@
 
 **Release recommendation**  Keep this build in local validation. Before inviting hotel guests, demonstrate receiver cleanup with two physical rooms and confirm that a newly published screen is actually showing on each target TV. The gateway can switch upstream paths independently of the 30-second staff monitor. A passing service check alone cannot prove what a guest can see or hear.
 
+The [guest reliability follow-up](REFERENCE_REVIEW.md) covers thirteen reference recordings, the local test results and the remaining checks on hotel equipment.
+
 The comparison uses public product documentation and Aurora's tracked code. It assesses specific capabilities. Vendor uptime, size and latency were not independently tested. The [previous walkthrough notes](PRODUCT_REVIEW.md) cover the supplied ElevenOS reference recording, including branded portals, hierarchy, network policies and reports.
 
 ## What the local hotel reported

@@ -26,6 +26,12 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
 
   // Head office's rules are enforced already. Say so, or staff can't tell why something is blocked.
   const asked = status.standard, one = view === "apps" && network ? asked?.[network.role === "HOTSPOT" ? "guests" : "hotel"] : null;
+  const checking = status.policy.threats !== "off" || (asked && asked.threats !== "off");
+  const age = status.rules.updated && Date.now() - status.rules.updated;
+  const issue = status.state !== "running" || !checking ? null
+    : !status.rules.count || !status.rules.updated || age == null ? "Threat rules or their update time are missing. Check the update connection."
+    : age < -60_000 ? "The update time is in the future. Check the appliance clock."
+    : age > 48 * 3_600_000 ? "Threat rules are over 48 hours old. Check updates before relying on inspection." : null;
   const extra = one ? [...one.apps.map(appName), ...(one.categories ?? []).map((c) => appName("in-" + c)), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
   return <>
     {view === "threats" && asked && asked.threats !== "off" && <p className="notice">Head office asks for at least “{asked.threats === "block" ? "Block" : "Report only"}”. A weaker choice here has no effect.</p>}
@@ -34,7 +40,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
       <div className="panel-head">
         <div><h2 className="panel-title">Inspection</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Checks traffic between hotel networks and the internet.</div></div>
-        <span className={"status " + STATE[status.state][0]} role="status">{status.applying ? "Applying changes" : STATE[status.state][1]}</span>
+        <span className={"status " + (issue ? "status-degraded" : STATE[status.state][0])} role="status">{status.applying ? "Applying changes" : issue ? "Check threat rules" : STATE[status.state][1]}</span>
       </div>
       <div className={s.body}>
         <Choice label="Harmful traffic" value={policy.threats} options={[["off", "Off"], ["watch", "Report only"], ["block", "Block"]]} onChange={(threats) => edit({ threats })} />
@@ -51,6 +57,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
           <div><dt>Rules updated</dt><dd>{status.rules.updated ? time(status.rules.updated) : "Never"}</dd></div>
           <div><dt>Traffic inspected</dt><dd>{status.traffic?.mbps == null ? "Not measured" : status.traffic.mbps + " Mbps"}</dd></div>
         </dl>
+        {issue && <p role="alert" className="notice notice-error">{issue}</p>}
         {status.rules.error && <p className="notice notice-error" role="alert">{status.rules.error}</p>}
         <div className={s.actions}>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => act(() => call("/api/security/rules/update", "POST"))}>Update rules now</button>

@@ -45,11 +45,13 @@ type Operation = Exclude<Path, "launch">;
 type Evidence = { room?: string; retried?: boolean };
 type Point = Evidence & {
   at: number;
-  result: "ok" | "failed" | "missing" | "restored" | "retryFailed";
+  result: "ok" | "failed" | "missing" | "timeout" | "restored" | "retryFailed";
   ms: number;
 };
 type Pending = Evidence & {
   at: number;
+  checked?: boolean;
+  recheck?: () => Promise<boolean>;
   matches?: (state: string, attributes: Record<string, unknown>) => boolean;
 };
 const windowMs = 900_000;
@@ -68,15 +70,16 @@ class Track {
     this.cursor = (this.cursor + 1) % 12000;
     // Count outcomes at completion. Replaying the rolling window on each
     // heartbeat would inflate the totals. Retry attempts are not journeys.
-    if(result==="ok" || result==="failed" || result==="missing"){
+    if(result==="ok" || result==="failed" || result==="missing" || result==="timeout"){
       const hour=Math.floor(at/3600000)*3600000;
       let row=this.hours.get(hour);
       if(!row){
-        row={hour,service:this.service,confirmed:0,failed:0,slow:0,recovered:0,unconfirmed:0};
+        row={hour,service:this.service,confirmed:0,failed:0,slow:0,recovered:0,unconfirmed:0,timedOut:0};
         this.hours.set(hour,row);
         if(this.hours.size>2)this.hours.delete(Math.min(...this.hours.keys()));
       }
-      if(result==="missing")row.unconfirmed++;
+      if(result==="timeout"){row.unconfirmed++;row.timedOut=(row.timedOut??0)+1;}
+      else if(result==="missing")row.unconfirmed++;
       else if(result==="failed")row.failed++;
       else{
         row.confirmed++;
@@ -84,7 +87,7 @@ class Track {
         if(evidence?.retried)row.recovered++;
       }
     }
-    if (result === "ok" || result === "failed") this.reading++;
+    if (result === "ok" || result === "failed" || result==="timeout") this.reading++;
   }
 }
 
@@ -125,11 +128,12 @@ export class Experience {
       events: sample.events.map((e) => ({ ...e, room: e.room ? (labels.get(e.room) ?? null) : null })),
     };
   }
+  canRetry() {return this.allowed();}
   markRetried(id: Operation, key: string) {
     const entry = this.tracks.get(id)?.pending.get(this.key(key));
     if (entry) entry.retried = true;
   }
-  begin(id: Path, key: string, matches?: Pending["matches"], room?: string | null) {
+  begin(id: Path, key: string, matches?: Pending["matches"], room?: string | null, recheck?:Pending["recheck"]) {
     const track = this.tracks.get(id);
     if (!track) return;
     const digest = this.key(key),
@@ -140,10 +144,11 @@ export class Experience {
         ? track.pending.keys().next().value
         : undefined;
     if (prior) {
-      track.record(at, "missing", 0, track.pending.get(prior));
+      const old=track.pending.get(prior)!;
+      track.record(at, at-old.at>paths[id][2]*1000?"timeout":"missing", 0, old);
       track.pending.delete(prior);
     }
-    track.pending.set(digest, { at, matches, room: room ? this.key(room) : undefined });
+    track.pending.set(digest, { at, matches, recheck, room: room ? this.key(room) : undefined });
   }
   finish(id: Path, key: string, ok = true) {
     const track = this.tracks.get(id);
@@ -152,12 +157,26 @@ export class Experience {
       point = track.pending.get(digest);
     if (!point) return;
     track.pending.delete(digest);
+    if(id==="wifi" && point.checked) point.retried=true;
     const at = this.clock(),
       ms = at - point.at;
-    track.record(at, ms < 0 || ms > paths[id][2] * 1000 ? "missing" : ok ? "ok" : "failed", ms, point);
+    track.record(at, ms < 0 ? "missing" : ms > paths[id][2] * 1000 ? "timeout" : ok ? "ok" : "failed", ms, point);
   }
   cancel(id: Path, key: string) {
     this.tracks.get(id)?.pending.delete(this.key(key));
+  }
+  // An active-session query can race a new sign-in. Retire only receipts
+  // already pending before that query, and only after it succeeds.
+  wifiSnapshot() {
+    const pending = this.tracks.get("wifi")!.pending;
+    if (!pending.size) return;
+    const before = new Map(pending);
+    return (active: { id: string }[]) => {
+      for (const session of active) before.delete(this.key(session.id));
+      for (const [key, point] of before) {
+        if (pending.get(key) === point) pending.delete(key);
+      }
+    };
   }
   // Capture identity before issuing the GET. A late read must never verify
   // a later command even when the two requested the same value.
@@ -169,9 +188,43 @@ export class Experience {
     if (!before?.matches) return;
     return (state: string, attributes: Record<string, unknown>, retried = false) => {
       if (pending.get(digest) !== before) return;
-      if (retried) before.retried = true;
-      if (before.matches!(state, attributes)) this.finish("room", key);
+      if (before.matches!(state, attributes)) {
+        if (retried) before.retried = true;
+        this.finish("room", key);
+        return true;
+      }
+      return false;
     };
+  }
+  // One local batch per path and cooldown. No operation is replayed and
+  // regular confirmations arriving during the wait remove their own work.
+  async recoverSilent(syncWifi?: () => Promise<boolean>) {
+    const now=this.clock();
+    const due=(id:"wifi"|"room")=>{
+      const items=[];
+      for (const [key,p] of this.tracks.get(id)!.pending) {
+        if(now-p.at<15000) break;
+        if(p.checked || p.retried || now-p.at>paths[id][2]*1000-4000 || (id==="room" && !p.recheck)) continue;
+        items.push({key,p});
+        if(id==="room" && items.length===8) break;
+      }
+      return items;
+    };
+    const wifi=due("wifi"),room=due("room");
+    await Promise.all([
+      syncWifi && wifi.length && this.retry("wifi",async()=>{
+        for(const {p} of wifi) p.checked=true;
+        return syncWifi();
+      }),
+      room.length && this.retry("room",async()=>{
+        const results=await Promise.all(room.map(async({key,p})=>{
+          if(this.tracks.get("room")!.pending.get(key)!==p)return true;
+          p.checked=true;
+          return p.recheck!();
+        }));
+        return results.every(Boolean);
+      })
+    ]);
   }
   async retry(id: Operation, work: () => Promise<boolean>) {
     const track = this.tracks.get(id)!;
@@ -211,11 +264,12 @@ export class Experience {
         const expires = point.at + seconds * 1000;
         if (now <= expires && point.at <= now) continue;
         t.pending.delete(key);
-        t.record(Math.min(now, expires), "missing", 0, point);
+        t.record(Math.min(now, expires), now>expires?"timeout":"missing", 0, point);
       }
       const times: number[] = [];
       let recovered = 0;
       let failed = 0,
+        timedOut = 0,
         unconfirmed = 0,
         retried = 0,
         restored = 0;
@@ -223,8 +277,8 @@ export class Experience {
       for (const p of t.points) {
         if (p.at <= now - windowMs || p.at > now) continue;
         const event = { at: p.at, room: p.room ?? null, path: id };
-        if (p.result === "failed" || p.result === "missing")
-          evidence.push({ ...event, result: p.result === "failed" ? "failed" : "unconfirmed" });
+        if (p.result === "failed" || p.result === "missing" || p.result === "timeout")
+          evidence.push({ ...event, result: p.result === "failed" ? "failed" : p.result === "timeout" ? "timedOut" : "unconfirmed" });
         if (p.result === "ok") {
           times.push(p.ms);
           if (p.retried) {
@@ -233,6 +287,7 @@ export class Experience {
           }
           if (p.ms >= slowLimit) evidence.push({ ...event, result: "slow" });
         } else if (p.result === "failed") failed++;
+        else if (p.result === "timeout") {timedOut++;unconfirmed++;}
         else if (p.result === "missing") unconfirmed++;
         else {
           retried++;
@@ -249,6 +304,8 @@ export class Experience {
       const issue =
         failed >= 3 && failed >= total * 0.1
           ? "Repeated failures"
+          : timedOut>=3 && timedOut*100>=(total+timedOut)*(id==="launch"?80:25)
+            ? "Missing confirmations"
           : confirmed >= 10 && slow >= confirmed * 0.25
             ? "Slow confirmations"
             : undefined;
@@ -279,19 +336,19 @@ export class Experience {
                 ? local.detail + ". "
                 : "") +
             guide;
-      if (!total) snapshot.skipped.push(key);
+      if (!total && !issue) snapshot.skipped.push(key);
       else (snapshot.readings ??= new Map()).set(key, reading);
       if (issue) {
         snapshot.conditions.push({
           key,
-          reading,
+          reading: issue==="Missing confirmations" ? reading+":"+Math.floor(now/30000) : reading,
           kind: "service",
           page: "monitor",
           severity: "warning",
           title: name + " · " + issue,
-          detail: failed + " failed, " + slow + " slow of " + total + " observed outcomes. " + advice,
+          detail: issue==="Missing confirmations" ? timedOut+" of "+(total+timedOut)+" journeys exceeded "+seconds+" seconds. "+advice : failed + " failed, " + slow + " slow of " + total + " observed outcomes. " + advice,
         });
-        if (local?.state === "up") {
+        if (issue!=="Missing confirmations" && local?.state === "up") {
           local.state = "warning";
           local.detail = name + " · " + issue + ". " + guide;
         }
@@ -316,6 +373,7 @@ export class Experience {
         failed,
         slow,
         pending: t.pending.size,
+        timedOut,
         unconfirmed,
         p95,
         retried,
@@ -330,12 +388,13 @@ export class Experience {
       at: now,
       retryEnabled,
       paths: rows.map(
-        ({ id, confirmed, failed, pending, unconfirmed, slow, recovered, retried, restored, p95 }) => ({
+        ({ id, confirmed, failed, pending, unconfirmed, timedOut, slow, recovered, retried, restored, p95 }) => ({
           id,
           confirmed,
           failed,
           pending,
           unconfirmed,
+          timedOut,
           slow,
           recovered,
           retried,

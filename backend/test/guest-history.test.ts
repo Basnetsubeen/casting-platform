@@ -174,6 +174,20 @@ it.skipIf(!url)(
           },
         ],
       };
+      const silent = {...low,paths:[{...low.paths[0],id:"room" as const,confirmed:0,failed:0,p95:null,unconfirmed:4,timedOut:3}]};
+      const sendSilent = (offset:number) => db.$transaction(tx=>guestDrops(tx,id,{...silent,at:now-offset},silent,new Date(now)));
+      await sendSilent(1000);
+      expect(await db.fleetIncident.count({where:{hotelId:id,service:"guest-room"}})).toBe(0);
+      await sendSilent(50000);
+      await sendSilent(50000);
+      const tickets = await db.fleetIncident.findMany({where:{hotelId:id,service:"guest-room"}});
+      expect(tickets).toHaveLength(1);
+      expect(tickets[0]).toMatchObject({status:"Missing confirmations",attempts:0,escalated:null});
+      const receipts = {run:randomUUID(),rows:[hour-H,hour-2*H].map(hour=>({...zero,service:"room" as const,hour,unconfirmed:4,timedOut:3}))};
+      await saveHours(db,id,false,receipts);
+      await saveHours(db,id,false,receipts);
+      expect((await read("&service=room&source=live")).rows[0].issues).toContainEqual(expect.objectContaining({problem:"timeouts",hours:2}));
+      await db.fleetIncident.deleteMany({where:{hotelId:id,service:"guest-room"}});
       const prior = { ...low, at: now - 50000 };
       await db.$transaction((tx) =>
         guestDrops(tx, id, { ...prior, simulated: true }, { ...low, simulated: true }, new Date(now)),

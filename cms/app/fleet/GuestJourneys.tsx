@@ -31,7 +31,14 @@ const nextSteps = {
   iptv: "Check the stream and player",
   room: "Check controller state",
 };
-const outcomes = { failed: "Failed", recovered: "Auto-recovered", unconfirmed: "Unconfirmed", slow: "Slow" };
+const deadlines = {
+  wifi: "No gateway acceptance in 2 min. Check the access list.",
+  cast: "Discovery unconfirmed after 5 min. Check room mapping and the proxy.",
+  launch: "No app report in 5 min. The guest may have stopped after pairing.",
+  iptv: "No playback receipt in 90 s. Check player and feed health.",
+  room: "No matching state in 1 min. Check controller connectivity.",
+};
+const outcomes = { failed: "Failed", recovered: "Auto-recovered", unconfirmed: "Unconfirmed", timedOut: "Timed out", slow: "Slow" };
 type Service = keyof typeof labels;
 type Result = keyof typeof outcomes;
 type Counts = {
@@ -39,6 +46,7 @@ type Counts = {
   failed: number;
   pending: number;
   unconfirmed: number;
+  timedOut?: number;
   slow: number;
   recovered: number;
   retried: number;
@@ -155,12 +163,21 @@ export function GuestJourneys({ open }: { open: Open }) {
   const hotel = id && data?.key === key ? (data.value as Detail) : undefined;
   const sample = hotel?.sample;
   const selectedPaths = sample?.paths.filter((p) => service === "all" || p.id === service);
-  const rows = sample?.events.filter(
+  const filtered = sample?.events.filter(
     (e) =>
       (service === "all" || e.path === service) &&
-      (filter === "all" || filter === "missing" || filter === e.result) &&
+      (filter === "all" || filter === "missing" || filter === e.result || (filter === "unconfirmed" && e.result === "timedOut")) &&
       (!room.trim() || e.room?.toLowerCase().includes(room.trim().toLowerCase())),
   );
+  // Coalesce simultaneous observations without combining distinct rooms or outcomes.
+  const grouped = new Map<string, NonNullable<typeof filtered>[number] & { count: number }>();
+  for (const event of filtered ?? []) {
+    const key = JSON.stringify([Math.floor(event.at / 1000), event.path, event.room, event.result]);
+    const previous = grouped.get(key);
+    if (previous) previous.count++;
+    else grouped.set(key, { ...event, count: 1 });
+  }
+  const rows = [...grouped.values()];
   const change = (fn: (v: string) => void) => (v: string) => {
     fn(v);
     go(1);
@@ -330,7 +347,7 @@ export function GuestJourneys({ open }: { open: Open }) {
                       {num(r.failed)}
                     </span>
                     <span data-label="Slow">{num(r.slow)}</span>
-                    <span data-label="Unconfirmed">{num(r.unconfirmed)}</span>
+                    <span data-label="Unconfirmed">{num(r.unconfirmed)}{r.timedOut ? <small> · {num(r.timedOut)} timed out</small> : null}</span>
                     <span data-label="Auto-recovered" data-state={r.recovered ? "recovered" : ""}>
                       {num(r.recovered)}
                     </span>
@@ -380,6 +397,7 @@ export function GuestJourneys({ open }: { open: Open }) {
               >
                 <b>{labels[p.id]}</b>
                 <strong>{rate(p)}</strong>
+                {!!p.timedOut && <b data-state="timedOut">{p.timedOut} timed out</b>}
                 <span>
                   {p.confirmed} confirmed, {p.failed} failed
                 </span>
@@ -389,10 +407,8 @@ export function GuestJourneys({ open }: { open: Open }) {
                 <span>
                   P95 {elapsed(p.p95)}, {p.slow} slow
                 </span>
-                <span>
-                  {p.restored} / {p.retried} retries succeeded
-                </span>
-                <b>{p.recovered} auto-recovered</b>
+                {!!p.retried && <span>{p.restored} of {p.retried} service retries succeeded</span>}
+                {!!p.recovered && <b>{p.recovered} auto-recovered</b>}
               </button>
             ))}
           </div>
@@ -401,8 +417,8 @@ export function GuestJourneys({ open }: { open: Open }) {
             <span>Automatic retries {sample.retryEnabled ? "enabled" : "paused"}</span>
           </div>
           <p>
-            Auto-recovered means the same journey was confirmed after a successful retry. An unconfirmed
-            journey has no conclusive feedback. Hotel-level events have no verified room.
+            A timeout means the confirmation deadline passed. An automatic recovery requires a matching
+            confirmation after a retry. Counts group identical observations in the same second.
           </p>
           {sample.events.length === 250 && <p>Showing the most recent 250 observations before filtering.</p>}
           <div className={css.table}>
@@ -411,10 +427,12 @@ export function GuestJourneys({ open }: { open: Open }) {
                 <time>{time(e.at)}</time>
                 <b>{e.room ? "Room " + e.room : "Hotel level"}</b>
                 <span>{labels[e.path]}</span>
-                <b data-state={e.result}>{outcomes[e.result]}</b>
+                <b data-state={e.result}>{outcomes[e.result]}{e.count > 1 && " × " + e.count}</b>
                 <span>
                   {e.result === "recovered"
                     ? milestones[e.path]
+                    : e.result === "timedOut"
+                      ? deadlines[e.path]
                     : e.result === "unconfirmed"
                       ? "No confirmation received"
                       : nextSteps[e.path]}

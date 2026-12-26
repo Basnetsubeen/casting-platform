@@ -19,7 +19,9 @@ services:
       interval: 5s
       retries: 20
   fleet-api:
-    build: ./backend
+    build:
+      context: ./backend
+      target: fleet
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512
@@ -65,11 +67,12 @@ services:
       FLEET_OIDC_GOOGLE_CLIENT_SECRET: ${FLEET_OIDC_GOOGLE_CLIENT_SECRET:-}
       FLEET_OIDC_GOOGLE_DOMAINS: ${FLEET_OIDC_GOOGLE_DOMAINS:-}
       NODE_ENV: production
-    command: sh -c "npx prisma migrate deploy && npm run build && node dist/fleet/server.js"
     ports:
       - "127.0.0.1:4080:4000"
   fleet-console:
-    build: ./cms
+    build:
+      context: ./cms
+      target: fleet
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512
@@ -82,7 +85,6 @@ services:
       TRUST_PROXY: "1"
       NEXT_TELEMETRY_DISABLED: "1"
       NODE_ENV: production
-    command: sh -c "npm run build && npm start"
     ports:
       - "127.0.0.1:3080:3000"
 volumes:

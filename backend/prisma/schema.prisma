@@ -1145,6 +1145,7 @@ model JourneyHour {
   slow Int
   recovered Int
   unconfirmed Int
+  timedOut    Int?
 
   @@id([hotelId, simulated, hour, service, run])
   @@index([hour])

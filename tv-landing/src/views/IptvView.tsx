@@ -327,7 +327,7 @@ export function IptvView({
         if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source))
           return;
         if (e.type === "playing") {
-          reportEvent({ event: "started", traceId: e.traceId, channelId: a.channel.id, source });
+          reportEvent({ event: "started", retried:e.retried, traceId: e.traceId, channelId: a.channel.id, source });
           flashBanner();
           return setPhaseBoth("playing");
         }

@@ -173,6 +173,7 @@
   color: #002375;
   font-weight: 700;
 }
+.view [data-state="timedOut"],
 .view [data-state="unconfirmed"],
 .view [data-state="slow"] {
   color: #925103;

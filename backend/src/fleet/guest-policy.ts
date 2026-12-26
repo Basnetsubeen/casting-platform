@@ -39,6 +39,9 @@ export const hotelRules = z
     enabled: z.boolean(),
     silenceMinutes: z.union([z.literal(0), z.number().int().min(3).max(1440)]).default(defaultSilence),
     failurePercent: pct,
+    minimumTimeouts: z.number().int().min(1).max(1000).default(3),
+    timeoutPercent: pct.default(25),
+    launchTimeoutPercent: pct.default(80),
     minimumFailures: z.number().int().min(1).max(1000),
     slowPercent: pct,
     minimumConfirmed: z.number().int().min(1).max(1000),
@@ -70,6 +73,9 @@ export const defaultRules: HotelRules = {
   silenceMinutes: defaultSilence,
   failurePercent: 5,
   minimumFailures: 3,
+  minimumTimeouts: 3,
+  timeoutPercent: 25,
+  launchTimeoutPercent: 80,
   slowPercent: 25,
   minimumConfirmed: 10,
   dropPoints: 2,
@@ -148,11 +154,12 @@ export async function reportContent(
       slow: number;
       recovered: number;
       unconfirmed: number;
+      timedOut: number | null;
     }[]
   >`
   SELECT service,hour<${new Date(start)} AS prior,count(DISTINCT hour)::int AS hours,sum(confirmed)::float8 AS confirmed,
   sum(failed)::float8 AS failed,sum(slow)::float8 AS slow,sum(recovered)::float8 AS recovered,
-  sum(unconfirmed)::float8 AS unconfirmed
+  sum(unconfirmed)::float8 AS unconfirmed, CASE WHEN count("timedOut")=count(*) THEN sum("timedOut")::float8 END AS "timedOut"
   FROM "JourneyHour" WHERE "hotelId"=${id} AND simulated=${simulated}
   AND hour>=${new Date(start - span * hour)} AND hour<${new Date(end)} GROUP BY 1,2`;
   const rate = (r?: (typeof rows)[number]) =>
@@ -183,7 +190,7 @@ export async function reportContent(
       current.recovered +
       " auto-recovered, " +
       current.unconfirmed +
-      " unconfirmed\n" +
+      " unconfirmed" + (current.timedOut===null ? "" : " (" + current.timedOut + " timed out)") + "\n" +
       current.hours +
       "/" +
       span +

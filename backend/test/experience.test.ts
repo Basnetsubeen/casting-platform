@@ -110,3 +110,41 @@ it("ignores repeated polls as evidence and flags long gateway delays separately 
   expect(first.conditions.map((c) => c.title)).toEqual(["Wi-Fi · Slow confirmations"]);
   expect(first.conditions[0].reading).toBe(second.conditions[0].reading);
 });
+
+it("alerts on deadlines across paths without turning silence into service failures", () => {
+  let now = 3600000;
+  const x = new Experience(() => now, () => true, undefined, true);
+  for (const id of ["wifi","cast","launch","iptv","room"] as const) {
+    for (let i=0; i<4; i++) x.begin(id,String(i));
+    x.cancel(id,"3");
+  }
+  x.begin("room","1");
+  now += 301000;
+  const s = sample();
+  const paths = x.report(s).paths;
+  expect(paths).toHaveLength(5);
+  expect(paths.every(p => p.timedOut === 3 && p.failed === 0 && p.status === "Missing confirmations")).toBe(true);
+  expect(s.conditions).toHaveLength(5);
+  expect(s.services[0].state).toBe("up");
+  expect(x.history(now)?.rows.find(p=>p.service==="room")).toMatchObject({unconfirmed:4,timedOut:3});
+  expect(x.fleet([])?.paths.every(p => p.timedOut === 3)).toBe(true);
+});
+
+it("respects maintenance and limits concurrent silent recovery to one batch", async () => {
+  let now = 1, allowed = false;
+  const x = new Experience(() => now, () => allowed);
+  const read = vi.fn(async () => false), sync = vi.fn(async () => true);
+  for (let i=0; i<100; i++) {
+    x.begin("wifi", String(i));
+    x.begin("room", String(i), () => true, null, read);
+  }
+  now += 16000;
+  await x.recoverSilent(sync);
+  expect(sync).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  allowed = true;
+  await Promise.all([x.recoverSilent(sync),x.recoverSilent(sync)]);
+  expect(read).toHaveBeenCalledTimes(8);
+  expect(sync).toHaveBeenCalledTimes(1);
+  expect(x.report(sample()).paths.every(p=>p.recovered===0)).toBe(true);
+});

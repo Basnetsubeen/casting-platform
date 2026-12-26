@@ -189,6 +189,14 @@ const experience = new Experience(Date.now,
   }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32);
 app.decorate("experience", experience);
 app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log, undefined, experience));
+let guestChecks: NodeJS.Timeout | undefined;
+app.addHook("onReady",async()=>{
+  guestChecks=setInterval(()=>{
+    void experience.recoverSilent(app.reconciler.syncing ? undefined : () => app.reconciler.runChecked())
+      .catch(()=>app.log.warn("Guest confirmation check failed"));
+  },5000).unref();
+});
+app.addHook("onClose",async()=>clearInterval(guestChecks));
 wirePms(app, {
   client: new HttpPmsClient({ socketPath: pmsServiceSocketPath, url: pmsServiceUrl }),
   store: new PrismaPmsStore(prisma),

@@ -32,11 +32,18 @@ describe("gateway report", () => {
   const read = async (s: string) => ({ device, network, security })[s];
 
   it("carries numbers and fixed words only, never addresses, switch names or staff names", async () => {
-    const made = await gatewaySample(read);
+    const made = await gatewaySample(read, () => now);
     expect(made).toMatchObject({ light: "fault", problems: [{ id: "port:port3", level: "fault" }], hours: [{ checks: 30, failed: 1, ms: 20 }],
       uplinks: [{ id: "port1", latencyMs: 10 }], changedAt: 4, inspection: { infected: 1, isolated: 1 } });
     expect(JSON.stringify(made)).not.toMatch(/10\.|aa:bb|Lobby|sam/);
     expect(gateway.safeParse({ ...made, note: "hello" }).success).toBe(false);
+  });
+  it("rejects stale WAN evidence and accounts for centrally enforced threat rules", async () => {
+    const made = await gatewaySample(async s => s === "security" ?
+      {...security, policy:{threats:"off"}, standard:{threats:"block"}, rules:{count:1000,updated:now-49*HOUR}} :
+      read(s), () => now+16000);
+    expect(made).toMatchObject({uplinks:[],wanCheck:"stale",ruleCheck:"stale",inspection:{threats:"block"}});
+    expect(keys(site("a",made))).toEqual(expect.arrayContaining(["wan-check","rule-check"]));
   });
   it("still reports when one service is down, and says nothing when the device can't tell", async () => {
     const without = (name: string) => gatewaySample(async (s) => { if (s === name) throw Error("down"); return read(s); });

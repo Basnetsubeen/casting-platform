@@ -250,6 +250,7 @@ export function startReporter(
     return (inFlight = heartbeat());
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
+  let includeTimeouts = false, includeChecks = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
     includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
@@ -294,19 +295,28 @@ export function startReporter(
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
+      const history = includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined;
+      if (!includeTimeouts) {
+        // Do not mutate the monitor snapshot while negotiating with an older hub.
+        if (journeys) {
+          journeys.paths = journeys.paths.map(({timedOut,...rest})=>rest);
+          journeys.events = journeys.events.map(e => e.result === "timedOut" ? {...e, result:"unconfirmed"} : e);
+        }
+        if (history) history.rows = history.rows.map(({timedOut,...rest})=>rest);
+      }
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
         security,
-        gateway: gate,
+        gateway: !gate || includeChecks ? gate : { ...gate, wanCheck: undefined, ruleCheck: undefined },
         usage: includeUsage ? usage?.() : undefined,
         uptime: worked,
         causes: wrong,
         directory,
         casting,
         journeys,
-        history: includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined,
+        history,
         quality: includeQuality ? outcomes?.() : undefined,
         signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
@@ -372,6 +382,8 @@ export function startReporter(
       includeCauses = res.headers.get("x-fleet-causes") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
+      includeChecks = res.headers.get("x-fleet-checks") === "1";
+      includeTimeouts = res.headers.get("x-fleet-timeouts") === "1";
       includeHistory = res.headers.get("x-fleet-history") === "1";
       includeCasting = res.headers.get("x-fleet-casting") === "1";
       includeQuality = res.headers.get("x-fleet-quality") === "1";

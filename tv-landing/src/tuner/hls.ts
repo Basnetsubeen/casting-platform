@@ -1,4 +1,5 @@
 // Samsung / Android TV: the appliance repackages multicast into HLS; this plays it in a full-screen <video>.
+import { report } from "../utils/playbackReport";
 import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
@@ -16,7 +17,7 @@ const HEALTHY_TICKS = 60; // one minute of actual playback earns another recover
 const LIVE_GAP = 14;
 const HOLD_MS = 20_000; // a paused player may stop asking for the playlist, and the appliance would end the channel
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; traceId?: string; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string };
+type Ticket = string | { url: string; traceId?: string; recovery?: boolean; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string };
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
@@ -30,8 +31,8 @@ async function watchTicket(channelId: string, measure: boolean, roomTv:boolean):
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, traceId, converted, hasFallback, rewind, sounds, sound } = await res.json();
-  return { url: API_BASE + url, traceId, converted, hasFallback: hasFallback === true, rewind, sounds, sound };
+  const { url, traceId, recovery, converted, hasFallback, rewind, sounds, sound } = await res.json();
+  return { url: API_BASE + url, traceId, recovery, converted, hasFallback: hasFallback === true, rewind, sounds, sound };
 }
 
 export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
@@ -42,6 +43,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   let watchdog: ReturnType<typeof setInterval> | undefined;
   let video: HTMLVideoElement | null = null;
   let hls: { destroy(): void; stopLoad(): void } | null = null;
+  let abandon: (()=>void) | undefined;
+  let silence: ReturnType<typeof setTimeout> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let notice: HTMLElement | undefined;
   let rewind = 0; // minutes the hotel lets a guest go back; 0 is off
@@ -100,8 +103,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
     },
   };
   const clearReconnect = () => { clearTimeout(retry); notice?.remove(); notice = undefined; };
-  const clearTimers = () => { clearReconnect(); clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
-  const teardown = () => { clearTimers(); clearTimeout(changing); changeSound = undefined; heard = null; clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; video?.remove(); video = null; };
+  const clearTimers = () => { clearReconnect(); clearTimeout(silence); clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
+  const teardown = () => { abandon?.(); abandon = undefined; clearTimers(); clearTimeout(changing); changeSound = undefined; heard = null; clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
     lastMessage: null,
@@ -114,6 +117,15 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       // tuning -> playing <-> recovering; "done" once failed. One `playing` and at most one `failed` per tune.
       let state: "tuning" | "playing" | "recovering" | "done" = "tuning";
       let traceId: string | undefined;
+      let recoverStartup=false;
+      let refreshedStartup=false;
+      const cancelReceipt=()=>{
+        if(state==="tuning" && traceId && !opts.fetchTicket) {
+          report({event:"cancelled",channelId,source:"primary",traceId});
+          traceId=undefined;
+        }
+      };
+      abandon=cancelReceipt;
       let failReason: "tune_failed" | "no_signal" = "no_signal";
       const alive = () => mine === generation && state !== "done";
       const failNow = () => {
@@ -135,6 +147,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       v.addEventListener("playing", () => {
         if (!alive() || stale) return;
         clearTimeout(timer);
+        clearTimeout(silence);
         if (state === "playing" && watchdog !== undefined) return;
         const initial = state === "tuning";
         state = "playing";
@@ -148,15 +161,15 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
             if (++healthy >= HEALTHY_TICKS) refreshed = false;
           } else healthy = 0;
         }, 1000);
-        if (initial) emit({ type: "playing", traceId, source: channelId });
+        if (initial) emit({ type: "playing", traceId, source: channelId, ...(refreshedStartup && traceId ? {retried:true as const} : {}) });
         traceId = undefined;
       });
       (opts.mount ?? document.body).appendChild(v);
 
       let refreshed = false; // the one-shot ticket refresh; given back after HEALTHY_TICKS of playing
       let bufferedSegment: string | undefined;
-      const playlistReady = async (url: string): Promise<"ok" | "forbidden" | "gone"> => {
-        while (alive()) {
+      const playlistReady = async (url: string, needed = alive): Promise<"ok" | "forbidden" | "gone"> => {
+        while (needed()) {
           let wait = 1000;
           try {
             const res = await fetch(url);
@@ -182,12 +195,19 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       // channel. Never reuse a ticket or retry refused access.
       let retries = 0;
       const load = async (): Promise<void> => {
+        // If the original decoder starts during the speculative fetch, leave it alone.
+        const refreshing = state === "tuning" && refreshed;
+        const stillNeeded = () => alive() && (!refreshing || state === "tuning");
         let url: string;
         try {
           const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
-          if (typeof ticket !== "string") traceId ??= ticket.traceId;
+          if (typeof ticket !== "string" && ticket.traceId) {
+            traceId ??= ticket.traceId;
+            recoverStartup=ticket.recovery===true;
+            if(mine!==generation) {cancelReceipt(); return;}
+          }
           url = typeof ticket === "string" ? ticket : ticket.url;
-          if (!alive()) return;
+          if (!stillNeeded()) return;
           rewind = (typeof ticket !== "string" && ticket.rewind) || 0;
           heard = typeof ticket !== "string" && ticket.sounds?.length && ticket.sound ? { list: ticket.sounds, now: ticket.sound } : null;
           heldUrl = url;
@@ -205,7 +225,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           deadline = budget;
         }
         catch (err) {
-          if (!alive()) return;
+          if (!stillNeeded()) return;
           const status = (err as { status?: number }).status;
           if (state === "recovering" && (status === undefined || status === 502 || status === 503 || status === 504)) {
             if (!retries) {
@@ -228,14 +248,24 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         }
         if (!alive()) return;
         // The channel may still be starting: players give up on the first 503, so wait for the playlist here.
-        const ready = await playlistReady(url);
-        if (!alive()) return;
+        const ready = await playlistReady(url, stillNeeded);
+        if (!stillNeeded()) return;
         if (ready === "forbidden" && !refreshed) { refreshed = true; return load(); }
         if (ready !== "ok") return failNow();
+        refreshedStartup = refreshing;
         hls?.destroy(); hls = null;
         bufferedSegment = undefined;
         stale = false;
-        const play = () => { if (!wasPaused) void v.play?.()?.catch(() => {}); };
+        // A playlist can load while the decoder stays silent. Spend the
+        // single refresh only after attachment, inside the original deadline.
+        const play = () => {
+          if (state==="tuning" && recoverStartup && !refreshed && !opts.controls) {
+            silence=setTimeout(()=>{
+              if(alive() && state==="tuning" && !refreshed && v.readyState<2 && !document.hidden)
+                void fail();
+            },5000);
+          }
+          if (!wasPaused) void v.play?.()?.catch(() => {}); };
         if (wasPaused) { // nothing will play until the guest resumes: the recovery is done
           v.autoplay = false;
           clearTimeout(timer);
@@ -271,6 +301,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         if (state === "recovering") return; // late errors from the dead stream: the recovery deadline decides
         if (!alive() || refreshed) return failNow();
         refreshed = true;
+        clearTimeout(silence);
         if (state === "playing") freeze();
         return load();
       };

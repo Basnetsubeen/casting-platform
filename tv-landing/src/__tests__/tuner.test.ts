@@ -129,6 +129,33 @@ describe("hls tuner", () => {
   };
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = ""; });
 
+  it("refreshes a silent TV startup once and preserves its receipt", async () => {
+    const fetchTicket = vi.fn(async () => ({url:"http://b/live/x/index.m3u8",traceId:"receipt",recovery:true}));
+    const { t, seen } = setup(fetchTicket);
+    t.tune("live");
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([]);
+    document.querySelector("video")!.dispatchEvent(new Event("playing"));
+    expect(seen).toEqual([{type:"playing", source:"live", traceId:"receipt", retried:true}]);
+    t.stop();
+  });
+
+  it("keeps the first picture when the decoder starts during a speculative refresh", async () => {
+    let reject!: (error: Error) => void;
+    const ticket = {url:"http://b/live/x/index.m3u8",traceId:"receipt",recovery:true};
+    const fetchTicket = vi.fn().mockResolvedValueOnce(ticket).mockImplementationOnce(() =>
+      new Promise((_, fail) => { reject = fail; }));
+    const { t, seen } = setup(fetchTicket);
+    t.tune("live");
+    await vi.advanceTimersByTimeAsync(5500);
+    document.querySelector("video")!.dispatchEvent(new Event("playing"));
+    reject(new Error("refresh lost"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(seen).toEqual([{type:"playing", source:"live", traceId:"receipt"}]);
+    t.stop();
+  });
+
   it("returns each playback receipt only on the corresponding first terminal event", async () => {
     const { t, seen } = setup(async id => ({url:"http://b/live/x/index.m3u8",traceId:id+"-receipt"}));
     t.tune("old");

@@ -31,6 +31,8 @@ export class WifiReconciler {
     private readonly experience?: Experience,
   ) {}
 
+  get syncing() { return this.running !== null; }
+
   /** Runs one pass; overlapping calls queue one follow-up pass instead of running in parallel. */
   async runOnce(): Promise<void> {
     await this.runChecked();
@@ -115,9 +117,13 @@ export class WifiReconciler {
       const entries = new Map<string, AllowEntry>([...byIp].map(([ip, s]) => { const { downKbps, upKbps } = limits.get(s.id)!; return [ip, { mac: s.mac, ip, downKbps, upKbps }]; }));
       // shortcut: usage is read once a minute, so a device can pass its allowance by up to a minute.
       // A listed printer or phone keeps its address even if a guest session claims the same one.
-      for (const d of await this.fixedDevices()) entries.set(d.ip, d);
+      for (const d of await this.fixedDevices()) { entries.set(d.ip, d); byIp.delete(d.ip); }
+      const blocked = new Set((await this.store.deviceRules()).filter(r => r.blocked).map(r => r.mac));
+      for (const s of active) {
+        if (byIp.get(s.ip)?.id !== s.id || blocked.has(s.mac)) this.experience?.cancel("wifi", s.id);
+      }
       if (entries.size) this.mayHaveGrants = true;
-      await this.client.putAllowlist([...entries.values()], (await this.store.deviceRules()).filter((r) => r.blocked).map((r) => r.mac));
+      await this.client.putAllowlist([...entries.values()], [...blocked]);
       this.mayHaveGrants = entries.size > 0;
       for (const s of byIp.values()) {
         if (retryOf?.has(s.id)) this.experience?.markRetried("wifi",s.id);
@@ -185,7 +191,9 @@ export class WifiReconciler {
   private async endFinished(now: Date): Promise<WifiSession[]> {
     const still: WifiSession[] = [];
     await this.store.endDeviceRules(now);
+    const reconcile = this.experience?.wifiSnapshot();
     const sessions = await this.store.activeSessions();
+    reconcile?.(sessions);
     const blocked = new Set((await this.store.deviceRules()).filter((r) => r.blocked).map((r) => r.mac));
     const codes = new Map((await this.store.codesById([...new Set(sessions.flatMap((s) => s.codeId ?? []))])).map((c) => [c.id, c]));
     for (const s of sessions) {
@@ -194,7 +202,8 @@ export class WifiReconciler {
       else if (code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
       else if (s.expiresAt <= now || (code?.kind === "SHARED" && code.validUntil && code.validUntil <= now)) {
         await this.store.endSession(s.id, "EXPIRED", now);
-      } else still.push(s);
+      } else {still.push(s); continue;}
+      this.experience?.cancel("wifi",s.id);
     }
     return still;
   }
