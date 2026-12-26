@@ -373,15 +373,18 @@ def ours():
 def search(devices, mine, wait=time.sleep):
     """Asks for an address on the cable of each network. An answer that comes in through the cable is not from this device.
     The question itself only comes back in when a cable makes a loop, or joins two networks."""
-    hooks = "".join(f"""  chain {d.replace("-", "_")} {{
-    type filter hook ingress device "{d}" priority -10;
-    udp sport 67 udp dport 68 update @others {{ iifname . ether saddr . ip saddr }}
-    udp dport 67 ether saddr {{ {", ".join(sorted(mine))} }} update @others {{ iifname . ether saddr . ip saddr }}
+    names = ", ".join(f'"{d}"' for d in devices)
+    # Not the ingress hook: the speed limit of a guest network takes packets aside before it, and they never pass it again.
+    # In front of the security engine, which drops the answers of a stranger.
+    hooks = f"""  chain heard {{
+    type filter hook prerouting priority -300;
+    iifname {{ {names} }} udp sport 67 udp dport 68 update @others {{ iifname . ether saddr . ip saddr }}
+    iifname {{ {names} }} udp dport 67 ether saddr {{ {", ".join(sorted(mine))} }} update @others {{ iifname . ether saddr . ip saddr }}
   }}
-""" for d in devices)
+"""
     # The declaration in front makes the delete work whether or not the table is there.
-    clear = f"table netdev {WATCH} {{}}\ndelete table netdev {WATCH}\n"
-    run("nft", "-f", "-", sent=f"{clear}table netdev {WATCH} {{\n  set others {{ type ifname . ether_addr . ipv4_addr; flags dynamic; size 256; }}\n{hooks}}}\n")
+    clear = f"table inet {WATCH} {{}}\ndelete table inet {WATCH}\n"
+    run("nft", "-f", "-", sent=f"{clear}table inet {WATCH} {{\n  set others {{ type ifname . ether_addr . ipv4_addr; flags dynamic; size 256; }}\n{hooks}}}\n")
     try:
         for _ in range(2):
             for device in devices:
@@ -390,7 +393,7 @@ def search(devices, mine, wait=time.sleep):
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode())
                     s.sendto(dhcp(1, struct.unpack("!I", os.urandom(4))[0]), ("255.255.255.255", 67))
             wait(ANSWERS / 2)
-        return heard(run("nft", "-j", "list", "set", "netdev", WATCH, "others"))
+        return heard(run("nft", "-j", "list", "set", "inet", WATCH, "others"))
     finally:
         run("nft", "-f", "-", sent=clear, check=False)
 

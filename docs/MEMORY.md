@@ -116,6 +116,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Record a saved image's ID with `os-image/image-id.sh`, never `docker image inspect`. New Docker installs report another ID, and the appliance then refuses to start its containers.
 - live-build can't add GRUB to an `hdd` image. `os-image/add-uefi.sh` adds it to the finished image instead, and copies the start options from the BIOS menu.
 - An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
+- Packets of a guest network with a speed limit never pass nftables' `ingress` hook, because the limit takes them aside first. Listen at `prerouting`. Docker Desktop's kernel has no speed limits and hides this, so trust the drill on GitHub.
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
 - dnsmasq applies only the closest matching `nftset` line to a name. List every set on each name's line, including the sets of its parent names.
