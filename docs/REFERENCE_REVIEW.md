@@ -51,3 +51,33 @@ These changes follow the workflows sampled above. The sources below describe pro
 | Headend and TV status | The TV player uses [video frame callbacks](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback) where supported. A measured HLS TV tune needs both playback and a frame submitted to the compositor. | Test black frames, panel output and audible radio on representative televisions. A decoded black frame can still satisfy the callback. |
 
 For a mixed-version estate, upgrade Fleet before sites, then refresh the guest pairing and TV web apps. Older Fleet servers receive compatible rule statuses. Older pairing clients retain proxy-level confirmation. Radio and older HLS players continue to use the playback event. Compare like clients when investigating score changes after rollout.
+
+## Follow-up checks after 1.4.2
+
+The follow-up used selected frames from the same local recordings. The timings below identify the workflow that prompted each check. The tests exercise Aurora only.
+
+| Reference | Gap addressed in Aurora | How to verify |
+| --- | --- | --- |
+| meraki-mx-for-reference 03:06 and [Meraki threat protection](https://documentation.meraki.com/SASE_and_SD-WAN/MX/Operate_and_Maintain/Content_Filtering_and_Threat_Protection/Threat_Protection) | A running inspector can have too few signatures loaded. | Two consecutive short reports raise a count warning locally and in Fleet. A complete report before the next check cancels the pending reload. A persistent shortfall allows one reload per incident. The approved threat count is a minimum because the engine also includes helper signatures. Matching totals cannot prove every signature is present. |
+| fortigate 00:42 and [Fortinet link monitoring](https://docs.fortinet.com/document/fortigate/latest/administration-guide/943037/monitoring-performance-sla) | Responsive links can still have incorrect traffic steering. | Change the lookup table of a managed rule without changing the number of rules. Check gateway history for **WAN routing repaired**. The monitor compares priority, source, mark, mask and table. The reserved IPv4 priorities are 12300, 12311–12316 and 12321–12326 under protocol 196. |
+| casting 03:15, backend-analytics 01:19 and [Nonius Interactive TV](https://noniussolutions.com/en-us/interactive-tv/) | Guests need a way to withdraw room discovery access during a stay. | On an enrolled, occupied room TV, open **Reset casting**. Cancel leaves access unchanged. Confirm expires the displayed code and ends this room’s active Aurora sessions in one audited transaction. A new code is fetched. A delayed confirmation for an old code is rejected. Stop existing media in the streaming app. Verify receiver behaviour separately with the approved broker. |
+| iptv-headend 00:34, iptv 02:11 and [MediaLive input loss](https://docs.aws.amazon.com/medialive/latest/ug/feature-input-loss.html) | A healthy input can still leave a guest watching a stuck player. | A compatible TV checks [frame presentation](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback) after startup with or without analytics. Ten consecutive active samples without a callback trigger bounded recovery. Radio, hidden tabs and intentional pauses are exempt from the picture check. A delivered frame can still be black or repeat the previous image. Headend monitoring remains necessary. |
+
+Upgrade Fleet first for detailed count warnings. Older hubs that support inspection reports receive the reload warning until upgraded. Roll out the API before the TV client so that unmeasured streams include channel type and eligible televisions receive the reset capability.
+
+### Local evidence
+
+* The PostgreSQL tests covered simultaneous reset requests and a second room. The Chrome test used an enrolled TV in room 201 opened with room 999 in the URL. Cancel and confirm produced one successful audit event in total. Room 999 received no room-data request. Separate app tests covered casting, home and meeting views with room 101.
+* Chrome played a generated HLS test pattern while the harness suppressed a presentation callback. Playback time and decoder counters continued. The player requested one replacement ticket about 12 seconds after playback began, then received fresh frames without emitting a second start. A static playlist with no new segment stayed on hold during the observation. This test simulated callback loss on a moving live playlist, without a physical TV or headend.
+* The [Linux routing fixture](../network-config-service/test/steering-drift.mjs) used two dummy interfaces and supplied probe readings. It exercised wrong-table and duplicate repairs, WAN loss and recovery, and removal of the WAN plan. Built-in rules, a foreign rule sharing a priority and another sharing a protocol survived. The tested iproute2 returned unrelated rows for a protocol-filtered listing, so the service checks ownership explicitly.
+
+To repeat the routing test, build network-config-service with npm ci and npm run build. Use an offline disposable Docker container with Node, iproute2 and dummy link support. From network-config-service, use the local appliance image and mount only the compiled service, package metadata, Zod and the fixture.
+
+```sh
+docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add NET_ADMIN \
+  -e AURORA_ROUTING_FIXTURE=isolated \
+  -v "$PWD/dist:/fixture/dist:ro" -v "$PWD/package.json:/fixture/package.json:ro" \
+  -v "$PWD/node_modules/zod:/fixture/node_modules/zod:ro" \
+  -v "$PWD/test/steering-drift.mjs:/fixture/test/steering-drift.mjs:ro" \
+  --entrypoint node casting-appliance-local:dev /fixture/test/steering-drift.mjs
+```

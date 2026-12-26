@@ -118,7 +118,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     // Codes repeat across a large property. Never select a room by code alone.
     const room = await db.room.findFirst({
       where: { roomNumber, pairingCode, isActive: true, pairingCodeUntil: { gt: new Date() } },
-      select: { id: true, chromecastIp: true, stayId: true },
+      select: { id: true, chromecastIp: true, stayId: true, pairingCodeUntil: true },
     });
     if (!room) {
       failures.fail(req.ip);
@@ -160,7 +160,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       // A checkout, reset or receiver change may have completed during registration.
       const active = await db.castSession.findFirst({
         where: { guestSessionId, status: "ACTIVE", expiresAt: { gt: new Date() },
-          room: { isActive: true, roomNumber, stayId: room.stayId, pairingCode, chromecastIp: room.chromecastIp } },
+          room: { isActive: true, roomNumber, stayId: room.stayId, pairingCode, pairingCodeUntil: { equals: room.pairingCodeUntil, gt: new Date() }, chromecastIp: room.chromecastIp } },
         select: { id: true },
       });
       if (!active) {

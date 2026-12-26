@@ -108,7 +108,11 @@ function fixture() {
     const line = [cmd, ...args].join(" "), out = (stdout: string) => ({ stdout, stderr: "" });
     if (line.startsWith("ip -j -4 addr")) return out(JSON.stringify(Object.entries(addresses).map(([ifname, local]) => ({ ifname, addr_info: [{ local, scope: "global" }] }))));
     if (line.startsWith("ip -j -4 route")) return out(JSON.stringify(routes));
-    if (args[1] === "rule") { if (args[2] === "flush") rules = []; if (args[2] === "add") rules.push(line.slice(15)); return out(rules.join("\n")); }
+    if (args.includes("rule")) {
+      if (args[2] === "del") rules = rules.filter(r => !r.startsWith("priority " + args[4] + " "));
+      if (args[2] === "add") rules.push(line.slice(15));
+      return out(rules.join("\n"));
+    }
     if (args.includes("replace") || args.includes("flush")) { ran.push(line); table = args.includes("flush") ? "" : line; }
     return out(table);
   };

@@ -185,6 +185,35 @@ describe("threat rules", () => {
     now += 25 * 3_600_000; await inspector.tick();
     expect(downloads).toBe(2);
   });
+  test("cancels a count-based reload if a complete report arrives before the next tick", async () => {
+    await inspector.setPolicy({ threats: "watch" }); await inspector.idle();
+    await inspector.onEvent(stats()); await inspector.onEvent(stats());
+    expect(inspector.status().ruleShortfall).toBe(6000);
+    await inspector.onEvent(stats().replace('"rules_loaded":5', '"rules_loaded":6000'));
+    await inspector.tick();
+    expect(ran("reload security-engine")).toBe(0);
+    expect(inspector.status()).toMatchObject({ ruleShortfall: null, reloadUnconfirmed: false });
+  });
+  test("detects partial coverage on a running engine and only retries once per incident", async () => {
+    await inspector.setPolicy({ threats: "watch" }); await inspector.idle();
+    calls = [];
+    await inspector.onEvent(stats());
+    expect(inspector.status().ruleShortfall).toBeNull();
+    await inspector.onEvent(stats());
+    await inspector.tick();
+    expect(inspector.status()).toMatchObject({ ruleShortfall: 6000, reloadUnconfirmed: true });
+    for (const version of ["second", "third", "fourth"]) {
+      now += 100_000;
+      await inspector.onEvent(stats(version)); await inspector.tick();
+    }
+    expect(ran("reload security-engine")).toBe(1);
+    expect(ran("restart security-engine")).toBe(0);
+    expect(inspector.status().ruleShortfall).toBe(6000);
+    await inspector.onEvent(stats("healthy").replace('"rules_loaded":5', '"rules_loaded":6050'));
+    expect(inspector.status()).toMatchObject({ ruleShortfall: null, reloadUnconfirmed: false });
+    now -= 90_000;
+    expect(inspector.status()).toMatchObject({state:"down", traffic:null});
+  });
   test("a damaged or shrunken download keeps yesterday's rules", async () => {
     await inspector.setPolicy({ threats: "watch" }); await inspector.idle();
     rules = feed(10); await inspector.updateRules();

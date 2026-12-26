@@ -46,6 +46,7 @@ describe("gateway report", () => {
     expect(keys(site("a",made))).toEqual(expect.arrayContaining(["wan-check","rule-check"]));
   });
   it.each([
+    ["partial", { traffic: { loaded: 150, failed: 0 }, ruleShortfall: 152, reloadUnconfirmed: true }],
     ["empty", { traffic: { loaded: 0, failed: 0 } }],
     ["reload", { reloadUnconfirmed: true }],
     ["rejected", { traffic: { loaded: 150, failed: 2 }, reloadUnconfirmed: true }],

@@ -101,10 +101,14 @@ export class Inspector {
   private queue: Promise<unknown> = Promise.resolve();
   private error: string | null = null;
   private stats: { at: number; packets: number; bytes: number; blocked: number; loaded: number; failed: number; version: string; mbps: number | null } | null = null;
+  // A lower bound from the validated threat policy. The engine also loads
+  // helper and application signatures, so a total cannot prove exact parity.
+  private minimumRules = 0;
+  private shortReports = 0;
   private startedAt = 0;
   private active = false;
   /** Set while the engine loads changed rules: when it was asked, and the rules it had. */
-  private missedReload: { from: string; retried: boolean } | null = null;
+  private missedReload: { from: string; retried: boolean; shortfall?: boolean } | null = null;
   private reload: { at: number; from: string } | null = null;
   private lastTry = 0;
   private revived = 0;
@@ -197,6 +201,7 @@ export class Inspector {
         if (this.active || await this.engineUp())
           await this.must("systemctl", ["stop", UNIT], 60_000);
         this.active = false;
+        this.minimumRules = this.shortReports = 0;
         this.stats = this.reload = this.missedReload = null;
       } else {
         await this.engine();
@@ -246,6 +251,8 @@ export class Inspector {
     for (const name of rules.length || !changed.length ? rules : ["apps.rules"])
       await this.must(ENGINE, ["-T", "-c", config, "-S", path.join(changed.includes(name) ? check : live, name)], 120_000);
     for (const name of changed) await fs.rename(path.join(check, name), path.join(live, name));
+    this.minimumRules = threats ? this.state.rules.count : 0;
+    this.shortReports = 0;
     // After a restart of this service a healthy engine keeps running and reconnects by itself.
     const running = await this.engineUp();
     if (running && !this.active) this.startedAt = this.opts.now();
@@ -627,6 +634,7 @@ export class Inspector {
 
   /** The engine closed its connection. systemd restarts it, so it has the usual time to come back. */
   engineGone() {
+    this.shortReports = 0;
     this.stats = this.reload = this.missedReload = null;
     this.startedAt = this.opts.now();
   }
@@ -645,8 +653,16 @@ export class Inspector {
         loaded: detect?.engines[0]?.rules_loaded ?? 0, failed: detect?.engines.reduce((n, engine) => n + engine.rules_failed, 0) ?? 0,
         mbps: old && seconds > 0 && decoder.bytes >= old.bytes ? Math.round(((decoder.bytes - old.bytes) * 8) / seconds / 10_000) / 100 : null };
       const pending = this.reload ?? this.missedReload;
-      if (pending && this.stats.version && this.stats.version !== pending.from && !this.stats.failed) {
+      const complete = this.stats.loaded >= this.minimumRules;
+      // Ignore pre-change readings while a normal reload is still in progress.
+      const waiting = this.reload && this.stats.version === this.reload.from && at - this.reload.at <= START_LIMIT;
+      this.shortReports = complete || waiting ? 0 : Math.min(2, this.shortReports + 1);
+      const recoveredBeforeRetry = this.missedReload?.shortfall && !this.missedReload.retried;
+      if (pending && complete && this.stats.version && (this.stats.version !== pending.from || recoveredBeforeRetry) && !this.stats.failed) {
         this.reload = this.missedReload = null;
+      } else if (!pending && this.shortReports >= 2 && this.stats.version && !this.stats.failed) {
+        // Reuse the bounded reload path. Do not restart inspection or isolate devices.
+        this.missedReload = { from: this.stats.version, retried: false, shortfall: true };
       } else if (this.reload && at - this.reload.at > START_LIMIT) {
         this.missedReload ??= { from: this.reload.from, retried: false };
         this.reload = null;
@@ -780,11 +796,12 @@ export class Inspector {
 
   status() {
     const now = this.opts.now(), { policy, standard, rules, threats } = this.state;
-    const reporting = !!this.stats && now - this.stats.at < REPORT_GAP;
+    const reporting = !!this.stats && now >= this.stats.at && now - this.stats.at < REPORT_GAP;
     const state = !this.on ? "off" : reporting ? "running" : this.stats ? "down" : this.pending || now - this.startedAt < START_LIMIT ? "starting" : "down";
     return {
       state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload,
       reloadUnconfirmed: !!this.missedReload,
+      ruleShortfall: reporting && this.shortReports >= 2 ? this.minimumRules : null,
       error: this.error ?? (this.missedReload ? "The engine has not confirmed the new rules." : null),
       policy, standard, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n), mayApprove: approvable(n), mayHold: holdable({ inner, ...n }) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
       categories: CATEGORIES.map(({ id, name, note }) => ({ id, name, note })), fileTypes: FILE_TYPES.map(({ id, name, note }) => ({ id, name, note })),

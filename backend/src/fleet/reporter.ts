@@ -250,7 +250,7 @@ export function startReporter(
     return (inFlight = heartbeat());
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
-  let includeTimeouts = false, includeChecks = false, includeEngine = false;
+  let includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
     includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
@@ -304,6 +304,7 @@ export function startReporter(
         }
         if (history) history.rows = history.rows.map(({timedOut,...rest})=>rest);
       }
+      const ruleCheck = gate?.ruleCheck === "partial" && !includeRuleCount ? "reload" : gate?.ruleCheck;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
@@ -311,7 +312,7 @@ export function startReporter(
         security,
         gateway: !gate ? gate : { ...gate,
           wanCheck: includeChecks ? gate.wanCheck : undefined,
-          ruleCheck: includeChecks && (includeEngine || ["clock","stale","missing"].includes(gate.ruleCheck ?? "")) ? gate.ruleCheck : undefined,
+          ruleCheck: includeChecks && (includeEngine || ["clock","stale","missing"].includes(ruleCheck ?? "")) ? ruleCheck : undefined,
         },
         usage: includeUsage ? usage?.() : undefined,
         uptime: worked,
@@ -385,6 +386,7 @@ export function startReporter(
       includeCauses = res.headers.get("x-fleet-causes") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
+      includeRuleCount = res.headers.get("x-fleet-rule-count") === "1";
       includeEngine = res.headers.get("x-fleet-engine") === "1";
       includeChecks = res.headers.get("x-fleet-checks") === "1";
       includeTimeouts = res.headers.get("x-fleet-timeouts") === "1";

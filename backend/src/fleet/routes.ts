@@ -325,7 +325,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
-    reply.header("x-fleet-timeouts","1").header("x-fleet-checks","1").header("x-fleet-engine","1");
+    reply.header("x-fleet-timeouts","1").header("x-fleet-checks","1").header("x-fleet-engine","1").header("x-fleet-rule-count","1");
     if ("standards" in updated) reply.header("x-standards", updated.standards).header("x-updates", updated.updates);
     return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });

@@ -38,7 +38,7 @@ export const gateway = z.strictObject({
   release: z.string().regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}$/).nullable(),
   changedAt: z.number().int().positive().nullable(), pendingChange: z.boolean(),
   wanCheck: z.enum(["stale", "routing", "inactive", "limits"]).optional(),
-  ruleCheck: z.enum(["clock", "stale", "missing", "rejected", "reload", "empty"]).optional(),
+  ruleCheck: z.enum(["clock", "stale", "missing", "rejected", "reload", "empty", "partial"]).optional(),
   inspection: inspection.nullable(), simulated: z.literal(true).optional(),
 });
 export type Gateway = z.infer<typeof gateway>;

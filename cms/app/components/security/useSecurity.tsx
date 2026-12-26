@@ -37,6 +37,7 @@ export type Status = {
   categories: Named[]; fileTypes: Named[];
   traffic: { mbps: number | null; loaded: number; failed?: number } | null;
   reloadUnconfirmed?: boolean;
+  ruleShortfall?: number | null;
   rules: { count: number; blocking: number; updated: number | null; error: string | null };
   isolated: { mac: string; ip: string | null; /** Null until someone decides. */ until: number | null; by: "staff" | "automatic"; reason: string }[];
   /** Missing on an older security service. */

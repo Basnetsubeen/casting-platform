@@ -13,6 +13,7 @@ const id = z.string().min(1).max(80);
 const command = z.discriminatedUnion("type", [
   orderCommand,
   cancelOrder,
+  z.object({ type: z.literal("reset-casting"), expiresAt: z.string().datetime() }).strict(),
   z.object({ type: z.literal("request"), optionId: id }).strict(),
   z.object({ type: z.literal("cancel"), id }).strict(),
   z.object({ type: z.literal("read"), id }).strict(),
@@ -56,7 +57,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages, orders, currency: money, wifi: ownWifi,
+    return { ...vacant, occupied: true, stay: room.stayId, canResetCasting: !room.meeting, options, requests, messages, orders, currency: money, wifi: ownWifi,
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });
@@ -74,7 +75,8 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
     const roomId = found.room.id;
     const money = command.type === "order" ? await currency() : "";
     try {
-      return await db.$transaction(async tx => {
+      let ended: string[] = [];
+      const result = await db.$transaction(async tx => {
       // Serialize with checkout (which rotates stayId) and with other TVs in the room.
       const rows = await tx.$queryRaw<{ id: string; stayId: string }[]>`SELECT r.id, r."stayId" FROM "Room" r WHERE r.id = ${roomId} FOR UPDATE`;
       if (rows[0]?.stayId !== stay) return reply.forbidden("This stay has ended.");
@@ -82,6 +84,22 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
       if (!occupied(room)) return reply.forbidden("Guest services open when you check in.");
       const now = new Date();
       switch (command.type) {
+        case "reset-casting": {
+          // Bind confirmation to the displayed code generation. A delayed
+          // double press must never disconnect a newly paired device.
+          if (room.meeting || !await tx.roomTv.findFirst({ where: { id: found.tv.id, roomId, tokenHash: found.tv.tokenHash } }))
+            return reply.forbidden("This TV cannot reset casting.");
+          if (+room.pairingCodeUntil <= +now || +room.pairingCodeUntil !== Date.parse(command.expiresAt))
+            return reply.conflict("The code changed. Review the current code before resetting.");
+          // Expire now. The normal code endpoint issues a different value on refresh.
+          await tx.room.update({ where: { id: roomId }, data: { pairingCodeUntil: new Date(0) } });
+          const where = { roomId, status: "ACTIVE" as const };
+          ended = (await tx.castSession.findMany({ where, select: { guestSessionId: true } })).map(s => s.guestSessionId);
+          const cleared = await tx.castSession.updateMany({ where, data: { status: "TERMINATED", endedAt: now } });
+          await tx.auditEvent.create({ data: { username: "room-tv/" + found.tv.id, method: "POST",
+            route: "tv/reset-casting", target: room.roomNumber + " · " + cleared.count + " sessions", status: 200 } });
+          break;
+        }
         case "request": {
           const option = await tx.requestOption.findFirst({ where: { id: command.optionId, isActive: true } });
           if (!option) return reply.badRequest("Request unavailable.");
@@ -135,6 +153,11 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
       }
       return { ok: true };
       });
+      for (const session of ended) {
+        app.experience?.cancel("cast", session);
+        app.experience?.cancel("launch", session);
+      }
+      return result;
     } catch (err) {
       // Another TV in the room answered the survey at the same moment.
       if (command.type === "survey" && (err as { code?: string }).code === "P2002") return reply.conflict("Already answered.");

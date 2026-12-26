@@ -6,6 +6,7 @@ export type RoomState = {
   room: string;
   now: string;
   occupied: boolean;
+  canResetCasting?: boolean;
   stay: string | null;
   options: { id: string; title: string }[];
   requests: { id: string; title: string; createdAt: string; doneAt: string | null; source: string }[];
@@ -22,6 +23,7 @@ export type RoomState = {
 
 /** Mirrors the command union POST /api/tv/room/actions accepts. */
 export type RoomCommand =
+  | { type: "reset-casting"; expiresAt: string }
   | { type: "order"; lines: { id: string; qty: number }[]; totalCents: number }
   | { type: "cancel-order"; id: string }
   | { type: "request"; optionId: string }

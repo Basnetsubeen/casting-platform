@@ -115,3 +115,30 @@ it("rotates uploaded art and video, skips failed clips and keeps pairing availab
   expect(container.querySelector(".cast-reel.banner")).toBeTruthy();
   play.mockRestore();
 });
+
+it("offers a cancellable TV remote reset bound to the current code, never in preview", async () => {
+  const resetCasting = vi.fn().mockResolvedValue(null);
+  const initial = { ...props(), resetCasting };
+  const view = render(<EnterpriseCastingView {...initial} preview />);
+  expect(screen.queryByText("Reset casting")).toBeNull();
+  view.rerender(<EnterpriseCastingView {...initial} />);
+  fireEvent.click(screen.getByText("Reset casting"));
+  expect(document.activeElement).toBe(screen.getByText("Keep access"));
+  fireEvent.keyDown(window,{key:"Escape"});
+  expect(resetCasting).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Reset casting"));
+  fireEvent.keyDown(window,{key:"ArrowRight"});
+  await act(async () => { fireEvent.keyDown(window,{key:"Enter"}); });
+  expect(resetCasting).toHaveBeenCalledTimes(1);
+  expect(resetCasting).toHaveBeenCalledWith(initial.expiresAt);
+  expect(screen.getByText(/Access cleared/)).toBeTruthy();
+});
+it("abandons a reset confirmation if a new code arrives", () => {
+  const resetCasting = vi.fn();
+  const view = render(<EnterpriseCastingView {...props()} resetCasting={resetCasting} />);
+  fireEvent.click(screen.getByText("Reset casting"));
+  tick(1000);
+  view.rerender(<EnterpriseCastingView {...props()} resetCasting={resetCasting} />);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(resetCasting).not.toHaveBeenCalled();
+});

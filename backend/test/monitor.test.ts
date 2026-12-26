@@ -231,7 +231,8 @@ it("reports traffic inspection without naming devices, and never calls it health
     }
     expect((await sample({rules,traffic:{loaded:16000,failed:1}})).services[0].state).toBe("warning");
     expect((await sample({traffic:{loaded:0,failed:0}})).services[0].state).toBe("warning");
-    expect((await sample({traffic:{loaded:100,failed:0},reloadUnconfirmed:true})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},ruleShortfall:200})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},ruleShortfall:null,reloadUnconfirmed:true})).services[0].state).toBe("warning");
     expect((await sample({traffic:{loaded:100,failed:0},reloadUnconfirmed:false})).services[0].state).toBe("up");
     expect((await sample({standard:{threats:"off"}})).services[0].state).toBe("up");
     expect((await sample({ state: "down" })).services[0].state).toBe("down");

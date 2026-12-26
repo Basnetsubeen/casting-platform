@@ -58,6 +58,28 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
   });
   beforeEach(async () => { posts = true; sent = []; await db.roomOrder.deleteMany({ where: { roomId: room.id } }); await db.wifiCharge.deleteMany({ where: { roomNumber: tag } }); });
 
+  it("lets the paired TV revoke only its own room once per displayed code", async () => {
+    const expires = new Date(Date.now() + 60_000);
+    await db.room.update({ where: { id: room.id }, data: { pairingCodeUntil: expires } });
+    const other = await db.room.create({ data: { roomNumber: tag+"2", chromecastIp: "", pairingCode: "1234", pairingCodeUntil: expires } });
+    const command = { type: "reset-casting", expiresAt: expires.toISOString() };
+    try {
+      expect((await state()).canResetCasting).toBe(true);
+      await db.castSession.createMany({ data: [room,room,other].map((r,i) => ({
+        roomId:r.id, stayId:r.stayId, guestSessionId:tag+i, guestDeviceId:tag+i, expiresAt:expires
+      })) });
+      expect((await tv(command,"previous")).statusCode).toBe(403);
+      expect((await tv({...command,roomId:other.id})).statusCode).toBe(400);
+      const results = await Promise.all([tv(command), tv(command)]);
+      expect(results.map(r=>r.statusCode).sort()).toEqual([200,409]);
+      expect(await db.castSession.count({where:{roomId:room.id,status:"TERMINATED"}})).toBe(2);
+      expect(await db.castSession.count({where:{roomId:other.id,status:"ACTIVE"}})).toBe(1);
+      expect((await db.room.findUniqueOrThrow({where:{id:room.id}})).pairingCodeUntil.getTime()).toBe(0);
+      expect(await db.auditEvent.count({where:{route:"tv/reset-casting",target:tag+" · 2 sessions"}})).toBe(1);
+    } finally {
+      await db.room.delete({where:{id:other.id}});
+    }
+  });
   it("bills an order once, when it is delivered", async () => {
     expect((await tv({ type: "order", lines: [{ id: club, qty: 2 }, { id: pie, qty: 1 }], note: "No onion", totalCents: 4600 })).statusCode).toBe(200);
     const [mine] = (await state()).orders;

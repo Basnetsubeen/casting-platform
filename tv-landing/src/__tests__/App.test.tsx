@@ -13,6 +13,7 @@ beforeEach(() => {
     if (url.includes("/api/tv/room")) return new Response(JSON.stringify({ room: "101", now, occupied: true, stay: "s1", options: [],
       requests: [], messages: [], survey: null,
       wakeUp: { at: new Date(Date.now() - 10_000).toISOString(), snoozedUntil: null, answeredAt: null, state: "ringing" } }));
+    if (url.includes("/tv/home") || url.includes("/meeting")) return new Response("", { status: 503 });
     if (url.includes("/pairing-code")) return new Response(JSON.stringify({ pairingCode: "ABC123", expiresAt: new Date(Date.now() + 600_000).toISOString() }));
     return new Response(JSON.stringify({}));
   }));
@@ -20,6 +21,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 describe("App", () => {
+  it.each(["cast", "tv", "meeting"])("ignores stale room numbers on enrolled %s screens", async view => {
+    window.history.replaceState(null, "", "/?view=" + view + "&room=999");
+    await act(async () => { render(<App />); });
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(urls.some(url => url.includes("999"))).toBe(false);
+    expect(urls.some(url => url.includes(view === "meeting" ? "/101/meeting" : "/101/guest-experience"))).toBe(true);
+    if (view === "tv") expect(urls.some(url => url.includes("/tv/home?room=101"))).toBe(true);
+  });
+
   it.each([["the cast landing", "?room=101", "Cast landing"], ["a custom page", "?view=page&slug=pillows", "Custom page"]])(
     "rings the wake-up alarm over %s", async (_name, search, screenText) => {
       window.history.replaceState(null, "", "/" + search);

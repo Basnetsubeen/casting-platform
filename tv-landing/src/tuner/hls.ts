@@ -128,10 +128,14 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       };
       let frame: number | undefined;
       let attachment = 0;
+      // Sample presentation at most once per second. Some TVs advance the
+      // audio clock and decoder counters even when presentation has stopped.
+      let probe: number | undefined;
       const clearFrame = () => {
         attachment++;
         if (frame !== undefined) v.cancelVideoFrameCallback?.(frame);
-        frame = undefined;
+        if (probe !== undefined) v.cancelVideoFrameCallback?.(probe);
+        frame = probe = undefined;
       };
       abandon=() => { clearFrame(); cancelReceipt(); };
       let failReason: "tune_failed" | "no_signal" = "no_signal";
@@ -164,10 +168,21 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         clearInterval(watchdog);
         const sample = mediaProgress(v, () => !!opts.controls || paused);
         let healthy = 0;
+        let missing = 0;
+        const current = attachment;
+        const requestPicture = () => {
+          if (!expectPicture || typeof v.requestVideoFrameCallback !== "function" || probe !== undefined) return;
+          probe = v.requestVideoFrameCallback(() => {
+            if (current === attachment) probe = undefined;
+          });
+        };
+        requestPicture();
         watchdog = setInterval(() => {
           const progress = sample();
-          if (progress === "stalled") return void fail();
-          if (progress === "moving") {
+          missing = progress !== "idle" && probe !== undefined ? missing + 1 : 0;
+          if (progress === "stalled" || missing >= 10) return void fail();
+          if (progress !== "idle") requestPicture();
+          if (progress === "moving" && !missing) {
             if (++healthy >= HEALTHY_TICKS) refreshed = false;
           } else healthy = 0;
         }, 1000);
@@ -216,9 +231,11 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         let url: string;
         try {
           const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
+          // Picture checks also protect sites without experience telemetry.
+          // Older renewal responses may omit the channel kind.
+          if (typeof ticket !== "string" && ticket.kind) expectPicture = ticket.kind === "TV";
           if (typeof ticket !== "string" && ticket.traceId) {
             traceId ??= ticket.traceId;
-            expectPicture = ticket.kind === "TV";
             recoverStartup=ticket.recovery===true;
             if(mine!==generation) {cancelReceipt(); return;}
           }
@@ -276,7 +293,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         clearFrame();
         // A player can start its audio clock before it presents a picture.
         // Radio, native tuners and older browsers keep their normal start event.
-        if (expectPicture && traceId && typeof v.requestVideoFrameCallback === "function") {
+        if (expectPicture && !wasPaused && typeof v.requestVideoFrameCallback === "function") {
           const current = attachment;
           frame = v.requestVideoFrameCallback(() => {
             if (!alive() || current !== attachment) return;
@@ -336,6 +353,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       /** Keeps the last picture on screen until the next ticket plays. */
       const freeze = () => {
         state = "recovering";
+        clearFrame();
         stale = true;
         hls?.stopLoad();
         wasPaused = (!!opts.controls || paused) && v.paused && !v.ended; // only a guest pauses; otherwise a TV must always resume

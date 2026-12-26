@@ -30,6 +30,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
   const age = status.rules.updated && Date.now() - status.rules.updated;
   const issue = status.state !== "running" ? null
     : status.traffic?.failed ? `${status.traffic.failed} rules rejected. Check the engine log and the last policy change.`
+    : status.ruleShortfall ? `Engine reports ${status.traffic?.loaded ?? 0} rules. This policy requires at least ${status.ruleShortfall}. Check the reload log.`
     : status.reloadUnconfirmed ? "The engine has not confirmed the new policy. Check the reload result."
     : !checking ? null
     : status.traffic?.loaded === 0 ? "No rules loaded by the engine. Check the live policy."

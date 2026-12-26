@@ -196,10 +196,12 @@ export class Gateway {
   }
   async monitor() {
     if (this.options.simulation) return;
-    const previous = this.uplinks.snapshot().lastChange;
+    const previous = this.uplinks.snapshot();
     await this.uplinks.refresh(await loadPortsConfig(this.paths.portsConfigPath));
     const next = this.uplinks.snapshot();
-    if (previous !== next.lastChange)
+    if (previous.repairs !== next.repairs)
+      await this.record("system", "WAN routing repaired", ["Restored gateway-managed routing after a change outside the approved configuration."]);
+    if (previous.lastChange !== next.lastChange)
       await this.record(
         "system",
         "WAN paths changed",

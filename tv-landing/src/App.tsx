@@ -53,15 +53,18 @@ export function App() {
 // Remount all guest content only on a confirmed change of stay or TV binding.
 // The shared room poll stays subscribed, including while the child remounts.
 function EnrolledScreen() {
-  const { generation } = useRoomState();
-  return <Screen key={generation} />;
+  const room = useRoomState();
+  return <Screen key={room.generation} enrollment={room} />;
 }
 
-function Screen() {
+function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }) {
+  const [codeVersion, refreshCode] = useState(0);
   const params = getSearchParams();
   const view = params.get("view");
   const customPageSlug = params.get("slug")?.trim() ?? "";
-  const roomFromUrl = params.get("room") ?? "101";
+  const requestedRoom = params.get("room") ?? "101";
+  // Never fetch a previous room's guest data or code while resolving the TV's assignment.
+  const roomNumber = enrollment?.paired ? enrollment.state?.room ?? "" : requestedRoom;
   const tv = params.get("tv");
   const preview = params.get("preview") === "1";
 
@@ -73,29 +76,29 @@ function Screen() {
 
   const landing = useLiveData(wantsPair ? null : () => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
   const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"].includes(view ?? "");
-  const meeting = useLiveData(view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/meeting`) : null, 15_000, [view, roomFromUrl]);
+  const meeting = useLiveData(roomNumber && view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomNumber)}/meeting`) : null, 15_000, [view, roomNumber]);
   const meetingCode = useLiveData(
-    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`) : null, 60_000,
+    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`) : null, 60_000,
     // Another event has another code.
-    [roomFromUrl, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
-  const needsCode = view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
+    [roomNumber, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
+  const needsCode = !!roomNumber && view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
     !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
-    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
+    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`),
     60_000,
-    [roomFromUrl, needsCode],
+    [roomNumber, needsCode, codeVersion],
     (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true,
   );
   const guest = useLiveData(
     // The console preview must never show a real guest's name.
-    wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
+    !roomNumber || wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomNumber)}/guest-experience`),
     15_000,
-    [roomFromUrl, wantsPair, preview], undefined, true,
+    [roomNumber, wantsPair, preview], undefined, true,
   );
 
-  const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
-  const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
+  const homeQuery = `room=${encodeURIComponent(roomNumber)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
+  const live = useLiveData(roomNumber && wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomNumber, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
   // The console embeds the TV in an iframe and posts the draft home to it.
   const [previewHour, setPreviewHour] = useState<number>();
@@ -136,6 +139,9 @@ function Screen() {
     return <PairDeviceView />;
   }
 
+  if (enrollment?.paired && !roomNumber)
+    return <ConnectingScreen connecting label="Checking room assignment…" />;
+
   if (view === "meeting") {
     if (!landingPageData || !meeting.data) return <ConnectingScreen connecting={connecting || meeting.failing} label="Loading this room…" />;
     return <MeetingRoomView key={meeting.data.on?.startsAt} landing={landingPageData} room={meeting.data} code={meetingCode.data?.pairingCode ?? null} failing={meetingCode.failing} />;
@@ -164,11 +170,11 @@ function Screen() {
     if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading…" />);
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
-    if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
-    const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
+    if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomNumber} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    const p = { tile, theme: home.theme, roomNumber, tv };
     if (view === "menus") return withRoom(<MenusView landing={landingPageData} {...p} />);
     // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
-    if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomNumber} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
     if (view === "weather") return withRoom(<WeatherView {...p} info={local.data} />);
     if (view === "guest-services") return withRoom(<GuestServicesView {...p} />);
     if (view === "films") return withRoom(<FilmsView {...p} />);
@@ -178,7 +184,7 @@ function Screen() {
 
   if (view === "tv") {
     if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />);
-    return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomNumber} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;
@@ -186,14 +192,21 @@ function Screen() {
   // No placeholder code: a QR with a made-up code would send guests to a pairing that can't work.
   const code = pairing.data?.pairingCode && /^\d{4}$/.test(pairing.data.pairingCode)
     ? pairing.data.pairingCode : null;
-  const pairUrl = code ? buildPairingUrl(landingPageData, roomFromUrl, code) : "";
+  const pairUrl = code ? buildPairingUrl(landingPageData, roomNumber, code) : "";
 
   return withRoom(
     <EnterpriseCastingView
       homeHref={preview ? undefined : `?view=tv&${homeQuery}`}
       data={landingPageData}
-      roomNumber={roomFromUrl}
+      roomNumber={roomNumber}
       pairingUrl={pairUrl}
+      resetCasting={enrollment?.state?.canResetCasting && enrollment.state.occupied &&
+        enrollment.state.room === roomNumber && enrollment.state.stay ? async expiresAt => {
+          const result = await enrollment.act({ type: "reset-casting", expiresAt });
+          // A lost response can still mean the old code has been revoked.
+          refreshCode(n => n + 1);
+          return "error" in result ? result.error : null;
+        } : undefined}
       pairingCode={code}
       expiresAt={pairing.data?.expiresAt}
       pairingFailed={pairing.failing}

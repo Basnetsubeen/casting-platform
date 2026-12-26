@@ -18,12 +18,14 @@ export function effectiveThreats(input: unknown) {
 export function ruleProblem(input: unknown, now: number) {
   const mode = effectiveThreats(input);
   const engine = z.object({
+    ruleShortfall: z.number().int().positive().nullish(),
     reloadUnconfirmed: z.boolean().optional(),
     traffic: z.object({ loaded: z.number().int().nonnegative(), failed: z.number().int().nonnegative() }).nullish(),
   }).safeParse(input);
   if (engine.success) {
     const { reloadUnconfirmed, traffic } = engine.data;
     if (traffic?.failed) return "rejected";
+    if (engine.data.ruleShortfall) return "partial";
     if (reloadUnconfirmed) return "reload";
     if (mode && mode !== "off" && traffic?.loaded === 0) return "empty";
   }
@@ -37,6 +39,7 @@ export function ruleProblem(input: unknown, now: number) {
 }
 
 export const ruleAdvice = {
+  partial: "The engine loaded fewer rules than the approved threat policy requires. Check rule counts and the reload log.",
   rejected: "The inspection engine rejected rules. Check the engine log and the last policy change.",
   reload: "The engine has not confirmed the new policy. Check the live reload result.",
   empty: "Threat checking is enabled but the engine reports no loaded rules.",

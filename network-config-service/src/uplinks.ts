@@ -74,6 +74,7 @@ export class Uplinks {
   private validated = "";
   private applied = "";
   private steered: string | null = null;
+  private repairs = 0;
   private state: Reading[] = [];
   private seen = new Map<string, { samples: (number | null)[]; answers: boolean; good: number; bad: number; over: boolean }>();
   private chains = new Map<string, string>();
@@ -103,7 +104,7 @@ export class Uplinks {
     return seen;
   }
   snapshot() {
-    return { links: this.state, error: this.error, lastChange: this.lastChange };
+    return { links: this.state, error: this.error, lastChange: this.lastChange, repairs: this.repairs };
   }
   async refresh(c: PortsConfig) {
     try {
@@ -128,12 +129,36 @@ export class Uplinks {
       return from && (via || p.pppoe) ? [{ ...p, uplink: p.uplink!, from, via }] : [];
     });
   }
-  private async steer(healthy: Link[], lines: Link[] = []) {
+  private async steer(healthy: Link[], lines: Link[] = [], audit = false) {
+    // Some iproute2 versions return unrelated rules even for "show proto".
+    // Own only our reserved priorities AND protocol. Never flush the policy database.
     const rule = (...args: string[]) => this.runner.run("ip", ["-4", "rule", ...args]);
+    const desired = lines.length ? lineRules(healthy.map(p => p.portId), lines.map(p => ({ id: p.portId, from: p.from }))) : [];
+    const wanted = new Map(desired.map(r => [r[1], r]));
+    const normalize = (line: string) => line.trim().replace(/\s+/g, " ")
+      .replace(/^(\d+): /, "priority $1 ").replace(" from all ", " ")
+      .replace(" lookup 254 ", " lookup main ").replace(/0x0+(?=[a-f0-9])/gi, "0x");
+    const { stdout } = await this.runner.run("ip", ["-N", "-4", "rule", "show"]);
+    const current = new Map<string, string[]>();
+    for (const line of stdout.split("\n").map(normalize)) {
+      const priority = /^priority (12300|123[12][1-6]) /.exec(line)?.[1];
+      if (!priority || /\bproto (\S+)/.exec(line)?.[1] !== protocol) continue;
+      const entries = current.get(priority) ?? [];
+      entries.push(line);
+      current.set(priority, entries);
+    }
+    let modified = false;
     this.steered = null;
-    if ((await rule("show", "proto", protocol)).stdout.trim()) await rule("flush", "proto", protocol);
-    if (lines.length) for (const r of lineRules(healthy.map((p) => p.portId), lines.map((p) => ({ id: p.portId, from: p.from })))) await rule("add", ...r, "proto", protocol);
+    for (const priority of new Set([...wanted.keys(), ...current.keys()])) {
+      const args = wanted.get(priority);
+      const entries = current.get(priority) ?? [];
+      if (args && entries.length === 1 && entries[0] === normalize([...args, "proto", protocol].join(" "))) continue;
+      for (let i = 0; i < entries.length; i++) await rule("del", "priority", priority, "proto", protocol);
+      if (args) await rule("add", ...args, "proto", protocol);
+      modified = true;
+    }
     this.steered = keyOf(healthy, lines);
+    if (audit && modified) this.repairs++;
   }
   private async update(c: PortsConfig) {
     const all = c.ports.filter((p) => p.role === "WAN" && p.uplink);
@@ -216,8 +241,7 @@ export class Uplinks {
     const lines = ports.filter((p) => healthy.includes(p) || answering.includes(p));
     if (!changed && !settling && performance.now() >= this.auditAt) {
       // networkd clears rules it did not make when a port is reconfigured.
-      if ((await this.runner.run("ip", ["-4", "rule", "show", "proto", protocol])).stdout.trim().split("\n").filter(Boolean).length !== (ports.length && lines.length + ports.length + 1))
-        await this.steer(lines, ports);
+      if (this.steered === keyOf(lines, ports)) await this.steer(lines, ports, true);
       for (const [chain, mark] of this.chains)
         if ((/ct mark set (0x\w+)/.exec((await this.runner.run("nft", ["list", "chain", "inet", "hotelgw", chain])).stdout)?.[1] ?? "") !== mark) this.chains.delete(chain);
       const current = (await ip("show", "default", "proto", protocol)).stdout.trim();
@@ -229,6 +253,7 @@ export class Uplinks {
       else await ip("flush", "exact", "default", "proto", protocol);
       this.auditAt = performance.now() + this.auditInterval;
       if (changed) this.lastChange = Date.now();
+      else this.repairs++;
       this.applied = key;
     }
     // After the default route, so a slow rule change never holds up failover.

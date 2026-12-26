@@ -84,6 +84,12 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect((await end(other.guestSessionId)).statusCode).toBe(204);
     expect((await lookup()).statusCode).toBe(401);
     expect((await db.castSession.findUniqueOrThrow({ where: { guestSessionId: other.guestSessionId } })).endedAt).toBeTruthy();
+    await db.room.update({ where: { roomNumber: a }, data: { pairingCodeUntil: new Date(Date.now()+60_000) } });
+    proxy.mockImplementationOnce(async () => {
+      await db.room.update({ where: { roomNumber: a }, data: { pairingCodeUntil: new Date(0) } });
+      return new Response("{}");
+    });
+    expect((await post(a)).statusCode).toBe(503);
     // Other room changes have no impact. A checkout invalidates both discovery and the old code.
     expect((await resolve()).statusCode).toBe(200);
     await db.room.update({ where: { roomNumber: b }, data: { guestDisplayName: "New stay" } });

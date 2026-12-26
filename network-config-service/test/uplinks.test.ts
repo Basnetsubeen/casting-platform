@@ -71,9 +71,12 @@ function fixture() {
   const runner = {
     run: async (cmd: string, args: string[]) => {
       const command = [cmd, ...args].join(" ");
-      if (args[1] === "rule") {
-        if (args[2] === "flush") policy = [];
-        if (args[2] === "add") policy.push(command.replace("ip -4 rule add ", ""));
+      if (args.includes("rule")) {
+        if (args[2] === "del") policy.splice(policy.findIndex(r => r.startsWith("priority " + args[4] + " ")), 1);
+        if (args[2] === "add") {
+          policy.push(command.replace("ip -4 rule add ", ""));
+          policy.sort();
+        }
         return { stdout: policy.join("\n"), stderr: "" };
       }
       if (args.includes("replace") || args.includes("flush")) {
@@ -110,6 +113,24 @@ function fixture() {
     },
   };
 }
+it("repairs steering drift even when the rule count and default route are unchanged", async () => {
+  const { tick, policy, manager, writes } = fixture();
+  await tick();
+  const original = [...policy()];
+  policy().reverse();
+  await tick();
+  expect(manager.snapshot().repairs).toBe(0);
+  for (const index of [1, 3]) {
+    const before = writes.length;
+    policy()[index] = policy()[index].replace(/lookup \d+/, "lookup 12406");
+    await tick();
+    expect(policy()).toEqual(original);
+    expect(writes.length).toBe(before);
+    await tick();
+  }
+  expect(manager.snapshot().repairs).toBe(2);
+});
+
 it("repairs wrong WAN gateways and weights without rewriting a healthy path", async () => {
   const {tick, drift, writes} = fixture();
   await tick();
