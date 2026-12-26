@@ -86,6 +86,8 @@ Update the hub before the hotels. An older hub refuses the reports of a hotel th
 
 A guest who plugs a router into the wall can give other rooms wrong addresses and take their internet away. Every five minutes this device asks for an address on each network it serves and looks for an answer that isn't its own. It also notices its own question coming back, which means a cable loop or two networks joined by mistake. **Network → Guest test** shows what was found.
 
+It asks once the way a phone does, from no address, because many routers ignore a question from an address they don't know. It asks again from its own address, which shows a loop.
+
 **Review** asks what to do: switch off the socket, keep it as the hotel's own, or leave it. **Review → Automatic actions → Switch off the socket of a guest's router** does it without asking, on guest networks only. The socket stays off until someone decides.
 
 It needs a watched switch with SNMPv3:

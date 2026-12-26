@@ -27,6 +27,7 @@ PLAN = "/etc/network-config-service/ports.json"
 LEASES = "/var/lib/portal-service/dnsmasq.leases"
 RUN, KEEP = "/run/hotel-guest-check", "/var/lib/hotel-guest-check"
 EVERY, AFTER_START, AFTER_CHANGE, AGAIN = 3600, 180, 25, 20
+PHONE = 1067                    # marks the question that leaves as a phone's would
 SEARCH, ANSWERS = 300, 4        # how often it asks who else hands out addresses, and how long it listens
 HISTORY = 48
 # Always the same, so it uses one address and other parts can recognise it. 02 marks a made-up address.
@@ -379,18 +380,25 @@ def search(devices, mine, wait=time.sleep):
     hooks = f"""  chain heard {{
     type filter hook prerouting priority -300;
     iifname {{ {names} }} udp sport 67 udp dport 68 update @others {{ iifname . ether saddr . ip saddr }}
-    iifname {{ {names} }} udp dport 67 ether saddr {{ {", ".join(sorted(mine))} }} update @others {{ iifname . ether saddr . ip saddr }}
+    iifname {{ {names} }} udp dport 67 ip saddr != 0.0.0.0 ether saddr {{ {", ".join(sorted(mine))} }} update @others {{ iifname . ether saddr . ip saddr }}
+  }}
+  chain asked {{
+    type filter hook postrouting priority 300;
+    oifname {{ {names} }} udp sport {PHONE} udp dport 67 ip saddr set 0.0.0.0 udp sport set 68
   }}
 """
     # The declaration in front makes the delete work whether or not the table is there.
     clear = f"table inet {WATCH} {{}}\ndelete table inet {WATCH}\n"
     run("nft", "-f", "-", sent=f"{clear}table inet {WATCH} {{\n  set others {{ type ifname . ether_addr . ipv4_addr; flags dynamic; size 256; }}\n{hooks}}}\n")
     try:
-        for _ in range(2):
+        # First the way a phone asks: from 0.0.0.0. Many routers drop a question from an address they have no way back to.
+        # Then from this device's own address, which tells a loop on this network from one on another.
+        for port in (PHONE, 0):
             for device in devices:
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode())
+                    s.bind(("", port))
                     s.sendto(dhcp(1, struct.unpack("!I", os.urandom(4))[0]), ("255.255.255.255", 67))
             wait(ANSWERS / 2)
         return heard(run("nft", "-j", "list", "set", "inet", WATCH, "others"))

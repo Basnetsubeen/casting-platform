@@ -32,7 +32,8 @@ if clean; then echo "PASS: nothing is left behind: no port, no firewall table, n
 phone && echo "PASS: a real phone beside it is not disturbed" || { echo "FAIL: the real phone lost its gateway"; FAILED=1; }
 
 # A guest's own router, plugged in the wrong way round: it answers phones that ask for an address.
-on ip -n phone addr flush dev e0; on ip -n phone addr add 192.168.0.1/24 dev e0
+# Like many routers, it drops what comes from an address it has no way back to. A phone asks from 0.0.0.0.
+on ip -n phone addr flush dev e0; on ip -n phone addr add 192.168.0.1/24 dev e0; on ip netns exec phone sh -c 'for d in all e0; do echo 1 > /proc/sys/net/ipv4/conf/$d/rp_filter; done'
 on systemd-run -q --unit stranger ip netns exec phone dnsmasq -k -C /dev/null --port=0 --interface=e0 --dhcp-range=192.168.0.50,192.168.0.99,1h --dhcp-leasefile=/tmp/stranger
 # A cable that makes a loop behind the switch: whatever leaves comes back in.
 on ip netns exec trunk sh -c 'tc qdisc add dev e0 clsact && tc filter add dev e0 ingress matchall action mirred egress redirect dev e0'
