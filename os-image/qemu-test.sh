@@ -583,15 +583,18 @@ restart_over_ssh() { ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true; }
 hold_button() { (exec 3<>/dev/tcp/127.0.0.1/4444; echo "sendkey f12 $1" >&3; sleep 1); sleep $(($1 / 1000)); }
 # What a machine nobody can reach wrote down: its ports and its log. The host needs sudo and loop devices.
 read_disk() {
-  local at part loop; at=$(mktemp -d)
+  local at part loop files; at=$(mktemp -d)
   kill "$(cat /tmp/os-image-qemu.pid)" || true; machine_off
   loop=$(sudo losetup -fP --show "$IMG") || { tail -c 1500 "$SERIAL_LOG"; return 0; }
   for part in "$loop"p*; do
     sudo mount -o ro "$part" "$at" 2>/dev/null || continue
-    if [ -d "$at/etc/network-config-service" ]; then
-      sudo ls -la "$at/etc/network-config-service" "$at/etc/systemd/network"; sudo cat "$at/etc/network-config-service/ports.json"
-      sudo journalctl -D "$at/var/log/journal" -b --no-pager -o short-monotonic | grep -E "renamed from|virtio_net|network-config|systemd-networkd|sshd|udev" | head -150
-      echo "The start before it, at its end:"; sudo journalctl -D "$at/var/log/journal" -b -1 --no-pager -u network-config-service | tail -15
+    # What this machine changed is in a folder of the persistence partition.
+    files=$(sudo find "$at" -maxdepth 4 -path '*/etc/network-config-service' 2>/dev/null | head -1)
+    if [ -n "$files" ]; then
+      files=${files%/etc/network-config-service}
+      sudo ls -la "$files/etc/network-config-service" "$files/etc/systemd/network"; sudo cat "$files/etc/network-config-service/ports.json"
+      sudo journalctl -D "$files/var/log/journal" -b --no-pager -o short-monotonic | grep -E "renamed from|virtio_net|network-config|systemd-networkd|sshd|udev" | head -150
+      echo "The start before it, at its end:"; sudo journalctl -D "$files/var/log/journal" -b -1 --no-pager -u network-config-service | tail -15
     fi
     sudo umount "$at"
   done
@@ -716,8 +719,12 @@ else
 fi
 
 # Last, because it turns this machine into a new device: three ports, first settings, and management on the staff port.
+# It starts with two ports first, as when a port is slow to appear, and that must not decide how it is set up.
 echo "==> Starting once more as a new device with three ports"
-ssh "${SSH_OPTS[@]}" root@localhost "rm -f /etc/network-config-service/ports.json*; poweroff" || true
+PLAN=$(ssh "${SSH_OPTS[@]}" root@localhost "rm -f /etc/network-config-service/ports.json*; systemctl reset-failed network-config-service; systemctl restart network-config-service
+  for i in \$(seq 30); do [ -s /etc/network-config-service/ports.json ] && break; sleep 1; done; sleep 2; cat /etc/network-config-service/ports.json; poweroff" || true)
+echo "$PLAN" | grep -q '"port6"' \
+  || { echo "FAIL: a new device with two ports did not start on the usual layout" >&2; exit 1; }
 machine_off
 STAFF_PORT=(-netdev user,id=net2,restrict=on,net=10.10.40.0/24,host=10.10.40.2,dns=10.10.40.3,dhcpstart=10.10.40.15,hostfwd=tcp:127.0.0.1:2223-10.10.40.1:22 -device virtio-net-pci,netdev=net2
   -device i6300esb)
