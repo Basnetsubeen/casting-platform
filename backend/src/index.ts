@@ -54,6 +54,7 @@ import { registerEvents } from "./events.js";
 import { registerInvestigate, type Sources } from "./investigate-routes.js";
 import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
+import { tvsOff, type RoomDevice } from "./tvs-off.js";
 import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
 import { readAvailability, registerAvailability, type EquipmentDays } from "./availability.js";
@@ -505,6 +506,7 @@ const playerReports = new IptvPlaybackDiagnostics();
 const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits] = await Promise.all([collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
+  { name: "guest-check", socket: networkConfigSocketPath, path: "/guest-check" },
   { name: "device-manager", socket: deviceManagerSocketPath, url: deviceManagerUrl, path: "/health" },
   { name: "portal-service", socket: portalServiceSocketPath, url: portalServiceUrl, path: "/ready" },
   { name: "pms-service", socket: pmsServiceSocketPath, url: pmsServiceUrl, path: "/status" },
@@ -535,11 +537,16 @@ const trends = registerTrends(app, prisma, [...hotelReadings({
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
 }), async () => ({ rating: await rating.score() })]);
 async function restartDevice(id: string) {
-  const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
+  const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ mac?: string | null; state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
   if (!reboot) throw new Error("This device can’t be restarted from here.");
   if (device.state.nowPlaying) throw new Error("Not restarted, because a guest is casting.");
   const { status, body } = await callDevices("POST", `${at}/actions/${reboot.key}`, {}, "automation"), text = (body as { message?: string } | null)?.message;
-  if (status !== 200) throw new Error(text ?? "The device did not restart.");
+  if (status !== 200) {
+    // A device that hangs takes no orders. If its switch powers it, and staff allowed that, the socket can restart it.
+    const socket = device.mac ? await callDevices("POST", "equipment/restart", { mac: device.mac, careful: true }, "automation") : null;
+    if (socket?.status === 200) return (socket.body as { message: string }).message;
+    throw new Error(text ?? "The device did not restart.");
+  }
   return text ?? "Restarting.";
 }
 /** The answer of a host service. Anything but success counts as not known. */
@@ -560,7 +567,7 @@ const rating = registerRating(app, prisma, {
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
 const hotelCauses = registerInvestigate(app, prisma, {
-  devices: () => askDevices("devices"), equipment: () => askDevices("equipment"), where: (macs) => askDevices("equipment/where?mac=" + macs.join(",")), events: hotelEvents.read,
+  devices: () => askDevices("devices"), equipment: () => askDevices("equipment"), places: () => askDevices("places"), where: (macs) => askDevices("equipment/where?mac=" + macs.join(",")), events: hotelEvents.read,
   gateway: () => askGateway() as ReturnType<Sources["gateway"]>, lines: () => askGateway("/lines") as ReturnType<Sources["lines"]>,
 });
 const equipmentDays = async (): Promise<EquipmentDays> => {
@@ -576,6 +583,15 @@ const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => as
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
   restart: (id) => restartDevice(id),
+  power: async (id) => {
+    const { status, body } = await callDevices("POST", `equipment/${encodeURIComponent(id)}/restart`, { careful: true }, "automation"), text = (body as { message?: string } | null)?.message;
+    if (status !== 200) throw new Error(text ?? "It did not restart.");
+    return text ?? "Restarting.";
+  },
+  off: async (room) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), async (id) => {
+    const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/standby`, {}, "automation");
+    return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";
+  }),
   email: alertEmail.notify,
 });
 let worked: Uptime | undefined;
@@ -609,6 +625,11 @@ startReporter(
     return worked;
   },
   hotelCauses,
+  async (offer) => {
+    const { status, body } = await hostDevice.call("/update", offer ? "POST" : "GET", offer);
+    if (status !== 200) throw Error("Not available");
+    return body;
+  },
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);

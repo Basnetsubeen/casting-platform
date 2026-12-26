@@ -333,6 +333,32 @@ Choose **A few hotels first** in the preview and tick up to all but one hotel. T
 
 The page names the hotel and reason while it waits. Sending the rest is always a staff decision. Apply migration `20261223090000_staged_publish` to the hub first.
 
+## System updates
+
+**Operations → System updates** installs a new release of the appliance system. Administrators only.
+
+1. Publish the signed `.raucb` file at an `https` address, with its signature beside it (`.mldsa` added to the name). Sign it as in [the A/B guide](../os-image/ab/README.md#2-sign-and-verify). The hub stores only the address.
+2. Choose **Add release**, enter the version and address, and pick the hotels that go first.
+3. The rest follow by themselves once every first hotel has run it for the time you chose, reports, and has a good health score. Or choose **Open to all**.
+
+What a hotel does with it:
+
+| Step | What happens |
+|---|---|
+| Download | At once, at low priority. It goes on where it stopped when the line drops |
+| Backup | A new backup first, because a release may change the database |
+| Install | On the half of the disk that isn't running, after both signatures and the version are checked |
+| Restart | Between 02:00 and 05:00 by the hotel's own clock, or with **Restart now** on the hotel's **Ports, light and console** page |
+| Check | The new system has to pass its health checks. If not, the device goes back to the one before |
+
+A release stops by itself when one of the first hotels goes back, or three hotels once it is open to all. A stopped release is taken back at hotels that have not restarted yet, and can't be started again. A hotel never tries a release a second time after going back.
+
+These hotels need a visit: one that runs from a single system disk (the USB image), and one with [a spare device](SITE_CONTINUITY.md#a-spare-device), where both must be updated in order.
+
+The hotel needs `FLEET_REMOTE_ENABLED=1`. Migrate the hub first (`20261231100000_releases`), then update the hub, then the hotels. The first update to a system with this service is still by hand.
+
+Tested under a real systemd with its sandbox, a real signature and an `https` download (`bash os-image/tests/update/run.sh`). RAUC and the disk were stand-ins there. Not tested: a whole release sent from a hub to a real appliance.
+
 ## Publish guest Wi-Fi
 
 Upgrade the fleet API and console before upgrading property reporters. Use the existing bulk publication schema. A property with remote operations enabled now reports its portal settings, artwork identifiers, plan definitions and Wi-Fi revision. Keep private information out of guest-facing text. Guest credentials, access codes and sessions remain at the property.

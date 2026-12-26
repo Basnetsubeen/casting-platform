@@ -69,6 +69,19 @@ Give each line a trusted TCP address to check through that provider. Choose a ta
 
 **Network → Change history → Saved versions** keeps the last 40 network changes that someone confirmed, and what the hotel had before the first. **Go back to this** opens the old version for review with the differences listed. Applying it works like any change: it undoes itself after two minutes unless someone keeps it. The versions are part of a complete backup. Passwords and keys are not in them. The device keeps the ones it was given, so an old VPN or PPPoE line works again on the same device. On another device, enter them again.
 
+## A pretend guest
+
+A pretend guest joins every guest network each hour, and half a minute after each network change. **Network → Guest test** shows what it found and the last 48 hours. **Test now** asks for one at once.
+
+It gets an address, looks up a website, waits for the sign-in page, and checks that there is no internet before sign-in, that staff pages and other networks are closed to it, and that enough addresses are left. A failed test raises an alert that names the network and what a guest would see.
+
+- It is plugged into this device, so it can't tell whether an access point or a switch works.
+- It never signs in, so it can't test codes, room sign-in or speed after sign-in.
+- It uses one address on each network for a few seconds.
+- A network that could not be tested shows as **Not tested**, never as working.
+
+Update the hub before the hotels. An older hub refuses the reports of a hotel that sends this check.
+
 ## Joined ports (LAG)
 
 Several cables to one switch can work as one link, so a pulled cable or a failed socket doesn't take every network down.

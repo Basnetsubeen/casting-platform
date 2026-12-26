@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
 import { readMulticast } from "./multicast.js";
+import { readGuestCheck } from "./guest-check.js";
 import { askPair, type PairStatus } from "./pair.js";
 import { joinedLinks, staleLinks } from "./bonds.js";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
@@ -31,6 +32,7 @@ export interface GatewayOptions {
   tunnelConfPath?: string;
   multicastPath?: string;
   pairSocket?: string;
+  guestCheckDir?: string;
   timeoutMs?: number;
 }
 export async function inventory(simulation: boolean) {
@@ -174,6 +176,10 @@ export class Gateway {
     this.uplinks.close();
   }
   multicast = () => fs.readFile(this.options.multicastPath ?? "/run/hotel-multicast/status.json", "utf8").then((text) => readMulticast(text), () => null);
+  get guestCheckDir() {
+    return this.options.guestCheckDir ?? "/run/hotel-guest-check";
+  }
+  guestCheck = () => fs.readFile(this.guestCheckDir + "/status.json", "utf8").then((text) => readGuestCheck(text), () => null);
   get pairSocket() {
     return this.options.pairSocket ?? "/run/hotel-pair/pair.sock";
   }

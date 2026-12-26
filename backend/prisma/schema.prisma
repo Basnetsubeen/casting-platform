@@ -868,6 +868,22 @@ model FleetStandard {
 }
 
 /// The version administrators want a TV or Chromecast model to run, by maker and model as hotels report them.
+/// A system release sent to hotels: to a few first, then to everyone in one part of the organisation.
+model FleetRelease {
+  version   String   @id
+  url       String
+  notes     String
+  unitId    String?
+  first     String[]
+  /// Hours the first hotels run it before everyone gets it. Null waits for a person.
+  wait      Int?
+  /// first, all or stopped
+  state     String
+  reason    String?
+  changedBy String
+  changedAt DateTime
+}
+
 model FleetFirmware {
   model     String   @id
   version   String
@@ -879,6 +895,8 @@ model FleetFirmware {
 model FleetHotel {
   /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.
   standard String?
+  /// What its update service last said. Null: it can't be updated from here yet.
+  update Json?
   unitId String?
   unit   FleetUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
   /// Every unit above this hotel, from the top. Access limits and filters read it.

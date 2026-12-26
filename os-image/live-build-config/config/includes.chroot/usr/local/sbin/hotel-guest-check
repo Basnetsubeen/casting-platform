@@ -1,0 +1,493 @@
+"""A pretend guest. It joins every guest network, as a phone would, and reports what a guest would find.
+
+The guest lives in a network space of its own, without any right on this computer. Its frames are handed to the
+guest network's own port as if they came in through the cable, so the real address service, sign-in page and
+firewall answer it. It never signs in, and never reaches anything outside this device.
+"""
+import errno
+import http.client
+import ipaddress
+import json
+import os
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+PLAN = "/etc/network-config-service/ports.json"
+LEASES = "/var/lib/portal-service/dnsmasq.leases"
+RUN, KEEP = "/run/hotel-guest-check", "/var/lib/hotel-guest-check"
+EVERY, AFTER_START, AFTER_CHANGE, AGAIN = 3600, 180, 25, 20
+HISTORY = 48
+# Always the same, so it uses one address and other parts can recognise it. 02 marks a made-up address.
+MAC = "02:47:43:48:4b:01"
+OUTSIDE, TABLE = "hotelcheck0", "hotelgw_guest_check"
+NAME = "captive.apple.com"      # what every iPhone asks for when it joins a network
+ANYWHERE = "1.1.1.1"
+STAFF = (22, 3000)              # remote support and the staff console
+STANDARD = "10.10.20.0/24"      # portal-service's guest network before anybody changes the ports
+
+
+# ---- The hotel's networks
+
+def networks(plan):
+    """Guest networks to test, and the addresses this device has on every network."""
+    guests, own = [], {}
+    for port in plan.get("ports", []):
+        tags = port.get("tags")
+        for n in tags if tags is not None else [port]:
+            guest = n.get("service") == "GUEST" if tags is not None else port.get("role") == "HOTSPOT"
+            subnet = n.get("subnet") or (STANDARD if guest else None)
+            if not subnet or port.get("role") in ("WAN", "SPARE") or n.get("off"):
+                continue
+            net, name = ipaddress.ip_network(subnet, strict=False), f"vlan{n['id']}" if tags is not None else port["interfaceName"]
+            own[name] = str(net.network_address + 1)
+            if guest:
+                pool = n.get("pool") or {}
+                guests.append({"id": name, "subnet": str(net), "gateway": own[name], "dhcp": n.get("dhcp") is not False, "signIn": n.get("signIn") is not False,
+                               "free": sorted(n.get("preAuthSites") or []), "start": pool.get("start") or str(net.network_address + 10),
+                               "end": pool.get("end") or str(net.broadcast_address - 5)})
+    return [{**g, "others": sorted(a for n, a in own.items() if n != g["id"])} for g in guests]
+
+
+def used(leases, start, end, now):
+    """Addresses of the range that are in use, from dnsmasq's list. The pretend guest doesn't count."""
+    low, high, found = ipaddress.ip_address(start), ipaddress.ip_address(end), 0
+    for row in leases.splitlines():
+        part = row.split()
+        try:
+            until, address = int(part[0]), ipaddress.ip_address(part[2])
+        except (IndexError, ValueError):
+            continue
+        found += address.version == 4 and low <= address <= high and part[1].lower() != MAC and (until == 0 or until > now)
+    return found
+
+
+def space(leases, net, now):
+    total, taken = int(ipaddress.ip_address(net["end"])) - int(ipaddress.ip_address(net["start"])) + 1, used(leases, net["start"], net["end"], now)
+    left = max(0, total - taken)
+    return {"id": "space", "ok": left >= max(3, total * 0.05), "say": f"{left:,} of {total:,} addresses are free.", "used": taken, "total": total}
+
+
+# ---- What the guest does, in its own network space
+
+def ioctl(sock, call, data):
+    import fcntl
+    return fcntl.ioctl(sock, call, data)
+
+
+def ifreq(name, rest):
+    return struct.pack("16s24s", name.encode(), rest)
+
+
+def inet(address):
+    return struct.pack("=HH4s8x", socket.AF_INET, 0, socket.inet_aton(address))
+
+
+def bring_up(name):
+    # A new space copies this device's settings. With this check on, it would drop the offer of an address, as it has no route to anyone yet.
+    for device in ("all", name):
+        with open(f"/proc/sys/net/ipv4/conf/{device}/rp_filter", "w", encoding="ascii") as f:
+            f.write("0")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for device in ("lo", name):
+            ioctl(s, 0x8914, ifreq(device, struct.pack("=h", 0x1 | 0x40)))
+
+
+def settle(name, address, mask, router):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        ioctl(s, 0x8916, ifreq(name, inet(address)))
+        ioctl(s, 0x891C, ifreq(name, inet(mask)))
+        # struct rtentry: the way out is the router it was given.
+        ioctl(s, 0x890B, struct.pack("=8x" if struct.calcsize("P") == 8 else "=4x") + inet("0.0.0.0") + inet(router) + inet("0.0.0.0")
+              + struct.pack("@HhLPhPLLH", 0x3, 0, 0, 0, 0, 0, 0, 0, 0))
+
+
+def dhcp(kind, ident, options=b"", mine="0.0.0.0"):
+    head = struct.pack("!BBBBIHH4s4s4s4s16s192x", 1, 1, 6, 0, ident, 0, 0x8000 if mine == "0.0.0.0" else 0, socket.inet_aton(mine), bytes(4), bytes(4), bytes(4),
+                       bytes.fromhex(MAC.replace(":", "")))
+    return head + b"\x63\x82\x53\x63" + bytes((53, 1, kind)) + options + bytes((55, 3, 1, 3, 6)) + b"\xff"
+
+
+def answer(data, ident):
+    """Kind, address and options of a DHCP answer to us, or None."""
+    if len(data) < 240 or data[0] != 2 or struct.unpack("!I", data[4:8])[0] != ident or data[236:240] != b"\x63\x82\x53\x63":
+        return None
+    found, at = {}, 240
+    while at < len(data) and data[at] != 255:
+        if data[at] == 0:
+            at += 1
+            continue
+        if at + 1 >= len(data):
+            break
+        found[data[at]] = data[at + 2:at + 2 + data[at + 1]]
+        at += 2 + data[at + 1]
+    return (found[53][0] if found.get(53) else 0), socket.inet_ntoa(data[16:20]), found
+
+
+def lease(name):
+    """Asks for an address the way a phone does. Tries three times, because the first answer waits for a ping."""
+    ident = struct.unpack("!I", os.urandom(4))[0]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode())
+        s.bind(("", 68))
+
+        def ask(message, kinds, seconds):
+            s.sendto(message, ("255.255.255.255", 67))
+            end = time.monotonic() + seconds
+            while (left := end - time.monotonic()) > 0 and select.select([s], [], [], left)[0]:
+                got = answer(s.recv(2048), ident)
+                if got and got[0] in kinds:
+                    return got
+            return None
+        for seconds in (4, 4, 6):
+            offer = ask(dhcp(1, ident), (2,), seconds)
+            if offer:
+                server = offer[2].get(54, bytes(4))[:4]
+                got = ask(dhcp(3, ident, bytes((50, 4)) + socket.inet_aton(offer[1]) + bytes((54, 4)) + server), (5, 6), 4)
+                if got and got[0] == 5:
+                    return got[1], socket.inet_ntoa(server), got[2]
+    return None
+
+
+def release(address, server):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((address, 68))
+        s.sendto(dhcp(7, struct.unpack("!I", os.urandom(4))[0], bytes((54, 4)) + socket.inet_aton(server), address), (server, 67))
+
+
+def look_up(server, name, seconds=3):
+    """The first address of a name, from this server only."""
+    ident = os.urandom(2)
+    ask = ident + b"\x01\0\0\x01\0\0\0\0\0\0" + b"".join(bytes((len(p),)) + p.encode() for p in name.split(".")) + b"\0\0\x01\0\x01"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(seconds)
+        s.connect((server, 53))
+        for _ in range(2):
+            try:
+                s.send(ask)
+                data = s.recv(2048)
+            except OSError:
+                continue
+            if data[:2] == ident:
+                return first_address(data)
+    return None
+
+
+def first_address(data):
+    def skip(at):
+        while data[at]:
+            if data[at] & 0xC0:
+                return at + 2
+            at += data[at] + 1
+        return at + 1
+    try:
+        at = skip(12) + 4
+        for _ in range(struct.unpack("!H", data[6:8])[0]):
+            at = skip(at)
+            kind, _, _, size = struct.unpack("!HHIH", data[at:at + 10])
+            if kind == 1 and size == 4:
+                return socket.inet_ntoa(data[at + 10:at + 14])
+            at += 10 + size
+    except (IndexError, struct.error):
+        pass
+    return None
+
+
+def open_doors(doors, seconds=2.0):
+    """Which of these (address, port) accept a connection. Knocks on all of them at once."""
+    waiting, found, end = {}, [], time.monotonic() + seconds
+    try:
+        for door in doors:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
+            waiting[s] = door
+            if s.connect_ex(door) not in (0, errno.EINPROGRESS):
+                del waiting[s]
+                s.close()
+        while waiting and (left := end - time.monotonic()) > 0:
+            for s in select.select([], list(waiting), [], left)[1]:
+                if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                    found.append(waiting[s])
+                waiting.pop(s)
+                s.close()
+    finally:
+        for s in waiting:
+            s.close()
+    return sorted(found)
+
+
+def opens(address, port, seconds=2.0):
+    return bool(open_doors([(address, port)], seconds))
+
+
+def fetch(url, host=None, seconds=5):
+    """Status and where it points to. Reads no more than a little."""
+    to = urlsplit(url)
+    if to.scheme != "http" or not to.hostname:
+        return None
+    c = http.client.HTTPConnection(to.hostname, to.port or 80, timeout=seconds)
+    try:
+        c.request("GET", (to.path or "/") + ("?" + to.query if to.query else ""), headers={"Host": host or to.netloc, "User-Agent": "CaptiveNetworkSupport"})
+        got = c.getresponse()
+        got.read(65536)
+        return got.status, got.getheader("location") or ""
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        c.close()
+
+
+def visit(name, net, say):
+    """Everything a new guest meets, in the order they meet it. `say` is called with each answer."""
+    clock = time.monotonic
+    ms = lambda since: round((clock() - since) * 1000)
+    bring_up(name)
+    begun, got = clock(), lease(name)
+    if not got:
+        return say({"id": "address", "ok": False, "say": "No address was handed out. Guests’ phones say “no internet” or keep trying."})
+    address, server, options = got
+    router = socket.inet_ntoa(options[3][:4]) if len(options.get(3, b"")) >= 4 else ""
+    dns = socket.inet_ntoa(options[6][:4]) if len(options.get(6, b"")) >= 4 else ""
+    if router != net["gateway"] or not dns:
+        # Someone else's box answered first. It decides where every guest's traffic goes.
+        return say({"id": "address", "ok": False, "say": f"The address came with the wrong router ({router or 'none'}), so another device may be handing out addresses."})
+    settle(name, address, socket.inet_ntoa(options.get(1, socket.inet_aton("255.255.255.0"))[:4]), router)
+    say({"id": "address", "ok": True, "ms": ms(begun), "say": "Got an address.", "address": address})
+    begun = clock()
+    site = look_up(dns, NAME)
+    say({"id": "names", "ok": bool(site), "ms": ms(begun), "say": "Website names are found." if site else "Website names aren’t found, so no page opens."})
+    if net["signIn"]:
+        begun, page = clock(), fetch(f"http://{site or ANYWHERE}/hotspot-detect.html", NAME)
+        to = page[1] if page and page[0] in (302, 303, 307, 511) else ""
+        if not to:
+            say({"id": "page", "ok": False, "say": "The sign-in page didn’t come up by itself." if not page else "A website opened without the sign-in page."})
+        elif not to.startswith("http:"):
+            say({"id": "page", "ok": True, "ms": ms(begun), "say": "The phone is sent to the brand’s sign-in page. The page itself isn’t tested."})
+        else:
+            shown = fetch(to)
+            fine = bool(shown and shown[0] == 200)
+            say({"id": "page", "ok": fine, "ms": ms(begun), "say": "The sign-in page opens by itself." if fine else "The phone is sent to the sign-in page, but the page doesn’t open."})
+        if NAME not in net["free"]:
+            out = opens(ANYWHERE, 443)
+            say({"id": "closed", "ok": not out, "say": "A device reached the internet without signing in." if out else "No internet before signing in."})
+    else:
+        begun, out = clock(), opens(ANYWHERE, 443, 4)
+        say({"id": "internet", "ok": out, "ms": ms(begun), "say": "The internet works." if out else "There is no internet, though this network needs no sign-in."})
+    found = [f"{a} port {p}" for a, p in open_doors([(a, p) for a in [net["gateway"], *net["others"]] for p in STAFF])]
+    say({"id": "staff", "ok": not found, "say": "Guests can open a staff page or remote support: " + ", ".join(found[:3]) + "." if found else "Staff pages and other networks are closed to guests."})
+    release(address, server)
+
+
+def guest():
+    """Runs without any right outside its own network space. The question comes in, one line for each answer goes out."""
+    print("ready", flush=True)
+    question = json.loads(sys.stdin.readline())
+    visit(question["device"], question["net"], lambda check: print(json.dumps(check), flush=True))
+
+
+# ---- What this computer does for it
+
+def run(*command, sent=None, check=True):
+    done = subprocess.run(command, input=sent, capture_output=True, text=True, timeout=15)
+    if check and done.returncode:
+        raise OSError(f"{command[0]}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def unplug(device=None, address=None):
+    """Leaves nothing behind. Safe to call when there is nothing."""
+    run("ip", "link", "del", OUTSIDE, check=False)
+    run("nft", "-f", "-", sent=f"table netdev {TABLE} {{}}\ndelete table netdev {TABLE}\n", check=False)
+    if device and address:
+        run("ip", "neigh", "del", address, "dev", device, check=False)
+
+
+def plug_in(device, pid):
+    """Frames from the guest arrive on the network's port. Frames for the guest, and for everyone, go to it."""
+    unplug()
+    run("ip", "link", "add", OUTSIDE, "type", "veth", "peer", "name", "guest0", "address", MAC, "netns", str(pid))
+    run("ip", "link", "set", OUTSIDE, "up")
+    run("tc", "qdisc", "add", "dev", OUTSIDE, "clsact")
+    # They are marked as someone else's, because the port has another hardware address than the helper they came through.
+    run("tc", "filter", "add", "dev", OUTSIDE, "ingress", "matchall", "action", "skbedit", "ptype", "host", "pipe",
+        "action", "mirred", "ingress", "redirect", "dev", device)
+    run("nft", "-f", "-", sent=f"""table netdev {TABLE} {{
+  chain out {{
+    type filter hook egress device "{device}" priority 0;
+    ether daddr {MAC} fwd to "{OUTSIDE}"
+    ether daddr ff:ff:ff:ff:ff:ff dup to "{OUTSIDE}"
+  }}
+}}
+""")
+
+
+def linked(device):
+    try:
+        with open(f"/sys/class/net/{device}/carrier", encoding="ascii") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def online():
+    return bool(open_doors([("1.1.1.1", 443), ("8.8.8.8", 443)]))
+
+
+def go(net):
+    """One visit. Raises OSError when the test itself couldn't run, which says nothing about the network."""
+    checks, address = [], None
+    child = subprocess.Popen(["unshare", "--user", "--keep-caps", "--net", sys.executable, "-B", os.path.abspath(__file__), "guest"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        if child.stdout.readline().strip() != "ready":
+            raise OSError("The pretend guest could not start: " + child.stderr.read().strip()[:200])
+        plug_in(net["id"], child.pid)
+        signal.signal(signal.SIGALRM, lambda *_: child.kill())
+        signal.alarm(75)
+        child.stdin.write(json.dumps({"device": "guest0", "net": net}) + "\n")
+        child.stdin.flush()
+        for row in child.stdout:
+            checks.append(json.loads(row))
+            address = checks[-1].pop("address", address)
+        if child.wait(5) != 0 or not checks:
+            raise OSError("The pretend guest stopped half-way: " + child.stderr.read().strip()[-200:])
+        return checks
+    finally:
+        signal.alarm(0)
+        child.kill()
+        child.wait()
+        for pipe in (child.stdin, child.stdout, child.stderr):
+            pipe.close()
+        unplug(net["id"], address)
+
+
+def test(net, visit_=go, wait=time.sleep, up=online, link=linked, leases=lambda: open(LEASES, encoding="utf8").read()):
+    """A network's result. A fault has to show twice, because settings may just have been written again."""
+    if not link(net["id"]):
+        return {"state": "skipped", "say": "Not tested. Nothing is plugged into this network’s port.", "checks": []}
+    if not net["dhcp"]:
+        return {"state": "skipped", "say": "Not tested. Another server hands out the addresses here, and it can’t be reached from inside this device.", "checks": []}
+    problem = checks = None
+    for turn in range(2):
+        if turn:
+            wait(AGAIN)
+        try:
+            checks, problem = visit_(net), None
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            problem = str(error)
+            print(f"{net['id']}:", problem, file=sys.stderr)
+            continue
+        if all(c["ok"] for c in checks):
+            break
+    if problem is not None or checks is None:
+        return {"state": "skipped", "say": "Not tested. The pretend guest could not start. See hotel-guest-check in the device’s log.", "checks": []}
+    if any(c["id"] in ("names", "internet") and not c["ok"] for c in checks) and not up():
+        for c in checks:
+            if c["id"] in ("names", "internet") and not c["ok"]:
+                c.update(ok=None, say="Not known, because this hotel’s internet is down.")
+    try:
+        checks.append(space(leases(), net, time.time()))
+    except OSError:
+        checks.append({"id": "space", "ok": None, "say": "The list of addresses in use can’t be read."})
+    bad = [c for c in checks if c["ok"] is False]
+    return {"state": "failed" if bad else "ok", "say": bad[0]["say"] if bad else "A new guest gets in without trouble.", "checks": checks}
+
+
+class Memory:
+    """The last two days of each network, kept over a restart."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            with open(path, encoding="utf8") as f:
+                self.data = {str(k): list(v) for k, v in json.load(f).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.data = {}
+
+    def add(self, found, at):
+        self.data = {n["id"]: [*self.data.get(n["id"], []), [at, {"ok": 1, "failed": 0}.get(n["state"])]][-HISTORY:] for n in found}
+        publish(self.path, self.data)
+
+    def since(self, name):
+        """When this fault began, for as long as it is remembered."""
+        begun = None
+        for at, good in reversed(self.data.get(name, [])):
+            if good == 1:
+                break
+            begun = at if good == 0 else begun
+        return begun
+
+
+def publish(path, body):
+    with open(path + ".tmp", "w", encoding="utf8") as f:
+        json.dump(body, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".tmp", path)
+
+
+def plan():
+    try:
+        with open(PLAN, encoding="utf8") as f:
+            return networks(json.load(f))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def stamp():
+    try:
+        s = os.stat(PLAN)
+        return s.st_mtime_ns, s.st_ino
+    except OSError:
+        return None
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    asked, status = f"{RUN}/ask", f"{RUN}/status.json"
+    memory, seen, due, why, last = Memory(f"{KEEP}/history.json"), stamp(), time.monotonic() + AFTER_START, "start", None
+    now_ms = lambda: int(time.time() * 1000)
+
+    def tell(running):
+        publish(status, {"at": now_ms(), "running": running, "next": now_ms() + int(max(0, due - time.monotonic()) * 1000), "last": last})
+    unplug()
+    try:
+        tell(False)
+        beat = time.monotonic()
+        while True:
+            now = time.monotonic()
+            if os.path.exists(asked):
+                os.unlink(asked)
+                due, why = now, "asked"
+            if stamp() != seen:
+                # The address service and the sign-in page need a moment to follow a change.
+                seen, due, why = stamp(), now + AFTER_CHANGE, "change"
+                tell(False)
+            if now < due:
+                if now - beat > 30:
+                    beat = now
+                    tell(False)
+                time.sleep(1)
+                continue
+            due = now + 600  # Until it is done, so nobody is told it is late.
+            tell(True)
+            nets, at = plan(), now_ms()
+            found = [{"id": n["id"], "signIn": n["signIn"], **test(n)} for n in nets or []]
+            if nets is not None:
+                memory.add(found, at)
+            last = {"at": now_ms(), "why": why, "read": nets is not None,
+                    "networks": [{**n, "since": memory.since(n["id"]) if n["state"] == "failed" else None, "history": memory.data[n["id"]]} for n in found]}
+            due, why = time.monotonic() + EVERY, "hour"
+            tell(False)
+    finally:
+        unplug()
+
+
+if __name__ == "__main__":
+    guest() if sys.argv[1:] == ["guest"] else main()

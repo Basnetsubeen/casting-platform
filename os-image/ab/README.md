@@ -143,6 +143,9 @@ casting-install-update /mnt/updates/next.raucb
 systemctl reboot
 ```
 
+The hub can do all of this for many hotels, a few first: see [System updates](../../docs/FLEET.md#system-updates).
+A second argument to `casting-install-update` is the version you expect. A file that holds another one is refused.
+
 GRUB records the attempt before transferring control. The service checks the
 database-backed services endpoint, CMS API proxy, management page, TV page,
 casting, host sockets and service units. It marks the slot good only after

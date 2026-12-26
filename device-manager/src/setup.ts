@@ -75,7 +75,7 @@ export async function readGuestNetworks(file: string | undefined): Promise<strin
 }
 
 const serialOf = (d: { serial?: string }) => d.serial?.replace(/\s+/g, "").toUpperCase();
-const title = (r: string, kind: Device["kind"]) => `Room ${r} ${kind === "tv" ? "TV" : kind === "stb" ? "set-top box" : "Cast"}`;
+export const title = (r: string, kind: Device["kind"]) => `Room ${r} ${kind === "tv" ? "TV" : kind === "stb" ? "set-top box" : "Cast"}`;
 
 /**
  * Staff list new devices by MAC or serial before they arrive. Each minute this compares the list with

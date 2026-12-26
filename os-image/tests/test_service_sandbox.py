@@ -62,6 +62,18 @@ class ServiceSandbox(unittest.TestCase):
             self.assertIn(setting, (units / "hotel-pair.service").read_text().splitlines())
         self.assertIn("hotel-pair-gate.service hotel-pair.service", (base / "hooks/live/0028-enable-hotel-pair.hook.chroot").read_text())
 
+    def test_updates_write_only_to_the_start_up_choice_and_the_data_disk(self):
+        base = ROOT / "os-image/live-build-config/config"
+        lines = (base / "includes.chroot/etc/systemd/system/hotel-update.service").read_text().splitlines()
+        for setting in ("NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=/run -/boot/efi -/srv/casting", "ProtectHome=yes", "PrivateTmp=yes"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, lines)
+        self.assertIn("systemctl enable hotel-update.service", (base / "hooks/live/0029-enable-hotel-update.hook.chroot").read_text())
+        # Its memory has to survive the change of system disk, or an update that failed would be tried every night.
+        self.assertIn("hotel-pair hotel-update; do", (ROOT / "os-image/ab/prepare-root.sh").read_text())
+        # A release that can't be updated again must not be kept.
+        self.assertIn(" hotel-update ", (ROOT / "os-image/ab/casting-boot-health").read_text().split("for service in containerd", 1)[1].split("; do")[0].replace("\\\n", " "))
+
     def test_ssl_inspection_has_no_privileges_and_its_key_is_not_in_the_unit(self):
         text = (ROOT / "security-service/deploy/security-tls.service").read_text()
         for setting in ("User=security-tls", "CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict",

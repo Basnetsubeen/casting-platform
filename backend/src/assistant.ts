@@ -41,6 +41,7 @@ export function disguise(f: Facts) {
       items: f.equipment.items.map((i) => ({ ...i, name: gear(i.id, i.name), issues: i.issues.map(() => "A socket, cable or power fault.") })),
       links: f.equipment.links.map((l) => ({ from: l.from, to: l.to, port: l.port && alias("socket", l.port), name: l.to ? gear(l.to, l.name) : alias("access-point", l.name) })),
     },
+    places: f.places && f.places.map((p) => ({ ...p, seems: room(p.seems)!, socket: alias("socket", p.socket), name: gear(p.equipment, p.name) })),
     lines: f.lines && f.lines.map((l) => ({ ...l, name: alias("line", l.name) })),
     // A title may hold what a person named something. Its kind and age are enough.
     alerts: f.alerts && f.alerts.map((a) => ({ ...a, detail: "", title: /^(Channel \d+ has no healthy feed|IPTV signal checks (incomplete|need attention)|[A-Za-z ]+ (needs attention|need attention|unverified)|.* in a room)$/.test(a.title) ? a.title : a.kind === "iptv" ? "Channel fault" : "Service fault" })),

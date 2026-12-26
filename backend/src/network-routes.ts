@@ -40,8 +40,8 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
         }
       },
     });
-  // An internet line's history and speed test, and the spare device. The gateway checks what was sent.
-  for (const page of ["/lines", "/pair"]) app.route({
+  // An internet line's history and speed test, the spare device and the pretend guest. The gateway checks what was sent.
+  for (const page of ["/lines", "/pair", "/guest-check"]) app.route({
     method: ["GET", "POST"],
     url: "/api/network/gateway" + page,
     preHandler: requirePermission("network.manage"),

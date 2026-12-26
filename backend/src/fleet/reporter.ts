@@ -10,6 +10,7 @@ import { storeGrant } from "./licensing.js";
 import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
 import { StandardsClient } from "./standards-client.js";
+import { UpdateClient } from "./update-client.js";
 import type { StandardSettings } from "./standards.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
@@ -101,6 +102,7 @@ export function startReporter(
   usage?: () => Usage | undefined,
   uptime?: () => Promise<Uptime | undefined>,
   causes?: () => Promise<Causes | undefined>,
+  update?: (offer?: object) => Promise<unknown>,
 ) {
   let config;
   try {
@@ -192,6 +194,8 @@ export function startReporter(
     fetch: () => request("/standards", {}),
     security: async (rules) => (await security?.(rules)) ?? false,
   }) : null;
+  // Installing a system is a change from the hub too, so it needs the same opt-in.
+  const updates = enabled && update ? new UpdateClient({ device: update, hub: (state) => request("/update", state) }) : null;
   // Remember only artwork verified by this appliance on a successful publish.
   // A restart drops this optimisation. A failed delivery requests fresh bytes next time.
   let knownArt: string[] = [];
@@ -358,6 +362,7 @@ export function startReporter(
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
+      await updates?.offered(res.headers.get("x-updates")).catch(() => app.log.warn("The update service or the hub did not answer about updates. Trying again with the next report."));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";

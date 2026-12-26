@@ -4,7 +4,7 @@ import { z } from "zod";
 export const serviceIds = ["backend", "casting-proxy", "cms", "tv-landing", "device-manager",
   "network-config-service", "portal-service", "pms-service", "iptv-probe", "iptv-hls",
   "dnsmasq", "nftables", "systemd-networkd", "tablets", "room-tvs", "backup",
-  "feeds", "watchdog", "staff-webhook"] as const;
+  "feeds", "watchdog", "staff-webhook", "guest-check"] as const;
 export const serviceId = z.enum(serviceIds);
 const state = z.enum(["up", "warning", "down", "unknown"]);
 export const signals = z.strictObject({

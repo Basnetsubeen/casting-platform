@@ -16,6 +16,7 @@ type Setup = {
   networks: string[]; available: { label: string; cidr: string }[]; expected: Expected[]; arrivals: Arrival[];
   lastSweep: string | null; problem: string | null;
 };
+type Stray = { device: string; deviceName: string; kind: DeviceKind; room: string; seems: string; by: "label" | "usual"; name: string; socket: string; since: number };
 type Ipad = { roomNumber: string; tablet: { serial: string | null; setupUntil: string | null } | null };
 type Added = { added: number; errors: { row: number; message: string }[] };
 
@@ -27,6 +28,7 @@ export default function DeviceSetup({ token, onChanged }: { token: string; onCha
   const manage = can("devices.manage");
   const ipads = can("tablets.manage") && can("guests.manage");
   const [setup, setSetup] = useState<Setup | null>(null);
+  const [strays, setStrays] = useState<Stray[]>([]);
   const [waitingIpads, setWaitingIpads] = useState<Ipad[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -34,11 +36,14 @@ export default function DeviceSetup({ token, onChanged }: { token: string; onCha
   const [showIgnored, setShowIgnored] = useState(false);
 
   const load = useCallback(async () => {
-    const [s, t] = await Promise.all([
+    const [s, t, w] = await Promise.all([
       dm<Setup>(token, "/setup"),
       ipads ? api<Ipad[]>(token, "/api/ops/tablets") : Promise.resolve([]),
+      // An appliance from before this check has no such list.
+      dm<{ wrong: Stray[] }>(token, "/places").catch(() => null),
     ]);
     setSetup(s);
+    setStrays(w?.wrong ?? []);
     setWaitingIpads(t.filter((r) => r.tablet?.setupUntil && Date.parse(r.tablet.setupUntil) > Date.now()));
   }, [token, ipads]);
   useEffect(() => {
@@ -66,6 +71,11 @@ export default function DeviceSetup({ token, onChanged }: { token: string; onCha
     }
   }
 
+  const answer = (s: Stray, move: boolean) => act(async () => {
+    await dm(token, `/places/${s.device}`, { method: "POST", body: { answer: move ? "move" : "keep" } });
+    return move ? `${s.deviceName} now belongs to room ${s.seems}.` : `${s.deviceName} stays in room ${s.room}.`;
+  });
+
   if (!setup) return error ? <p className="notice notice-error" role="alert">{error}</p> : <p className="muted">Loading…</p>;
   const arrivals = setup.arrivals.filter((a) => showIgnored || !a.ignored);
   const ignored = setup.arrivals.filter((a) => a.ignored).length;
@@ -76,6 +86,25 @@ export default function DeviceSetup({ token, onChanged }: { token: string; onCha
       {error && <p className="notice notice-error" role="alert">{error}</p>}
       {setup.problem && <p className="notice notice-error" role="alert">{setup.problem}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
+
+      {strays.length > 0 && (
+        <section className="panel" aria-labelledby="strays">
+          <div className="panel-head"><div>
+            <h2 className="panel-title" id="strays">In the wrong room, {strays.length}</h2>
+            <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Plugged in at another room than they are set up for, so a guest who casts reaches the wrong TV. To move the TV back instead, just do it: the line goes away by itself.</div>
+          </div></div>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{strays.map((s) => (
+            <li key={s.device} style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderTop: "1px solid var(--line)" }}>
+              <div style={{ flex: "1 1 300px" }}><strong>{s.deviceName}</strong> is set up for room {s.room}, but plugged in at room {s.seems}
+                <div className="muted" style={{ fontSize: 13 }}>{s.socket} on {s.name}, {s.by === "label" ? "which the switch names so" : "which usually serves that room"}. Noticed {timeAgo(new Date(s.since).toISOString())}.</div></div>
+              {manage && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => answer(s, true)}>Change to room {s.seems}</button>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => answer(s, false)}>Room {s.room} is right</button>
+              </div>}
+            </li>
+          ))}</ul>
+        </section>
+      )}
 
       <Networks key={setup.networks.join()} setup={setup} manage={manage} busy={busy}
         save={(networks) => act(async () => { await dm(token, "/setup", { method: "PATCH", body: { networks } }); return "Device networks saved."; })} />

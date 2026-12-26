@@ -260,4 +260,13 @@ describe("joined ports", () => {
     await later(10_000);
     expect(port("port4")).toMatchObject({ light: "attention", text: "The switch hasn’t joined this port" });
   });
+  test("passes updates on to the service that installs them, and says so when it is gone", async () => {
+    const asked: unknown[] = [], app = buildApp(m, async (method, path, body) => { asked.push([method, path, body]); return path === "/restart" ? { status: 409, body: { message: "No update is waiting for a restart." } } : { status: 200, body: { step: "waiting" } }; });
+    expect((await app.inject({ url: "/update" })).json()).toEqual({ step: "waiting" });
+    await app.inject({ method: "POST", url: "/update", payload: { version: null } });
+    expect((await app.inject({ method: "POST", url: "/update/restart" })).statusCode).toBe(409);
+    expect(asked).toEqual([["GET", "/status", undefined], ["POST", "/offer", { version: null }], ["POST", "/restart", {}]]);
+    expect((await buildApp(m).inject({ url: "/update" })).statusCode).toBe(503);
+    expect((await buildApp(m, async () => { throw Error("gone"); }).inject({ url: "/update" })).statusCode).toBe(503);
+  });
 });

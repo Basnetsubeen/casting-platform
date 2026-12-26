@@ -1,0 +1,25 @@
+[Unit]
+Description=Installs the system update the hub chose for this hotel
+After=network-online.target rauc.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/hotel-update
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RuntimeDirectory=hotel-update
+StateDirectory=hotel-update
+Restart=always
+RestartSec=10
+# A download must never slow down a TV channel or a guest.
+Nice=10
+IOSchedulingClass=idle
+# Root: it writes the start-up choice on the system partition and asks RAUC to install. Everything else stays read-only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run -/boot/efi -/srv/casting
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER
+
+[Install]
+WantedBy=multi-user.target

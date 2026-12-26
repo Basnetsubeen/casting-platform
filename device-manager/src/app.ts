@@ -3,9 +3,10 @@ import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { ADAPTERS, UnknownActionError } from "./adapters/index.js";
 import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
-import { equipmentBody, equipmentChange, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
+import { equipmentBody, equipmentChange, restartBody, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
 import { castRules, type CastLive } from "./cast-live.js";
+import type { Places } from "./places.js";
 import { assignBody, expectedBody, ignoreBody, networksBody, SetupError, type Setup } from "./setup.js";
 import type { DeviceStore } from "./store.js";
 import { DEVICE_KINDS, DEVICE_STATUSES, PLATFORMS, deviceCreateSchema, deviceUpdateSchema } from "./types.js";
@@ -16,6 +17,7 @@ export interface BuildAppOptions {
   setup?: Setup;
   casting?: CastLive;
   equipment?: Equipment;
+  places?: Places;
   discover?: (windowMs?: number) => Promise<DiscoveredCastDevice[]>;
   logger?: boolean;
 }
@@ -225,6 +227,8 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.post("/equipment", (req, reply) => act(reply, equipmentBody, req.body, (v) => equipment.add(v), 201));
     app.post("/equipment/found", (req, reply) => act(reply, z.strictObject({ address: z.string().max(45) }), req.body, ({ address }) => equipment.accept(address), 201));
     app.post("/equipment/:id/check", (req, reply) => act(reply, z.unknown(), null, () => equipment.recheck(idOf(req))));
+    app.post("/equipment/:id/restart", (req, reply) => act(reply, z.strictObject({ careful: z.boolean() }), req.body, ({ careful }) => equipment.restart({ id: idOf(req) }, careful)));
+    app.post("/equipment/restart", (req, reply) => act(reply, restartBody, req.body, ({ mac, careful }) => equipment.restart({ mac }, careful)));
     app.patch("/equipment/:id", (req, reply) => act(reply, equipmentChange, req.body, (v) => equipment.change(idOf(req), v)));
     app.delete("/equipment/:id", async (req, reply) => ((await equipment.remove(idOf(req))) ? reply.code(204).send() : reply.notFound("That equipment is no longer on the list.")));
   }
@@ -244,6 +248,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.post("/casting/ended", async (req, reply) => {
       const parsed = z.strictObject({ room: z.string().min(1).max(20) }).safeParse(req.body);
       return parsed.success ? casting.ended(parsed.data.room) : reply.badRequest("Say which room.");
+    });
+  }
+  if (options.places) {
+    const places = options.places;
+    app.get("/places", async () => ({ wrong: places.view() }));
+    app.post("/places/:id", async (req, reply) => {
+      const parsed = z.strictObject({ answer: z.enum(["move", "keep"]) }).safeParse(req.body);
+      if (!parsed.success) return reply.badRequest("Answer move or keep.");
+      return (await places.answer((req.params as { id: string }).id, parsed.data.answer, actorOf(req))) ? { wrong: places.view() } : reply.notFound("That device is no longer on the list.");
     });
   }
   if (setup) {

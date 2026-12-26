@@ -14,7 +14,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, test and capture, change history |
+| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
@@ -86,10 +86,12 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 
 | When | Then |
 |---|---|
-| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off until someone decides or for a while, restart it, show a message on lobby screens, message guests, add a job for staff, or email the alert list |
+| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off until someone decides or for a while, restart it, show a message on lobby screens, message guests, add a job for staff, switch the room's TVs off after check-out (Android TV only), or email the alert list |
 
 - New ones start on trial. They write down what they would do and do nothing. **Try it on the last 7 days** shows what would have happened.
 - Each has a wait before repeating and an hourly limit. One device is restarted at most every six hours.
+- An access point that stops answering is restarted [by its socket](#restart-by-the-socket).
+- TVs are switched off only in a room with no other guest.
 - A device under attack is never cut off, only one that causes the trouble.
 - Nobody can add an action that their own role doesn't allow. Automations never change network settings or retune TVs.
 - What they did is kept for 90 days.
@@ -122,7 +124,7 @@ The page warns when two events share a place, or when events at the same time ne
 
 ### Switches and access points
 
-**Network → Switches and access points** reads equipment of any brand that answers SNMP, version 2c or 3. It never changes a setting on it. Add one by its address, or pick one its neighbours announced.
+**Network → Switches and access points** reads equipment of any brand that answers SNMP, version 2c or 3. Add one by its address, or pick one its neighbours announced.
 
 - See sockets, speed, errors, power over Ethernet, model and software, and 30 days of answers.
 - **How it is connected** draws the cables from what the switches announce.
@@ -130,6 +132,19 @@ The page warns when two events share a place, or when events at the same time ne
 - A switch or access point that stops answering for three checks raises an alert.
 
 Use an SNMP account that can only read. Prefer version 3, because version 2c sends its password unencrypted.
+
+#### Restart by the socket
+
+An access point or Chromecast that hangs takes no orders. If its switch powers it (PoE), the switch can take the power away for 5 seconds. This starts switched off.
+
+1. On the switch, give its SNMPv3 user write access to `pethPsePortAdminEnable` (`1.3.6.1.2.1.105.1.1.1.3`) and nothing else.
+2. Open the switch under **Switches and access points**, press **Change** and tick **May restart what its sockets power**.
+3. Press **Restart** on an access point. To have it done for you, start the automation **Restart access points that stop answering**. An automation that restarts a Chromecast also uses the socket when the Chromecast doesn't answer.
+
+- It never touches a socket that leads to another switch or gives no power, nor a Chromecast's socket that carries something else too.
+- An automation restarts one device at most every six hours and three on one switch in an hour, and leaves an access point alone while it still carries traffic.
+- Power always goes back on. If the switch stops answering at that moment, this device keeps trying and says so.
+- If the wrong socket goes dark, the option switches itself off. That means the switch numbers its sockets in an unusual way.
 
 ### Service areas
 

@@ -8,7 +8,7 @@ import { Spark } from "../charts";
 import { Tile, usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { mbps } from "../wifi/shared";
-import { Num, Open, Panel, Pick, Table, Text } from "./kit";
+import { Num, Open, Panel, Pick, Table, Text, Tick } from "./kit";
 
 type Detail = Item & { list: Port[] };
 const STATUS = { online: ["Working", "status-online"], offline: ["Not answering", "status-offline"], unknown: ["Not read yet", ""] } as const;
@@ -17,7 +17,7 @@ const share = (n: number | null) => (n === null ? "No checks yet" : n + "%");
 const speed = (p: Port) => (!p.up ? "—" : p.mbps >= 1000 ? p.mbps / 1000 + " Gbps" : p.mbps ? p.mbps + " Mbps" : "Up");
 const kbit = (v: number | null) => (v === null ? "—" : mbps(v * 1000));
 
-/** Network → Switches and access points. Reads them over SNMP and changes nothing on them. */
+/** Network → Switches and access points. Reads them over SNMP. All it can change is a socket's power, where staff allowed that. */
 export default function Equipment() {
   const { token } = useCmsAuth(), [turn, again] = useState(0), q = "?n=" + turn;
   const view = usePoll<View>("/api/dm/equipment" + q, 30_000), days = usePoll<Days>("/api/dm/equipment/days?days=30&n=" + turn, 300_000);
@@ -83,13 +83,14 @@ function Finder({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: Days[string]; onClose: () => void; onEdit: () => void; onGone: (text: string) => void }) {
-  const { token } = useCmsAuth(), [turn, again] = useState(0), at = "/api/dm/equipment/" + encodeURIComponent(item.id), d = usePoll<Detail>(at + "?n=" + turn, 30_000) ?? undefined, [picked, pick] = useState<number | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const run = async (work: () => Promise<unknown>) => { setBusy(true); setError(""); try { await work(); } catch (e) { setError((e as Error).message); } setBusy(false); };
+  const { token } = useCmsAuth(), [turn, again] = useState(0), at = "/api/dm/equipment/" + encodeURIComponent(item.id), d = usePoll<Detail>(at + "?n=" + turn, 30_000) ?? undefined, [picked, pick] = useState<number | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [done, setDone] = useState("");
+  const run = async (work: () => Promise<unknown>) => { setBusy(true); setError(""); setDone(""); try { await work(); } catch (e) { setError((e as Error).message); } setBusy(false); };
   const now = d ?? item, s = now.system, port = d?.list.find((p) => p.index === picked);
+  const restart = async () => { const r = await api<{ message: string }>(token!, at + "/restart", { method: "POST", body: { careful: false } }); setDone(r.message); };
   const facts = ([["State", STATUS[now.status][0]], ["Address", now.address], ["Place", now.place || s?.location], ["Model", s?.model || s?.description], ["Serial number", s?.serial], ["Software", s?.software], ["Running for", s && span(s.uptime)], ["Last 30 days", share(worked(days))],
     ["Power for devices", now.power.map((p) => `${p.used} of ${p.budget} W`).join(", ")], ["Read with", now.version === "3" ? "Encrypted SNMPv3" : "SNMP v2c, not encrypted"]] as [string, string | null | undefined][]).filter(([, v]) => v);
   return <Drawer title={item.name} onClose={onClose}>
-    {now.problem && <p className="notice notice-error" role="alert">{now.problem}</p>}{error && <p className="notice notice-error" role="alert">{error}</p>}
+    {now.problem && <p className="notice notice-error" role="alert">{now.problem}</p>}{error && <p className="notice notice-error" role="alert">{error}</p>}{done && <p className="notice notice-ok" role="status">{done}</p>}
     {now.issues.map((i) => <p key={i.id} className="notice notice-error">{i.text}</p>)}
     <dl className="facts">{facts.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     {d && d.list.length > 0 && <><h3 className="eq-h">Sockets</h3>
@@ -98,17 +99,18 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
       {port ? <dl className="facts">{([["Socket", port.name + (port.label ? `, ${port.label}` : "")], ["Speed", speed(port)], ["Connected to", port.neighbour], ["Devices heard", String(port.devices)], ["Into the switch", kbit(port.inMbps)], ["Out of the switch", kbit(port.outMbps)], ["Faulty packets a minute", port.errors === null ? "—" : port.errors.toLocaleString()]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
         {port.history.length > 1 && <div style={{ display: "contents" }}><dt>Last hour</dt><dd className="eq-spark"><Spark values={port.history.map((h) => h[1] + h[2])} /></dd></div>}</dl> : <p className="cx-hint">Choose a socket to see what it carries.</p>}</>}
     <div className="cx-actions"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => confirm(`Stop watching ${item.name}? Its history is deleted. The equipment itself is not changed.`) && void run(async () => { await api(token!, at, { method: "DELETE" }); onGone(item.name + " removed."); })}>Remove</button><span className="cx-grow" />
+      {now.kind === "ap" && <button type="button" className="btn" disabled={busy} onClick={() => confirm(`Restart ${item.name}? Its socket loses power for 5 seconds. Guests on it are offline for a few minutes.`) && void run(restart)}>Restart</button>}
       <button type="button" className="btn" disabled={busy} onClick={() => void run(async () => { await api(token!, at + "/check", { method: "POST" }); again((n) => n + 1); })}>{busy ? "Working…" : "Read it now"}</button><button type="button" className="btn btn-primary" onClick={onEdit}>Change</button></div>
   </Drawer>;
 }
 
 function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; onSaved: (i: Item) => void }) {
-  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
+  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), put = (more: Partial<typeof v>) => set({ ...v, ...more }), keep = item && item.version === v.version && item.address === v.address.trim() ? "Leave empty to keep the one in use." : undefined;
   const save = async () => {
     setBusy(true); setError("");
-    const { name, kind, place, address, port, version, user, auth, authKey, priv, privKey, community } = v;
-    const body = { name, kind, place, address, port, version, ...(version === "3" ? { user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
+    const { name, kind, place, address, port, version, restarts, user, auth, authKey, priv, privKey, community } = v;
+    const body = { name, kind, place, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
     try { onSaved(await api<Item>(token!, "/api/dm/equipment" + (item ? "/" + encodeURIComponent(item.id) : ""), { method: item ? "PATCH" : "POST", body })); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   const secret = (label: string, key: "authKey" | "privKey" | "community", hint?: string) => <label className="field"><span>{label}</span><input className="input" type="password" autoComplete="new-password" value={v[key]} required={!keep} minLength={key === "community" ? 1 : 8} onChange={(e) => put({ [key]: e.target.value })} />{(keep ?? hint) && <small className="cx-hint">{keep ?? hint}</small>}</label>;
@@ -121,8 +123,9 @@ function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; on
         <Pick label="Sign-in type" value={v.auth} options={[["sha256", "SHA-256"], ["sha512", "SHA-512"], ["sha", "SHA-1"]]} onChange={(auth) => put({ auth })} />{secret("Sign-in password", "authKey", "At least 8 characters.")}
         <Pick label="Encryption" value={v.priv} options={[["aes", "AES-128"], ["aes256r", "AES-256 (Cisco)"], ["aes256b", "AES-256 (others)"]]} onChange={(priv) => put({ priv })} />{secret("Encryption password", "privKey", "At least 8 characters.")}</>
         : secret("Community name", "community", "Anyone on the same network can read it. Use version 3 if the equipment has it.")}
+      {v.version === "3" && v.kind === "switch" && <div className="span-2"><Tick label="May restart what its sockets power" checked={v.restarts} onChange={(restarts) => put({ restarts })} hint="Switches one socket’s power off for 5 seconds, to restart an access point or Chromecast that hangs. The SNMP user needs write access to pethPsePortAdminEnable, and nothing else." /></div>}
     </div>
-    <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway never changes a setting on the equipment.</p>
+    {!(v.version === "3" && v.kind === "switch" && v.restarts) && <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway changes no setting on the equipment.</p>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? "Reading it…" : item ? "Save" : "Add"}</button></div>
   </form></Drawer>;

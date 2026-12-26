@@ -19,14 +19,15 @@ const minute = z.number().int().min(0).max(1439);
 const action = z.discriminatedUnion("do", [
   z.strictObject({ do: z.literal("isolate"), /** Null: until a person decides under Review. */ minutes: z.number().int().min(5).max(1440).nullable() }),
   z.strictObject({ do: z.literal("restart") }),
+  z.strictObject({ do: z.literal("off") }),
   z.strictObject({ do: z.literal("screen"), text: line(300, "the message for the screens"), minutes: z.number().int().min(1).max(720) }),
   z.strictObject({ do: z.literal("message"), title: line(60, "a title for the message"), body: line(500, "the message for guests"), rooms: z.enum(["event", "all"]) }),
   z.strictObject({ do: z.literal("task"), title: line(80, "what staff should do") }),
   z.strictObject({ do: z.literal("email") }),
 ]);
 export type Action = z.infer<typeof action>;
-const NEEDS: Record<Action["do"], Permission> = { isolate: "network.manage", restart: "devices.control", screen: "content.manage", message: "guests.manage", task: "guests.manage", email: "config.manage" };
-const DEVICE = ["threat", "device.unknown"], MANAGED = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"];
+const NEEDS: Record<Action["do"], Permission> = { isolate: "network.manage", restart: "devices.control", off: "devices.control", screen: "content.manage", message: "guests.manage", task: "guests.manage", email: "config.manage" };
+const DEVICE = ["threat", "device.unknown"], MANAGED = ["device.offline", "device.online", "device.action", "casting.failed"], ROOM = [...MANAGED, "guest.arrived", "guest.left", "guest.request", "guest.order"], RESTARTS = [...MANAGED, "equipment.down"];
 
 export const ruleSchema = z.strictObject({
   name: line(80, "a name"), on: z.boolean(), trial: z.boolean(),
@@ -36,13 +37,16 @@ export const ruleSchema = z.strictObject({
     count: z.number().int().min(1).max(100), minutes: z.number().int().min(1).max(1440), from: minute.optional(), to: minute.optional(),
   }),
   actions: z.array(action).min(1, "Choose at least one thing to do").max(5),
-  cooldown: z.number().int().min(5, "Wait at least 5 minutes before repeating").max(1440), perHour: z.number().int().min(1).max(60),
+  cooldown: z.number().int().min(5, "Wait at least 5 minutes before repeating").max(1440), perHour: z.number().int().min(1).max(500),
 }).superRefine((r, ctx) => {
   const wrong = (message: string) => ctx.addIssue({ code: "custom", message }), has = (d: Action["do"]) => r.actions.some((a) => a.do === d);
   if ((r.when.from === undefined) !== (r.when.to === undefined)) wrong("Enter both times, or neither.");
   if (new Set(r.actions.map((a) => a.do)).size !== r.actions.length) wrong("Use each action once.");
   if (has("isolate") && !DEVICE.includes(r.when.kind)) wrong("Only a threat or an unknown device can be cut off.");
-  if (has("restart") && !MANAGED.includes(r.when.kind)) wrong("Only a TV or Chromecast event can restart a device.");
+  if (has("restart") && !RESTARTS.includes(r.when.kind)) wrong("Only a TV, Chromecast or access point event can restart a device.");
+  if (has("off") && r.when.kind !== "guest.left") wrong("A TV is only switched off after a check-out.");
+  // A big hotel checks hundreds of guests in and out in one hour.
+  if (r.perHour > 60 && !r.when.kind.startsWith("guest.")) wrong("Run at most 60 times an hour.");
   if ((has("task") || r.actions.some((a) => a.do === "message" && a.rooms === "event")) && !ROOM.includes(r.when.kind)) wrong("This event has no room, so choose another action.");
 });
 export type Rule = z.infer<typeof ruleSchema>;
@@ -72,6 +76,10 @@ export interface Hands {
   isolate: (mac: string, minutes: number | null, name: string) => Promise<void>;
   /** What the device answered. Throws when it could not. */
   restart: (id: string) => Promise<string>;
+  /** An access point, through the switch socket that powers it. */
+  power: (id: string) => Promise<string>;
+  /** Every TV of an empty room. Throws when one may still be on. */
+  off: (room: string) => Promise<string>;
   email: (subject: string, lines: string[]) => Promise<boolean>;
 }
 type Result = { do: Action["do"] | null; ok: boolean; text: string };
@@ -94,7 +102,12 @@ export function registerAutomation(app: FastifyInstance, db: PrismaClient, event
         const id = e.device?.id ?? no("The device was removed.");
         const recent = await db.automationRun.findMany({ where: { target: targetOf(e), at: { gt: new Date(e.at - RESTART) }, state: { not: "TRIAL" } }, select: { results: true } });
         if (recent.some((x) => (x.results as Result[]).some((y) => y.do === "restart"))) no("Not restarted again. It was tried in the last six hours.");
-        return hands.restart(id);
+        return e.kind === "equipment.down" ? hands.power(id) : hands.restart(id);
+      }
+      case "off": {
+        const r = await room();
+        if (occupied(r)) no("Left on, because a guest is checked in.");
+        return hands.off(r.roomNumber);
       }
       case "screen": {
         const now = clock(), old = (await db.siteConfig.findUnique({ where: { id: "screen-alert" } }))?.payload as { until?: string } | undefined;

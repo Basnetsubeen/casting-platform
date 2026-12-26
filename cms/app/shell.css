@@ -471,7 +471,7 @@ legend.cx-hint { margin-bottom: 10px; }
 .eq-text .status { margin-right: 8px; }
 .eq-days { display: grid; gap: 4px; width: 148px; }
 .eq-days > span { display: flex; gap: 2px; height: 18px; }
-.eq-days i { flex: 1; border-radius: 1px; background: #1c7c4a; }
+.eq-days i { flex: 1; min-width: 1px; border-radius: 1px; background: #1c7c4a; }
 .eq-days i[data-state="none"] { background: #e3e5ee; }
 .eq-days i[data-state="some"] { background: #d08a1e; height: 70%; align-self: flex-end; }
 .eq-days i[data-state="bad"] { background: #b3261e; height: 45%; align-self: flex-end; }

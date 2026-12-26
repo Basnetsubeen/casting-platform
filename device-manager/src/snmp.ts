@@ -1,11 +1,13 @@
 import snmp from "net-snmp";
 
-/** What one session with a switch or access point can do. There is no way to change a setting on it. */
+/** What one session with a switch or access point can do. Only socket-power.ts changes anything. */
 export interface Snmp {
   /** One value each, or null where the device has none. */
   get(oids: string[]): Promise<unknown[]>;
   /** Everything under one OID, by the rest of its number. */
   walk(oid: string, max?: number): Promise<Map<string, unknown>>;
+  /** Changes one number. */
+  set(oid: string, value: number): Promise<void>;
   close(): void;
 }
 export type SnmpTarget = { address: string; port?: number } & (
@@ -35,6 +37,13 @@ export function openSnmp(to: SnmpTarget, { timeout = 3000, retries = 1 } = {}): 
         for (const row of rows) if (!snmp.isVarbindError(row as never)) found.set(row.oid.slice(oid.length + 1), row.value);
         return found.size >= max;
       }, (error?: Error | null) => (error ? reject(failed(error)) : resolve(found)));
+    }),
+    set: (oid, value) => new Promise((resolve, reject) => {
+      if (broken) return reject(broken);
+      session.set([{ oid, type: snmp.ObjectType.Integer, value }] as never, (error: Error | null, done?: unknown[]) => {
+        const bad = error ?? (done ?? []).filter((v) => snmp.isVarbindError(v as never)).map(() => new Error("refused"))[0];
+        return bad ? reject(failed(bad)) : resolve();
+      });
     }),
     close: () => session.close(),
   };

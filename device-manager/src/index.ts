@@ -6,6 +6,7 @@ import { CastQuality } from "./cast-quality.js";
 import { discoverCastDevices } from "./discovery.js";
 import { Equipment } from "./equipment.js";
 import { identify } from "./identify.js";
+import { Places } from "./places.js";
 import { Monitor } from "./monitor.js";
 import { SystemCommandRunner } from "./runner.js";
 import { readArp, readGuestNetworks, Setup } from "./setup.js";
@@ -39,9 +40,11 @@ async function main(): Promise<void> {
   const clip = (server: string) => `http://${process.env.CAST_TEST_HOST || server}:${Number(process.env.TV_PAGE_PORT) || 5173}/cast-test.mp4`;
   const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip });
   await casting.load();
-  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH) });
+  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH), macs: () => store.devices().flatMap((d) => (d.mac ? [d.mac] : [])) });
   await equipment.load();
-  const app = buildApp({ store, monitor, setup, casting, equipment });
+  const places = new Places(path.join(path.dirname(statePath), "places.json"), store, monitor, equipment);
+  await places.load();
+  const app = buildApp({ store, monitor, setup, casting, equipment, places });
 
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.unlink(socketPath).catch((error) => {
@@ -51,17 +54,19 @@ async function main(): Promise<void> {
   // Same policy as network-config-service: root only. The backend container runs as root and
   // reaches the socket through a bind mount; the CLI is run by root over SSH.
   await fs.chmod(socketPath, 0o600);
-  const tcpApp = tcpPort ? buildApp({ store, monitor, setup, casting, equipment }) : null;
+  const tcpApp = tcpPort ? buildApp({ store, monitor, setup, casting, equipment, places }) : null;
   if (tcpApp) await tcpApp.listen({ port: tcpPort, host: tcpHost });
   monitor.start(pollIntervalMs);
   setup.start(60_000);
   casting.start();
   equipment.start();
+  places.start();
 
   const shutdown = async () => {
     monitor.stop();
     setup.stop();
     await casting.stop();
+    places.stop();
     await equipment.stop();
     await app.close();
     await tcpApp?.close();

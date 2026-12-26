@@ -2,6 +2,8 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerAutomation, simulate, type Rule } from "../src/automation.js";
 import { lineEvents, registerEvents, type HotelEvent } from "../src/events.js";
+import { ruleSchema } from "../src/automation.js";
+import { tvsOff } from "../src/tvs-off.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const MIN = 60_000, T = Date.parse("2031-03-03T10:00:00Z");
@@ -30,6 +32,27 @@ describe("automation rules", () => {
   it("can keep to hours that run past midnight", () => {
     const at = (h: number) => new Date(2031, 2, 3, h, 30).getTime(), when = { kind: "threat" as const, count: 1, minutes: 10, from: 22 * 60, to: 6 * 60 };
     expect([5, 12, 23].map((h) => simulate(rule({ when }), [threat(at(h))]).length)).toEqual([1, 0, 1]);
+  });
+});
+
+describe("switching TVs off after check-out", () => {
+  const left = (more: Partial<Rule> = {}) => ruleSchema.safeParse(rule({ name: "Off", when: { kind: "guest.left", count: 1, minutes: 10 }, actions: [{ do: "off" }], ...more }));
+  it("is only for a room somebody left", () => {
+    expect(left().success).toBe(true);
+    for (const kind of ["guest.arrived", "device.offline", "threat"] as const) expect(left({ when: { kind, count: 1, minutes: 10 } }).success).toBe(false);
+  });
+  it("lets a morning of check-outs through, and keeps the low limit for everything else", () => {
+    expect(left({ perHour: 500 }).success).toBe(true);
+    expect(left({ perHour: 501 }).success).toBe(false);
+    expect(ruleSchema.safeParse(rule({ perHour: 61 })).success).toBe(false);
+  });
+  const tv = (id: string, roomNumber: string, platform = "android-tv") => ({ id, name: id, roomNumber, platform });
+  it("switches off only that room's Android TVs, and says which it could not", async () => {
+    const asked: string[] = [], send = async (id: string) => { asked.push(id); return id === "b" ? "ADB is unauthorized on this TV" : null; };
+    expect(await tvsOff("7", [tv("a", "7"), tv("x", "8"), tv("cc", "7", "chromecast")], send)).toBe("The TV was switched off.");
+    expect(asked).toEqual(["a"]);
+    await expect(tvsOff("7", [tv("a", "7"), tv("b", "7")], send)).rejects.toThrow("1 of 2 TVs was switched off. b: ADB is unauthorized on this TV");
+    await expect(tvsOff("7", [tv("lg", "7", "webos")], send)).rejects.toThrow("No TV in this room can be switched off from here. Only Android TVs can.");
   });
 });
 
@@ -67,7 +90,7 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
         gateway: async (path) => (path === "/tables" ? { neighbours: heard } : { config: plan }),
       }, () => now);
       auto = registerAutomation(a, db, events, {
-        isolate: async (mac, minutes) => { sent.push(["isolate", mac, minutes]); }, restart: async (id) => { sent.push(["restart", id]); return "Restarting."; },
+        isolate: async (mac, minutes) => { sent.push(["isolate", mac, minutes]); }, restart: async (id) => { sent.push(["restart", id]); return "Restarting."; }, power: async (id) => { sent.push(["power", id]); return "On again."; }, off: async (room) => { sent.push(["off", room]); return "The TV was switched off."; },
         email: async (subject) => { mails.push(subject); return true; },
       }, () => now);
     });
@@ -126,6 +149,26 @@ describe.skipIf(!url)("automation on PostgreSQL", () => {
     expect(await db.roomRequest.findMany({ where: { roomId: room.id } })).toMatchObject([{ title: "Look at the Chromecast", source: "automation" }]);
     expect((await db.siteConfig.findUnique({ where: { id: "screen-alert" } }))!.payload).toMatchObject({ text: "TV help is on the way" });
     expect(mails).toHaveLength(1);
+  });
+  it("switches the TV off after check-out, unless somebody else has moved in", async () => {
+    const room = await db.room.create({ data: { roomNumber: "AUTO-1", chromecastIp: "10.10.30.1", pairingCode: "AUT1", pairingCodeUntil: new Date(T) } });
+    const left = (n: number) => db.pmsEvent.create({ data: { type: "checkOut", room: "AUTO-1", result: "APPLIED", at: new Date(T + n * MIN) } });
+    await db.pmsEvent.deleteMany({ where: { room: "AUTO-1" } });
+    await add({ name: "Off", when: { kind: "guest.left", count: 1, minutes: 10 }, actions: [{ do: "off" }], cooldown: 5 });
+    await left(0); now = T + 1000; await auto.run();
+    expect(sent).toEqual([["off", "AUTO-1"]]);
+    await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Next guest" } });
+    await left(6); now = T + 6 * MIN + 1000; await auto.run();
+    expect(sent).toHaveLength(1);
+    expect((await call("GET", "automations")).json().items[0].last).toMatchObject({ state: "FAILED", results: [{ text: "Left on, because a guest is checked in." }] });
+    await db.pmsEvent.deleteMany({ where: { room: "AUTO-1" } });
+  });
+  it("restarts an access point that stopped answering through its socket, once in six hours", async () => {
+    await add({ name: "AP", when: { kind: "equipment.down", count: 1, minutes: 10 }, actions: [{ do: "restart" }], cooldown: 5 });
+    const down = (n: number) => ({ id: "ap-" + n, at: T + n * MIN, kind: "down", equipment: "e2", name: "AP 1", type: "ap" });
+    gear = [down(0)]; now = T + 1000; await auto.run();
+    gear = [down(7), down(0)]; now = T + 7 * MIN + 1000; await auto.run();
+    expect(sent).toEqual([["power", "e2"]]);
   });
   it("tries on the last week without doing anything", async () => {
     threats = [row(T - 2 * 86_400_000)];

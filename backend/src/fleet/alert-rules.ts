@@ -13,7 +13,7 @@ type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 export const TOPICS: Record<string, { name: string; services: Record<string, string> }> = {
   offline: { name: "Hotel stopped reporting", services: { "fleet-reporting": "stopped reporting" } },
   internet: { name: "Internet and gateway", services: { "network-config-service": "gateway", "systemd-networkd": "network manager", nftables: "firewall", dnsmasq: "address service" } },
-  wifi: { name: "Guest Wi-Fi", services: { "portal-service": "guest Wi-Fi service", "guest-wifi": "guests can’t get online" } },
+  wifi: { name: "Guest Wi-Fi", services: { "portal-service": "guest Wi-Fi service", "guest-check": "guest network test", "guest-wifi": "guests can’t get online" } },
   casting: { name: "Casting", services: { "casting-proxy": "casting service", "device-manager": "device manager", "guest-cast": "guests can’t cast", "guest-launch": "casting apps don’t open" } },
   tv: { name: "TV and IPTV", services: { "iptv-hls": "TV streaming", "iptv-probe": "TV signal probe", feeds: "TV channel feeds", "room-tvs": "room TVs", "tv-landing": "TV home page", "guest-iptv": "guests can’t watch TV" } },
   rooms: { name: "Room iPads and controls", services: { tablets: "room iPads", "guest-room": "room controls" } },

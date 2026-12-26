@@ -55,6 +55,12 @@ describe("asking Claude", () => {
     replies = [message([], "refusal")]; expect(await askClaude(facts, "What is wrong?", history)).toEqual({ source: "declined" });
     replies = [{ status: 401, body: { type: "error", error: { type: "authentication_error", message: "no" } } }]; expect(await askClaude(facts, "What is wrong?", history)).toEqual({ source: "key" });
   });
+  it("hides the names in the list of devices in the wrong room", () => {
+    const d = disguise({ ...facts, places: [{ device: devices[0].id, seems: "Mr Smith’s suite", by: "usual", equipment: "s1", name: "Seaview riser 1", socket: "Smith gi1", since: now }] });
+    expect(d.facts.places).toHaveLength(1);
+    expect(JSON.stringify(d.facts.places)).not.toMatch(/Smith|Seaview/);
+  });
+
   it("puts every alias back in the ids it is given", () => {
     const d = disguise(facts);
     expect(investigate(d.facts).cases.map((c) => d.real(c.id)).sort()).toEqual(investigate(facts).cases.filter((c) => c.kind !== "alert").map((c) => c.id).concat("alert:Service fault").sort());
@@ -85,7 +91,7 @@ describe("investigation routes", () => {
     devices: async () => devices.map((d) => ({ id: d.id, name: d.name, kind: "cast-dongle", platform: "chromecast", roomNumber: d.room, ip: "10.10.30." + (Number(d.room) % 200), mac: d.mac.toLowerCase(), state: { status: d.status, lastSeen: d.since ? new Date(d.since).toISOString() : undefined, checks: [] } })),
     equipment: async () => ({ items: facts.equipment!.items.map((i) => ({ ...i, since: i.since ?? undefined, issues: [] })), links: facts.equipment!.links }), where: async (macs) => Object.fromEntries(macs.map((m) => [m, facts.where![m]])),
     gateway: async () => ({ config: { ports: [{ portId: "port1", role: "WAN", name: "Fibre" }, { portId: "port4", role: "TRUNK", tags: [{ id: 30, subnet: "10.10.30.0/24", name: "Tower" }] }] } }), lines: async () => ({ lines: [{ id: "port1", day: [[now - 10 * MIN, 15, 0], [now - 5 * MIN, null, 100]] }] }),
-    events: async () => ({ events: [], missing: [], cut: false }),
+    events: async () => ({ events: [], missing: [], cut: false }), places: async () => ({ wrong: [] }),
   };
   const db = { alert: { findMany: async () => [] } } as unknown as PrismaClient;
   const make = (over: Partial<Sources> = {}) => buildTestApp((a) => registerInvestigate(a, db, { ...sources, ...over }, () => now));

@@ -3,7 +3,7 @@ Description=Factory reset asked for with the reset button
 RequiresMountsFor=/srv/casting /var/lib/docker /etc/network-config-service
 After=systemd-tmpfiles-setup.service
 Before=containerd.service docker.service network-config-service.service portal-service.service pms-service.service
-Before=device-manager.service security-service.service headend-service.service hotel-pair.service device-status.service dnsmasq.service
+Before=device-manager.service security-service.service headend-service.service hotel-pair.service hotel-update.service device-status.service dnsmasq.service
 Before=casting-monitor.service casting-monitor.timer casting-backup.service casting-backup.timer
 ConditionPathExists=/var/lib/device-status/factory-reset
 

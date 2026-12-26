@@ -41,6 +41,7 @@ SETTINGS = {
     "var/lib/portal-service/access.json": 0o600,
     "var/lib/device-manager/devices.json": 0o600,
     "var/lib/device-manager/equipment.json": 0o600,
+    "var/lib/device-manager/places.json": 0o600,
     "var/lib/device-manager/.android/adbkey": 0o600,
     "var/lib/device-manager/.android/adbkey.pub": 0o644,
 }

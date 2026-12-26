@@ -10,19 +10,21 @@ export type Place = { equipment: string; name: string; port: string; label: stri
 export type Gear = { id: string; name: string; kind: string; status: string; since: number | null; issues: string[] };
 export type Link = { from: string; port: string; to: string | null; name: string };
 export type Line = { id: string; name: string; state: "up" | "slow" | "down" | "unknown"; lost: number | null; ms: number | null; usual: number | null };
+/** A wired device that is plugged in at another room than it is set up for. */
+export type Misplaced = { device: string; seems: string; by: "label" | "usual"; equipment: string; name: string; socket: string; since: number };
 export type AlertRow = { id: string; kind: string; severity: string; title: string; detail: string; at: number; page: string };
 export type Change = { id: string; at: number; what: string; target?: string | null; by?: string };
 /** Null means it couldn't be read, or this person may not see it. It never means healthy. */
 export type Facts = {
   now: number; devices: Thing[] | null; where: Record<string, Place> | null; equipment: { items: Gear[]; links: Link[] } | null; networks: Record<string, string>;
-  lines: Line[] | null; alerts: AlertRow[] | null; before: Change[] | null;
+  lines: Line[] | null; alerts: AlertRow[] | null; before: Change[] | null; places?: Misplaced[] | null;
 };
 
 export type Level = "critical" | "high" | "medium" | "low";
 export type Sure = "certain" | "likely" | "possible";
 export type Step = { text: string; do?: { act: "check" | "restart"; ids: string[] }; href?: string };
 export type Case = {
-  id: string; kind: "line" | "equipment" | "socket" | "network" | "firmware" | "model" | "floor" | "wifi" | "fault" | "single" | "channels" | "repair" | "gear" | "alert";
+  id: string; kind: "line" | "equipment" | "socket" | "network" | "firmware" | "model" | "floor" | "wifi" | "fault" | "single" | "place" | "channels" | "repair" | "gear" | "alert";
   product: "gateway" | "casting" | "tv" | "security" | "system"; level: Level; title: string; sure: Sure; why: string[]; /** What was looked at and is not the cause. */ not: string[];
   devices: string[]; rooms: string[]; since: number | null; steps: Step[]; changes: Change[]; /** How many separate problems this one cause accounts for. */ explains: number;
 };
@@ -176,6 +178,13 @@ export function investigate(f: Facts): Findings {
     why: ["A Chromecast loses power when the TV’s USB socket goes off, or when a guest unplugs it."], not: [alone.length > 1 ? "They don’t share a switch, network, model or floor." : "Nothing it shares with other devices is broken.", ...ruledOut(f)],
     steps: [{ text: `Visit ${alone.length === 1 ? "the room" : "each room"} and check that it is plugged into a wall socket.` }, check(alone)] });
 
+  // Devices that are offline as well stay with that cause, but a wrong room is worth its own line: nobody would look for it.
+  const stray = (f.places ?? []).flatMap((p) => { const d = every.find((x) => x.id === p.device); return d ? [{ ...p, d }] : []; });
+  if (stray.length) add({ key: "rooms", kind: "place", product: productOf(stray.map((p) => p.d)), own: stray.map((p) => p.d), level: "high", sure: stray.every((p) => p.by === "label") ? "certain" : "likely", since: Math.min(...stray.map((p) => p.since)), explains: stray.length, not: [],
+    title: stray.length === 1 ? `${stray[0].d.name} is plugged in at room ${stray[0].seems}` : `${noun(stray.map((p) => p.d))} are in the wrong room`,
+    why: ["A guest who casts, or a message to the room, reaches the wrong TV.", ...stray.slice(0, 3).map((p) => `${p.d.name} is on ${p.socket} on ${p.name}, which ${p.by === "label" ? "the switch names as" : "usually serves"} room ${p.seems}.`)],
+    steps: [{ text: "Say where each one belongs.", href: "/rooms/setup" }] });
+
   for (const i of items) if (i.status === "online" && i.issues.length) add({ key: i.id, kind: "gear", product: "gateway", level: "low", title: i.name + (i.issues.length === 1 ? " has a fault" : ` has ${i.issues.length} faults`), sure: "certain", since: null, explains: i.issues.length, why: i.issues, not: [], steps: [{ text: "See each socket.", href: gearPage(i.id) }] });
 
   // The service monitor counts the same equipment. That is not one more problem.
@@ -189,10 +198,10 @@ export function investigate(f: Facts): Findings {
   const titles = new Map<string, AlertRow[]>();
   for (const a of alerts) if (a !== probe && !channels.includes(a)) titles.set(a.title, [...(titles.get(a.title) ?? []), a]);
   for (const [title, rows] of titles) {
-    const repair = title.endsWith(" in a room"), n = rows.length;
-    add({ key: title, kind: repair ? "repair" : "alert", product: repair ? "casting" : title.startsWith("Traffic security") || rows[0].kind === "security" ? "security" : rows[0].kind === "iptv" ? "tv" : "system", level: level(rows),
+    const repair = title.endsWith(" in a room"), guests = title === "Guest networks need attention", n = rows.length;
+    add({ key: title, kind: repair ? "repair" : "alert", product: repair ? "casting" : guests ? "gateway" : title.startsWith("Traffic security") || rows[0].kind === "security" ? "security" : rows[0].kind === "iptv" ? "tv" : "system", level: level(rows),
       title: n === 1 ? title : repair ? title.replace("a room", n + " rooms") : `${title}, ${n} times`, sure: "certain", since: start(rows), explains: n, not: [], why: unique(rows.map((a) => a.detail)).slice(0, 3),
-      steps: [repair ? { text: "Decide under Review.", href: "/review" } : { text: "Open the service monitor.", href: "/system/monitor" }] });
+      steps: [repair ? { text: "Decide under Review.", href: "/review" } : guests ? { text: "See which network, and what a guest meets there.", href: "/network/guest-test" } : { text: "Open the service monitor.", href: "/system/monitor" }] });
   }
 
   cases.sort((a, b) => RANK[a.level] - RANK[b.level] || b.explains - a.explains || a.id.localeCompare(b.id));

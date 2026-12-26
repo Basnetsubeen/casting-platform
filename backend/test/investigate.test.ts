@@ -65,6 +65,15 @@ describe("finding the cause", () => {
     expect(c.not.join(" ")).toContain("They don’t share a switch, network, model or floor.");
   });
 
+  it("says which TV stands in another room, and what that does to a guest", () => {
+    const base = { devices: hotel(), where: {}, equipment: { items: [], links: [] }, lines: [], alerts: [] }, one = { device: "tv-104", seems: "106", by: "usual" as const, equipment: "s1", name: "Floor 1 switch", socket: "gi1/6", since: now - 90 * MIN };
+    const [c] = investigate(facts({ ...base, places: [one] })).cases;
+    expect(c).toMatchObject({ kind: "place", product: "tv", level: "high", title: "Room 104 TV is plugged in at room 106", devices: ["tv-104"], sure: "likely", explains: 1, since: one.since });
+    expect(c.why.join(" ")).toContain("gi1/6 on Floor 1 switch");
+    expect(investigate(facts({ ...base, places: [one, { ...one, device: "tv-106", seems: "104", by: "label" }] })).cases).toMatchObject([{ title: "2 TVs are in the wrong room", explains: 2 }]);
+    expect(investigate(facts({ ...base, places: [{ ...one, device: "gone" }] })).cases).toEqual([]);
+  });
+
   it("groups weak Wi-Fi and offers the check a person can run", () => {
     const devices = hotel().map((d) => (d.kind === "cast" && Number(d.room) < 104 ? { ...d, status: "degraded" as const, wifi: -83, failing: ["wifi"] } : d));
     const [c] = investigate(facts({ devices, where: {}, equipment: { items: [], links: [] }, lines: [], alerts: [] })).cases;
@@ -126,4 +135,9 @@ describe("answering without the internet", () => {
     expect(answer(f, "what is wrong").text).toContain("1 cause explains all 20 problems.");
     expect(answer(facts({}), "what is wrong").text).toContain("can’t be read");
   });
+});
+
+it("sends a failed guest test to the page that names the network", () => {
+  const [c] = investigate(facts({ devices: [], where: {}, equipment: { items: [], links: [] }, lines: [], alerts: [{ kind: "service", severity: "critical", title: "Guest networks need attention", detail: "1 of 2 guest networks failed a test: the sign-in page.", at: now }] })).cases;
+  expect(c).toMatchObject({ product: "gateway", level: "high", steps: [{ href: "/network/guest-test" }] });
 });

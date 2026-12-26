@@ -90,7 +90,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: bash os-image/tests/update/run.sh
       - run: python3 os-image/tests/pair/drill.py
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --prefix network-config-service
+      # Ubuntu takes away a process's rights inside its own network space. The appliance's Debian doesn't.
+      - run: sysctl kernel.apparmor_restrict_unprivileged_userns; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bash os-image/tests/guest-check/run.sh
 
   monitor-rules:
     runs-on: ubuntu-latest

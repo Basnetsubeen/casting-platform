@@ -6,7 +6,9 @@ Last updated: 2026-12-26
 
 ## Current state
 
-- Branch `any-line` (on top of `linked-services`) adds [PPPoE and automatic internet lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub [a chosen version for each TV model](FLEET.md) and threats per hotel. One hub migration. It needs a new appliance image.
+- Branch `self-healing` (on top of `steady-rollout`) adds [a pretend guest that tests every guest network each hour](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by a switch socket's power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. It needs a new appliance image. Update the hub before the hotels, because an older hub refuses the new `guest-check` reading. Socket power was tried on a real `snmpd`, never on a real switch.
+- Branch `steady-rollout` (on top of `any-line`) adds [system updates from the hub](FLEET.md#system-updates), to a few hotels first and with a way back, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). Migrate the hub first. It needs a new appliance image. No whole release has been sent to a real appliance.
+- PR #39, branch `any-line` (on top of `linked-services`) adds [PPPoE and automatic internet lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub [a chosen version for each TV model](FLEET.md) and threats per hotel. One hub migration. It needs a new appliance image.
 - Branch `linked-services` adds [switches on each network, and a check that follows a network to its area, page and codes](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), [a brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's whole controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). Migrate hotel databases first. Remote access is off until the hotel sets `FLEET_CONSOLE_ENABLED=1`, and the hub and hotel need the same version. It needs a new appliance image.
 - PR #38 (`live-operations`, merged) rebuilt the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
 - PR #37 (`paired-devices`, merged) added [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
@@ -59,6 +61,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- The hub refuses usage readings older than ten minutes. A test that stamps them at the start of the hour fails for most of every hour.
+- `hotel-update` runs in a sandbox that lets it write only to `/run`, `/boot/efi`, `/srv/casting` and its own folder. If `casting-install-update` needs another place, change `hotel-update.service` and run `os-image/tests/update/run.sh`.
+- A settings file deleted by hand comes back from its `.old` copy. Delete both.
 - The cause rules are in `backend/src/investigate.ts`. Only kinds listed in `SHARED` in `fleet/causes.ts` are joined across hotels, so add a new kind there if two hotels can share it.
 - FFmpeg waits up to ten seconds for a sound track that falls silent, and the picture stops with it. `iptv-hls` limits that with `-max_interleave_delta`, and only maps tracks the channel check really heard.
 - Passkeys store the address they were made on. Changing the hub's public name means adding them again.
@@ -123,6 +128,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. Intel databases then show as unhealthy and can't restart. Installing `qemu-user-static` in a privileged Debian container and registering `/usr/lib/binfmt.d/qemu-x86_64.conf` brings it back. `security-service/engine/Dockerfile` masks the units that do it.
 - Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
 - Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
+- A new network space copies `rp_filter` from the machine. With it on, a device without an address drops the DHCP offer, so `hotel-guest-check` turns it off in its own space. Docker Desktop has it off and GitHub's Ubuntu has it on, so only CI shows this fault.
 - Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
 - UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
 - systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.
@@ -133,6 +139,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-26: Added the pretend guest, restart by socket power and TVs off after check-out.
 - 2026-12-26: Linked networks, areas, codes and pages, opened a hotel's controller from the hub, and tested power cuts (`linked-services`).
 - 2026-12-25: Rebuilt the first page of both consoles around causes, with questions, a building view and a side panel (`live-operations`).
 - 2026-12-25: Added Review, automatic holds, approval of new devices and browsers, casting repairs and channel care (`auto-defence`).

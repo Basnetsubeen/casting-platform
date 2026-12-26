@@ -13,7 +13,7 @@ import type { CheckResult, Condition } from "./engine.js";
 const labels: Record<string, string> = {
   "casting-proxy": "Cast discovery", "network-config-service": "Gateway controller",
   "device-manager": "Device manager", "portal-service": "Guest Wi-Fi",
-  "security-service": "Traffic security", "device-status": "Device and ports",
+  "security-service": "Traffic security", "device-status": "Device and ports", "guest-check": "Guest networks",
   "iptv-probe": "IPTV signal checks", "iptv-hls": "TV streaming", "headend-service": "TV headend", "pms-service": "Property system",
   backend: "Property API", cms: "Staff console", "tv-landing": "TV home",
   dnsmasq: "DHCP and DNS", nftables: "Firewall service", "systemd-networkd": "Network manager",
@@ -47,7 +47,7 @@ export function webhookReading(status: Host["webhook"]): Reading | undefined {
 }
 
 // Newer than some installed watchdogs, so a report without them still counts.
-const RECENT = ["security-service", "device-status"];
+const RECENT = ["security-service", "device-status", "guest-check"];
 async function hostReport(now: number): Promise<Host | null> {
   try {
     const data = reportSchema.parse(JSON.parse(await readFile("/run/casting-monitor/status.json", "utf8")));
@@ -84,21 +84,28 @@ const checks: Record<string, z.ZodTypeAny> = {
   "headend-service": z.object({ engine: z.string().nullable(), sending: z.boolean(),
     inputs: z.array(z.object({ state: z.string() })), services: z.array(z.object({ state: z.string(), on: z.enum(["main", "backup"]) })) }),
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
+  "guest-check": z.object({ report: z.object({ last: z.object({ read: z.boolean(),
+    networks: z.array(z.object({ state: z.string(), checks: z.array(z.object({ id: z.string(), ok: z.boolean().nullable() })) })) }).nullable() }).nullable() }),
 };
+/** What the pretend guest found, in our own words. Names and addresses stay on its page. */
+const GUEST_TESTS: Record<string, string> = { address: "getting an address", names: "finding websites", page: "the sign-in page", closed: "internet without signing in", internet: "the internet", staff: "staff pages open to guests", space: "few free addresses" };
+const NOT_TESTED = "No guest network could be tested";
 
 type Poll = { required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };
 async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll): Promise<Reading> {
   const started = performance.now();
   const row = (state: Reading["state"], detail: string): Reading => ({ id: e.name, name: labels[e.name], state, detail });
+  // The gateway controller answers for the pretend guest, and raises its own alert when it stops.
+  const fault = (detail: string) => (e.name === "guest-check" ? row("unknown", "Status unavailable") : row("down", detail));
   if (!required && !e.url && (!e.socket || !existsSync(e.socket))) return row("unknown", "No local service connected");
   const agent = !e.url && e.socket ? new Agent({ connect: { socketPath: e.socket } }) : undefined;
   try {
     const res = await fetch((e.url || "http://localhost").replace(/\/$/, "") + e.path,
       { dispatcher: agent, signal: AbortSignal.timeout(3000), redirect: "error" });
-    if (!res.ok) { await res.body?.cancel(); return row("down", "Service returned an error"); }
+    if (!res.ok) { await res.body?.cancel(); return fault("Service returned an error"); }
     const data = await res.json();
     const parsed = checks[e.name].safeParse(data);
-    if (!parsed.success) return row("down", "Invalid service response");
+    if (!parsed.success) return fault("Invalid service response");
     if (e.name === "network-config-service") {
       const received = now + Math.ceil(performance.now() - started);
       const status = gatewayStatus(parsed.data as z.infer<typeof gateway>, received);
@@ -129,6 +136,18 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
     if (e.name === "device-manager") {
       const warning = equipmentWarning((parsed.data as { equipment?: z.infer<typeof equipmentHealth> }).equipment);
       if (warning) return row("warning", warning);
+    }
+    if (e.name === "guest-check") {
+      const last = (parsed.data as { report: { last: { read: boolean; networks: { state: string; checks: { id: string; ok: boolean | null }[] }[] } | null } | null }).report?.last;
+      if (!last?.read) return row("unknown", "Status unavailable");
+      const tested = last.networks.filter(n => n.state !== "skipped"), bad = tested.filter(n => n.state === "failed"), count = (n: number) => `${n} ${n === 1 ? "network" : "networks"}`;
+      if (!last.networks.length) return row("unknown", "No guest network is set up");
+      if (!tested.length) return row("unknown", NOT_TESTED);
+      const why = [...new Set(bad.flatMap(n => n.checks.filter(c => c.ok === false).map(c => c.id)))];
+      if (bad.length) return row(why.every(id => id === "space") ? "warning" : "down",
+        `${bad.length} of ${tested.length} guest networks failed a test: ${why.map(id => GUEST_TESTS[id] ?? "another test").join(", ")}. Open Network, Guest test.`);
+      const left = last.networks.length - tested.length;
+      return row("up", `A new guest gets in on the ${count(tested.length)} tested` + (left ? `, ${left} not tested` : ""));
     }
     if (e.name === "headend-service") {
       // Counts only: names and addresses stay on the headend page.
@@ -165,7 +184,7 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       if (details.length) return row(failed > 0 && failed === channels.length ? "down" : "warning", details.join(" "));
     }
     return row("up", "Responding");
-  } catch { return row("down", "No valid response within three seconds"); }
+  } catch { return fault("No valid response within three seconds"); }
   finally { if (agent) await agent.destroy(); }
 }
 
@@ -292,7 +311,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   for (const s of services) {
     const key = "service:" + s.id;
     if (s.state === "unknown") {
-      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting") skipped.push(key);
+      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting" || s.detail === NOT_TESTED) skipped.push(key);
       else if (s.id === "network-config-service") {
         skipped.push(key);
         conditions.push({key:"coverage:wan", kind:"service", severity:"warning", page:"system-status",
@@ -302,7 +321,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     }
     if (s.state === "up") continue;
     conditions.push({ key, kind: "service", severity: s.state === "warning" ? "warning" : "critical",
-      title: s.name + (/s$/i.test(s.name) ? " need" : " needs") + " attention", detail: s.detail, page: "system-status", reading: signal.readings?.get(key) });
+      title: s.name + (/s$/i.test(s.name) ? " need" : " needs") + " attention", detail: s.detail, page: s.id === "guest-check" ? "guest-test" : "system-status", reading: signal.readings?.get(key) });
   }
   const feedProblems = conditions.filter(c => c.kind === "iptv").sort((a,b) => Number(b.severity === "critical") - Number(a.severity === "critical"));
   services.push({ id: "feeds", name: "TV and radio feeds",

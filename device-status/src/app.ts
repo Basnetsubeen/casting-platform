@@ -6,7 +6,7 @@ export const locateBody = z.strictObject({ minutes: z.number().int().min(0).max(
 const pin = z.string().regex(/^\d{6,12}$/, "Use 6 to 12 digits.");
 
 /** Control API on the root-only Unix socket. Its clients are the backend and the console port menu. */
-export function buildApp(monitor: Monitor): FastifyInstance {
+export function buildApp(monitor: Monitor, update?: (method: "GET" | "POST", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>): FastifyInstance {
   const app = Fastify({ logger: false });
   app.setErrorHandler((error, _req, reply) => {
     if (error instanceof Refused) return reply.code(409).send({ message: error.message });
@@ -26,5 +26,11 @@ export function buildApp(monitor: Monitor): FastifyInstance {
     return { ok: true };
   });
   app.post("/restart", async () => { await monitor.restart(); return { ok: true }; });
+  // hotel-update runs beside this service, because it needs the system partition and this one doesn't.
+  for (const [method, url, path] of [["GET", "/update", "/status"], ["POST", "/update", "/offer"], ["POST", "/update/restart", "/restart"]] as const)
+    app.route({ method, url, handler: async (req, reply) => {
+      const answer = await update?.(method, path, method === "POST" ? req.body ?? {} : undefined).catch(() => null);
+      return answer ? reply.code(answer.status).send(answer.body) : reply.code(503).send({ message: "The update service doesn’t answer." });
+    } });
   return app;
 }
