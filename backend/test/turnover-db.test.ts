@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { expect, it } from "vitest";
+import { registerCastPairing } from "../src/cast-pairing.js";
 import { registerCastTests } from "../src/cast-tests.js";
 import { registerTvRoom } from "../src/guest-services/room-state.js";
 import { hashToken } from "../src/guest-services/token.js";
@@ -16,7 +17,12 @@ it.skipIf(!url)("requires individual checkout receipts, rejects late Wi-Fi grant
   const number = tag + "1", other = tag + "2";
   let now = Date.now();
   const {app, tokenFor} = await buildTestApp(a => {
+    a.decorate("pmsStore", {settings: async () => ({welcomeSentence:"Welcome {Name}"})} as never);
     registerTvRoom(a, db);
+    registerCastPairing(a, db, {
+      castingProxyUrl:"http://127.0.0.1:1", proxySharedSecret:"test", sessionTtlMinutes:10,
+      rotateCodeByRoomNumber:async () => { throw Error("unexpected rotation"); },
+    });
     registerCastTests(a, db, async () => ({status:503,body:{}}), () => now);
   });
   const screen = (n:string) => (tag + n).padEnd(64, "f");
@@ -55,7 +61,25 @@ it.skipIf(!url)("requires individual checkout receipts, rejects late Wi-Fi grant
     expect(report[1].confirmed).toBeTruthy();
     expect(JSON.stringify(report)).not.toContain(b.resetId);
     await db.room.update({where,data:{reservationId:"two",guestDisplayName:"Next guest"}});
-    expect((await read("2")).resetId).toBe(b.resetId);
+    expect(await read("2")).toMatchObject({resetId:b.resetId,occupied:false,stay:null,wifi:null,messages:[],orders:[]});
+    expect(await read("1")).toMatchObject({occupied:true,canResetCasting:false});
+    const welcome = async (n?: string) => (await app.inject({url:"/api/rooms/"+number+"/guest-experience",
+      headers:n ? headers(n) : {}})).json();
+    for (const n of [undefined,"2","3"]) expect(await welcome(n)).toMatchObject({
+      guestDisplayName:null,checkedIn:false,personalizedWelcome:null,cmsFallbackGuestName:null,
+    });
+    expect(await welcome("1")).toMatchObject({guestDisplayName:"Next guest",personalizedWelcome:"Welcome Next guest"});
+    const code = (n="1") => app.inject({url:"/api/rooms/"+number+"/pairing-code",headers:headers(n)});
+    const setCode = () => db.room.update({where,data:{pairingCode:"4242",pairingCodeUntil:new Date(Date.now()+60000)}});
+    const arriving = await setCode();
+    expect((await app.inject({method:"POST",url:"/api/tv/room/actions",headers:headers("2"),payload:{
+      stay:arriving.stayId,command:{type:"wake",at:null}
+    }})).statusCode).toBe(409);
+    expect((await code()).statusCode).toBe(409);
+    expect((await app.inject({method:"POST",url:"/api/pair",payload:{
+      roomNumber:number,pairingCode:"4242",guestDeviceId:tag
+    }})).statusCode).toBe(409);
+    expect(await db.castSession.count({where:{roomId:arriving.id}})).toBe(0);
     const next = await wifi.roomGuest(number);
     const [newCode] = await wifi.createCodes([randomUUID().slice(0,12)], {kind:"GUEST",planId:tag,createdBy:"test",roomNumber:number},next!.stayId);
     const delayed = {codeId:newCode.id,method:"CODE" as const,mac:"02:00:00:00:00:12",ip:"192.0.2.12",planId:tag,
@@ -65,6 +89,12 @@ it.skipIf(!url)("requires individual checkout receipts, rejects late Wi-Fi grant
     await db.room.update({where,data:{reservationId:"three"}});
     expect(await ack("2",b.resetId)).toBe(409);
     expect(await ack("2",(await read("2")).resetId)).toBe(200);
+    await setCode();
+    expect((await code()).statusCode).toBe(409);
+    expect(await ack("1",(await read("1")).resetId)).toBe(200);
+    expect((await code("3")).statusCode).toBe(403);
+    expect((await code()).json().pairingCode).toBe("4242");
+    expect(await read("2")).toMatchObject({occupied:true,canResetCasting:true});
   } finally {
     await db.wifiSession.deleteMany({where:{planId:tag}});
     await db.wifiCode.deleteMany({where:{planId:tag}});

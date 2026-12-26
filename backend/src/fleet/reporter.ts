@@ -2,6 +2,7 @@ import { castingSample, type Casting, type Measured } from "./casting.js";
 import type { Uptime } from "./uptime.js";
 import type { Causes } from "./causes.js";
 import type { Usage } from "./trends.js";
+import { readFileSync } from "node:fs";
 import { fleetAgent } from "./transport.js";
 import type { Gateway } from "./gateway.js";
 import { securitySample } from "../alerts/security.js";
@@ -28,6 +29,7 @@ export function reporterConfig(env: NodeJS.ProcessEnv) {
   const { FLEET_REPORT_KEY: key, FLEET_HOTEL_ID: id } = env;
   const url = new URL(env.FLEET_URL ?? "");
   const mode = env.FLEET_TLS_MODE ?? "prefer";
+  if (env.FLEET_DEVICE_TLS_DIR && mode !== "require") throw Error("Appliance identity requires strict TLS");
   if ((mode !== "prefer" && mode !== "require") || (mode === "require" && url.protocol !== "https:"))
     throw Error("Invalid fleet TLS settings");
   if (
@@ -113,7 +115,17 @@ export function startReporter(
   }
   if (!config) return;
   const { endpoint, key, mode } = config;
-  const transport = endpoint.startsWith("https:") ? fleetAgent(mode) : undefined;
+  const dir = process.env.FLEET_DEVICE_TLS_DIR;
+  let transport: Agent | undefined;
+  try {
+    if (dir) transport = fleetAgent(mode, readFileSync(dir + "/server-ca.pem"), {
+      cert: readFileSync(dir + "/fullchain.pem"), key: readFileSync(dir + "/privkey.pem"),
+    });
+    else if (endpoint.startsWith("https:")) transport = fleetAgent(mode);
+  } catch {
+    app.log.error("Fleet reporting disabled. Check TLS configuration and appliance certificates.");
+    return;
+  }
   const signatureHeaders: Record<string, string> = process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY
     ? { "x-fleet-signature": "pq1" } : {};
   const propertyId = process.env.FLEET_HOTEL_ID!;

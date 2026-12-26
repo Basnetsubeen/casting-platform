@@ -126,7 +126,10 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     const [a] = (await state()).orders;
     await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Grace", reservationId: "R2" } });
     room = await db.room.findUniqueOrThrow({ where: { id: room.id } });
-    expect((await state()).orders).toEqual([]);
+    const pending = await state();
+    expect(pending).toMatchObject({ occupied:false, stay:null, orders:[] });
+    expect((await req("POST", "/api/tv/room/reset", { resetId:pending.resetId }, {"x-room-tv":token})).statusCode).toBe(200);
+    expect(await state()).toMatchObject({occupied:true,orders:[]});
     expect((await req("POST", `/api/ops/orders/${a.id}/state`, { state: "DELIVERED" })).statusCode).toBe(200);
     expect(await db.wifiCharge.findMany({ where: { roomNumber: tag } })).toMatchObject([{ state: "MANUAL", reservationId: "R1", message: "The guest who ordered has checked out." }]);
   });
@@ -148,6 +151,7 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     expect((await state()).messages[0]).toMatchObject({ title: `Hi Grace`, body: `Bus at 9, room ${tag}` });
     await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Alan", reservationId: "R3" } });
     room = await db.room.findUniqueOrThrow({ where: { id: room.id } });
+    expect((await req("POST", "/api/tv/room/reset", {resetId:(await state()).resetId}, {"x-room-tv":token})).statusCode).toBe(200);
     expect((await req("GET", "/api/ops/guest-groups")).json().groups.find((g: { id: string }) => g.id === id)).toMatchObject({ rooms: [], left: 1 });
     expect((await req("POST", `/api/ops/guest-groups/${id}/message`, hello)).statusCode).toBe(409);
     expect((await req("POST", "/api/ops/guest-groups", { name: tag + " b", rooms: ["nowhere"] })).statusCode).toBe(400);

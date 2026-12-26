@@ -8,6 +8,7 @@ import { MemoryUserStore } from "../src/users.js";
 import { registerAudit } from "../src/audit.js";
 
 const HOTEL = "test-hotel", HOTEL_KEY = "k".repeat(8);
+let group: string;
 let hub: FastifyInstance, hotel: FastifyInstance, link: HubConsole, tokens: Record<string, string>, licence: Date | null, ran: { by: string; role: string; body: unknown }[];
 
 async function account(app: FastifyInstance, username: string, role: "ADMINISTRATOR" | "IT_TECHNICIAN" | "VIEWER") {
@@ -15,9 +16,9 @@ async function account(app: FastifyInstance, username: string, role: "ADMINISTRA
   return app.jwt.sign({ sub: u.id, username, role, version: credentialVersion(u) } as never);
 }
 beforeEach(async () => {
-  licence = null; ran = [];
+  group = "Original operator"; licence = null; ran = [];
   hub = Fastify(); hub.register(sensible); hub.register(jwt, { secret: "hub-secret-hub-secret-hub-secret-1" }); hub.decorate("users", new MemoryUserStore()); registerAudit(hub);
-  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel" } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
+  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel", siteGroup:group } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
   registerRemote(hub, db as never, { preHandler: requireSignedIn }, async (req, reply) => { if (req.headers.authorization !== "Bearer " + HOTEL_KEY) return reply.unauthorized(); });
   hub.post("/api/fleet/report/:id/next", async (_req, reply) => reply.code(204).send());
   await hub.ready();
@@ -111,4 +112,49 @@ it("keeps the session's name out of the hub's history, and writes the visit in t
     expect(JSON.stringify(at)).toContain(`/api/fleet/hotels/${HOTEL}/console/network/thing`);
     expect(JSON.stringify(await hotel.users.listAudit(50))).toMatch(/"username":"hub:ada".*\/api\/hub-console/s);
   });
+});
+
+it("ends image access after the operator changes or the user loses the role", async () => {
+  const sid = await session();
+  group = "New operator";
+  expect((await go(sid, "GET", "/api/portal/assets/a1", null)).statusCode).toBe(410);
+  const next = await session();
+  const user = (await hub.users.findByUsername("ada"))!;
+  await hub.users.update(user.id,{role:"VIEWER"});
+  expect((await go(next, "GET", "/api/portal/assets/a1", null)).statusCode).toBe(410);
+});
+
+it("checks the user's current permissions again when the appliance picks up a queued change", async () => {
+  await check();
+  const sid = (await open()).json().session;
+  const user = (await hub.users.findByUsername("ada"))!;
+  const find = vi.spyOn(hub.users,"findById");
+  const pending = go(sid,"PUT","/api/network/thing","admin",{enabled:true}).then(r=>r.statusCode);
+  await vi.waitFor(()=>expect(find).toHaveBeenCalledWith(user.id));
+  await hub.users.update(user.id,{active:false});
+  const poll = await hub.inject({ method:"POST", url:"/api/fleet/report/"+HOTEL+"/console", headers:{authorization:"Bearer "+HOTEL_KEY} });
+  expect(poll.statusCode).toBe(204);
+  expect(await pending).toBe(410);
+  expect(ran).toEqual([]);
+});
+
+it("ends open visits when the hotel opts out or its licence expires", async () => {
+  const sid = await session();
+  await check(false);
+  expect((await go(sid,"GET","/api/auth/me")).statusCode).toBe(410);
+  const next = await session();
+  licence = new Date(0);
+  expect((await go(next,"GET","/api/auth/me")).statusCode).toBe(410);
+});
+
+it("discards a late answer after a property changes operators", async () => {
+  await check();
+  const sid = (await open()).json().session;
+  const result = go(sid,"GET","/api/auth/me").then(r=>r.statusCode);
+  const deliver = (path:string,payload:object) => hub.inject({method:"POST",url:"/api/fleet/report/"+HOTEL+"/console"+path,
+    headers:{authorization:"Bearer "+HOTEL_KEY},payload});
+  const [job] = (await deliver("",{})).json();
+  group = "Different operator";
+  await deliver("/answer",{id:job.id,status:200,body:Buffer.from("old response").toString("base64")});
+  expect(await result).toBe(410);
 });

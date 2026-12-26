@@ -1,5 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { roomTvFor } from "./guest-services/token.js";
+import { pendingScreen, pendingScreens, turnoverMessage } from "./guest-services/turnover.js";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
@@ -61,7 +63,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       reply.header("cache-control", "no-store");
       const { guestSessionId, device, claim } = proof(req);
       const session = await db.castSession.findUnique({
-        where: { guestSessionId },
+        where: { guestSessionId, room: { tvs: { none: pendingScreen } } },
         select: { expiresAt: true, guestDeviceId: true, status: true,
           room: { select: { isActive: true, roomNumber: true, stayId: true, chromecastIp: true } } },
       });
@@ -99,9 +101,15 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     const { roomNumber } = req.params as { roomNumber: string };
     const gate = await options.gate?.(roomNumber);
     if (gate && !gate.open) return reply.conflict(gate.message);
-    const room = await db.room.findUnique({ where: { roomNumber } });
+    const room = await db.room.findUnique({ where: { roomNumber }, include: { tvs: pendingScreens, _count: { select: { tvs:{where:{tokenHash:{not:null}}} } } } });
     if (!room) return reply.notFound("Room not found");
     if (!room.isActive) return reply.forbidden("Room is inactive");
+    if (room.tvs.length) return reply.conflict(turnoverMessage);
+    if (room._count.tvs) {
+      const screen = await roomTvFor(db, req);
+      if (!screen || screen.tv.resetId || screen.room.id !== room.id || screen.room.stayId !== room.stayId)
+        return reply.forbidden("Use the TV enrolled in this room.");
+    }
     const code = room.pairingCodeUntil.getTime() <= Date.now()
       ? await options.rotateCodeByRoomNumber(roomNumber) : room;
     return { roomNumber, pairingCode: code.pairingCode, expiresAt: code.pairingCodeUntil };
@@ -118,7 +126,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     // Codes repeat across a large property. Never select a room by code alone.
     const room = await db.room.findFirst({
       where: { roomNumber, pairingCode, isActive: true, pairingCodeUntil: { gt: new Date() } },
-      select: { id: true, chromecastIp: true, stayId: true, pairingCodeUntil: true },
+      select: { id: true, chromecastIp: true, stayId: true, pairingCodeUntil: true, tvs: pendingScreens },
     });
     if (!room) {
       failures.fail(req.ip);
@@ -126,6 +134,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       return reply.unauthorized("Check the room number and scan the latest code on the TV.");
     }
     if (gate && !gate.open) return reply.conflict(gate.message);
+    if (room.tvs.length) return reply.conflict(turnoverMessage);
     const guestSessionId = nanoid(16);
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
     // In a meeting room the session follows the event, which can still run late. The phone's own token has the usual limit.
@@ -160,7 +169,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       // A checkout, reset or receiver change may have completed during registration.
       const active = await db.castSession.findFirst({
         where: { guestSessionId, status: "ACTIVE", expiresAt: { gt: new Date() },
-          room: { isActive: true, roomNumber, stayId: room.stayId, pairingCode, pairingCodeUntil: { equals: room.pairingCodeUntil, gt: new Date() }, chromecastIp: room.chromecastIp } },
+          room: { isActive: true, tvs: { none: pendingScreen }, roomNumber, stayId: room.stayId, pairingCode, pairingCodeUntil: { equals: room.pairingCodeUntil, gt: new Date() }, chromecastIp: room.chromecastIp } },
         select: { id: true },
       });
       if (!active) {

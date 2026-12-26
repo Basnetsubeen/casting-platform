@@ -19,6 +19,7 @@ import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { chosenRelease, registerReleases } from "./releases.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
+import type { DeviceTrust } from "./transport.js";
 import { branch, visibility } from "./access.js";
 import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
@@ -116,7 +117,7 @@ function guard(write: boolean) {
   };
 }
 
-export function registerFleet(app: FastifyInstance, db: PrismaClient) {
+export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: DeviceTrust) {
   app.decorate("fleetDb", db);
   const read = { preHandler: guard(false) },
     manage = { preHandler: guard(true) };
@@ -205,6 +206,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
 
   // Check the sender before parsing a potentially large hotel inventory.
   async function sender(req: FastifyRequest, reply: FastifyReply) {
+    // Also covers requests reaching the normal HTTP listener. Never trust
+    // client certificate headers supplied by a browser or reverse proxy.
+    if (trust && !trust.accepts(req.raw, site(req))) return reply.unauthorized();
     const key = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? "")?.[1];
     if (!key || !hotelId.safeParse(site(req)).success) return reply.unauthorized();
     const found = await db.fleetHotel.findFirst({

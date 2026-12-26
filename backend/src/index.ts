@@ -88,9 +88,8 @@ import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
 import { HttpPmsClient } from "./pms/client.js";
 import { wirePms } from "./pms/routes.js";
-import { personalizedWelcome, staffGuestFields } from "./pms/settings.js";
+import { staffGuestFields } from "./pms/settings.js";
 import { PrismaPmsStore } from "./pms/store.js";
-import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -247,30 +246,6 @@ app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async 
 
 const roomGuestUpdateSchema = z.object({
   guestDisplayName: z.string().nullable(),
-});
-
-/** Public: in-room TV / apps — personalized welcome when guest is checked in on this room */
-app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
-  const roomNumber = (req.params as { roomNumber: string }).roomNumber;
-  const room = await prisma.room.findUnique({ where: { roomNumber } });
-  if (!room || !room.isActive) return reply.notFound("Room not found");
-
-  const landing = await prisma.hotelLandingPage.findFirst({
-    select: { hotelName: true, guestName: true },
-  });
-  const hotelName = landing?.hotelName ?? "Hotel";
-  // Guest Wi-Fi can reach this API (pairing); names go only to TV and staff networks.
-  reply.header("Cache-Control", "no-store");
-  const guestName = fromGuestWifi(req.ip) || !occupied(room) ? undefined : room.guestDisplayName?.trim();
-
-  return {
-    roomNumber,
-    guestDisplayName: guestName ?? null,
-    checkedIn: Boolean(guestName),
-    hotelName,
-    personalizedWelcome: await personalizedWelcome(app.pmsStore, guestName, hotelName),
-    cmsFallbackGuestName: landing?.guestName ?? null,
-  };
 });
 
 /** Admin: set guest name on check-in; send null or "" to clear on checkout */

@@ -427,3 +427,17 @@ For recovered sites, filter **Awaiting acknowledgement** and check the last repo
 **Threats, 24 hours** adds up what each hotel's traffic inspection found and blocked. Until 2026-12-26 the hub kept one five-minute reading in twelve, so older charts show too few. The monthly report leaves threats out for that reason.
 
 [Security](http://localhost:3080/fleet#security) lists reported access anomalies and missing measurements for the signed-in administrator or technician. [Security review and local incident triage](SECURITY_REVIEW.md) covers thresholds, optional local model setup and the boundary between advice and automatic service recovery.
+
+### Remote console access during a handover
+
+A console visit is tied to the actor's role and credential version and the original property's region, group, brand, unit ancestry and enrolment key. The hub checks access for assets as well as interactive commands, at pickup for queued work and before returning a response. An account lock, role change, expired licence, loss of reporting or site opt-out can end a visit. A request already dispatched may still run. Close visits and reconcile any changes at the hotel before handing it over. Independent VPN grants, explicit site grants and historical data need separate review during a transfer.
+
+The shared visibility filter constrains site staff to assigned hotels in both database reads and SQL summaries. An empty site staff assignment sees nothing. Existing route permissions still apply. For certificate-bound appliance reporting see [device identity setup](POST_QUANTUM.md#appliance-certificates-on-the-fleet-reporting-connection).
+
+### TV privacy after checkout
+
+When an enrolled screen owes a reset receipt, the room-state API returns a vacant screen with its reset request. It withholds the new stay, Wi-Fi details, messages, orders and other guest information and rejects guest commands from that screen. A screen that has confirmed its own reset may show guest services. Shared casting waits for every enrolled screen in the room to confirm. A subsequent checkout invalidates old receipts.
+
+If pairing remains unavailable, check the outstanding TV resets in casting diagnostics. Reconnect the affected screen, check its room assignment and verify a current receipt. A screen should be unenrolled only after staff physically remove or sanitise it. The receipt confirms the TV application's reset cycle. It cannot prove a third-party streaming app signed out or a physical receiver revoked its previous pairing.
+
+**TV upgrade impact.** Deploy the new TV client before enabling the backend changes. The guest welcome endpoint returns the PMS greeting only to a currently enrolled TV in the requested room on an eligible network. Other clients receive a generic greeting. Unenrolled legacy rooms can still retrieve a casting code using the existing network restrictions. Once a room has an enrolled TV, the code endpoint requires a matching TV token. An iPad receives the code through its separate authenticated room API. Do not put real guest names into shared CMS artwork, headlines or templates.

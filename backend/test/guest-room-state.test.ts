@@ -11,9 +11,9 @@ const stay = "6f1c2a3e-1111-4222-8333-944455556666";
 
 async function setup(roomExtra: object = {}) {
   const room = { id: "r1", roomNumber: "201", isActive: true, guestDisplayName: "Ms Guest", reservationId: null,
-    guestDeparture: null, stayId: stay, ...roomExtra };
+    guestDeparture: null, stayId: stay, tvs: [], ...roomExtra };
   const db = {
-    roomTv: { findUnique: vi.fn().mockResolvedValue({ id: "tv1", lastSeen: new Date(), room }), updateMany: vi.fn() },
+    roomTv: { findFirst: vi.fn().mockResolvedValue({ id:"tv1" }), findUnique: vi.fn().mockResolvedValue({ id: "tv1", lastSeen: new Date(), room }), updateMany: vi.fn() },
     room: { findUniqueOrThrow: vi.fn().mockResolvedValue(room) },
     requestOption: { findMany: vi.fn().mockResolvedValue([{ id: "o1", title: "Water" }]), findFirst: vi.fn() },
     roomRequest: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null),

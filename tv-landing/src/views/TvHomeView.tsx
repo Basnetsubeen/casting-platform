@@ -128,7 +128,7 @@ export function TvHomeView({
       ? [label, data.weatherDisplay.trim()].join(" ")
       : "";
 
-  const guestName = guestExperience ? data.guestName?.trim() : null;
+  const guestName = guestExperience?.guestDisplayName?.trim();
   const headline =
     home.landing?.title ||
     guestExperience?.personalizedWelcome ||

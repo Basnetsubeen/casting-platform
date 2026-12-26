@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { z } from "zod";
-import { relayTokens } from "../auth.js";
+import type { UserRecord } from "../users.js";
+import { credentialVersion, relayTokens } from "../auth.js";
 import { hotelId, visibility } from "./access.js";
 
 /**
@@ -29,7 +30,11 @@ const job = z.object({ id: z.string().max(64), visit: z.string().max(64), actor:
 type Job = z.infer<typeof job>;
 const answer = z.object({ id: z.string().max(64), status: z.number().int().min(200).max(599), type: z.string().max(200).optional(), file: z.string().max(300).optional(), body: z.string().max(MAX_ANSWER * 1.4) });
 type Answer = z.infer<typeof answer>;
-type Visit = { id: string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number };
+const binding = { id:true, name:true, units:true, region:true, siteGroup:true, brand:true, keyHash:true } as const;
+function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null }) {
+  return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash]);
+}
+type Visit = { id: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number };
 
 /** Links a hotel made up can't run anything in the hub's page. */
 const harmless = (_key: string, v: unknown) => (typeof v === "string" && /^(javascript:|vbscript:|data:(text\/(html|xml)|application\/|image\/svg))/i.test(v.replace(/[\0-\x20]/g, "")) ? "" : v);
@@ -38,7 +43,7 @@ const PLAIN = /^(image\/(png|jpeg|webp|gif)|text\/(csv|plain|calendar)|applicati
 export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { preHandler: preHandlerAsyncHookHandler | ((q: FastifyRequest, r: FastifyReply) => Promise<unknown>) }, sender: (q: FastifyRequest, r: FastifyReply) => Promise<unknown>) {
   // shortcut: visits live in this process, so a hub restart ends them. Share them if the hub ever runs as more than one.
   const visits = new Map<string, Visit>(), seen = new Map<string, { at: number; allows: boolean }>();
-  const queue = new Map<string, Job[]>(), wake = new Map<string, () => void>(), waiting = new Map<string, { hotel: string; done: (a: Answer | null) => void }>();
+  const queue = new Map<string, Job[]>(), wake = new Map<string, () => void>(), waiting = new Map<string, { hotel: string; visit:Visit; done: (a: Answer | null) => void }>();
   const started = Date.now();
   const site = (req: FastifyRequest) => (req.params as { id: string }).id;
   const live = (id: string) => {
@@ -49,16 +54,40 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
   const open = (hotel: string) => [...visits.keys()].some((id) => live(id)?.hotel === hotel);
   const ended = (reply: FastifyReply) => reply.code(410).send({ message: "This connection to the hotel has ended. Open the hotel again from the hub." });
 
+  // A queued action or a late answer can outlive the access that opened
+  // the visit. Check the current actor and hotel even for image requests.
+  async function permitted(v: Visit, current?: UserRecord) {
+    if (live(v.id) !== v) return false;
+    const user = current ?? await app.users.findById(v.actorId);
+    const signal = seen.get(v.hotel);
+    if (user?.active && user.id === v.actorId && user.role === v.role && credentialVersion(user) === v.version
+        && (!user.lockedUntil || +user.lockedUntil <= Date.now()) && signal?.allows && Date.now()-signal.at <= SEEN) {
+      const [hotel, license] = await Promise.all([
+        db.fleetHotel.findFirst({ where: { AND: [{ id:v.hotel }, visibility(user).where] }, select:binding }),
+        db.siteLicense.findUnique({where:{hotelId:v.hotel},select:{expires:true}}),
+      ]);
+      if (hotel && boundary(hotel) === v.boundary && (!license || +license.expires > Date.now()) && live(v.id) === v)
+        return true;
+    }
+    visits.delete(v.id);
+    return false;
+  }
+
   // The hotel's five-second check says whether it allows this, and learns whether someone is waiting.
   app.addHook("preHandler", async (req, reply) => {
     if (req.routeOptions.url !== "/api/fleet/report/:id/next") return;
     seen.set(site(req), { at: Date.now(), allows: req.headers["x-console"] === "1" });
-    if (open(site(req))) reply.header("x-console", "1");
+    if (req.headers["x-console"] !== "1") {
+      for (const [id,v] of visits) if (v.hotel === site(req)) visits.delete(id);
+      for (const w of waiting.values()) if (w.hotel === site(req)) w.done(null);
+      queue.delete(site(req));
+      wake.get(site(req))?.();
+    } else if (open(site(req))) reply.header("x-console", "1");
   });
   app.post("/api/fleet/hotels/:id/console", read, async (req, reply) => {
     const me = req.account!;
     if (me.role !== "ADMINISTRATOR" && me.role !== "IT_TECHNICIAN") return reply.forbidden("Only administrators and technicians can manage a hotel.");
-    const hotel = hotelId.safeParse(site(req)).success ? await db.fleetHotel.findFirst({ where: { AND: [{ id: site(req) }, visibility(me).where] }, select: { id: true, name: true } }) : null;
+    const hotel = hotelId.safeParse(site(req)).success ? await db.fleetHotel.findFirst({ where: { AND: [{ id: site(req) }, visibility(me).where] }, select: binding }) : null;
     if (!hotel) return reply.notFound("Hotel not found.");
     const license = await db.siteLicense.findUnique({ where: { hotelId: hotel.id } });
     if (license && +license.expires <= Date.now()) return reply.forbidden("This hotel’s license has expired. Renew it first.");
@@ -70,7 +99,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     const mine = [...visits.keys()].filter((id) => live(id)?.actorId === me.id);
     for (const id of mine.slice(0, Math.max(0, mine.length - 19))) visits.delete(id);
     const id = randomBytes(32).toString("base64url"), now = Date.now();
-    visits.set(id, { id, short: randomUUID(), hotel: hotel.id, actorId: me.id, actor: me.username, role: me.role, opened: now, last: now });
+    visits.set(id, { id, version:credentialVersion(me), boundary:boundary(hotel), short: randomUUID(), hotel: hotel.id, actorId: me.id, actor: me.username, role: me.role, opened: now, last: now });
     return { session: id, hotel: hotel.name };
   });
 
@@ -83,18 +112,19 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
       if (!v || (req.account && req.account.id !== v.actorId)) return ended(reply);
       req.auditTarget = `/api/fleet/hotels/${v.hotel}/console${url.replace(/^\/api/, "").split("?")[0]}`;
       if (!mayCross(req.method, url)) return reply.forbidden("This can only be done at the hotel.");
-      if (req.account && !(await db.fleetHotel.findFirst({ where: { AND: [{ id: v.hotel }, visibility(req.account).where] }, select: { id: true } }))) { visits.delete(v.id); return ended(reply); }
+      if (!await permitted(v, req.account)) return ended(reply);
       const list = queue.get(v.hotel) ?? [];
       if (list.length >= MAX_WAITING) return reply.code(503).send({ message: "The hotel is not keeping up. Try again in a moment." });
       v.last = Date.now();
       const id = randomUUID(), body = req.body as Buffer | undefined;
       const got = await new Promise<Answer | null>((done) => {
         const timer = setTimeout(() => done(null), ANSWER).unref();
-        waiting.set(id, { hotel: v.hotel, done: (a) => { clearTimeout(timer); done(a); } });
+        waiting.set(id, { hotel: v.hotel, visit:v, done: (a) => { clearTimeout(timer); done(a); } });
         queue.set(v.hotel, [...list, { id, visit: v.short, actor: v.actor, role: v.role, method: req.method as Job["method"], path: url, ...(body?.length ? { type: req.headers["content-type"], body: body.toString("base64") } : {}) }]);
         wake.get(v.hotel)?.();
       });
       waiting.delete(id);
+      if (live(v.id) !== v || (got && !await permitted(v))) return ended(reply);
       if (!got) return reply.code(504).send({ message: "The hotel didn’t answer. Check that it is online, then try again." });
       reply.code(got.status).header("content-security-policy", "sandbox; default-src 'none'").header("x-content-type-options", "nosniff");
       const bytes = Buffer.from(got.body, "base64"), type = got.type ?? "";
@@ -120,7 +150,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
   /** Held open until there is something to do. 410 tells the hotel nobody is connected any more. */
   app.post("/api/fleet/report/:id/console", { onRequest: sender }, async (req, reply) => {
     const hotel = site(req);
-    if (!open(hotel)) return reply.code(410).send();
+    if (!open(hotel) && !queue.get(hotel)?.length) return reply.code(410).send();
     if (!queue.get(hotel)?.length) await new Promise<void>((go) => {
       wake.get(hotel)?.();
       const timer = setTimeout(go, HOLD).unref();
@@ -131,7 +161,17 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     if (reply.raw.destroyed) return;
     const jobs = queue.get(hotel) ?? [];
     queue.delete(hotel);
-    return jobs.length ? jobs.filter((j) => waiting.has(j.id)) : reply.code(204).send();
+    const approved = new Map<Visit,boolean>();
+    const deliver: Job[] = [];
+    for (const j of jobs) {
+      const w = waiting.get(j.id);
+      if (!w) continue;
+      if (!approved.has(w.visit)) approved.set(w.visit, await permitted(w.visit));
+      if (approved.get(w.visit) && live(w.visit.id) === w.visit) deliver.push(j);
+      else w.done(null);
+    }
+    const active = deliver.filter(j => waiting.has(j.id));
+    return active.length ? active : reply.code(204).send();
   });
   app.post("/api/fleet/report/:id/console/answer", { onRequest: sender, bodyLimit: MAX_ANSWER * 1.5 }, async (req, reply) => {
     const a = answer.safeParse(req.body);

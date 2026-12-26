@@ -318,6 +318,9 @@ echo "==> Generating appliance docker-compose.yml"
   sed \
     -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"\n      CASTING_MONITOR_REQUIRED: "1"#' \
     -e 's#- media:/data/media#- media:/data/media\n      - /var/lib/casting-monitor:/run/casting-monitor:ro#' \
+    -e 's#- media:/data/media#- media:/data/media\n      - /srv/casting/fleet-device:/run/fleet-device:ro#' \
+    -e 's#FLEET_TLS_MODE:#FLEET_DEVICE_TLS_DIR: ${FLEET_DEVICE_TLS_DIR:-}\n      FLEET_TLS_MODE:#' \
+    -e '/^  \(backend\|cms\|tv-landing\|casting-proxy\):$/,/^    build:/ { /^    restart: /d; }' \
     -e 's#build: \./backend#image: casting-platform/backend:appliance\n    restart: on-failure#' \
     -e 's#build: \./cms#image: casting-platform/cms:appliance\n    restart: "on-failure:2"#' \
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance\n    restart: "on-failure:2"#' \
@@ -335,6 +338,20 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
+if ! grep -qF -- '/srv/casting/fleet-device:/run/fleet-device:ro' "$stage/opt/casting-platform/docker-compose.yml" ||
+   ! grep -qF 'FLEET_DEVICE_TLS_DIR:' "$stage/opt/casting-platform/docker-compose.yml"; then
+  echo "Missing appliance TLS identity mount or switch" >&2
+  exit 1
+fi
+# Each app has one appliance restart policy. Duplicates may be silently
+# overridden by old Compose versions and are a parse error in recent ones.
+awk '
+  /^  [^ ]+:$/ { service=$1 }
+  /^    restart:/ { if (++count[service] > 1) exit 1 }
+' "$stage/opt/casting-platform/docker-compose.yml" || {
+  echo "Duplicate service restart policy in appliance Compose" >&2
+  exit 1
+}
 # Always remove the generated override when switching back to a base build.
 override="$stage/opt/casting-platform/docker-compose.override.yml"
 if [[ -e "$override" || -L "$override" ]]; then

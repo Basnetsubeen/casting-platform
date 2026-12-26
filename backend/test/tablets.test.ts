@@ -147,7 +147,7 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   let call: object | null = null;
   roomTablet.findUnique.mockImplementation(async (args: { include: { room: unknown } }) => args.include.room === true
     ? { room, lastSeen: new Date(), stay }
-    : { room: { ...room, publication: null, wakeUpCall: call }, privacy: false, stay, routines: {} });
+    : { room: { ...room, tvs: [], publication: null, wakeUpCall: call }, privacy: false, stay, routines: {} });
   const none = vi.fn().mockResolvedValue([]);
   Object.assign(db, { siteConfig: { findUnique: vi.fn().mockResolvedValue(null) }, hotelMenu: { findMany: none },
     hotelService: { findMany: none }, announcement: { findMany: none }, iptvChannel: { findMany: none },

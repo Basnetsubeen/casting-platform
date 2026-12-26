@@ -70,12 +70,19 @@ export const branch = {
 type Branch = { region?: string; group?: string; site?: string; unit?: string };
 export function visibility(user: UserRecord, selection: Branch = {}) {
   const groups = user.role === "ADMINISTRATOR" ? [] : user.fleetGroups;
-  const sites = user.role === "ADMINISTRATOR" ? [] : user.fleetSites;
+  const staff = user.role === "SITE_STAFF";
+  const sites = staff ? user.fleetHotels : user.role === "ADMINISTRATOR" ? [] : user.fleetSites;
   const brands = user.role === "VIEWER" || user.role === "IT_TECHNICIAN" ? user.fleetBrands : [];
   const regions = user.role === "VIEWER" || user.role === "IT_TECHNICIAN" ? user.fleetRegions : [];
   const units = user.role === "ADMINISTRATOR" ? [] : user.fleetUnits;
   const where: Prisma.FleetHotelWhereInput = {};
   const terms: Prisma.Sql[] = [];
+  // Other property roles have no hub scope. In particular an empty staff
+  // assignment cannot mean global access, even if a handler omits its role guard.
+  if (staff ? !sites.length : !["ADMINISTRATOR", "VIEWER", "IT_TECHNICIAN"].includes(user.role)) {
+    where.OR = [];
+    terms.push(Prisma.sql`FALSE`);
+  }
   if (brands.length) {
     where.brand = { in: brands };
     terms.push(Prisma.sql`brand IN (${Prisma.join(brands)})`);

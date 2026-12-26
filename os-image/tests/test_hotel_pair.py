@@ -4,6 +4,7 @@ import importlib.util
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 FILE = Path(__file__).resolve().parents[1] / "live-build-config/config/includes.chroot/usr/local/sbin/hotel-pair"
@@ -316,6 +317,65 @@ class Setup(unittest.TestCase):
         self.assertTrue(p.is_gateway(stranger, own, []), "never met the partner: any answer counts")
         for nobody in (None, own):
             self.assertFalse(p.is_gateway(nobody, own, []))
+
+
+class FlowTests(unittest.TestCase):
+    row = ("-A -t 431999 -u SEEN_REPLY,ASSURED -s 10.10.20.2 -d 93.184.216.34 -r 93.184.216.34 "
+           "-n 192.0.2.1 -p tcp --sport 57628 --dport 443 --reply-port-src 443 --reply-port-dst 57628 --state ESTABLISHED")
+
+    def setUp(self):
+        self.wan = {"role": "WAN", "staticWan": {"address": "192.0.2.1/24"}}
+        self.guest = {"role": "HOTSPOT", "subnet": "10.10.20.0/24"}
+        self.plan = {"version": 2, "ports": [self.wan, self.guest]}
+        self.allow = {"entries": [{"ip": "10.10.20.2", "mac": "02:00:00:00:00:50"}], "blocked": []}
+        self.scope = p.flow_scope(self.plan, self.allow)
+        self.snapshot = {"scope": self.scope[0], "term": 5, "rows": [self.row]}
+
+    def test_only_assured_guest_web_traffic_on_the_same_static_wan(self):
+        self.assertIn("-t 120 ", p.eligible_flow(self.row, self.scope))
+        for old, new in [("10.10.20.2", "10.10.20.3"), ("192.0.2.1", "192.0.2.2"),
+                         ("93.184.216.34", "10.10.40.3"), ("ASSURED", "EXPECTED"),
+                         ("ESTABLISHED", "SYN_SENT"), ("57628", "70000"), ("443", "22"),
+                         ("--reply-port-dst 57628", "--reply-port-dst 1111")]:
+            self.assertIsNone(p.eligible_flow(self.row.replace(old, new), self.scope))
+        self.assertIsNone(p.eligible_flow(self.row + "\n-A", self.scope))
+        self.assertIsNone(p.eligible_flow(self.row.replace("431999", "9"), self.scope, 8))
+
+    def test_unsupported_plans_and_removed_access(self):
+        for ports in [[self.guest, {"role":"WAN"}], [self.wan, self.wan, self.guest],
+                      [self.wan, dict(self.guest, signIn=False)], [self.wan, dict(self.guest, role="CORPORATE")]]:
+            self.assertIsNone(p.flow_scope(dict(self.plan, ports=ports), self.allow))
+        self.assertIsNone(p.flow_scope(self.plan, dict(self.allow, blocked=["02:00:00:00:00:50"])))
+
+    def test_changed_allowlist_plan_age_or_term_never_imports(self):
+        with patch.object(p, "must") as command, patch.object(p, "live_scope", return_value=self.scope) as scope:
+            for term, age in [(5, 1), (7, 1), (6, -1), (6, 13)]:
+                self.assertEqual(p.import_flows(self.snapshot, term, age), 0)
+            scope.return_value = p.flow_scope(dict(self.plan, versionTag="changed"), self.allow)
+            self.assertEqual(p.import_flows(self.snapshot, 6, 1), 0)
+            self.allow["entries"][0]["mac"] = "02:00:00:00:00:51"
+            scope.return_value = p.flow_scope(self.plan, self.allow)
+            self.assertEqual(p.import_flows(self.snapshot, 6, 1), 0)
+            command.assert_not_called()
+            scope.return_value = self.scope
+            self.assertEqual(p.import_flows(dict(self.snapshot, rows=[self.row] * (p.FLOW_LIMIT + 1)), 6, 1), 0)
+            self.assertEqual(p.import_flows(self.snapshot, 6, 1), 1)
+            command.assert_called_once()
+
+    def test_restore_once_on_matching_release_and_skip_on_failure(self):
+        pair = p.Pair.__new__(p.Pair)
+        pair.release = "a"
+        pair.machine = types.SimpleNamespace(role="active", term=6, peer={"release": "b"})
+        pair.remember = lambda text: None
+        with patch.object(p, "import_flows", side_effect=RuntimeError()) as restore:
+            pair.flows = (p.time.monotonic(), self.snapshot)
+            pair.restore_flows()
+            restore.assert_not_called()
+            pair.machine.peer["release"] = "a"
+            pair.flows = (p.time.monotonic(), self.snapshot)
+            pair.restore_flows()
+            pair.restore_flows()
+            restore.assert_called_once()
 
 
 if __name__ == "__main__":

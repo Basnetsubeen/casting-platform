@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { reportListener } from "./transport.js";
+import { loadDeviceTrust, reportListener } from "./transport.js";
 import { startAutomation } from "./automation.js";
 import Fastify from "fastify";
 import sensible from "@fastify/sensible";
@@ -30,7 +30,8 @@ const key = mfaKey(process.env.FLEET_MFA_KEY);
 const providers = providersFromEnv(process.env);
 registerUserRoutes(app, { fleet: true, mfaKey: key, sso: providers.length > 0 });
 registerSsoRoutes(app, { providers, mfaKey: key, publicUrl: providers.length ? publicOrigin(process.env.FLEET_PUBLIC_URL) : "" });
-registerFleet(app, prisma);
+const trust = loadDeviceTrust(process.env);
+registerFleet(app, prisma, trust);
 registerSite(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {
@@ -47,6 +48,7 @@ if (tlsDir) {
     app,
     readFileSync(tlsDir + "/fullchain.pem"),
     readFileSync(tlsDir + "/privkey.pem"),
+    trust,
   );
   app.addHook("onClose", async () => {
     listener.close();

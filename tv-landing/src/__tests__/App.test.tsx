@@ -37,6 +37,10 @@ describe("App", () => {
     await act(async () => { render(<App />); });
     const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
     expect(urls.some(url => url.includes("999"))).toBe(false);
+    if (view !== "meeting") {
+      const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("/guest-experience"));
+      expect(call?.[1]).toMatchObject({headers:{"X-Room-Tv":"tok"},redirect:"error"});
+    }
     expect(urls.some(url => url.includes(view === "meeting" ? "/101/meeting" : "/101/guest-experience"))).toBe(true);
     if (view === "tv") expect(urls.some(url => url.includes("/tv/home?room=101"))).toBe(true);
   });

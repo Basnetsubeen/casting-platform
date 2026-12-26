@@ -35,8 +35,8 @@ import "./app.css";
 import "./polish.css";
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store" }, 10_000);
+async function getJson<T>(path: string, asRoomTv = false): Promise<T> {
+  const res = asRoomTv ? await roomFetch(path, { redirect:"error" }) : await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store" }, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -93,7 +93,7 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
   const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"].includes(view ?? "");
   const meeting = useLiveData(roomNumber && view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomNumber)}/meeting`) : null, 15_000, [view, roomNumber]);
   const meetingCode = useLiveData(
-    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`) : null, 60_000,
+    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`, true) : null, 60_000,
     // Another event has another code.
     [roomNumber, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
   const vacant = enrollment?.state?.occupied === false;
@@ -101,14 +101,14 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
     !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
-    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`),
+    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`, true),
     60_000,
     [roomNumber, needsCode, codeVersion],
     (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true,
   );
   const guest = useLiveData(
     // The console preview must never show a real guest's name.
-    vacant || !roomNumber || wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomNumber)}/guest-experience`),
+    vacant || !roomNumber || wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomNumber)}/guest-experience`, true),
     15_000,
     [roomNumber, wantsPair, preview, vacant], undefined, true,
   );

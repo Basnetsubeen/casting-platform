@@ -1,0 +1,8 @@
+# Property overlay. The device private key stays on this appliance.
+services:
+  backend:
+    environment:
+      FLEET_TLS_MODE: require
+      FLEET_DEVICE_TLS_DIR: /run/fleet-device
+    volumes:
+      - "${FLEET_DEVICE_DIRECTORY:?Set the appliance identity directory}:/run/fleet-device:ro"
