@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 name="equipment-snmpd-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1' EXIT
-docker run -d --rm --name "$name" -p 127.0.0.1:16162:161/udp --entrypoint sh "${SNMP_IMAGE:-casting-services-snmp:local}" -c '
-  mkdir -p /tmp/s && printf "createUser monitor SHA-256 auth-secret-1 AES priv-secret-1\nrouser monitor priv\ncreateUser hotel SHA-256 auth-secret-1 AES priv-secret-1\nview power included .1.3.6.1.2.1.105.1.1.1.3\nview all included .1\naccess-placeholder\nrocommunity hotel-read default\nsysName core\nsysLocation Riser\npass .1.3.6.1.2.1.105 /bin/sh /tmp/s/poe\n" | sed "s/^access-placeholder$/group g usm hotel\naccess g \"\" usm priv exact all power none/" > /tmp/s/snmpd.conf
+docker run -d --rm --user 0 --cap-add NET_ADMIN --name "$name" -p 127.0.0.1:16162:161/udp --entrypoint sh "${SNMP_IMAGE:-casting-services-snmp:local}" -c '
+  mkdir -p /tmp/s && printf "createUser monitor SHA-256 auth-secret-1 AES priv-secret-1\nrouser monitor priv\ncreateUser hotel SHA-256 auth-secret-1 AES priv-secret-1\nview power included .1.3.6.1.2.1.105.1.1.1.3\nview power included .1.3.6.1.2.1.2.2.1.7\nview all included .1\naccess-placeholder\nrocommunity hotel-read default\nsysName core\nsysLocation Riser\npass .1.3.6.1.2.1.105 /bin/sh /tmp/s/poe\n" | sed "s/^access-placeholder$/group g usm hotel\naccess g \"\" usm priv exact all power none/" > /tmp/s/snmpd.conf
   echo 1 > /tmp/s/admin
   # One powered socket, 1.5: may it give power, and does it.
   cat > /tmp/s/poe <<"POE"

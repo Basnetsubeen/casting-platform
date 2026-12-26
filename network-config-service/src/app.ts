@@ -119,9 +119,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.get("/multicast", async () => ({ report: simulation ? null : await gateway.multicast() }));
     app.get("/guest-check", async () => {
       const report = simulation ? null : await gateway.guestCheck();
-      if (!report?.last) return { report };
-      const names = networkNames(await config());
-      return { report: { ...report, last: { ...report.last, networks: report.last.networks.map((n) => ({ ...n, name: names.get(n.id) ?? n.id })) } } };
+      if (!report) return { report };
+      const names = networkNames(await config()), name = (id: string) => names.get(id) ?? id;
+      return { report: { ...report, last: report.last && { ...report.last, networks: report.last.networks.map((n) => ({ ...n, name: name(n.id) })) },
+        servers: report.servers && { ...report.servers, found: report.servers.found.map((f) => ({ ...f, name: name(f.network) })) } } };
     });
     // It tests on its own. This only says "now".
     app.post("/guest-check", async (req, reply) => {

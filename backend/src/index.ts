@@ -42,6 +42,7 @@ import { registerApplianceRoutes } from "./appliance-routes.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
+import { registerRouterCare, type Servers } from "./router-care.js";
 import { registerReview, securityReview } from "./review.js";
 import { SignIns } from "./sign-ins.js";
 import { occupied } from "./guest-services/occupied.js";
@@ -494,12 +495,25 @@ const hlsClient = new HlsClient({
   senders: () => sendersOf(prisma),
 });
 const channelCare = registerChannelCare(app, prisma, iptvHealth, (ip) => attacked(ip, "feed").then(({ status }) => { if (status !== 200 && status !== 404) throw new Error("security-service answered " + status); }));
+/** What device-manager did, or its own words for why not. */
+const socketOrder = async <T,>(path: string, body: object) => {
+  const { status, body: answer } = await callDevices("POST", "equipment/" + path, body, "automation");
+  if (status !== 200) throw new Error((answer as { message?: string } | null)?.message ?? "The device service did not answer.");
+  return answer as T;
+};
+const routerCare = registerRouterCare(app, prisma, {
+  servers: async () => ((await askGateway("/guest-check")) as { report: { servers?: Servers | null } | null }).report?.servers ?? null,
+  where: async (mac) => (await askDevices<Record<string, { name: string; port: string; label: string }>>("equipment/where?mac=" + mac))[mac.toUpperCase()] ?? null,
+  close: (mac, careful) => socketOrder("close", { mac, careful }),
+  reopen: (mac) => socketOrder("reopen", { mac }),
+  closed: async () => (await askDevices<{ closed: { mac: string }[] }>("equipment")).closed,
+});
 const review = registerReview(app, [
   securityReview((path, method, body) => hostSecurity.call(path, method, body), async () => {
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -1264,6 +1278,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       trafficHistory.start();
       meetingRooms.start();
       castCare.start();
+      routerCare.start();
       channelCare.start();
     }
   })

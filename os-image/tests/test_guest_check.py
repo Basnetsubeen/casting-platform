@@ -1,6 +1,7 @@
 """What the pretend guest makes of what it finds. Its network side is tested by os-image/tests/guest-check/run.sh."""
 import importlib.machinery
 import importlib.util
+import json
 import struct
 import socket
 import tempfile
@@ -91,6 +92,35 @@ class GuestCheck(unittest.TestCase):
             self.assertEqual(list(again.data), ["port4"])  # a removed network is forgotten
             Path(folder, "h.json").write_text("[broken")
             self.assertEqual(g.Memory(folder + "/h.json").data, {})
+
+    def test_every_network_that_gets_its_addresses_from_here_is_searched_for_another_server(self):
+        self.assertEqual(g.served(PLAN), [{"id": "port2", "guest": True, "gateway": "10.10.20.1"}, {"id": "vlan30", "guest": False, "gateway": "10.10.30.1"}, {"id": "port5", "guest": False, "gateway": "10.10.40.1"}])
+
+    def test_other_servers_are_read_from_the_firewall_and_never_this_device(self):
+        listed = json.dumps({"nftables": [{"metainfo": {}}, {"set": {"name": "others", "elem": [
+            {"elem": {"val": {"concat": ["port2", "a4:2b:b0:11:22:33", "192.168.0.1"]}, "timeout": 60}}, {"concat": ["vlan30", "a4:2b:b0:11:22:44", "0.0.0.0"]}, {"concat": ["port2", "not-a-mac", "192.168.0.1"]}, "odd"]}}]})
+        self.assertEqual(g.heard(listed), [("port2", "a4:2b:b0:11:22:33", "192.168.0.1"), ("vlan30", "a4:2b:b0:11:22:44", "0.0.0.0")])
+        self.assertEqual(g.heard(json.dumps({"nftables": [{"set": {"name": "others"}}]})), [])
+
+    def test_a_server_is_remembered_until_it_was_quiet_three_times(self):
+        s, one = g.Servers(), ("port2", "a4:2b:b0:11:22:33", "192.168.0.1")
+        s.add([one], ["port2"], 1000)
+        s.add([one], ["port2"], 2000)
+        row = {"network": "port2", "mac": one[1], "address": one[2], "first": 1000, "last": 2000}
+        self.assertEqual(s.rows(), [row])
+        for at in (3000, 4000):
+            s.add([], ["port2"], at)
+        s.add([], [], 5000)  # the port was unplugged, so nothing was learned
+        self.assertEqual(s.rows(), [row])
+        s.add([], ["port2"], 6000)
+        self.assertEqual(s.rows(), [])
+        s.add([one], ["port2"], 7000)
+        s.add([], [], 8000, {"vlan30": True})  # port2 is no longer a network with addresses from here
+        self.assertEqual(s.rows(), [])
+
+    def test_the_question_is_the_one_a_new_phone_asks(self):
+        ask = g.dhcp(1, 7)
+        self.assertEqual((ask[0], ask[10:12], ask[28:34].hex(":"), ask[236:243]), (1, b"\x80\0", g.MAC, b"\x63\x82\x53\x63\x35\x01\x01"))
 
     def test_the_service_gets_only_the_power_to_plug_the_guest_in(self):
         lines = (BASE / "includes.chroot/etc/systemd/system/hotel-guest-check.service").read_text().splitlines()

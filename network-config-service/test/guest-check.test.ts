@@ -35,6 +35,11 @@ it("names each network, and asks for a test without waiting for it", async () =>
   expect(got.json().report.last.networks[0]).toMatchObject({ id: "port2", name: "Lobby", state: "failed" });
   expect((await app().inject({ method: "POST", url: "/guest-check", payload: {} })).statusCode).toBe(200);
   expect(await readdir(dir)).toContain("ask");
+  // An older image doesn't search, and that is not the same as finding nobody.
+  expect(got.json().report.servers).toBeNull();
+  const found = { network: "port2", mac: "a4:2b:b0:11:22:33", address: "192.168.0.1", guest: true, own: false, first: 1, last: 2 };
+  await writeFile(join(dir, "status.json"), JSON.stringify({ ...status({ last: null }), at: Date.now(), servers: { at: 5, searched: ["port2"], found: [found] } }));
+  expect((await app().inject("/guest-check")).json().report).toMatchObject({ last: null, servers: { searched: ["port2"], found: [{ ...found, name: "Lobby" }] } });
 });
 
 it("says so when it can’t test", async () => {

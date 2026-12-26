@@ -8,6 +8,7 @@ import Said from "../Said";
 import { usePoll } from "../console/bits";
 import { List, Panel, Pick, Table, Tick } from "../gateway/kit";
 import { time, useSecurity } from "../security/useSecurity";
+import type { View } from "../../lib/equipment";
 
 /** One thing the platform may do by itself: what sets it off, what it does, and where it stops. */
 function Act({ title, on, busy, onToggle, when, does, limit, state, children, off }: { title: string; on: boolean | undefined; busy?: boolean; onToggle: (on: boolean) => void; when: string; does: string; limit: string; state?: React.ReactNode; children?: React.ReactNode; /** Why it can't be turned on. */ off?: React.ReactNode }) {
@@ -58,8 +59,21 @@ function Security() {
         {doors.length ? <div>{doors.map((n) => <Tick key={n.id} label={nameOf(n.id)} hint={n.subnet} checked={(policy.approve ?? []).includes(n.id)} onChange={(on) => close(n.id, on)} />)}</div> : <p className="cx-hint">There is no staff, TV or private network to close yet.</p>}
         {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
       </section>
+      <Strangers />
     </Panel>
   </>;
+}
+
+type Router = { on: boolean; searched: { at: number; networks: number } | null; cases: { state: "found" | "closed"; own: boolean }[]; trusted: number };
+function Strangers() {
+  const { act, busy, version, said } = useAct(), data = usePoll<Router>("/api/ops/router-care?v=" + version, 30_000), gear = usePoll<View>("/api/dm/equipment", 60_000);
+  const allowed = gear?.items.filter((i) => i.closes).length, off = data?.cases.filter((c) => c.state === "closed").length ?? 0, left = (data?.cases.length ?? 0) - off;
+  return <><Said said={said} /><Act title="Switch off the socket of a guest’s router" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/router-care", { on }, on ? "A guest’s router now loses its socket." : "A guest’s router is only reported.")}
+    when="Another device hands out addresses on a guest network. Every network is searched every five minutes, also while this is off." does="Finds the switch socket it is plugged into and switches off that one socket. Other rooms keep working. It stays off until someone decides."
+    limit="Three sockets on one switch in an hour. Never a socket with a hotel device, another switch or an access point behind it. On hotel networks it only reports."
+    state={<>{!data?.searched ? "The last search isn’t known. " : `${data.searched.networks} ${data.searched.networks === 1 ? "network" : "networks"} searched at ${time(data.searched.at)}. `}{off || left ? <Link href="/review">{[off && `${off} switched off`, left && `${left} found`].filter(Boolean).join(", ")}</Link> : "Nothing found."}{allowed === 0 && <> No switch allows it yet. <Link href="/network/equipment">Choose a switch</Link>, then Change.</>}</>}>
+    {!!data?.trusted && <p className="cx-hint">{data.trusted} {data.trusted === 1 ? "device is" : "devices are"} known as the hotel’s own. <button type="button" className="btn btn-sm" disabled={busy} onClick={() => confirm("Forget these? They are reported again if they still hand out addresses.") && void act("PUT", "/api/ops/router-care", { on: data.on, forget: true }, "Forgotten.")}>Forget them</button></p>}
+  </Act></>;
 }
 
 function SignIn() {

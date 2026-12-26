@@ -11,6 +11,11 @@ const status = z.object({
       /** [when, 1 worked, 0 failed, null not tested] */ history: z.array(z.tuple([z.number(), z.number().nullable()])), checks: z.array(check),
     })),
   }).nullable(),
+  /** Who else hands out addresses. Null when that couldn't be searched, and missing on an older image. `own` is this device's own question coming back through a loop. */
+  servers: z.object({
+    at: z.number(), searched: z.array(z.string()),
+    found: z.array(z.object({ network: z.string(), mac: z.string(), address: z.string(), guest: z.boolean(), own: z.boolean(), first: z.number(), last: z.number() })),
+  }).nullable().default(null),
 });
 export type GuestCheck = z.infer<typeof status>;
 

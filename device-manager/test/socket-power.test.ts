@@ -14,10 +14,11 @@ const H = 3_600_000;
 function hotel() {
   const ports = [1, 2, 3, 4].map((i) => ({ i, up: true, bytes: 0 })), power: Record<string, [admin: number, state: number]> = { "1.1": [1, 3], "1.2": [1, 3], "1.3": [1, 3], "1.4": [1, 2] };
   const s = { ports, power, macs: { [TV]: 2, "AA:BB:CC:00:00:04": 4 } as Record<string, number>, neighbours: { 1: ["ap-1", 0x10], 3: ["floor-2", 0x20] } as Record<number, [string, number]>, sets: [] as string[],
+    off: new Set<number>(), /** Takes the order and does nothing. */ deaf: false,
     ap: true, answers: true, refuse: false, stuck: 0, /** Which socket really loses power. */ wires: (at: string) => Number(at.split(".")[1]) };
   const big = (n: number) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); return b; }, uptime = { t: 1000 };
   const tree = (): Record<string, unknown> => ({ "1.3.6.1.2.1.1.3.0": (uptime.t += 60) * 100, "1.3.6.1.2.1.1.5.0": "core",
-    ...Object.fromEntries(ports.flatMap(({ i, up, bytes }) => [[IF + "2." + i, "gi1/0/" + i], [IF + "3." + i, 6], [IF + "7." + i, 1], [IF + "8." + i, up ? 1 : 2], [IFX + "1." + i, "gi1/0/" + i], [IFX + "15." + i, 1000], [IFX + "6." + i, big(bytes)], [IFX + "10." + i, big(bytes)], ["1.3.6.1.2.1.17.1.4.1.2." + i, i]])),
+    ...Object.fromEntries(ports.flatMap(({ i, up, bytes }) => [[IF + "2." + i, "gi1/0/" + i], [IF + "3." + i, 6], [IF + "7." + i, s.off.has(i) ? 2 : 1], [IF + "8." + i, up && !s.off.has(i) ? 1 : 2], [IFX + "1." + i, "gi1/0/" + i], [IFX + "15." + i, 1000], [IFX + "6." + i, big(bytes)], [IFX + "10." + i, big(bytes)], ["1.3.6.1.2.1.17.1.4.1.2." + i, i]])),
     ...Object.fromEntries(Object.entries(s.macs).map(([m, i]) => ["1.3.6.1.2.1.17.7.1.2.2.1.2.30." + m.split(":").map((x) => parseInt(x, 16)).join("."), i])),
     ...Object.fromEntries(Object.entries(s.neighbours).flatMap(([i, [name, cap]]) => [[LLDP + "3.7.1.3." + i, "gi1/0/" + i], [`${LLDP}4.1.1.9.0.${i}.1`, name], [`${LLDP}4.1.1.12.0.${i}.1`, Buffer.from([cap, 0])], [`${LLDP}4.2.1.3.0.${i}.1.1.4.10.10.10.${10 + Number(i)}`, 2]])),
     ...Object.fromEntries(Object.entries(power).flatMap(([at, [admin, state]]) => [[PSE + "3." + at, admin], [PSE + "6." + at, state]])) });
@@ -27,6 +28,7 @@ function hotel() {
       walk: async (oid) => new Map(Object.entries(see()).filter(([k]) => k.startsWith(oid + ".")).map(([k, v]) => [k.slice(oid.length + 1), v])),
       set: async (oid, value) => {
         see(); if (s.refuse) throw new SnmpRefused("noAccess");
+        if (oid.startsWith(IF + "7.")) { const i = Number(oid.split(".").at(-1)); s.sets.push(`socket ${i}=${value}`); if (!s.deaf) s.off[value === 2 ? "add" : "delete"](i); return; }
         if (value === 1 && s.stuck-- > 0) throw new Error("timeout");
         const at = oid.slice((PSE + "3.").length); s.sets.push(at + "=" + value); power[at] = [value, value === 1 ? 3 : 1];
         const p = ports.find((x) => x.i === s.wires(at)); if (p) p.up = value === 1;
@@ -37,9 +39,9 @@ function hotel() {
   const later = async (e: Equipment, minutes = 6) => { clock.now += minutes * 60_000; await e.poll(); };
   return { s, clock, file, make, later };
 }
-async function ready(restarts = true) {
+async function ready(restarts = true, closes = true) {
   const h = hotel(), e = h.make();
-  const core = await e.add({ name: "Core", kind: "switch", address: "10.10.10.2", ...V3, restarts }), ap = await e.add({ name: "AP lobby", kind: "ap", address: "10.10.10.11", ...V3 });
+  const core = await e.add({ name: "Core", kind: "switch", address: "10.10.10.2", ...V3, restarts, closes }), ap = await e.add({ name: "AP lobby", kind: "ap", address: "10.10.10.11", ...V3 });
   await h.later(e);
   return { ...h, e, core: core.id, ap: ap.id };
 }
@@ -130,5 +132,82 @@ describe("restarting what a socket powers", () => {
     h.s.neighbours[3] = ["floor-2", 0x20];
     const found = h.e.view().suggested[0];
     expect(await h.e.accept(found.address)).toMatchObject({ restarts: false });
+  });
+});
+
+const ROUTER = "AA:BB:CC:00:00:04";
+describe("switching off the socket of a stranger's router", () => {
+  it("switches off the one socket it is plugged into, says where that is, and puts it back when asked", async () => {
+    const h = await ready();
+    expect(await h.e.close({ mac: ROUTER.toLowerCase(), careful: true })).toMatchObject({ ok: true, name: "Core", port: "gi1/0/4" });
+    expect(h.s.sets).toEqual(["socket 4=2"]);
+    expect(h.e.view().closed).toEqual([{ mac: ROUTER, equipment: h.core, name: "Core", port: "gi1/0/4", label: "", at: h.clock.now }]);
+    // The switch forgets the router, and this service is restarted. Neither loses the socket.
+    delete h.s.macs[ROUTER]; h.clock.now += 3_600_000;
+    const again = h.make(); await again.load(); await again.poll();
+    expect(await again.reopen(ROUTER)).toMatchObject({ ok: true });
+    expect(h.s.off.size).toBe(0);
+    expect(again.view().closed).toEqual([]);
+    await expect(again.reopen(ROUTER)).rejects.toThrow(/not switched off/);
+  });
+
+  it("never touches a socket that others depend on, or that it was not allowed to", async () => {
+    const h = await ready(), no = async (mac: string, why: RegExp, careful = true) => { await expect(h.e.close({ mac, careful })).rejects.toThrow(why); expect(h.s.sets).toEqual([]); };
+    await no(TV, /hotel’s own/, false);
+    h.s.macs["AA:BB:CC:00:00:77"] = 1; h.s.macs["AA:BB:CC:00:00:78"] = 3; await h.later(h.e);
+    await no("AA:BB:CC:00:00:77", /behind ap-1/, false);
+    await no("AA:BB:CC:00:00:78", /behind floor-2/, false);
+    await no("AA:BB:CC:00:00:79", /isn’t known which socket/, false);
+    // The router and one of the hotel's TVs share a small switch.
+    h.s.macs[ROUTER] = 2; await h.later(h.e);
+    await no(ROUTER, /hotel’s own/, false);
+    // Many rooms behind one socket: only a person may decide that.
+    h.s.macs[ROUTER] = 4; for (let i = 0; i < 6; i++) h.s.macs["AA:BB:CC:00:01:0" + i] = 4; await h.later(h.e);
+    await no(ROUTER, /6 other devices/);
+    await h.e.change(h.core, { closes: false });
+    await no(ROUTER, /may not switch sockets off/, false);
+  });
+
+  it("still switches off a router that says it is one", async () => {
+    const h = await ready();
+    h.s.neighbours[4] = ["home-router", 0x08]; await h.later(h.e);
+    expect((await h.e.close({ mac: ROUTER, careful: true })).ok).toBe(true);
+  });
+
+  it("follows a router to its next socket, and gives both back", async () => {
+    const h = await ready(), next = { i: 5, up: true, bytes: 0 };
+    await h.e.close({ mac: ROUTER, careful: true });
+    h.s.ports.push(next); h.s.macs[ROUTER] = 5; await h.later(h.e);
+    await h.e.close({ mac: ROUTER, careful: true });
+    expect([...h.s.off]).toEqual([4, 5]);
+    await h.e.reopen(ROUTER);
+    expect(h.s.off.size).toBe(0);
+  });
+
+  it("stops by itself after three on one switch in an hour", async () => {
+    const h = await ready();
+    for (const i of [5, 6, 7, 8]) { h.s.ports.push({ i, up: true, bytes: 0 }); h.s.macs["AA:BB:CC:00:02:0" + i] = i; }
+    await h.later(h.e);
+    for (const i of [5, 6, 7]) await h.e.close({ mac: "AA:BB:CC:00:02:0" + i, careful: true });
+    await expect(h.e.close({ mac: "AA:BB:CC:00:02:08", careful: true })).rejects.toThrow(/Three were switched off/);
+    await h.e.close({ mac: "AA:BB:CC:00:02:08", careful: false });
+    expect(h.e.view().closed).toHaveLength(4);
+  });
+
+  it("says what went wrong, and never claims a socket is off when it is not", async () => {
+    const h = await ready();
+    h.s.refuse = true;
+    await expect(h.e.close({ mac: ROUTER, careful: true })).rejects.toThrow(/ifAdminStatus/);
+    h.s.refuse = false; h.s.deaf = true;
+    await expect(h.e.close({ mac: ROUTER, careful: true })).rejects.toThrow(/stayed on/);
+    expect(h.e.view().closed).toEqual([]);
+    h.s.deaf = false; await h.e.close({ mac: ROUTER, careful: true });
+    h.s.answers = false;
+    await expect(h.e.reopen(ROUTER)).rejects.toThrow(/doesn’t answer/);
+    expect(h.e.view().closed).toHaveLength(1);
+    h.s.answers = true;
+    // Taking the switch off the list must not leave a dead socket behind.
+    await h.e.remove(h.core);
+    expect(h.s.off.size).toBe(0);
   });
 });

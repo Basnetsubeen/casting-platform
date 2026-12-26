@@ -29,6 +29,10 @@ await power("hotel", async (s) => {
   await powerOn(s, "1.5", quickly);
   assert.equal(await cycle(s, "1.5", 5, false, quickly), true);
   assert.equal((await s.get([state]))[0], 3);
+  // One socket off and on. The agent's own loopback stands in for it.
+  const admin = "1.3.6.1.2.1.2.2.1.7.1";
+  await s.set(admin, 2); assert.equal((await s.get([admin]))[0], 2);
+  await s.set(admin, 1); assert.equal((await s.get([admin]))[0], 1);
   // Nothing else can be written, not even the name of the switch.
   await assert.rejects(s.set("1.3.6.1.2.1.1.7.0", 1), SnmpRefused);
 });
