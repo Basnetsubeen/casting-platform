@@ -646,7 +646,8 @@ echo "==> Checking the status light service, console port, management page and r
 DS_SOCK=/run/device-status/status.sock
 DEV=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
 code() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@"; }
-for i in $(seq 24); do curl -sf --unix-socket /run/device-status/status.sock http://x/health >/dev/null && break; sleep 5; done
+# It answers before its first look at the ports.
+for i in $(seq 24); do curl -sf --unix-socket /run/device-status/status.sock http://x/status | grep -q '"id":"port1"' && break; sleep 5; done
 [ "$(stat -c %a:%u /run/device-status/status.sock)" = 600:0 ] && curl -s --unix-socket /run/device-status/status.sock http://x/status | grep -q '"id":"port1"' && echo service
 ip addr add 10.254.254.1/32 dev lo; [ "$(code http://10.254.254.1/)" = 200 ] && [ "$(code http://127.0.0.1/)" = 403 ] && echo page; ip addr del 10.254.254.1/32 dev lo
 for i in $(seq 12); do [ "$(pgrep -fc device-status/dist/console.js)" -ge 2 ] && break; sleep 5; done
@@ -700,6 +701,9 @@ else
   echo "FAIL: nftables.service is not enabled ('$NFT_ENABLED'), so nothing loads the firewall if the daemon fails" >&2
   exit 1
 fi
+# A service that is still starting would save good settings over the damage.
+ssh "${SSH_OPTS[@]}" root@localhost "for i in \$(seq 36); do curl -sf --unix-socket $NCS_SOCK http://localhost/health >/dev/null && exit 0; sleep 5; done; exit 1" \
+  || { echo "FAIL: network-config-service did not answer after the factory reset" >&2; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "for f in ports.json ports.json.old; do echo 'this is not json' > /etc/network-config-service/\$f; done" \
   || { echo "FAIL: could not corrupt ports.json" >&2; exit 1; }
 reboot_and_wait_for_new_boot
