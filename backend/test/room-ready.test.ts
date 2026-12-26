@@ -24,6 +24,11 @@ describe("whether a room is ready", () => {
     expect(failed(facts({ requests: ["Extra pillow"], orders: 1 }))).toEqual(["jobs"]);
     expect(readiness(facts({ tablet: NOW - 11 * MIN, requests: ["Extra pillow"] }), NOW).say).toBe("The iPad is offline, and 1 more");
   });
+  it("doesn't blame a last guest nobody saw leave, as in a meeting room or a hotel that never checks guests in", () => {
+    const someone = readiness(facts({ left: null, casting: 1, devices: [cast({ playing: true })] }), NOW);
+    expect(someone).toMatchObject({ state: "unchecked", say: "A phone is signed in, but no guest is checked in, and 1 more" });
+    expect(someone.steps.slice(0, 2).map((s) => s.ok)).toEqual([null, null]);
+  });
   it("never calls a room ready on an old test, and never blames a TV for being off", () => {
     expect(readiness(facts({ devices: [cast({ test: { at: NOW - 61 * MIN, ok: true } })] }), NOW)).toMatchObject({ state: "unchecked", say: "Casting wasn’t tested since the last guest" });
     // Nobody saw a guest leave, so a day is the limit.

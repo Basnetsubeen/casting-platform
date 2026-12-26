@@ -25,8 +25,10 @@ export function readiness(f: RoomFacts, now: number): { state: ReadyState; say: 
   if (f.occupied) return { state: "guest", say: "A guest has this room", steps: [] };
   if (!f.devices.length && f.tablet === null && !f.casting && !f.codes && !f.requests.length && !f.orders) return { state: "nothing", say: "No devices in this room", steps: [] };
   const steps: Step[] = [], add = (id: Step["id"], ok: boolean | null, say: string, more: object = {}) => steps.push({ id, ok, say, ...more }), since = Math.max(f.left ?? 0, now - DAY);
-  add("guest", !f.casting && !f.codes, f.casting || f.codes ? "The last guest’s phone is still signed in" : "The last guest is signed out");
-  if (f.devices.length) { const on = f.devices.find((d) => d.playing); add("screen", !on, on ? `Something still plays on the ${on.name}` : "Nothing is playing"); }
+  // Nobody was seen to leave, so whoever is signed in may well be in the room: a meeting, or a hotel that doesn't check guests in here.
+  const wrong = f.left === null ? null : false;
+  add("guest", f.casting || f.codes ? wrong : true, !f.casting && !f.codes ? "Nobody is signed in" : wrong === null ? "A phone is signed in, but no guest is checked in" : "The last guest’s phone is still signed in");
+  if (f.devices.length) { const on = f.devices.find((d) => d.playing); add("screen", on ? wrong : true, on ? `Something still plays on the ${on.name}` : "Nothing is playing"); }
   const casts = f.devices.filter((d) => d.kind === "cast");
   if (casts.length) {
     const ill = casts.find((d) => d.status === "degraded"), gone = casts.find((d) => d.status === "offline" && d.seen != null && now - d.seen > DAY), bad = casts.find((d) => d.test && d.test.at >= since && !d.test.ok), old = casts.find((d) => !d.test || d.test.at < since);
