@@ -42,6 +42,8 @@ import { registerApplianceRoutes } from "./appliance-routes.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
+import { registerRoomReady } from "./room-ready.js";
+import { registerRouterCare, type Servers } from "./router-care.js";
 import { registerReview, securityReview } from "./review.js";
 import { SignIns } from "./sign-ins.js";
 import { occupied } from "./guest-services/occupied.js";
@@ -494,12 +496,25 @@ const hlsClient = new HlsClient({
   senders: () => sendersOf(prisma),
 });
 const channelCare = registerChannelCare(app, prisma, iptvHealth, (ip) => attacked(ip, "feed").then(({ status }) => { if (status !== 200 && status !== 404) throw new Error("security-service answered " + status); }));
+/** What device-manager did, or its own words for why not. */
+const socketOrder = async <T,>(path: string, body: object) => {
+  const { status, body: answer } = await callDevices("POST", "equipment/" + path, body, "automation");
+  if (status !== 200) throw new Error((answer as { message?: string } | null)?.message ?? "The device service did not answer.");
+  return answer as T;
+};
+const routerCare = registerRouterCare(app, prisma, {
+  servers: async () => ((await askGateway("/guest-check")) as { report: { servers?: Servers | null } | null }).report?.servers ?? null,
+  where: async (mac) => (await askDevices<Record<string, { name: string; port: string; label: string }>>("equipment/where?mac=" + mac))[mac.toUpperCase()] ?? null,
+  close: (mac, careful) => socketOrder("close", { mac, careful }),
+  reopen: (mac) => socketOrder("reopen", { mac }),
+  closed: async () => (await askDevices<{ closed: { mac: string }[] }>("equipment")).closed,
+});
 const review = registerReview(app, [
   securityReview((path, method, body) => hostSecurity.call(path, method, body), async () => {
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -580,6 +595,35 @@ const reports = registerReports(app, prisma, { equipment: equipmentDays, mail: a
   return lines.flatMap((l) => { const t = l.tests.filter((v) => v.down !== null && v.up !== null).at(-1); return t ? [{ name: config.ports.find((p) => p.portId === l.id)?.name || "Internet (port " + l.id.replace("port", "") + ")", down: t.down!, up: t.up! }] : []; });
 } });
 const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => askGateway("/tables"));
+const tvsToSleep = async (room: string) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), async (id) => {
+  const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/standby`, {}, "automation");
+  return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";
+});
+type Box = { id: string; name: string; platform: string; castBuiltIn?: boolean; roomNumber?: string; state: { status: string; lastSeen?: string; nowPlaying?: unknown; power?: string | null } };
+const roomReady = registerRoomReady(app, prisma, {
+  async facts() {
+    const now = new Date();
+    const [rooms, plans, codes, boxes, quality, places] = await Promise.all([
+      prisma.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" }, include: { tablet: { select: { lastSeen: true, tokenHash: true } }, requests: { where: { doneAt: null }, select: { title: true } },
+        orders: { where: { state: { in: ["NEW", "PREPARING", "ON_THE_WAY"] } }, select: { id: true } }, castSessions: { where: { status: "ACTIVE", expiresAt: { gt: now } }, select: { id: true } } } }),
+      prisma.wifiPlan.findMany({ select: { id: true, durationMinutes: true } }),
+      prisma.wifiCode.findMany({ where: { kind: "GUEST", roomNumber: { not: null }, revokedAt: null, firstUsedAt: { gt: new Date(+now - 400 * 86_400_000) } }, select: { roomNumber: true, planId: true, firstUsedAt: true } }),
+      askDevices<Box[]>("devices"), askDevices<{ devices: { id: string; test: { at: number; ok: boolean } | null }[] }>("casting/quality"), askDevices<{ wrong: { device: string }[] }>("places").catch(() => ({ wrong: [] })),
+    ]);
+    const lasts = new Map(plans.map((p) => [p.id, p.durationMinutes * 60_000])), live = new Map<string, number>(), tests = new Map(quality.devices.map((d) => [d.id, d.test])), wrong = new Set(places.wrong.map((w) => w.device));
+    for (const c of codes) if (+c.firstUsedAt! + (lasts.get(c.planId) ?? 0) > +now) live.set(c.roomNumber!, (live.get(c.roomNumber!) ?? 0) + 1);
+    return rooms.map((r) => {
+      const mine = boxes.filter((b) => b.roomNumber === r.roomNumber);
+      return { room: r.roomNumber, occupied: occupied(r), left: null, casting: r.castSessions.length, codes: live.get(r.roomNumber) ?? 0, tablet: r.tablet?.tokenHash ? +(r.tablet.lastSeen ?? 0) : null,
+        requests: r.requests.map((q) => q.title), orders: r.orders.length, wrong: mine.filter((b) => wrong.has(b.id)).map((b) => b.name),
+        devices: mine.map((b) => ({ id: b.id, name: b.name, kind: b.platform === "chromecast" || b.castBuiltIn ? "cast" as const : "tv" as const, status: b.state.status, seen: b.state.lastSeen ? Date.parse(b.state.lastSeen) : null, playing: !!b.state.nowPlaying, standby: b.platform === "android-tv" && b.state.power !== "on", test: tests.get(b.id) ?? null })) };
+    });
+  },
+  clear: async (room) => { await endRoomStay(app, room); await rotateCodeByRoomNumber(room, true); },
+  test: async (id) => { await answered(callDevices("POST", `casting/test/${encodeURIComponent(id)}`, {}, "schedule")); },
+  off: tvsToSleep,
+  ask: async (roomNumber, title) => { const room = await prisma.room.findUnique({ where: { roomNumber } }); if (room) await prisma.roomRequest.create({ data: { roomId: room.id, title, source: "automation" } }); },
+});
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
   restart: (id) => restartDevice(id),
@@ -588,10 +632,7 @@ const automation = registerAutomation(app, prisma, hotelEvents, {
     if (status !== 200) throw new Error(text ?? "It did not restart.");
     return text ?? "Restarting.";
   },
-  off: async (room) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), async (id) => {
-    const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/standby`, {}, "automation");
-    return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";
-  }),
+  off: tvsToSleep,
   email: alertEmail.notify,
 });
 let worked: Uptime | undefined;
@@ -1264,6 +1305,9 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       trafficHistory.start();
       meetingRooms.start();
       castCare.start();
+      rating.start();
+      routerCare.start();
+      roomReady.start();
       channelCare.start();
     }
   })

@@ -8,6 +8,7 @@ import Said from "../Said";
 import { usePoll } from "../console/bits";
 import { List, Panel, Pick, Table, Tick } from "../gateway/kit";
 import { time, useSecurity } from "../security/useSecurity";
+import type { View } from "../../lib/equipment";
 
 /** One thing the platform may do by itself: what sets it off, what it does, and where it stops. */
 function Act({ title, on, busy, onToggle, when, does, limit, state, children, off }: { title: string; on: boolean | undefined; busy?: boolean; onToggle: (on: boolean) => void; when: string; does: string; limit: string; state?: React.ReactNode; children?: React.ReactNode; /** Why it can't be turned on. */ off?: React.ReactNode }) {
@@ -58,8 +59,21 @@ function Security() {
         {doors.length ? <div>{doors.map((n) => <Tick key={n.id} label={nameOf(n.id)} hint={n.subnet} checked={(policy.approve ?? []).includes(n.id)} onChange={(on) => close(n.id, on)} />)}</div> : <p className="cx-hint">There is no staff, TV or private network to close yet.</p>}
         {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
       </section>
+      <Strangers />
     </Panel>
   </>;
+}
+
+type Router = { on: boolean; searched: { at: number; networks: number } | null; cases: { state: "found" | "closed"; own: boolean }[]; trusted: number };
+function Strangers() {
+  const { act, busy, version, said } = useAct(), data = usePoll<Router>("/api/ops/router-care?v=" + version, 30_000), gear = usePoll<View>("/api/dm/equipment", 60_000);
+  const allowed = gear?.items.filter((i) => i.closes).length, off = data?.cases.filter((c) => c.state === "closed").length ?? 0, left = (data?.cases.length ?? 0) - off;
+  return <><Said said={said} /><Act title="Switch off the socket of a guest’s router" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/router-care", { on }, on ? "A guest’s router now loses its socket." : "A guest’s router is only reported.")}
+    when="Another device hands out addresses on a guest network. Every network is searched every five minutes, also while this is off." does="Finds the switch socket it is plugged into and switches off that one socket. Other rooms keep working. It stays off until someone decides."
+    limit="Three sockets on one switch in an hour. Never a socket with a hotel device, another switch or an access point behind it. On hotel networks it only reports."
+    state={<>{!data?.searched ? "The last search isn’t known. " : `${data.searched.networks} ${data.searched.networks === 1 ? "network" : "networks"} searched at ${time(data.searched.at)}. `}{off || left ? <Link href="/review">{[off && `${off} switched off`, left && `${left} found`].filter(Boolean).join(", ")}</Link> : "Nothing found."}{allowed === 0 && <> No switch allows it yet. <Link href="/network/equipment">Choose a switch</Link>, then Change.</>}</>}>
+    {!!data?.trusted && <p className="cx-hint">{data.trusted} {data.trusted === 1 ? "device is" : "devices are"} known as the hotel’s own. <button type="button" className="btn btn-sm" disabled={busy} onClick={() => confirm("Forget these? They are reported again if they still hand out addresses.") && void act("PUT", "/api/ops/router-care", { on: data.on, forget: true }, "Forgotten.")}>Forget them</button></p>}
+  </Act></>;
 }
 
 function SignIn() {
@@ -78,6 +92,16 @@ function Casting() {
     <Act title="Repair a Chromecast that can’t cast" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/cast-care", { on }, on ? "Failed tests are now repaired where possible." : "Failed tests are only reported.")}
       when="A casting test fails in an empty room." does="Restarts the Chromecast, waits four minutes and tests again. If it still fails, staff get a job and it waits under Review." limit="One restart in six hours for each device, 3 at a time, and never while a guest has the room."
       state={<>{n("restarting")} being repaired, {n("staff")} waiting for staff.{tests?.on === false && <> Rooms aren’t tested by themselves yet. <Link href="/casting/quality">Choose the hours</Link></>}</>} />
+  </Panel></>;
+}
+
+function Rooms() {
+  const { act, busy, version, said } = useAct(), data = usePoll<{ on: boolean; rooms: { state: string }[] }>("/api/ops/room-ready?v=" + version, 60_000);
+  const n = (s: string) => data?.rooms.filter((r) => r.state === s).length ?? 0;
+  return <><Said said={said} /><Panel title="Rooms">
+    <Act title="Get a room ready when its guest leaves" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/room-ready", { on }, on ? "Rooms are got ready as soon as a guest leaves." : "Rooms are only checked now.")}
+      when="A guest leaves a room." does="Signs out phones and Wi-Fi that are still on, tests casting after five minutes and puts an Android TV back to sleep. What still fails after half an hour becomes a job for staff." limit="Three tests at a time, one for each device after each guest. It leaves the room alone as soon as the next guest arrives."
+      state={<Link href="/rooms/ready">{n("ready")} ready, {n("not-ready")} with a problem, {n("unchecked")} not tested</Link>} />
   </Panel></>;
 }
 
@@ -101,7 +125,7 @@ export default function Automatic() {
   return <>
     {can("network.manage") && <Security />}
     {can("users.manage") && <SignIn />}
-    {can("devices.manage") && <Casting />}
+    {can("devices.manage") && <><Casting /><Rooms /></>}
     {can("content.manage") && <Television />}
     {can("config.manage") && <Panel title="Your own rules"><div className="empty"><p>For anything else, write “when this happens, do that” under <Link href="/system/automations">Automations</Link>.</p></div></Panel>}
   </>;

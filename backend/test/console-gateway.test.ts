@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, assign, freePorts, freeSubnet, joinedTo, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, serviceText, setReach, setLine, settingsOf, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, address, assign, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, serviceText, setReach, setLine, settingsOf, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -154,4 +154,14 @@ it("reads reserved addresses from a pasted list and says which lines it can't us
     list: [{ name: "Front printer", mac: "00:11:22:33:44:55", address: "10.10.40.20" }, { name: "Phone", mac: "aa:bb:cc:dd:ee:01", address: "10.10.40.21" }, { name: "Lobby tablet", mac: "aa:bb:cc:dd:ee:02", address: "10.10.40.22" }],
     bad: ["broken line"],
   });
+});
+
+it("limits a wide policy to the services it was used for, in the same place", () => {
+  const d = plan(), wide = { name: "Everything from the front office", from: "vlan30", to: "port4", protocol: "any" as const, action: "accept" as const }, last = { ...wide, name: "Last", action: "drop" as const };
+  d.rules = [{ ...wide }, last];
+  limitRule(d, 0, [{ protocol: "tcp", port: 443 }, { protocol: "udp", port: 5353 }]);
+  expect(d.rules).toEqual([
+    { name: "Everything from the front office (HTTPS)", from: "vlan30", to: "port4", action: "accept", protocol: "tcp", port: 443 },
+    { name: "Everything from the front off (UDP 5353)", from: "vlan30", to: "port4", action: "accept", protocol: "udp", port: 5353 }, last]);
+  expect(d.rules.every((r) => (r.name ?? "").length <= 40)).toBe(true);
 });

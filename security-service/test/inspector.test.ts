@@ -12,6 +12,7 @@ const blockNetflix = { networks: { port2: { mode: "block", apps: ["netflix"], si
 
 let lists: Record<string, string> = {}, hits = "", counters = "", google: string[] = [], registry: string[] = [];
 let dir: string, calls: string[], fail: RegExp | null, ports: PortEntry[], now: number, rules: string, downloads: number, up: Set<string>, inspector: Inspector;
+const OWN = "02:00:00:00:00:01";
 const make = () => new Inspector({
   run: async (cmd, args) => {
     const line = [cmd, ...args].join(" ");
@@ -22,7 +23,7 @@ const make = () => new Inspector({
     const stdout = wanted ?? (hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "");
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
-}, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, cpus: 4,
+}, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, own: () => [OWN], cpus: 4,
   leastBlocks: 2, registry: async () => (async function* () { if (!registry.length) throw Error("offline"); yield* registry; })(), resolve: async () => google });
 const ran = (what: string) => calls.filter((c) => c.includes(what)).length;
 const firewall = () => readFileSync(path.join(dir, "security.nft"), "utf8");
@@ -231,6 +232,12 @@ describe("defending by itself", () => {
     expect(inspector.status().isolated).toMatchObject([{ mac: MAC, signal: "impostor", until: null, network: "port2" }, { mac: "02:00:00:00:00:51", signal: "impostor" }]);
     expect(inspector.incidents()[0]).toMatchObject({ stages: ["Credential access"], techniques: ["T1557"] });
     expect(firewall()).toContain(MAC);
+  });
+  test("a looped cable never makes this device cut itself off", async () => {
+    await inspector.setPolicy({ autoIsolate: true }); await inspector.idle();
+    lists = { givers: set("givers", ["port2", OWN, "10.10.20.1"]), claims: set("claims", ["port2", OWN]) };
+    await inspector.tick(); lists = {};
+    expect(inspector.status().isolated).toEqual([]); expect(inspector.incidents()).toEqual([]);
   });
   test("the hotel's own system can report an attacker, and only a new attack holds it again", async () => {
     await inspector.setPolicy({ autoIsolate: true }); await inspector.idle();

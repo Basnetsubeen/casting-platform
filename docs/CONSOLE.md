@@ -11,7 +11,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Review** | [What waits for a person](#review), automatic actions, known browsers, decisions |
 | **Casting** | Live, [quality and tests](#casting-quality-and-tests), Chromecasts, rules, paired guest devices, find Chromecasts, troubleshoot a room, casting page |
 | **TV and IPTV** | TVs, rooms, channels, channel packages, [earlier programmes](#earlier-programmes), [sound languages](#sound-languages), what guests watch, [TV headend](HEADEND.md), classes, themes, guest content, [lobby screens](GUEST_SERVICES.md#lobby-screens), waiting actions, troubleshoot a TV |
-| **Rooms and devices** | Room board, rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
+| **Rooms and devices** | Room board, [ready for guests](#ready-for-guests), rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
 | **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
@@ -57,6 +57,24 @@ One list for everything the platform stopped or could not fix by itself. The men
 - **Casting repairs** need casting tests. A Chromecast is restarted at most once in six hours, three at a time, and never while a guest has the room.
 - **Dead channels** leave the guest list after ten minutes without a picture from either source, and return after five minutes with one. Above 30% of channels nothing is hidden, because then the headend or the network has failed.
 - **Only the hotel's own TV signal** remembers which device sends each channel. Phones, Samsung and Android TVs then play only that sender. LG TVs that play the stream directly are not covered, and a forged sender address isn't noticed.
+
+- **A guest's router** that hands out addresses loses [its switch socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router).
+- **Rooms** are [got ready for the next guest](#ready-for-guests).
+
+### Ready for guests
+
+**Rooms and devices → Ready for guests** shows what the next guest would find in every empty room: whether the last guest's phone and Wi-Fi code are signed out, whether something still plays, whether casting was tested since, and whether the TV, the iPad and the devices' rooms are right. Open requests and orders count too. A room that wasn't tested since its last guest is **Not tested**, never ready.
+
+**Get rooms ready automatically** starts off. Turned on, it acts when a guest leaves:
+
+1. At once, it signs out phones and Wi-Fi that are still on and closes what plays.
+2. After five minutes, it tests casting on each device, three at a time, and puts an Android TV back to sleep if it was off.
+3. After half an hour, what still fails becomes one job for staff. Casting faults go to **Casting repairs** instead.
+
+- A test shows a picture on the TV for a few seconds. LG and Samsung TVs can't be switched off from here yet, so one that the test woke may stay on.
+- It leaves a room alone as soon as the next guest is checked in.
+- It checks devices, not cleaning. The property system still decides when a room is sold.
+- It acts only on guests it saw leave. Rooms that were already empty are covered by the hours chosen under **Quality and tests**.
 
 ### History on every overview
 

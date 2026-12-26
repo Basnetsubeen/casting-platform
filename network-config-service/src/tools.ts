@@ -85,17 +85,19 @@ export function capture(command: string, { portId, seconds, address }: z.infer<t
   });
 }
 
-/** How often each policy matched since the rules were last loaded, by its position in the list. */
-export function parseHits(json: string): Record<number, { packets: number; bytes: number }> {
-  const hits: Record<number, { packets: number; bytes: number }> = {};
-  const rules = (JSON.parse(json) as { nftables: { rule?: { comment?: string; expr: { counter?: { packets: number; bytes: number } }[] } }[] }).nftables;
-  for (const { rule } of rules) {
+type PolicyHits = { packets: number; bytes: number; services?: string[]; other?: string[] };
+/** How often each policy matched since the rules were last loaded, by its position in the list, and what a wide one was used for. */
+export function parseHits(json: string): Record<number, PolicyHits> {
+  const hits: Record<number, PolicyHits> = {}, { nftables } = JSON.parse(json) as { nftables: { rule?: { comment?: string; expr: { counter?: { packets: number; bytes: number } }[] }; set?: { name: string; elem?: (string | number | { concat: (string | number)[] })[] } }[] };
+  const at = (id: string) => (hits[Number(id)] ??= { packets: 0, bytes: 0 });
+  for (const { rule, set } of nftables) {
+    const [, noted, what] = set?.name.match(/^policy_(\d+)_(uses|other)$/) ?? [];
+    if (noted) at(noted)[what === "uses" ? "services" : "other"] = (set!.elem ?? []).map((e) => (typeof e === "object" ? e.concat.join("/") : String(e))).sort();
     const id = rule?.comment?.match(/^policy (\d+)$/)?.[1];
     const counter = rule?.expr.find((e) => e.counter)?.counter;
     if (!id || !counter) continue;
-    const seen = (hits[Number(id)] ??= { packets: 0, bytes: 0 });
-    seen.packets += counter.packets;
-    seen.bytes += counter.bytes;
+    at(id).packets += counter.packets;
+    at(id).bytes += counter.bytes;
   }
   return hits;
 }
