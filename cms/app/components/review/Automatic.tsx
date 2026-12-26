@@ -61,6 +61,7 @@ function Security() {
       </section>
       <Strangers />
       <Speeds />
+      <Changes />
     </Panel>
   </>;
 }
@@ -83,6 +84,15 @@ function Speeds() {
   return <><Said said={said} /><Act title="Tune guest speeds to the internet line" on={data?.on} busy={busy} onToggle={(on) => data && void act("PUT", "/api/wifi/auto-share", { on, floorKbps: data.floorKbps, keep: data.keep }, on ? "Guest speeds now follow the internet lines." : "Guests have their full speeds again.")}
     when="An internet line is over 85% full, or answers far slower than usual while it is busy." does="Lowers guests’ top speeds by a quarter every five minutes until the line answers well, then gives them back." limit="A quarter of each plan, and never below the speed you choose. If the lines can’t be read for 15 minutes, everyone gets the full speed."
     state={<>{data && data.share < 100 ? `Guests get ${data.share}% of their speed now.` : "Everyone has their full speed now."} <Link href="/gateway/limits">See the lines</Link></>} /></>;
+}
+
+type Changed = { on: boolean; watch: { until: number; worse: string[]; state: string } | null };
+function Changes() {
+  const { act, busy, version, said } = useAct(), data = usePoll<Changed>("/api/ops/change-watch?v=" + version, 30_000), w = data?.watch;
+  return <><Said said={said} /><Act title="Undo a network change that makes something worse" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/change-watch", { on }, on ? "A change that makes something worse is now put back." : "A change that makes something worse is only reported.")}
+    when="Within half an hour of a network change, a guest network that worked fails its test twice, no internet line works for three minutes, or 30% of the Chromecasts stop answering for five. Every change is watched, also while this is off." does="Puts the settings before the change back, then checks that it helped. If the internet doesn’t come back with them, the change stays."
+    limit="Twice a day, and once for the same settings. If someone chooses them again, they stay."
+    state={<>{!w ? "No change is being watched." : w.worse.length ? <Link href="/review">A change made something worse.</Link> : `A change is being watched until ${time(w.until)}.`} <Link href="/network/history">See the changes</Link></>} /></>;
 }
 
 function SignIn() {

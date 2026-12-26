@@ -34,7 +34,8 @@ import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerKnownDevices } from "./known-devices.js";
-import { registerNetworkRoutes } from "./network-routes.js";
+import { gatewayOrder, registerNetworkRoutes } from "./network-routes.js";
+import { registerChangeWatch, type ChangeHands, type GuestReport } from "./change-watch.js";
 import { startCastFollow } from "./cast-follow.js";
 import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
@@ -515,12 +516,21 @@ const autoShare = registerAutoShare(app, prisma, {
   name: async (id) => ((await askGateway()) as { config: { ports: { portId: string; name?: string }[] } }).config.ports.find((p) => p.portId === id)?.name || "Internet line " + id.replace("port", ""),
   changed: () => app.reconciler.kick(),
 });
+const changeWatch = registerChangeWatch(app, prisma, {
+  gateway: async () => (await askGateway()) as Awaited<ReturnType<ChangeHands["gateway"]>>,
+  versions: async () => (await askGateway("/versions")) as Awaited<ReturnType<ChangeHands["versions"]>>,
+  plan: async (id) => { const { status, body } = await gatewayRequest(networkConfigSocketPath, { id }, "/version"); return status === 200 ? (body as { plan: unknown }).plan : null; },
+  order: (command) => gatewayOrder(app, networkConfigSocketPath, command),
+  guests: async () => { const last = ((await askGateway("/guest-check")) as { report: { last: { at: number; read: boolean; networks: NonNullable<GuestReport>["networks"] } | null } | null }).report?.last; return last?.read ? last : null; },
+  test: () => gatewayRequest(networkConfigSocketPath, {}, "/guest-check"),
+  casts: async () => (await askDevices<Box[]>("devices")).filter((d) => (d.platform === "chromecast" || d.castBuiltIn) && ["online", "degraded"].includes(d.state.status)).length,
+});
 const review = registerReview(app, [
   securityReview((path, method, body) => hostSecurity.call(path, method, body), async () => {
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, autoShare.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, autoShare.review, changeWatch.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -1317,6 +1327,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       rating.start();
       routerCare.start();
   autoShare.start();
+  changeWatch.start();
       roomReady.start();
       channelCare.start();
     }

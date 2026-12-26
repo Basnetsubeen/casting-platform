@@ -3,7 +3,15 @@ import { requirePermission } from "./auth.js";
 import { followNetworks } from "./portal-networks.js";
 import { fetchPorts, putPort, gatewayRequest } from "./network-config-client.js";
 
+/** A command for the gateway, or its state. The sign-in pages follow every change. */
+export async function gatewayOrder(app: FastifyInstance, socketPath: string, command?: object) {
+  const answer = await gatewayRequest(socketPath, command);
+  if (answer.status === 200) await followNetworks(app, answer.body).catch((error) => app.log.error({ error }, "Sign-in pages could not follow the network change"));
+  return answer;
+}
+
 export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketPath: string) {
+  const order = (command?: object) => gatewayOrder(app, networkConfigSocketPath, command);
   app.route({
     method: ["GET", "POST"],
     url: "/api/network/gateway",
@@ -12,8 +20,7 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
       try {
         const command =
           req.method === "POST" ? { ...(req.body as object), actor: req.account!.username } : undefined;
-        const { status, body } = await gatewayRequest(networkConfigSocketPath, command);
-        if (status === 200) await followNetworks(app, body).catch((error) => req.log.error({ error }, "Sign-in pages could not follow the network change"));
+        const { status, body } = await order(command);
         return reply.header("Cache-Control", "no-store").code(status).send(body);
       } catch (error) {
         req.log.error({ error }, "Gateway service unavailable");
