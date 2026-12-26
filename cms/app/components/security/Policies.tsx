@@ -26,13 +26,17 @@ function PolicyList() {
   const toInternet = (v: Rule) => lines(d).some((p) => p.portId === v.to);
   // Counters belong to the running order, so they are only shown for a policy that hasn't changed or moved.
   const hits = (v: Rule, k: number) => JSON.stringify(state!.config.rules[k]) !== JSON.stringify(v) ? "Not applied" : v.off ? "Off" : !live?.policies ? "—" : live.policies[k] ? live.policies[k].packets.toLocaleString() + ", " + bytes(live.policies[k].bytes) : "0";
-  const found = (v: Rule, k: number) => (JSON.stringify(state!.config.rules[k]) === JSON.stringify(v) ? rating?.policies.find((p) => p.index === k) : undefined);
+  // What a policy was used for stays true when it moves in the draft. What an earlier policy decides does not.
+  const found = (v: Rule, k: number) => {
+    const same = (r?: Rule) => JSON.stringify(r) === JSON.stringify(v), at = same(state!.config.rules[k]) ? k : state!.config.rules.findIndex(same), p = rating?.policies.find((x) => x.index === at);
+    return at === k || p?.kind === "unused" || p?.kind === "broad" ? p : undefined;
+  };
   const limit = (services: Service[]) => new Intl.ListFormat("en").format(services.map(serviceText));
   /** What the last weeks say about a policy, and one press to put it right. It changes the draft only. */
   const advice = (v: Rule, k: number) => {
     const { text, fix } = found(v, k) ?? {}, name = v.name || "policy " + (k + 1);
     if (!text) return null;
-    return <><small className="cx-hint cx-warn">{text}{fix?.do === "limit" && <>In {fix.days} days only {limit(fix.services)} {fix.services.length === 1 ? "was" : "were"} used.{!!fix.other.length && ` Something else was too (${fix.other.join(", ").toUpperCase()}), and would stop.`}</>}</small>
+    return <><small className="cx-hint cx-warn">{text}{fix?.do === "limit" && <>In {fix.days} days only {limit(fix.services)} {fix.services.length === 1 ? "was" : "were"} used.{fix.other.map((o) => ` ${o === "icmp" ? "Ping" : o.toUpperCase()} was used too, and would stop.`)}</>}</small>
       {fix && !locked && (fix.do === "off" ? <button type="button" className="btn btn-sm" aria-label={"Switch off " + name} onClick={(e) => { e.stopPropagation(); update((x) => { x.rules[k].off = true; }); }}>Switch off</button>
         : d.rules.length + fix.services.length <= 129 && <button type="button" className="btn btn-sm" aria-label={"Limit " + name + " to " + limit(fix.services)} onClick={(e) => { e.stopPropagation(); update((x) => limitRule(x, k, fix.services)); }}>Limit to {fix.services.length === 1 ? "this" : "these"}</button>)}</>;
   };
@@ -43,10 +47,10 @@ function PolicyList() {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
       <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty="No policies yet. The rules below still apply.">
         {d.rules.map((v, k) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
-          <td>{k + 1}</td><td><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open>{advice(v, k)}</td>
+          <td>{k + 1}</td><td className={found(v, k) ? "eq-text" : undefined}><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open>{advice(v, k)}</td>
           <td>{nameOf(d, v.from)}{v.sourceList && <small className="cx-hint">{v.sourceList}</small>}</td><td>{toInternet(v) ? "Internet" : nameOf(d, v.to)}{v.destinationList && <small className="cx-hint">{v.destinationList}</small>}</td>
           <td>{serviceText(v)}</td><td><span className={"status " + (v.off ? "" : v.action === "accept" ? "status-online" : "status-offline")}>{v.off ? "Off" : v.action === "accept" ? "Allow" : "Block"}</span></td><td>{hits(v, k)}</td>
-          <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons"><button type="button" className="icon-btn" disabled={locked || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
+          <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="icon-btn" disabled={locked || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
             <button type="button" className="icon-btn" disabled={locked || k === d.rules.length - 1} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " down"} onClick={() => move(k, 1)}><ArrowDown size={16} /></button></div></td></tr>)}
       </Table>
     </Panel>

@@ -95,6 +95,16 @@ function Casting() {
   </Panel></>;
 }
 
+function Rooms() {
+  const { act, busy, version, said } = useAct(), data = usePoll<{ on: boolean; rooms: { state: string }[] }>("/api/ops/room-ready?v=" + version, 60_000);
+  const n = (s: string) => data?.rooms.filter((r) => r.state === s).length ?? 0;
+  return <><Said said={said} /><Panel title="Rooms">
+    <Act title="Get a room ready when its guest leaves" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/room-ready", { on }, on ? "Rooms are got ready as soon as a guest leaves." : "Rooms are only checked now.")}
+      when="A guest leaves a room." does="Signs out phones and Wi-Fi that are still on, tests casting after five minutes and puts the TV back to sleep. What still fails after half an hour becomes a job for staff." limit="Three tests at a time, one for each device after each guest. It leaves the room alone as soon as the next guest arrives."
+      state={<Link href="/rooms/ready">{n("ready")} ready, {n("not-ready")} with a problem, {n("unchecked")} not tested</Link>} />
+  </Panel></>;
+}
+
 type Care = { on: boolean; guard: boolean; held: boolean; learned: number; sources: number; hidden: { id: string; number: number; name: string }[] };
 function Television() {
   const { act, busy, version, said } = useAct(), data = usePoll<Care>("/api/admin/iptv/care?v=" + version, 30_000);
@@ -115,7 +125,7 @@ export default function Automatic() {
   return <>
     {can("network.manage") && <Security />}
     {can("users.manage") && <SignIn />}
-    {can("devices.manage") && <Casting />}
+    {can("devices.manage") && <><Casting /><Rooms /></>}
     {can("content.manage") && <Television />}
     {can("config.manage") && <Panel title="Your own rules"><div className="empty"><p>For anything else, write “when this happens, do that” under <Link href="/system/automations">Automations</Link>.</p></div></Panel>}
   </>;
