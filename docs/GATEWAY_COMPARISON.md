@@ -44,6 +44,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Restarts stuck equipment by its switch port | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-actions-switches.html) does | Not checked | Yes, [access points and powered Chromecasts](CONSOLE.md#restart-by-the-socket), on switches of any brand with SNMPv3 |
 | Finds a second address server and closes its port | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/self-driving-marvis-actions.html) does | Not checked | Yes, [every five minutes](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), on switches of any brand with SNMPv3 |
 | Finds unused and too wide firewall rules, and narrows them | Not checked. [Palo Alto](https://docs.paloaltonetworks.com/strata-cloud-manager/navigation/policy-optimizer) does | Not checked | Yes, [by service](SECURITY_GATEWAY.md), not by app |
+| Guest speeds that follow what the line can carry | Not checked | Not checked | Yes, [every five minutes](CONSOLE.md#speeds-that-tune-themselves), by use and delay |
+| Lists what was fixed without anyone | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-actions-overview.html) does | Not checked | Yes, [counted by month and across hotels](CONSOLE.md#fixed-by-itself), with an estimate of the staff time |
 | Faults with one cause across sites | Internet outage page | Partly | Yes. Region, version and hub faults |
 | AI help | Yes | Yes | Yes. [Gateways](FLEET.md#gateways-and-the-assistant), with evidence for each answer. It can't change anything |
 

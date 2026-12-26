@@ -60,6 +60,7 @@ function Security() {
         {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
       </section>
       <Strangers />
+      <Speeds />
     </Panel>
   </>;
 }
@@ -74,6 +75,14 @@ function Strangers() {
     state={<>{!data?.searched ? "The last search isn’t known. " : `${data.searched.networks} ${data.searched.networks === 1 ? "network" : "networks"} searched at ${time(data.searched.at)}. `}{off || left ? <Link href="/review">{[off && `${off} switched off`, left && `${left} found`].filter(Boolean).join(", ")}</Link> : "Nothing found."}{allowed === 0 && <> No switch allows it yet. <Link href="/network/equipment">Choose a switch</Link>, then Change.</>}</>}>
     {!!data?.trusted && <p className="cx-hint">{data.trusted} {data.trusted === 1 ? "device is" : "devices are"} known as the hotel’s own. <button type="button" className="btn btn-sm" disabled={busy} onClick={() => confirm("Forget these? They are reported again if they still hand out addresses.") && void act("PUT", "/api/ops/router-care", { on: data.on, forget: true }, "Forgotten.")}>Forget them</button></p>}
   </Act></>;
+}
+
+type Tuning = { on: boolean; floorKbps: number; keep: string[]; share: number };
+function Speeds() {
+  const { act, busy, version, said } = useAct(), data = usePoll<Tuning>("/api/wifi/auto-share?v=" + version, 30_000);
+  return <><Said said={said} /><Act title="Tune guest speeds to the internet line" on={data?.on} busy={busy} onToggle={(on) => data && void act("PUT", "/api/wifi/auto-share", { on, floorKbps: data.floorKbps, keep: data.keep }, on ? "Guest speeds now follow the internet lines." : "Guests have their full speeds again.")}
+    when="An internet line is over 85% full, or answers far slower than usual while it is busy." does="Lowers guests’ top speeds by a quarter every five minutes until the line answers well, then gives them back." limit="A quarter of each plan, and never below the speed you choose. If the lines can’t be read for 15 minutes, everyone gets the full speed."
+    state={<>{data && data.share < 100 ? `Guests get ${data.share}% of their speed now.` : "Everyone has their full speed now."} <Link href="/gateway/limits">See the lines</Link></>} /></>;
 }
 
 function SignIn() {

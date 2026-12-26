@@ -6,7 +6,7 @@ import { monthQuery, readMonth, type Readings } from "./month.js";
 
 /** The order is also the order in the database, so only ever add at the end. Counts and speeds: no room, guest or device. */
 export const METRICS = ["tvs", "tvsUp", "casts", "castsUp", "casting", "phones", "guests", "down", "up", "tablets", "tabletsUp",
-  "threats", "blocked", "channels", "channelsDown", "requests", "occupied", "rating"] as const;
+  "threats", "blocked", "channels", "channelsDown", "requests", "occupied", "rating", "mendedCasting", "mendedTv", "mendedNetwork", "roomsReset"] as const;
 export type Metric = (typeof METRICS)[number];
 export const HOTEL_READINGS: Readings = { rows: Prisma.sql`"HotelSample"`, names: METRICS, hotels: 1, perHour: 12, counted: true };
 /** Null or missing means it could not be read, which is never the same as zero. */

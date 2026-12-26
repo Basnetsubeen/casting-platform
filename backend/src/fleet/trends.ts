@@ -35,7 +35,7 @@ export async function dayOfThreats(db: PrismaClient, ids: string[], now: number)
 }
 
 /** Counts of what happened in five minutes. An hour adds them up. Everything else is a state, where the newest reading is the answer. */
-const ADDED = new Set<Name>(["threats", "blocked"]);
+const ADDED = new Set<Name>(["threats", "blocked", "mendedCasting", "mendedTv", "mendedNetwork", "roomsReset"]);
 const merged = Prisma.join(NAMES.map((n) => (ADDED.has(n) ? Prisma.sql`coalesce(s.${col(n)}+excluded.${col(n)}, s.${col(n)}, excluded.${col(n)})` : Prisma.sql`excluded.${col(n)}`)));
 
 /** One row an hour, holding the newest reading in it. A report that brings nothing new writes nothing. */

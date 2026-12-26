@@ -17,6 +17,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Waiting for you", note: "What the platform stopped by itself. It stays stopped until someone decides.", perm: [NET, "users.manage", "devices.control", CONTENT], words: "review queue approve quarantine blocked held approval pending decide" },
       { id: "automatic", label: "Automatic actions", note: "Everything the platform may do without asking, and where it stops.", perm: [NET, "users.manage", "devices.manage", CONTENT], words: "automation response autopilot isolate quarantine ban repair self-healing defence" },
+      { id: "fixed", label: "Fixed by itself", note: "What the platform put right without anyone, and the time that saved.", perm: "system.view", words: "value proof savings repaired automatic return on investment" },
       { id: "browsers", label: "Known browsers", note: "Where each staff account has signed in from.", perm: "users.manage", words: "trusted device sign-in login approval" },
       { id: "decisions", label: "Decisions", note: "What people decided, and what repaired itself.", perm: [NET, "users.manage", "devices.control", CONTENT], words: "history released approved" },
     ] }],
@@ -120,7 +121,7 @@ export const PRODUCTS: Product[] = [
       ] },
       { label: "Guest devices", pages: [
         { id: "devices", label: "Online now", note: "Every signed-in device, what it uses now and what limits it.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
-        { id: "limits", label: "Limits", note: "Busy hours for every plan, and speeds, data and blocks for single devices.", perm: [GUESTS, NET], words: "fair use quota throttle bandwidth schedule peak block ban device speed data cap" },
+        { id: "limits", label: "Limits", note: "Speeds that follow the internet line, busy hours for every plan, and speeds, data and blocks for single devices.", perm: [GUESTS, NET], words: "fair use quota throttle bandwidth schedule peak block ban device speed data cap" },
         { id: "allowed", label: "Allowed devices", note: "Printers, phones and scanners that skip the sign-in page.", perm: NET, words: "whitelist allowlist voip mac bypass" },
       ] },
       { label: "Reports", pages: [

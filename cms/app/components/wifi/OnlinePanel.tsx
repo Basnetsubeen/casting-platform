@@ -13,7 +13,7 @@ const PAGE = 100;
 const used = (s: SessionRow) => s.limit?.usedBytes ?? s.bytesDown + s.bytesUp;
 const nameOf = (s: SessionRow) => s.label || (s.room ? "Room " + s.room : s.mac);
 const speedNow = (s: SessionRow) => (s.now ? s.now.downKbps + s.now.upKbps : -1);
-const WHY = { data: "Data used up", busy: "Busy hours" } as const;
+const WHY = { data: "Data used up", busy: "Busy hours", line: "Internet line full" } as const;
 const FILTERS = {
   all: ["Everyone", () => true],
   slowed: ["Slowed", (s) => !!s.limit?.reason],

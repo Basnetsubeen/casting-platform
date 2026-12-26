@@ -173,6 +173,8 @@ describe.skipIf(!url)("review on PostgreSQL", () => {
       expect(restarts).toEqual(["d1"]);
       now += 3 * MIN; await care.round(); now += 2 * MIN; await care.round();
       expect(await list(tech)).toMatchObject({ items: [], past: [{ product: "casting", decision: "Repaired by a restart" }] });
+      expect(await review.mended(now - 60 * MIN, now + 1)).toEqual({ mendedCasting: 1, mendedTv: 0, mendedNetwork: 0 });
+      expect(await review.mended(now + 1, now + MIN)).toMatchObject({ mendedCasting: 0 });
     });
     it("calls staff when a restart doesn't help, and doesn't restart again and again", async () => {
       works = false; await on(); await care.heard("d1", "RV1", bad); now += 5 * MIN; await care.round();

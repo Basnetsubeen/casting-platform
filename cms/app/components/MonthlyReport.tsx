@@ -24,9 +24,10 @@ const say = (v: number | null | undefined, unit: string) => {
   return (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString() + (u ? " " + u : "");
 };
 /** Added up over the month, so a short or unfinished month is compared by the day. */
-const TOTAL = new Set(["downGb", "upGb", "threats", "blocked"]), DAY = 86_400_000;
+const TOTAL = new Set(["downGb", "upGb", "threats", "blocked", "mendedCasting", "mendedTv", "mendedNetwork", "roomsReset"]), DAY = 86_400_000;
 const SECTIONS: [title: string, rows: [key: string, label: string, unit: string][]][] = [
   ["Health", [["score", "Average health score", ""], ["delay", "Response time", "ms"]]],
+  ["Done without anyone", [["mendedCasting", "Chromecasts repaired", ""], ["mendedTv", "Channels hidden while dark, and put back", ""], ["mendedNetwork", "Network faults put right", ""], ["roomsReset", "Rooms looked after when a guest left", ""]]],
   ["Casting", [["casts", "Chromecasts online", "%"], ["casting", "TVs casting at once, on average", ""], ["phones", "Paired phones, on average", ""]]],
   ["TV", [["tvs", "TVs online", "%"], ["channels", "Channels with a signal", "%"]]],
   ["Guest Wi-Fi", [["guests", "Signed-in devices, on average", ""], ["downGb", "Downloaded", "GB"], ["upGb", "Uploaded", "GB"]]],
