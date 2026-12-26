@@ -18,6 +18,7 @@ import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { chosenRelease, registerReleases } from "./releases.js";
+import { protectTransfers, setActor } from "./transfer.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import type { DeviceTrust } from "./transport.js";
 import { branch, visibility } from "./access.js";
@@ -157,7 +158,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
     const id = site(req);
     const info = z.object({ brand: brandName, region: regionName.optional(), siteGroup: groupName.optional() }).strict().safeParse(req.body);
     if (!info.success || !hotelId.safeParse(id).success) return reply.badRequest("Invalid hotel or brand.");
+    if (protectTransfers()) return reply.conflict("Use Organisation to review and approve this transfer.");
     const changed = await locked(db, async (tx, units) => {
+      await setActor(tx, req.account!.username);
       const old = await tx.fleetHotel.findUnique({ where: { id }, select: { region: true, siteGroup: true } });
       return old ? tx.fleetHotel.updateMany({ where: { id }, data: await findPlace(tx, units, { ...old, ...info.data }) }) : { count: 0 };
     });
@@ -184,6 +187,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       const id = site(req);
       const key = action === "rotate" ? randomBytes(32).toString("hex") : null;
       const changed = await db.$transaction(async (tx) => {
+        await setActor(tx, req.account!.username);
         const updated = await tx.fleetHotel.updateMany({
           where: { id },
           data: { keyHash: key && hash(key), received: null, ...clearHealth, healthReport: Prisma.DbNull },

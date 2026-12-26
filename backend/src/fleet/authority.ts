@@ -83,7 +83,7 @@ export async function verifyFactor(app: FastifyInstance, user: UserRecord, code?
   return used.count === 1;
 }
 
-type Action = "ssh" | "recovery";
+type Action = "ssh" | "recovery" | "transfer";
 const active = (u: UserRecord | null) => !!u && (authority(u) === "review" || authority(u) === "ready");
 async function binding(
   app: FastifyInstance,

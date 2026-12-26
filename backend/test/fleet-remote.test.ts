@@ -8,7 +8,7 @@ import { MemoryUserStore } from "../src/users.js";
 import { registerAudit } from "../src/audit.js";
 
 const HOTEL = "test-hotel", HOTEL_KEY = "k".repeat(8);
-let group: string;
+let group: string, accessRevision: number;
 let hub: FastifyInstance, hotel: FastifyInstance, link: HubConsole, tokens: Record<string, string>, licence: Date | null, ran: { by: string; role: string; body: unknown }[];
 
 async function account(app: FastifyInstance, username: string, role: "ADMINISTRATOR" | "IT_TECHNICIAN" | "VIEWER") {
@@ -16,9 +16,9 @@ async function account(app: FastifyInstance, username: string, role: "ADMINISTRA
   return app.jwt.sign({ sub: u.id, username, role, version: credentialVersion(u) } as never);
 }
 beforeEach(async () => {
-  group = "Original operator"; licence = null; ran = [];
+  group = "Original operator"; accessRevision = 0; licence = null; ran = [];
   hub = Fastify(); hub.register(sensible); hub.register(jwt, { secret: "hub-secret-hub-secret-hub-secret-1" }); hub.decorate("users", new MemoryUserStore()); registerAudit(hub);
-  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel", siteGroup:group } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
+  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel", siteGroup:group, accessRevision } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
   registerRemote(hub, db as never, { preHandler: requireSignedIn }, async (req, reply) => { if (req.headers.authorization !== "Bearer " + HOTEL_KEY) return reply.unauthorized(); });
   hub.post("/api/fleet/report/:id/next", async (_req, reply) => reply.code(204).send());
   await hub.ready();
@@ -112,6 +112,12 @@ it("keeps the session's name out of the hub's history, and writes the visit in t
     expect(JSON.stringify(at)).toContain(`/api/fleet/hotels/${HOTEL}/console/network/thing`);
     expect(JSON.stringify(await hotel.users.listAudit(50))).toMatch(/"username":"hub:ada".*\/api\/hub-console/s);
   });
+});
+
+it("ends a visit even when a property transfers away and back between requests", async () => {
+  const sid = await session();
+  accessRevision += 2;
+  expect((await go(sid, "GET", "/api/portal/assets/a1", null)).statusCode).toBe(410);
 });
 
 it("ends image access after the operator changes or the user loses the role", async () => {

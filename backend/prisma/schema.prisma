@@ -897,6 +897,8 @@ model FleetFirmware {
 
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  /// Advances on placement and reporting identity changes, even when later reversed.
+  accessRevision Int @default(0)
   /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.
   standard String?
   /// What its update service last said. Null: it can't be updated from here yet.

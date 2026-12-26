@@ -21,7 +21,11 @@ A front desk agent gets a complaint that the TV in one room cannot cast. Can the
 
 An Accor manager with only the Sofitel remit should have both group and brand selected. A brand name alone can match across groups. Multiple values per level can create unintended combinations. A hotel changing its placement changes who can see it. Central administrators have broader powers. Use explicit site grants for exceptions and verify effective access before granting any account.
 
-Before multi-owner production, require an access preview and independent approval for transfers and delegation. Include an owner with properties across two brands, a management company operating only some of them, a brand reviewer, and a technician with time-limited access. Test removal while signed in. Check dashboards, direct APIs, historical reports, exports, email recipients, backup restores, VPN sessions, logs and outstanding commands. Any out-of-scope read or action blocks rollout.
+A useful benchmark is how [Microsoft Entra lifecycle workflows](https://learn.microsoft.com/en-us/entra/id-governance/what-are-lifecycle-workflows) handle changes in organisational membership. Apply that question to the property itself. When a hotel changes operators, who gains access, which engineers lose it and which exceptions survive?
+
+Aurora now has a [handover review](FLEET.md#reviewing-a-hotel-transfer). The local test moved 500 synthetic hotels between two regions with 100 scoped viewers, checked both directions of the access change and matched every hotel's audit entry to the review ID. A separate two-person test exercised a reviewed transfer, concurrent submissions, stale approvals and return to the original brand. These tests covered hub decisions and relay manifests. A live tunnel and property equipment still need a witnessed test.
+
+Before multi-owner production, enforce independent approval for transfers and extend the same protection to account delegation. Include an owner with properties across two brands, a management company operating only some of them, a brand reviewer, and a technician with time-limited access. Test removal while signed in. Check dashboards, direct APIs, historical reports, exports, email recipients, backup restores, VPN sessions, logs and outstanding commands. Any out-of-scope read or action blocks rollout.
 
 ### What changed in this review
 

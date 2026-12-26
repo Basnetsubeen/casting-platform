@@ -1,3 +1,4 @@
+import { TransferReview, reviewMessage } from "./TransferReview";
 import { Security } from "./Security";
 import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
@@ -440,6 +441,8 @@ function Enrollment({
   done: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [destination, choose] = useState(op.unitId ?? "");
+  const [reviewed, record] = useState(false);
   const [result, set] = useState<Key>(),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
@@ -463,7 +466,7 @@ function Enrollment({
           <X size={16} />
         </button>
       </header>
-      {result ? (
+      {reviewed ? <p role="status">{reviewMessage}</p> : result ? (
         <>
           <p>Save this key in the appliance’s secret store. It is shown only once.</p>
           <pre>
@@ -477,13 +480,14 @@ function Enrollment({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (op.action === "move") return;
             lock(true);
             fail("");
             const data = Object.fromEntries(new FormData(e.currentTarget));
             try {
               const r = (await call(
-                add ? "" : op.action === "move" ? "/portfolio/move" : "/" + op.id + "/" + op.action,
-                op.action === "move" ? { hotels: [op.id], ...data } : data,
+                add ? "" : "/" + op.id + "/" + op.action,
+                data,
                 AbortSignal.timeout(15000),
               )) as Key;
               done();
@@ -514,19 +518,21 @@ function Enrollment({
               </label>
             </>
           ) : op.action === "move" ? <p>Moving <b>{op.name ?? op.id}</b> changes who can see it.</p> : (
-            <p>The reporting key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new key is installed.</p>
+            <p>The reporting key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new key is installed. Active support grants will end and pending SSH and reset approvals will expire.</p>
           )}
           {(add || op.action === "move") && <label>Where it belongs
-            <select name="unitId" required defaultValue={op.unitId ?? ""}>
+            <select disabled={busy} name="unitId" required value={destination} onChange={(e) => choose(e.target.value)}>
               <option value="" disabled>{tree ? (places.length ? "Choose a place" : "Nothing to choose yet") : "Loading…"}</option>
               {places.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
             <button type="button" className="fl-link" onClick={arrange}>Add a region, client or brand</button>
           </label>}
           {error && <p role="alert">{error}</p>}
-          <button className="fl-btn fl-primary" disabled={busy}>
-            {busy ? "Saving…" : title}
-          </button>
+          {op.action === "move" ? <TransferReview key={destination} path="/portfolio/move" call={call}
+            body={{ hotels: [op.id], unitId: destination }} busy={busy} lock={lock}
+            disabled={!destination || destination === op.unitId} label="Move hotel"
+            done={(pending) => { if (pending) record(true); else { done(); close(); } }} />
+            : <button className="fl-btn fl-primary" disabled={busy}>{busy ? "Saving…" : title}</button>}
         </form>
       )}
     </dialog>

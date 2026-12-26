@@ -59,6 +59,18 @@ export function assignment(
     : none;
 }
 
+/** In-memory equivalent of the placement filters for viewers and technicians. */
+export function matchesPlacement(
+  u: Pick<UserRecord, "fleetUnits" | "fleetGroups" | "fleetSites" | "fleetBrands" | "fleetRegions">,
+  h: { id: string; siteGroup: string; brand: string | null; region: string; units?: string[] },
+) {
+  return (!u.fleetUnits.length || u.fleetUnits.some((v) => h.units?.includes(v))) &&
+    (!u.fleetGroups.length || u.fleetGroups.includes(h.siteGroup)) &&
+    (!u.fleetSites.length || u.fleetSites.includes(h.id)) &&
+    (!u.fleetBrands.length || (h.brand !== null && u.fleetBrands.includes(h.brand))) &&
+    (!u.fleetRegions.length || u.fleetRegions.includes(h.region));
+}
+
 // Keep the authorization predicate separate from the optional user-selected brand.
 // SQL counters, dropdowns, paginated results and direct detail reads use the same grants.
 export const branch = {

@@ -1,3 +1,4 @@
+import { matchesPlacement } from "./access.js";
 import { authority, consent } from "./authority.js";
 import { recoveryStatus, registerRecoverySigner } from "../controller-recovery.js";
 import { timingSafeEqual } from "node:crypto";
@@ -43,11 +44,7 @@ export function eligible(u: UserRecord | null | undefined, h: Site, port: number
     u.role === "ADMINISTRATOR" ||
     (port === 443 &&
       u.role === "IT_TECHNICIAN" &&
-      (!u.fleetUnits.length || u.fleetUnits.some((v) => h.units?.includes(v))) &&
-      (!u.fleetGroups.length || u.fleetGroups.includes(h.siteGroup)) &&
-      (!u.fleetSites.length || u.fleetSites.includes(h.id)) &&
-      (!u.fleetBrands.length || (h.brand !== null && u.fleetBrands.includes(h.brand))) &&
-      (!u.fleetRegions.length || u.fleetRegions.includes(h.region)))
+      matchesPlacement(u, h))
   );
 }
 const ip = (p: SupportPeer) => {
@@ -87,13 +84,16 @@ function profile(peer: SupportPeer, site: SupportPeer) {
 
 export async function manifest(app: FastifyInstance, db: PrismaClient) {
   const at = Date.now();
-  const peers = await db.supportPeer.findMany({
-    where: { revoked: false, OR: [{ expires: null }, { expires: { gt: new Date(at) } }] },
-  });
-  const hotels = await db.fleetHotel.findMany({
-    where: { keyHash: { not: null }, id: { in: peers.filter((p) => p.site).map((p) => p.hotelId) } },
-    select: { id: true, siteGroup: true, brand: true, region: true, units: true },
-  });
+  const { peers, hotels } = await db.$transaction(async (tx) => {
+    const peers = await tx.supportPeer.findMany({
+      where: { revoked: false, OR: [{ expires: null }, { expires: { gt: new Date(at) } }] },
+    });
+    const hotels = await tx.fleetHotel.findMany({
+      where: { keyHash: { not: null }, id: { in: peers.filter((p) => p.site).map((p) => p.hotelId) } },
+      select: { id: true, siteGroup: true, brand: true, region: true, units: true },
+    });
+    return { peers, hotels };
+  }, { isolationLevel: "RepeatableRead" });
   const sites = new Map(hotels.map((h) => [h.id, h]));
   const relays = new Map(peers.filter((p) => p.site && sites.has(p.hotelId)).map((p) => [p.hotelId, p]));
   const users = new Map((await app.users.list()).map((u) => [u.id, u]));
@@ -244,7 +244,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${id} FOR UPDATE`;
       const h = await tx.fleetHotel.findUnique({
         where: { id },
-        select: { id: true, siteGroup: true, keyHash: true, region: true, brand: true },
+        select: { id: true, siteGroup: true, keyHash: true, region: true, brand: true, units: true, accessRevision: true },
       });
       if (!h || (!h.keyHash && c.action !== "revoke")) return "Hotel is not enrolled.";
       let detail = "";
@@ -295,7 +295,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
             data: { addressSlot: null, revoked: true },
           });
         if (!isSite && c.port===22) {
-          const decision=await consent(app,tx,req.account!,id,"ssh",[c,user!.id,registered!.serial],h.keyHash!,user!.username+" "+c.minutes+" min "+c.reason);
+          const decision=await consent(app,tx,req.account!,id,"ssh",[c,user!.id,registered!.serial,h.accessRevision],h.keyHash!,user!.username+" "+c.minutes+" min "+c.reason);
           if (decision==="denied") return "SSH requires matching independent review and a designated super admin with MFA.";
           if (decision==="reviewed") return "reviewed";
         }

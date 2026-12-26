@@ -30,9 +30,9 @@ const job = z.object({ id: z.string().max(64), visit: z.string().max(64), actor:
 type Job = z.infer<typeof job>;
 const answer = z.object({ id: z.string().max(64), status: z.number().int().min(200).max(599), type: z.string().max(200).optional(), file: z.string().max(300).optional(), body: z.string().max(MAX_ANSWER * 1.4) });
 type Answer = z.infer<typeof answer>;
-const binding = { id:true, name:true, units:true, region:true, siteGroup:true, brand:true, keyHash:true } as const;
-function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null }) {
-  return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash]);
+const binding = { id:true, name:true, units:true, region:true, siteGroup:true, brand:true, keyHash:true, accessRevision:true } as const;
+function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null; accessRevision:number }) {
+  return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash,site.accessRevision]);
 }
 type Visit = { id: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number };
 
