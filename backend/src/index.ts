@@ -616,7 +616,7 @@ const roomReady = registerRoomReady(app, prisma, {
       const mine = boxes.filter((b) => b.roomNumber === r.roomNumber);
       return { room: r.roomNumber, occupied: occupied(r), left: null, casting: r.castSessions.length, codes: live.get(r.roomNumber) ?? 0, tablet: r.tablet?.tokenHash ? +(r.tablet.lastSeen ?? 0) : null,
         requests: r.requests.map((q) => q.title), orders: r.orders.length, wrong: mine.filter((b) => wrong.has(b.id)).map((b) => b.name),
-        devices: mine.map((b) => ({ id: b.id, name: b.name, kind: b.platform === "chromecast" || b.castBuiltIn ? "cast" as const : "tv" as const, status: b.state.status, seen: b.state.lastSeen ? Date.parse(b.state.lastSeen) : null, playing: !!b.state.nowPlaying, standby: b.state.power === "standby", test: tests.get(b.id) ?? null })) };
+        devices: mine.map((b) => ({ id: b.id, name: b.name, kind: b.platform === "chromecast" || b.castBuiltIn ? "cast" as const : "tv" as const, status: b.state.status, seen: b.state.lastSeen ? Date.parse(b.state.lastSeen) : null, playing: !!b.state.nowPlaying, standby: b.platform === "android-tv" && b.state.power !== "on", test: tests.get(b.id) ?? null })) };
     });
   },
   clear: async (room) => { await endRoomStay(app, room); await rotateCodeByRoomNumber(room, true); },

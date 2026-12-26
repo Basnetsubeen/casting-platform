@@ -68,10 +68,10 @@ One list for everything the platform stopped or could not fix by itself. The men
 **Get rooms ready automatically** starts off. Turned on, it acts when a guest leaves:
 
 1. At once, it signs out phones and Wi-Fi that are still on and closes what plays.
-2. After five minutes, it tests casting on each device, three at a time, and puts the TV back to sleep.
+2. After five minutes, it tests casting on each device, three at a time, and puts an Android TV back to sleep if it was off.
 3. After half an hour, what still fails becomes one job for staff. Casting faults go to **Casting repairs** instead.
 
-- A test shows a picture on the TV for a few seconds.
+- A test shows a picture on the TV for a few seconds. LG and Samsung TVs can't be switched off from here yet, so one that the test woke may stay on.
 - It leaves a room alone as soon as the next guest is checked in.
 - It checks devices, not cleaning. The property system still decides when a room is sold.
 - It acts only on guests it saw leave. Rooms that were already empty are covered by the hours chosen under **Quality and tests**.

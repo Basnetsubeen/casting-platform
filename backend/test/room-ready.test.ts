@@ -69,6 +69,12 @@ describe("getting a room ready by itself", () => {
     await go(60); expect(did).toHaveLength(3);
     expect((await ready.view())!.rooms.find((r) => r.room === "1")).toMatchObject({ state: "ready" });
   });
+  it("puts the TV beside a Chromecast to sleep again, and leaves alone one that was on", async () => {
+    const tv = (standby: boolean) => cast({ id: "t" + standby, name: "TV", kind: "tv", test: null, standby });
+    rooms = [one("1", { devices: [cast({ id: "c1", test: null, standby: false }), tv(true) as never] }), one("2", { devices: [cast({ id: "c2", test: null, standby: false }), tv(false) as never] })];
+    await ready.set(true); await go(); rooms.forEach((r) => { r.occupied = false; }); await go(10);
+    expect(did).toEqual(["test c1", "test c2", "off 1"]);
+  });
   it("leaves the room alone when the next guest arrives first", async () => {
     await ready.set(true); await go(); at("1").occupied = false; await go(); at("1").occupied = true; await go(20);
     expect(did).toEqual([]);

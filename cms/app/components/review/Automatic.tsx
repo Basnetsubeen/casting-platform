@@ -100,7 +100,7 @@ function Rooms() {
   const n = (s: string) => data?.rooms.filter((r) => r.state === s).length ?? 0;
   return <><Said said={said} /><Panel title="Rooms">
     <Act title="Get a room ready when its guest leaves" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/room-ready", { on }, on ? "Rooms are got ready as soon as a guest leaves." : "Rooms are only checked now.")}
-      when="A guest leaves a room." does="Signs out phones and Wi-Fi that are still on, tests casting after five minutes and puts the TV back to sleep. What still fails after half an hour becomes a job for staff." limit="Three tests at a time, one for each device after each guest. It leaves the room alone as soon as the next guest arrives."
+      when="A guest leaves a room." does="Signs out phones and Wi-Fi that are still on, tests casting after five minutes and puts an Android TV back to sleep. What still fails after half an hour becomes a job for staff." limit="Three tests at a time, one for each device after each guest. It leaves the room alone as soon as the next guest arrives."
       state={<Link href="/rooms/ready">{n("ready")} ready, {n("not-ready")} with a problem, {n("unchecked")} not tested</Link>} />
   </Panel></>;
 }

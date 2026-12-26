@@ -9,7 +9,7 @@ const ID = "room-ready", MIN = 60_000, DAY = 24 * 60 * MIN;
 const SETTLE = 5 * MIN, ENOUGH = 30 * MIN, AT_ONCE = 3, TRIES = 3;
 /** iPads check in every few seconds. */
 const QUIET = 10 * MIN;
-export interface RoomDevice { id: string; name: string; /** "cast" is anything that casts, also a TV with it built in. */ kind: "cast" | "tv"; status: string; seen?: number | null; playing: boolean; standby: boolean; test: { at: number; ok: boolean } | null }
+export interface RoomDevice { id: string; name: string; /** "cast" is anything that casts, also a TV with it built in. */ kind: "cast" | "tv"; status: string; seen?: number | null; playing: boolean; /** Can be put to sleep from here, and wasn't seen on. */ standby: boolean; test: { at: number; ok: boolean } | null }
 export interface RoomFacts {
   room: string; occupied: boolean; /** When the last guest left. Null when nobody saw it. */ left: number | null;
   casting: number; /** Wi-Fi codes that still work. */ codes: number; /** When its iPad was last heard. Null without one. */ tablet: number | null;
@@ -88,7 +88,7 @@ export function registerRoomReady(app: FastifyInstance, db: PrismaClient, hands:
       if (t - l.at >= SETTLE) {
         const due = f.devices.filter((d) => d.kind === "cast" && d.status === "online" && !l.tested.includes(d.id) && !(d.test && d.test.at >= l.at)).slice(0, AT_ONCE - tests);
         tests += due.length;
-        for (const d of due) { const slept = d.standby; l.tested.push(d.id); changed = true; await attempt("Casting could not be tested in an empty room", hands.test(d.id)); if (slept) await attempt("A TV could not be put to sleep after a test", hands.off(room)); }
+        for (const d of due) { const slept = f.devices.some((x) => x.standby); l.tested.push(d.id); changed = true; await attempt("Casting could not be tested in an empty room", hands.test(d.id)); if (slept) await attempt("A TV could not be put to sleep after a test", hands.off(room)); }
       }
       const tell = bad.filter((s) => !s.mending);
       if (t - l.at >= ENOUGH && !l.told && tell.length) { l.told = true; changed = true; await attempt("Staff could not be asked about a room", hands.ask(room, "Before the next guest: " + tell.map((s) => s.say).join(". "))); }
