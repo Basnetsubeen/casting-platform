@@ -29,4 +29,8 @@ it("adds up a policy that covers several lines", () => {
   const rule = (comment: string, packets: number) => ({ rule: { comment, expr: [{ match: {} }, { counter: { packets, bytes: packets * 10 } }, { accept: null }] } });
   expect(parseHits(JSON.stringify({ nftables: [{ metainfo: {} }, rule("policy 0", 3), rule("policy 0", 4), rule("Docker default bridge", 9), rule("policy 2", 1)] })))
     .toEqual({ 0: { packets: 7, bytes: 70 }, 2: { packets: 1, bytes: 10 } });
+  const set = (name: string, elem: unknown[]) => ({ set: { name, elem } });
+  expect(parseHits(JSON.stringify({ nftables: [set("guest_sources", ["10.0.0.1"]), set("policy_1_uses", [{ concat: ["udp", 53] }, { concat: ["tcp", 554] }]), set("policy_1_other", ["icmp"]), rule("policy 1", 3)] })))
+    .toEqual({ 1: { packets: 3, bytes: 30, services: ["tcp/554", "udp/53"], other: ["icmp"] } });
+  expect(parseHits(JSON.stringify({ nftables: [rule("policy 0", 0), { set: { name: "policy_0_uses" } }, { set: { name: "policy_0_other" } }] }))).toEqual({ 0: { packets: 0, bytes: 0, services: [], other: [] } });
 });

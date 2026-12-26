@@ -3,12 +3,17 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
+import { policyUse, type LiveHits, type Use } from "./policy-use.js";
 
-type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+export type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
 type Open = { name: string; sources?: string[]; tcp?: string[]; udp?: string[] };
 export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[] }[] };
 export type Hits = Record<number, { packets: number }>;
-export type Review = { index: number; kind: "hidden" | "repeat" | "broad" | "unused"; text: string };
+/** What would put it right. Neither ever opens more than is open now. */
+export type Fix = { do: "off" } | { do: "limit"; days: number; services: { protocol: "tcp" | "udp"; port: number }[]; other: string[] };
+export type Review = { index: number; kind: "hidden" | "repeat" | "broad" | "unused"; text: string; fix?: Fix };
+/** A month covers monthly jobs. Two weeks show what a network is used for. More services than this are better chosen by a person. */
+const UNUSED_DAYS = 30, LEARN_DAYS = 14, FEW = 8;
 
 const wide = (e: string) => e.split("/") as [string, string?];
 /** True when every address of `b` is also in `a`. No list means every address. */
@@ -25,23 +30,29 @@ function holds(lists: Plan["addressLists"], a?: string, b?: string) {
 }
 
 /** Finds policies that do nothing, or open more than anyone needs. */
-export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressLists">, hits: Hits | null): Review[] {
+export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressLists">, hits: Hits | null, uses: (Use | null)[] | null = null): Review[] {
   const wans = new Set(plan.ports.filter((p) => p.role === "WAN").map((p) => p.portId)), found: Review[] = [], title = (i: number) => plan.rules[i].name || "policy " + (i + 1);
   const covers = (a: Policy, b: Policy) => a.from === b.from && (a.to === b.to || (wans.has(a.to) && wans.has(b.to))) && holds(plan.addressLists, a.sourceList, b.sourceList) && holds(plan.addressLists, a.destinationList, b.destinationList)
     && (a.protocol === "any" || (a.protocol === b.protocol && (!a.port || (!!b.port && a.port <= b.port && (a.portEnd ?? a.port) >= (b.portEnd ?? b.port)))));
   plan.rules.forEach((r, index) => {
     if (r.off) return;
+    const use = uses?.[index] ?? null, idle = r.action === "accept" && use && use.idle >= UNUSED_DAYS ? `Nobody has used it for ${use.idle} days.` : null;
     const over = plan.rules.findIndex((a, i) => i < index && !a.off && covers(a, r));
-    if (over >= 0) found.push(plan.rules[over].action === r.action ? { index, kind: "repeat", text: `Does nothing. “${title(over)}” already ${r.action === "accept" ? "allows" : "blocks"} this.` }
+    if (over >= 0) found.push(plan.rules[over].action === r.action ? { index, kind: "repeat", text: `Does nothing. “${title(over)}” already ${r.action === "accept" ? "allows" : "blocks"} this.`, fix: { do: "off" } }
       : { index, kind: "hidden", text: `Never reached. “${title(over)}” decides first.` });
-    else if (r.action === "accept" && r.protocol === "any" && !r.sourceList && !r.destinationList && !wans.has(r.to)) found.push({ index, kind: "broad", text: "Opens every service between two whole networks. Choose the service or the addresses that need it." });
-    else if (hits?.[index] && !hits[index].packets) found.push({ index, kind: "unused", text: "Nothing has matched it since the last change or restart." });
+    else if (r.action === "accept" && r.protocol === "any" && !r.sourceList && !r.destinationList && !wans.has(r.to)) {
+      const text = "Opens every service between two whole networks. ", few = use && use.watched >= LEARN_DAYS && use.services.length > 0 && use.services.length <= FEW;
+      found.push(idle ? { index, kind: "broad", text: text + idle, fix: { do: "off" } }
+        : few ? { index, kind: "broad", text, fix: { do: "limit", days: use.watched, services: use.services.map((s) => { const [protocol, port] = s.split("/"); return { protocol: protocol as "tcp" | "udp", port: Number(port) }; }), other: use.other } }
+          : { index, kind: "broad", text: text + "Choose the service or the addresses that need it." });
+    } else if (idle) found.push({ index, kind: "unused", text: idle, fix: { do: "off" } });
+    else if (!uses && hits?.[index] && !hits[index].packets) found.push({ index, kind: "unused", text: "Nothing has matched it since the last change or restart." });
   });
   return found;
 }
 
 export interface RatingInput {
-  now: number; plan: Plan | null; hits: Hits | null;
+  now: number; plan: Plan | null; hits: Hits | null; uses?: (Use | null)[] | null;
   security: { state: string; policy: { threats: string; autoIsolate: boolean; files: Record<string, string[]>; decoys: Record<string, string>; habits?: boolean; tls: { networks: string[] } }; rules: { updated: number | null; error: string | null }; networks: { id: string; mayOpen: boolean }[] } | null;
   firewall: "drop" | "changed" | "unknown"; weakKey: boolean; unknownDevices: number | null;
   users: { role: string; lastLoginAt: Date | null; createdAt: Date }[] | null;
@@ -74,9 +85,9 @@ export function rate(i: RatingInput) {
   const inward = i.plan ? [...(i.plan.forwards ?? []), ...(i.plan.mappings ?? []).filter((m) => m.tcp || m.udp)] : [], open = inward.filter((f) => !f.sources?.length), guarded = on && p!.threats === "block";
   add(a, "open", 9, "Open from the internet", "/security/nat", "Limit each port forward to the addresses that need it, or use the VPN instead.", !i.plan ? unread : !inward.length ? ["good", "Nothing"] : !open.length ? ["good", "Only for addresses you chose"] : [guarded ? "part" : "bad", `${many(open.length, "service")} open to anyone${guarded ? ", with threats blocked" : ""}`]);
   add(a, "firewall", 9, "This server’s own firewall", "/security/attacks", "Restore the firewall by restarting the server. Ask who changed it.", i.firewall === "unknown" ? ["unknown", "Not measured on this server"] : i.firewall === "drop" ? ["good", "Blocks everything that isn’t needed"] : ["bad", "Changed by something else"]);
-  const review = i.plan ? reviewPolicies(i.plan, i.hits) : [], of = (...k: Review["kind"][]) => review.filter((r) => k.includes(r.kind)).length;
+  const review = i.plan ? reviewPolicies(i.plan, i.hits, i.uses) : [], of = (...k: Review["kind"][]) => review.filter((r) => k.includes(r.kind)).length;
   add(a, "broad", 6, "Policies that open too much", "/security/policies", "Choose a service or addresses for each wide policy.", !i.plan ? unread : of("broad") ? ["part", many(of("broad"), "policy", "policies")] : ["good", "None"]);
-  add(a, "hidden", 3, "Policies that do nothing", "/security/policies", "Move or remove policies that an earlier one decides for.", !i.plan ? unread : of("hidden") ? ["bad", `${many(of("hidden"), "policy is", "policies are")} never reached`] : of("repeat") ? ["part", `${many(of("repeat"), "policy repeats", "policies repeat")} an earlier one`] : ["good", "None"]);
+  add(a, "hidden", 3, "Policies that do nothing", "/security/policies", "Move the ones an earlier policy decides for, and switch off the ones nobody uses.", !i.plan ? unread : of("hidden") ? ["bad", `${many(of("hidden"), "policy is", "policies are")} never reached`] : of("repeat") ? ["part", `${many(of("repeat"), "policy repeats", "policies repeat")} an earlier one`] : review.some((r) => r.kind === "unused" && r.fix) ? ["part", `${many(review.filter((r) => r.kind === "unused" && r.fix).length, "policy hasn’t", "policies haven’t")} been used for a month`] : ["good", "None"]);
 
   a = "Devices and staff";
   add(a, "devices", 6, "Devices nobody recognises", "/network/connected", "Name the ones that belong to the hotel and cut off the rest.", i.unknownDevices === null ? unread : !i.unknownDevices ? ["good", "None on hotel networks"] : [i.unknownDevices > 5 ? "bad" : "part", `${many(i.unknownDevices, "device")} on hotel networks`]);
@@ -122,6 +133,11 @@ export async function strangers(db: PrismaClient, plan: Plan, heard: { mac: stri
 export function registerRating(app: FastifyInstance, db: PrismaClient, from: RatingSources, clock = Date.now) {
   let kept: { at: number; rating: Rating } | null = null, busy: Promise<Rating> | null = null;
   const quiet = <T,>(work: Promise<T>): Promise<T | null> => work.catch((error) => { app.log.debug({ error }, "a rating source did not answer"); return null; });
+  // The list is read again after the counts, because they belong to its order.
+  const use = policyUse(db, async () => {
+    const read = async () => planShape.parse(await from.gateway()).config as unknown as Plan, plan = await read(), { policies } = (await from.gateway("/live")) as { policies: LiveHits | null };
+    return { plan, hits: JSON.stringify((await read()).rules) === JSON.stringify(plan.rules) ? policies : null };
+  }, clock);
   async function measure() {
     const now = clock(), config = (id: string) => db.siteConfig.findUnique({ where: { id } }).then((r) => (r?.payload ?? {}) as Record<string, unknown>);
     const [state, live, heard, security, managed, firewall, users, mail, logs, backup] = await Promise.all([
@@ -130,7 +146,7 @@ export function registerRating(app: FastifyInstance, db: PrismaClient, from: Rat
       quiet(config("alerts")), quiet(config("log-export")), quiet(from.backup()),
     ]);
     const plan = state && (state.config as unknown as Plan), unknown = plan && heard && managed ? await quiet(strangers(db, plan, heard, managed)) : null;
-    return rate({ now, plan, hits: live?.policies ?? null, security: security as RatingInput["security"], firewall: firewall ?? "unknown", weakKey: from.weakKey(), unknownDevices: unknown && new Set(unknown.map((n) => n.mac)).size, users,
+    return rate({ now, plan, hits: live?.policies ?? null, uses: plan && (await quiet(use.read(plan))), security: security as RatingInput["security"], firewall: firewall ?? "unknown", weakKey: from.weakKey(), unknownDevices: unknown && new Set(unknown.map((n) => n.mac)).size, users,
       email: mail && !!(mail.host && mail.from && (mail.recipients as string[] | undefined)?.length), logExport: logs && !!(logs.enabled && logs.host), backup });
   }
   const current = async () => {
@@ -140,5 +156,5 @@ export function registerRating(app: FastifyInstance, db: PrismaClient, from: Rat
     return rating;
   };
   app.get("/api/security/rating", { preHandler: requirePermission("network.manage") }, async (_req, reply) => reply.header("Cache-Control", "no-store").send(await current()));
-  return { score: async () => (await current()).score };
+  return { score: async () => (await current()).score, start() { const timer = setInterval(() => void quiet(use.note()), 300_000); timer.unref(); return timer; } };
 }

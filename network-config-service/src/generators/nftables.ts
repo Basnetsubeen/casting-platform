@@ -85,6 +85,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
+  // Which services a policy that opens everything is used for, so the console can offer to limit it to those. Only new connections get this far.
+  const wide = (rule: NonNullable<PortsConfig["rules"]>[number]) => managed && !rule.off && rule.action === "accept" && rule.protocol === "any" && !rule.sourceList && !rule.destinationList && inside.some((n) => n.id === rule.to);
+  for (const [i, rule] of (config.rules ?? []).entries())
+    if (wide(rule)) lines.push(`  set policy_${i}_uses { type inet_proto . inet_service; size 1024; flags dynamic; }`, `  set policy_${i}_other { type inet_proto; size 256; flags dynamic; }`);
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
@@ -230,6 +234,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       const to = inside.find((n) => n.id === rule.to);
       const target = list(rule.destinationList) ?? to?.subnet;
       // An internet policy covers every line.
+      if (wide(rule)) {
+        const match = `    iifname "${rule.from}" oifname "${to!.id}" ip saddr ${find(rule.from).subnet} ip daddr ${to!.subnet} meta l4proto`;
+        lines.push(`${match} { tcp, udp } add @policy_${i}_uses { meta l4proto . th dport };`, `${match} != { tcp, udp } add @policy_${i}_other { meta l4proto };`);
+      }
       for (const out of to ? [to.id] : wans.map((w) => w.interfaceName))
         lines.push(
           `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`,

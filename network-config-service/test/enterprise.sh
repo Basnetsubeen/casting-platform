@@ -100,6 +100,9 @@ is "while new ones use the new default" "$(ask staff 192.0.2.80 80)" "line2 203.
 $G ip route replace default via 198.51.100.1 dev port1
 HITS=$($G nft list chain inet hotelgw forward | grep -c 'counter packets [1-9].*policy')
 is "policies that matched were counted" "$HITS" "3"
+ask staff 10.30.0.50 5060 >/dev/null; ip netns exec staff python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('10.30.0.50', 69))"; ip netns exec staff ping -c 1 -W 1 10.30.0.50 >/dev/null
+is "a wide policy notes the services it was used for" "$($G nft -j list set inet hotelgw policy_2_uses | python3 -c "import json,sys; print(sorted(e['concat'] for s in json.load(sys.stdin)['nftables'] if 'set' in s for e in s['set']['elem']))")" "[['tcp', 5060], ['udp', 69]]"
+is "and that it was pinged" "$($G nft -j list set inet hotelgw policy_2_other | grep -o '"elem": \[[^]]*\]')" '"elem": ["icmp"]'
 
 # Opened connections (SSL inspection) end at the gateway and go on from it. Every rule above must still hold for them.
 cat > /open.py <<'PY'
@@ -108,7 +111,8 @@ s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.
 OWN = {"10.10.40": "10.10.40.1", "10.20.0": "10.20.0.1", "10.30.0": "10.30.0.1"}
 def go(c):
     try:
-        o = socket.socket(); o.settimeout(2); o.bind((OWN[c.getpeername()[0].rsplit(".", 1)[0]], 0)); o.connect(c.getsockname()); c.sendall(b"opened " + o.recv(99))
+        o = socket.socket(); o.settimeout(4);  # longer than ask.py waits, so a blocked visit always ends the same way
+        o.bind((OWN[c.getpeername()[0].rsplit(".", 1)[0]], 0)); o.connect(c.getsockname()); c.sendall(b"opened " + o.recv(99))
     except OSError: pass
     c.close()
 while True: threading.Thread(target=go, args=(s.accept()[0],)).start()

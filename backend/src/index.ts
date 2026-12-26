@@ -1305,6 +1305,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       trafficHistory.start();
       meetingRooms.start();
       castCare.start();
+      rating.start();
       routerCare.start();
       roomReady.start();
       channelCare.start();

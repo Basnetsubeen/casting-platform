@@ -219,3 +219,14 @@ describe("VPN", () => {
     expect(checkPlan(base({ vpn: { ...vpn, ...change } })).join()).toMatch(message);
   });
 });
+
+describe("what a wide policy is used for", () => {
+  it("notes the services of a policy that opens everything between two networks, and of no other", () => {
+    const wide = { from: "port4", to: "port5", protocol: "any" as const, action: "accept" as const };
+    const text = rules(base({ rules: [policy, wide, { ...wide, to: "port1" }, { ...wide, action: "drop" }, { ...wide, off: true }] }));
+    const noted = text.findIndex((l) => l.includes("@policy_1_uses"));
+    expect(text[noted]).toBe('iifname "port4" oifname "port5" ip saddr 10.10.60.0/24 ip daddr 10.10.40.0/24 meta l4proto { tcp, udp } add @policy_1_uses { meta l4proto . th dport };');
+    expect(text[noted + 2]).toContain('comment "policy 1"');
+    expect(text.filter((l) => /_uses|_other/.test(l) && !l.includes("policy_1_"))).toEqual([]);
+  });
+});

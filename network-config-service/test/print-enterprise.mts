@@ -33,6 +33,7 @@ c.ports[2].tags = [
 c.rules = [
   { name: "Phones to staff web", from: "vlan130", to: "port5", protocol: "tcp", port: 443, action: "accept" },
   { name: "Staff to phone settings", from: "port5", to: "vlan130", protocol: "tcp", port: 443, action: "accept" },
+  { name: "Staff to all of the phones", from: "port5", to: "vlan130", protocol: "any", action: "accept" },
   { name: "No mail from staff", from: "port5", to: "port1", protocol: "tcp", port: 25, action: "drop" },
 ];
 c.nat = [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }];

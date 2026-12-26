@@ -265,6 +265,12 @@ const same = (a: Partial<Service>, b: Service) => (a.protocol ?? "any") === b.pr
 export const serviceName = (s: Partial<Service>) => Object.entries(SERVICES).find(([, v]) => same(s, v))?.[0];
 export const serviceText = (s: Partial<Service>) => serviceName(s) ?? (s.protocol ?? "any").toUpperCase() + " " + (s.port ?? "?") + (s.portEnd ? "–" + s.portEnd : "");
 
+/** Replaces a policy that opens everything with one for each service it was used for. The order stays, so nothing else is decided differently. */
+export function limitRule(d: Plan, k: number, services: Service[]) {
+  const { name, protocol: _p, port: _a, portEnd: _b, ...rest } = d.rules[k];
+  d.rules.splice(k, 1, ...services.map((s) => { const end = " (" + serviceText(s) + ")"; return { ...(name && { name: name.slice(0, 40 - end.length).trimEnd() + end }), ...rest, ...s }; }));
+}
+
 /** DHCP options staff can set. The gateway sends the router, name server and lease itself. */
 export const DHCP_OPTIONS: Record<number, [string, string]> = {
   42: ["Time servers (42)", "10.10.40.5"], 43: ["Access point controller (43)", "01:04:0a:0a:28:05"], 66: ["Boot server name (66)", "phones.hotel.example"],
