@@ -61,6 +61,14 @@ One list for everything the platform stopped or could not fix by itself. The men
 - **A guest's router** that hands out addresses loses [its switch socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router).
 - **Rooms** are [got ready for the next guest](#ready-for-guests).
 
+### Fixed by itself
+
+**Review → Fixed by itself** counts what the platform put right without anyone this month and last: Chromecasts repaired by a restart, dark channels hidden and put back, full internet lines eased, guests' routers cut off, and rooms looked after when a guest left. The monthly report shows the same figures, and the hub adds them up for every hotel.
+
+- Only finished repairs count. A fault that ended by itself, or that staff fixed, does not.
+- The staff time is an estimate: the count times the minutes you choose for one visit.
+- Counting starts with this version. Before that it says **Not known**.
+
 ### Ready for guests
 
 **Rooms and devices → Ready for guests** shows what the next guest would find in every empty room: whether the last guest's phone and Wi-Fi code are signed out, whether something still plays, whether casting was tested since, and whether the TV, the iPad and the devices' rooms are right. Open requests and orders count too. A room that wasn't tested since its last guest is **Not tested**, never ready.
@@ -175,8 +183,20 @@ An area can also use [the brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING
 Limits come from the plan, then the access code, then the device. The most specific one wins, and a device keeps its own limit when it reconnects.
 
 - **Plans** can hold a data allowance for each day or stay, with a slower speed or a stop when it is used up.
+- [**Speeds that tune themselves**](#speeds-that-tune-themselves) lower guests' speeds only while an internet line is full.
 - **Busy hours** lower the speed of chosen plans at set times.
 - **Online now** shows the use of each device now and today, and changes or removes its limit.
+
+### Speeds that tune themselves
+
+**Guest gateway → Limits** can lower guests' top speeds while an internet line is full, and give them back after. It starts off.
+
+- A line counts as full above 85% of its measured speed, and as slow when answers take over 2.5 times as long as usual while it is busy. It looks every five minutes.
+- Each time, top speeds drop by a quarter, down to a quarter of the plan at most. After ten easy minutes they rise again. Calls and web pages use little, so mainly downloads and films in the highest quality shrink.
+- Nobody goes below the speed you choose, 5 Mbps at first. You can name plans that always keep their speed, and devices without limits keep theirs.
+- When the hotel runs on a smaller backup line, the same rule shares that line.
+- A slow line that carries little has another fault, so guests aren't slowed for it. If the lines can't be read for 15 minutes, everyone gets the full speed.
+- Turn on the nightly speed test under **Network → Line use and speed**. Without one it goes by the delay alone.
 
 ### Connected devices
 

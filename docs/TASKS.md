@@ -4,6 +4,7 @@ Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [ ] `proactive-care` (on top of `next-automation`): [guest speeds that follow the internet line](CONSOLE.md#speeds-that-tune-themselves), and [a count of what was fixed without anyone](CONSOLE.md#fixed-by-itself), also on the hub. No migration and no new image, but update the hub before the hotels
 - [ ] `next-automation`: [a guest's own router found and its socket switched off](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [rooms got ready for the next guest](CONSOLE.md#ready-for-guests), and firewall policies that are [switched off or limited to what they are used for](SECURITY_GATEWAY.md). No migration. Needs a new appliance image
 - [x] `self-healing` (PR #40, merged): [a pretend guest](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by socket power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. Needs a new appliance image
 - [x] `steady-rollout` (part of PR #40): [system updates from the hub](FLEET.md#system-updates) to a few hotels first, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). One hub migration, `20261231100000_releases`. Needs a new appliance image
@@ -21,6 +22,7 @@ PRs #1 to #40 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Turn on **Speeds that tune themselves** at one busy hotel for a week, and compare the delay in the evening with the week before. The limits (85% full, 2.5 times the usual delay) were never tried on a real line
 - [ ] Plug a home router into a guest socket behind each switch brand you use, and check that only that socket goes dark and comes back
 - [ ] Turn on **Get rooms ready automatically** on one floor's worth of check-outs, and compare it with what housekeeping finds
 - [ ] Restart one real access point by its socket on each switch brand you use, and check that only that socket goes dark

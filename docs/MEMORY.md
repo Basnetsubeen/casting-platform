@@ -6,6 +6,7 @@ Last updated: 2026-12-26
 
 ## Current state
 
+- Branch `proactive-care` (on `next-automation`) [lowers guest speeds while an internet line is full](CONSOLE.md#speeds-that-tune-themselves) and [counts what was fixed without anyone](CONSOLE.md#fixed-by-itself), at each hotel and across the hub. A repair counts only when its `Past` entry has `fixed`. No migration.
 - Branch `next-automation` (on `main` at `5dc0533`) [finds a guest's own router and switches off its socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [gets rooms ready for the next guest](CONSOLE.md#ready-for-guests) and [offers to switch off or limit firewall policies](SECURITY_GATEWAY.md). Everything automatic starts off. No migration. It needs a new appliance image. Not tried with a real switch, router, TV or Chromecast.
 - PR #40 (`self-healing`, merged) adds [a pretend guest that tests every guest network each hour](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by a switch socket's power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. It needs a new appliance image. Update the hub before the hotels, because an older hub refuses the new `guest-check` reading. Socket power was tried on a real `snmpd`, never on a real switch.
 - Branch `steady-rollout` (part of PR #40, merged) adds [system updates from the hub](FLEET.md#system-updates), to a few hotels first and with a way back, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). Migrate the hub first. It needs a new appliance image. No whole release has been sent to a real appliance.
@@ -116,6 +117,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Record a saved image's ID with `os-image/image-id.sh`, never `docker image inspect`. New Docker installs report another ID, and the appliance then refuses to start its containers.
 - live-build can't add GRUB to an `hdd` image. `os-image/add-uefi.sh` adds it to the finished image instead, and copies the start options from the BIOS menu.
 - An appliance built with `.env.example` boots, but its backend refuses the placeholder admin password. Build with real values, even for a test.
+- Fastify refuses `addHook` once the server listens, and the whole backend stops. Modules whose `start()` runs after that must add their `onClose` hook when they are registered.
 - Packets of a guest network with a speed limit never pass nftables' `ingress` hook, because the limit takes them aside first. Listen at `prerouting`. Docker Desktop's kernel has no speed limits and hides this, so trust the drill on GitHub.
 - `/reach` in network-config-service stays outside `serial()`. Waiting for ping replies inside it would delay internet failover.
 - The `os-image/tests` scripts need Python 3.11+. On a Mac with 3.9, two of them fail, so run them in a Linux container.
