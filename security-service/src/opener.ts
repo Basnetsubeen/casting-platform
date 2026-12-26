@@ -8,6 +8,7 @@ import type { Policy } from "./policy.js";
 import type { CommandRunner } from "./runner.js";
 import type { ToOpener } from "./tls/main.js";
 import { makeAuthority } from "./tls/x509.js";
+import { keep } from "./kept.js";
 
 const UNITS = ["security-tls.socket", "security-tls.service"];
 const DAY = 86_400_000, KEEP = 7 * DAY, MAX_PROBLEMS = 200, MAX_LIVE = 20_000;
@@ -37,10 +38,7 @@ export class Opener {
     if (result.code !== 0) throw Error(`SSL inspection could not start: ${cmd} ${args[0]} failed`);
     return result.stdout.toString();
   }
-  private async put(name: string, content: string, mode: number) {
-    await fs.writeFile(this.file(name + ".tmp"), content, { mode });
-    await fs.rename(this.file(name + ".tmp"), this.file(name));
-  }
+  private put(name: string, content: string, mode: number) { return keep(this.file(name), content, mode); }
 
   async certificate(): Promise<{ pem: string; name: string; fingerprint: string; from: number; until: number } | null> {
     const pem = await fs.readFile(this.file("ca.pem"), "utf8").catch(() => null);

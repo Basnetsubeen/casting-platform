@@ -63,8 +63,8 @@ FRAME = 0x88B5   # set aside for local use, so no switch or phone gives it a mea
 SERVICES = ["network-config-service", "portal-service", "security-service", "hotel-multicast", "device-manager", "pms-service",
             "iptv-probe", "iptv-hls", "headend-service", "strongswan"]
 APPS = ["casting-platform", "casting-monitor.timer", "casting-backup.timer"]
-ALSO_STOP = ["dnsmasq", "security-engine", "security-tls.socket", "security-tls", "casting-monitor", "casting-backup"]
-NETWORK_FILE = re.compile(r"(10-port[1-6]|15-lag[1-6]|20-vlan\d{1,4}|30-wg-hotel|35-ipsec\d{1,4})\.(network|netdev)")
+ALSO_STOP = ["dnsmasq", "security-engine", "security-tls.socket", "security-tls", "casting-monitor", "casting-backup", "hotel-pppoe@*"]
+NETWORK_FILE = re.compile(r"(10-port[1-6]|10-pppoe[1-6]|20-line[1-6]|15-lag[1-6]|20-vlan\d{1,4}|30-wg-hotel|35-ipsec\d{1,4})\.(network|netdev)")
 MEDIA_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
 
 
@@ -835,6 +835,8 @@ class Copier:
         for name in list_files(ROOT):
             if name not in files and name != "opt/casting-platform/.env" and still():
                 (ROOT / name).unlink()
+                # A service would take the save before it for the one it lost.
+                (ROOT / (name + ".old")).unlink(missing_ok=True)
                 self.have.pop(name, None)
                 changed = True
         folder, mine = media_folder(), list_media()

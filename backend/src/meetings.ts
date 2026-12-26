@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
 import { eventStay } from "./meeting-casting.js";
+import { noCodesIn } from "./links.js";
 import { kbps } from "./wifi-schema.js";
 import { DuplicateCodeError } from "./wifi-store.js";
 import { generateCode, normalizeCode, type WifiCode, type WifiPlan } from "./wifi.js";
@@ -62,7 +63,8 @@ export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: 
       if (booked) return `“${booked.title}” already casts to ${rooms.find((r) => booked.castRooms.includes(r.id))!.roomNumber} at that time`;
     }
     const [plan, areas] = await Promise.all([app.wifi.getPlan(b.planId), app.wifi.areas()]);
-    return !plan?.active ? "Choose a plan that is on" : b.areaIds.some((a) => !areas.some((v) => v.id === a)) ? "Choose areas that exist" : null;
+    return !plan?.active ? "Choose a plan that is on" : b.areaIds.some((a) => !areas.some((v) => v.id === a)) ? "Choose areas that exist"
+      : noCodesIn(areas, b.areaIds) ? `Guests in ${noCodesIn(areas, b.areaIds)!.name} can’t type a code. Switch access codes on there first.` : null;
   };
   const wifi = (b: z.infer<typeof body>) => ({ planId: b.planId, areaIds: b.areaIds, maxDevices: b.devices, downKbps: b.downKbps, upKbps: b.upKbps, validFrom: opens(b), validUntil: b.endsAt, note: b.title });
   const row = ({ title, place, startsAt, endsAt, openMinutes, onScreens, castRooms }: z.infer<typeof body>) => ({ title, place, startsAt, endsAt, openMinutes, onScreens, castRooms });

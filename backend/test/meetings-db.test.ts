@@ -24,7 +24,7 @@ describe.skipIf(!url)("meetings and events on PostgreSQL", () => {
     });
     desk = bearer((await t.tokenFor("FRONT_DESK")).token); editor = bearer((await t.tokenFor("CONTENT_EDITOR")).token); viewer = bearer((await t.tokenFor("VIEWER")).token);
     planId = (await t.app.wifi.createPlan({ name: tag, downKbps: 10_000, upKbps: 5_000, maxDevices: 3, durationMinutes: 1440 })).id;
-    const make = async (name: string) => (await db.wifiArea.create({ data: { name: tag + name, kind: "MEETING", bindings: [], settings: {}, secret: "x" } })).id;
+    const make = async (name: string) => (await db.wifiArea.create({ data: { name: tag + name, kind: "MEETING", bindings: [], settings: { methods: ["code"] }, secret: "x" } })).id;
     area = await make("a"); other = await make("b");
   });
   beforeEach(async () => { await wipe(); now = T; kicks = 0; });

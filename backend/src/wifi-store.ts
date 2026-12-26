@@ -9,7 +9,7 @@ export type PlanCreate = Pick<WifiPlan, "name" | "downKbps" | "upKbps" | "maxDev
   Partial<Pick<WifiPlan, "isFreePlan" | "active" | "priceCents" | "description" | "dataMb" | "dataPer" | "slowDownKbps" | "slowUpKbps">>;
 export type PlanPatch = Partial<Omit<WifiPlan, "id" | "createdAt" | "updatedAt">>;
 export type CodeCreate = { kind: WifiCodeKind; planId: string; createdBy: string } & Partial<
-  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "dataMb" | "validFrom" | "validUntil" | "note" | "roomNumber" | "areaIds">
+  Pick<WifiCode, "downKbps" | "upKbps" | "maxDevices" | "maxUses" | "dataMb" | "validFrom" | "validUntil" | "note" | "roomNumber" | "areaIds">
 >;
 export type CodePatch = Partial<Pick<WifiCode, "firstUsedAt" | "revokedAt" | "validFrom" | "validUntil" | "planId" | "areaIds" | "maxDevices" | "downKbps" | "upKbps" | "note">>;
 export type SessionStart = Pick<
@@ -53,6 +53,8 @@ export interface WifiStore {
   activeSessions(): Promise<WifiSession[]>;
   activeByMac(mac: string): Promise<WifiSession | null>;
   activeByCode(codeId: string): Promise<WifiSession[]>;
+  /** Every device that ever signed in with a code. */
+  devicesOfCode(codeId: string): Promise<string[]>;
   /** Ends the device's current session (REPLACED) and starts the new one, atomically. */
   startSession(data: SessionStart): Promise<WifiSession>;
   getSession(id: string): Promise<WifiSession | null>;
@@ -251,6 +253,7 @@ export class MemoryWifiStore implements WifiStore {
         upKbps: null,
         maxDevices: null,
         dataMb: null,
+        maxUses: null,
         validFrom: null,
         validUntil: null,
         firstUsedAt: null,
@@ -294,6 +297,9 @@ export class MemoryWifiStore implements WifiStore {
   }
   async activeSessions() {
     return this.active();
+  }
+  async devicesOfCode(codeId: string) {
+    return [...new Set([...this.sessions.values()].filter((s) => s.codeId === codeId).map((s) => s.mac))];
   }
   async activeByMac(mac: string) {
     return this.active().find((s) => s.mac === mac) ?? null;
@@ -429,9 +435,9 @@ const toDbPatch = (p: SessionPatch) => ({
 });
 
 type AreaRow = { id: string; name: string; kind: string; portalId: string | null; bindings: unknown; settings: unknown; secret: string; createdAt: Date };
-const toArea = ({ settings, ...row }: AreaRow) => ({ ...row, ...(settings as object) }) as Area;
-const areaRow = ({ name, kind, portalId, bindings, secret, methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password }: AreaInput & { secret: string }) =>
-  ({ name, kind, portalId, bindings, secret, settings: { methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password } });
+const toArea = ({ settings, ...row }: AreaRow) => ({ ...row, stayOnPage: false, brand: null, ...(settings as object) }) as Area;
+const areaRow = ({ name, kind, portalId, bindings, secret, methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password, stayOnPage, brand }: AreaInput & { secret: string }) =>
+  ({ name, kind, portalId, bindings, secret, settings: { methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password, stayOnPage, brand } });
 
 export class PrismaWifiStore implements WifiStore {
   constructor(private readonly db: PrismaClient) {}
@@ -550,6 +556,9 @@ export class PrismaWifiStore implements WifiStore {
 
   async activeSessions() {
     return (await this.db.wifiSession.findMany({ where: { endedAt: null } })).map(fromDb);
+  }
+  async devicesOfCode(codeId: string) {
+    return (await this.db.wifiSession.findMany({ where: { codeId }, distinct: ["mac"], select: { mac: true } })).map((s) => s.mac);
   }
   async activeByMac(mac: string) {
     const s = await this.db.wifiSession.findFirst({ where: { mac, endedAt: null } });

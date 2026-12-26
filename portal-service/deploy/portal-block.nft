@@ -7,6 +7,6 @@ delete table inet hotelgw_portal;
 table inet hotelgw_portal {
   chain forward {
     type filter hook forward priority -10; policy accept;
-    iifname "port*" oifname "port*" drop
+    iifname { "port*", "pppoe*" } oifname { "port*", "pppoe*" } drop
   }
 }

@@ -30,6 +30,12 @@ When **System files changed** appears, run `journalctl -u casting-monitor | grep
 - `TRUST_PROXY=1` on the console: only when it can be reached solely through your own HTTPS proxy, which must set `X-Forwarded-For`. The hub's Compose file sets it. Without that header, per-device limits on the hub do nothing and only the account lock applies.
 - Scripts that call staff routes on port 4000 of an appliance must go through the console at `/casting-api` instead.
 
+### A hotel's controller opened from the hub
+
+- The hotel has to allow it (`FLEET_CONSOLE_ENABLED=1`), and it makes the connection. Each request runs through the hotel's own routes with a single-use token.
+- Both sides hold the same list of routes that never cross, so a hub that was taken over still can't create accounts or read passwords at a hotel. It could change anything else there. Protect hub accounts first, and leave the setting off where nobody uses it.
+- Answers from a hotel are shown as data only. Pages and scripts are refused, so one hotel can't attack hub staff.
+
 ### Known limits
 
 - A flood that fills the hotel's internet line must be stopped by the internet provider. For the hub, put a service such as Cloudflare in front.

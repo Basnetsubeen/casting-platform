@@ -87,6 +87,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
+  const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
+  dark("iifname");
   if (managed)
     for (const guest of guests) {
       lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
@@ -126,7 +128,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(`    iifname "${tvIf}" udp dport 67 accept comment "DHCP"`);
   }
   // The iptv-probe joins channel groups on the headend-facing port (WAN or a TV VLAN). Never on the guest interface.
-  for (const iif of [...wans.map((w) => w.interfaceName), ...tvInterfaces]) {
+  for (const iif of [...wans.map((w) => w.portId), ...tvInterfaces]) {
     lines.push(
       `    iifname "${iif}" ip daddr 224.0.0.0/4 meta l4proto udp accept comment "IPTV multicast to health probe"`,
     );
@@ -135,10 +137,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   if (managed) {
     const tv = config.multicast;
     for (const n of new Set([...(tv?.networks ?? []), ...(tv?.from ? [tv.from] : [])]))
-      if (!tvInterfaces.includes(n) && !wans.some((w) => w.interfaceName === n)) lines.push(`    iifname "${n}" ip protocol igmp accept comment "IGMP";`);
-    if (!wanPort.staticWan)
-      lines.push(`    iifname "${wanPort.interfaceName}" udp sport 67 udp dport 68 accept`);
-    for (const n of inside) if (n.pool && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
+      if (!tvInterfaces.includes(n) && !wans.some((w) => w.portId === n)) lines.push(`    iifname "${n}" ip protocol igmp accept comment "IGMP";`);
+    for (const wan of wans) if (!wan.staticWan && !wan.pppoe) lines.push(`    iifname "${wan.interfaceName}" udp sport 67 udp dport 68 accept`);
+    for (const n of inside) if (n.pool && n.dhcp && n.role === "LAN") lines.push(`    iifname "${n.id}" udp dport 67 accept`);
     if (config.vpn) {
       for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" udp dport ${config.vpn.port} accept comment "VPN";`);
       lines.push(`    iifname "${VPN_INTERFACE}" icmp type echo-request accept;`);
@@ -180,6 +181,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
+  dark("iifname");
+  dark("oifname");
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
   if (managed) {
     for (const guest of guests) {
@@ -192,6 +195,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
+  if (wans.some((w) => w.pppoe)) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "pppoe*" tcp flags syn / syn,rst tcp option maxseg size > 1452 tcp option maxseg size set 1452;`);
   lines.push("    ct state established,related accept;");
   if (managed && config.multicast?.from) {
     const { from: source, networks: to, channels } = config.multicast, others = to.filter((n) => n !== source);
@@ -308,6 +312,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("    type nat hook postrouting priority 100;");
   for (const m of config.mappings ?? []) lines.push(`    oifname "${m.wan}" ip saddr ${m.to} snat to ${m.address};`);
   for (const n of config.nat ?? []) lines.push(`    oifname "${n.wan}" ip saddr ${find(n.from).subnet} snat to ${n.address};`);
+  // These keep their own addresses. The provider's router has to know the way back.
+  if (managed) for (const n of inside) if (!n.nat) for (const wan of wans) lines.push(`    oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);
   lines.push("  }");
   lines.push("}");

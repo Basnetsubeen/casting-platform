@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway, firstBootPlan } from "../src/gateway.js";
@@ -177,6 +177,21 @@ describe("Gateway", () => {
       expect(!!(await g.state()).draft).toBe(action === "revert");
     }
   });
+  it.each(["revert", "restart"])("never goes back to a change that was undone: %s", async (how) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const g = service(), actor = "admin", good = plan();
+    await g.run({ action: "apply", actor, base: (await g.state()).base, plan: good });
+    const saved = await g.state();
+    await g.run({ action: "confirm", actor, base: saved.base, changeId: saved.pending!.id });
+    const bad = structuredClone(saved.config);
+    bad.rules![1].port = 8080;
+    await g.run({ action: "apply", actor, base: saved.base, plan: bad });
+    const trial = await g.state();
+    if (how === "revert") await g.run({ action: "revert", actor, base: trial.base, changeId: trial.pending!.id });
+    else await service().startup();
+    await writeFile(join(dir, "ports.json"), "");
+    expect((await service().state()).config).toEqual(saved.config);
+  });
   it("applies and reverts firewall policy without interrupting portal or networkd", async () => {
     const g = service();
     const actor = "admin";
@@ -294,5 +309,28 @@ describe("Gateway", () => {
     expect(result.pending).toBeNull();
     expect(result.base).toBe(changed.base);
     expect(result.history[0]).toMatchObject({ actor: "admin", event: "Confirmed" });
+  });
+  it("keeps every confirmed version, so staff can go back to any of them", async () => {
+    const g = service(), first = await g.state();
+    const change = async (port: number, keep = true) => {
+      const s = await g.state(), next = plan();
+      next.rules![0].port = port;
+      await g.run({ action: "apply", actor: "tech", base: s.base, plan: next });
+      const trial = await g.state();
+      await g.run({ action: keep ? "confirm" : "revert", actor: "admin", base: trial.base, changeId: trial.pending!.id });
+    };
+    await change(9001); await change(9002, false); await change(9003);
+    const list = await g.versions();
+    // Newest first: two kept changes, and what the hotel had before them. The one that was undone isn't there.
+    expect(list.map((v) => [v.actor, v.current])).toEqual([["admin", true], ["admin", false], [null, false]]);
+    expect(list[0].changes.join(" ")).toContain("9003");
+    expect(JSON.stringify(list)).not.toContain("interfaceName");
+    expect((await g.version(list[1].id))!.rules![0].port).toBe(9001);
+    expect((await g.version(list[2].id))!.ports).toEqual(first.config.ports);
+    expect(await g.version("nothing")).toBeNull();
+    // Going back is an ordinary change, with a review and two minutes to keep it.
+    const back = await g.run({ action: "apply", actor: "tech", base: (await g.state()).base, plan: await g.version(list[1].id) });
+    expect(back.status).toBe(200);
+    expect((await g.state()).pending).not.toBeNull();
   });
 });

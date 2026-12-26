@@ -135,6 +135,8 @@ Use an SNMP account that can only read. Prefer version 3, because version 2c sen
 
 An area is part of the hotel with its own guest Wi-Fi: rooms, a conference floor or the lobby. Under **Guest gateway → Service areas**, give it networks, a sign-in page, plans and ways to sign in. A code made for one area does not work in another. Design as many sign-in pages as you need under **Sign-in pages**, with a live preview.
 
+An area can also use [the brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), and show the plan and time left after sign-in instead of the hotel's website. A code can stop after a number of uses. An area can't be deleted while live codes work only there.
+
 ### Speed and data for guests
 
 Limits come from the plan, then the access code, then the device. The most specific one wins, and a device keeps its own limit when it reconnects.
@@ -204,9 +206,11 @@ A TV names its own room, so packages decide what is offered. They are not a lock
 ### A new guest network with its own sign-in page
 
 1. **Network → Networks and VLANs → Add network.** Choose guest, a VLAN number and an address range. Tick DHCP to hand out addresses.
-2. **Network → DHCP** to add options or reserved addresses.
-3. **Review**, then **Apply**. Confirm within two minutes, or the change undoes itself.
-4. **Guest gateway → Service areas.** Add an area, tick the network, and choose its sign-in page and plans.
+2. Leave **Captive portal** ticked so guests sign in first. Choose the service area for the network in the same place.
+3. **Network → DHCP** to add options or reserved addresses.
+4. **Review**, then **Apply**. Confirm within two minutes, or the change undoes itself.
+5. **Guest gateway → Service areas.** Add an area if the network needs its own page and plans.
+6. **Works together**, on the networks page, says whether a guest can sign in now.
 
 ### Adding a page
 

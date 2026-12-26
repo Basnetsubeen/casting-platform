@@ -43,6 +43,8 @@ export type PortalConfig = {
   primaryMethod?: "terms" | "room" | "code";
   buttonShape?: "pill" | "soft" | "square";
   websiteUrl?: string | null;
+  /** Guests sign in on the brand's own page, somewhere else. */
+  brand?: boolean;
   /** The language the hotel's own words are in, and wording for others. */
   language?: string;
   translations?: Record<string, Partial<Record<string, string>>>;
@@ -163,11 +165,21 @@ const WifiIcon = () => (
   </svg>
 );
 
+/** What the brand's page sent back in the address, once. It is taken out, so a reload can't send it again. */
+function takeAnswer() {
+  const url = new URL(window.location.href), q = url.searchParams, nonce = q.get("nonce");
+  if (!nonce) return null;
+  const answer = { nonce, plan: q.get("plan") ?? "", exp: q.get("exp") ?? "", sig: q.get("sig") ?? "" };
+  for (const k of Object.keys(answer)) q.delete(k);
+  window.history.replaceState(null, "", url.pathname + url.search);
+  return answer;
+}
+
 /**
  * Captive portal sign-in page (?view=portal). With &preview=1 it renders a config sent by the
  * console over postMessage and never signs anyone in.
  */
-export function PortalView() {
+export function PortalView({ go = (url) => window.location.replace(url) }: { go?: (url: string) => void }) {
   const preview = new URLSearchParams(window.location.search).get("preview") === "1";
   const [loaded, setConfig] = useState<PortalConfig | null>(null);
   const [language, setLanguage] = useState<string | null>(null);
@@ -184,6 +196,7 @@ export function PortalView() {
   const [busy, setBusy] = useState<Method | null>(null);
   const [justSignedIn, setJustSignedIn] = useState(false);
   const [selected, setSelected] = useState<Method | null>(null);
+  const [brandNote, setBrandNote] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"terms" | "help" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const languages = [...new Set([loaded?.language ?? "en", ...Object.keys(loaded?.translations ?? {})])];
@@ -220,7 +233,16 @@ export function PortalView() {
     };
     const load = () =>
       Promise.all([json<PortalConfig>("/api/portal/config"), json<Status>("/api/portal/status")]).then(async ([c, s]): Promise<[PortalConfig, Status]> => {
-        if (s.online || !c.remember) return [c, s];
+        if (s.online) return [c, s];
+        const answer = takeAnswer();
+        if (answer) {
+          const r = await post("/api/portal/brand", answer);
+          if (r.ok) { setJustSignedIn(true); return [c, (await r.json()) as Status]; }
+          setBrandNote(await readMessage(r));
+          return [c, s];
+        }
+        if (c.brand) return [await toBrand(c), s];
+        if (!c.remember) return [c, s];
         // Not being remembered only means signing in as usual.
         const back = await fetchWithTimeout(`${API_BASE}/api/portal/return`, { method: "POST" }, 10_000).then((r) => (r.ok ? (r.json() as Promise<Status>) : s)).catch(() => s);
         return [c, back];
@@ -253,6 +275,15 @@ export function PortalView() {
   useEffect(() => {
     if (config) document.title = config.hotelName + " · Wi-Fi";
   }, [config?.hotelName]);
+
+  const post = (path: string, body: object) => fetchWithTimeout(`${API_BASE}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 15_000);
+  /** Opens the brand's page. When it has just stopped answering, the hotel's own way in comes back instead. */
+  async function toBrand(c: PortalConfig): Promise<PortalConfig> {
+    const r = await post("/api/portal/brand/start", { back: window.location.origin });
+    if (r.ok) { go(((await r.json()) as { url: string }).url); return c; }
+    const again = await fetchWithTimeout(`${API_BASE}/api/portal/config`, undefined, 10_000);
+    return again.ok ? ((await again.json()) as PortalConfig) : c;
+  }
 
   async function signIn(body: { method: "terms" } | { method: "code"; code: string } | RoomSignIn) {
     if (preview || busy) return;
@@ -410,7 +441,11 @@ export function PortalView() {
                   ))}
                 </div>
               )}
-              {!methods.length && <p className="portal-error" role="alert">Wi-Fi access is currently unavailable. Please contact reception.</p>}
+              {config.brand && !preview && <div className="portal-option">
+                {brandNote ? <p className="portal-error" role="alert">{brandNote}</p> : <p className="portal-muted portal-option-note">Opening the sign-in page…</p>}
+                <button type="button" className="portal-button" onClick={() => void toBrand(config).then(setConfig, () => setBrandNote("Can't reach the hotel's Wi-Fi service. Try again."))}>Continue to sign in</button>
+              </div>}
+              {!methods.length && !config.brand && <p className="portal-error" role="alert">Wi-Fi access is currently unavailable. Please contact reception.</p>}
               {method === "terms" && (
                 <div className="portal-option">
                   {(config.planHeading || methods.length === 1 || free?.name !== labels.terms) && (

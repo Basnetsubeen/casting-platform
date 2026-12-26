@@ -6,7 +6,7 @@ const src = new URL("../src/", import.meta.url);
 const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.endsWith(" 2.ts"));
 const routes = files.flatMap((f) => [...readFileSync(new URL(encodeURI(f), src), "utf8").matchAll(/app\.(post|put|patch|delete)(?:<[^(]*>)?\(\s*["`](\/api\/[^"`$]+)["`]/g)].map((m) => [m[1].toUpperCase(), m[2]] as const));
 // Guests, TVs, iPads, hotel systems and the hub: no console account makes these requests.
-const NOT_STAFF = /^\/api\/(auth\/mfa|emergency\/panel$|fleet|site|casting\/app-start|iptv\/(playback|unlock|watch)|pair|pms\/webhook$|portal\/(signin|return)|screen\/pair|tablet|tv\/(films|launch|pair|room))/;
+const NOT_STAFF = /^\/api\/(auth\/mfa|emergency\/panel$|fleet|site|casting\/app-start|iptv\/(playback|unlock|watch)|pair|pms\/webhook$|portal\/(brand|signin|return)|screen\/pair|tablet|tv\/(films|launch|pair|room))/;
 
 it("names every change staff can make", () => {
   const staff = routes.filter(([, r]) => !NOT_STAFF.test(r));
@@ -22,6 +22,9 @@ it("says what was changed and where", () => {
   expect(describeChange("POST", "/api/network/gateway", "/api/network/gateway")).toBe("Applied or checked gateway settings");
   expect(describeChange("POST", "/api/network/gateway/pair", "/api/network/gateway/pair")).toBe("Paired, switched or removed the spare device");
   expect(describeChange("DELETE", "/api/menus/items/:itemId", "/api/menus/items/i")).toBe("Deleted a dish");
+  expect(describeChange("POST", "/api/fleet/remote/:session/*", "/api/fleet/hotels/perth/console/network/gateway")).toBe("Applied or checked gateway settings, at perth");
+  expect(describeChange("POST", "/api/fleet/hotels/:id/console", "/api/fleet/hotels/perth/console")).toBe("Opened the controller of perth");
+  expect(describeChange("POST", "/api/hub-console", "/api/hub-console")).toBe("Opened this controller from the hub");
   expect(describeChange("POST", "/api/new-thing", "/api/new-thing")).toBeUndefined();
   expect(describeChange("PUT", "/api/rooms/:roomNumber/guest", "/api/rooms/%zz/guest")).toBe("Changed the guest in room %zz");
 });

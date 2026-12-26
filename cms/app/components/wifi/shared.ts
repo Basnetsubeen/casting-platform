@@ -29,6 +29,7 @@ export type CodeRow = {
   downKbps: number | null;
   upKbps: number | null;
   maxDevices: number | null;
+  maxUses: number | null;
   dataMb: number | null;
   validFrom: string | null;
   validUntil: string | null;
@@ -155,13 +156,15 @@ export type PortalSettings = {
 /** A page of its own holds only what differs from the hotel's page. */
 export type PortalDesign = Partial<Omit<PortalSettings, "currency" | "methodTerms" | "methodCode" | "methodRoom" | "roomPlanId">>;
 export type SignInPage = { id: string; name: string; design: PortalDesign };
-export type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: { start: string; end: string } | null };
+export type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: { start: string; end: string } | null; signIn: boolean };
+/** One guest network and everything a guest there meets, from backend/src/links.ts. */
+export type NetworkLinks = { id: string; name: string; subnet: string; signIn: boolean; dhcp: boolean; nat: boolean; off: boolean; area: { id: string; name: string } | null; page: string; ways: (keyof typeof METHODS | "brand")[]; plans: string[]; codes: number; problems: string[] };
 
 export const AREA_KINDS = { ROOMS: "Guest rooms", MEETING: "Meetings and events", PUBLIC: "Public areas", STAFF: "Staff", OTHER: "Something else" } as const;
 export const METHODS = { terms: "Free, after accepting the terms", room: "Room number and surname", code: "Access code" } as const;
 export type Area = {
   id: string; name: string; kind: keyof typeof AREA_KINDS; bindings: { network?: string; subnet: string }[]; portalId: string | null; methods: (keyof typeof METHODS)[]; freePlanId: string | null; roomPlanIds: string[];
-  vip: { level: string; planId: string }[]; rememberDays: number; landingUrl: string | null; password: { every: "day" | "week" | "month"; planId: string } | null; passwordNow: { text: string; until: string } | null;
+  vip: { level: string; planId: string }[]; rememberDays: number; landingUrl: string | null; stayOnPage: boolean; brand: { url: string; fallback: "free" | "code"; hasKey?: boolean; key?: string } | null; password: { every: "day" | "week" | "month"; planId: string } | null; passwordNow: { text: string; until: string } | null;
 };
 export type Promo = { id: string; code: string; percentOff: number; validUntil: string; maxUses: number; uses: number; areaIds: string[] };
 export type Charge = {

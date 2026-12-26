@@ -70,7 +70,11 @@ async function main() {
       }
     }
   })();
-  const stop = async () => { running = false; await Promise.all([app.close(), ...others.map((o) => o.close())]); await blink; process.exit(0); };
+  const stop = async () => {
+    running = false;
+    // First, and without asking systemd whether the whole device stops: a busy shutdown may not leave time for the answer.
+    await monitor.goodbye().catch(failed);
+    await Promise.all([app.close(), ...others.map((o) => o.close())]); await blink; process.exit(0); };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   await Promise.all([watch, blink]);

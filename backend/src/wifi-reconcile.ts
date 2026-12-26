@@ -117,7 +117,7 @@ export class WifiReconciler {
       // A listed printer or phone keeps its address even if a guest session claims the same one.
       for (const d of await this.fixedDevices()) entries.set(d.ip, d);
       if (entries.size) this.mayHaveGrants = true;
-      await this.client.putAllowlist([...entries.values()]);
+      await this.client.putAllowlist([...entries.values()], (await this.store.deviceRules()).filter((r) => r.blocked).map((r) => r.mac));
       this.mayHaveGrants = entries.size > 0;
       for (const s of byIp.values()) {
         if (retryOf?.has(s.id)) this.experience?.markRetried("wifi",s.id);

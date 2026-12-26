@@ -59,12 +59,13 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       `    iifname ${quoted(doors)} ether saddr != @admitted udp dport 67 update @newcomers { iifname . ether saddr } accept`, "    " + wait, "  }",
     );
   }
-  if (guarded(policy) && held.length)
+  const givers = networks.filter((n) => holdable(n) && !n.otherDhcp).map((n) => n.id);
+  if (guarded(policy) && givers.length)
     lines.push(
       // Only the gateway gives out addresses. A second one sends every device it answers through itself.
       "  set givers {", "    type ifname . ether_addr . ipv4_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
       "  chain givers {", "    type filter hook prerouting priority -152; policy accept;",
-      `    iifname ${quoted(held)} udp sport 67 udp dport 68 update @givers { iifname . ether saddr . ip saddr } drop`, "  }",
+      `    iifname ${quoted(givers)} udp sport 67 udp dport 68 update @givers { iifname . ether saddr . ip saddr } drop`, "  }",
     );
   if (policy.visitors === "block" && wans.length)
     lines.push(

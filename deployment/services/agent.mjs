@@ -31,7 +31,7 @@ if (process.argv[2] === "check") {
   process.exit(["stopped", "healthy"].includes(status.state) ? 0 : 1);
 }
 process.umask(0o077);
-const write = (path, value) => writeFileSync(path, value, { mode: 0o600 });
+const write = (path, value) => writeFileSync(path, value, { mode: 0o600, flush: true });
 function secret(id) {
   const path = "/state/" + id;
   if (!existsSync(path)) write(path, randomBytes(24).toString("hex"));

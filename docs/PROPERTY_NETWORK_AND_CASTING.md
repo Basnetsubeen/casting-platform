@@ -28,9 +28,34 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **Pre-login HTTPS passthrough** permits TCP 443 to explicit public IPv4 addresses on the guest WAN path before authentication. Leave it blank unless a dedicated endpoint is needed. Shared IPs permit access to all services on that address and port, outside plan limits. This does not open other room networks. Wi-Fi plans and per-device shaping still govern authenticated clients.
 - **Routing** can distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
 
+## Switches on each network
+
+**Network → Networks and VLANs** has four tick boxes on every network. They apply together, with the same two-minute confirmation as any other change.
+
+| Tick box | When it is off |
+|---|---|
+| Network is on | Nothing on it can connect. Its settings are kept |
+| DHCP | Devices need a fixed address or another DHCP server |
+| Captive portal | Everyone who joins a guest network goes straight online. Blocked devices stay blocked |
+| NAT | Devices keep their own addresses. The internet provider needs a route back |
+
+Ticking **Captive portal** on another kind of network makes it a guest network, and its devices can no longer reach other networks.
+
+**Network → Networks and VLANs → Works together** follows each guest network to its service area, sign-in page, plans and codes, and says what would stop a guest.
+
 ## Automatic WAN selection
 
-Assign another unused port to **WAN uplink**. Give each provider a static IPv4 address, distinct connected network, gateway, DNS and a trusted TCP health endpoint reachable through that provider. A single WAN can still use DHCP. Choose a target beyond the gateway if upstream connectivity matters. An outage of that endpoint counts as a path failure. A successful TCP connection does not verify DNS, TLS or application content.
+Set another unused port to **Internet**. Each line can get its address in any of three ways, and any mix can share the load or stand in for each other:
+
+| Address | Use it for |
+|---|---|
+| Automatic from the provider (DHCP) | A provider's modem, or a 4G or 5G router as the backup |
+| Username and password (PPPoE) | DSL and many fibre lines. Add the provider's VLAN if they gave a number |
+| Fixed address | A business line with its own addresses |
+
+A PPPoE password is kept on the device, never in the settings or an exported file. After moving settings to another device, enter it again. **Interfaces and IPs** says when a provider refuses the password, doesn't answer, or gives an address that clashes with a hotel network. Two lines must not give addresses from the same network, so change one modem if both use 192.168.1.x.
+
+Give each line a trusted TCP address to check through that provider. Choose a target beyond the gateway if upstream connectivity matters. An outage of that endpoint counts as a path failure. A successful TCP connection does not verify DNS, TLS or application content.
 
 - Set both links to tier 1 for sharing. Weights of 3 and 1 aim for a 3-to-1 split across many independent routes. Linux hashes flows, so one transfer or a small sample can favour a single provider. Use tier 2 for a standby link. The lowest healthy tier wins.
 - Aurora checks both the source IP and interface using a resident Python 3 sampler. Allow about four TCP connections per second per WAN to a nearby, stable endpoint. A round targets 250 ms between starts with a shared 350 ms timeout. Slow rounds finish before another starts. Scheduling, route updates and concurrent gateway edits can add delay.
@@ -39,6 +64,10 @@ Assign another unused port to **WAN uplink**. Give each provider a static IPv4 a
 - Reserve IPv4 routing tables and rule priorities 12401 through 12406 and the main-table default with protocol 196 and metric 42 for Aurora. Avoid competing default routes. Preserve the management network. Use upstream-independent DNS reachable through both paths.
 - Verify **Live topology** during the trial and confirm only after testing guest traffic. The map reads active interface state, negotiated speeds, counters, VLANs, DHCP scopes and WAN checks every four seconds. Rates are differences between samples. Counter resets and missing telemetry show a dash. Traffic drops are cumulative. The simulator displays configured connections only. History records changes to the set of routing paths.
 - A new WAN or guest role now adds a segment. To move the only uplink, review addressing and all rules or routes referencing the old port before removing it. Internet block rules follow every provider.
+
+## Go back to an earlier version
+
+**Network → Change history → Saved versions** keeps the last 40 network changes that someone confirmed, and what the hotel had before the first. **Go back to this** opens the old version for review with the differences listed. Applying it works like any change: it undoes itself after two minutes unless someone keeps it. The versions are part of a complete backup. Passwords and keys are not in them. The device keeps the ones it was given, so an old VPN or PPPoE line works again on the same device. On another device, enter them again.
 
 ## Joined ports (LAG)
 
@@ -92,6 +121,16 @@ Limits: WPA2 only. A phone nobody has seen before needs access points that pass 
 Open **Guest gateway → Captive portals**. Each guest network you create is listed with its addresses and DHCP range. Choose **Give it its own page** to set a name, headline, copy, layout, theme and colour. The page follows the network if you change its addresses. **Add a page by address** covers part of a network, up to 32 pages in all. Preview each before saving. For a guest network of 10.10.20.0/24 and a lounge range of 10.10.20.128/25, the lounge design wins for 10.10.20.150. Unmatched clients see the property default.
 
 Match on the address visible to the backend. Verify this with a guest device before rollout. If a proxy hides source addresses, or if DHCP assigns arbitrary addresses to guests on the same network, these pages cannot identify a floor or SSID. Select all hotel sign-in options or restrict a network to access codes, room sign-in or the free plan. Enable the corresponding method and plan first. The backend enforces the same restriction when creating a session. Existing sessions retain their grants until revoked or expired. The hotel plan catalogue is shared. The public response omits the list of designs. Fleet design patches preserve local selectors.
+
+### A sign-in page run by the hotel brand
+
+For brands with one sign-in for all their hotels. In **Guest gateway → Service areas**, enter the HTTPS address of the brand's page. The shared key is shown once.
+
+1. The guest's phone opens the brand's page with `nonce`, `ts`, `back` and `sig`. `sig` is the hex HMAC-SHA256 of `ask`, `nonce`, `ts` and `back`, one on each line.
+2. The brand signs the guest in and sends the phone to `back` with `nonce`, `plan`, `exp` and `sig`. This `sig` covers `ok`, `nonce`, `plan` and `exp` in the same way.
+3. The hotel checks the signature, the time and the area's plans. Each `nonce` works once, on the phone that asked.
+
+Choose what happens while the brand's page is down: free sign-in or access codes. Add the page's name to the websites guests can open before sign-in. Tried with a stand-in page, never with a real brand.
 
 ## Casting and reporting
 

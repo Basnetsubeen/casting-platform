@@ -22,6 +22,7 @@ import { locks, SafeSearch } from "./safesearch.js";
 import { Traffic, trafficState } from "./traffic.js";
 import { GROUPS } from "./tls/groups.js";
 import { actionOf, CATEGORIES, RULE_FILES, signaturesOf, threatRules, type Signature } from "./threats.js";
+import { keep, kept } from "./kept.js";
 
 const ENGINE = "/opt/suricata/bin/suricata";
 const UNIT = "security-engine.service";
@@ -152,9 +153,8 @@ export class Inspector {
   async start() {
     await fs.mkdir(this.file("engine"), { recursive: true });
     await fs.mkdir(this.file("check"), { recursive: true });
-    const text = await fs.readFile(this.file("state.json"), "utf8").catch(() => "{}");
-    try { this.state = saved.parse(JSON.parse(text)); } catch { console.error("Saved security state could not be read. Starting with inspection off."); }
-    this.habits.load(JSON.parse(await fs.readFile(this.file("habits.json"), "utf8").catch(() => "{}").then((t) => { try { JSON.parse(t); return t; } catch { return "{}"; } })));
+    try { this.state = (await kept(this.file("state.json"), (t) => saved.parse(JSON.parse(t)))) ?? saved.parse({}); } catch { console.error("Saved security state could not be read. Starting with inspection off."); }
+    this.habits.load(await kept(this.file("habits.json"), (t) => JSON.parse(t) as unknown).then((found) => found ?? {}, () => ({})));
     await this.countries.start();
     await this.lists.start(this.state.policy.lists);
     await this.serial(() => this.apply());
@@ -167,10 +167,7 @@ export class Inspector {
     this.saving = next;
     return next;
   }
-  private async write(name: string, content: string, mode = 0o644) {
-    await fs.writeFile(this.file(name + ".tmp"), content, { mode });
-    await fs.rename(this.file(name + ".tmp"), this.file(name));
-  }
+  private write(name: string, content: string, mode = 0o644) { return keep(this.file(name), content, mode); }
   private async must(cmd: string, args: string[], timeoutMs = 10_000) {
     const result = await this.runner.run(cmd, args, { timeoutMs });
     if (result.code !== 0) throw Error(`${path.basename(cmd)} failed: ${(result.stderr || text(result)).split("\n").find((l) => /error|E:/i.test(l))?.slice(0, 300) ?? "no reason given"}`);

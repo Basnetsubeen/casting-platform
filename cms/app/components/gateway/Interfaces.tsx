@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { assign, address, freePorts, joinedTo, lines, networksOf, portNumber, ROLES, usedBy, type Port, type Role, type State } from "../../lib/gateway";
-import { useGateway, useLive } from "./GatewayProvider";
+import { useState } from "react";
+import { api } from "../../lib/api";
+import { assign, address, freePorts, joinedTo, lineNow, lines, networksOf, portNumber, setLine, ROLES, usedBy, type Port, type Role, type State } from "../../lib/gateway";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 
-const where = (p: Port) => p.subnet ? address(p.subnet, 1) + "/" + p.subnet.split("/")[1]
-  : p.staticWan?.address || (p.role === "WAN" ? "Automatic (DHCP)" : p.role === "MGMT" ? "10.254.254.1/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
+const where = (p: Port, given: State["given"]) => p.subnet ? address(p.subnet, 1) + "/" + p.subnet.split("/")[1]
+  : p.role === "WAN" ? lineNow(p, given).text : (p.role === "MGMT" ? "10.254.254.1/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
 export const portName = (p: Port, whole?: Port) => whole ? "With port " + portNumber(whole.portId) : p.name || (p.role === "SPARE" ? "Port " + portNumber(p.portId) : ROLES[p.role]);
 function link(live: State["ports"][number] | undefined, simulation: boolean): [string, string] {
   if (simulation) return ["", "Simulated"];
@@ -44,7 +47,7 @@ function Ports() {
     <Panel title="Ports">
       <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty="No ports are mapped on this server.">
         {plan!.ports.map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
-          <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v)}</td>
+          <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v, (current ?? state!).given)}</td>
           <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
       </Table>
     </Panel>
@@ -55,7 +58,7 @@ function Ports() {
         role(v as Role);
       }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PAIR: "One cable straight to a second device that takes over when this one stops. Pair the two under Spare device.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: joinedTo(plan!, p.portId) ? "It works as one link with port " + portNumber(joinedTo(plan!, p.portId)!.portId) + ". Choosing another job takes it out of that link." : "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />
       {p.role !== "SPARE" && <Text label="Name" wide value={p.name ?? ""} placeholder={ROLES[p.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />}
-      {p.role === "WAN" && <Wan p={p} set={set} many={lines(plan!).length > 1} />}
+      {p.role === "WAN" && <Wan p={p} set={set} many={lines(plan!).length > 1} problem={state!.config.ports.some((v) => v.portId === p.portId && v.role === "WAN") ? lineNow(p, (current ?? state!).given).problem : undefined} />}
       {p.subnet !== undefined && <>
         <Text label="Network" wide mono value={p.subnet} placeholder="10.10.50.0/24" onChange={(v) => set((x) => { x.subnet = v; })} hint={/\/\d+$/.test(p.subnet) ? <>This device answers on {address(p.subnet, 1)}.</> : undefined} />
         <p className="cx-hint span-2">Internet access, DHCP and sign-in are under <Link href="/network/networks">Networks and VLANs</Link>.</p>
@@ -82,11 +85,19 @@ function Join({ p, free, set }: { p: Port; free: Port[]; set: (change: (v: Port)
   </>;
 }
 
-function Wan({ p, set, many }: { p: Port; set: (change: (v: Port) => void) => void; many: boolean }) {
+function Wan({ p, set, many, problem }: { p: Port; set: (change: (v: Port) => void) => void; many: boolean; problem?: string }) {
   return <>
-    <Pick label="Address" wide value={p.staticWan ? "static" : "dhcp"} options={many ? [["static", "Fixed address"]] : [["dhcp", "Automatic from the provider (DHCP)"], ["static", "Fixed address"]]}
-      hint={many ? "With more than one internet line, each needs a fixed address." : undefined}
-      onChange={(v) => set((x) => { if (v === "static") x.staticWan ??= { address: "", gateway: "", dns: [""] }; else delete x.staticWan; })} />
+    {problem && <p className="notice notice-error span-2" role="status">{problem}</p>}
+    <Pick label="Address" wide value={p.staticWan ? "static" : p.pppoe ? "pppoe" : "dhcp"} options={[["dhcp", "Automatic from the provider (DHCP)"], ["pppoe", "Username and password (PPPoE)"], ["static", "Fixed address"]]}
+      hint={p.staticWan || p.pppoe ? undefined : many ? "Works with a cable modem or a 4G or 5G router, so either can be a backup." : undefined}
+      onChange={(v) => set((x) => setLine(x, v as "dhcp"))} />
+    {p.pppoe && <>
+      <Text label="Username" mono value={p.pppoe.user} placeholder="hotel@provider.example" onChange={(v) => set((x) => { x.pppoe!.user = v.trim(); })} />
+      <Password key={p.portId} saved={!!p.pppoe.key} onKey={(key) => set((x) => { x.pppoe!.key = key; })} />
+      <Text label="Provider’s VLAN" mono value={p.pppoe.vlan ? String(p.pppoe.vlan) : ""} placeholder="None" hint="Only if the provider gave you a number." onChange={(v) => set((x) => { if (Number(v)) x.pppoe!.vlan = Number(v); else delete x.pppoe!.vlan; })} />
+      <Text label="Service name" value={p.pppoe.service ?? ""} placeholder="None" hint="Rarely needed." onChange={(v) => set((x) => { if (v) x.pppoe!.service = v; else delete x.pppoe!.service; })} />
+      <List label="DNS servers" wide mono value={p.pppoe.dns} placeholder="9.9.9.9, 149.112.112.112" onChange={(v) => set((x) => { x.pppoe!.dns = v; })} />
+    </>}
     {p.staticWan && <>
       <Text label="Address and prefix" mono value={p.staticWan.address} placeholder="192.0.2.10/29" onChange={(v) => set((x) => { x.staticWan!.address = v.trim(); })} />
       <Text label="Provider’s router" mono value={p.staticWan.gateway} placeholder="192.0.2.9" onChange={(v) => set((x) => { x.staticWan!.gateway = v.trim(); })} />
@@ -94,6 +105,21 @@ function Wan({ p, set, many }: { p: Port; set: (change: (v: Port) => void) => vo
     </>}
     {p.uplink && <LineHealth p={p} set={set} />}
   </>;
+}
+/** Goes straight to the gateway. The plan only holds its number, so it never shows up in a review or the history. */
+function Password({ saved, onKey }: { saved: boolean; onKey: (key: string) => void }) {
+  const { token } = useCmsAuth();
+  const [typed, setTyped] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true); setError("");
+    try { onKey((await api<{ key: string }>(token!, GATEWAY + "/line-key", { method: "POST", body: { secret: typed } })).key); setTyped(""); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return <div className="field"><label htmlFor="line-password">Password</label>
+    <div className="cx-buttons"><input id="line-password" className="input mono" type="password" autoComplete="new-password" placeholder={saved ? "Saved" : ""} value={typed} onChange={(e) => setTyped(e.target.value)} />
+      <button type="button" className="btn btn-sm" disabled={busy || !typed} onClick={() => void save()}>{saved ? "Replace" : "Save"}</button></div>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}</div>;
 }
 export function LineHealth({ p, set }: { p: Port; set: (change: (v: Port) => void) => void }) {
   const u = p.uplink!;

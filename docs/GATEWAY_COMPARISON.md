@@ -27,7 +27,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | VPN between sites, VPN for staff | Yes | Yes | Yes. WireGuard for staff and our own hotels, [IPsec](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls) (IKEv2 with a shared key) for other makers' firewalls. Not tried with a real one yet |
 | A spare device that takes over by itself | [Yes](https://documentation.meraki.com/SASE_and_SD-WAN/MX/Design_and_Configure/Deployment_Guides/MX_Warm_Spare_-_High_Availability_Pair) | Yes | [Yes](SITE_CONTINUITY.md#a-spare-device), with a live copy of the hotel's data as well as the settings. Tried on two simulated devices, not on real ones |
 | Trial changes that undo themselves | Partly | Partly | Yes. Every change reverts after two minutes unless confirmed |
-| Settings export and import, change history | Yes | Yes | Yes |
+| Settings export and import, change history | Yes | Yes | Yes, and [any of the last 40 versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version) can come back |
+| PPPoE, and a 4G or 5G router as backup | Not checked | Not checked | [Yes](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection). Tried with a simulated provider, not a real one |
 | Restart and factory reset button, console, management port | Yes | Partly | Yes |
 | Works without the cloud | Partly | Yes | Yes |
 
@@ -51,4 +52,4 @@ Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) sho
 ## Not covered
 
 - **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP but never change them, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
-- **Order to build next:** device certificates for staff Wi-Fi (802.1X), PPPoE internet lines, IPv6, a hotspot as backup internet, then OSPF and BGP.
+- **Order to build next:** device certificates for staff Wi-Fi (802.1X), IPv6, then OSPF and BGP.

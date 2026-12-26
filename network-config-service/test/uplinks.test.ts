@@ -49,7 +49,6 @@ it("pins probes, isolates guest networks and blocks the selected service through
 it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () => {
   for (const change of [
     { uplink: undefined },
-    { staticWan: undefined },
     { staticWan: dual().ports[0].staticWan },
     { qos: dual().ports[5].qos },
     ...["127.0.0.1", "172.20.0.88", "192.0.2.1", "198.51.100.2"].map((target) => ({
@@ -135,15 +134,16 @@ it("routes marked connections to their own line only while it is healthy, and re
   const { tick, failures, policy, losePolicy, manager } = fixture();
   await tick();
   const line = (n: number) => `priority ${12310 + n} fwmark 0x0${n}000000/0x07000000 lookup ${12400 + n} proto 196`;
-  const inside = "priority 12300 lookup main suppress_prefixlength 0 proto 196";
-  expect(policy()).toEqual([inside, line(1), line(4)]);
+  const own = (n: number, from: string) => `priority ${12320 + n} from ${from} lookup ${12400 + n} proto 196`;
+  const inside = "priority 12300 lookup main suppress_prefixlength 0 proto 196", both = [own(1, "192.0.2.2"), own(4, "198.51.100.2")], first = [inside, line(1), ...both];
+  expect(policy()).toEqual([inside, line(1), line(4), ...both]);
   failures.add("port4");
   await tick();
   await tick();
-  expect(policy()).toEqual([inside, line(1)]);
+  expect(policy()).toEqual(first);
   losePolicy();
   await tick();
-  expect(policy()).toEqual([inside, line(1)]);
+  expect(policy()).toEqual(first);
   await manager.refresh(defaultPortsConfig());
   expect(policy()).toEqual([]);
 });

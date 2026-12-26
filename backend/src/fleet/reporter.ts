@@ -15,6 +15,7 @@ import { artIds, readWireless, type Wireless } from "./wireless.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import { runSite } from "./delegate.js";
+import { HubConsole } from "./remote.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { Agent, fetch } from "undici";
@@ -160,14 +161,16 @@ export function startReporter(
   }
   let sending = false,
     pollTimer: NodeJS.Timeout;
-  const request = async (path: string, body: object) => {
+  // Its own switch, because it reaches everything staff can do at this hotel.
+  const console_ = enabled && process.env.FLEET_CONSOLE_ENABLED === "1";
+  const request = async (path: string, body: object, ms = 10000) => {
     const res = await fetch(endpoint + path, {
       dispatcher: transport,
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(ms),
       headers: {
-        ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
+        ...(path === "/next" && console_ && { "x-console": "1" }), ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
         ...(path === "/next" && process.env.FLEET_LICENSE_PIN && { "x-license-revision": String(receivedRevision) }),
       },
       body: JSON.stringify(body),
@@ -176,9 +179,11 @@ export function startReporter(
       await res.body?.cancel();
       throw Error("Control service unavailable");
     }
+    if (path === "/next" && console_ && res.headers.get("x-console") === "1") hubConsole.start();
     if (path === "/next") await receiveLicense(res.headers.get("x-fleet-license"));
     return res.status === 204 ? null : res.json();
   };
+  const hubConsole = new HubConsole(app, request);
   // Head office's rules follow the same opt-in as every other change from the hub.
   const standards = enabled && app.wifi ? new StandardsClient({
     wifi: app.wifi,
@@ -387,6 +392,7 @@ export function startReporter(
   });
   app.addHook("onClose", async () => {
     stopped = true;
+    hubConsole.close();
     clearTimeout(timer);
     clearTimeout(pollTimer);
     await agent?.close();

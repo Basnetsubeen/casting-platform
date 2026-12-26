@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { defaultPool, DHCP_OPTIONS, networksOf, settingsOf, SUBNET, type Pool } from "../../lib/gateway";
+import { defaultPool, DHCP_OPTIONS, networksOf, readReserved, settingsOf, SUBNET, type Pool } from "../../lib/gateway";
 import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 
@@ -24,7 +25,7 @@ function Scopes() {
       <Table head={["Network", "Range", "Lease", "Name servers", "Options", "Reserved"]} empty="Add a network first.">
         {nets.map((v) => { const p = v.settings.pool; return <tr key={v.id} onClick={() => edit.open(v.id)}>
           <td><Open onClick={() => edit.open(v.id)}>{v.name}</Open></td>
-          <td className="mono">{p ? p.start + " – " + p.end : v.role === "HOTSPOT" ? <span className="muted">Set automatically</span> : <span className="muted">Off</span>}</td>
+          <td className="mono">{v.settings.dhcp === false ? <span className="muted">Off</span> : p ? p.start + " – " + p.end : v.role === "HOTSPOT" ? <span className="muted">Set automatically</span> : <span className="muted">Off</span>}</td>
           <td>{p ? hours(p.lease) : "—"}</td><td className="mono">{p?.dns?.join(", ") ?? <span className="muted">{p ? "This gateway" : "—"}</span>}</td>
           <td>{p?.options?.length ?? 0}</td><td>{p?.reserved?.length ?? 0}</td></tr>; })}
       </Table>
@@ -35,9 +36,10 @@ function Scopes() {
       </Table>
     </Panel>
     {n && <Editor title={"DHCP on " + n.name} edit={edit}>
-      <Tick label={n.role === "HOTSPOT" ? "Choose the range and options myself" : "Give devices an address"} checked={!!pool} hint={n.role === "HOTSPOT" ? "When this is off, guests get addresses from the whole network." : undefined}
-        onChange={(on) => { if (!on && (pool?.options || pool?.reserved) && !confirm("This also removes its options and reserved addresses.")) return;
+      <Tick label={n.role === "HOTSPOT" ? "Choose the range and options myself" : "Give devices an address"} checked={!!pool && (n.role === "HOTSPOT" || n.settings.dhcp !== false)} hint={n.role === "HOTSPOT" ? "When this is off, guests get addresses from the whole network." : undefined}
+        onChange={(on) => { if (n.role !== "HOTSPOT" && pool) return update((d) => { const s = settingsOf(d, n.id)!; if (on) delete s.dhcp; else s.dhcp = false; }); if (!on && (pool?.options || pool?.reserved) && !confirm("This also removes its options and reserved addresses.")) return;
           update((d) => { const s = settingsOf(d, n.id)!; if (on) s.pool = defaultPool(s.subnet!); else delete s.pool; }); }} />
+      {n.settings.dhcp === false && <p className="cx-hint span-2">DHCP is off on this network, so devices need another DHCP server or a fixed address. {n.role === "HOTSPOT" && "Turn it on under Networks and VLANs."}</p>}
       {pool && <>
         <Text label="First address" mono value={pool.start} onChange={(v) => set((p) => { p.start = v.trim(); })} />
         <Text label="Last address" mono value={pool.end} onChange={(v) => set((p) => { p.end = v.trim(); })} />
@@ -57,8 +59,20 @@ function Scopes() {
             <Text label="MAC address" mono value={r.mac} placeholder="00:11:22:33:44:55" onChange={(v) => set((p) => { p.reserved![i].mac = v.trim().toLowerCase().replace(/-/g, ":"); })} />
             <Text label="Address" mono value={r.address} placeholder={SUBNET.test(n.subnet) ? pool.start : ""} onChange={(v) => set((p) => { p.reserved![i].address = v.trim(); })} />
             <button type="button" className="icon-btn" aria-label={"Remove " + (r.name || "reserved address")} onClick={() => set((p) => { const left = drop(p.reserved!, i); if (!left) delete p.reserved; })}><Trash2 size={16} /></button></div>)}
+          <Import free={256 - (pool.reserved?.length ?? 0)} onAdd={(list) => set((p) => { p.reserved = [...(p.reserved ?? []).filter((r) => !list.some((v) => v.mac === r.mac)), ...list]; })} />
         </div>
       </>}
     </Editor>}
   </>;
+}
+
+/** Many reserved addresses at once, pasted from a spreadsheet or another gateway's export. */
+function Import({ free, onAdd }: { free: number; onAdd: (list: ReturnType<typeof readReserved>["list"]) => void }) {
+  const [text, setText] = useState(""), [note, setNote] = useState(""), { list, bad } = readReserved(text);
+  return <details><summary className="cx-hint">Import a list</summary>
+    <label className="field"><span>One device on each line: name, MAC address, address</span><textarea className="input mono" rows={5} value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} placeholder="Front desk printer, 00:11:22:33:44:55, 10.10.40.20" /></label>
+    {!!bad.length && <p role="alert" className="cx-hint">Can’t read {bad.length === 1 ? "this line" : "these lines"}: {bad.slice(0, 3).join(" | ")}</p>}
+    {list.length > free && <p role="alert" className="cx-hint">A network can have 256 reserved addresses. {free} are free here.</p>}
+    <button type="button" className="btn btn-sm" disabled={!list.length || !!bad.length || list.length > free} onClick={() => { onAdd(list); setNote(list.length + " added. Apply the change to use them."); setText(""); }}>Add {list.length || ""} reserved</button>
+    {note && <span role="status" className="cx-hint"> {note}</span>}</details>;
 }

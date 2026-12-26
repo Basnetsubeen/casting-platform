@@ -130,7 +130,7 @@ function SignalDrawer({ use, d, signal, start, onClose }: { use: Use; d: Headend
 const ROLE: Record<string, string> = { WAN: "Internet", IPTV: "TV", LAN: "Private network", CORPORATE: "Staff", VLAN_TRUNK: "Shared networks" };
 /** Ports TV signals may use. The saved one stays in the list even when the ports can't be read. */
 function portOptions(ports: ReturnType<typeof useNetworkPorts>["ports"], saved: string | null): [string, string][] {
-  const list = ports.filter((p) => ROLE[p.role]).map((p): [string, string] => [p.interfaceName, `Port ${p.portId.replace("port", "")}, ${ROLE[p.role]}`]);
+  const list = ports.filter((p) => ROLE[p.role]).map((p): [string, string] => [p.portId, `Port ${p.portId.replace("port", "")}, ${ROLE[p.role]}`]);
   return !saved || list.some(([id]) => id === saved) ? list : [[saved, saved], ...list];
 }
 

@@ -66,6 +66,7 @@ export function validatePortsConfig(config: PortsConfig): void {
         p.tags ||
         p.pool ||
         p.staticWan ||
+        p.pppoe ||
         p.internet !== undefined,
     )
   )

@@ -26,11 +26,23 @@ export async function latestRatings(db: PrismaClient, ids: string[], now: number
   return new Map(rows.map((r) => [r.id, r.v]));
 }
 
+/** What the traffic inspection found and blocked at each hotel in the last 24 hours. A hotel that measured nothing has no entry. */
+export async function dayOfThreats(db: PrismaClient, ids: string[], now: number) {
+  if (!ids.length) return new Map<string, { threats: number; blocked: number }>();
+  const rows = await db.$queryRaw<{ id: string; threats: number; blocked: number }[]>`SELECT "hotelId" AS id, sum(${col("threats")})::int AS threats, coalesce(sum(${col("blocked")}),0)::int AS blocked FROM "FleetSample"
+    WHERE "hotelId" IN (${Prisma.join(ids)}) AND "hour">${new Date(now - 24 * HOUR)} AND ${col("threats")} IS NOT NULL GROUP BY 1`;
+  return new Map(rows.map(({ id, ...r }) => [id, r]));
+}
+
+/** Counts of what happened in five minutes. An hour adds them up. Everything else is a state, where the newest reading is the answer. */
+const ADDED = new Set<Name>(["threats", "blocked"]);
+const merged = Prisma.join(NAMES.map((n) => (ADDED.has(n) ? Prisma.sql`coalesce(s.${col(n)}+excluded.${col(n)}, s.${col(n)}, excluded.${col(n)})` : Prisma.sql`excluded.${col(n)}`)));
+
 /** One row an hour, holding the newest reading in it. A report that brings nothing new writes nothing. */
 export async function saveUsage(tx: Prisma.TransactionClient, id: string, u: Usage, hub: { score: number | null; delay: number | null }, simulated: boolean) {
   await tx.$executeRaw`INSERT INTO "FleetSample" AS s ("hotelId","hour","at","simulated","values")
     VALUES (${id},${new Date(Math.floor(u.at / HOUR) * HOUR)},${new Date(u.at)},${simulated},${valuesOf(NAMES, { ...u.values, ...hub })})
-    ON CONFLICT ("hotelId","hour") DO UPDATE SET "at"=excluded."at","simulated"=excluded."simulated","values"=excluded."values" WHERE excluded."at">s."at"`;
+    ON CONFLICT ("hotelId","hour") DO UPDATE SET "at"=excluded."at","simulated"=excluded."simulated","values"=ARRAY[${merged}]::real[] WHERE excluded."at">s."at"`;
 }
 export const pruneUsage = (db: PrismaClient, now: number) => db.$executeRaw`DELETE FROM "FleetSample" WHERE ctid IN
   (SELECT ctid FROM "FleetSample" WHERE "hour"<${new Date(now - KEEP)} ORDER BY "hour" LIMIT 5000 FOR UPDATE SKIP LOCKED)`;

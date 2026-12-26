@@ -612,7 +612,7 @@
 @media (pointer: coarse) { .nw-hotels button, .bd[data-many] .nw-wall button { min-height: 44px; } .bd[data-many] .nw-wall { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); } }
 .console.fleet { --rail: 86px; }
 .fleet .fl-btn { min-height: 36px; padding-block: 5px; font-size: 14px; font-weight: 550; }
-.fleet .fl-btn:not(.fl-primary) { text-decoration: none; }
+.fleet .fl-btn { text-decoration: none; }
 @media (pointer: coarse), (max-width: 1000px) { .fleet .fl-btn { min-height: 44px; } }
 .dt-main .fl-scroll :is(th, td) { padding: 6px 7px; font-size: 13.5px; }
 .dt-main .fl-scroll tr.fl-row > td:first-child { min-width: 168px; }

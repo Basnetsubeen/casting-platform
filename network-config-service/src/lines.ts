@@ -1,7 +1,6 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { randomInt } from "node:crypto";
 import type { PortsConfig } from "./types.js";
+import { keep, kept } from "./kept.js";
 
 /** [start, average delay in ms, share of checks lost in %, bytes in, bytes out]. Null means not checked. */
 type Bucket = [number, number | null, number | null, number, number];
@@ -35,7 +34,7 @@ export class LineLog {
   private now = () => (this.o.now ?? Date.now)();
   /** Read once. Everyone changes the same copy. */
   private state() {
-    return (this.saved ??= fs.readFile(this.o.file, "utf8").then((t) => JSON.parse(t) as Saved).catch(() => null).then((found) => (found?.lines ? found : { nightly: false, lines: {} })));
+    return (this.saved ??= kept(this.o.file, (t) => JSON.parse(t) as Saved).catch(() => null).then((found) => (found?.lines ? found : { nightly: false, lines: {} })));
   }
   /** One at a time, because each goes through the same new file. */
   private write() {
@@ -43,12 +42,7 @@ export class LineLog {
     this.writing = job.catch(() => {});
     return job;
   }
-  private async replace() {
-    const next = this.o.file + ".new";
-    await fs.mkdir(path.dirname(this.o.file), { recursive: true });
-    await fs.writeFile(next, JSON.stringify(await this.state()), { mode: 0o600 });
-    await fs.rename(next, this.o.file);
-  }
+  private async replace() { await keep(this.o.file, JSON.stringify(await this.state())); }
 
   /** Called every minute. */
   async record(config: PortsConfig) {

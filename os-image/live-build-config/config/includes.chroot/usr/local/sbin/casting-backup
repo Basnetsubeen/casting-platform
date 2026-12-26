@@ -31,6 +31,7 @@ FORMAT = 1
 SETTINGS = {
     "etc/network-config-service/vpn.key": 0o640,
     "etc/network-config-service/tunnel-keys.json": 0o600,
+    "etc/network-config-service/ports.json.versions": 0o600,
     "var/lib/security-service/state.json": 0o600,
     "var/lib/security-service/habits.json": 0o600,
     "var/lib/security-service/tls/ca.key": 0o600,

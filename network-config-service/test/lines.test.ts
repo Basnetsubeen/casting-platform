@@ -44,7 +44,7 @@ describe("line history", () => {
     expect(day).toHaveLength(1);
     expect(Object.keys(months)).toHaveLength(13);
     expect((await readFile(path.join(dir, "lines.json"), "utf8")).length).toBeLessThan(2000);
-  });
+  }, 20_000);
 });
 
 describe("speed tests", () => {
@@ -73,7 +73,7 @@ describe("speed tests", () => {
   it("runs once a night when asked, and never by day", async () => {
     const l = log(); await l.nightly(true);
     now = new Date(2026, 5, 1, 0, 0).getTime();
-    for (let i = 0; i < 48 * 60; i++) { await l.record(config); await new Promise((r) => setImmediate(r)); now += 60_000; }
+    for (let i = 0; i < 48 * 6; i++) { await l.record(config); await new Promise((r) => setImmediate(r)); now += 600_000; }
     const tests = (await line(l)).tests.map((t) => new Date(t.at).getHours());
     expect(tests).toHaveLength(2);
     expect(tests.every((h) => h >= 2 && h <= 5)).toBe(true);

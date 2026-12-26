@@ -65,6 +65,7 @@ It needs no port of its own. The firewall sends the start of each internet conne
 What it can't do:
 
 - A device that copies an approved device's hardware address gets past approval. Keep Wi-Fi passwords and locked switch ports. Device certificates (802.1X) are not built yet.
+- Where DHCP is off on a network, another address server is expected there. A false one on that network goes unnoticed.
 - An attacker on the same network can send traffic with another device's hardware address and get that one cut off. Add devices that must never stop to **Never cut off**.
 - The gateway can't stop two devices on the same switch or access point from reaching each other. Turn on client isolation there.
 

@@ -103,6 +103,8 @@ export function guestNetFrom(
   const gatewayIp = intToIp(base + 1);
   return {
     guestIf: guest.interfaceName,
+    ...(guest.signIn === false ? { open: true as const } : {}),
+    ...(guest.dhcp === false ? { noDhcp: true as const } : {}),
     ...(guest.qos ? { qos: guest.qos } : {}),
     wanIf: wan.interfaceName,
     gatewayIp,
@@ -170,7 +172,7 @@ function netmask(subnet: string): string {
  * the ports config never touches who is signed in. A drop here is final even though hotelgw's
  * forward chain would accept guest → WAN traffic.
  */
-export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[]): string {
+export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], blocked: string[] = []): string {
   const nets = Array.isArray(input) ? input : [input];
   const lines = [
     "table inet hotelgw_portal {}",
@@ -179,9 +181,15 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[]): s
     "table inet hotelgw_portal {",
   ];
   const forward = ["  chain forward {", "    type filter hook forward priority -10; policy accept;"];
+  if (nets.some((n) => n.open)) lines.push("  set blocked {", "    type ether_addr;", ...(blocked.length ? [`    elements = { ${blocked.join(", ")} }`] : []), "  }");
   const redirect = ["  chain prerouting {", "    type nat hook prerouting priority -110;"];
   for (const [index, net] of nets.entries()) {
     const g = `iifname "${net.guestIf}"`;
+    if (net.open) {
+      // Nobody signs in here, so staff blocks are the only thing that stops a device.
+      forward.push(`    ${g} ether saddr @blocked drop`);
+      continue;
+    }
     const name = index ? "allowed_" + index : "allowed";
     lines.push("  set " + name + " {", "    type ether_addr . ipv4_addr;");
     const entries = allow.filter((e) => inSubnet(e.ip, net.subnet));
@@ -217,12 +225,16 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
   for (const net of nets) {
     const tag = nets.length > 1 ? net.guestIf : null;
     const match = tag ? "tag:" + tag + "," : "";
+    lines.push("interface=" + net.guestIf);
+    if (net.noDhcp) {
+      lines.push("no-dhcp-interface=" + net.guestIf);
+      continue;
+    }
     lines.push(
-      "interface=" + net.guestIf,
       `dhcp-range=${tag ? "set:" + tag + "," : ""}${net.poolStart},${net.poolEnd},${netmask(net.subnet)},${net.lease ? net.lease + "s" : "4h"}`,
       `dhcp-option=${match}option:router,${net.gatewayIp}`,
       `dhcp-option=${match}option:dns-server,${net.gatewayIp}`,
-      `dhcp-option=${match}114,"${net.portalUrl}"`,
+      ...(net.open ? [] : [`dhcp-option=${match}114,"${net.portalUrl}"`]),
       ...(net.extras?.domain ? [`dhcp-option=${match}option:domain-name,${net.extras.domain}`] : []),
       ...(net.extras?.options ?? []).map(({ code, value }) =>
         `dhcp-option=${match}${code},` + ([66, 67, 160].includes(code) ? `"${value}"` : value.replaceAll(" ", ""))),
@@ -250,9 +262,11 @@ const tc = (...args: string[]) => ["tc", ...args];
 
 /** Rebuilds shaping from scratch. Deletes may fail when nothing exists yet; the caller ignores those. */
 export function tcSetupCommands(net: GuestNet): string[][] {
+  // Without sign-in devices have no class of their own. They share the network's budget, fairly.
+  const shared = net.open && net.qos;
   const root = (dev: string) => [
     tc("qdisc", "del", "dev", dev, "root"),
-    tc("qdisc", "add", "dev", dev, "root", "handle", "1:", "htb", "default", "1"),
+    tc("qdisc", "add", "dev", dev, "root", "handle", "1:", "htb", "default", shared ? "fffe" : "1"),
     ...(net.qos
       ? [
           tc(
@@ -270,6 +284,12 @@ export function tcSetupCommands(net: GuestNet): string[][] {
             "quantum",
             "1514",
           ),
+        ]
+      : []),
+    ...(shared
+      ? [
+          tc("class", "add", "dev", dev, "parent", "1:ffff", "classid", "1:fffe", "htb", "rate", "1kbit", "ceil", (dev === net.guestIf ? shared.downKbps : shared.upKbps) + "kbit", "quantum", "1514"),
+          tc("qdisc", "add", "dev", dev, "parent", "1:fffe", "fq_codel"),
         ]
       : []),
     // Unshaped class for anything without a device class (portal pages, DHCP, the gateway itself).

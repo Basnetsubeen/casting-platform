@@ -49,10 +49,10 @@ const save = (bindings: Binding[], name = "Conference") => app.inject({ method: 
 const subnets = async () => (await store.areas()).flatMap((a) => a.bindings.map((b) => b.subnet));
 
 it("lists the guest networks a page can be bound to, wherever they were created", async () => {
-  const res = await app.inject({ url: "/api/wifi/networks", headers: auth });
+  const res = await app.inject({ url: "/api/wifi/networks", headers: auth }), on = { signIn: true, dhcp: true, nat: true, off: false, preAuthSites: [] };
   expect(res.json()).toEqual([
-    { id: "port2", name: "Rooms", subnet: "10.10.20.0/24", internet: true, pool: null },
-    { id: "vlan120", name: "Conference", subnet: "10.20.0.0/24", internet: true, pool: { start: "10.20.0.20", end: "10.20.0.200", lease: 3600 } },
+    { id: "port2", name: "Rooms", subnet: "10.10.20.0/24", internet: true, pool: null, ...on },
+    { id: "vlan120", name: "Conference", subnet: "10.20.0.0/24", internet: true, pool: { start: "10.20.0.20", end: "10.20.0.200", lease: 3600 }, ...on },
   ]);
 });
 

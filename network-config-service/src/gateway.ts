@@ -1,8 +1,7 @@
 import { describeChanges } from "./describe.js";
-import { Uplinks } from "./uplinks.js";
+import { leases, Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { get } from "node:http";
 import { z } from "zod";
@@ -13,10 +12,12 @@ import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.j
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
-import { checkPlan, upgrade } from "./plan.js";
+import { checkPlan, numberOf, range, upgrade } from "./plan.js";
 import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
+import { dial, trouble, type Trouble } from "./pppoe.js";
 import { ensureVpnKey } from "./vpn.js";
+import { forget, keep, kept } from "./kept.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
@@ -75,17 +76,10 @@ const command = z
   })
   .strict();
 async function read<T>(path: string, fallback: T): Promise<T> {
-  try {
-    return JSON.parse(await fs.readFile(path, "utf8"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
-    throw e;
-  }
+  return (await kept(path, (text) => JSON.parse(text) as T)) ?? fallback;
 }
 async function write(path: string, data: unknown) {
-  await fs.mkdir(dirname(path), { recursive: true });
-  await fs.writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600, flush: true });
-  await fs.rename(path + ".tmp", path);
+  await keep(path, JSON.stringify(data));
 }
 // A cold portal loads Node, DHCP and the traffic shaper before opening its
 // socket. Restarting it every 13s can prevent a busy appliance from ever
@@ -163,7 +157,9 @@ export function firstBootPlan(ids: string[], zones: ZoneConfig): PortsConfig {
   return config;
 }
 
-/** One line for the review and the history. */
+type Version = { id: string; time: number; actor: string | null; changes: string[]; plan: PortsConfig };
+const VERSIONS = 40;
+type Given = { id: string; address: string | null; router: string | null; clash: string | null; trouble: Trouble };
 export class Gateway {
   constructor(
     private paths: ApplyPaths,
@@ -213,6 +209,23 @@ export class Gateway {
   private get audit() {
     return this.paths.portsConfigPath + ".history";
   }
+  private get versionsPath() {
+    return this.paths.portsConfigPath + ".versions";
+  }
+  /** Everything staff kept, newest first, with what the hotel had before the oldest. */
+  async versions() {
+    const live = revision(await loadPortsConfig(this.paths.portsConfigPath));
+    let found = false;
+    return (await read<Version[]>(this.versionsPath, [])).map(({ plan, ...v }) => ({ ...v, current: !found && (found = revision(plan) === live) }));
+  }
+  version = async (id: string) => (await read<Version[]>(this.versionsPath, [])).find((v) => v.id === id)?.plan ?? null;
+  private async remember(actor: string, plan: PortsConfig, previous: PortsConfig) {
+    const old = await read<Version[]>(this.versionsPath, []), at = Date.now();
+    const next = { id: randomUUID(), time: at, actor, changes: describeChanges(upgrade(previous, this.zones), plan), plan };
+    // Moving to the current settings format can't be undone by going back, so the version before it is saved in the new format.
+    const before = old.length ? old : [{ id: randomUUID(), time: at, actor: null, changes: ["Before the first saved change"], plan: upgrade(previous, this.zones) }];
+    await write(this.versionsPath, [next, ...before].slice(0, VERSIONS));
+  }
   private async record(actor: string, event: string, changes: string[] = []) {
     const history = await read<Entry[]>(this.audit, []);
     await write(this.audit, [{ actor, event, time: Date.now(), changes }, ...history.slice(0, 199)]);
@@ -249,6 +262,7 @@ export class Gateway {
       simulation: this.options.simulation,
       sampledAt: Date.now(),
       uplinks: this.uplinks.snapshot(),
+      given: await this.given(live),
       joined: this.options.simulation ? [] : await joinedLinks(live),
       multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
       ...(await this.pair().then((p) => p?.paired ? { pair: { role: p.role, problem: p.problem ?? null } }
@@ -270,7 +284,7 @@ export class Gateway {
         subnets: this.guests(c),
         headends: c.ports.flatMap((p) =>
           p.role === "IPTV" || p.role === "WAN" || p.role === "CORPORATE"
-            ? [p.interfaceName]
+            ? [p.portId]
             : p.role === "VLAN_TRUNK"
               ? (p.tags?.filter((t) => !t.service).map((t) => t.id) ?? p.vlanIds).map((id) => "vlan" + id)
               : [],
@@ -304,6 +318,7 @@ export class Gateway {
       await applyPortsConfig(next, this.zones, this.runner, this.paths);
       await dropTunnels();
       await this.tunnels(next);
+      await this.dial(next);
       await this.monitor();
       return;
     }
@@ -313,7 +328,7 @@ export class Gateway {
       const guard = this.paths.nftablesConfPath + ".switch";
       await fs.writeFile(
         guard,
-        'table inet hotelgw_switch {}\ndelete table inet hotelgw_switch\ntable inet hotelgw_switch {\n chain forward { type filter hook forward priority -60; policy accept; iifname { "port*", "vlan*" } drop; }\n}\n',
+        'table inet hotelgw_switch {}\ndelete table inet hotelgw_switch\ntable inet hotelgw_switch {\n chain forward { type filter hook forward priority -60; policy accept; iifname { "port*", "pppoe*", "vlan*" } drop; }\n}\n',
       );
       await this.runner.run("nft", ["-f", guard]);
     }
@@ -321,6 +336,7 @@ export class Gateway {
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
     await dropTunnels();
     await this.tunnels(next);
+    await this.dial(next);
     if (!this.options.simulation) {
       const stale = staleLinks(old, next);
       for (const link of stale)
@@ -351,11 +367,29 @@ export class Gateway {
     if (this.options.simulation || !(await writeTunnels(c, this.options.tunnelConfPath, this.options.tunnelKeysPath))) return;
     await this.runner.run("systemctl", [c.tunnels?.length ? "restart" : "stop", "strongswan.service"]);
   }
+  private async dial(c: PortsConfig) {
+    if (!this.options.simulation) await dial(c, c.ports.some((p) => p.pppoe) ? await TunnelKeys(this.options.tunnelKeysPath) : {}, this.runner);
+  }
+  /** What each automatic or PPPoE line has been given, and what is wrong with it. */
+  private async given(c: PortsConfig): Promise<Given[]> {
+    const lines = c.ports.filter((p) => p.role === "WAN" && !p.staticWan);
+    if (!lines.length || this.options.simulation) return [];
+    const got = await leases(this.runner, lines).catch(() => null);
+    return Promise.all(lines.map(async (p) => {
+      const lease = got?.get(p.portId), n = lease?.address ? numberOf(lease.address) : null;
+      const clash = n === null ? undefined : networks(c).find((v) => { const r = range(v.subnet); return n >= r.start && n <= r.end; });
+      return { id: p.portId, address: lease?.address ?? null, router: lease?.router ?? null, clash: clash?.id ?? null, trouble: lease?.address || !p.pppoe ? null : await trouble(this.runner, p.portId.slice(4)) };
+    }));
+  }
+  /** Saved twice, so the copy kept beside it isn't the change that was just undone. */
+  private async settle(config: PortsConfig) {
+    for (let i = 0; i < 2; i++) await savePortsConfig(config, this.paths.portsConfigPath);
+  }
   async recover(atStartup = false) {
     const pending = await read<Pending | null>(this.marker, null);
     if (!pending || (!atStartup && pending.deadline > Date.now())) return;
     if (atStartup) {
-      await savePortsConfig(pending.previous, this.paths.portsConfigPath);
+      await this.settle(pending.previous);
       if (!this.options.simulation) {
         // Start networkd with the known-good config. After listen, finish the portal
         // restart and remove the temporary traffic hold before clearing this marker.
@@ -363,38 +397,39 @@ export class Gateway {
         return;
       }
       await this.record("system", "Restored after restart", [pending.id]);
-      await fs.unlink(this.marker);
+      await forget(this.marker);
     } else await this.revert(pending, "system", "Confirmation timed out");
   }
   async startup() {
     await this.recover(true);
     if (!this.options.simulation) {
       // Only initialise an empty disk. Never renumber an existing site's roles on reboot.
-      const file = this.paths.portsConfigPath;
-      const fresh = await fs.stat(file).then(
-        () => false,
-        (e) => {
-          if (e.code === "ENOENT") return true;
-          throw e;
-        },
-      );
-      if (fresh) {
+      // A start that saw too few ports runs on a stand-in, which is no site's choice until somebody changes it.
+      const file = this.paths.portsConfigPath, standIn = file + ".stand-in";
+      const empty = (await kept(file, () => true)) === null;
+      const untouched = async () => !(await read(this.marker, null)) && isDeepStrictEqual(await loadPortsConfig(file), await read(standIn, null));
+      if (empty || (await untouched())) {
         await this.runner.run("udevadm", ["settle", "--timeout=15"]);
         const ids = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
-        if (ids.length >= 3) await savePortsConfig(firstBootPlan(ids, this.zones), file);
+        if (ids.length >= 3) {
+          await savePortsConfig(firstBootPlan(ids, this.zones), file);
+          await forget(standIn);
+        } else if (empty) await write(standIn, defaultPortsConfig());
       }
     }
     const live = await loadPortsConfig(this.paths.portsConfigPath);
     await this.protect(live);
     // A change that was undone by a restart left its own links behind. A missing key must not stop the hotel's internet.
     await this.tunnels(live).catch((error) => console.error("IPsec links could not be set up", (error as Error).message));
+    await this.dial(live).catch((error) => console.error("PPPoE lines could not be started", (error as Error).message));
   }
   private async revert(p: Pending, actor: string, reason: string) {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
     await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched);
     await this.protect(p.previous);
+    await this.settle(p.previous);
     await this.record(actor, reason, [p.id]);
-    await fs.unlink(this.marker);
+    await forget(this.marker);
   }
   async run(raw: unknown) {
     const parsed = command.safeParse(raw);
@@ -424,10 +459,11 @@ export class Gateway {
         if (pending.deadline <= Date.now()) return error("Confirmation window expired.");
         await this.protect(current.config);
         await this.record(actor, "Confirmed", [pending.id]);
-        await fs.unlink(this.marker);
+        await forget(this.marker);
+        await this.remember(actor, current.config, pending.previous).catch((err) => console.error("This version was not kept", (err as Error).message));
         // A saved draft stays available through a revert or timeout.
         if (current.draft && revision(current.draft.plan) === base)
-          await fs.unlink(this.draftPath).catch((err) => console.error("Draft cleanup failed", err));
+          await forget(this.draftPath).catch((err) => console.error("Draft cleanup failed", err));
       }
       return { status: 200, body: await this.state() };
     }
@@ -437,7 +473,7 @@ export class Gateway {
         return error("Another administrator changed the draft. Reload before saving.");
       if (action === "deleteDraft") {
         if (!current.draft) return error("There is no saved draft.");
-        await fs.unlink(this.draftPath);
+        await forget(this.draftPath);
         await this.record(actor, "Draft deleted", [current.draft.id]);
         return { status: 200, body: await this.state() };
       }
@@ -449,6 +485,8 @@ export class Gateway {
     if (issues.length) return error(issues.join(" · "), 400);
     const keys = next.tunnels?.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, keyless = next.tunnels?.find((t) => !keys[t.key]);
     if (keyless) return error(`Enter or create the shared key for ${keyless.name}.`, 400);
+    const dialled = next.ports.filter((p) => p.pppoe), secrets = dialled.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, locked = dialled.find((p) => !secrets[p.pppoe!.key]);
+    if (locked) return error(`Enter the PPPoE password for ${locked.name || "port " + locked.portId.slice(4)}.`, 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
       return error("Physical port inventory changed. Reload the port list.");
     const spare = await this.pair();

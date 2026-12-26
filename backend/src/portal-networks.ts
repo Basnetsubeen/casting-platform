@@ -7,14 +7,15 @@ import type { WifiStore } from "./wifi-store.js";
 import { DEFAULT_PORTAL_SETTINGS, type PortalSettings } from "./wifi.js";
 
 type Pool = { start: string; end: string; lease: number };
-type Net = { subnet?: string; name?: string; internet?: boolean; pool?: Pool };
+type Net = { subnet?: string; name?: string; internet?: boolean; pool?: Pool; signIn?: boolean; dhcp?: boolean; nat?: boolean; off?: boolean; preAuthSites?: string[] };
 type Port = Net & { role: string; interfaceName: string; tags?: (Net & { id: number; service?: string })[] };
-export type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: Pool | null };
+export type GuestNetwork = { id: string; name: string; subnet: string; internet: boolean; pool: Pool | null; signIn: boolean; dhcp: boolean; nat: boolean; off: boolean; preAuthSites: string[] };
 
 /** Every guest network the gateway has, on a port of its own or on a VLAN. */
 export function guestNetworksOf(ports: Port[]): GuestNetwork[] {
   const entry = (id: string, fallback: string, n: Net) =>
-    n.subnet ? [{ id, name: n.name ?? fallback, subnet: n.subnet, internet: !!n.internet, pool: n.pool ? { start: n.pool.start, end: n.pool.end, lease: n.pool.lease } : null }] : [];
+    n.subnet ? [{ id, name: n.name ?? fallback, subnet: n.subnet, internet: !!n.internet, pool: n.pool ? { start: n.pool.start, end: n.pool.end, lease: n.pool.lease } : null,
+      signIn: n.signIn !== false, dhcp: n.dhcp !== false, nat: n.nat !== false, off: !!n.off, preAuthSites: n.preAuthSites ?? [] }] : [];
   return ports.flatMap((p) =>
     p.role === "HOTSPOT"
       ? entry(p.interfaceName, "Guest Wi-Fi", p)
@@ -65,7 +66,7 @@ export async function adoptDesigns(store: WifiStore): Promise<void> {
     names.add(name);
     const methods = (["terms", "room", "code"] as const).filter((m) => (access ? m === access : m === "terms" ? settings.methodTerms : m === "room" ? settings.methodRoom : settings.methodCode));
     const page = await store.createPortal({ name, design });
-    await store.createArea({ name, kind: "OTHER", bindings: [network ? { network, subnet } : { subnet }], portalId: page.id, methods, freePlanId: null, roomPlanIds: settings.roomPlanId ? [settings.roomPlanId] : [], vip: [], rememberDays: 0, landingUrl: null, password: null, secret: randomBytes(32).toString("hex") });
+    await store.createArea({ name, kind: "OTHER", bindings: [network ? { network, subnet } : { subnet }], portalId: page.id, methods, freePlanId: null, roomPlanIds: settings.roomPlanId ? [settings.roomPlanId] : [], vip: [], rememberDays: 0, landingUrl: null, stayOnPage: false, brand: null, password: null, secret: randomBytes(32).toString("hex") });
   }
   await store.savePortalSettings({ networkDesigns: undefined } as object);
 }

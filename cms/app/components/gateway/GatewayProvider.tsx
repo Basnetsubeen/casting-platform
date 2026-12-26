@@ -13,7 +13,7 @@ type Gateway = {
   state?: State; plan?: Plan; error: string; busy: boolean; locked: boolean; dirty: boolean;
   /** Changes a copy of the plan. Nothing reaches the network until it is reviewed and applied. */
   update: (change: (d: Plan) => void) => void;
-  replace: (plan: Plan) => void; load: () => Promise<void>; importFile: (file: File) => Promise<void>;
+  replace: (plan: Plan) => void; load: () => Promise<void>; importFile: (file: File) => Promise<void>; openVersion: (id: string, name: string) => Promise<void>;
 };
 const Context = createContext<Gateway | null>(null);
 export const useGateway = () => useContext(Context)!;
@@ -93,21 +93,23 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
     finally { setBusy(false); }
   }
   // The gateway checks a file before it reaches the screen. It opens as edits, and nothing is applied.
-  const importFile = useCallback(async (file: File) => {
+  const open = useCallback(async (name: string, read: () => Promise<Plan | null>) => {
     if (!token || !state) return;
-    if (unsaved && !confirm("Replace your changes with this file?")) return;
+    if (unsaved && !confirm("Replace your changes with " + name + "?")) return;
     setBusy(true); setFailed("");
     try {
-      const imported: Plan | null = await file.text().then(JSON.parse).catch(() => null);
+      const imported = await read();
       if (!Array.isArray(imported?.ports)) throw Error("This is not a gateway settings file.");
       const result = await api<Preview>(token, GATEWAY, { method: "POST", body: { action: "preview", base: state.base, plan: imported } });
       setPlan(imported); setPreview(result);
-    } catch (e) { setFailed(file.name + " was not opened. " + (e as Error).message); }
+    } catch (e) { setFailed(name[0].toUpperCase() + name.slice(1) + " was not opened. " + (e as Error).message); }
     finally { setBusy(false); }
   }, [token, state, unsaved]);
+  const importFile = useCallback((file: File) => open(file.name, () => file.text().then(JSON.parse).catch(() => null)), [open]);
+  const openVersion = useCallback((id: string, name: string) => open(name, async () => (await api<{ plan: Plan }>(token!, GATEWAY + "/version", { method: "POST", body: { id } })).plan), [open, token]);
 
-  const value = useMemo<Gateway>(() => ({ state, plan, error, busy, locked: busy || !!pending, dirty, update, replace, load, importFile }),
-    [state, plan, error, busy, pending, dirty, update, replace, load, importFile]);
+  const value = useMemo<Gateway>(() => ({ state, plan, error, busy, locked: busy || !!pending, dirty, update, replace, load, importFile, openVersion }),
+    [state, plan, error, busy, pending, dirty, update, replace, load, importFile, openVersion]);
   const left = pending ? Math.max(0, Math.ceil((pending.deadline - now) / 1000)) : 0;
   const ready = !!plan && plan.ports.length >= 3;
 

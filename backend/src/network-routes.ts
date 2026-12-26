@@ -22,7 +22,7 @@ export function registerNetworkRoutes(app: FastifyInstance, networkConfigSocketP
     },
   });
   // Checks that run on the gateway and change nothing. Only the named fields are passed on.
-  const tools = { reach: ["target"], lookup: ["name"], capture: ["portId", "seconds", "address"], "vpn-key": [], "tunnel-key": ["secret"], tables: null, live: null, multicast: null };
+  const tools = { reach: ["target"], lookup: ["name"], capture: ["portId", "seconds", "address"], "vpn-key": [], "tunnel-key": ["secret"], "line-key": ["secret"], versions: null, version: ["id"], tables: null, live: null, multicast: null };
   for (const [tool, fields] of Object.entries(tools))
     app.route({
       method: fields ? "POST" : "GET",

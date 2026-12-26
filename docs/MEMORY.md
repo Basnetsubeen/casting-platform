@@ -2,11 +2,13 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 ## Current state
 
-- PR #38 (`live-operations`) rebuilds the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
+- Branch `any-line` (on top of `linked-services`) adds [PPPoE and automatic internet lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub [a chosen version for each TV model](FLEET.md) and threats per hotel. One hub migration. It needs a new appliance image.
+- Branch `linked-services` adds [switches on each network, and a check that follows a network to its area, page and codes](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), [a brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's whole controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). Migrate hotel databases first. Remote access is off until the hotel sets `FLEET_CONSOLE_ENABLED=1`, and the hub and hotel need the same version. It needs a new appliance image.
+- PR #38 (`live-operations`, merged) rebuilt the first page of both consoles around [causes](CONSOLE.md#overview): the hotel traces faults to a line, switch, version or floor, and [the hub joins them across hotels](FLEET.md#what-is-wrong-across-hotels). It adds a command bar that answers questions, a side panel with the path to each room, and an optional Claude assistant (`ASSISTANT_KEY`), which has never run with a real key. No migration. Update the hub before the hotels.
 - PR #37 (`paired-devices`, merged) added [a spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device), [sound languages](CONSOLE.md#sound-languages) and [passkeys for the hub](FLEET.md#passkeys). Migrate databases first. It needs a new appliance image. The takeover was tried on two containers, never on two real devices.
 - PR #36 (`auto-defence`, merged) added [Review](CONSOLE.md#review): the platform cuts off attackers, holds new devices and unknown staff browsers, repairs casting and hides dead channels, and a person decides. All of it starts off. Migrate hotel databases first, and update the hub before giving hotel staff the new right. It needs a new appliance image.
 - PR #35 (`pro-platform`, merged) added [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films on the room bill](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and backups that carry keys and settings. Migrate hotel databases first. IPsec needs a new appliance image.
@@ -72,6 +74,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Anything new that staff should see in **What happened**, or start an automation with, goes in `backend/src/events.ts` with the permission it needs, and gets its name in `cms/app/lib/events.ts`. A test compares the two.
 - New readings go at the end of `METRICS` in `backend/src/trends.ts`. Its order is the order in the database.
 - `month.ts` must not import `trends.ts`. Whether that loop breaks the start depends on the import order, and no test noticed it.
+- A PPPoE line's `interfaceName` is `pppoeN`, while its cable is still `portN`. Use `portId` for anything about the socket (link, speed, light) and `interfaceName` for addresses, routes and firewall rules.
+- Replies from a line's own address need their own rule before the first line check, or the kernel drops them. `network-config-service/test/auto-lines.sh` covers it.
 - After changing the gateway rules run `network-config-service/test/enterprise.sh`. It checks them on a real kernel in 30 seconds.
 - `portal-service` and `security-service` share `/var/lib/guest-names`. Safe search on guest networks needs that folder in both.
 - After changing guest speed rules run `portal-service/test/shaping.sh`. After changing the firewall run `security-service/test/packets.sh` with each of `fence`, `apps`, `threats`, `tls` and `files`, one at a time. On a Mac set `DOCKER_DEFAULT_PLATFORM=linux/arm64`.
@@ -82,6 +86,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - SSL inspection must stay impossible on guest and TV networks. The service refuses it, not only the console.
 - A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
 - systemd-networkd 252 crashes on `SendOption=43`. Vendor data goes through `SendVendorOption`.
+- A new device that shows fewer than three ports runs on a stand-in layout (`ports.json.stand-in`). It sets itself up on the first start that shows three, unless somebody changed the layout. `network-config-service/test/first-start.sh` covers it.
 - `network-config-service/test/enterprise.sh` and `dhcp-options.sh` check the generated rules against a real kernel in a container. Unit tests alone missed faults there.
 - Packages in a developer's home folder (`~/node_modules`) hide a missing dependency from `tsc`. Only a clean image build or CI shows it.
 - `next build` and `tsc` must not run at the same time in `cms`. The build rewrites types that `tsc` reads.
@@ -121,9 +126,14 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
 - UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
 - systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.
+- Host services save settings with `keep` and read them with `kept` (`src/kept.ts`, the same file in six services). Delete one with `forget`: with a plain delete the save before it comes back, which once undid a confirmed network change.
+- After undoing a network change, save the good settings twice. The copy kept beside them must not be the rejected change.
+- A new route that must never be reached from the hub goes in `mayCross` in `backend/src/fleet/remote.ts`.
+- `tsc` can pass here and fail in the image, because `~/node_modules` hides missing types. Build the image from a clean export before pushing to `image-test/*`.
 
 ## Change log
 
+- 2026-12-26: Linked networks, areas, codes and pages, opened a hotel's controller from the hub, and tested power cuts (`linked-services`).
 - 2026-12-25: Rebuilt the first page of both consoles around causes, with questions, a building view and a side panel (`live-operations`).
 - 2026-12-25: Added Review, automatic holds, approval of new devices and browsers, casting repairs and channel care (`auto-defence`).
 - 2026-12-25: Added incidents, website categories, threat lists, room Wi-Fi passwords, earlier programmes, the emergency message and casting tests.

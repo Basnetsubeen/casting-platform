@@ -23,13 +23,13 @@ describe("networks", () => {
     expect(wans).toEqual(["port1"]);
     expect(networks).toEqual([
       { id: "port2", role: "HOTSPOT", subnet: "10.10.20.0/24" },
-      { id: "vlan30", role: "VLAN_TRUNK", subnet: "10.30.0.0/24" },
-      { id: "port5", role: "CORPORATE", subnet: "10.10.40.0/24" },
+      { id: "vlan30", role: "VLAN_TRUNK", subnet: "10.30.0.0/24", otherDhcp: true },
+      { id: "port5", role: "CORPORATE", subnet: "10.10.40.0/24", otherDhcp: true },
     ]);
   });
   test("older plans without tags use the VLAN number", () => {
     expect(networksOf([{ role: "VLAN_TRUNK", interfaceName: "port3", vlanIds: [31] }]).networks)
-      .toEqual([{ id: "vlan31", role: "VLAN_TRUNK", subnet: "10.10.31.0/24" }]);
+      .toEqual([{ id: "vlan31", role: "VLAN_TRUNK", subnet: "10.10.31.0/24", otherDhcp: true }]);
   });
 });
 

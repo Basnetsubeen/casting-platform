@@ -227,6 +227,8 @@ Measured on one laptop with 5,000 made-up hotels and 538,854 devices: hotel list
 
 ### Floors, rooms and devices
 
+**Hotels → Devices → Models and versions** shows which versions each TV and Chromecast model runs. An administrator picks **Use this version** for a model, and **Not on the chosen version** then lists the devices to update. A device that doesn't report its version is not counted. The hub never updates a TV by itself.
+
 Expand a hotel in the site directory to see its floors and rooms. Choose a room to list its devices with brand, model and firmware. See [automatic device setup](DEVICE_SETUP.md).
 
 ### Hotel brands
@@ -284,6 +286,20 @@ For integration tests, use fresh migrated loopback databases named `fleet_recove
 3. Open **Fleet → Hotels → hotel → Devices**. Choose **Diagnose** first. This returns check counts and categories without raw adapter responses. A completed diagnostic can still report failed checks. For an approved maintenance window, confirm the hotel, room and device ID before choosing **Restart**. It can interrupt the guest. Android TV needs a configured ADB adapter. Only compatible Chromecast firmware accepts the Cast restart request. The hotel verifies the device ID, room and adapter again. A successful restart request means the adapter accepted it. Use diagnostics and a subsequent heartbeat to verify recovery. Room automation endpoints, iPad operating systems and TVs without a restart adapter have no restart action here.
 4. Review **Action history** for the last 50 requests per hotel, including operator, target, times and result. The hub stores accepted requests in `FleetTask` and records authenticated writes and their HTTP status in the account audit log. The property writes a local receipt before execution. Protect both databases and backups. The opt-in inventory includes multicast groups, ports and guide metadata for administrators. Control records also include operator names and change payloads. Define retention and archival appropriate to the site.
 5. Allow one open request per hotel. The appliance polls every 5–7 seconds. A queued request expires after 90 seconds. The hub rechecks the initiating administrator at pickup. After pickup, the result window is two minutes. A lost acknowledgement can leave the result **unconfirmed**. Inspect local history and the current device before manually retrying. The hub does not redeliver a claimed restart. Rotating or revoking the key cancels pending work but cannot undo a command already collected. Set the opt-in flag back to `0` to stop polling. This leaves published content and settings in place.
+
+## Open a hotel's controller from the hub
+
+**Hotels → hotel → Open controller** opens that hotel's own console in a new tab, through the hub. Everything works as at the hotel: networks, sign-in pages, casting, TV and security. A yellow bar names the hotel you are in.
+
+1. Set `FLEET_REMOTE_ENABLED=1` and `FLEET_CONSOLE_ENABLED=1` in the hotel's backend environment. Both are off by default.
+2. Upgrade the hub and the hotel to the same version. The pages come from the hub and the answers from the hotel.
+3. No port opens at the hotel. Its backend asks the hub for work over HTTPS, as it does for reports.
+
+Only administrators and IT technicians can open it, and only for hotels they can see. The hotel applies its own permissions and writes each change to its audit log under the person's hub name. The hub logs it too.
+
+These never cross, and both sides refuse them: staff accounts, passwords and sign-ins, hub settings, and what guests' phones and TVs send. A session ends after 10 minutes without use or after 8 hours. The hub keeps sessions in memory, so restarting it ends them.
+
+Limits: the first page takes a few seconds and later ones feel local. The live preview of a sign-in page stays empty, because that page is only on the hotel's network. If a network change cuts the hotel off, it undoes itself after two minutes.
 
 ## Publish a lineup and sync iPads
 
@@ -381,5 +397,7 @@ Use the administrator-only [Site access](http://localhost:3080/fleet#access) tab
 For recovered sites, filter **Awaiting acknowledgement** and check the last report. **Resend license** preserves the current term. Use **Restore for one year** after expiry. Engineers can view their own device templates and revoke their own grants under [My VPN](http://localhost:3080/fleet#vpn).
 
 ## Security review
+
+**Threats, 24 hours** adds up what each hotel's traffic inspection found and blocked. Until 2026-12-26 the hub kept one five-minute reading in twelve, so older charts show too few. The monthly report leaves threats out for that reason.
 
 [Security](http://localhost:3080/fleet#security) lists reported access anomalies and missing measurements for the signed-in administrator or technician. [Security review and local incident triage](SECURITY_REVIEW.md) covers thresholds, optional local model setup and the boundary between advice and automatic service recovery.

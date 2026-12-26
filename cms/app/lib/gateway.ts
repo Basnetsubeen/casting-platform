@@ -11,6 +11,10 @@ export type Pool = {
 /** Settings a network has whether it owns a port or shares one. */
 export type NetSettings = {
   name?: string; subnet?: string; internet?: boolean; access?: boolean; pool?: Pool;
+  /** Switched off, with its settings kept. */
+  off?: boolean;
+  /** Only ever false: no sign-in page, own addresses kept on the internet lines, no addresses given out. */
+  signIn?: false; nat?: false; dhcp?: false;
   qos?: { downKbps: number; upKbps: number; priorityKbps: number }; preAuthHttps?: string[]; preAuthSites?: string[];
 };
 export type Tag = NetSettings & { id: number; subnet: string; service?: "GUEST" | "LAN" };
@@ -20,6 +24,8 @@ export type Port = NetSettings & {
   bond?: { with: string[]; mode: "LACP" | "BACKUP" };
   uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number; maxJitter?: number; maxLoss?: number };
   staticWan?: { address: string; gateway: string; dns: string[] };
+  /** `key` only names the password, which stays on the gateway. */
+  pppoe?: { user: string; key: string; dns: string[]; vlan?: number; service?: string };
 };
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
 export type Rule = Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
@@ -45,6 +51,8 @@ export type Plan = {
 export type State = {
   sampledAt: number;
   uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
+  /** What the lines without a fixed address have now. `clash` is a hotel network that uses the same addresses. */
+  given?: { id: string; address: string | null; router: string | null; clash: string | null; trouble: "password" | "silent" | null }[];
   /** `ports` is null when the link can’t be read. */
   joined?: { portId: string; mode: "LACP" | "BACKUP"; ports: { portId: string; state: "working" | "waiting" | "not-joined" | "no-link" }[] | null }[];
   draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };
@@ -162,6 +170,41 @@ export function setVlan(d: Plan, id: string, vlan: number) {
   rename(d, id, "vlan" + vlan);
 }
 
+/** Gives a private network a sign-in page. It becomes a guest network, so nothing on it reaches the others any more. */
+export function toGuest(d: Plan, id: string) {
+  const net = networksOf(d).find((n) => n.id === id)!, s = net.settings;
+  if (net.vlan !== undefined) (s as Tag).service = "GUEST"; else (s as Port).role = "HOTSPOT";
+  s.name = net.name; s.internet = true;
+  delete s.access; delete s.signIn;
+  // Guests always ask this gateway for names, or the sign-in page can't open.
+  if (s.pool) delete s.pool.dns;
+}
+const plain = (r: Rule, from: string, to: string) => r.from === from && r.to === to && r.protocol === "any" && !r.sourceList && !r.destinationList;
+/** Whether devices on one network may open connections to another: everything, only some services, or nothing. */
+export function reach(d: Plan, from: string, to: string): "yes" | "some" | "no" {
+  if (decide(d, from, to, { protocol: "any" }).allow) return "yes";
+  return d.rules.some((r) => !r.off && r.action === "accept" && r.from === from && r.to === to) ? "some" : "no";
+}
+/** Allows or stops everything between two networks. Policies for single services stay as they are. */
+export function setReach(d: Plan, from: string, to: string, on: boolean) {
+  d.rules = d.rules.filter((r) => !(plain(r, from, to) && r.action === "accept"));
+  if (!on) return;
+  const first = d.rules.findIndex((r) => r.from === from && r.to === to && r.action === "drop");
+  d.rules.splice(first < 0 ? d.rules.length : first, 0, { name: (nameOf(d, from) + " to " + nameOf(d, to)).slice(0, 60), from, to, protocol: "any", action: "accept" });
+}
+/** Reserved addresses from a spreadsheet or another gateway's export: a name, a MAC and an address on each line, in any order. */
+export function readReserved(text: string) {
+  const list: { name: string; mac: string; address: string }[] = [], bad: string[] = [];
+  for (const line of text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+    const cells = line.split(/[,;\t]/).map((c) => c.trim().replace(/^"|"$/g, ""));
+    const hex = (c: string) => c.replace(/[:.-]/g, "").toLowerCase(), mac = cells.find((c) => /^[0-9a-f]{12}$/.test(hex(c))), ip = cells.find((c) => /^\d{1,3}(\.\d{1,3}){3}$/.test(c));
+    if (mac && ip) list.push({ name: cells.find((c) => c && c !== mac && c !== ip) ?? "", mac: hex(mac).match(/../g)!.join(":"), address: ip });
+    // A line of column names isn't a mistake.
+    else if (list.length || bad.length || !/mac/i.test(line)) bad.push(line);
+  }
+  return { list, bad };
+}
+
 /** Changes what a port is for. The staff, property system and management ports exist once, so choosing one moves it. */
 export function assign(d: Plan, p: Port, role: Role) {
   if (role === p.role) return;
@@ -172,7 +215,7 @@ export function assign(d: Plan, p: Port, role: Role) {
   }
   const holder = ["CORPORATE", "PMS", "MGMT", "PAIR"].includes(role) ? d.ports.find((v) => v.role === role) : undefined;
   if (holder) {
-    const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: id });
+    const move = (v: Port, id: string) => ({ ...v, portId: id, interfaceName: v.pppoe ? "pppoe" + portNumber(id) : id });
     const [a, b] = [p.portId, holder.portId];
     d.ports = d.ports.map((v) => (v === p ? move(holder, a) : v === holder ? move(p, b) : v));
     rename(d, a, b, true);
@@ -190,10 +233,26 @@ export function assign(d: Plan, p: Port, role: Role) {
   for (const w of wans) {
     if (wans.length === 1) delete w.uplink;
     else {
-      w.staticWan ??= { address: "", gateway: "", dns: [""] };
-      w.uplink ??= { target: "", port: 443, tier: 1, weight: 1 };
+      // A public name server that also answers on 443. A new line starts as a backup.
+      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === port ? 2 : 1, weight: 1 };
     }
   }
+}
+
+/** How an internet line gets its address. A PPPoE line has an interface of its own, which the firewall works on. */
+export function setLine(p: Port, how: "dhcp" | "pppoe" | "static") {
+  if (how !== "static") delete p.staticWan; else p.staticWan ??= { address: "", gateway: "", dns: [""] };
+  if (how !== "pppoe") delete p.pppoe; else p.pppoe ??= { user: "", key: "", dns: ["9.9.9.9", "149.112.112.112"] };
+  p.interfaceName = p.pppoe ? "pppoe" + portNumber(p.portId) : p.portId;
+}
+/** What a line has now, or what is wrong with it. */
+export function lineNow(p: Port, given: State["given"]): { text: string; problem?: string } {
+  if (p.staticWan) return { text: p.staticWan.address };
+  const kind = p.pppoe ? "PPPoE" : "Automatic", now = given?.find((v) => v.id === p.portId);
+  if (!now) return { text: kind };
+  if (now.clash) return { text: now.address!, problem: "The provider’s box uses the same addresses as one of the hotel’s networks, so some devices can’t be reached. Change the address range on the box." };
+  if (now.address) return { text: now.address };
+  return { text: kind, problem: now.trouble === "password" ? "The provider refused the username or password." : now.trouble === "silent" ? "Nothing from the provider answers. Check the cable, the modem and the VLAN number." : p.pppoe ? "Not connected yet." : "The provider hasn’t given an address yet." };
 }
 
 export const SERVICES: Record<string, Service> = {

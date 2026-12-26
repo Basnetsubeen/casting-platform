@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import type { CommandRunner } from "./apply.js";
 import { ipsecName, networks, type PortsConfig } from "./types.js";
+import { forget, keep, kept } from "./kept.js";
 
 /** Keys live apart from the plan, which is shown, compared and kept in the history. */
 export const TUNNEL_KEYS = "/etc/network-config-service/tunnel-keys.json";
@@ -9,17 +10,13 @@ export const TUNNEL_KEYS = "/etc/network-config-service/tunnel-keys.json";
 export const TUNNEL_CONF = "/etc/network-config-service/ipsec.conf";
 
 const text = (path: string) => fs.readFile(path, "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
-async function write(path: string, data: string) {
-  await fs.writeFile(path + ".tmp", data, { mode: 0o600, flush: true });
-  await fs.rename(path + ".tmp", path);
-}
-export const TunnelKeys = async (path = TUNNEL_KEYS): Promise<Record<string, string>> => JSON.parse((await text(path)) ?? "{}");
+export const TunnelKeys = async (path = TUNNEL_KEYS): Promise<Record<string, string>> => (await kept(path, (t) => JSON.parse(t) as Record<string, string>)) ?? {};
 
 /** Every key gets an id of its own and is never replaced, so undoing a change brings the old key back too. */
 export async function saveTunnelKey(typed?: string, path = TUNNEL_KEYS): Promise<{ key: string; secret?: string }> {
   const secret = typed ?? randomBytes(32).toString("base64url"), key = randomBytes(16).toString("hex");
   // shortcut: replaced keys stay in this root-only file. Clear them out if hotels change keys often.
-  await write(path, JSON.stringify({ ...(await TunnelKeys(path)), [key]: secret }));
+  await keep(path, JSON.stringify({ ...(await TunnelKeys(path)), [key]: secret }));
   return typed ? { key } : { key, secret };
 }
 
@@ -70,8 +67,8 @@ export function swanctl(config: PortsConfig, keys: Record<string, string>): stri
 export async function writeTunnels(config: PortsConfig, conf = TUNNEL_CONF, keys = TUNNEL_KEYS): Promise<boolean> {
   const want = swanctl(config, config.tunnels?.length ? await TunnelKeys(keys) : {});
   if ((await text(conf)) === want) return false;
-  if (want === null) await fs.unlink(conf);
-  else await write(conf, want);
+  if (want === null) await forget(conf);
+  else await keep(conf, want);
   return true;
 }
 

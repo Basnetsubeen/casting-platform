@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import AuthGate from "../components/AuthGate";
 import AccountMenu from "../components/AccountMenu";
 import UsersPanel from "../components/UsersPanel";
 import AuditPanel from "../components/AuditPanel";
+import { leaveRemote, remote } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { Dashboard, type Client } from "./Dashboard";
 import { SiteConsole } from "./Site";
@@ -55,6 +56,8 @@ function Console() {
 }
 
 export default function FleetPage() {
+  useEffect(() => { if (remote) leaveRemote(null); }, []);
+  if (remote) return null;
   return (
     <AuthGate fleet>
       <Console />

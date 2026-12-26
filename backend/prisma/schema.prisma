@@ -516,6 +516,8 @@ model WifiCode {
   note        String?
   /// Set on codes made by room-and-surname sign-in; revoked at checkout.
   roomNumber  String?
+  /// Different devices that may ever use a shared code. Null means no limit.
+  maxUses     Int?
   /// Areas the code works in. Empty means everywhere.
   areaIds     String[]     @default([])
   createdBy   String
@@ -861,6 +863,14 @@ model FleetUnit {
 model FleetStandard {
   unitId    String   @id
   settings  Json
+  updatedBy String
+  updatedAt DateTime
+}
+
+/// The version administrators want a TV or Chromecast model to run, by maker and model as hotels report them.
+model FleetFirmware {
+  model     String   @id
+  version   String
   updatedBy String
   updatedAt DateTime
 }

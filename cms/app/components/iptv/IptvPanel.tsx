@@ -158,7 +158,7 @@ export default function IptvPanel() {
   const current = lineup?.interfaceName ?? "";
   // The probe can only join on an interface with an IPv4 address: WAN, CORPORATE, IPTV and the TV VLANs. Never guest ones.
   const options = [
-    ...ports.filter((p) => p.role === "WAN" || p.role === "CORPORATE" || p.role === "IPTV").map((p) => p.interfaceName),
+    ...ports.filter((p) => p.role === "WAN" || p.role === "CORPORATE" || p.role === "IPTV").map((p) => p.portId),
     ...ports.filter((p) => p.role === "VLAN_TRUNK").flatMap((p) => [...p.vlanIds].sort((a, b) => a - b).map((id) => `vlan${id}`)),
   ];
   const missing = current && !options.includes(current);

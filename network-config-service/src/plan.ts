@@ -69,6 +69,7 @@ const qos = z
   .strict()
   .optional();
 const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
+const switches = { off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
 const portNumber = z.number().int().min(1).max(65535);
 const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
 const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
@@ -89,7 +90,7 @@ const schema = z
         z
           .object({
             portId: id,
-            interfaceName: id,
+            interfaceName: z.string().regex(/^(port|pppoe)[1-6]$/),
             role: z.enum(PORT_ROLES),
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
@@ -111,7 +112,7 @@ const schema = z
             name: label.optional(),
             tags: z
               .array(
-                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...preAuth }).strict(),
+                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...switches, ...preAuth }).strict(),
               )
               .max(64)
               .optional(),
@@ -119,9 +120,20 @@ const schema = z
               .object({ address: net, gateway: ip, dns: z.array(ip).min(1).max(3) })
               .strict()
               .optional(),
+            pppoe: z
+              .object({
+                user: z.string().regex(/^[\x21-\x7e]{1,128}$/, "Enter the PPPoE username from the provider").refine((v) => !/["'\\]/.test(v), "Quotes and backslashes can’t be used in the PPPoE username"),
+                key: z.string().regex(/^[a-f0-9]{32}$/, "Enter the PPPoE password"),
+                dns: z.array(ip).min(1).max(3),
+                vlan: vid.optional(),
+                service: z.string().regex(/^[A-Za-z0-9 ._-]{1,64}$/, "Use letters, numbers and spaces for the PPPoE service name").optional(),
+              })
+              .strict()
+              .optional(),
             pool,
             internet: z.boolean().optional(),
             access: z.boolean().optional(),
+            ...switches,
           })
           .strict(),
       )
@@ -336,11 +348,11 @@ export function checkPlan(c: PortsConfig): string[] {
       role = p.role;
     once(name);
     const reject = (msg: string) => errors.push(name + " · " + msg);
-    if (p.interfaceName !== name) reject("Invalid interface");
+    if (p.interfaceName !== (p.pppoe ? "pppoe" + name.slice(4) : name)) reject("Invalid interface");
     if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
     if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
-    if (role === "WAN" && wans.length > 1 && (!p.staticWan || !p.uplink))
-      reject("Set static addressing and a TCP health target for each WAN");
+    if (role === "WAN" && wans.length > 1 && !p.uplink) reject("Set an address to check for each internet line");
+    if (p.pppoe && p.staticWan) reject("Use either PPPoE or a fixed address");
     const trunk = role === "VLAN_TRUNK";
     if (p.bond && !trunk) reject("Only a port used for Shared (VLANs) can be joined with others");
     for (const other of p.bond?.with ?? []) {
@@ -357,16 +369,20 @@ export function checkPlan(c: PortsConfig): string[] {
       reject("Check VLAN tagging");
     if (
       !!p.subnet !== access ||
-      (role !== "WAN" && p.staticWan) ||
+      (role !== "WAN" && (p.staticWan || p.pppoe)) ||
       ((p.preAuthHttps || p.preAuthSites) && role !== "HOTSPOT") ||
       (p.pool && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.internet !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
-      (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role))
+      (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role)) ||
+      ((p.nat !== undefined || p.dhcp !== undefined) && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
+      (p.off !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT", "PMS"].includes(role)) ||
+      (p.signIn !== undefined && role !== "HOTSPOT")
     )
       reject("Incompatible settings for " + role);
+    if (p.off && role === "CORPORATE") reject("The staff network can’t be turned off. It is the way back in");
     for (const id of p.vlanIds) once("VLAN " + id);
     for (const t of p.tags ?? [])
-      if (t.service !== "GUEST" && (t.qos || t.preAuthHttps || t.preAuthSites)) reject("VLAN " + t.id + " · Sign-in settings need a guest network");
+      if (t.service !== "GUEST" && (t.qos || t.preAuthHttps || t.preAuthSites || t.signIn !== undefined)) reject("VLAN " + t.id + " · Sign-in settings need a guest network");
       else if (t.service === "GUEST" && t.access) reject("VLAN " + t.id + " · Access points can’t ask from a guest network");
     const guestSubnets = [role === "HOTSPOT" ? p.subnet : undefined, ...(p.tags ?? []).filter((t) => t.service === "GUEST").map((t) => t.subnet)];
     for (const cidr of [p.subnet, p.staticWan?.address, ...(p.tags ?? []).map((t) => t.subnet), role === "MGMT" ? MANAGEMENT_SUBNET : undefined]) {
@@ -410,7 +426,7 @@ export function checkPlan(c: PortsConfig): string[] {
     }
   }
   for (const wan of wans) {
-    if (!wan.uplink || !wan.staticWan) continue;
+    if (!wan.uplink) continue;
     const { target } = wan.uplink;
     const addr = range(target + "/32");
     if (
@@ -570,6 +586,7 @@ export function checkPlan(c: PortsConfig): string[] {
     const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
     once("source address for " + n.from + " on " + n.wan);
     if (!find(n.from)) fail("Choose an inside network");
+    else if (!find(n.from)!.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
     const problem = publicAddress(n.address, wans.find((w) => w.portId === n.wan));
     if (problem) fail(problem);
   }

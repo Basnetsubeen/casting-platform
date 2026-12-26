@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
-import { appVersion, propertyName } from "../../lib/cms-config";
+import { appVersion, leaveRemote, propertyName, remote } from "../../lib/cms-config";
 import { mayLeave } from "../../lib/leave";
 import { allowed, find, hrefOf, pagesFor, type Page, type Product } from "../../lib/products";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -17,6 +17,15 @@ import { LiveProvider } from "./Live";
 import LookPanel from "./Look";
 import { Bell, Services } from "./Top";
 
+/** Says whose controller this is, on every page, so nobody changes the wrong hotel. */
+function RemoteBar({ token }: { token: string | null }) {
+  const [ended, setEnded] = useState(false);
+  useEffect(() => { const end = () => setEnded(true); window.addEventListener("remote-ended", end); return () => window.removeEventListener("remote-ended", end); }, []);
+  return <div className="cx-remote" role={ended ? "alert" : undefined}>
+    <span>{ended ? <>The connection to <strong>{remote!.hotel}</strong> has ended.</> : <>You are managing <strong>{remote!.hotel}</strong> from the hub.</>}</span>
+    {ended && <button type="button" className="btn btn-sm" onClick={() => leaveRemote(null, "/fleet/open?hotel=" + remote!.hotelId)}>Connect again</button>}
+    <button type="button" className="btn btn-sm" onClick={() => { if (mayLeave()) leaveRemote(token); }}>Back to the hub</button></div>;
+}
 function Clock() {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
@@ -85,8 +94,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     e.stopPropagation();
   }}>
     <a className="cx-skip" href="#content">Skip to content</a>
+    {remote && <RemoteBar token={token} />}
     <header className="cx-top">
-      <Link href="/" className="cx-brand"><Building2 size={26} aria-hidden /><span><strong>{propertyName}</strong><small>Controller {appVersion}</small></span></Link>
+      <Link href="/" className="cx-brand"><Building2 size={26} aria-hidden /><span><strong>{propertyName}</strong><small>{remote ? "Managed from the hub" : "Controller " + appVersion}</small></span></Link>
       <Suspense><Ask /></Suspense>
       <Services />
       <div className="cx-meta"><Clock /><Suspense><Bell watch={token && can("system.view") ? token : null} waiting={waiting} /></Suspense><AccountMenu /></div>

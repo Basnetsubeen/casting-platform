@@ -17,6 +17,7 @@ import {
 import { parseLeases, parseNeigh, parseTcClassStats } from "./parsers.js";
 import type { CommandRunner } from "./runner.js";
 import { GUEST_SUBNET, IFB, type AllowEntry, type GuestNet, type PortRoleEntry } from "./types.js";
+import { keep, kept } from "./kept.js";
 
 export interface EnforcerPaths {
   nftPath: string;
@@ -39,7 +40,7 @@ export interface EnforcerLike {
   readonly guestSubnet?: string;
   readonly guestSubnets?: string[];
   readonly ready?: boolean;
-  apply(entries: AllowEntry[]): Promise<void>;
+  apply(entries: AllowEntry[], blocked?: string[]): Promise<void>;
   counters(): Promise<DeviceCounters[]>;
   lookup(ip: string): Promise<string | null>;
   /** Guest-subnet IP a MAC holds now, for devices the hotel lets through without signing in. */
@@ -63,6 +64,8 @@ export class Enforcer implements EnforcerLike {
   }
   /** Shaped devices, by IP (a tc class belongs to an address). */
   private shaped = new Map<string, AllowEntry>();
+  /** Devices staff blocked. Only networks without sign-in need the list. */
+  private blocked: string[] = [];
   private firstApplyDone = false;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -95,11 +98,11 @@ export class Enforcer implements EnforcerLike {
       // Then put back the last list so a restart doesn't cut off guests with time left; the
       // backend's next push (within a minute) corrects anything that ended meanwhile.
       // Missing or unreadable (cut short by a power loss) means nothing to restore.
-      const saved = await fs
-        .readFile(this.savedPath, "utf8")
-        .then((t) => JSON.parse(t) as AllowEntry[])
-        .catch((): AllowEntry[] => []);
-      if (Array.isArray(saved) && saved.length)
+      const text = await kept(this.savedPath, (t) => JSON.parse(t) as AllowEntry[] | { entries: AllowEntry[]; blocked: string[] }).catch(() => null);
+      // Older versions saved the list alone.
+      const saved = Array.isArray(text) ? text : (text?.entries ?? []);
+      this.blocked = Array.isArray(text) ? [] : (text?.blocked ?? []);
+      if (saved.length || this.blocked.length)
         await this.enforce(
           saved.filter((e) => this.network(e.ip)),
           false,
@@ -107,8 +110,11 @@ export class Enforcer implements EnforcerLike {
     });
   }
 
-  apply(entries: AllowEntry[]): Promise<void> {
-    return this.serial(() => this.enforce(entries, true));
+  apply(entries: AllowEntry[], blocked: string[] = []): Promise<void> {
+    return this.serial(() => {
+      this.blocked = blocked;
+      return this.enforce(entries, true);
+    });
   }
 
   /** `confirmed`: the list came from the backend (not restored from disk). */
@@ -160,9 +166,7 @@ export class Enforcer implements EnforcerLike {
     const admitted = entries.filter((e) => this.shaped.has(e.ip));
     if (failed.length || admitted.length !== open.length) await this.loadNft(net, admitted);
     if (confirmed && !failed.length) this.firstApplyDone = true;
-    // Temp file then rename, so a power loss leaves the old list or the new one, never half.
-    await fs.writeFile(`${this.savedPath}.tmp`, JSON.stringify(admitted));
-    await fs.rename(`${this.savedPath}.tmp`, this.savedPath);
+    await keep(this.savedPath, JSON.stringify({ entries: admitted, blocked: this.blocked }));
     // Retry failed clients on the next reconciliation.
     if (failed.length) throw new Error(`Speed shaping failed for ${failed.join(", ")}`);
   }
@@ -244,7 +248,7 @@ export class Enforcer implements EnforcerLike {
   }
 
   private loadNft(net: GuestNet[], entries: AllowEntry[]): Promise<void> {
-    return this.nft(this.paths.nftPath, nftRuleset(net, entries));
+    return this.nft(this.paths.nftPath, nftRuleset(net, entries, this.blocked));
   }
 
   private async nft(file: string, rules: string): Promise<void> {

@@ -3,7 +3,8 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { PortConfig } from "./types.js";
 
-export type Link = PortConfig & Required<Pick<PortConfig, "uplink" | "staticWan">>;
+/** `from` is the line's own address now, and `via` its router. A PPPoE line has no router. */
+export type Link = PortConfig & Required<Pick<PortConfig, "uplink">> & { from: string; via: string | null };
 export type Sample = number | null | "down";
 export type Probe = (ports: Link[]) => Promise<Sample[]>;
 
@@ -46,9 +47,9 @@ export class Sampler {
   sample: Probe = async (ports) => {
     if (this.pending) throw Error("Concurrent WAN sampling");
     const child = this.child ?? this.start();
-    const request = ports.map(({ interfaceName, staticWan, uplink }) => [
+    const request = ports.map(({ interfaceName, from, uplink }) => [
       interfaceName,
-      staticWan.address.split("/")[0],
+      from,
       uplink.target,
       uplink.port,
     ]);

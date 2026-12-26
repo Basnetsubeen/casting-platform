@@ -1,5 +1,3 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import tls from "node:tls";
 import { z } from "zod";
 import type { CastQuality } from "./cast-quality.js";
@@ -7,6 +5,7 @@ import { castTest, type TestResult } from "./cast-test.js";
 import { activeApp, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
 import type { DeviceStore } from "./store.js";
 import type { Device } from "./types.js";
+import { keep, kept } from "./kept.js";
 
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 22:00");
 const level = z.number().int().min(0).max(100);
@@ -130,16 +129,13 @@ export class CastLive {
   private now = () => (this.opts.now ?? Date.now)();
 
   async load() {
-    const text = await fs.readFile(this.file, "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
-    if (text) this.data = saved.parse(JSON.parse(text));
+    this.data = (await kept(this.file, (t) => saved.parse(JSON.parse(t)))) ?? this.data;
   }
   /** One at a time, because each goes through the same new file. */
   save() {
     this.dirty = false;
     const job = this.writing.then(async () => {
-      await fs.mkdir(path.dirname(this.file), { recursive: true });
-      await fs.writeFile(this.file + ".new", JSON.stringify(this.data), { mode: 0o600 });
-      await fs.rename(this.file + ".new", this.file);
+      await keep(this.file, JSON.stringify(this.data));
     });
     this.writing = job.catch(() => { this.dirty = true; });
     return job;

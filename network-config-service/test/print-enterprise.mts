@@ -58,5 +58,5 @@ mkdirSync(join(out, "network"), { recursive: true });
 writeFileSync(join(out, "rules.nft"), generateNftablesRuleset(c, zones));
 for (const f of generateNetworkdFiles(c, zones)) writeFileSync(join(out, "network", f.filename), f.content);
 for (const [name, healthy] of [["both", ["port1", "port4"]], ["one", ["port1"]]] as const)
-  writeFileSync(join(out, "lines-" + name), lineRules([...healthy]).map((r) => "ip -4 rule add " + r.join(" ") + " proto 196\n").join(""));
+  writeFileSync(join(out, "lines-" + name), lineRules([...healthy], c.ports.flatMap((p) => (p.staticWan ? [{ id: p.portId, from: p.staticWan.address.split("/")[0] }] : []))).map((r) => "ip -4 rule add " + r.join(" ") + " proto 196\n").join(""));
 writeFileSync(join(out, "keys"), `LAPTOP=${laptop.privateKey}\nLAPTOP_PUB=${laptop.publicKey}\nGW=${gateway.privateKey}\nGW_PUB=${gateway.publicKey}\n`);

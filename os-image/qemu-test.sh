@@ -33,19 +33,23 @@ if [ -w /dev/kvm ]; then ACCEL=(-accel kvm -cpu host -smp 2); else ACCEL=(-accel
 # GUEST_TAP (needs root) puts this machine on the guest port, so the break-in checks can run too.
 if [[ -n "${GUEST_TAP:-}" ]]; then GUEST_NET="tap,id=net1,ifname=$GUEST_TAP,script=no,downscript=no"; else GUEST_NET=user,id=net1,restrict=on; fi
 
-echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
-qemu-system-x86_64 \
+STAFF_PORT=()
+start_machine() { qemu-system-x86_64 \
   -m "${QEMU_MEMORY:-2048}" "${ACCEL[@]}" \
   -drive file="$IMG",format=raw,if=virtio \
   -netdev user,id=net0,hostfwd=tcp::"$SSH_PORT"-:22 \
   -device virtio-net-pci,netdev=net0 \
   -netdev "$GUEST_NET" \
   -device virtio-net-pci,netdev=net1 \
+  "${STAFF_PORT[@]}" \
   -serial file:"$SERIAL_LOG" \
   -display none \
   -monitor tcp:127.0.0.1:4444,server,nowait \
   -daemonize \
   -pidfile /tmp/os-image-qemu.pid
+}
+echo "==> Booting $IMG under QEMU (serial log: $SERIAL_LOG)"
+start_machine
 
 # NOTE: this image's kernel is not configured to mirror console output to
 # ttyS0 (confirmed during investigation — the serial log stays empty through
@@ -577,6 +581,29 @@ check_backend_to_daemon "after daemon restart"
 restart_over_ssh() { ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true; }
 # Holds F12 on the emulated keyboard, which the reset button code reads like the button.
 hold_button() { (exec 3<>/dev/tcp/127.0.0.1/4444; echo "sendkey f12 $1" >&3; sleep 1); sleep $(($1 / 1000)); }
+# What a machine nobody can reach wrote down: its ports and its log. The host needs sudo and loop devices.
+read_disk() {
+  local at part loop files; at=$(mktemp -d)
+  kill "$(cat /tmp/os-image-qemu.pid)" || true; machine_off
+  loop=$(sudo losetup -fP --show "$IMG") || { tail -c 1500 "$SERIAL_LOG"; return 0; }
+  for part in "$loop"p*; do
+    sudo mount -o ro "$part" "$at" 2>/dev/null || continue
+    # What this machine changed is in a folder of the persistence partition.
+    files=$(sudo find "$at" -maxdepth 4 -path '*/etc/network-config-service' 2>/dev/null | head -1)
+    if [ -n "$files" ]; then
+      files=${files%/etc/network-config-service}
+      sudo ls -la "$files/etc/network-config-service" "$files/etc/systemd/network"; sudo cat "$files/etc/network-config-service/ports.json"
+      sudo journalctl -D "$files/var/log/journal" -b --no-pager -o short-monotonic | grep -E "renamed from|virtio_net|network-config|systemd-networkd|sshd|udev" | head -150
+      echo "The start before it, at its end:"; sudo journalctl -D "$files/var/log/journal" -b -1 --no-pager -u network-config-service | tail -15
+    fi
+    sudo umount "$at"
+  done
+  sudo losetup -d "$loop" || true
+}
+machine_off() { local i pid; pid=$(cat /tmp/os-image-qemu.pid 2>/dev/null) || return 0; for i in $(seq 120); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done; echo "FAIL: the machine never went off" >&2; exit 1; }
+# Killing the emulator loses everything the machine hadn't written to its disk yet, like pulling the plug.
+pull_the_plug() { kill -9 "$(cat /tmp/os-image-qemu.pid)"; machine_off; sleep 2; start_machine; }
+shut_down_and_start() { ssh "${SSH_OPTS[@]}" root@localhost "poweroff" || true; machine_off; sleep 2; start_machine; }
 reboot_and_wait_for_new_boot() {
   local pre post i
   pre=$(ssh "${SSH_OPTS[@]}" root@localhost "cat /proc/sys/kernel/random/boot_id")
@@ -609,7 +636,8 @@ echo "==> Checking the status light service, console port, management page and r
 DS_SOCK=/run/device-status/status.sock
 DEV=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
 code() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@"; }
-for i in $(seq 24); do curl -sf --unix-socket /run/device-status/status.sock http://x/health >/dev/null && break; sleep 5; done
+# It answers before its first look at the ports.
+for i in $(seq 24); do curl -sf --unix-socket /run/device-status/status.sock http://x/status | grep -q '"id":"port1"' && break; sleep 5; done
 [ "$(stat -c %a:%u /run/device-status/status.sock)" = 600:0 ] && curl -s --unix-socket /run/device-status/status.sock http://x/status | grep -q '"id":"port1"' && echo service
 ip addr add 10.254.254.1/32 dev lo; [ "$(code http://10.254.254.1/)" = 200 ] && [ "$(code http://127.0.0.1/)" = 403 ] && echo page; ip addr del 10.254.254.1/32 dev lo
 for i in $(seq 12); do [ "$(pgrep -fc device-status/dist/console.js)" -ge 2 ] && break; sleep 5; done
@@ -650,7 +678,7 @@ EOF
 # always the last ruleset that passed `nft -c` — early at boot, independent of the daemon. This
 # proves it end to end: corrupt the persisted config, reboot, and require that the firewall is
 # up while the daemon demonstrably cannot start.
-echo "==> Checking the firewall survives the daemon failing at boot (corrupt ports.json, reboot)"
+echo "==> Checking the firewall survives the daemon failing at boot (both copies of ports.json corrupt, reboot)"
 NFT_ENABLED=$(ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-enabled nftables.service" 2>/dev/null || true)
 if [[ "$NFT_ENABLED" == "enabled" ]]; then
   echo "PASS: nftables.service is enabled"
@@ -658,7 +686,10 @@ else
   echo "FAIL: nftables.service is not enabled ('$NFT_ENABLED'), so nothing loads the firewall if the daemon fails" >&2
   exit 1
 fi
-ssh "${SSH_OPTS[@]}" root@localhost "echo 'this is not json' > /etc/network-config-service/ports.json" \
+# A service that is still starting would save good settings over the damage.
+ssh "${SSH_OPTS[@]}" root@localhost "for i in \$(seq 36); do curl -sf --unix-socket $NCS_SOCK http://localhost/health >/dev/null && exit 0; sleep 5; done; exit 1" \
+  || { echo "FAIL: network-config-service did not answer after the factory reset" >&2; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost "for f in ports.json ports.json.old; do echo 'this is not json' > /etc/network-config-service/\$f; done" \
   || { echo "FAIL: could not corrupt ports.json" >&2; exit 1; }
 reboot_and_wait_for_new_boot
 # Wait until the daemon has demonstrably failed and restarted at least twice.
@@ -685,5 +716,76 @@ else
   echo "$FAILOPEN_RULESET" >&2
   exit 1
 fi
+
+# Last, because it turns this machine into a new device: three ports, first settings, and management on the staff port.
+# It starts with two ports first, as when a port is slow to appear, and that must not decide how it is set up.
+echo "==> Starting once more as a new device with three ports"
+PLAN=$(ssh "${SSH_OPTS[@]}" root@localhost "rm -f /etc/network-config-service/ports.json*; systemctl reset-failed network-config-service; systemctl restart network-config-service
+  for i in \$(seq 30); do [ -s /etc/network-config-service/ports.json ] && break; sleep 1; done; sleep 2; cat /etc/network-config-service/ports.json; poweroff" || true)
+echo "$PLAN" | grep -q '"port6"' \
+  || { echo "FAIL: a new device with two ports did not start on the usual layout" >&2; exit 1; }
+machine_off
+STAFF_PORT=(-netdev user,id=net2,restrict=on,net=10.10.40.0/24,host=10.10.40.2,dns=10.10.40.3,dhcpstart=10.10.40.15,hostfwd=tcp:127.0.0.1:2223-10.10.40.1:22 -device virtio-net-pci,netdev=net2
+  -device i6300esb)
+SSH_OPTS[3]=2223
+start_machine
+for i in $(seq 1 72); do ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null && break; [ "$i" -lt 72 ] || { echo "FAIL: a new device with three ports can't be managed on its staff port" >&2; read_disk >&2 || true; exit 1; }; sleep 5; done
+echo "PASS: a new device with three ports sets itself up, with management on the staff port"
+
+echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
+power() {
+  local out
+  # Programs print harmless warnings beside the answer, so only the answer itself is compared.
+  out=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 - $1" < "$REPO_ROOT/os-image/tests/power-cut.py" 2>/tmp/power-cut.err || true)
+  [ "$(echo $out)" = "$2" ] && return 0
+  echo "FAIL: $3. The check answered: $out" >&2
+  tail -n 20 /tmp/power-cut.err >&2
+  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u network-config-service -u security-service --no-pager -l | tail -40; ls -la /etc/network-config-service /var/lib/security-service" >&2 || true
+  exit 1
+}
+WHOLE="network security database whole"
+power save saved "the settings could not be saved"
+reboot_and_wait_for_new_boot pull_the_plug
+power check "$WHOLE" "settings were lost when the power was cut right after a save"
+echo "PASS: the power was cut the moment a change was confirmed, and network, security and database came back as saved"
+power trial waiting "an unconfirmed change could not be started"
+reboot_and_wait_for_new_boot pull_the_plug
+power check "$WHOLE" "settings were wrong after a power cut in the middle of a network change"
+echo "PASS: a power cut in the middle of an unconfirmed change brings back the confirmed settings"
+reboot_and_wait_for_new_boot shut_down_and_start
+power check "$WHOLE" "settings were lost by a planned shutdown"
+echo "PASS: a planned shutdown and start keeps everything"
+power damage repaired "a damaged settings file was not repaired"
+echo "PASS: a settings file emptied by a failing disk comes back from the save before it"
+
+echo "==> Checking a frozen or crashed device brings itself back, and staff are told"
+STOPS="curl -s -m 5 --unix-socket /run/device-status/status.sock http://localhost/history | grep -o 'Stopped without warning' | wc -l"
+stops() {
+  local n i
+  for i in $(seq 1 24); do n=$(ssh "${SSH_OPTS[@]}" root@localhost "$STOPS" 2>/dev/null | tr -d ' ' || true); [ "$n" = "$1" ] && return 0; sleep 5; done
+  echo "FAIL: the device should have noticed $1 stops nobody asked for, and noticed ${n:-none}" >&2
+  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u device-status --no-pager | tail -60; cat /var/lib/device-status/state.json | head -c 1500" >&2 || true
+  exit 1
+}
+stops 2
+echo "PASS: both power cuts were noticed, and the planned shutdown was not taken for one"
+ssh "${SSH_OPTS[@]}" root@localhost "for i in \$(seq 1 20); do grep -qx active /sys/class/watchdog/watchdog0/state && exit 0; sleep 2; done; ls /sys/class/watchdog; systemctl show -p RuntimeWatchdogUSec; exit 1" \
+  || { echo "FAIL: the board's own timer is not running, so a frozen device would stay frozen" >&2; exit 1; }
+echo "PASS: the board's own timer is running and would restart a frozen device"
+crash() { ssh -o ServerAliveInterval=2 -o ServerAliveCountMax=3 "${SSH_OPTS[@]}" root@localhost "sync; echo c > /proc/sysrq-trigger" || true; }
+reboot_and_wait_for_new_boot crash
+power check "$WHOLE" "settings were lost when the system crashed"
+stops 3
+echo "PASS: a crashed system restarted by itself with every setting"
+
+echo "==> Checking the PPPoE service can dial from inside its sandbox"
+ssh "${SSH_OPTS[@]}" root@localhost 'mkdir -p /etc/ppp/peers
+printf "%s\n" "plugin pppoe.so" nic-port2 "ifname pppoe2" "user \"test\"" "password \"test\"" hide-password noauth noipdefault nodefaultroute noipv6 "mtu 1492" "mru 1492" persist "maxfail 0" "holdoff 5" > /etc/ppp/peers/hotel-2
+systemctl start hotel-pppoe@2; found=1
+for i in $(seq 1 45); do journalctl -b -u hotel-pppoe@2 --no-pager | grep -q "Timeout waiting for PADO" && { found=0; break; }; sleep 2; done
+[ $found = 0 ] || journalctl -b -u hotel-pppoe@2 --no-pager | tail -20
+systemctl stop hotel-pppoe@2; rm -f /etc/ppp/peers/hotel-2; exit $found' \
+  || { echo "FAIL: the PPPoE service could not call a provider" >&2; exit 1; }
+echo "PASS: the PPPoE service called for a provider, and nobody answered"
 
 echo "==> ALL CHECKS PASSED"

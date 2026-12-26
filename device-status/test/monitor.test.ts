@@ -51,6 +51,38 @@ describe("device monitor", () => {
     expect(JSON.stringify(s)).not.toMatch(/10\.10\.|02:00:00/);
   });
 
+  test("says when the power went or the device froze, and stays quiet about a restart someone asked for", async () => {
+    const boot = (id: string, up: number) => Promise.all([put("proc/sys/kernel/random/boot_id", id + "\n"), put("proc/uptime", up + " 1\n")]);
+    const again = async (off: number) => { now += off; await report(); m = make(); await m.start(); return m.status().problems.find((p) => p.id === "stopped"); };
+    await boot("one", 90_000); await again(0);
+    // The service restarting on its own is nothing.
+    expect(await again(60_000)).toBeUndefined();
+    await boot("two", 60);
+    const cut = await again(13 * 60_000);
+    expect(cut).toMatchObject({ level: "attention" });
+    expect(m.status().stopped).toMatchObject({ minutes: 12, froze: false });
+    expect(m.history().some((h) => h.text.includes("off for up to 12 min"))).toBe(true);
+    await later(61 * 60_000);
+    expect(m.status().problems).toEqual([]);
+    await m.goodbye(); await boot("three", 60);
+    const before = m.history().length;
+    expect(await again(5 * 60_000)).toBeUndefined();
+    expect(m.history().slice(0, m.history().length - before).some((h) => h.text.includes("off for"))).toBe(false);
+    await boot("four", 60); await put("sys/class/watchdog/watchdog0/bootstatus", "32\n"); await put("sys/class/watchdog/watchdog0/identity", "iTCO_wdt\n");
+    expect((await again(5 * 60_000))!.what).toContain("froze");
+    expect(m.status().watchdog).toBe(true);
+  });
+
+  test("notes a planned stop even while another save is still on its way to a slow disk", async () => {
+    const saved = async () => JSON.parse(await readFile(join(root, "state/state.json"), "utf8")).alive;
+    await put("proc/sys/kernel/random/boot_id", "one\n"); m = make(); await m.start();
+    for (let i = 0; i < 20; i++) {
+      m = make(); await m.start();
+      await Promise.all([m.restart(), m.goodbye()]);
+      expect(await saved()).toMatchObject({ boot: "one", asked: true });
+    }
+  });
+
   test("remembers which ports had a cable, across a restart, and keeps a timeline", async () => {
     m = make();
     await link("port3", false);

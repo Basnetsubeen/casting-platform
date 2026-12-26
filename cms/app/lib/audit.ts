@@ -13,9 +13,11 @@ const NAMES: [RegExp, string][] = [
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
   [/^\/network\/gateway\/lines$/, "Tested an internet line, or changed its nightly test"],
   [/^\/fleet\/alert-rules\/[^/]+\/test$/, "Sent a test alert"], [/^\/fleet\/alert-rules\/[^/]+\/delete$/, "Deleted an alert rule"], [/^\/fleet\/alert-rules/, "Saved an alert rule"],
+  [/^\/fleet\/firmware$/, "Chose the version a TV or Chromecast model should run"],
   [/^\/fleet\/standards\/all$/, "Changed the standards for every hotel"], [/^\/fleet\/standards\//, "Changed the standards for a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units\/[^/]+\/delete$/, "Deleted a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/units\/[^/]+$/, "Renamed or moved a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units$/, "Added a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/move$/, "Moved hotels in the organisation"],
+  [/^\/hub-console$/, "Opened this controller from the hub"], [/^\/fleet\/hotels\/([^/]+)\/console$/, "Opened the controller of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/rotate$/, "Replaced the reporting key of $1"], [/^\/fleet\/hotels\/([^/]+)\/revoke$/, "Revoked the reporting key of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/brand$/, "Changed where $1 belongs"], [/^\/fleet\/hotels$/, "Registered a hotel"],
   [/^\/meeting-rooms\/([^/]+)$/, "Changed whether $1 is a meeting room"], [/^\/admin\/films/, "+ a film"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
@@ -29,7 +31,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/dm\/devices\/[^/]+\/actions\/([^/?]+)/, "Ran “$1” on a device"], [/^\/dm\/devices\/[^/]+\/diagnostics/, "Checked a device"], [/^\/dm\/devices\/[^/]+\/refresh/, "Refreshed a device"], [/^\/dm\/devices\/bulk/, "Ran an action on several devices"],
   [/^\/dm\/equipment\/[^/]+\/check/, "Checked a switch or access point"], [/^\/dm\/equipment/, "+ a switch or access point"],
   [/^\/dm\/devices/, "+ a device"], [/^\/dm\/discover/, "Searched for Chromecasts"], [/^\/dm\/setup\/expected/, "+ a device before arrival"], [/^\/dm\/setup\/arrivals\/[^/]+\/assign/, "Gave a new device a room"], [/^\/dm\/setup\/arrivals\/[^/]+\/ignore/, "Ignored a new device"], [/^\/dm\/setup\/check/, "Checked for new devices"], [/^\/dm\/setup/, "Changed the device networks"],
-  [/^\/network\/gateway\/pair/, "Paired, switched or removed the spare device"], [/^\/network\/gateway\/reach/, "Tested a network address"], [/^\/network\/gateway\/lookup/, "Looked up a name"], [/^\/network\/gateway\/tunnel-key/, "Saved an IPsec key"], [/^\/network\/gateway\/capture/, "Captured network traffic"], [/^\/network\/gateway\/vpn-key/, "Created a VPN key"], [/^\/network\/gateway$/, "Applied or checked gateway settings"], [/^\/network\/ports\/([^/]+)/, "Changed port $1"],
+  [/^\/network\/gateway\/pair/, "Paired, switched or removed the spare device"], [/^\/network\/gateway\/reach/, "Tested a network address"], [/^\/network\/gateway\/lookup/, "Looked up a name"], [/^\/network\/gateway\/version/, "Opened a saved version of the network"], [/^\/network\/gateway\/line-key/, "Entered an internet line's password"], [/^\/network\/gateway\/tunnel-key/, "Saved an IPsec key"], [/^\/network\/gateway\/capture/, "Captured network traffic"], [/^\/network\/gateway\/vpn-key/, "Created a VPN key"], [/^\/network\/gateway$/, "Applied or checked gateway settings"], [/^\/network\/ports\/([^/]+)/, "Changed port $1"],
   [/^\/security\/isolate$/, "Isolated a device"], [/^\/security\/isolate\//, "Released a device"], [/^\/security\/incidents\//, "Closed or reopened a security incident"], [/^\/security\/habits\//, "Made a device’s behaviour be learned again"], [/^\/security\/held\//, "Allowed a name that was blocked automatically"], [/^\/security\/policy/, "Changed the security settings"], [/^\/security\/rules\/update/, "Updated the threat rules"], [/^\/security\/certificate$/, "Made a new inspection certificate"],
   [/^\/security\/log-export\/test$/, "Tested the log export"], [/^\/security\/log-export$/, "Changed the log export"], [/^\/ops\/protection\/unblock/, "Unblocked an address"],
   [/^\/ops\/availability/, "Changed the availability targets"], [/^\/reports\/[^/]+\/send/, "Emailed a report"], [/^\/reports/, "+ a scheduled report"], [/^\/meetings/, "+ an event"], [/^\/wifi\/access/, "Changed Wi-Fi keys and device access"], [/^\/wifi\/plans/, "+ a Wi-Fi plan"], [/^\/wifi\/codes\/[^/]+\/extend/, "Extended an access code"], [/^\/wifi\/codes\/[^/]+\/revoke/, "Cancelled an access code"], [/^\/wifi\/codes/, "Created access codes"], [/^\/wifi\/allowed-devices/, "+ an allowed device"], [/^\/wifi\/sessions\/[^/]+\/disconnect/, "Signed a guest device out"], [/^\/wifi\/sessions/, "Changed a guest device’s speed"], [/^\/wifi\/device-rules\/clear/, "Removed limits from guest devices"], [/^\/wifi\/device-rules/, "Limited or blocked guest devices"], [/^\/wifi\/fair-use/, "Changed the Wi-Fi busy hours"], [/^\/wifi\/assets/, "Uploaded a sign-in page picture"], [/^\/wifi\/areas\/[^/]+\/password/, "Changed an area’s Wi-Fi password"], [/^\/wifi\/areas/, "+ a service area"], [/^\/wifi\/portals/, "+ a sign-in page"], [/^\/wifi\/promos/, "+ a Wi-Fi promotion"], [/^\/wifi\/charges\/[^/]+\/done/, "Marked a room charge as billed"], [/^\/wifi\/charges\/[^/]+\/cancel/, "Cancelled a room charge"], [/^\/wifi\/charges\/[^/]+\/send/, "Sent a room charge again"],
@@ -46,8 +48,11 @@ const NAMES: [RegExp, string][] = [
 ];
 
 /** One plain sentence for a line of the audit log. Undefined when the request has no name yet. */
-export function describeChange(method: string, route: string, target: string | null) {
+export function describeChange(method: string, route: string, target: string | null): string | undefined {
   const path = (target ?? route).split("?")[0].replace(/^\/api/, "");
+  // Done in a hotel's own console, through the hub.
+  const there = path.match(/^\/fleet\/hotels\/([^/]+)\/console\/(.+)$/);
+  if (there) return there[2] === "close" ? "Closed the controller of " + there[1] : (describeChange(method, "/api/" + there[2], null) ?? "Changed something") + ", at " + there[1];
   for (const [match, name] of NAMES) {
     const m = path.match(match);
     if (m) return name.replace(/^\+/, VERB[method] ?? "Changed").replace("$1", () => text(m[1] ?? ""));

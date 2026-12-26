@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import { dayOf } from "./cast-live.js";
 import { mapLimit } from "./net.js";
 import { inside, isPrivate } from "./setup.js";
 import { openSnmp, SnmpRefused, type Snmp, type SnmpTarget } from "./snmp.js";
+import { keep, kept } from "./kept.js";
 
 /**
  * Switches, access points and other network equipment, read over SNMP.
@@ -119,17 +118,13 @@ export class Equipment {
   constructor(private readonly file: string, private readonly deps: EquipmentDeps) { this.open = deps.open ?? ((to) => openSnmp(to)); this.now = deps.now ?? Date.now; }
 
   async load() {
-    try {
-      const { items = [], days = {}, events = [] } = JSON.parse(await fs.readFile(this.file, "utf8")) as Partial<Saved>;
-      this.data = { items, days, events };
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const { items = [], days = {}, events = [] } = (await kept(this.file, (t) => JSON.parse(t) as Partial<Saved>)) ?? {};
+    this.data = { items, days, events };
   }
   /** It holds passwords, so only the service itself may read it. */
   save(): Promise<unknown> {
     return (this.writing = this.writing.catch(() => undefined).then(async () => {
-      await fs.mkdir(path.dirname(this.file), { recursive: true });
-      await fs.writeFile(this.file + ".new", JSON.stringify(this.data), { mode: 0o600 });
-      await fs.rename(this.file + ".new", this.file);
+      await keep(this.file, JSON.stringify(this.data));
     }));
   }
   start() { let turn = 0; const run = () => { this.busy ??= this.poll().then(() => (++turn % 10 ? undefined : this.save())).then(() => undefined, () => undefined).finally(() => { this.busy = undefined; }); }; run(); this.timer = setInterval(run, EVERY); this.timer.unref(); }
