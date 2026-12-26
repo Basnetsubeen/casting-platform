@@ -28,7 +28,11 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
   const asked = status.standard, one = view === "apps" && network ? asked?.[network.role === "HOTSPOT" ? "guests" : "hotel"] : null;
   const checking = status.policy.threats !== "off" || (asked && asked.threats !== "off");
   const age = status.rules.updated && Date.now() - status.rules.updated;
-  const issue = status.state !== "running" || !checking ? null
+  const issue = status.state !== "running" ? null
+    : status.traffic?.failed ? `${status.traffic.failed} rules rejected. Check the engine log and the last policy change.`
+    : status.reloadUnconfirmed ? "The engine has not confirmed the new policy. Check the reload result."
+    : !checking ? null
+    : status.traffic?.loaded === 0 ? "No rules loaded by the engine. Check the live policy."
     : !status.rules.count || !status.rules.updated || age == null ? "Threat rules or their update time are missing. Check the update connection."
     : age < -60_000 ? "The update time is in the future. Check the appliance clock."
     : age > 48 * 3_600_000 ? "Threat rules are over 48 hours old. Check updates before relying on inspection." : null;
@@ -52,7 +56,8 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
         <p className="muted" style={{ fontSize: 13 }}>{policy.depth === "start" ? "Nearly every threat shows at the start. This keeps large downloads and video fast." : "Finds threats deep inside long downloads. It needs much more processor time, so watch the speed on busy evenings."}</p>
         <Choice label="If inspection stops working" value={policy.onFailure} options={[["continue", "Keep internet on"], ["stop", "Cut internet"]]} onChange={(onFailure) => edit({ onFailure })} />
         <dl className={s.facts}>
-          <div><dt>Signatures in use</dt><dd>{status.rules.count ? status.rules.count.toLocaleString() : "None yet"}</dd></div>
+          <div><dt>Engine rules loaded</dt><dd>{status.traffic?.loaded?.toLocaleString() ?? "Unknown"}</dd></div>
+          <div><dt>Threat signatures on disk</dt><dd>{status.rules.count ? status.rules.count.toLocaleString() : "None yet"}</dd></div>
           <div><dt>Set to block</dt><dd>{status.rules.count ? status.rules.blocking.toLocaleString() : "None yet"}</dd></div>
           <div><dt>Rules updated</dt><dd>{status.rules.updated ? time(status.rules.updated) : "Never"}</dd></div>
           <div><dt>Traffic inspected</dt><dd>{status.traffic?.mbps == null ? "Not measured" : status.traffic.mbps + " Mbps"}</dd></div>

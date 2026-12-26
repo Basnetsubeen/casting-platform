@@ -104,11 +104,22 @@ function fixture() {
     failures,
     c,
     manager,
+    drift: (from: string, to: string) => { table = table.replace(from, to); },
     loseRoute: () => {
       table = "";
     },
   };
 }
+it("repairs wrong WAN gateways and weights without rewriting a healthy path", async () => {
+  const {tick, drift, writes} = fixture();
+  await tick();
+  drift("192.0.2.1", "192.0.2.19");
+  await tick();
+  drift("weight 3", "weight 2");
+  await tick();
+  await tick();
+  expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});
 it("weights paths, repairs route loss, damps flapping and removes its default on rollback", async () => {
   const { writes, tick, failures, manager, loseRoute } = fixture();
   const both = ["port1", "port4"];

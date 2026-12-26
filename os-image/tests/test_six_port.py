@@ -24,7 +24,23 @@ class GatewayFixture(unittest.TestCase):
         self.assertEqual([p["uplink"]["weight"] for p in plan["ports"] if "uplink" in p], [2, 1])
         self.assertEqual(plan["routes"][0]["portId"], "port5")
         guests = [p for p in plan["ports"] if p["role"] == "HOTSPOT"]
-        self.assertEqual([p["subnet"] for p in guests], [d["subnet"] for d in test["DESIGNS"]])
-        self.assertEqual([d["access"] for d in test["DESIGNS"]], ["terms", "code"])
+        records = {"wifi/plans": [dict(test["FREE"], id="free")], "wifi/areas": [], "wifi/portals": []}
+
+        def api(method, route, data=None):
+            if method == "GET":
+                return records[route]
+            self.assertEqual(method, "POST")
+            row = dict(data, id=str(len(records[route]) + 1))
+            records[route].append(row)
+            return row
+
+        test["portals"](api, create=True)
+        test["portals"](api)
+        areas = records["wifi/areas"]
+        self.assertEqual([p["subnet"] for p in guests], [a["bindings"][0]["subnet"] for a in areas])
+        self.assertEqual([a["bindings"][0]["network"] for a in areas], ["port2", "port6"])
+        self.assertEqual([a["methods"] for a in areas], [["terms"], ["code"]])
+        self.assertEqual([a["freePlanId"] for a in areas], ["free", None])
+        self.assertEqual([a["portalId"] for a in areas], [p["id"] for p in records["wifi/portals"]])
         with patch.dict("os.environ", {"AURORA_QA_SIX_PORT": "0"}), self.assertRaises(SystemExit):
             test["main"]("setup")

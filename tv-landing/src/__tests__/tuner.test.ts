@@ -129,6 +129,48 @@ describe("hls tuner", () => {
   };
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = ""; });
 
+  it("requires presentation on video, ignores superseded frames and exempts radio", async () => {
+    const callbacks: Array<() => void> = [];
+    const proto = HTMLVideoElement.prototype;
+    const saved = Object.getOwnPropertyDescriptor(proto,"requestVideoFrameCallback");
+    Object.defineProperty(proto,"requestVideoFrameCallback",{configurable:true,value:(cb:()=>void)=>callbacks.push(cb)});
+    try {
+      const {t,seen}=setup(async id=>({url:"/watch",kind:id==="radio"?"RADIO" as const:"TV" as const,traceId:id}));
+      for (const id of ["first","next","radio"]) {
+        t.tune(id);
+        await vi.advanceTimersByTimeAsync(10);
+        document.querySelector("video")!.dispatchEvent(new Event("playing"));
+        if(id==="next") {
+          callbacks[0]();
+          expect(seen).toEqual([]);
+          callbacks[1]();
+        }
+      }
+      expect(seen).toEqual([{type:"playing",source:"next",traceId:"next"},{type:"playing",source:"radio",traceId:"radio"}]);
+      t.stop();
+    } finally {
+      if(saved) Object.defineProperty(proto,"requestVideoFrameCallback",saved);
+      else Reflect.deleteProperty(proto,"requestVideoFrameCallback");
+    }
+  });
+
+  it("still requires a picture after the one unmeasured startup retry", async () => {
+    const frames: Array<() => void> = [];
+    const fetchTicket = vi.fn().mockResolvedValueOnce({url:"/one",kind:"TV",traceId:"video",recovery:true}).mockResolvedValue({url:"/two"});
+    const {t,seen}=setup(fetchTicket);
+    t.tune("live");
+    const v=document.querySelector("video")!;
+    Object.defineProperty(v, "requestVideoFrameCallback", {value:(cb:()=>void)=>frames.push(cb)});
+    await vi.advanceTimersByTimeAsync(20);
+    v.dispatchEvent(new Event("playing"));
+    await vi.advanceTimersByTimeAsync(5100);
+    v.dispatchEvent(new Event("playing"));
+    frames[0]();
+    expect(seen).toEqual([]);
+    frames[1]();
+    expect(seen).toEqual([{type:"playing",source:"live",traceId:"video",retried:true}]);
+    t.stop();
+  });
   it("refreshes a silent TV startup once and preserves its receipt", async () => {
     const fetchTicket = vi.fn(async () => ({url:"http://b/live/x/index.m3u8",traceId:"receipt",recovery:true}));
     const { t, seen } = setup(fetchTicket);

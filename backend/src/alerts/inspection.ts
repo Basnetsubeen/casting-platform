@@ -17,6 +17,16 @@ export function effectiveThreats(input: unknown) {
 
 export function ruleProblem(input: unknown, now: number) {
   const mode = effectiveThreats(input);
+  const engine = z.object({
+    reloadUnconfirmed: z.boolean().optional(),
+    traffic: z.object({ loaded: z.number().int().nonnegative(), failed: z.number().int().nonnegative() }).nullish(),
+  }).safeParse(input);
+  if (engine.success) {
+    const { reloadUnconfirmed, traffic } = engine.data;
+    if (traffic?.failed) return "rejected";
+    if (reloadUnconfirmed) return "reload";
+    if (mode && mode !== "off" && traffic?.loaded === 0) return "empty";
+  }
   if (!mode || mode === "off") return;
   const parsed = report.safeParse(input);
   if (!parsed.success) return "missing";
@@ -27,6 +37,9 @@ export function ruleProblem(input: unknown, now: number) {
 }
 
 export const ruleAdvice = {
+  rejected: "The inspection engine rejected rules. Check the engine log and the last policy change.",
+  reload: "The engine has not confirmed the new policy. Check the live reload result.",
+  empty: "Threat checking is enabled but the engine reports no loaded rules.",
   missing: "Threat rules are missing or their update time is unknown.",
   clock: "The threat rule timestamp is in the future. Check the appliance clock.",
   stale: "Threat rules have not refreshed in over 48 hours.",

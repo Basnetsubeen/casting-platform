@@ -45,6 +45,17 @@ describe("gateway report", () => {
     expect(made).toMatchObject({uplinks:[],wanCheck:"stale",ruleCheck:"stale",inspection:{threats:"block"}});
     expect(keys(site("a",made))).toEqual(expect.arrayContaining(["wan-check","rule-check"]));
   });
+  it.each([
+    ["empty", { traffic: { loaded: 0, failed: 0 } }],
+    ["reload", { reloadUnconfirmed: true }],
+    ["rejected", { traffic: { loaded: 150, failed: 2 }, reloadUnconfirmed: true }],
+  ] as const)("diagnoses %s even with a fresh rules download", async (problem, engine) => {
+    const made = await gatewaySample(async s => s === "security" ?
+      { ...security, rules: { count: 152, updated: now }, ...engine } : read(s), () => now);
+    const report = gateway.parse(made);
+    expect(report.ruleCheck).toBe(problem);
+    expect(keys(site("a", report))).toContain("rule-check");
+  });
   it("still reports when one service is down, and says nothing when the device can't tell", async () => {
     const without = (name: string) => gatewaySample(async (s) => { if (s === name) throw Error("down"); return read(s); });
     expect(await without("security")).toMatchObject({ inspection: null });

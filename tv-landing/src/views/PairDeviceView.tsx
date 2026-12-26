@@ -21,6 +21,7 @@ type Connected = {
   expiresAt?: string;
   websiteUrl?: string | null;
   recovery?: boolean;
+  discoveryReceipt?: boolean;
   device: string;
 };
 
@@ -108,6 +109,7 @@ export function PairDeviceView() {
       if (remaining <= 0) return expire();
       expiryTimer = window.setTimeout(checkExpiry, Math.min(remaining, 2_000_000_000));
     }
+    let delivered = false;
     async function discover() {
       if (ended || pending || document.hidden) return;
       const request = pending = new AbortController();
@@ -126,6 +128,17 @@ export function PairDeviceView() {
         if (pending !== request) return;
         if (mapping?.roomNumber !== session.roomNumber || mapping?.chromecastIp !== session.chromecastIp)
           return expire();
+        if (session.discoveryReceipt && !delivered) {
+          const receipt = await fetch(API_BASE + "/api/sessions/" + encodeURIComponent(session.guestSessionId) + "/discovered", {
+            method: "POST", cache: "no-store", redirect: "error", signal: request.signal,
+            headers: { Authorization: "Bearer " + session.proxyToken, "x-guest-device-id": session.device, "Content-Type": "application/json" },
+            body: JSON.stringify({ roomNumber: mapping.roomNumber, chromecastIp: mapping.chromecastIp, retried: attempt > 0 }),
+          });
+          if (pending !== request) return;
+          if ([401, 403, 410].includes(receipt.status)) return expire();
+          if (!receipt.ok) throw Error();
+          delivered = true;
+        }
         setCheck("ready");
         attempt = 0;
         // Stagger checks after a property-wide reconnect. Never repeat a pairing POST.
@@ -240,7 +253,7 @@ export function PairDeviceView() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomNumber: room, pairingCode: code, guestDeviceId }),
+          body: JSON.stringify({ roomNumber: room, pairingCode: code, guestDeviceId, discoveryReceipt: !skipDiscoveryEffective || undefined }),
         },
         PAIR_TIMEOUT_MS,
       );

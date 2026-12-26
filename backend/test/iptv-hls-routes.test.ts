@@ -80,7 +80,8 @@ it("confirms a recovered tune only on one matching player receipt, bound to addr
   const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="iptv");
   hls.start.mockResolvedValueOnce("down");
   const watch=()=>app.inject({method:"POST",url:"/api/iptv/watch?measure=1",remoteAddress:TV_IP,payload:{channelId:"c1"}});
-  const { traceId, recovery }= (await watch()).json();
+  const { traceId, recovery, kind }= (await watch()).json();
+  expect(kind).toBe("TV");
   expect(recovery).toBe(true);
   const cancel=(remoteAddress:string)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
     payload:{event:"cancelled",channelId:"c1",source:"primary",traceId}});

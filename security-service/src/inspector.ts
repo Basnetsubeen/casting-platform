@@ -104,6 +104,7 @@ export class Inspector {
   private startedAt = 0;
   private active = false;
   /** Set while the engine loads changed rules: when it was asked, and the rules it had. */
+  private missedReload: { from: string; retried: boolean } | null = null;
   private reload: { at: number; from: string } | null = null;
   private lastTry = 0;
   private revived = 0;
@@ -196,7 +197,7 @@ export class Inspector {
         if (this.active || await this.engineUp())
           await this.must("systemctl", ["stop", UNIT], 60_000);
         this.active = false;
-        this.stats = this.reload = null;
+        this.stats = this.reload = this.missedReload = null;
       } else {
         await this.engine();
         if (opens) await this.opener.start(this.networks, this.policy.tls);
@@ -250,7 +251,7 @@ export class Inspector {
     if (running && !this.active) this.startedAt = this.opts.now();
     this.active = true;
     if (!running || changed.includes("suricata.yaml") || changed.includes("env")) {
-      this.stats = this.reload = null;
+      this.stats = this.reload = this.missedReload = null;
       this.startedAt = this.opts.now();
       // systemd counts these restarts as crashes and would refuse the sixth within five minutes.
       await this.runner.run("systemctl", ["reset-failed", UNIT]);
@@ -258,6 +259,7 @@ export class Inspector {
       this.startedAt = this.opts.now();
     } else if (rules.length) {
       // The engine answers at once and loads in the background. Its reports say which rules it uses.
+      this.missedReload = null;
       this.reload = { at: this.opts.now(), from: this.stats?.version ?? "" };
       await this.must("systemctl", ["reload", UNIT], 30_000);
     }
@@ -536,6 +538,14 @@ export class Inspector {
         if (this.enforce) { await this.firewall(); await this.save(); }
         if (locks(this.policy.safeSearch) && now - this.lookedUp > HOUR) { this.lookedUp = now; await this.safeSearch.apply(this.policy.safeSearch); }
       }
+      // Retry a missed acknowledgement once, only with a live, reporting engine.
+      const missed = this.missedReload;
+      if (missed && !missed.retried && !this.reload && !this.pending && this.status().state === "running") {
+        missed.retried = true;
+        this.reload = { at: now, from: missed.from };
+        console.warn("Security engine did not confirm policy. Retrying the live reload once.");
+        await this.must("systemctl", ["reload", UNIT], 30_000);
+      }
       if (this.holds.expire()) await this.save();
     });
     // Traffic is measured by country too, but nobody waits for that list.
@@ -617,7 +627,7 @@ export class Inspector {
 
   /** The engine closed its connection. systemd restarts it, so it has the usual time to come back. */
   engineGone() {
-    this.stats = this.reload = null;
+    this.stats = this.reload = this.missedReload = null;
     this.startedAt = this.opts.now();
   }
 
@@ -632,12 +642,14 @@ export class Inspector {
       const seconds = old ? (at - old.at) / 1000 : 0;
       this.stats = { at, packets: decoder.pkts, bytes: decoder.bytes, blocked: ips?.blocked ?? 0,
         version: detect?.engines[0]?.last_reload ?? "",
-        loaded: detect?.engines[0]?.rules_loaded ?? 0, failed: detect?.engines[0]?.rules_failed ?? 0,
+        loaded: detect?.engines[0]?.rules_loaded ?? 0, failed: detect?.engines.reduce((n, engine) => n + engine.rules_failed, 0) ?? 0,
         mbps: old && seconds > 0 && decoder.bytes >= old.bytes ? Math.round(((decoder.bytes - old.bytes) * 8) / seconds / 10_000) / 100 : null };
-      if (this.reload && this.stats.version !== this.reload.from) this.reload = null;
-      else if (this.reload && at - this.reload.at > START_LIMIT) {
+      const pending = this.reload ?? this.missedReload;
+      if (pending && this.stats.version && this.stats.version !== pending.from && !this.stats.failed) {
+        this.reload = this.missedReload = null;
+      } else if (this.reload && at - this.reload.at > START_LIMIT) {
+        this.missedReload ??= { from: this.reload.from, retried: false };
         this.reload = null;
-        this.error = "The engine did not load the new rules. The previous rules are still in use.";
       }
       return;
     }
@@ -771,7 +783,9 @@ export class Inspector {
     const reporting = !!this.stats && now - this.stats.at < REPORT_GAP;
     const state = !this.on ? "off" : reporting ? "running" : this.stats ? "down" : this.pending || now - this.startedAt < START_LIMIT ? "starting" : "down";
     return {
-      state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload, error: this.error,
+      state: state as "off" | "starting" | "running" | "down", applying: this.pending > 0 || !!this.reload,
+      reloadUnconfirmed: !!this.missedReload,
+      error: this.error ?? (this.missedReload ? "The engine has not confirmed the new rules." : null),
       policy, standard, networks: this.networks.map(({ inner, ...n }) => ({ ...n, mayOpen: mayOpen(n), mayApprove: approvable(n), mayHold: holdable({ inner, ...n }) })), catalog: CATALOG.map(({ id, name, group, note }) => ({ id, name, group, note })),
       categories: CATEGORIES.map(({ id, name, note }) => ({ id, name, note })), fileTypes: FILE_TYPES.map(({ id, name, note }) => ({ id, name, note })),
       traffic: reporting ? this.stats : null, rules,

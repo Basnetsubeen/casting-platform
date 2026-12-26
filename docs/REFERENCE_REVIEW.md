@@ -38,3 +38,16 @@ A disposable PostgreSQL fixture exercised 2,000 hotels, 40,000 service checks an
 The Linux headend test used generated multicast on two private interfaces. It exercised service discovery, programme data, channel continuity, feed loss and restart. The browser test matched a local TV playback receipt to the hotel monitor. A separate MFA-enabled fleet used generated timeouts and confirmed retries for two test properties. No external staff email was sent.
 
 The fleet API compiler exited with status 137 during simultaneous startup. The new Docker targets compile the fleet API and console when building their images. Both HTTP endpoints were ready after four seconds and five seconds in two consecutive local recreations. The disposable database stayed running between tests.
+
+## Aurora 1.4.0 acceptance criteria
+
+These changes follow the workflows sampled above. The sources below describe product capabilities and APIs. They provide comparison points, without establishing comparative performance.
+
+| Workflow | What the operator should expect | Remaining field check |
+| --- | --- | --- |
+| Inspection status on the security dashboard | [Suricata live reload](https://docs.suricata.io/en/latest/rule-management/rule-reload.html) allows rule changes without stopping packet processing. Aurora now checks the running engine after a change, retries a missed confirmation once and surfaces rejected rules separately. | Compare production traffic counters and campaign-specific rule coverage with the approved policy. A changed reload time alone cannot attest to every rule. |
+| Link health and gateway inventory | [Fortinet performance SLA](https://docs.fortinet.com/document/fortigate/latest/administration-guide/943037/monitoring-performance-sla) uses measured path health. Aurora also compares the active default route against the expected interfaces, gateways and traffic weights. | Check independent carrier incidents and real application continuity. Changing public IP can interrupt a transport session. |
+| Pairing and checkout | [Nonius Interactive TV](https://noniussolutions.com/en-us/interactive-tv/) describes guest casting and checkout cleanup. Aurora's updated web client acknowledges the actual room mapping returned to the phone. A mismatched receiver or expired stay cannot complete that check. | Test receiver discovery, playback and teardown on Cast and AirPlay hardware. A client receipt is diagnostic evidence only. |
+| Headend and TV status | The TV player uses [video frame callbacks](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback) where supported. A measured HLS TV tune needs both playback and a frame submitted to the compositor. | Test black frames, panel output and audible radio on representative televisions. A decoded black frame can still satisfy the callback. |
+
+For a mixed-version estate, upgrade Fleet before sites, then refresh the guest pairing and TV web apps. Older Fleet servers receive compatible rule statuses. Older pairing clients retain proxy-level confirmation. Radio and older HLS players continue to use the playback event. Compare like clients when investigating score changes after rollout.

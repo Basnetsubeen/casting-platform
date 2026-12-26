@@ -55,6 +55,19 @@ export async function leases(runner: CommandRunner, ports: PortConfig[]): Promis
   }));
 }
 const keyOf = (healthy: Link[], lines: Link[]) => healthy.map((p) => p.portId).join() + "/" + lines.map((p) => p.portId + " " + p.from).join();
+// iproute2 prints one line per nexthop for ECMP and may omit weight on a single route.
+// Match each gateway to its device, even when the kernel reorders equivalent hops.
+export function matchesDefault(current: string, active: Pick<Link, "interfaceName" | "via" | "uplink">[]) {
+  if (!active.length) return !current;
+  if (!/\bmetric 42\b/.test(current) || (current.match(/\bdefault\b/g) ?? []).length !== 1) return false;
+  const parts = current.split(/\bnexthop\b/);
+  const hops = parts.length === 1 ? parts : parts.slice(1);
+  return hops.length === active.length && active.every((p) => hops.some((hop) =>
+    /\bdev (\S+)/.exec(hop)?.[1] === p.interfaceName &&
+    (/\bvia (\S+)/.exec(hop)?.[1] ?? null) === p.via &&
+    (active.length === 1 || Number(/\bweight (\d+)/.exec(hop)?.[1] ?? 1) === p.uplink.weight)
+  ));
+}
 // Called inside the same serialization boundary as gateway changes and rollback.
 export class Uplinks {
   private fingerprint = "";
@@ -131,6 +144,8 @@ export class Uplinks {
       this.best = null;
       this.applied = "";
       this.fingerprint = next;
+      this.given.clear();
+      this.givenAt = -Infinity;
       this.cleaned = false;
     }
     const ip = (...args: string[]) => this.runner.run("ip", ["-4", "route", ...args]);
@@ -196,7 +211,7 @@ export class Uplinks {
     const changed = key !== this.applied;
     let repair = false;
     // Do not queue an ip process between consecutive confirmation probes.
-    const settling = measured.some((r) => (r.healthy ? r.failures === 1 : r.successes > 0));
+    const settling = measured.some((r) => (r.healthy ? r.failures === 1 : r.successes > 0 && r.successes < 3));
     // Connections already on a line over its limit may finish there.
     const lines = ports.filter((p) => healthy.includes(p) || answering.includes(p));
     if (!changed && !settling && performance.now() >= this.auditAt) {
@@ -206,13 +221,7 @@ export class Uplinks {
       for (const [chain, mark] of this.chains)
         if ((/ct mark set (0x\w+)/.exec((await this.runner.run("nft", ["list", "chain", "inet", "hotelgw", chain])).stdout)?.[1] ?? "") !== mark) this.chains.delete(chain);
       const current = (await ip("show", "default", "proto", protocol)).stdout.trim();
-      const devices: string[] = current.match(/\bdev \S+/g) ?? [];
-      repair =
-        active.length === 0
-          ? !!current
-          : !/\bmetric 42\b/.test(current) ||
-            devices.length !== active.length ||
-            !active.every((p) => devices.includes("dev " + p.interfaceName));
+      repair = !matchesDefault(current, active);
       if (!repair) this.auditAt = performance.now() + this.auditInterval;
     }
     if (changed || repair) {

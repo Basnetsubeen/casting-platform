@@ -67,6 +67,23 @@ describe("applying a policy", () => {
     now += 120_000; await inspector.onEvent(stats("second"));
     expect(inspector.status()).toMatchObject({ applying: false, error: expect.stringMatching(/new rules/) });
   });
+  test("retries a missing rule reload once and waits for a fresh clean engine report", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle(); await inspector.onEvent(stats());
+    await inspector.setPolicy({ networks: { port2: { mode: "block", apps: ["tiktok"], sites: [] } } });
+    await inspector.idle();
+    calls = [];
+    for (let i=0;i<3;i++) {
+      now += 100_000;
+      await inspector.onEvent(stats());
+      await inspector.tick();
+      expect(inspector.status().reloadUnconfirmed).toBe(true);
+    }
+    expect([ran("restart security-engine"), ran("reload security-engine")]).toEqual([0,1]);
+    await inspector.onEvent(stats("next").replace('"rules_failed":0', '"rules_failed":1'));
+    expect(inspector.status().reloadUnconfirmed).toBe(true);
+    await inspector.onEvent(stats("next"));
+    expect(inspector.status()).toMatchObject({reloadUnconfirmed:false, error:null});
+  });
   test("rules the engine rejects never replace the working ones", async () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle();
     const live = path.join(dir, "engine/apps.rules"), before = readFileSync(live, "utf8");

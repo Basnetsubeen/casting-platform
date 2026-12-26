@@ -23,11 +23,19 @@ it("sends the room and retries only discovery after a transient failure", async 
   const api = vi.fn().mockResolvedValueOnce(json(packet)).mockRejectedValueOnce(Error()).mockResolvedValueOnce(json(packet));
   vi.stubGlobal("fetch", api);
   await pair();
-  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ roomNumber: "204", pairingCode: "1234", guestDeviceId: "mobile" });
+  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ roomNumber: "204", pairingCode: "1234", guestDeviceId: "mobile", discoveryReceipt: true });
   expect(screen.getByText(/Finding your TV/)).toBeTruthy();
   await advance(1600);
   expect(screen.getByText("Ready to cast")).toBeTruthy();
   expect(api.mock.calls.filter(c => c[1]?.method === "POST")).toHaveLength(1);
+});
+it("confirms a matched discovery once and honours checkout between lookup and receipt", async () => {
+  const api = vi.fn().mockResolvedValueOnce(json({...packet, discoveryReceipt:true}))
+    .mockResolvedValueOnce(json(packet)).mockResolvedValueOnce(new Response(null,{status:401}));
+  vi.stubGlobal("fetch", api);
+  await pair();
+  expect(api.mock.calls[2][0]).toContain("/sessions/demo/discovered");
+  expect(screen.queryByText("Ready to cast")).toBeNull();
 });
 it("does not claim success for a different room", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json(packet)).mockResolvedValueOnce(json({ ...packet, roomNumber: "205" })));

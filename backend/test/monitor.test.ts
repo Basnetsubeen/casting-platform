@@ -229,6 +229,10 @@ it("reports traffic inspection without naming devices, and never calls it health
     for (const patch of [{count:0},{updated:null},{updated:Date.now()+180000},{updated:Date.now()-49*3600000}]) {
       expect((await sample({rules:{...rules,...patch}})).services[0].state).toBe("warning");
     }
+    expect((await sample({rules,traffic:{loaded:16000,failed:1}})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:0,failed:0}})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},reloadUnconfirmed:true})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},reloadUnconfirmed:false})).services[0].state).toBe("up");
     expect((await sample({standard:{threats:"off"}})).services[0].state).toBe("up");
     expect((await sample({ state: "down" })).services[0].state).toBe("down");
   } finally { server.closeAllConnections(); server.close(); }

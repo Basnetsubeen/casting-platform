@@ -24,7 +24,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
   }));
   app.experience = new Experience();
   const post = (roomNumber?: string, pairingCode = "1234", guestDeviceId = prefix) => app.inject({ url: "/api/pair", method: "POST",
-    payload: { roomNumber, pairingCode, guestDeviceId } });
+    payload: { roomNumber, pairingCode, guestDeviceId, discoveryReceipt:guestDeviceId === prefix ? true : undefined } });
   try {
     await db.hotelLandingPage.deleteMany();
     await db.hotelLandingPage.create({ data: { hotelName: "Test", subtitle: "", welcomeTitle: "", websiteUrl: site } });
@@ -48,6 +48,13 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect((await resolve("not-this-phone")).statusCode).toBe(403);
     expect((await resolve()).json()).toMatchObject({ authorized: true, roomNumber: b, chromecastIp: "192.0.2.2" });
     const stats=()=>app.experience!.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="cast");
+    expect(stats()).toMatchObject({confirmed:0,pending:1});
+    const ack = (roomNumber:string) => app.inject({method:"POST",url:session+"/discovered",
+      headers:{ authorization:"Bearer "+paired.json().proxyToken, "x-guest-device-id":prefix },
+      payload:{ roomNumber, chromecastIp:"192.0.2.2", retried:false }});
+    expect((await ack(a)).statusCode).toBe(403);
+    expect((await ack(b)).statusCode).toBe(204);
+    expect((await ack(b)).statusCode).toBe(204);
     expect(stats()).toMatchObject({confirmed:1,pending:0});
     proxy.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(new Response(null,{status:503}));
     expect((await post(a)).statusCode).toBe(503);
@@ -81,6 +88,7 @@ it.skipIf(!url)("binds duplicate codes to their room and cancels failed or super
     expect((await resolve()).statusCode).toBe(200);
     await db.room.update({ where: { roomNumber: b }, data: { guestDisplayName: "New stay" } });
     expect((await resolve()).statusCode).toBe(401);
+    expect((await ack(b)).statusCode).toBe(401);
     expect((await post(b)).statusCode).toBe(401);
     expect(await db.castSession.count({ where: { guestDeviceId: prefix, status: "ACTIVE" } })).toBe(0);
     await db.room.update({ where: { roomNumber: b }, data: { pairingCode: "5678", pairingCodeUntil: new Date(Date.now()+60000) } });

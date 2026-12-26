@@ -22,6 +22,14 @@ class ServiceSandbox(unittest.TestCase):
         unit = (ROOT / "portal-service/deploy/portal-service.service").read_text()
         self.assertIn("ReadWritePaths=/etc/dnsmasq.d\n", unit)
 
+    def test_ab_security_keeps_only_shared_guest_dns_after_state_reset(self):
+        prepare = (ROOT / "os-image/ab/prepare-root.sh").read_text()
+        state = prepare.split("for name in security-service ", 1)[1].split("case ", 1)[0]
+        self.assertIn("StateDirectory=\nReadWritePaths=/srv/casting/$name", state)
+        after = state.split("done\n", 1)[1]
+        self.assertIn("""printf 'StateDirectory=guest-names\\n' >> "$root/etc/systemd/system/security-service.service.d/state.conf" """.strip(), after)
+        self.assertNotIn("ReadWritePaths=/var/lib\n", state)
+
     def test_the_traffic_engine_is_unprivileged_because_it_reads_hostile_traffic(self):
         lines = (ROOT / "security-service/deploy/security-engine.service").read_text().splitlines()
         for setting in ("User=security-engine", "CapabilityBoundingSet=CAP_NET_ADMIN", "NoNewPrivileges=yes",

@@ -136,7 +136,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (result === "busy") return reply.code(503).send({ message: BUSY });
     if (result !== "started" && result !== "running") return reply.code(503).send({ message: UNAVAILABLE });
     reply.header("Cache-Control", "no-store");
-    return { traceId, recovery: traceId ? app.experience?.canRetry() : undefined, url: `/live/${tickets.issue(channel.id, req.ip, access.phone, undefined, sound)}/index.m3u8`, ...heard, converted: plan.convert(plan.order[0]),
+    return { traceId, ...(traceId ? {kind: channel.kind} : {}), recovery: traceId ? app.experience?.canRetry() : undefined, url: `/live/${tickets.issue(channel.id, req.ip, access.phone, undefined, sound)}/index.m3u8`, ...heard, converted: plan.convert(plan.order[0]),
       ...(settings.rewindMinutes && { rewind: settings.rewindMinutes }),
       ...(plan.order.length > 1 ? { hasFallback: true } : {}) };
   });

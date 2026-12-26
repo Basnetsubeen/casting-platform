@@ -17,7 +17,7 @@ const HEALTHY_TICKS = 60; // one minute of actual playback earns another recover
 const LIVE_GAP = 14;
 const HOLD_MS = 20_000; // a paused player may stop asking for the playlist, and the appliance would end the channel
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; traceId?: string; recovery?: boolean; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string };
+type Ticket = string | { url: string; kind?: "TV" | "RADIO"; traceId?: string; recovery?: boolean; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string };
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
@@ -31,8 +31,8 @@ async function watchTicket(channelId: string, measure: boolean, roomTv:boolean):
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, traceId, recovery, converted, hasFallback, rewind, sounds, sound } = await res.json();
-  return { url: API_BASE + url, traceId, recovery, converted, hasFallback: hasFallback === true, rewind, sounds, sound };
+  const { url, kind, traceId, recovery, converted, hasFallback, rewind, sounds, sound } = await res.json();
+  return { url: API_BASE + url, kind, traceId, recovery, converted, hasFallback: hasFallback === true, rewind, sounds, sound };
 }
 
 export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
@@ -118,6 +118,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       let state: "tuning" | "playing" | "recovering" | "done" = "tuning";
       let traceId: string | undefined;
       let recoverStartup=false;
+      let expectPicture = false;
       let refreshedStartup=false;
       const cancelReceipt=()=>{
         if(state==="tuning" && traceId && !opts.fetchTicket) {
@@ -125,13 +126,21 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           traceId=undefined;
         }
       };
-      abandon=cancelReceipt;
+      let frame: number | undefined;
+      let attachment = 0;
+      const clearFrame = () => {
+        attachment++;
+        if (frame !== undefined) v.cancelVideoFrameCallback?.(frame);
+        frame = undefined;
+      };
+      abandon=() => { clearFrame(); cancelReceipt(); };
       let failReason: "tune_failed" | "no_signal" = "no_signal";
       const alive = () => mine === generation && state !== "done";
       const failNow = () => {
         if (!alive()) return;
         const reason = state === "tuning" && failReason === "tune_failed" ? "tune_failed" : "no_signal";
         state = "done";
+        clearFrame();
         clearTimers();
         emit({ type: "failed", reason, traceId, source: channelId });
       };
@@ -144,8 +153,9 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       v.controls = !!opts.controls;
       let stale = false; // recovering: `playing` from the stream being replaced must not clear the deadline
       let wasPaused = false; // the guest paused before the recovery: reload without playing
-      v.addEventListener("playing", () => {
-        if (!alive() || stale) return;
+      let started = false;
+      const confirm = () => {
+        if (!alive() || stale || !started || frame !== undefined) return;
         clearTimeout(timer);
         clearTimeout(silence);
         if (state === "playing" && watchdog !== undefined) return;
@@ -163,6 +173,11 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         }, 1000);
         if (initial) emit({ type: "playing", traceId, source: channelId, ...(refreshedStartup && traceId ? {retried:true as const} : {}) });
         traceId = undefined;
+      };
+      v.addEventListener("playing", () => {
+        if (!alive() || stale) return;
+        started = true;
+        confirm();
       });
       (opts.mount ?? document.body).appendChild(v);
 
@@ -203,6 +218,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
           if (typeof ticket !== "string" && ticket.traceId) {
             traceId ??= ticket.traceId;
+            expectPicture = ticket.kind === "TV";
             recoverStartup=ticket.recovery===true;
             if(mine!==generation) {cancelReceipt(); return;}
           }
@@ -256,12 +272,24 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         hls?.destroy(); hls = null;
         bufferedSegment = undefined;
         stale = false;
+        started = false;
+        clearFrame();
+        // A player can start its audio clock before it presents a picture.
+        // Radio, native tuners and older browsers keep their normal start event.
+        if (expectPicture && traceId && typeof v.requestVideoFrameCallback === "function") {
+          const current = attachment;
+          frame = v.requestVideoFrameCallback(() => {
+            if (!alive() || current !== attachment) return;
+            frame = undefined;
+            confirm();
+          });
+        }
         // A playlist can load while the decoder stays silent. Spend the
         // single refresh only after attachment, inside the original deadline.
         const play = () => {
           if (state==="tuning" && recoverStartup && !refreshed && !opts.controls) {
             silence=setTimeout(()=>{
-              if(alive() && state==="tuning" && !refreshed && v.readyState<2 && !document.hidden)
+              if(alive() && state==="tuning" && !refreshed && (v.readyState<2 || frame !== undefined) && !document.hidden)
                 void fail();
             },5000);
           }

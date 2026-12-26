@@ -3,7 +3,7 @@
 Use only a disposable QEMU installation with a new encrypted state disk,
 private QA signing keys, no external integrations and no physical NICs.
 All fixtures write data. Keep the management channel on port 5 throughout.
-Provision the QA device ID `summit-a` or `summit-b`. Give the machine six virtio interfaces
+Provision the QA device ID `summit-a`, `summit-b`, `a140-a` or `a140-b`. Give the machine six virtio interfaces
 in order, with MAC addresses `52:54:00:00:11:01` through `52:54:00:00:11:06`.
 
 | Port | Isolated link | Test configuration |
@@ -72,3 +72,16 @@ disposable PostgreSQL database named `wan_delay_test` on `127.0.0.1` with
 the backend schema installed. Run `npm test -- test/wifi-store.test.ts`
 in backend. The test replaces a synthetic guest session and checks that
 both accounting counters survive a delay longer than five seconds.
+
+### After successful fallback
+
+Use device B and the same restricted QA environment and ephemeral credentials used by the baseline. Copy the matching full-appliance.py and guest-receipts.py into the QA directory. Keep assertions enabled. With AURORA_QA_SIX_PORT=1, run these separately after comparing the evidence digests.
+
+1. Run `python3 -u guest-receipts.py` once. It checks a live Suricata rule reload without an engine restart and restores the original disabled policy, perturbs the weight of the first WAN, waits up to 30 seconds for route repair and uses temporary room numbers 9841 and 9842. It checks cross-room receipt rejection, checkout and continued access in the other room. The test creates synthetic records that stay on this disposable disk.
+2. Run `python3 -u full-appliance.py verify-playback` with no active channels or external notifications. It uses loopback multicast to check the installed HLS worker and signal probe through a primary feed failure. It then checks that the staff incident clears.
+
+### Emulation and interruption recovery
+
+The 1.4.0 local QA run used four x86 vCPUs, 1536 MiB guest RAM and a 192 MiB TCG cache on an ARM host. Check the emulator host's available memory before opening an update, including overhead from other containers and disk cache. A 48 MiB translation cache produced thousands of flushes and HTTP timeouts. A 512 MiB cache hit the Docker VM memory limit with the full localhost stack active. Those measurements apply to this host only. Do not change guest deadlines to make an overloaded emulator appear healthy.
+
+If the emulator quits while writing the inactive slot, preserve the disk, EFI variables, TPM and initial serial log. On restart, check the booted slot, confirmed release, TPM unlock and evidence against the host baseline. Only retry from confirmed A with B inactive. The isolated [update preparation script](../prepare-update-vm.sh) can preserve a previous boot's abandoned private copy under rollback-evidence. Confirm sufficient state storage for another copy. Record the interruption and the subsequent signed failure trial as separate boot sequences.
