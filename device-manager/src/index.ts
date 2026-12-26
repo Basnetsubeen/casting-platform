@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { buildApp } from "./app.js";
 import { CastLive, dayOf } from "./cast-live.js";
@@ -40,7 +41,8 @@ async function main(): Promise<void> {
   const clip = (server: string) => `http://${process.env.CAST_TEST_HOST || server}:${Number(process.env.TV_PAGE_PORT) || 5173}/cast-test.mp4`;
   const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip });
   await casting.load();
-  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH), macs: () => store.devices().flatMap((d) => (d.mac ? [d.mac] : [])) });
+  const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH), macs: () => store.devices().flatMap((d) => (d.mac ? [d.mac] : [])),
+    own: (vlan) => networkInterfaces()["vlan" + vlan]?.[0]?.mac ?? null });
   await equipment.load();
   const places = new Places(path.join(path.dirname(statePath), "places.json"), store, monitor, equipment);
   await places.load();

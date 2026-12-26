@@ -3,12 +3,14 @@ export type Kind = "switch" | "ap" | "controller" | "router" | "other";
 export const KIND: Record<Kind, string> = { switch: "Switch", ap: "Access point", controller: "Wi-Fi controller", router: "Router", other: "Other equipment" };
 export type Issue = { id: string; level: "warning" | "critical"; text: string };
 export type Item = {
-  id: string; name: string; kind: Kind; place: string; address: string; port?: number; version: "2c" | "3"; /** Its sockets may be switched off and on. */ restarts?: boolean; /** A socket with a stranger’s router may be switched off. */ closes?: boolean; user?: string; auth?: string; priv?: string; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string;
+  id: string; name: string; kind: Kind; place: string; address: string; port?: number; version: "2c" | "3"; /** Its sockets may be switched off and on. */ restarts?: boolean; /** A socket with a stranger’s router may be switched off. */ closes?: boolean; /** A missing hotel network may be added to a socket. */ networks?: boolean; user?: string; auth?: string; priv?: string; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string;
   system: { name: string; description: string; location: string; uptime: number; model: string; serial: string; software: string } | null; ports: { total: number; up: number } | null; power: { unit: number; budget: number; used: number }[]; issues: Issue[];
 };
-export type Port = { index: number; name: string; label: string; enabled: boolean; up: boolean; mbps: number; half: boolean; inMbps: number | null; outMbps: number | null; errors: number | null; neighbour: string | null; devices: number; history: [number, number, number][] };
+export type Port = { index: number; name: string; label: string; enabled: boolean; up: boolean; mbps: number; half: boolean; inMbps: number | null; outMbps: number | null; errors: number | null; neighbour: string | null; devices: number; /** The networks (VLANs) it carries, or null when the switch doesn’t say. */ networks?: number[] | null; history: [number, number, number][] };
 export type Link = { from: string; port: string; to: string | null; name: string; kind: string | null };
 export type View = { items: Item[]; links: Link[]; closed?: { equipment: string; port: string; label: string; at: number }[]; suggested: { address: string; name: string; kind: Kind; from: string; on: string; port: string }[] };
+/** Mirrors GET /api/ops/path-care. */
+export type Paths = { on: boolean; at: number | null; read: number | null; unread: string[]; points: number; added: number; waiting: number; networks: { vlan: number; name: string; guest: boolean; switches: number; points: number; missing: { kind: string; where: string; equipment: string }[] }[] };
 export type Days = Record<string, [day: string, checks: number, answered: number][]>;
 export type Where = Record<string, { equipment: string; name: string; port: string; label: string; through?: string }>;
 

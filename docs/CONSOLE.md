@@ -14,7 +14,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Rooms and devices** | Room board, [ready for guests](#ready-for-guests), rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, networks and VLANs, DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
+| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, [what fills up next](#what-fills-up-next), networks and VLANs, DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
 | **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
@@ -59,12 +59,13 @@ One list for everything the platform stopped or could not fix by itself. The men
 - **Only the hotel's own TV signal** remembers which device sends each channel. Phones, Samsung and Android TVs then play only that sender. LG TVs that play the stream directly are not covered, and a forged sender address isn't noticed.
 
 - **A guest's router** that hands out addresses loses [its switch socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router).
+- **A guest network missing on a switch** is [added to the socket](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch).
 - **Rooms** are [got ready for the next guest](#ready-for-guests).
 - **A network change** that makes something worse is [put back](PROPERTY_NETWORK_AND_CASTING.md#watched-changes).
 
 ### Fixed by itself
 
-**Review → Fixed by itself** counts what the platform put right without anyone this month and last: Chromecasts repaired by a restart, dark channels hidden and put back, full internet lines eased, guests' routers cut off, harmful network changes undone, and rooms looked after when a guest left. The monthly report shows the same figures, and the hub adds them up for every hotel.
+**Review → Fixed by itself** counts what the platform put right without anyone this month and last: Chromecasts repaired by a restart, dark channels hidden and put back, full internet lines eased, guests' routers cut off, missing networks added, harmful network changes undone, and rooms looked after when a guest left. The monthly report shows the same figures, and the hub adds them up for every hotel.
 
 - Only finished repairs count. A fault that ended by itself, or that staff fixed, does not.
 - The staff time is an estimate: the count times the minutes you choose for one visit.
@@ -155,6 +156,7 @@ The page warns when two events share a place, or when events at the same time ne
 
 - See sockets, speed, errors, power over Ethernet, model and software, and 30 days of answers.
 - **How it is connected** draws the cables from what the switches announce.
+- **Networks across the switches** shows where [a network is missing](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch).
 - **Find a device** says which socket a TV, Chromecast or any address is plugged into.
 - A switch or access point that stops answering for three checks raises an alert.
 
@@ -206,6 +208,16 @@ Limits come from the plan, then the access code, then the device. The most speci
 ### Line use and speed
 
 **Network → Line use and speed** keeps 24 hours of delay, loss and use, and 13 months of totals for each internet line. A speed test runs when staff press the button, or nightly if they turn that on. It uses up to 3 GB and contacts `speed.cloudflare.com`. Set `SPEED_TEST_URL` to use another server.
+
+### What fills up next
+
+**Network → Lines and capacity → What fills up next** says when each internet line, guest address range, the storage and each switch's power will be nearly full. What is due within two months also waits under **Review**.
+
+- A line counts as nearly full at 85%, because pages get slow before it is full. Everything else counts at 90%.
+- Each week counts with its three busiest days, and one odd week doesn't bend the trend. The two dates show how sure it is.
+- It needs four weeks of readings. A hotel with one internet line starts with the readings it already has. With two lines or more, each starts from new.
+- A line needs a speed test, or its limit is unknown and it isn't listed.
+- It continues what happened before, so it can't know about a holiday season or a renovation.
 
 ### Pause and go back in live TV
 

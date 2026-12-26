@@ -3,7 +3,7 @@ import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { ADAPTERS, UnknownActionError } from "./adapters/index.js";
 import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
-import { equipmentBody, equipmentChange, reopenBody, restartBody, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
+import { carriesBody, carryBody, uncarryBody, equipmentBody, equipmentChange, reopenBody, restartBody, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
 import { castRules, type CastLive } from "./cast-live.js";
 import type { Places } from "./places.js";
@@ -231,6 +231,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.post("/equipment/restart", (req, reply) => act(reply, restartBody, req.body, ({ mac, careful }) => equipment.restart({ mac }, careful)));
     app.post("/equipment/close", (req, reply) => act(reply, restartBody, req.body, (v) => equipment.close(v)));
     app.post("/equipment/reopen", (req, reply) => act(reply, reopenBody, req.body, ({ mac }) => equipment.reopen(mac)));
+    app.post("/equipment/carries", (req, reply) => act(reply, carriesBody, req.body, async ({ networks }) => equipment.carries(networks)));
+    app.post("/equipment/carry", (req, reply) => act(reply, carryBody, req.body, (v) => equipment.carry(v)));
+    app.post("/equipment/uncarry", (req, reply) => act(reply, uncarryBody, req.body, (v) => equipment.uncarry(v)));
     app.patch("/equipment/:id", (req, reply) => act(reply, equipmentChange, req.body, (v) => equipment.change(idOf(req), v)));
     app.delete("/equipment/:id", async (req, reply) => ((await equipment.remove(idOf(req))) ? reply.code(204).send() : reply.notFound("That equipment is no longer on the list.")));
   }

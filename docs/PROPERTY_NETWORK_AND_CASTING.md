@@ -132,6 +132,25 @@ It needs a watched switch with SNMPv3:
 - A router on the hotel's Wi-Fi has no socket of its own, so it is only reported.
 - Removing the switch from the list switches its sockets on again.
 
+## A network missing on a switch
+
+A network needs its VLAN on every socket between this device and the access point. One forgotten socket gives a floor Wi-Fi without internet, and the switch reports no fault.
+
+Every five minutes this device compares its own VLANs with what each switch socket carries, and names where one is missing: on the way to this device, between two switches, at one access point when most others have it, or on every switch. It must be missing twice before **Review** asks what to do: add it, or leave it. **Network → Switches and access points** shows every network.
+
+To add it from here, the switch needs SNMPv3:
+
+1. Give its SNMPv3 user write access to `dot1qVlanStaticEgressPorts` (`1.3.6.1.2.1.17.7.1.4.3.1.2`).
+2. Open the switch, press **Change** and tick **May add a missing network to a socket**.
+
+**Review → Automatic actions → Add a guest network that is missing on a switch** does it without asking, and starts off.
+
+- Only guest networks are added without a person. Staff, TV and camera networks always wait for one.
+- It only adds, and only a VLAN this device sends out. **Undo** removes only what it added.
+- It reads the socket again just before and after. At most five changes on one switch in an hour, and three tries for one socket.
+- The switch may forget the change when it restarts. Save it on the switch too.
+- A switch that doesn't offer the standard list shows **Not known**. Some brands only have a list of their own.
+
 ## Joined ports (LAG)
 
 Several cables to one switch can work as one link, so a pulled cable or a failed socket doesn't take every network down.

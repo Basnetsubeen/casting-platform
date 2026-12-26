@@ -47,6 +47,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Guest speeds that follow what the line can carry | Not checked | Not checked | Yes, [every five minutes](CONSOLE.md#speeds-that-tune-themselves), by use and delay |
 | Lists what was fixed without anyone | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-actions-overview.html) does | Not checked | Yes, [counted by month and across hotels](CONSOLE.md#fixed-by-itself), with an estimate of the staff time |
 | Undoes a kept change when guests suffer from it | Not found | Not checked | Yes, [for half an hour after each change](PROPERTY_NETWORK_AND_CASTING.md#watched-changes), by guest test, internet and Chromecasts |
+| Finds a network missing on a switch, and adds it | Finds it [between its own switches](https://documentation.meraki.com/MS/Port_and_VLAN_Configuration/VLAN_Mismatch_Alerts_for_Meraki_Switches). [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-actions-switches.html) finds and repairs | Not checked | Yes, [on any switch with the standard VLAN list](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch) |
+| Says when a line or address range will be full | Not found. [Palo Alto](https://docs.paloaltonetworks.com/strata-cloud-manager/getting-started/insights-scm/capacity-analyzer) does for its firewalls, with a premium licence | Not found | Yes, [lines, addresses, storage and switch power](CONSOLE.md#what-fills-up-next) |
 | Tries to break in by itself | Not checked. [Cymulate](https://cymulate.com/solutions/network-segmentation/) and [SafeBreach](https://www.safebreach.com/blog/zero-trust-segmentation-validation) sell it separately | Not checked | Yes, [each hour from every guest network](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts). Simple attempts only |
 | Faults with one cause across sites | Internet outage page | Partly | Yes. Region, version and hub faults |
 | AI help | Yes | Yes | Yes. [Gateways](FLEET.md#gateways-and-the-assistant), with evidence for each answer. It can't change anything |
@@ -59,5 +61,5 @@ Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) sho
 
 ## Not covered
 
-- **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP and can restart what a socket powers or switch it off, but change nothing else, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
+- **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP and can restart what a socket powers, switch it off or add a missing VLAN, but change nothing else, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
 - **Order to build next:** device certificates for staff Wi-Fi (802.1X), IPv6, then OSPF and BGP.
