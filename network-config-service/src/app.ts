@@ -120,8 +120,18 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.get("/guest-check", async () => {
       const report = simulation ? null : await gateway.guestCheck();
       if (!report?.last) return { report };
-      const names = networkNames(await config());
-      return { report: { ...report, last: { ...report.last, networks: report.last.networks.map((n) => ({ ...n, name: names.get(n.id) ?? n.id })) } } };
+      const plan = await config(), names = networkNames(plan);
+      const measured = new Map(report.last.networks.map(n => [n.id, n]));
+      // A newly added VLAN must not disappear behind the previous successful round.
+      const expected = plan.ports.flatMap(p => p.tags
+        ? p.tags.filter(t => t.service === "GUEST" && !t.off).map(t => ({ id: "vlan" + t.id, signIn: t.signIn !== false }))
+        : p.role === "HOTSPOT" && !p.off ? [{ id: p.interfaceName, signIn: p.signIn !== false }] : []);
+      const networks = expected.map(({ id, signIn }) => {
+        const n = measured.get(id), name = names.get(id) ?? id;
+        if (n && n.signIn === signIn) return { ...n, name };
+        return { id, name, signIn, state: "skipped", say: "Waiting for a test of this network.", since: null, checks: [], history: [] };
+      });
+      return { report: { ...report, last: { ...report.last, networks } } };
     });
     // It tests on its own. This only says "now".
     app.post("/guest-check", async (req, reply) => {

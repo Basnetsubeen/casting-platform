@@ -200,6 +200,52 @@ describe("hls tuner", () => {
     expect(seen).toEqual([{type:"playing",source:"channel",traceId},{type:"failed",reason:"no_signal",source:"channel"}]);
     t.stop();
   });
+  it("reports recovery only on a new presentation after the replacement starts", async () => {
+    const frames: Array<() => void> = [];
+    const { t, seen } = setup(async () => ({url:"/stream", kind:"TV" as const}));
+    vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+    t.tune("channel");
+    const v = document.querySelector("video")!;
+    Object.defineProperties(v, {
+      paused: {get: () => false},
+      requestVideoFrameCallback: {value:(cb:()=>void) => frames.push(cb)},
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    frames[0]();
+    v.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(120);
+    v.dispatchEvent(new Event("playing"));
+    frames[1](); // old probe
+    frames[2](); // first frame confirms startup
+    expect(seen).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(80);
+    frames[3](); frames[3]();
+    expect(seen).toEqual([{type:"playing",source:"channel"}, {type:"recovered",source:"channel",evidence:"frame",elapsedMs:200}]);
+    t.stop();
+  });
+  it.each([true,false])("distinguishes radio decoder progress from clock-only recovery (counter %s)", async counter => {
+    const {t,seen} = setup(async () => ({url:"/radio", kind:"RADIO" as const}));
+    t.tune("radio");
+    const v = document.querySelector("video")!;
+    let bytes = 500;
+    Object.defineProperties(v, {
+      currentTime: {get: () => Date.now()/1000}, paused: {get: () => false},
+      webkitAudioDecodedByteCount: {get: () => counter ? bytes : undefined}
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    v.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(20);
+    v.dispatchEvent(new Event("playing"));
+    await vi.advanceTimersByTimeAsync(1000);
+    if (counter) expect(seen).toHaveLength(1);
+    bytes++;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toMatchObject({type:"recovered",evidence:counter?"audio":"clock"});
+    t.stop();
+  });
   it("gives a dropped callback a second chance before replacing the stream", async () => {
     const callbacks: Array<() => void> = [];
     const ticket = vi.fn().mockResolvedValue({url:"/one",kind:"TV"});

@@ -134,3 +134,19 @@ it("diagnostics forget reports older than an hour", () => {
   clock = 60 * 60_000;
   expect(d.view(new Set(["c1"])).size).toBe(0);
 });
+
+it("keeps bounded recovery evidence separate from starts, failures and fallback counts", async () => {
+  const {app,tokenFor} = await setup();
+  const body = {channelId:"c1",event:"recovered",source:"primary",evidence:"frame",elapsedMs:350};
+  for (const extra of [{elapsedMs:-1},{elapsedMs:1200001},{evidence:"audio"},{room:"101"},{evidence:"played"}])
+    expect((await post(app,{...body,...extra})).statusCode).toBe(400);
+  expect((await post(app,body)).statusCode).toBe(204);
+  const got = await app.inject({ method:"GET",url:"/api/admin/iptv/playback",headers:bearer((await tokenFor("CONTENT_EDITOR")).token) });
+  expect(got.json()[0]).toMatchObject({recoveries:1,starts:0,unavailable:0,fallbackSwitches:0,lastRecovery:{elapsedMs:350,evidence:"frame"}});
+  channels.findUnique.mockResolvedValue({...row,kind:"RADIO"});
+  expect((await post(app,body)).statusCode).toBe(400);
+  expect((await post(app,{...body,evidence:"audio"})).statusCode).toBe(204);
+  const d = new IptvPlaybackDiagnostics(() => 1000);
+  d.record({event:"recovered",channelId:"c1",source:"primary",elapsedMs:20,evidence:"clock"});
+  expect(d.windows(new Set(["c1"]),1010).size).toBe(0);
+});

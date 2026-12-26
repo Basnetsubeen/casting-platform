@@ -30,7 +30,7 @@ type Lineup = { channels: Channel[]; streaming: { running: number; max: number; 
 type Fields = { number: number; name: string; kind: "TV" | "RADIO"; source: string; backupSource: string; guideId: string; category: string; isActive: boolean; convert: boolean };
 type ImportRow = { number: number; name: string };
 type Preview = { create: ImportRow[]; update: ImportRow[]; rejected: { line: number; text: string; reason: string }[] };
-type PlaybackRow = { id: string; number: number; name: string; starts: number; backupStarts: number; fallbackSwitches: number; unavailable: number; lastSourceError: { source: string; reason: string; at: string } | null };
+type PlaybackRow = { id: string; number: number; name: string; starts: number; backupStarts: number; fallbackSwitches: number; unavailable: number; recoveries?: number; lastRecovery?: { evidence: "frame" | "audio" | "clock"; elapsedMs: number; at: string } | null; lastSourceError: { source: string; reason: string; at: string } | null };
 
 const empty: Fields = { number: 1, name: "", kind: "TV", source: "", backupSource: "", guideId: "", category: "", isActive: false, convert: true };
 const LABEL = { healthy: "Healthy", unhealthy: "Unhealthy", unchecked: "Not checked" } as const;
@@ -295,15 +295,18 @@ export default function IptvPanel() {
       )}
 
       <h3>Playback (last hour)</h3>
+      <p>Recovery time starts when the player retries. A moving clock alone cannot confirm sound.</p>
       {playback?.length === 0 && <p className="empty">No visible channels.</p>}
       {!!playback?.length && (
         <div className="table-wrap">
           <table>
-            <thead><tr><th scope="col">Channel</th><th scope="col">Starts</th><th scope="col">On backup</th><th scope="col">Switched to backup</th><th scope="col">Unavailable</th><th scope="col">Last source error</th></tr></thead>
+            <thead><tr><th scope="col">Channel</th><th scope="col">Starts</th><th scope="col">On backup</th><th scope="col">Switched to backup</th><th scope="col">Unavailable</th><th scope="col">Player recoveries</th><th scope="col">Last source error</th></tr></thead>
             <tbody>
               {playback.map((r) => (
                 <tr key={r.id}>
                   <td>{r.number} {r.name}</td><td>{r.starts}</td><td>{r.backupStarts}</td><td>{r.fallbackSwitches}</td><td>{r.unavailable}</td>
+                  <td>{r.lastRecovery ? <>{r.recoveries} · latest {(r.lastRecovery.elapsedMs / 1000).toFixed(2)} s
+                    <br /><small>{{frame:"Picture presented",audio:"Audio decoded",clock:"Clock advanced only"}[r.lastRecovery.evidence]}{time(r.lastRecovery.at)}</small></> : "—"}</td>
                   <td>{r.lastSourceError ? `${r.lastSourceError.source === "backup" ? "Backup" : "Primary"}, ${REASON[r.lastSourceError.reason] ?? r.lastSourceError.reason}${time(r.lastSourceError.at)}` : "None"}</td>
                 </tr>
               ))}

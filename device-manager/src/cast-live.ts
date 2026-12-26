@@ -3,7 +3,7 @@ import tls from "node:tls";
 import { z } from "zod";
 import type { CastQuality } from "./cast-quality.js";
 import { castTest, type TestResult } from "./cast-test.js";
-import { activeApp, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
+import { activeApp, hasAppSnapshot, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
 import type { DeviceStore } from "./store.js";
 import type { Device } from "./types.js";
 import { keep, kept } from "./kept.js";
@@ -72,16 +72,24 @@ class Link {
   private wait = 2000;
   private closed = false;
   up = false;
-  constructor(readonly ip: string, private readonly port: number, private readonly heard: (s: ReceiverStatus) => void, private readonly lost: () => void, private readonly beaten: (ms: number) => void) { this.open(); }
+  constructor(readonly ip: string, private readonly port: number, private readonly heard: (s: ReceiverStatus) => void, private readonly lost: (disconnected: boolean) => void, private readonly beaten: (ms: number) => void) { this.open(); }
   private open() {
     // Receivers use their own certificates, as in castv2.ts. Nothing secret is sent.
     const socket = (this.socket = tls.connect({ host: this.ip, port: this.port, rejectUnauthorized: false }));
-    let pending: Buffer = Buffer.alloc(0), last = Date.now(), pinged = 0;
+    let pending: Buffer = Buffer.alloc(0), last = Date.now(), pinged = 0, snapshotAt = Date.now();
     socket.setTimeout(SILENT, () => socket.destroy());
     socket.once("secureConnect", () => {
       this.write(NS.connection, { type: "CONNECT" });
       this.send({ type: "GET_STATUS" });
-      this.beat = setInterval(() => { if (Date.now() - last > SILENT) socket.destroy(); else { pinged = performance.now(); this.write(NS.heartbeat, { type: "PING" }); } }, 5000);
+      this.beat = setInterval(() => {
+        const age = Date.now() - snapshotAt;
+        if (Date.now() - last > SILENT || age > 60_000) return void socket.destroy();
+        // Heartbeats prove transport health only. Refresh missed app changes,
+        // including a lost STOP acknowledgement, without polling on every ping.
+        if (!this.up || age >= 45_000) this.send({ type: "GET_STATUS" });
+        pinged = performance.now();
+        this.write(NS.heartbeat, { type: "PING" });
+      }, 5000);
     });
     socket.on("data", (part) => {
       last = Date.now();
@@ -93,14 +101,23 @@ class Link {
           const m = decodeCastMessage(frame), body = JSON.parse(m.payload) as { type?: string; status?: ReceiverStatus };
           if (m.namespace === NS.heartbeat && body.type === "PING") this.write(NS.heartbeat, { type: "PONG" });
           if (m.namespace === NS.heartbeat && body.type === "PONG" && pinged) { this.beaten(performance.now() - pinged); pinged = 0; }
-          if (m.namespace === NS.receiver && body.type === "RECEIVER_STATUS") { this.up = true; this.wait = 2000; this.heard(body.status ?? {}); }
+          if (!this.closed && m.sourceId === "receiver-0" && m.namespace === NS.receiver && body.type === "RECEIVER_STATUS") {
+            if (!hasAppSnapshot(body.status)) {
+              if (this.up) { this.up = false; this.lost(false); }
+              continue;
+            }
+            snapshotAt = Date.now();
+            this.up = true;
+            this.wait = 2000;
+            this.heard(body.status);
+          }
         } catch { /* one unreadable message must not end the link */ }
       }
     });
     socket.on("error", () => undefined);
     socket.once("close", () => {
       clearInterval(this.beat);
-      if (this.up) { this.up = false; this.lost(); }
+      if (this.up) { this.up = false; this.lost(true); }
       if (this.closed) return;
       this.again = setTimeout(() => this.open(), this.wait).unref();
       this.wait = Math.min(LONGEST, this.wait * 2);
@@ -191,7 +208,6 @@ export class CastLive {
   sync() {
     for (const [id, entry] of this.sessions) {
       const d = this.store.get(id);
-      if (this.links.get(id)?.link.up) entry.at = this.now();
       if (d?.ip !== entry.ip || d.roomNumber !== entry.room || (!entry.checkout && this.now() - entry.at > WINDOW)) {
         this.sessions.delete(id);
         if (entry.checkout) this.checkpoint();
@@ -205,7 +221,16 @@ export class CastLive {
     for (const [id, n] of this.links) if (wanted.get(id)?.ip !== n.link.ip) { n.link.close(); this.links.delete(id); }
     for (const [id, d] of wanted) if (!this.links.has(id)) {
       const n = { acted: [] } as unknown as Now;
-      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), () => { this.count(id, n); n.away = n.app; n.app = undefined; n.lostAt = this.now(); this.losses.push(n.lostAt); }, (ms) => this.opts.quality?.reply(id, ms));
+      n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), (disconnected) => {
+        this.count(id, n);
+        n.away = n.app;
+        n.app = undefined;
+        // A partial update needs a fresh snapshot but is not a network cut.
+        if (disconnected) {
+          n.lostAt = this.now();
+          this.losses.push(n.lostAt);
+        }
+      }, (ms) => this.opts.quality?.reply(id, ms));
       this.links.set(id, n);
     }
   }
@@ -237,6 +262,7 @@ export class CastLive {
   private casting = () => [...this.links.values()].filter((n) => n.app).length;
 
   private heard(id: string, n: Now, s: ReceiverStatus) {
+    if (this.links.get(id) !== n) return;
     const device = this.store.get(id), app = activeApp(s), v = s.volume as { level?: number; muted?: boolean; controlType?: string } | undefined;
     if (!device || this.testing.has(id)) return;
     if (n.lostAt !== undefined) { if (n.away && this.now() - n.lostAt < BLIP && !this.shared(n.lostAt)) this.opts.quality?.cut(id); n.lostAt = undefined; }
@@ -320,7 +346,7 @@ export class CastLive {
     for (const [id, n] of this.links) {
       const device = this.store.get(id);
       if (device?.roomNumber !== room || !n.link.up) continue;
-      if (stop && n.app && (started.has(id) || !n.app.session)) { n.link.send({ type: "STOP", sessionId: n.app.session }); stopped++; this.log(device, "Requested a stop for the departing guest’s casting session."); }
+      if (stop && n.app?.session && started.has(id)) { n.link.send({ type: "STOP", sessionId: n.app.session }); stopped++; this.log(device, "Requested a stop for the departing guest’s casting session."); }
       if (volume !== null && n.volume && !n.volume.fixed) n.link.send({ type: "SET_VOLUME", volume: { level: volume / 100 } });
     }
     if (started.size) await this.save();

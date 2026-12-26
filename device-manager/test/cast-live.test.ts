@@ -16,9 +16,9 @@ afterEach(async () => { for (const f of off.splice(0)) await f(); });
 
 /** A pretend Chromecast that behaves like a real one: it tells every sender about each change. */
 async function receiver() {
-  const unit = { app: null as string | null, level: 0.5, n: 0, asked: [] as string[], sockets: new Set<tls.TLSSocket>(), fixed: false };
+  const unit = { partial: false, app: null as string | null, level: 0.5, n: 0, asked: [] as string[], sockets: new Set<tls.TLSSocket>(), fixed: false };
   const say = () => unit.sockets.forEach((s) => s.write(encodeCastMessage({ sourceId: "receiver-0", destinationId: "*", namespace: NS.receiver, payload: JSON.stringify({ type: "RECEIVER_STATUS", requestId: 0, status: {
-    applications: [unit.app ? { appId: "X" + unit.app, displayName: unit.app, statusText: "Private title", sessionId: "s" + unit.n } : { appId: "E8C28D3C", isIdleScreen: true }], volume: { level: unit.level, muted: false, controlType: unit.fixed ? "fixed" : "attenuation" } } }) })));
+    applications: unit.partial ? undefined : [unit.app ? { appId: "X" + unit.app, displayName: unit.app, statusText: "Private title", sessionId: "s" + unit.n } : { appId: "E8C28D3C", isIdleScreen: true }], volume: { level: unit.level, muted: false, controlType: unit.fixed ? "fixed" : "attenuation" } } }) })));
   const server = tls.createServer({ key: readFileSync(join(dir, "k")), cert: readFileSync(join(dir, "c")) }, (s) => {
     unit.sockets.add(s); s.on("error", () => 0); s.on("close", () => unit.sockets.delete(s));
     let rest: Buffer = Buffer.alloc(0);
@@ -83,6 +83,21 @@ describe("live casting", () => {
     expect(await live.ended("101")).toEqual({ stopped: 1 });
     await vi.waitFor(() => expect(a.unit.app).toBeNull());
     expect(b.unit.app).toBe("Netflix");
+  });
+  it("keeps checkout pending on a volume-only status and rechecks the session before acting", async () => {
+    const {live, units:[a,b]} = await hotel(["101","102"]);
+    for (const receiver of [a,b]) receiver.open("Player");
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.app)).toBe(true));
+    for (const receiver of [a,b]) { receiver.unit.partial = true; receiver.turn(.3); }
+    await vi.waitFor(() => expect(live.view().devices.every(d => !d.live)).toBe(true));
+    for (const room of ["101","102"]) expect(await live.ended(room)).toEqual({stopped:0});
+    expect(live.view().devices.every(d => d.checkoutPending)).toBe(true);
+    for (const receiver of [a,b]) receiver.unit.partial = false;
+    a.turn(.4); // same app and session
+    b.open("Player"); // new guest
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.live && !d.checkoutPending)).toBe(true));
+    expect(a.unit.app).toBeNull();
+    expect(b.unit.asked).not.toContain("STOP");
   });
   it("retries checkout on reconnect only for the same session, even when the new guest opens the same app", async () => {
     const {live,units:[a,b],store}=await hotel(["101","102"]);

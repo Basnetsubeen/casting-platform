@@ -49,6 +49,20 @@ describe("IptvView", () => {
     expect(posts).toEqual([{ event: "started", channelId: "c2", source: "primary" }]);
   });
 
+  it("attributes a recovery to the playing source and rejects obsolete presentation reports", async () => {
+    const f = await open();
+    key("Enter");
+    const event = { type:"recovered", source:"udp://239.1.1.1:1234", evidence:"frame", elapsedMs:690 } as const;
+    await f.emit(event);
+    await f.emit({type:"playing"});
+    await f.emit({...event,source:"udp://239.1.1.2:1234"});
+    await f.emit(event);
+    expect(posts).toEqual([
+      {event:"started",channelId:"c1",source:"primary"},
+      {event:"recovered",channelId:"c1",source:"primary",evidence:"frame",elapsedMs:690}
+    ]);
+  });
+
   it("pauses live TV with OK, skips with the arrows and returns to live with Up", async () => {
     const f = fakeTuner();
     let at = { paused: false, behind: 0, back: 600 };

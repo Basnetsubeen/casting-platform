@@ -27,7 +27,7 @@ const reportSchema = z.object({
   events: z.array(z.object({ at: z.number(), name: z.string(), action: z.enum(["failed","restored","requested","submitted","rejected"]) })).max(100),
 });
 type Host = z.infer<typeof reportSchema>;
-export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string };
+export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string; incomplete?: boolean };
 export type FeedCounts = { primary: number; standbyLost: number; backup: number; down: number; unchecked: number };
 export type Snapshot = CheckResult & {
   resources?: Resources; hostAt?:number;
@@ -86,7 +86,7 @@ const checks: Record<string, z.ZodTypeAny> = {
     inputs: z.array(z.object({ state: z.string() })), services: z.array(z.object({ state: z.string(), on: z.enum(["main", "backup"]) })) }),
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
   "guest-check": z.object({ report: z.object({ last: z.object({ read: z.boolean(),
-    networks: z.array(z.object({ state: z.string(), checks: z.array(z.object({ id: z.string(), ok: z.boolean().nullable() })) })) }).nullable() }).nullable() }),
+    networks: z.array(z.object({ state: z.enum(["failed","ok","skipped"]), checks: z.array(z.object({ id: z.string(), ok: z.boolean().nullable() })) })) }).nullable() }).nullable() }),
 };
 /** What the pretend guest found, in our own words. Names and addresses stay on its page. */
 const GUEST_TESTS: Record<string, string> = { address: "getting an address", names: "finding websites", page: "the sign-in page", closed: "internet without signing in", internet: "the internet", staff: "staff pages open to guests", space: "few free addresses" };
@@ -145,14 +145,19 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
     if (e.name === "guest-check") {
       const last = (parsed.data as { report: { last: { read: boolean; networks: { state: string; checks: { id: string; ok: boolean | null }[] }[] } | null } | null }).report?.last;
       if (!last?.read) return row("unknown", "Status unavailable");
-      const tested = last.networks.filter(n => n.state !== "skipped"), bad = tested.filter(n => n.state === "failed"), count = (n: number) => `${n} ${n === 1 ? "network" : "networks"}`;
+      // Older appliances could call an incomplete DNS or WAN check a pass.
+      const bad = last.networks.filter(n => n.state === "failed" || n.checks.some(c => c.ok === false));
+      const passed = last.networks.filter(n => n.state === "ok" && n.checks.length && n.checks.every(c => c.ok === true));
+      const total = last.networks.length;
       if (!last.networks.length) return row("unknown", "No guest network is set up");
-      if (!tested.length) return row("unknown", NOT_TESTED);
       const why = [...new Set(bad.flatMap(n => n.checks.filter(c => c.ok === false).map(c => c.id)))];
-      if (bad.length) return row(why.every(id => id === "space") ? "warning" : "down",
-        `${bad.length} of ${tested.length} guest networks failed a test: ${why.map(id => GUEST_TESTS[id] ?? "another test").join(", ")}. Open Network, Guest test.`);
-      const left = last.networks.length - tested.length;
-      return row("up", `A new guest gets in on the ${count(tested.length)} tested` + (left ? `, ${left} not tested` : ""));
+      if (bad.length) return row(why.length && why.every(id => id === "space") ? "warning" : "down",
+        `${bad.length} of ${total} guest networks failed a test: ${why.map(id => GUEST_TESTS[id] ?? "another test").join(", ")}. Open Network, Guest test.`);
+      if (passed.length < total) {
+        const detail = passed.length ? `${passed.length} of ${total} guest networks verified` : NOT_TESTED;
+        return { ...row("warning", detail + ". Open Network, Guest test."), incomplete: true };
+      }
+      return row("up", `All checks passed on ${total} guest ${total === 1 ? "network" : "networks"}`);
     }
     if (e.name === "headend-service") {
       // Counts only: names and addresses stay on the headend page.
@@ -332,8 +337,16 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     detail: !backups.available ? "Status unavailable" : !backups.configured ? "Not configured" : backups.alerts.length ? "Backup failed or overdue" : "On schedule" });
   for (const s of services) {
     const key = "service:" + s.id;
+    if (s.id === "guest-check" && s.incomplete) {
+      // Missing evidence cannot close or downgrade a confirmed outage.
+      skipped.push(key);
+      conditions.push({ key: "coverage:guest", kind: "service", severity: "warning", page: "guest-test",
+        title: "Guest network checks incomplete", detail: s.detail });
+      continue;
+    }
     if (s.state === "unknown") {
-      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting" || s.detail === NOT_TESTED) skipped.push(key);
+      if (s.id === "guest-check" && s.detail === "Status unavailable") skipped.push("coverage:guest");
+      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting") skipped.push(key);
       else if (s.id === "network-config-service") {
         skipped.push(key);
         conditions.push({key:"coverage:wan", kind:"service", severity:"warning", page:"system-status",

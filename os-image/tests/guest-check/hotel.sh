@@ -1,6 +1,18 @@
 #!/bin/sh
 # Builds the hotel inside the test container: an internet, the staff console and sign-in page as containers, and one real phone.
 set -e
+if grep -qw aurora_guest_drill=1 /proc/cmdline; then
+    ip link set lo up
+    cp -r made /made
+    start() {
+        unit=$1
+        shift
+        "$@" >"/tmp/$unit.log" 2>&1 </dev/null &
+        echo $! >"/tmp/$unit.pid"
+    }
+else
+    start() { systemd-run -q --unit "$@"; }
+fi
 box() { ip netns add $1; ip link add $2 type veth peer name e0 netns $1; ip link set $2 up; ip -n $1 link set lo up; ip -n $1 link set e0 up; }
 box internet port1; box phone port2; box trunk port3; box apps br-apps; box office port5
 ip addr add 203.0.113.2/24 dev port1; ip route add default via 203.0.113.1
@@ -20,6 +32,11 @@ N
 # Docker Desktop's kernel has no ifb device. Everything but the upload limit still loads.
 modprobe ifb 2>/dev/null || true
 if ip link add ifbtest type ifb 2>/dev/null; then ip link del ifbtest; sh -e /made/shape.sh 2>&1 | grep -v "quantum of class" || true; echo "shaping on"; else echo "shaping: NOT TESTED, this kernel has no ifb"; fi
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+    -keyout /run/guest-drill.key -out /run/guest-drill.crt -subj /CN=1.1.1.1 -addext 'subjectAltName=IP:1.1.1.1'
+mkdir -p /run/systemd/system/hotel-guest-check.service.d
+printf '[Service]\nEnvironment=SSL_CERT_FILE=/run/guest-drill.crt\n' > /run/systemd/system/hotel-guest-check.service.d/trust.conf
+if [ -d /run/systemd/system ] && [ -S /run/systemd/private ]; then systemctl daemon-reload; fi
 cat > /serve.py <<'P'
 import http.server, socketserver, sys, threading, os
 to = sys.argv[1]
@@ -31,9 +48,15 @@ class H(http.server.SimpleHTTPRequestHandler):
 class S(http.server.ThreadingHTTPServer):
     server_bind = socketserver.TCPServer.server_bind  # The usual one looks up its own name, which takes long without DNS.
 os.chdir("/site")
-for p in sys.argv[2:]: threading.Thread(target=S(("", int(p)), H).serve_forever).start()
+import ssl
+for p in sys.argv[2:]:
+    server = S(("", int(p)), H)
+    if p == "443":
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain("/run/guest-drill.crt", "/run/guest-drill.key")
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever).start()
 P
-start() { systemd-run -q --unit "$@"; }
 start dns-out ip netns exec internet dnsmasq -k -C /dev/null --no-resolv --no-hosts --bind-interfaces --listen-address=1.1.1.1 --address=/captive.apple.com/1.1.1.1
 start web-out ip netns exec internet python3 /serve.py page 80 443
 start apps ip netns exec apps python3 /serve.py page 3000 5173

@@ -30,9 +30,11 @@ it("believes the pretend guest only while it is alive", () => {
 
 it("names each network, and asks for a test without waiting for it", async () => {
   await writeFile(join(dir, "ports.json"), JSON.stringify({ version: 2, ports: [{ portId: "port2", interfaceName: "port2", role: "HOTSPOT", mode: "ACCESS", vlanIds: [], name: "Lobby", subnet: "10.10.20.0/24" }] }));
-  await writeFile(join(dir, "status.json"), JSON.stringify({ ...status(), at: Date.now() }));
+  await writeFile(join(dir, "status.json"), JSON.stringify({ ...status(), at: Date.now(), last: { ...status().last, at: Date.now() } }));
   const got = await app().inject("/guest-check");
   expect(got.json().report.last.networks[0]).toMatchObject({ id: "port2", name: "Lobby", state: "failed" });
+  await writeFile(join(dir, "status.json"), JSON.stringify({ ...status(), at: Date.now(), last: { ...status().last, networks: [] } }));
+  expect((await app().inject("/guest-check")).json().report.last.networks[0]).toMatchObject({ name: "Lobby", state: "skipped" });
   expect((await app().inject({ method: "POST", url: "/guest-check", payload: {} })).statusCode).toBe(200);
   expect(await readdir(dir)).toContain("ask");
 });
@@ -41,4 +43,19 @@ it("says so when it can’t test", async () => {
   expect((await app(false, join(dir, "none")).inject("/guest-check")).json()).toEqual({ report: null });
   expect((await app(false, join(dir, "none")).inject({ method: "POST", url: "/guest-check", payload: {} })).statusCode).toBe(502);
   expect((await app(true).inject({ method: "POST", url: "/guest-check", payload: {} })).statusCode).toBe(409);
+});
+
+it("keeps retry evidence per VLAN and expires a stale result despite a fresh heartbeat", () => {
+  const ok = { ...network, state: "ok", since: null, checks: [{ id: "internet", ok: true, say: "Verified" }] };
+  const found = readGuestCheck(JSON.stringify(status({ last: { ...status().last, why: "retry", networks: [
+    { ...ok, checkedAt: now - 76 * 60_000, recoveredAt: now - 77 * 60_000 },
+    { ...ok, id: "vlan30", checkedAt: now - 50, recoveredAt: now - 50 },
+    { ...network, id: "vlan50", retryAt: now + 60_000 },
+    { ...ok, id: "vlan40", checks: [{ id: "names", ok: null, say: "Unknown" }] },
+  ] } })), now)?.last?.networks;
+  expect(found?.map(n => n.state)).toEqual(["skipped", "ok", "failed", "skipped"]);
+  expect(found?.[0].checks).toEqual([]);
+  expect(found?.[0].recoveredAt).toBeUndefined();
+  expect(found?.[1].recoveredAt).toBe(now - 50);
+  expect(found?.[2].retryAt).toBe(now + 60_000);
 });

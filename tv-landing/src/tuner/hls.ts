@@ -114,7 +114,15 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
       let state: "tuning" | "playing" | "recovering" | "done" = "tuning";
       let traceId: string | undefined;
       let recoverStartup=false;
-      let expectPicture = false;
+      let expectPicture = false, radio = false;
+      let repairAt: number | undefined;
+      const restored = (evidence: "frame" | "audio" | "clock") => {
+        if (repairAt === undefined) return;
+        const elapsedMs = Math.round(performance.now() - repairAt);
+        repairAt = undefined;
+        if (!document.hidden && elapsedMs >= 0 && elapsedMs <= APPLIANCE_TIMEOUT_MS)
+          emit({type:"recovered", source:channelId, elapsedMs, evidence});
+      };
       let refreshedStartup=false;
       const cancelReceipt=()=>{
         if(state==="tuning" && traceId && !opts.fetchTicket) {
@@ -165,17 +173,29 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         const sample = mediaProgress(v, () => !!opts.controls || paused);
         let healthy = 0;
         let missing = 0;
+        // Measure from automatic reload to fresh presentation, never a
+        // playlist response, a language change, or the old decoder's callback.
+        const decoded = () => (v as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount;
+        const baseline = decoded();
         const current = attachment;
         const requestPicture = () => {
           if (!expectPicture || typeof v.requestVideoFrameCallback !== "function" || probe !== undefined) return;
           const id = v.requestVideoFrameCallback(() => {
-            if (current === attachment && probe === id) probe = undefined;
+            if (current !== attachment || probe !== id) return;
+            probe = undefined;
+            if (!v.paused && !v.seeking) restored("frame");
           });
           probe = id;
         };
         requestPicture();
         watchdog = setInterval(() => {
           const progress = sample();
+          if (progress === "idle") repairAt = undefined;
+          if (radio && repairAt !== undefined && progress === "moving" && !v.paused) {
+            const bytes = decoded();
+            if (bytes === undefined || baseline === undefined) restored("clock");
+            else if (bytes > baseline) restored("audio");
+          }
           missing = progress !== "idle" && probe !== undefined ? missing + 1 : 0;
           // Confirm silence with a second request. One lost callback should
           // not interrupt a working TV. Allow normal buffering on a stopped clock.
@@ -238,7 +258,10 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
           // Picture checks also protect sites without experience telemetry.
           // Older renewal responses may omit the channel kind.
-          if (typeof ticket !== "string" && ticket.kind) expectPicture = ticket.kind === "TV";
+          if (typeof ticket !== "string" && ticket.kind) {
+            expectPicture = ticket.kind === "TV";
+            radio = ticket.kind === "RADIO";
+          }
           if (typeof ticket !== "string" && ticket.traceId) {
             traceId ??= ticket.traceId;
             recoverStartup=ticket.recovery===true;
@@ -352,7 +375,10 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         if (!alive() || refreshed) return failNow();
         refreshed = true;
         clearTimeout(silence);
-        if (state === "playing") freeze();
+        if (state === "playing") {
+          freeze();
+          if (!wasPaused && !document.hidden) repairAt = performance.now();
+        }
         return load();
       };
       /** Keeps the last picture on screen until the next ticket plays. */
@@ -376,6 +402,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           const r = range();
           if (r) v.currentTime = Math.max(r.start, r.end - behind);
         });
+        repairAt = undefined;
         freeze();
         bufferedSegment = undefined; // the same seconds again, in the other language
         void load();

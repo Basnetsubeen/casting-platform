@@ -71,14 +71,20 @@ Give each line a trusted TCP address to check through that provider. Choose a ta
 
 ## A pretend guest
 
-A pretend guest joins every guest network each hour, and half a minute after each network change. **Network → Guest test** shows what it found and the last 48 hours. **Test now** asks for one at once.
+**Network → Guest test** shows the latest result and the last 48 samples for each guest network. A full check runs after startup, hourly and 25 seconds after port settings change. **Test now** requests another full check. Failed visits get a second attempt after 20 seconds. The gateway schedules follow-ups for affected networks with local DHCP after one minute, five minutes, then every 15 minutes until verified. Each network keeps its own timestamp. A follow-up cannot refresh an untouched network.
 
-It gets an address, looks up a website, waits for the sign-in page, and checks that there is no internet before sign-in, that staff pages and other networks are closed to it, and that enough addresses are left. A failed test raises an alert that names the network and what a guest would see.
+The probe checks the assigned address against the pool and verifies the DHCP server, router, mask and DNS options. It also checks name resolution, available leases and whether guests can connect to the appliance’s staff ports. It releases its address after a normal visit.
 
-- It is plugged into this device, so it can't tell whether an access point or a switch works.
-- It never signs in, so it can't test codes, room sign-in or speed after sign-in.
-- It uses one address on each network for a few seconds.
-- A network that could not be tested shows as **Not tested**, never as working.
+- On a captive network, the probe expects the redirect for that network’s gateway and requests the local sign-in page. It checks pre-login TCP access to a fixed destination on port 443, skipping explicit pre-login IP exceptions. If both test destinations are exempt, that check is unverified.
+- On an open network it sends a certificate-verified HTTPS HEAD request to 1.1.1.1. It accepts success or redirect status without following the redirect. A site blocking that destination can fail this check even if other websites work.
+- The appliance uses TCP checks against 1.1.1.1 and 8.8.8.8 to distinguish a missing uplink from a guest path failure. When neither answers, a blocked connection cannot establish isolation. External DHCP, missing evidence and results older than 75 minutes also appear as unverified. A coverage warning alone cannot clear a confirmed failure.
+- These tests start at the gateway. They do not check the access point, switch, guest credentials, post-login speed or actual device rendering.
+
+### Casting and IPTV confirmation
+
+Volume-only Cast replies, missing session identifiers and ambiguous foreground apps cannot confirm a checkout or start a diagnostic clip. A live receiver refreshes its app list periodically and after incomplete replies. A pending stop applies only to the previously recorded receiver, room and session. Device-specific account logout still needs receiver or broker confirmation.
+
+**IPTV → Playback** counts reported player recoveries over the last hour separately from starts and backup switches. Time starts at the automatic player retry, excluding detection time. Compatible TV players report a fresh presented frame after playback resumes. Radio players report a moving media clock and increasing decoded audio bytes where available. Clock-only reports are labelled separately. None of these observations verifies the physical display or speaker. Guest-initiated language changes do not count. Measurements are in memory and expire on service restart.
 
 Update the hub before the hotels. An older hub refuses the reports of a hotel that sends this check.
 

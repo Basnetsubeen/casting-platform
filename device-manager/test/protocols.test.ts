@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { decodeCastMessage, encodeCastMessage, splitFrames, activeApp, NS } from "../src/castv2.js";
+import { decodeCastMessage, encodeCastMessage, splitFrames, activeApp, hasAppSnapshot, NS } from "../src/castv2.js";
 import { classifyAdb, parseGetprop } from "../src/adapters/adb.js";
 import { parseTxt } from "../src/discovery.js";
 import { deriveStatus } from "../src/monitor.js";
 
 describe("Cast v2 framing", () => {
+  it("requires an explicit idle or identifiable active receiver", () => {
+    const app = {appId:"A",sessionId:"s1"};
+    expect(hasAppSnapshot({applications:[]})).toBe(true);
+    expect(hasAppSnapshot({applications:[app]})).toBe(true);
+    expect(hasAppSnapshot({volume:{level:.5}})).toBe(false);
+    expect(hasAppSnapshot({applications:[{appId:"A"}]})).toBe(false);
+    expect(hasAppSnapshot({applications:[app,{...app,sessionId:"s2"}]})).toBe(false);
+  });
   it("round-trips a message through encode, frame split and decode", () => {
     const payload = JSON.stringify({ type: "GET_STATUS", requestId: 42, note: "é".repeat(200) });
     const framed = encodeCastMessage({ sourceId: "sender-0", destinationId: "receiver-0", namespace: NS.receiver, payload });

@@ -314,6 +314,16 @@ What it does and how to run it without hardware: [DEVICE_STATUS.md](DEVICE_STATU
 
 `npm ci --prefix network-config-service`, then `bash os-image/tests/guest-check/run.sh`, runs the pretend guest against the real firewall rules and address service in a container, with working and broken networks. It takes about a minute and runs in CI.
 
+For an offline appliance check, use a raw Aurora ext4 test root, its matching kernel and initrd, and a host with Python 3 and QEMU x86-64. Run the following from the repository root after installing the network and portal service dependencies.
+
+```sh
+fixture=$(mktemp -d)
+node --import ./network-config-service/node_modules/tsx/dist/loader.mjs os-image/tests/guest-check/print.mts "$fixture"
+python3 -B os-image/tests/guest-check/qualify.py "$ROOT_EXT4" "$KERNEL" "$INITRD" "$fixture"
+```
+
+By default the test uses the packaged guest monitor. Append `--candidate os-image/live-build-config/config/includes.chroot/usr/local/sbin/hotel-guest-check` to evaluate a change before packaging. The guest boots a temporary snapshot with no network card. It uses the kernel and a test shell, generated gateway rules, dnsmasq and local HTTP and TLS fixtures. It verifies both networks, removes certificate trust, restores it, takes down the portal, restores it and disconnects the simulated uplink. Retry delays are shortened inside the test only. Exit zero requires all checks and cleanup assertions to pass. This drill does not verify the bootloader, systemd sandbox, signed installation or real upstream connectivity.
+
 `sh device-manager/test/snmpd.sh` reads and switches a socket's power on a real `snmpd` over SNMPv3. It needs the `device-manager` image and is not in CI.
 
 ## 5. The appliance OS image (`os-image/`)
