@@ -127,6 +127,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Test containers that run systemd with `--privileged` can remove Docker's emulator for other processors, for every container. Intel databases then show as unhealthy and can't restart. Installing `qemu-user-static` in a privileged Debian container and registering `/usr/lib/binfmt.d/qemu-x86_64.conf` brings it back. `security-service/engine/Dockerfile` masks the units that do it.
 - Allow-only networks must not hand a QUIC flow back to the kernel before its name is known, or hidden traffic gets through. `test/packets.sh` covers it.
 - Rust's compiler crashes in Docker's emulator, so `security-service/engine/Dockerfile` cross-builds the Intel engine. `libhyperscan5` also needs `DEBIAN_FRONTEND=noninteractive` there.
+- A new network space copies `rp_filter` from the machine. With it on, a device without an address drops the DHCP offer, so `hotel-guest-check` turns it off in its own space. Docker Desktop has it off and GitHub's Ubuntu has it on, so only CI shows this fault.
 - Never wait on `/dev/input` with a normal read in Node. Each waiting read takes one of four worker threads and stops other file reads. `device-status/src/button.ts` opens it non-blocking.
 - UEFI computers start the USB image through GRUB, not Syslinux. Live-build's GRUB menu waits forever unless `build.sh` adds a timeout.
 - systemd restarts the computer at the first touch of a restart key. `reset-button.conf` turns that off, so `device-status` can time the hold.

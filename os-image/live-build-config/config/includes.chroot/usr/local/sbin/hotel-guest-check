@@ -89,6 +89,10 @@ def inet(address):
 
 
 def bring_up(name):
+    # A new space copies this device's settings. With this check on, it would drop the offer of an address, as it has no route to anyone yet.
+    for device in ("all", name):
+        with open(f"/proc/sys/net/ipv4/conf/{device}/rp_filter", "w", encoding="ascii") as f:
+            f.write("0")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for device in ("lo", name):
             ioctl(s, 0x8914, ifreq(device, struct.pack("=h", 0x1 | 0x40)))
