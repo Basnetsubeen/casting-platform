@@ -86,6 +86,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - SSL inspection must stay impossible on guest and TV networks. The service refuses it, not only the console.
 - A new staff route that changes something needs a plain name in `cms/app/lib/audit.ts`, or `console-audit.test.ts` fails.
 - systemd-networkd 252 crashes on `SendOption=43`. Vendor data goes through `SendVendorOption`.
+- A new device that shows fewer than three ports runs on a stand-in layout (`ports.json.stand-in`). It sets itself up on the first start that shows three, unless somebody changed the layout. `network-config-service/test/first-start.sh` covers it.
 - `network-config-service/test/enterprise.sh` and `dhcp-options.sh` check the generated rules against a real kernel in a container. Unit tests alone missed faults there.
 - Packages in a developer's home folder (`~/node_modules`) hide a missing dependency from `tsc`. Only a clean image build or CI shows it.
 - `next build` and `tsc` must not run at the same time in `cms`. The build rewrites types that `tsc` reads.

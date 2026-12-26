@@ -35,7 +35,7 @@ jobs:
           - service: device-manager
             run: npx tsc --noEmit -p . && npm test
           - service: network-config-service
-            run: npx tsc --noEmit -p . && npm test
+            run: npx tsc --noEmit -p . && npm test && npm run build && docker run --rm --privileged -v "$PWD:/svc:ro" node:22-bookworm-slim bash /svc/test/first-start.sh
           - service: portal-service
             run: npx tsc --noEmit -p . && npm test
           - service: pms-service

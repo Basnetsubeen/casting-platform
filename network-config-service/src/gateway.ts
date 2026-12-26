@@ -404,11 +404,17 @@ export class Gateway {
     await this.recover(true);
     if (!this.options.simulation) {
       // Only initialise an empty disk. Never renumber an existing site's roles on reboot.
-      const file = this.paths.portsConfigPath;
-      if ((await kept(file, () => true)) === null) {
+      // A start that saw too few ports runs on a stand-in, which is no site's choice until somebody changes it.
+      const file = this.paths.portsConfigPath, standIn = file + ".stand-in";
+      const empty = (await kept(file, () => true)) === null;
+      const untouched = async () => !(await read(this.marker, null)) && isDeepStrictEqual(await loadPortsConfig(file), await read(standIn, null));
+      if (empty || (await untouched())) {
         await this.runner.run("udevadm", ["settle", "--timeout=15"]);
         const ids = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
-        if (ids.length >= 3) await savePortsConfig(firstBootPlan(ids, this.zones), file);
+        if (ids.length >= 3) {
+          await savePortsConfig(firstBootPlan(ids, this.zones), file);
+          await forget(standIn);
+        } else if (empty) await write(standIn, defaultPortsConfig());
       }
     }
     const live = await loadPortsConfig(this.paths.portsConfigPath);
