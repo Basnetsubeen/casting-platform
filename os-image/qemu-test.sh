@@ -374,6 +374,11 @@ ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 12); do systemctl is-active 
   && echo "PASS: hotel-multicast is active and writes its report" \
   || { echo "FAIL: hotel-multicast is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u hotel-multicast --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking the pretend guest gets a network space of its own with the few rights its service has"
+ssh "${SSH_OPTS[@]}" root@localhost 'systemd-run -q --wait --pipe -p CapabilityBoundingSet=CAP_NET_ADMIN -p NoNewPrivileges=yes unshare --user --keep-caps --net ip link set lo up' \
+  && echo "PASS: the pretend guest can start on this kernel" \
+  || { echo "FAIL: this kernel refuses the pretend guest its own network space" >&2; exit 1; }
+
 echo "==> Checking hotel-guest-check runs and reports"
 ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 50); do systemctl is-active --quiet hotel-guest-check && grep -q "\"networks\"" /run/hotel-guest-check/status.json && exit 0; sleep 5; done; exit 1' \
   && echo "PASS: hotel-guest-check is active and writes its report" \

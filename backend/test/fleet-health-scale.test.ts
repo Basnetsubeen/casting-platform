@@ -4,7 +4,7 @@ import { expect,it } from "vitest";
 import { registerFleet } from "../src/fleet/routes.js";
 import { serviceIds } from "../src/alerts/signals.js";
 import { bearer,buildTestApp } from "./helpers.js";
-it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 38000 checks across 2000 properties without paging through inventory",async()=>{
+it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 40000 checks across 2000 properties without paging through inventory",async()=>{
  const u = process.env.FLEET_BRAND_TEST_URL!;
  expect(new URL(u).hostname).toBe("127.0.0.1");
  expect(new URL(u).pathname).toBe("/fleet_brand_test");
@@ -52,7 +52,7 @@ it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 38000
    times.push(Math.round(performance.now()-at));
    const list=reply.json();
    expect(list.summary).toMatchObject({averageScore:92,scored:2000,forecast:2000,impacts:[{service:"feeds",count:2000}]});
-   expect(list.summary.coverage).toHaveLength(19);
+   expect(list.summary.coverage).toHaveLength(20);
    expect(list.rows).toHaveLength(25);
    expect(reply.body.length).toBeLessThan(20000);
   }
