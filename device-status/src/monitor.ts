@@ -55,6 +55,7 @@ export class Monitor {
   private report: Report | null = null;
   private uptime = 0;
   private lastChange = "";
+  private saving: Promise<unknown> = Promise.resolve();
   lightFitted = false;
   private watchdog = false;
 
@@ -82,14 +83,19 @@ export class Monitor {
     }
     this.saved.alive = { boot, at: now };
   }
-  /** The whole device is stopping because someone asked it to. */
+  /** Someone asked this to stop. A power cut or a freeze never asks, so the next start on another boot was planned. */
   async goodbye() { if (this.saved.alive) { this.saved.alive = { ...this.saved.alive, asked: true }; await this.save(); } }
 
-  private async save() {
-    const next = JSON.stringify(this.saved);
-    if (next === this.lastChange) return;
-    await keep(join(this.o.stateDir, "state.json"), next);
-    this.lastChange = next;
+  /** One at a time: a stop can come while a check is still being saved. */
+  private save() {
+    const job = this.saving.then(async () => {
+      const next = JSON.stringify(this.saved);
+      if (next === this.lastChange) return;
+      await keep(join(this.o.stateDir, "state.json"), next);
+      this.lastChange = next;
+    });
+    this.saving = job.catch(() => undefined);
+    return job;
   }
 
   private async gatewayState(): Promise<Gateway> {

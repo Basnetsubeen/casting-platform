@@ -72,8 +72,8 @@ async function main() {
   })();
   const stop = async () => {
     running = false;
-    const { stdout } = await new SystemCommandRunner().run("systemctl", ["is-system-running"]);
-    if (stdout.toString().trim() === "stopping") await monitor.goodbye().catch(failed);
+    // First, and without asking systemd whether the whole device stops: a busy shutdown may not leave time for the answer.
+    await monitor.goodbye().catch(failed);
     await Promise.all([app.close(), ...others.map((o) => o.close())]); await blink; process.exit(0); };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);

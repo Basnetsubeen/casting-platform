@@ -73,6 +73,16 @@ describe("device monitor", () => {
     expect(m.status().watchdog).toBe(true);
   });
 
+  test("notes a planned stop even while another save is still on its way to a slow disk", async () => {
+    const saved = async () => JSON.parse(await readFile(join(root, "state/state.json"), "utf8")).alive;
+    await put("proc/sys/kernel/random/boot_id", "one\n"); m = make(); await m.start();
+    for (let i = 0; i < 20; i++) {
+      m = make(); await m.start();
+      await Promise.all([m.restart(), m.goodbye()]);
+      expect(await saved()).toMatchObject({ boot: "one", asked: true });
+    }
+  });
+
   test("remembers which ports had a cable, across a restart, and keeps a timeline", async () => {
     m = make();
     await link("port3", false);
