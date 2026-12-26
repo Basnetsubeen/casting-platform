@@ -11,6 +11,10 @@ export function registerSecurityRoutes(app: FastifyInstance, target: HostTarget)
   }));
   app.put("/api/security/policy", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/policy", "PUT", req.body ?? {})));
+  app.get("/api/security/approvals", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/approvals?" + new URLSearchParams(req.query as Record<string, string>))));
+  app.delete("/api/security/approvals/:id", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/approvals/" + encodeURIComponent((req.params as {id:string}).id) + "/revoke", "POST", { by:req.account!.username })));
   app.get("/api/security/traffic", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/traffic")));
   app.get("/api/security/signatures", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/signatures?" + new URLSearchParams(req.query as Record<string, string>))));

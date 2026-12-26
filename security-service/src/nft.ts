@@ -23,7 +23,7 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
   networks: Network[]; wans: string[]; queues: number; policy: Policy;
   /** Without a time, until a person lets it back in. */
   isolated: { mac: string; seconds: number | null }[];
-  admitted?: string[]; banned?: { ip: string; seconds: number }[];
+  admitted?: { network:string; mac:string; seconds:number | null }[]; banned?: { ip: string; seconds: number }[];
   /** Address blocks of the chosen countries. */
   blocked?: string[];
   /** Addresses on the hotel's lists. */
@@ -50,13 +50,17 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       "    udp dport 67 accept", `    iifname ${quoted(held)} ether saddr @isolated drop`, "  }",
     );
   if (doors.length) {
-    const wait = `iifname ${quoted(doors)} ether saddr != @admitted update @newcomers { iifname . ether saddr } drop`;
+    const unknown = `iifname ${quoted(doors)} iifname . ether saddr != @admitted`;
+    // Enforce independently of the bounded observation set, even when full.
+    const wait = [`    ${unknown} update @newcomers { iifname . ether saddr }`, `    ${unknown} drop`];
+    const grants = admitted.filter(d => doors.includes(d.network)).map(d =>
+      `"${d.network}" . ${d.mac}${d.seconds === null ? "" : " timeout " + d.seconds + "s"}`);
     lines.push(
-      "  set admitted {", "    type ether_addr;", ...(admitted.length ? [`    elements = { ${admitted.join(", ")} }`] : []), "  }",
+      "  set admitted {", "    type ifname . ether_addr; flags timeout;", ...(grants.length ? [`    elements = { ${grants.join(", ")} }`] : []), "  }",
       "  set newcomers {", "    type ifname . ether_addr; flags dynamic,timeout; size 4096; timeout 10m;", "  }",
-      "  chain door {", "    type filter hook forward priority -21; policy accept;", "    " + wait, "  }",
+      "  chain door {", "    type filter hook forward priority -21; policy accept;", ...wait, "  }",
       "  chain door_in {", "    type filter hook input priority -21; policy accept;",
-      `    iifname ${quoted(doors)} ether saddr != @admitted udp dport 67 update @newcomers { iifname . ether saddr } accept`, "    " + wait, "  }",
+      wait[0], `    ${unknown} udp dport 67 accept`, wait[1], "  }",
     );
   }
   const givers = networks.filter((n) => holdable(n) && !n.otherDhcp).map((n) => n.id);

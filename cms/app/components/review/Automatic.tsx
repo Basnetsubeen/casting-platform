@@ -20,6 +20,52 @@ function Act({ title, on, busy, onToggle, when, does, limit, state, children, of
   </section>;
 }
 
+type Grants = {
+  total:number; pending:boolean;
+  items:{id:string; mac:string; network:string; subnet:string; by:string; at:number; until:number|null}[];
+};
+
+function Approvals({nameOf, revoke, busy}: {
+  nameOf:(network:string)=>string; revoke:(id:string)=>Promise<boolean>; busy:boolean;
+}) {
+  const [text,setText] = useState(""), [query,setQuery] = useState("");
+  const [offset,setOffset] = useState(0), [version,refresh] = useState(0);
+  return <>
+    <form className="cx-actions" onSubmit={e => {e.preventDefault(); setQuery(text.trim()); setOffset(0);}}>
+      <input className="input" aria-label="Search approved devices" maxLength={120}
+        value={text} onChange={e => setText(e.target.value)} placeholder="MAC, port, VLAN, subnet or approver" />
+      <button className="btn" type="submit">Search</button>
+      <button className="btn" type="button" onClick={() => {setText(""); setQuery(""); setOffset(0); refresh(v=>v+1);}}>Reset</button>
+    </form>
+    <GrantTable key={JSON.stringify([query,offset,version])} query={query} offset={offset} page={setOffset}
+      nameOf={nameOf} busy={busy} revoke={async id => {if (await revoke(id)) refresh(v=>v+1);}} />
+  </>;
+}
+
+function GrantTable({query, offset, page, nameOf, busy, revoke}: {
+  query:string; offset:number; page:(at:number)=>void; nameOf:(network:string)=>string; busy:boolean; revoke:(id:string)=>Promise<void>;
+}) {
+  const result = usePoll<Grants>("/api/security/approvals?q=" + encodeURIComponent(query) + "&offset=" + offset);
+  if (!result) return <p role="status">{result === null ? "Approvals unavailable. Check the appliance version and connection." : "Loading approvals…"}</p>;
+  return <>
+    {result.pending && <p role="alert" className="notice">Firewall update pending. Verify enforcement before relying on the change.</p>}
+    <Table head={["Device","Network","Approved by","Expires",""]} empty="No matching approvals.">
+      {result.items.map(g => <tr key={g.id} style={{cursor:"default"}}>
+        <td className="mono">{g.mac}</td><td>{nameOf(g.network)}<br/><small>{g.network} · {g.subnet}</small></td>
+        <td>{g.by}<br/><small>{time(g.at)}</small></td>
+        <td>{g.until === null ? "Until revoked" : time(g.until)}</td>
+        <td><button type="button" className="btn btn-sm" disabled={busy}
+          onClick={() => {if (confirm(`Revoke ${g.mac} on ${g.network}? The device will need approval to use this network again.`)) void revoke(g.id);}}>Revoke</button></td>
+      </tr>)}
+    </Table>
+    <div className="cx-actions">
+      <small>{result.total} approvals</small>
+      <button type="button" className="btn btn-sm" disabled={!offset} onClick={()=>page(offset-50)}>Previous</button>
+      <button type="button" className="btn btn-sm" disabled={offset+50>=result.total} onClick={()=>page(offset+50)}>Next</button>
+    </div>
+  </>;
+}
+
 function Security() {
   const { status, policy, error, failed, busy, now, nameOf, act, call } = useSecurity(), [never, setNever] = useState<string[] | null>(null);
   if (!status || !policy) return <Panel title="Security and gateway"><div className="empty">{error ? <p role="alert">{error}</p> : "Loading…"}</div></Panel>;
@@ -27,7 +73,7 @@ function Security() {
   if (!respond) return <Panel title="Security and gateway"><div className="empty">The security service on this server is older than this console. Update the server to use automatic holds.</div></Panel>;
   const close = (id: string, on: boolean) => {
     const name = nameOf(id);
-    if (on && !confirm(`Close ${name} to new devices? Everything connected now stays. Any other device gets nothing until someone allows it, including one that is switched off now.`)) return;
+    if (on && !confirm(`Close ${name} to new devices? Devices currently visible in this network’s neighbour table are approved automatically. Any other device gets nothing until someone allows it, including one that is switched off now.`)) return;
     void now((p) => ({ approve: on ? [...(p.approve ?? []), id] : (p.approve ?? []).filter((v) => v !== id) }));
   };
   return <>
@@ -54,10 +100,15 @@ function Security() {
     <Panel title="Gateway">
       <section className="rv-act">
         <h3>Approve new devices</h3>
-        <dl><div><dt>When</dt><dd>A device this hotel never approved joins a network you choose here.</dd></div><div><dt>It does</dt><dd>Gives it nothing but an address until someone allows it.</dd></div><div><dt>It stops at</dt><dd>Guest Wi-Fi and the management network, which never wait. Someone who copies an approved device’s hardware address gets past this, so keep Wi-Fi passwords and locked ports too.</dd></div></dl>
+        <dl><div><dt>When</dt><dd>A device without approval for this network tries to join.</dd></div><div><dt>It does</dt><dd>Allows DHCP only. Open Review to grant one hour or ongoing access. Changing the network role or subnet removes access.</dd></div><div><dt>It stops at</dt><dd>Guest Wi-Fi and the management network, which never wait. Someone who copies an approved device’s hardware address gets past this, so keep Wi-Fi passwords and locked ports too.</dd></div></dl>
         {doors.length ? <div>{doors.map((n) => <Tick key={n.id} label={nameOf(n.id)} hint={n.subnet} checked={(policy.approve ?? []).includes(n.id)} onChange={(on) => close(n.id, on)} />)}</div> : <p className="cx-hint">There is no staff, TV or private network to close yet.</p>}
         {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
       </section>
+      {!!policy.approve?.length && <section className="rv-act">
+        <h3>Approved devices</h3>
+        <p className="cx-hint">Each approval applies to one network. Revoking it leaves other networks unchanged.</p>
+        <Approvals nameOf={nameOf} busy={busy} revoke={id => act(() => call("/api/security/approvals/" + encodeURIComponent(id),"DELETE"))}/>
+      </section>}
     </Panel>
   </>;
 }

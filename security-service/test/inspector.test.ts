@@ -19,7 +19,7 @@ const make = () => new Inspector({
     const code = fail?.test(line) || (line.includes("is-active") && !args.slice(2).every((u) => up.has(u))) ? 1 : 0;
     if (!code && cmd === "systemctl") for (const unit of args.slice(1)) /^(re)?start$/.test(args[0]) ? up.add(unit) : args[0] === "stop" && up.delete(unit);
     const wanted = cmd === "nft" && line.includes(" list set ") ? lists[args.at(-1)!] : undefined;
-    const stdout = wanted ?? (hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "");
+    const stdout = wanted ?? (hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dev":"port5","dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "");
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
 }, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, cpus: 4,
@@ -343,13 +343,68 @@ describe("defending by itself", () => {
     fail = /neigh show/;
     await expect(inspector.setPolicy({ approve: ["port5"] })).rejects.toThrow(/nothing was changed/);
     fail = null; await inspector.setPolicy({ approve: ["port5"] }); await inspector.idle();
-    expect(firewall()).toMatch(/set admitted \{\s+type ether_addr;\s+elements = \{ 02:00:00:00:00:50 \}/);
+    expect(firewall()).toMatch(/set admitted \{\s+type ifname \. ether_addr; flags timeout;\s+elements = \{ "port5" \. 02:00:00:00:00:50 \}/);
     lists = { newcomers: set("newcomers", ["port5", "02:00:00:00:00:77"]) }; await inspector.tick(); lists = {};
     expect(inspector.status().waiting).toMatchObject([{ mac: "02:00:00:00:00:77", network: "port5" }]);
-    await inspector.answer("02:00:00:00:00:77", true, "sam", "");
-    expect(firewall()).toContain("02:00:00:00:00:50, 02:00:00:00:00:77");
+    await inspector.answer("02:00:00:00:00:77", inspector.status().waiting[0].id, "admit", "sam", "");
+    expect(firewall()).toContain('02:00:00:00:00:50, "port5" . 02:00:00:00:00:77' );
     inspector = make(); await inspector.start();
     expect(firewall()).toContain("02:00:00:00:00:77");
+  });
+  test("upgrading MAC-only grants keeps approval enabled without guessing the network", async () => {
+    ports.push({ role: "CORPORATE", interfaceName: "port5", subnet: "10.10.40.0/24" });
+    await inspector.tick();
+    await inspector.setPolicy({ approve: ["port5"] });
+    await inspector.idle();
+    await inspector.persist();
+    const file = path.join(dir, "state.json");
+    const mac = "02:00:00:00:00:50";
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...saved, admitted: [mac], waiting: [{ mac, network: "port5", at: now }] }));
+    inspector = make();
+    await inspector.start();
+    expect(inspector.approvals("", 0).total).toBe(0);
+    expect(inspector.status().waiting).toHaveLength(0);
+    expect(firewall()).toContain("iifname . ether saddr != @admitted drop");
+    expect(firewall()).not.toContain(mac);
+  });
+  test("the same MAC on two networks needs two decisions, the timer survives restart and revocation retries", async () => {
+    const mac = "02:00:00:00:00:77";
+    ports.push({ role:"CORPORATE",interfaceName:"port5",subnet:"10.10.40.0/24" },
+      {role:"VLAN_TRUNK",interfaceName:"port3",vlanIds:[30]});
+    await inspector.tick();
+    await inspector.setPolicy({approve:["port5","vlan30"]}); await inspector.idle();
+    for (const network of ["port5","vlan30"]) {
+      lists = {newcomers:set("newcomers",[network,mac])};
+      await inspector.tick();
+    }
+    lists = {};
+    const [a,b] = inspector.status().waiting;
+    const app = buildApp(inspector);
+    const send = (payload:object) => app.inject({method:"POST",url:"/waiting/"+mac,payload});
+    expect((await send({admit:true,by:"tech"})).statusCode).toBe(400);
+    const action = {decision:"temporary",by:"tech",id:b.id};
+    expect((await send(action)).statusCode).toBe(200);
+    expect((await send(action)).statusCode).toBe(404);
+    expect(firewall()).toContain('"vlan30" . ' + mac + " timeout 3600s");
+    expect(firewall()).not.toContain('"port5" . ' + mac);
+    now += 100_000;
+    inspector = make(); await inspector.start();
+    expect(firewall()).toContain("timeout 3500s");
+    const grant = inspector.approvals("vlan30",0).items[0];
+    expect(grant).toMatchObject({network:"vlan30",by:"tech"});
+    fail = /nft -f .*security.nft/;
+    await expect(inspector.revoke(grant.id,"admin")).rejects.toThrow();
+    expect(inspector.approvals("",0).pending).toBe(true);
+    now += 31_000; fail = null; await inspector.tick();
+    expect(inspector.approvals("",0)).toMatchObject({pending:false,total:0});
+    expect(firewall()).not.toContain(mac);
+    expect(inspector.status().decided[0]).toMatchObject({decision:"revoke",by:"admin"});
+    ports[2].subnet = "10.10.90.0/24";
+    await expect(inspector.answer(mac,a.id,"admit","tech","")).rejects.toThrow(/changed/);
+    await inspector.tick();
+    expect(inspector.status().waiting).toEqual([]);
+    await app.close();
   });
   test("an attacker from the internet is shut out, a website that answers badly is not", async () => {
     await inspector.setPolicy({ threats: "block", visitors: "block" }); await inspector.idle();

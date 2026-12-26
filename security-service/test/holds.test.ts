@@ -54,13 +54,34 @@ describe("a person decides", () => {
 });
 
 describe("new devices", () => {
+  test("one hardware address has independent requests, scope and expiry", () => {
+    const tv = {id:"vlan30",role:"IPTV",subnet:"10.10.30.0/24"};
+    const knock = () => holds.knocked([office,tv].map(net => ({mac:mac(1),net,ip:null})));
+    knock();
+    const [a,b] = state.waiting;
+    expect(a.id).not.toBe(b.id);
+    expect(holds.answer(mac(1),b.id,"temporary","tech","install")).toBe(true);
+    knock();
+    expect(state.waiting).toEqual([a]);
+    expect(holds.answer(mac(1),b.id,"admit","tech","")).toBe(false);
+    now += HOUR;
+    expect(holds.expire()).toBe(true);
+    expect(state.decided[0]).toMatchObject({decision:"lapsed",network:tv.id,by:"Aurora"});
+    knock();
+    expect(state.waiting[1].id).not.toBe(b.id);
+    expect(holds.answer(mac(1),a.id,"admit","tech","")).toBe(true);
+    expect(holds.reconcile([{...office,subnet:"10.10.80.0/24"},tv])).toBe(true);
+    expect(state.admitted).toEqual([]);
+    expect(state.decided[0]).toMatchObject({decision:"revoke",network:"port5"});
+  });
   test("wait once, whatever they send, and go in or stay out as staff choose", () => {
-    holds.admit([mac(9)]);
-    for (let i = 0; i < 3; i++) holds.knocked([1, 2, 9].map((n) => ({ mac: mac(n), network: "port5", ip: null })));
+    holds.seed([{net:office,mac:mac(9)}]);
+    for (let i = 0; i < 3; i++) holds.knocked([1, 2, 9].map((n) => ({ mac: mac(n), net:office, ip:null })));
     expect(state.waiting.map((w) => w.mac)).toEqual([mac(1), mac(2)]);
-    holds.answer(mac(1), true, "sam", ""); holds.answer(mac(2), false, "sam", "Not ours");
-    holds.knocked([1, 2].map((n) => ({ mac: mac(n), network: "port5", ip: null })));
-    expect(state).toMatchObject({ waiting: [], admitted: [mac(9), mac(1)], isolated: [{ mac: mac(2), until: null }] });
+    const [a,b] = state.waiting;
+    holds.answer(mac(1), a.id, "admit", "sam", ""); holds.answer(mac(2), b.id, "refuse", "sam", "Not ours");
+    holds.knocked([1, 2].map((n) => ({ mac: mac(n), net:office, ip:null })));
+    expect(state).toMatchObject({ waiting: [], admitted: [{mac:mac(9)}, {mac:mac(1)}], isolated: [{ mac: mac(2), until: null }] });
   });
 });
 
@@ -83,9 +104,9 @@ describe("the firewall", () => {
     expect(input).toContain('iifname { "port2", "port5" } ether saddr @isolated drop');
   });
   test("only approved devices pass on the chosen networks, never the guests' or the management one", () => {
-    const text = build({ admitted: [mac(3)] }, { approve: ["port2", "port5", "port6"] });
-    expect(text).toContain(`elements = { ${mac(3)} }`);
-    expect(text).toContain('iifname { "port5" } ether saddr != @admitted update @newcomers { iifname . ether saddr } drop');
+    const text = build({ admitted: [{network:"port5", mac:mac(3), seconds:120}] }, { approve: ["port2", "port5", "port6"] });
+    expect(text).toContain(`elements = { "port5" . ${mac(3)} timeout 120s }`);
+    expect(text).toContain('iifname { "port5" } iifname . ether saddr != @admitted drop');
     expect(build({}, {})).not.toContain("newcomers");
   });
   test("bans stop new visits from outside, not answers to our own calls", () => {

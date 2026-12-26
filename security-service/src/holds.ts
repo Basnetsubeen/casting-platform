@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Network } from "./networks.js";
 import type { Policy } from "./policy.js";
 
@@ -16,16 +18,27 @@ export interface Hold {
   /** Someone looked and chose to leave it cut off. */
   kept?: { at: number; by: string; note: string };
 }
-export interface Newcomer { mac: string; network: string; ip: string | null; at: number; last: number }
+const scope = z.object({
+  id: z.uuid(), network: z.string().regex(/^[a-z0-9]{1,15}$/), subnet: z.string(), role: z.string(),
+  mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/), at: z.number(),
+});
+export const admission = scope.extend({ until: z.number().nullable(), by: z.string() });
+export const newcomer = scope.extend({ ip: z.ipv4().nullable(), last: z.number() });
+export type Admission = z.infer<typeof admission>;
+export type Newcomer = z.infer<typeof newcomer>;
+export const matches = (grant: Pick<Admission,"network"|"subnet"|"role">, n: Network) =>
+  n.id === grant.network && n.subnet === grant.subnet && n.role === grant.role;
+const binding = (n: Network, mac: string, at: number) =>
+  ({ id: randomUUID(), network: n.id, role: n.role, subnet: n.subnet, mac, at });
 export interface Ban { ip: string; until: number; times: number; at: number; reason: string }
-export interface Decided { at: number; by: string; decision: Decision | "admit" | "refuse" | "contain" | "expired"; mac: string; reason: string; network: string | null; note: string; held: number }
+export interface Decided { at: number; by: string; decision: Decision | "temporary" | "revoke" | "lapsed" | "admit" | "refuse" | "contain" | "expired"; mac: string; reason: string; network: string | null; note: string; held: number }
 
 /** Networks where a device may be cut off or made to wait. Never the one kept for managing the gateway. */
 export const holdable = (n: Network) => n.role !== "MGMT";
 /** Guests come and go all day, so their network never waits for approval. */
 export const approvable = (n: Network) => holdable(n) && n.role !== "HOTSPOT";
 
-export interface HoldState { automatic?: { at:number; cause:string }[]; isolated: Hold[]; admitted: string[]; waiting: Newcomer[]; banned: Ban[]; cleared: Record<string, number>; decided: Decided[] }
+export interface HoldState { automatic?: { at:number; cause:string }[]; isolated: Hold[]; admitted: Admission[]; waiting: Newcomer[]; banned: Ban[]; cleared: Record<string, number>; decided: Decided[] }
 
 /** Who is cut off, who waits at the door, and what people decided. Changes the state it is given and touches nothing else. */
 export class Holds {
@@ -62,11 +75,17 @@ export class Holds {
     }
     state.isolated = state.isolated.filter((d) => d.until === null || d.until > now);
     if (this.paused && now - this.paused.at > DAY) this.paused = null;
+    const beforeAccess = state.admitted.length, waiting = state.waiting.length;
     state.waiting = state.waiting.filter((w) => now - w.last < DAY);
+    state.admitted = state.admitted.filter(d => {
+      if (d.until === null || (now >= d.at && now < d.until)) return true;
+      this.removed(d, "lapsed", "Aurora", "Temporary access ended");
+      return false;
+    });
     // A ban that ran out is remembered for a while, so the next one is longer.
     state.banned = state.banned.filter((b) => now - b.until < 30 * DAY);
     for (const [mac, at] of Object.entries(state.cleared)) if (now - at > 7 * DAY) delete state.cleared[mac];
-    return before !== state.isolated.length;
+    return before !== state.isolated.length || beforeAccess !== state.admitted.length || waiting !== state.waiting.length;
   }
   /** A person's answer about a held device. */
   decide(mac: string, decision: Decision, by: string, note: string) {
@@ -79,29 +98,67 @@ export class Holds {
     state.cleared[mac] = now;
     return true;
   }
-  /** Lets a waiting device in, or keeps it out for good. */
-  answer(mac: string, admit: boolean, by: string, note: string) {
-    const now = this.now(), state = this.state(), w = state.waiting.find((x) => x.mac === mac);
-    if (!w) return false;
-    state.waiting = state.waiting.filter((x) => x.mac !== mac);
-    this.log({ by, decision: admit ? "admit" : "refuse", mac, reason: "New device", network: w.network, note, held: now - w.at });
-    if (admit) this.admit([mac]);
-    else state.isolated = [...state.isolated.filter((d) => d.mac !== mac), { mac, ip: w.ip, until: null, by: "staff", reason: "Not allowed on this network", at: now, network: w.network, signal: "staff", cause: "staff", kept: { at: now, by, note } }];
+  /** Never recycle a decision when a port changes role, subnet or policy. */
+  reconcile(doors: Network[]) {
+    const state = this.state(), size = state.admitted.length + state.waiting.length;
+    state.waiting = state.waiting.filter(w => doors.some(n => matches(w, n)));
+    state.admitted = state.admitted.filter(d => {
+      if (doors.some(n => matches(d, n))) return true;
+      this.removed(d, "revoke", "Aurora", "Network or approval policy changed");
+      return false;
+    });
+    return size !== state.admitted.length + state.waiting.length;
+  }
+  private removed(d: Admission, decision: "lapsed" | "revoke", by: string, note: string) {
+    this.log({ decision, by, note, network:d.network, mac:d.mac, reason:"Network access", held:Math.max(0, this.now()-d.at) });
+  }
+  revoke(id: string, by: string) {
+    const state = this.state(), d = state.admitted.find(g => g.id === id);
+    if (!d) return false;
+    state.admitted = state.admitted.filter(g => g.id !== id);
+    this.removed(d, "revoke", by, "Approval withdrawn");
     return true;
   }
-  admit(macs: string[]) {
-    const state = this.state();
-    state.admitted = [...new Set([...state.admitted, ...macs])].slice(-MAX_ADMITTED);
-    state.waiting = state.waiting.filter((w) => !macs.includes(w.mac));
+  /** The request ID binds a review to one observation, even if the MAC reappears later. */
+  answer(mac: string, id: string, decision: "admit" | "temporary" | "refuse", by: string, note: string) {
+    const now = this.now(), state = this.state(), w = state.waiting.find(x => x.id === id && x.mac === mac);
+    if (!w || this.held(mac) || now - w.last >= DAY) return false;
+    if (decision !== "refuse") {
+      if (state.admitted.length >= MAX_ADMITTED) return false;
+      state.admitted.push({ id: randomUUID(), network:w.network, role:w.role, subnet:w.subnet, mac, by, at:now,
+        until: decision === "temporary" ? now + HOUR : null });
+      state.waiting = state.waiting.filter(x => x.id !== id);
+    } else {
+      state.waiting = state.waiting.filter(x => x.mac !== mac);
+      state.isolated.push({ mac, ip:w.ip, until:null, by:"staff", reason:"Not allowed on this network", at:now, network:w.network,
+        signal:"staff", cause:"staff", kept:{ at:now, by, note } });
+    }
+    this.log({ by, decision, mac, reason:"New device", network:w.network, note, held:now - w.at });
+    return true;
   }
-  /** Devices the firewall stopped at the door. */
-  knocked(seen: { mac: string; network: string; ip: string | null }[]) {
+  /** Preserve existing neighbours only on the interface where they were seen. */
+  seed(seen: { net: Network; mac: string }[]) {
+    const state = this.state(), now = this.now();
+    const known = new Set(state.admitted.map(g => g.network + "/" + g.mac));
+    const additions: Admission[] = [];
+    for (const {net,mac} of seen) {
+      const key = net.id + "/" + mac;
+      if (known.has(key) || this.held(mac)) continue;
+      known.add(key);
+      additions.push({ ...binding(net,mac,now), by:"Existing device", until:null });
+    }
+    if (known.size > MAX_ADMITTED) return false;
+    state.admitted.push(...additions);
+    return true;
+  }
+  knocked(seen: { mac: string; net: Network; ip: string | null }[]) {
     const now = this.now(), state = this.state();
-    for (const s of seen) {
-      if (state.admitted.includes(s.mac) || this.held(s.mac)) continue;
-      const w = state.waiting.find((x) => x.mac === s.mac);
-      if (w) Object.assign(w, { last: now, network: s.network, ip: s.ip ?? w.ip });
-      else if (state.waiting.length < MAX_WAITING) state.waiting.push({ ...s, at: now, last: now });
+    const allowed = new Set(state.admitted.filter(g => g.until === null || g.until > now).map(g => g.network + "/" + g.mac));
+    for (const {mac,net,ip} of seen) {
+      if (allowed.has(net.id + "/" + mac) || this.held(mac)) continue;
+      const w = state.waiting.find(x => x.mac === mac && matches(x, net));
+      if (w) Object.assign(w, { last: now, ip: ip ?? w.ip });
+      else if (state.waiting.length < MAX_WAITING) state.waiting.push({ ...binding(net,mac,now), ip, last:now });
     }
   }
   /** Keeps a visitor from the internet out. Null when it already is. */

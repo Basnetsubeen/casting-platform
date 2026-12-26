@@ -16,6 +16,7 @@ import { PasskeysChangedError, PrismaUserStore, type UserRecord } from "../src/u
 
 // Opt in with a fresh, migrated loopback test database. Never inherit DATABASE_URL.
 const url = process.env.FLEET_SCOPE_TEST_URL, MIN = 60_000, PASS = "a long enough password 1";
+const requestId = "f5726d2f-94b9-4091-bd91-cfed5ea1fddd";
 const MAC = "02:00:00:00:00:50", NEW = "02:00:00:00:00:77";
 
 describe.skipIf(!url)("review on PostgreSQL", () => {
@@ -63,12 +64,12 @@ describe.skipIf(!url)("review on PostgreSQL", () => {
   describe("devices", () => {
     beforeEach(() => {
       engine.isolated = [{ mac: MAC, ip: "10.10.40.50", until: null, by: "automatic", reason: "ET MALWARE T", at: now - 5000, network: "port5", signal: "malware" }];
-      engine.waiting = [{ mac: NEW, network: "port5", ip: null, at: now - 1000, last: now }];
+      engine.waiting = [{ id:requestId, mac: NEW, network: "port5", ip: null, at: now - 1000, last: now }];
     });
     it("shows what was cut off, why, and what to do, only to people who run the network", async () => {
       const { items, missing } = await list(tech);
       expect(missing).toEqual([]);
-      expect(items).toMatchObject([{ id: "hold/" + MAC, source: "security", product: "security", title: "ET MALWARE T" }, { id: "new/" + NEW, product: "gateway" }]);
+      expect(items).toMatchObject([{ id: "hold/" + MAC, source: "security", product: "security", title: "ET MALWARE T" }, { id: "new/" + NEW + "/" + requestId, product: "gateway" }]);
       expect(items[0].facts).toContainEqual({ label: "Device", value: "Reception PC" });
       expect(items[0].facts).toContainEqual({ label: "What it did", value: "ET MALWARE T (3 times)" });
       expect((await list(desk)).items).toEqual([]);
@@ -78,8 +79,13 @@ describe.skipIf(!url)("review on PostgreSQL", () => {
     it("passes a decision on with the name of whoever made it", async () => {
       expect((await decide("security", "hold/" + MAC, "release", tech, "Cleaned")).statusCode).toBe(204);
       expect(asked.at(-1)).toEqual(["POST", "/holds/" + encodeURIComponent(MAC), { decision: "release", by: "rv-tech", note: "Cleaned" }]);
-      expect((await decide("security", "new/" + NEW, "admit", tech)).statusCode).toBe(204);
-      expect(asked.at(-1)).toEqual(["POST", "/waiting/" + encodeURIComponent(NEW), { admit: true, by: "rv-tech", note: "" }]);
+      expect((await decide("security", "new/" + NEW, "admit", tech)).statusCode).toBe(400);
+      for (const choice of ["admit","temporary","refuse"]) {
+        const id = "new/" + NEW + "/" + requestId;
+        expect((await decide("security", id, choice, desk)).statusCode).toBe(403);
+        expect((await decide("security", id, choice, tech)).statusCode).toBe(204);
+        expect(asked.at(-1)).toEqual(["POST", "/waiting/" + encodeURIComponent(NEW), { id:requestId, decision:choice, by:"rv-tech", note:"" }]);
+      }
       expect((await decide("security", "new/" + NEW, "release", tech)).statusCode).toBe(400);
       expect((await decide("security", "hold/" + MAC + "/../../rules/update", "release", tech)).statusCode).toBe(400);
       expect((await decide("security", "hold/gone", "release", tech)).statusCode).toBe(409);

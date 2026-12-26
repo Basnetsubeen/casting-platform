@@ -7,7 +7,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
   [/^\/ops\/review\/security$/, "Decided about a blocked or new device"], [/^\/ops\/review\/staff$/, "Decided about a held sign-in"], [/^\/ops\/review\/casting$/, "Decided about a casting repair"], [/^\/ops\/review\/iptv$/, "Decided about a TV channel"], [/^\/ops\/review/, "Decided something under Review"],
   [/^\/ops\/cast-care$/, "Changed whether Chromecasts are repaired automatically"], [/^\/admin\/iptv\/care$/, "Changed how TV channels are looked after"],
-  [/^\/auth\/browsers\//, "Forgot a known browser"], [/^\/auth\/browsers$/, "Changed whether new browsers wait for approval"], [/^\/security\/banned\//, "Let an internet address back in"],
+  [/^\/auth\/browsers\//, "Forgot a known browser"], [/^\/auth\/browsers$/, "Changed whether new browsers wait for approval"], [/^\/security\/approvals\//, "Revoked a device’s network approval"], [/^\/security\/banned\//, "Let an internet address back in"],
   [/^\/ops\/cast-tests$/, "Changed when casting is tested"],
   [/^\/ops\/emergency\/end$/, "Ended the emergency message"], [/^\/ops\/emergency\/messages$/, "Changed the emergency messages"], [/^\/ops\/emergency\/panel$/, "Changed the alarm panel’s connection"], [/^\/ops\/emergency$/, "Started an emergency message or a drill"],
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
