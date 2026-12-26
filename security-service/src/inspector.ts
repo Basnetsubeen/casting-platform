@@ -128,6 +128,8 @@ export class Inspector {
     resolve?: (name: string) => Promise<string[]>;
     /** Where portal-service's DNS looks for names to lock. */
     namesDir?: string;
+    /** Hardware addresses of this device. In a loop of cables its own answers come back in. */
+    own?: () => string[];
     /** Fetches one of the hotel's lists. */
     list?: (url: string) => Promise<string>;
   }) {
@@ -382,10 +384,11 @@ export class Inspector {
       if (elems.length) await this.runner.run("nft", ["flush", "set", family, table, set]);
       return elems.map((e) => e.elem.val.concat);
     };
+    const own = new Set(this.opts.own?.() ?? []);
     for (const [found, sid, title] of [[await seen("inet", "hotelgw_security", "givers"), GIVER_SID, "Gave out addresses as if it were the gateway"], [await seen("arp", "hotelgw_arp", "claims"), CLAIM_SID, "Claimed to be the gateway"]] as const)
       for (const [id, mac, at] of found) {
         const network = this.networks.find((n) => n.id === id), ip = at ?? (network && gatewayOf(network.subnet));
-        if (!network || !ip) continue;
+        if (!network || !ip || own.has(mac.toLowerCase())) continue;
         this.record({ sid, title, category: "Impostor", severity: "Critical", blocked: false, outgoing: true, device: { ip, mac }, remote: gatewayOf(network.subnet), port: null, tactic: "Credential access", technique: "T1557" }, 1, id);
         this.cut(mac, at ?? null, network, title, "impostor", String(sid));
       }

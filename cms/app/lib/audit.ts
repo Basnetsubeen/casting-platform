@@ -6,7 +6,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/ops\/ask$/, "Asked a question about the hotel"],
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
   [/^\/ops\/review\/security$/, "Decided about a blocked or new device"], [/^\/ops\/review\/staff$/, "Decided about a held sign-in"], [/^\/ops\/review\/casting$/, "Decided about a casting repair"], [/^\/ops\/review\/iptv$/, "Decided about a TV channel"], [/^\/ops\/review/, "Decided something under Review"],
-  [/^\/ops\/router-care$/, "Changed whether a stranger’s router is cut off automatically"], [/^\/ops\/cast-care$/, "Changed whether Chromecasts are repaired automatically"], [/^\/admin\/iptv\/care$/, "Changed how TV channels are looked after"],
+  [/^\/ops\/room-ready$/, "Changed whether rooms are got ready automatically"], [/^\/ops\/router-care$/, "Changed whether a stranger’s router is cut off automatically"], [/^\/ops\/cast-care$/, "Changed whether Chromecasts are repaired automatically"], [/^\/admin\/iptv\/care$/, "Changed how TV channels are looked after"],
   [/^\/auth\/browsers\//, "Forgot a known browser"], [/^\/auth\/browsers$/, "Changed whether new browsers wait for approval"], [/^\/security\/banned\//, "Let an internet address back in"],
   [/^\/ops\/cast-tests$/, "Changed when casting is tested"],
   [/^\/ops\/emergency\/end$/, "Ended the emergency message"], [/^\/ops\/emergency\/messages$/, "Changed the emergency messages"], [/^\/ops\/emergency\/panel$/, "Changed the alarm panel’s connection"], [/^\/ops\/emergency$/, "Started an emergency message or a drill"],
