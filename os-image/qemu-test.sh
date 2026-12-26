@@ -581,6 +581,22 @@ check_backend_to_daemon "after daemon restart"
 restart_over_ssh() { ssh "${SSH_OPTS[@]}" root@localhost "reboot" || true; }
 # Holds F12 on the emulated keyboard, which the reset button code reads like the button.
 hold_button() { (exec 3<>/dev/tcp/127.0.0.1/4444; echo "sendkey f12 $1" >&3; sleep 1); sleep $(($1 / 1000)); }
+# What a machine nobody can reach wrote down: its ports and its log. The host needs sudo and loop devices.
+read_disk() {
+  local at part loop; at=$(mktemp -d)
+  kill "$(cat /tmp/os-image-qemu.pid)" || true; machine_off
+  loop=$(sudo losetup -fP --show "$IMG") || { tail -c 1500 "$SERIAL_LOG"; return 0; }
+  for part in "$loop"p*; do
+    sudo mount -o ro "$part" "$at" 2>/dev/null || continue
+    if [ -d "$at/etc/network-config-service" ]; then
+      sudo ls -la "$at/etc/network-config-service" "$at/etc/systemd/network"; sudo cat "$at/etc/network-config-service/ports.json"
+      sudo journalctl -D "$at/var/log/journal" -b --no-pager -o short-monotonic | grep -E "renamed from|virtio_net|network-config|systemd-networkd|sshd|udev" | head -150
+      echo "The start before it, at its end:"; sudo journalctl -D "$at/var/log/journal" -b -1 --no-pager -u network-config-service | tail -15
+    fi
+    sudo umount "$at"
+  done
+  sudo losetup -d "$loop" || true
+}
 machine_off() { local i pid; pid=$(cat /tmp/os-image-qemu.pid 2>/dev/null) || return 0; for i in $(seq 120); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done; echo "FAIL: the machine never went off" >&2; exit 1; }
 # Killing the emulator loses everything the machine hadn't written to its disk yet, like pulling the plug.
 pull_the_plug() { kill -9 "$(cat /tmp/os-image-qemu.pid)"; machine_off; sleep 2; start_machine; }
@@ -707,7 +723,7 @@ STAFF_PORT=(-netdev user,id=net2,restrict=on,net=10.10.40.0/24,host=10.10.40.2,d
   -device i6300esb)
 SSH_OPTS[3]=2223
 start_machine
-for i in $(seq 1 72); do ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null && break; [ "$i" -lt 72 ] || { echo "FAIL: a new device with three ports can't be managed on its staff port" >&2; tail -c 1500 "$SERIAL_LOG" >&2; exit 1; }; sleep 5; done
+for i in $(seq 1 72); do ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null && break; [ "$i" -lt 72 ] || { echo "FAIL: a new device with three ports can't be managed on its staff port" >&2; read_disk >&2 || true; exit 1; }; sleep 5; done
 echo "PASS: a new device with three ports sets itself up, with management on the staff port"
 
 echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
@@ -742,7 +758,7 @@ stops() {
   local n i
   for i in $(seq 1 24); do n=$(ssh "${SSH_OPTS[@]}" root@localhost "$STOPS" 2>/dev/null | tr -d ' ' || true); [ "$n" = "$1" ] && return 0; sleep 5; done
   echo "FAIL: the device should have noticed $1 stops nobody asked for, and noticed ${n:-none}" >&2
-  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u device-status --no-pager | tail -20; cat /var/lib/device-status/state.json | head -c 1500" >&2 || true
+  ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u device-status --no-pager | tail -60; cat /var/lib/device-status/state.json | head -c 1500" >&2 || true
   exit 1
 }
 stops 2
