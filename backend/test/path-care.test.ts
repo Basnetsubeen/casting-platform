@@ -31,10 +31,13 @@ describe("networks that stop at a switch", () => {
   it("adds a guest network by itself when it is on, and waits for a person to confirm", async () => {
     await care.set(true); await step(2);
     expect(asked).toEqual(["add s1/102/20 true"]);
+    // The table shows it at once, not five minutes later.
+    const missing = async () => (await app.inject("/api/ops/path-care")).json().networks[0].missing.length;
+    expect(await missing()).toBe(0);
     expect(await items()).toMatchObject([{ title: "Guest Wi-Fi was added at AP c", choices: [{ id: "keep" }, { id: "undo" }] }]);
     expect(await past()).toMatchObject([{ by: "Aurora", decision: "Network added", fixed: true }]);
     await step(3); expect(asked).toHaveLength(1);
-    await say("undo"); expect(asked[1]).toBe("drop s1/102/20");
+    await say("undo"); expect(asked[1]).toBe("drop s1/102/20"); expect(await missing()).toBe(1);
     // It is missing again, on purpose now, so it is not added a second time.
     await step(3); expect(asked).toHaveLength(2); expect(await items()).toMatchObject([{ settled: { by: "sam" } }]);
   });

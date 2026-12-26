@@ -43,11 +43,12 @@ export function registerPathCare(app: FastifyInstance, db: PrismaClient, hands: 
   const log = (k: Kept, c: Case, decision: string, by = "Aurora", note = "") => k.past.unshift({ id: `${c.id}/${now()}/${k.past.length}`, at: now(), by, product: "gateway", title: `${c.network} missing at ${place(c)}`, decision, note, ...(by === "Aurora" && decision === "Network added" && { fixed: true as const }) });
   const add = async (k: Kept, c: Case, careful: boolean, by?: string, note?: string) => { await hands.add(c.id, careful); Object.assign(c, { state: "added", at: now(), why: undefined, settled: undefined, again: !!k.done[c.id] }); k.done[c.id] = now(); log(k, c, "Network added", by, note); };
 
+  const read = async () => { const paths = await hands.read().catch(() => null); if (paths) last = { at: now(), paths }; return paths; };
+
   const round = () => serial(async () => {
-    const paths = await hands.read().catch(() => null);
+    const paths = await read();
     // Not knowing is no reason to act, and no reason to call it over.
     if (!paths) return;
-    last = { at: now(), paths };
     const k = await load(), before = JSON.stringify(k), here = new Map(paths.found.map((f) => [f.id, f]));
     for (const [id, at] of Object.entries(k.done)) if (now() - at > AGAIN) delete k.done[id];
     for (const c of [...k.cases]) {
@@ -66,6 +67,7 @@ export function registerPathCare(app: FastifyInstance, db: PrismaClient, hands: 
       try { await add(k, c, true); } catch (error) { c.why = (error as Error).message; }
     }
     if (JSON.stringify(k) !== before) await save(k);
+    if (k.cases.some((c) => c.state === "added" && c.at >= last!.at)) await read();
   });
   const set = (on: boolean) => serial(async () => { const k = await load(); await save({ ...k, on, cases: k.cases.map((c) => ({ ...c, tries: 0 })) }); });
 
@@ -103,6 +105,7 @@ export function registerPathCare(app: FastifyInstance, db: PrismaClient, hands: 
       else if (choice === "undo") { await work(hands.drop(c.id)); Object.assign(c, { state: "found", seen: 2, settled }); delete k.done[c.id]; log(k, c, "Taken away again", who.name, note); }
       else { c.settled = settled; log(k, c, "Left as it is", who.name, note); }
       await save(k);
+      if (choice === "add" || choice === "undo") await read();
     }),
   };
   return { round, set, review, start() { const timer = setInterval(() => void round().catch((error: unknown) => app.log.warn({ error }, "The networks on switches could not be compared")), EVERY); timer.unref(); setTimeout(() => void round().catch(() => undefined), 90_000).unref(); return timer; } };
