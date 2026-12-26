@@ -46,6 +46,8 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Finds unused and too wide firewall rules, and narrows them | Not checked. [Palo Alto](https://docs.paloaltonetworks.com/strata-cloud-manager/navigation/policy-optimizer) does | Not checked | Yes, [by service](SECURITY_GATEWAY.md), not by app |
 | Guest speeds that follow what the line can carry | Not checked | Not checked | Yes, [every five minutes](CONSOLE.md#speeds-that-tune-themselves), by use and delay |
 | Lists what was fixed without anyone | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-actions-overview.html) does | Not checked | Yes, [counted by month and across hotels](CONSOLE.md#fixed-by-itself), with an estimate of the staff time |
+| Undoes a kept change when guests suffer from it | Not found | Not checked | Yes, [for half an hour after each change](PROPERTY_NETWORK_AND_CASTING.md#watched-changes), by guest test, internet and Chromecasts |
+| Tries to break in by itself | Not checked. [Cymulate](https://cymulate.com/solutions/network-segmentation/) and [SafeBreach](https://www.safebreach.com/blog/zero-trust-segmentation-validation) sell it separately | Not checked | Yes, [each hour from every guest network](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts). Simple attempts only |
 | Faults with one cause across sites | Internet outage page | Partly | Yes. Region, version and hub faults |
 | AI help | Yes | Yes | Yes. [Gateways](FLEET.md#gateways-and-the-assistant), with evidence for each answer. It can't change anything |
 

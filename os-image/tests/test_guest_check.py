@@ -42,6 +42,10 @@ class GuestCheck(unittest.TestCase):
     def test_every_guest_network_is_found_with_the_doors_it_must_not_open(self):
         found = g.networks(PLAN)
         self.assertEqual([n["id"] for n in found], ["port2", "vlan31"])  # one is switched off, one is for TVs
+        self.assertEqual(found[0]["inside"], ["vlan30", "port5"])
+        # A printer that the hotel opened for its guests is no hole.
+        opened = {**PLAN, "rules": [{"from": "port2", "to": "port5", "action": "accept"}, {"from": "port2", "to": "vlan30", "action": "drop"}]}
+        self.assertEqual(g.networks(opened)[0]["inside"], ["vlan30"])
         self.assertEqual(found[0]["others"], ["10.10.30.1", "10.10.31.1", "10.10.40.1"])
         self.assertEqual((found[1]["signIn"], found[1]["dhcp"], found[1]["start"], found[1]["end"]), (False, False, "10.10.31.10", "10.10.31.250"))
         self.assertEqual([n["subnet"] for n in g.networks({"ports": [{"interfaceName": "port2", "role": "HOTSPOT"}]})], ["10.10.20.0/24"])
@@ -52,6 +56,14 @@ class GuestCheck(unittest.TestCase):
         found = g.space("\n".join(rows), NET, 1000)
         self.assertEqual((found["ok"], found["used"], found["total"], found["say"]), (False, 97, 100, "3 of 100 addresses are free."))
         self.assertTrue(g.space("", NET, 1000)["ok"])
+
+    def test_it_tries_only_the_hotels_own_devices_and_a_few_of_each_network(self):
+        row = lambda dst, dev, state="STALE": {"dst": dst, "dev": dev, "lladdr": "aa:bb:cc:00:00:01", "state": [state]}
+        listed = json.dumps([*(row(f"10.10.30.{i}", "vlan30") for i in range(20, 60)), row("10.10.40.9", "port5", "REACHABLE"), row("10.10.40.8", "port5", "FAILED"),
+                             row("10.10.20.77", "port2"), row("fe80::1", "vlan30"), {"dst": "10.10.40.7", "dev": "port5", "state": ["INCOMPLETE"]}])
+        found = g.heard_of(listed, ["vlan30", "port5"])
+        self.assertEqual((len(found), found[-1], [a for a in found if a.startswith("10.10.20.")]), (13, "10.10.40.9", []))
+        self.assertEqual((g.heard_of("", ["vlan30"]), g.heard_of("[]", [])), ([], []))
 
     def test_a_fault_has_to_show_twice(self):
         bad = [*good("address"), {"id": "names", "ok": False, "say": "No names."}]

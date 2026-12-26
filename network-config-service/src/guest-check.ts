@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const check = z.object({ id: z.string(), ok: z.boolean().nullable(), say: z.string(), ms: z.number().optional(), used: z.number().optional(), total: z.number().optional() });
+const check = z.object({ id: z.string(), ok: z.boolean().nullable(), say: z.string(), ms: z.number().optional(), used: z.number().optional(), total: z.number().optional(), /** Break-in attempts behind this check. */ tried: z.number().optional() });
 /** Written by hotel-guest-check, which joins every guest network as a phone would. */
 const status = z.object({
   at: z.number(), running: z.boolean(), next: z.number(),

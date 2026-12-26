@@ -9,6 +9,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import GatewayTools from "../GatewayTools";
 import s from "../gateway.module.css";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
+import { usePoll } from "../console/bits";
 import LiveMap from "./LiveMap";
 import { Panel, Table, WithPlan } from "./kit";
 
@@ -62,18 +63,32 @@ export function History() {
 /** The gateway also writes down the number of each change, which means nothing to staff. */
 const words = (changes: string[]) => changes.filter((c) => !/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(c));
 
+type Watched = { state: "fine" | "unknown" | "kept" | "undone" | "no-help" | "replaced"; worse?: string[]; saw?: { guests: number; casts: number | null; internet: boolean | null } };
+type Watching = { on: boolean; watch: { id: string; until: number; state: string; worse: string[]; compared: boolean } | null; results: Record<string, Watched> };
+const AFTER: Record<Watched["state"], [string, string]> = { fine: ["online", "Nothing got worse"], unknown: ["unknown", "Not compared"], kept: ["degraded", "Got worse, kept"], undone: ["degraded", "Got worse, put back"], "no-help": ["degraded", "Got worse, another cause"], replaced: ["unknown", "Changed again"] };
+/** What the half hour after a change showed. */
+function After({ id, data }: { id: string; data?: Watching | null }) {
+  const w = data?.watch?.id === id ? data.watch : null, r = data?.results[id];
+  const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (w && ["undo", "going", "after", "again"].includes(w.state)) return <><span className="status status-degraded">Going back</span><small>{w.worse.join(" ")}</small></>;
+  if (w) return w.worse.length ? <><span className="status status-offline">Got worse</span><small>{w.worse.join(" ")}</small></> : <><span className="status status-unknown">Watched until {clock(w.until)}</span>{!w.compared && <small>Nothing is known from before it.</small>}</>;
+  if (!r) return <>—</>;
+  const [look, words] = AFTER[r.state], saw = r.saw && [r.saw.guests && `${r.saw.guests} guest ${r.saw.guests === 1 ? "network" : "networks"}`, r.saw.casts && `${r.saw.casts} Chromecasts`, r.saw.internet && "the internet"].filter(Boolean).join(", ");
+  return <><span className={"status status-" + look}>{words}</span><small>{r.worse?.join(" ") ?? (r.state === "fine" && saw ? `Compared: ${saw}.` : "")}</small></>;
+}
+
 type Version = { id: string; time: number; actor: string | null; changes: string[]; current: boolean };
 /** Going back is an ordinary change: it opens for review, and undoes itself unless someone keeps it. */
 function Versions() {
   const { token } = useCmsAuth();
   const { state, locked, openVersion } = useGateway();
-  const [list, setList] = useState<Version[]>(), [error, setError] = useState("");
+  const [list, setList] = useState<Version[]>(), [error, setError] = useState(""), watched = usePoll<Watching>("/api/ops/change-watch", 30_000);
   useEffect(() => { api<Version[]>(token!, GATEWAY + "/versions").then((v) => { setList(v); setError(""); }, (e: Error) => setError(e.message)); }, [token, state?.base, state?.pending]);
   const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  return <Panel title="Saved versions" note="The last 40 changes that were kept. Go back to any of them, and review the difference first.">
-    {error ? <p className="notice notice-error" role="alert">{error}</p> : <Table head={["Kept", "Who", "What changed", ""]} empty={list ? "The first version is saved when a network change is kept." : "Loading…"}>
+  return <Panel title="Saved versions" note="The last 40 changes that were kept. Guests, Chromecasts and the internet are watched for half an hour after each one.">
+    {error ? <p className="notice notice-error" role="alert">{error}</p> : <Table head={["Kept", "Who", "What changed", "After it", ""]} empty={list ? "The first version is saved when a network change is kept." : "Loading…"}>
       {(list ?? []).map((v) => <tr key={v.id} style={{ cursor: "default" }}><td>{when(v.time)}</td><td>{v.actor ?? "—"}</td><td style={{ whiteSpace: "normal" }}>{v.changes[0]}{v.changes.length > 1 && ` and ${v.changes.length - 1} more`}</td>
-        <td>{v.current ? <span className="status status-online">In use</span> : <button type="button" className="btn btn-sm" disabled={locked} onClick={() => void openVersion(v.id, "the version from " + when(v.time))}>Go back to this</button>}</td></tr>)}
+        <td className="gw-after" style={{ whiteSpace: "normal" }}><After id={v.id} data={watched} /></td><td>{v.current ? <span className="status status-online">In use</span> : <button type="button" className="btn btn-sm" disabled={locked} onClick={() => void openVersion(v.id, "the version from " + when(v.time))}>Go back to this</button>}</td></tr>)}
     </Table>}
   </Panel>;
 }

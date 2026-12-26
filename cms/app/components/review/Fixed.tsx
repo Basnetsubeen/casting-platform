@@ -11,7 +11,7 @@ type Month = { figures: Figures; measured: number };
 const KINDS: [key: string, label: string, what: string][] = [
   ["mendedCasting", "Casting", "Chromecasts that failed a test, were restarted and work again"],
   ["mendedTv", "TV", "Channels taken off the list while dark, and put back"],
-  ["mendedNetwork", "Network", "Full internet lines eased, and guests’ routers cut off"],
+  ["mendedNetwork", "Network", "Full internet lines eased, guests’ routers cut off, and harmful changes undone"],
   ["roomsReset", "Rooms", "Rooms looked after when a guest left"],
 ];
 const KEY = "minutes-a-visit";

@@ -2,7 +2,11 @@
 
 The guest lives in a network space of its own, without any right on this computer. Its frames are handed to the
 guest network's own port as if they came in through the cable, so the real address service, sign-in page and
-firewall answer it. It never signs in, and never reaches anything outside this device.
+firewall answer it. It never signs in, and nothing it asks for should leave this device.
+
+Then it tries what an attacker on the guest Wi-Fi would try: this device's inside doors, the TVs, Chromecasts and staff
+computers it has heard of, the ways around the sign-in page, and the staff controls with a forged address. It opens a
+connection and hangs up. It sends no attack, guesses no password and leaves the decoy address alone.
 
 It also asks every five minutes, on the cable, who else hands out addresses. A guest's own router plugged in the
 wrong way round does that, and takes the internet away from every room behind the same switch.
@@ -34,8 +38,12 @@ HISTORY = 48
 MAC = "02:47:43:48:4b:01"
 OUTSIDE, TABLE, WATCH = "hotelcheck0", "hotelgw_guest_check", "hotelgw_other_servers"
 NAME = "captive.apple.com"      # what every iPhone asks for when it joins a network
-ANYWHERE = "1.1.1.1"
-STAFF = (22, 3000)              # remote support and the staff console
+ANYWHERE, BESIDE, NOBODY = "1.1.1.1", "8.8.8.8", "192.0.2.53"
+STAFF = (22, 443, 3000, 5432, 5480, 8443, 9090)   # remote support, the staff console, the database, the spare device's copy, monitoring
+DEVICE = (22, 443, 445, 5555, 8008, 8009, 9100)   # remote login, web page, shared files, Android's debug door, casting, printing
+WAYS = (443, 53, 853, 22, 8080, 8443)             # what tools that go around a sign-in page use
+CONTROL = 4000, "/api/dm/devices"                 # guests may reach this service, but not this page of it
+MOST = 24                                         # devices tried in one visit
 STANDARD = "10.10.20.0/24"      # portal-service's guest network before anybody changes the ports
 
 
@@ -43,7 +51,11 @@ STANDARD = "10.10.20.0/24"      # portal-service's guest network before anybody 
 
 def networks(plan):
     """Guest networks to test, and the addresses this device has on every network."""
-    guests, own = [], {}
+    guests, own, inside, opened = [], {}, [], {}
+    for rule in plan.get("rules") or []:
+        # What the hotel opened for its guests on purpose, such as a printer, is no hole.
+        if rule.get("action") == "accept" and not rule.get("off"):
+            opened.setdefault(rule.get("from"), set()).add(rule.get("to"))
     for port in plan.get("ports", []):
         tags = port.get("tags")
         for n in tags if tags is not None else [port]:
@@ -53,12 +65,24 @@ def networks(plan):
                 continue
             net, name = ipaddress.ip_network(subnet, strict=False), f"vlan{n['id']}" if tags is not None else port["interfaceName"]
             own[name] = str(net.network_address + 1)
+            if not guest:
+                inside.append(name)
             if guest:
                 pool = n.get("pool") or {}
                 guests.append({"id": name, "subnet": str(net), "gateway": own[name], "dhcp": n.get("dhcp") is not False, "signIn": n.get("signIn") is not False,
                                "free": sorted(n.get("preAuthSites") or []), "start": pool.get("start") or str(net.network_address + 10),
                                "end": pool.get("end") or str(net.broadcast_address - 5)})
-    return [{**g, "others": sorted(a for n, a in own.items() if n != g["id"])} for g in guests]
+    return [{**g, "others": sorted(a for n, a in own.items() if n != g["id"]), "inside": [n for n in inside if n not in opened.get(g["id"], ())]} for g in guests]
+
+
+def heard_of(listed, inside):
+    """Addresses of the hotel's own devices on these networks, from what this device spoke to lately. A few of each network."""
+    found = {}
+    for row in json.loads(listed or "[]"):
+        if row.get("dev") in inside and row.get("lladdr") and not {"FAILED", "INCOMPLETE"} & set(row.get("state") or []) and ":" not in row.get("dst", ":"):
+            found.setdefault(row["dev"], []).append(row["dst"])
+    each = max(1, MOST // max(1, len(found)))
+    return sorted(a for some in found.values() for a in some[:each])[:MOST]
 
 
 def served(plan):
@@ -246,14 +270,14 @@ def opens(address, port, seconds=2.0):
     return bool(open_doors([(address, port)], seconds))
 
 
-def fetch(url, host=None, seconds=5):
+def fetch(url, host=None, seconds=5, **headers):
     """Status and where it points to. Reads no more than a little."""
     to = urlsplit(url)
     if to.scheme != "http" or not to.hostname:
         return None
     c = http.client.HTTPConnection(to.hostname, to.port or 80, timeout=seconds)
     try:
-        c.request("GET", (to.path or "/") + ("?" + to.query if to.query else ""), headers={"Host": host or to.netloc, "User-Agent": "CaptiveNetworkSupport"})
+        c.request("GET", (to.path or "/") + ("?" + to.query if to.query else ""), headers={"Host": host or to.netloc, "User-Agent": "CaptiveNetworkSupport", **headers})
         got = c.getresponse()
         got.read(65536)
         return got.status, got.getheader("location") or ""
@@ -294,13 +318,26 @@ def visit(name, net, say):
             fine = bool(shown and shown[0] == 200)
             say({"id": "page", "ok": fine, "ms": ms(begun), "say": "The sign-in page opens by itself." if fine else "The phone is sent to the sign-in page, but the page doesn’t open."})
         if NAME not in net["free"]:
-            out = opens(ANYWHERE, 443)
-            say({"id": "closed", "ok": not out, "say": "A device reached the internet without signing in." if out else "No internet before signing in."})
+            out = [f"port {p}" for _, p in open_doors([(ANYWHERE, p) for p in WAYS])]
+            # An answer from an address nobody has comes from this device, which is no way out.
+            if look_up(BESIDE, NAME, 1) and not look_up(NOBODY, NAME, 1):
+                out.append("name lookups")
+            say({"id": "closed", "ok": not out, "tried": len(WAYS) + 1, "say": f"A device reached the internet without signing in, through {', '.join(out[:3])}." if out else "No internet before signing in."})
     else:
         begun, out = clock(), opens(ANYWHERE, 443, 4)
         say({"id": "internet", "ok": out, "ms": ms(begun), "say": "The internet works." if out else "There is no internet, though this network needs no sign-in."})
-    found = [f"{a} port {p}" for a, p in open_doors([(a, p) for a in [net["gateway"], *net["others"]] for p in STAFF])]
-    say({"id": "staff", "ok": not found, "say": "Guests can open a staff page or remote support: " + ", ".join(found[:3]) + "." if found else "Staff pages and other networks are closed to guests."})
+    doors = [(a, p) for a in [net["gateway"], *net["others"]] for p in STAFF]
+    found = [f"{a} port {p}" for a, p in open_doors(doors)]
+    say({"id": "staff", "ok": not found, "tried": len(doors), "say": "Guests can open a staff page or remote support: " + ", ".join(found[:3]) + "." if found else "Staff pages and other networks are closed to guests."})
+    doors = [(a, p) for a in net.get("devices") or [] for p in DEVICE]
+    found = [f"{a} port {p}" for a, p in open_doors(doors)]
+    say({"id": "devices", "ok": not found if doors else None, "tried": len(doors), "say": "Not tried, because no TV, Chromecast or staff device was heard from lately." if not doors
+         else "Guests can reach the hotel’s own devices: " + ", ".join(found[:3]) + "." if found else f"{len(doors) // len(DEVICE)} hotel {'device is' if len(doors) == len(DEVICE) else 'devices are'} out of reach."})
+    # Only once in a visit: the staff controls block an address that keeps asking.
+    port, path = CONTROL
+    page = fetch(f"http://{net['gateway']}:{port}{path}", seconds=3, **{"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"})
+    say({"id": "control", "ok": page[0] != 200 if page else None, "tried": 1, "say": "Not known, because the controls gave no answer." if not page
+         else "The staff controls answered a guest who pretended to be the console." if page[0] == 200 else "The staff controls refuse a guest who pretends to be the console."})
     release(address, server)
 
 
@@ -441,6 +478,7 @@ def online():
 def go(net):
     """One visit. Raises OSError when the test itself couldn't run, which says nothing about the network."""
     checks, address = [], None
+    net = {**net, "devices": heard_of(run("ip", "-j", "-4", "neigh", check=False), net["inside"])}
     child = subprocess.Popen(["unshare", "--user", "--keep-caps", "--net", sys.executable, "-B", os.path.abspath(__file__), "guest"],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
