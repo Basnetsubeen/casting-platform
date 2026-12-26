@@ -39,6 +39,8 @@ interface Spell { from: number; line: string; why: "full" | "slow"; low: number;
 interface Kept { on: boolean; floorKbps: number; keep: string[]; share: number; /** When the lines were last read. */ at: number; /** The five minutes last acted on. */ seen: number; easy: number; spell: Spell | null; past: Past[]; lines: (Judged & { name: string })[] }
 export interface AutoShare { share: number; floorKbps: number; keep: string[] }
 const settings = z.strictObject({ on: z.boolean(), floorKbps: z.number().int().min(1000).max(100_000), keep: z.array(z.string().max(64)).max(50) });
+/** Only this ending counts as put right. */
+const EASED = "then back to normal";
 export interface ShareHands { lines: () => Promise<LineDay[]>; name: (id: string) => Promise<string>; /** Guest speeds changed. */ changed: () => void }
 
 /** The share in force. Null when everyone has their full speed. */
@@ -56,7 +58,7 @@ export function registerAutoShare(app: FastifyInstance, db: PrismaClient, hands:
   /** Ends a busy spell and writes down what it did. */
   const end = (k: Kept, after: number | null, back: string) => {
     const s = k.spell;
-    if (s) k.past.unshift({ id: `${ID}/${s.from}`, at: now(), by: "Aurora", product: "gateway", fixed: true, title: `${s.line} was ${s.why}`, decision: `Guest speeds went down to ${s.low}%, ${back}`,
+    if (s) k.past.unshift({ id: `${ID}/${s.from}`, at: now(), by: "Aurora", product: "gateway", ...(back === EASED && { fixed: true as const }), title: `${s.line} was ${s.why}`, decision: `Guest speeds went down to ${s.low}%, ${back}`,
       note: s.worst === null ? "" : `Answers took up to ${Math.round(s.worst)} ms${after === null ? "" : `, and ${Math.round(after)} ms after`}.` });
     Object.assign(k, { share: 100, spell: null, easy: 0 });
   };
@@ -80,7 +82,7 @@ export function registerAutoShare(app: FastifyInstance, db: PrismaClient, hands:
     } else if (k.share < 100) {
       k.easy = lines.every((l) => l.state === "easy" || l.state === "unknown") ? k.easy + 1 : 0;
       if (k.easy >= 2) k.share = Math.min(100, Math.round(k.share * 1.25));
-      if (k.share === 100) end(k, Math.max(...lines.map((l) => l.delay ?? 0)) || null, "then back to normal");
+      if (k.share === 100) end(k, Math.max(...lines.map((l) => l.delay ?? 0)) || null, EASED);
     }
     await save(k);
     if (k.share !== before) hands.changed();

@@ -49,7 +49,7 @@ describe("speeds that tune themselves", () => {
     await go([20, 40], [20, 40]); expect(await share()).toBe(100);
     expect(kicks).toBeGreaterThanOrEqual(5);
     expect((rows["auto-share"] as { lines: object[] }).lines).toMatchObject([{ name: "Fibre", state: "easy" }]);
-    expect((await auto.review.list()).past).toEqual([expect.objectContaining({ by: "Aurora", product: "gateway", title: "Fibre was full", decision: "Guest speeds went down to 56%, then back to normal", note: "Answers took up to 90 ms, and 20 ms after." })]);
+    expect((await auto.review.list()).past).toEqual([expect.objectContaining({ by: "Aurora", product: "gateway", fixed: true, title: "Fibre was full", decision: "Guest speeds went down to 56%, then back to normal", note: "Answers took up to 90 ms, and 20 ms after." })]);
   });
   it("never goes below a quarter", async () => { await go(...Array(12).fill([200, 99])); expect(await share()).toBe(25); });
   it("gives everyone their speed back when it can't see the lines, is switched off, or has stopped", async () => {
@@ -57,6 +57,7 @@ describe("speeds that tune themselves", () => {
     down = true; await go([90, 95], [90, 95]); expect(await share()).toBe(75);
     await go([90, 95]); expect(await share()).toBe(100);
     down = false; await go([90, 95]); expect(await share()).toBe(75);
+    expect((await auto.review.list()).past.map((p) => p.fixed)).toEqual([undefined]);
     now += 16 * MIN; expect(await share()).toBe(100);
     now -= 16 * MIN; await auto.set({ on: false, floorKbps: 4000, keep: [] }); expect(await share()).toBe(100);
   });
