@@ -9,12 +9,15 @@ import { GATEWAY, useGateway } from "./GatewayProvider";
 import { Panel, Table, WithPlan } from "./kit";
 
 /** Mirrors network-config-service/src/guest-check.ts. */
-type Check = { id: string; ok: boolean | null; say: string; ms?: number };
+type Check = { id: string; ok: boolean | null; say: string; ms?: number; tried?: number };
 type Network = { id: string; name: string; signIn: boolean; state: "ok" | "failed" | "skipped"; say: string; since: number | null; history: [number, 0 | 1 | null][]; checks: Check[] };
 type Report = { running: boolean; next: number; last: { at: number; why: "start" | "hour" | "change" | "asked"; read: boolean; networks: Network[] } | null; servers?: { at: number; searched: string[]; found: { network: string; name: string; mac: string; address: string; own: boolean }[] } | null };
 const PATH = GATEWAY + "/guest-check", HOURS = 48;
-const STEP: Record<string, string> = { address: "Gets an address", names: "Finds websites", page: "Sees the sign-in page", closed: "Stays offline until sign-in", internet: "Reaches the internet", staff: "Can’t open staff pages", space: "Addresses left for others" };
+const STEP: Record<string, string> = { address: "Gets an address", names: "Finds websites", page: "Sees the sign-in page", closed: "Stays offline until sign-in", internet: "Reaches the internet", staff: "Inside doors of this device", devices: "TVs, Chromecasts and staff devices", control: "Staff controls, pretending to be the console", space: "Addresses left for others" };
 const WHY = { start: "when this device started", hour: "the hourly test", change: "after a network change", asked: "asked for by staff" };
+/** What an attacker on the guest Wi-Fi would try. */
+const ATTACKS = ["closed", "staff", "devices", "control"];
+const AROUND = "Internet without signing in";
 const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const took = (ms: number) => (ms < 1000 ? Math.max(1, Math.round(ms)) + " ms" : (ms / 1000).toFixed(1) + " s");
 const mark = (ok: boolean | null) => (ok === null ? ["", "Not known"] : ok ? ["status-online", "Works"] : ["status-offline", "Fails"]);
@@ -35,6 +38,9 @@ function Results() {
     setBad("");
     try { await api(token!, PATH, { method: "POST", body: {} }); setAsked({ before: last?.at ?? 0 }); again((n) => n + 1); } catch (e) { setBad((e as Error).message); }
   };
+  const attacks = (last?.networks ?? []).flatMap((n) => n.checks.filter((c) => ATTACKS.includes(c.id)).map((c) => ({ ...c, network: n.name })));
+  // An older appliance image doesn't count its attempts.
+  const counted = attacks.some((c) => c.tried !== undefined), through = attacks.filter((c) => c.ok === false), tried = attacks.reduce((n, c) => n + (c.ok === null ? 0 : c.tried ?? 0), 0);
   const nets = last?.networks ?? [], failed = nets.filter((n) => n.state === "failed").length, tested = nets.filter((n) => n.state !== "skipped").length;
   return <>
     {bad && <p className="notice notice-error" role="alert">{bad}</p>}
@@ -45,6 +51,13 @@ function Results() {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={waiting || !report} onClick={() => void test()}>{waiting ? "Testing…" : "Test now"}</button>}>
       <p className="cx-pad cx-hint">The pretend guest is plugged into this device, so it can’t tell whether an access point or a switch works. It uses one address on each network for a few seconds and disturbs no real guest.</p>
     </Panel>
+    {counted && <Panel title={through.length ? `A guest can break in, on ${new Set(through.map((c) => c.network)).size} of ${tested} ${tested === 1 ? "network" : "networks"}` : `${tried} break-in attempts, and none got through`}
+      note="After each test, the pretend guest does what an attacker on the guest Wi-Fi would do, without signing in. It opens a connection and hangs up, and guesses no password.">
+      <Table head={["It tried to reach", "Network", "Result", "Attempts", "What happened"]} empty="">{[...attacks].sort((a, b) => Number(b.ok === false) - Number(a.ok === false)).map((c) => <tr key={c.network + c.id} style={{ cursor: "default" }}>
+        <td className="eq-text">{c.id === "closed" ? AROUND : STEP[c.id]}</td><td>{c.network}</td><td><span className={"status " + (c.ok === null ? "" : c.ok ? "status-online" : "status-offline")}>{c.ok === null ? "Not tried" : c.ok ? "Kept out" : "Got through"}</span></td>
+        <td className="cx-num">{c.ok === null || c.tried === undefined ? "—" : c.tried}</td><td className="eq-text">{c.say}</td></tr>)}</Table>
+      <p className="cx-pad cx-hint">It can’t test guests against each other on one access point, a stolen password, or a fault in a TV itself. Have a specialist test the hotel as well.</p>
+    </Panel>}
     {report?.servers !== undefined && <Panel title={!report.servers ? "Other address servers aren’t known" : report.servers.found.length ? "Someone else hands out addresses" : "Nobody else hands out addresses"}
       note={report.servers ? `${report.servers.searched.length} ${report.servers.searched.length === 1 ? "network" : "networks"} searched ${when(report.servers.at)}. It runs every five minutes.` : "The last search didn’t work. It is tried again in five minutes."}>
       {report.servers?.found.length ? <Table head={["Network", "What was found", "Hardware address"]} empty="">{report.servers.found.map((f) => <tr key={f.network + f.mac} style={{ cursor: "default" }}><td>{f.name}</td>
@@ -52,7 +65,7 @@ function Results() {
       <p className="cx-pad cx-hint">A guest’s own router can take the internet away from other rooms. Decide what happens under <Link href="/review">Review</Link>, or let its socket be <Link href="/review/automatic">switched off automatically</Link>.</p>
     </Panel>}
     {nets.map((n) => <Panel key={n.id} title={n.name} note={<>{n.say}{n.state === "failed" && n.since && <> Since {when(n.since)}.</>}</>} action={<Strip history={n.history} />}>
-      {!!n.checks.length && <Table head={["A new guest", "Result", "Took", "What happened"]} empty="">{n.checks.map((c) => { const [tone, word] = mark(c.ok); return <tr key={c.id} style={{ cursor: "default" }}>
+      {!!n.checks.length && <Table head={["A new guest", "Result", "Took", "What happened"]} empty="">{n.checks.filter((c) => !counted || !ATTACKS.includes(c.id)).map((c) => { const [tone, word] = mark(c.ok); return <tr key={c.id} style={{ cursor: "default" }}>
         <td>{STEP[c.id] ?? c.id}</td><td><span className={"status " + tone}>{word}</span></td><td className="cx-num">{c.ms === undefined ? "—" : took(c.ms)}</td><td className="eq-text">{c.say}</td></tr>; })}</Table>}
     </Panel>)}
     {last?.read && !nets.length && <Panel title="No guest network"><div className="empty"><p>Add one under Networks and VLANs. It is tested by itself.</p></div></Panel>}

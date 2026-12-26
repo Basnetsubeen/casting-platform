@@ -9,13 +9,15 @@ for v in 30 50; do ip link add link port3 name vlan$v type vlan id $v; ip addr a
 ip -n internet addr add 203.0.113.1/24 dev e0; ip -n internet addr add 1.1.1.1/32 dev lo; ip -n internet addr add 8.8.8.8/32 dev lo
 ip -n apps addr add 172.30.0.2/24 dev e0; ip -n apps route add default via 172.30.0.1
 ip -n phone addr add 10.10.20.200/24 dev e0
+# A Chromecast on the TV network.
+ip -n trunk link add link e0 name tv type vlan id 30; ip -n trunk addr add 10.10.30.20/24 dev tv; ip -n trunk link set tv up; ip -n trunk route add default via 10.10.30.1
 echo 1 > /proc/sys/net/ipv4/ip_forward
 mkdir -p /var/lib/portal-service /etc/network-config-service /site
 cp /made/ports.json /etc/network-config-service/ports.json; echo "sign in" > /site/index.html
 nft -f /made/firewall.nft; nft -f /made/portal.nft
 # Docker does this for the published ports.
 nft -f - <<'N'
-table ip docker { chain prerouting { type nat hook prerouting priority -100; fib daddr type local tcp dport { 3000, 5173 } dnat to 172.30.0.2; }; }
+table ip docker { chain prerouting { type nat hook prerouting priority -100; fib daddr type local tcp dport { 3000, 4000, 5173 } dnat to 172.30.0.2; }; }
 N
 # Docker Desktop's kernel has no ifb device. Everything but the upload limit still loads.
 modprobe ifb 2>/dev/null || true
@@ -36,7 +38,8 @@ P
 start() { systemd-run -q --unit "$@"; }
 start dns-out ip netns exec internet dnsmasq -k -C /dev/null --no-resolv --no-hosts --bind-interfaces --listen-address=1.1.1.1 --address=/captive.apple.com/1.1.1.1
 start web-out ip netns exec internet python3 /serve.py page 80 443
-start apps ip netns exec apps python3 /serve.py page 3000 5173
+start apps ip netns exec apps python3 /serve.py page 3000 4000 5173
+start chromecast ip netns exec trunk python3 /serve.py page 8009
 start ssh-here python3 /serve.py page 22
 start responder python3 /serve.py "http://10.10.20.1:5173/?view=portal" 8080
 start dns-here dnsmasq -k -C /made/dnsmasq.conf --log-dhcp

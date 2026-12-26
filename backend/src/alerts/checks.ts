@@ -88,7 +88,7 @@ const checks: Record<string, z.ZodTypeAny> = {
     networks: z.array(z.object({ state: z.string(), checks: z.array(z.object({ id: z.string(), ok: z.boolean().nullable() })) })) }).nullable() }).nullable() }),
 };
 /** What the pretend guest found, in our own words. Names and addresses stay on its page. */
-const GUEST_TESTS: Record<string, string> = { address: "getting an address", names: "finding websites", page: "the sign-in page", closed: "internet without signing in", internet: "the internet", staff: "staff pages open to guests", space: "few free addresses" };
+const GUEST_TESTS: Record<string, string> = { address: "getting an address", names: "finding websites", page: "the sign-in page", closed: "internet without signing in", internet: "the internet", staff: "staff pages open to guests", devices: "hotel devices open to guests", control: "staff controls open to guests", space: "few free addresses" };
 const NOT_TESTED = "No guest network could be tested";
 
 type Poll = { required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };

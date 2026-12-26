@@ -22,10 +22,11 @@ clean() { [ -z "$(on sh -c 'ip -o link show hotelcheck0 2>/dev/null; nft list ta
 
 for _ in $(seq 30); do on systemctl is-system-running 2>/dev/null | grep -qE "running|degraded" && break; sleep 1; done
 on sh /hotel.sh; on systemctl daemon-reload; on systemctl start hotel-guest-check; sleep 2
+heard() { on python3 -c "import socket;socket.create_connection(('10.10.30.20',8009),5)" || { echo "FAIL: the drill's own Chromecast does not answer"; exit 1; }; }; heard
 phone || { echo "FAIL: the drill's own phone has no gateway"; exit 1; }
 
 check
-ok "a healthy network with a sign-in page passes" "n['port2']['state']=='ok' and n['port2']['c']=={'address':True,'names':True,'page':True,'closed':True,'staff':True,'space':True}"
+ok "a healthy network with a sign-in page passes" "n['port2']['state']=='ok' and n['port2']['c']=={'address':True,'names':True,'page':True,'closed':True,'staff':True,'devices':True,'control':True,'space':True}"
 ok "nobody else hands out addresses, and all four networks were searched" "s['servers']['found']==[] and s['servers']['searched']==['port2','vlan30','vlan50','port5']"
 ok "a healthy open network passes" "n['vlan50']['state']=='ok' and n['vlan50']['c']['internet'] is True and n['vlan50']['c']['staff'] is True"
 if clean; then echo "PASS: nothing is left behind: no port, no firewall table, no address in use"; else echo "FAIL: something was left behind"; FAILED=1; fi
@@ -42,10 +43,14 @@ ok "it finds the other router with its hardware address, on the right network" "
 ok "it tells a loop from a stranger, because its own question comes back" "{(f['network'],f['own']) for f in s['servers']['found'] if f['network']!='port2'}=={('vlan30',True),('vlan50',True)}"
 on systemctl stop stranger; on ip -n phone addr flush dev e0; on ip -n phone addr add 10.10.20.200/24 dev e0; on ip netns exec trunk tc qdisc del dev e0 clsact
 
+heard; on sh -c 'mkdir -p /site/api/dm; echo "[]" > /site/api/dm/devices; nft insert rule inet hotelgw forward ip saddr 10.10.20.0/24 tcp dport { 4000, 8009 } accept'
+check
+ok "it finds a Chromecast within reach, and staff controls that answer a forged address" "n['port2']['state']=='failed' and n['port2']['c']['control'] is False and n['port2']['c']['closed'] is True and n['port2']['c']['devices'] is False"
+
 on nft flush chain inet hotelgw_portal forward; on nft insert rule inet hotelgw forward ip saddr 10.10.20.0/24 tcp dport 3000 accept; on systemctl stop apps
 on sh -c 'nft insert rule inet hotelgw input iifname port2 tcp dport 22 accept'
 check
-ok "it finds internet without signing in, a dead sign-in page and an open remote support port" "n['port2']['state']=='failed' and [n['port2']['c'][k] for k in ('address','names','page','closed','staff')]==[True,True,False,False,False] and n['port2']['since']>0"
+ok "it finds internet without signing in, a dead sign-in page and an open remote support port" "n['port2']['state']=='failed' and [n['port2']['c'][k] for k in ('address','names','page','closed','staff','devices')]==[True,True,False,False,False,False] and n['port2']['since']>0"
 on nft -f /made/firewall.nft; on nft -f /made/portal.nft; on systemd-run -q --unit apps2 ip netns exec apps python3 /serve.py page 3000 5173
 
 on ip link set port1 down
