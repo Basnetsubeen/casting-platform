@@ -62,9 +62,10 @@ describe.skipIf(!url)("history", () => {
     const midnight = Date.UTC(2035, 11, 31, 13), from = { at: { gte: new Date(midnight - 40 * DAY), lt: new Date(midnight + 40 * DAY) } };
     await saveSample(db, { guests: 5, tvs: 4, tvsUp: 2 }, midnight - STEP);
     await saveSample(db, { guests: 20, tvs: 4, tvsUp: 4 }, midnight);
-    await saveSample(db, { guests: 40 }, midnight + STEP);
+    await saveSample(db, { guests: 40, mendedTv: 2, mendedCasting: 0 }, midnight + STEP);
+    await saveSample(db, { mendedTv: 1 }, midnight + 2 * STEP);
     const r = await readMonth(db, HOTEL_READINGS, "2036-01", "Australia/Sydney", midnight + HOUR);
-    expect(r).toMatchObject({ from: midnight, complete: false, now: { measured: 17, figures: { guests: 30, tvs: 100 } }, before: { figures: { guests: 5, tvs: 50 } }, peaks: { guests: { value: 40 }, casting: null } });
+    expect(r).toMatchObject({ from: midnight, complete: false, now: { measured: 25, figures: { guests: 30, tvs: 100, mendedTv: 3, mendedCasting: 0, mendedNetwork: null } }, before: { figures: { guests: 5, tvs: 50 } }, peaks: { guests: { value: 40 }, casting: null } });
     expect(r.days).toHaveLength(31);
     expect([r.days[0].figures?.guests, r.days[1].figures]).toEqual([30, null]);
     await db.hotelSample.deleteMany({ where: from });
@@ -77,10 +78,10 @@ describe.skipIf(!url)("history", () => {
   it("adds up hotels on the hub, only those a person may see", async () => {
     const now = Date.now(), hour = Math.floor(now / HOUR) * HOUR;
     for (const [i, id] of hotels.entries()) await db.fleetHotel.create({ data: { id, name: id, region: "Trend " + i } });
-    await saveUsage(db, "trend-a", { at: hour + 1000, values: { guests: 10, tvs: 4 } }, { score: 90, delay: null }, false);
-    await saveUsage(db, "trend-a", { at: hour + 2000, values: { guests: 12, tvs: 4, rating: 90 } }, { score: 80, delay: 20 }, false);
+    await saveUsage(db, "trend-a", { at: hour + 1000, values: { guests: 10, tvs: 4, mendedCasting: 2 } }, { score: 90, delay: null }, false);
+    await saveUsage(db, "trend-a", { at: hour + 2000, values: { guests: 12, tvs: 4, rating: 90, mendedCasting: 1 } }, { score: 80, delay: 20 }, false);
     await saveUsage(db, "trend-a", { at: hour + 1500, values: { guests: 1 } }, { score: 1, delay: 1 }, false);
-    await saveUsage(db, "trend-b", { at: hour + 1000, values: { guests: 5, rating: 50 } }, { score: 60, delay: 40 }, true);
+    await saveUsage(db, "trend-b", { at: hour + 1000, values: { guests: 5, rating: 50, mendedCasting: 4 } }, { score: 60, delay: 40 }, true);
     await saveUsage(db, "trend-b", { at: now - 110 * DAY, values: { guests: 5 } }, { score: 60, delay: 40 }, true);
     let who: object = {};
     const { app } = await buildTestApp((a) => registerFleetTrends(a, db, async (req) => { req.account = { role: "VIEWER", fleetGroups: [], fleetSites: hotels, fleetBrands: [], fleetRegions: [], fleetUnits: [], ...who } as never; }));
@@ -91,7 +92,7 @@ describe.skipIf(!url)("history", () => {
     expect((await app.inject("/api/fleet/trends?range=24h")).json().series.rating.at(-1)).toBe(70);
     const month = async (q = "") => (await app.inject("/api/fleet/month?month=" + new Date(hour).toISOString().slice(0, 7) + q)).json();
     const both = await month();
-    expect(both).toMatchObject({ hotels: 2, now: { figures: { guests: 17, score: 70, rating: 70, threats: null } }, peaks: { guests: { value: 17, at: hour } } });
+    expect(both).toMatchObject({ hotels: 2, now: { figures: { guests: 17, score: 70, rating: 70, threats: null, mendedCasting: 7 } }, peaks: { guests: { value: 17, at: hour } } });
     expect(both.worst.map((h: { id: string; score: number }) => [h.id, h.score])).toEqual([["trend-b", 60], ["trend-a", 80]]);
     expect(await month("&site=trend-b")).toMatchObject({ hotels: 1, name: "trend-b", worst: [], now: { figures: { guests: 5 } } });
     expect((await month("&zone=Mars/Base")).statusCode).toBe(400);

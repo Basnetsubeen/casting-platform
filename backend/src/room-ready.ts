@@ -111,5 +111,7 @@ export function registerRoomReady(app: FastifyInstance, db: PrismaClient, hands:
     await set(b.data.on);
     return b.data;
   });
-  return { round, set, view, start() { const timer = setInterval(() => void round().catch((error: unknown) => app.log.warn({ error }, "Rooms could not be got ready")), MIN); timer.unref(); return timer; } };
+  /** Rooms it looked after because a guest left between two moments. */
+  const reset = async (from: number, to: number) => { const k = await load(); return k.on ? Object.values(k.left).filter((l) => l.at >= from && l.at < to).length : null; };
+  return { round, set, view, reset, start() { const timer = setInterval(() => void round().catch((error: unknown) => app.log.warn({ error }, "Rooms could not be got ready")), MIN); timer.unref(); return timer; } };
 }

@@ -44,7 +44,7 @@ export function registerCastCare(app: FastifyInstance, db: PrismaClient, hands: 
     const k = await load(), old = k.cases.find((c) => c.id === id);
     if (result.ok) {
       if (!old || old.state === "fixed") return;
-      k.past.unshift({ id: `${id}/${now()}`, at: now(), by: "Aurora", product: "casting", title: `Room ${old.room}: casting`, decision: old.tried ? "Repaired by a restart" : "Works again", note: "" });
+      k.past.unshift({ id: `${id}/${now()}`, at: now(), by: "Aurora", product: "casting", title: `Room ${old.room}: casting`, decision: old.tried ? "Repaired by a restart" : "Works again", note: "", ...(old.tried && { fixed: true as const }) });
       Object.assign(old, { state: "fixed", at: now() });
       return save(k);
     }
@@ -61,7 +61,7 @@ export function registerCastCare(app: FastifyInstance, db: PrismaClient, hands: 
     for (const c of due) {
       if (!(await hands.empty(c.room))) { if (now() - c.tried > DAY) await toStaff(c, "It was restarted but never tested again, because the room was in use."); continue; }
       const r = await hands.test(c.id).catch(() => ({ ok: false, step: null }));
-      if (r.ok) { Object.assign(c, { state: "fixed", at: now() }); k.past.unshift({ id: `${c.id}/${now()}`, at: now(), by: "Aurora", product: "casting", title: `Room ${c.room}: casting`, decision: "Repaired by a restart", note: "" }); }
+      if (r.ok) { Object.assign(c, { state: "fixed", at: now() }); k.past.unshift({ id: `${c.id}/${now()}`, at: now(), by: "Aurora", product: "casting", title: `Room ${c.room}: casting`, decision: "Repaired by a restart", note: "", fixed: true }); }
       else await toStaff(c, "It still fails after a restart.");
     }
     const kept = k.cases.filter((c) => c.state !== "fixed" || now() - c.at < AGAIN);

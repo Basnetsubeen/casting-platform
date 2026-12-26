@@ -84,6 +84,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
 
   "review/": page(() => import("../review/Queue")),
   "review/automatic": page(() => import("../review/Automatic")),
+  "review/fixed": page(() => import("../review/Fixed")),
   "review/browsers": page(() => import("../review/Browsers")),
   "review/decisions": page(() => import("../review/Queue"), {}, "Decisions"),
 

@@ -19,7 +19,7 @@ export interface ReviewItem {
   /** For emails and the hub: never a guest, a device or an address. */
   alert: string;
 }
-export interface Past { id: string; at: number; by: string; product: ReviewProduct; title: string; decision: string; note: string }
+export interface Past { id: string; at: number; by: string; product: ReviewProduct; title: string; decision: string; note: string; /** The platform put a fault right without anyone. */ fixed?: true }
 export interface ReviewSource {
   id: string; name: string; needs: Permission; kind: "security" | "iptv" | "service";
   list: () => Promise<{ items: ReviewItem[]; past: Past[] }>;
@@ -71,7 +71,14 @@ export function registerReview(app: FastifyInstance, sources: ReviewSource[]) {
     }
     return result;
   }
-  return { check };
+  /** Faults put right without anyone between two moments, for the monthly report. Null when a source can't be read. */
+  async function mended(from: number, to: number) {
+    const parts = await read(sources.filter((s) => s.kind !== "security"));
+    if (parts.some((p) => !p.found)) return null;
+    const done = parts.flatMap((p) => p.found!.past).filter((p) => p.fixed && p.at >= from && p.at < to), n = (product: ReviewProduct) => done.filter((p) => p.product === product).length;
+    return { mendedCasting: n("casting"), mendedTv: n("iptv"), mendedNetwork: n("gateway") };
+  }
+  return { check, mended };
 }
 
 const hold = z.looseObject({ mac: z.string(), ip: z.string().nullable(), until: z.number().nullable(), by: z.enum(["staff", "automatic"]), reason: z.string(), at: z.number(), network: z.string().nullable(), signal: z.string(),

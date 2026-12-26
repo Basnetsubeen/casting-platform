@@ -33,7 +33,7 @@ export function registerChannelCare(app: FastifyInstance, db: PrismaClient, heal
   const since = new Map<string, { dead: boolean; at: number }>();
   let held = false;
   const channels = (): Promise<Station[]> => db.iptvChannel.findMany({ where: { isActive: true }, orderBy: { number: "asc" }, select: { id: true, number: true, name: true, kind: true, source: true, backupSource: true } });
-  const log = (k: Kept, title: string, decision: string, by = "Aurora", note = "") => k.past.unshift({ id: `${title}/${now()}`, at: now(), by, product: "iptv", title, decision, note });
+  const log = (k: Kept, title: string, decision: string, by = "Aurora", note = "", fixed?: true) => k.past.unshift({ id: `${title}/${now()}`, at: now(), by, product: "iptv", title, decision, note, fixed });
 
   const round = () => serial(async () => {
     const k = await load(db);
@@ -49,7 +49,7 @@ export function registerChannelCare(app: FastifyInstance, db: PrismaClient, heal
         if (!s || s.dead !== gone) since.set(c.id, { dead: gone, at: now() });
         const lasted = now() - since.get(c.id)!.at;
         if (gone && lasted >= DEAD && !k.hidden[c.id] && !(now() - (k.shown[c.id] ?? 0) < DAY)) dead.push(c);
-        if (works && lasted >= ALIVE && k.hidden[c.id]) { delete k.hidden[c.id]; log(k, `${c.number} ${c.name}`, "Back on the TVs, the picture returned"); }
+        if (works && lasted >= ALIVE && k.hidden[c.id]) { delete k.hidden[c.id]; log(k, `${c.number} ${c.name}`, "Back on the TVs, the picture returned", undefined, undefined, true); }
       }
       const here = new Set(all.map((c) => c.id));
       for (const id of Object.keys(k.hidden)) if (!here.has(id)) delete k.hidden[id];

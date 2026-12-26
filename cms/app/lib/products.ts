@@ -17,6 +17,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Waiting for you", note: "What the platform stopped by itself. It stays stopped until someone decides.", perm: [NET, "users.manage", "devices.control", CONTENT], words: "review queue approve quarantine blocked held approval pending decide" },
       { id: "automatic", label: "Automatic actions", note: "Everything the platform may do without asking, and where it stops.", perm: [NET, "users.manage", "devices.manage", CONTENT], words: "automation response autopilot isolate quarantine ban repair self-healing defence" },
+      { id: "fixed", label: "Fixed by itself", note: "What the platform put right without anyone, and the time that saved.", perm: "system.view", words: "value proof savings repaired automatic return on investment" },
       { id: "browsers", label: "Known browsers", note: "Where each staff account has signed in from.", perm: "users.manage", words: "trusted device sign-in login approval" },
       { id: "decisions", label: "Decisions", note: "What people decided, and what repaired itself.", perm: [NET, "users.manage", "devices.control", CONTENT], words: "history released approved" },
     ] }],

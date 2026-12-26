@@ -2,6 +2,7 @@ import type { AccessSettings } from "./room-wifi.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Area, AreaInput, Charge, ChargeInput, ChargeState, Promo, SignInPage } from "./areas.js";
+import { readAutoShare, type AutoShare } from "./auto-share.js";
 import type { DeviceRule, FairUse } from "./fair-use.js";
 import type { PortalSettings, WifiCode, WifiCodeKind, WifiEndReason, WifiMethod, WifiPlan, WifiSession } from "./wifi.js";
 
@@ -79,6 +80,8 @@ export interface WifiStore {
   fairUse(): Promise<FairUse>;
   saveFairUse(settings: Pick<FairUse, "busy">): Promise<void>;
   saveStandardHours(standard: FairUse["standard"]): Promise<void>;
+  /** The lower speeds in force while an internet line is full, or null. */
+  autoShare(now: Date): Promise<AutoShare | null>;
 
   putAsset(mime: string, data: Buffer): Promise<{ id: string }>;
   getAsset(id: string): Promise<Asset | null>;
@@ -384,6 +387,8 @@ export class MemoryWifiStore implements WifiStore {
   access: Partial<AccessSettings> = {};
   async accessSettings() { return this.access; }
   async saveAccessSettings(settings: AccessSettings) { this.access = settings; }
+  auto: AutoShare | null = null;
+  async autoShare() { return this.auto; }
   fair: FairUse = { busy: [], standard: [] };
   async fairUse() {
     return this.fair;
@@ -639,6 +644,9 @@ export class PrismaWifiStore implements WifiStore {
   async fairUse() {
     const rows = await this.db.siteConfig.findMany({ where: { id: { in: ["fair-use", "fair-use-standard"] } } });
     return Object.assign({ busy: [], standard: [] }, ...rows.map((r) => r.payload)) as FairUse;
+  }
+  autoShare(now: Date) {
+    return readAutoShare(this.db, now.getTime());
   }
   private async keep(id: string, payload: object) {
     await this.db.siteConfig.upsert({ where: { id }, create: { id, payload }, update: { payload } });

@@ -53,7 +53,7 @@ export type SessionRow = {
   dataPer: "DAY" | "STAY";
   rule: DeviceRule | null;
   /** The speed it gets now, and why it is slower than its plan. */
-  limit: (Speed & { usedBytes: number | null; dataMb: number | null; reason: "data" | "busy" | null }) | null;
+  limit: (Speed & { usedBytes: number | null; dataMb: number | null; reason: "data" | "busy" | "line" | null }) | null;
   /** What it uses now. Null while the gateway has no reading. */
   now: Speed | null;
   id: string;

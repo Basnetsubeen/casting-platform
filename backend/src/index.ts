@@ -50,7 +50,8 @@ import { occupied } from "./guest-services/occupied.js";
 import { registerChannelCare, sendersOf } from "./iptv/care.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
-import { registerTrends } from "./trends.js";
+import { registerAutoShare, type LineDay } from "./auto-share.js";
+import { registerTrends, STEP } from "./trends.js";
 import { registerRating } from "./rating.js";
 import { registerEvents } from "./events.js";
 import { registerInvestigate, type Sources } from "./investigate-routes.js";
@@ -509,12 +510,17 @@ const routerCare = registerRouterCare(app, prisma, {
   reopen: (mac) => socketOrder("reopen", { mac }),
   closed: async () => (await askDevices<{ closed: { mac: string }[] }>("equipment")).closed,
 });
+const autoShare = registerAutoShare(app, prisma, {
+  lines: async () => ((await askGateway("/lines")) as { lines: LineDay[] }).lines,
+  name: async (id) => ((await askGateway()) as { config: { ports: { portId: string; name?: string }[] } }).config.ports.find((p) => p.portId === id)?.name || "Internet line " + id.replace("port", ""),
+  changed: () => app.reconciler.kick(),
+});
 const review = registerReview(app, [
   securityReview((path, method, body) => hostSecurity.call(path, method, body), async () => {
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, autoShare.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -550,7 +556,10 @@ registerLogExport(app, prisma, async (path) => {
 const trends = registerTrends(app, prisma, [...hotelReadings({
   db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
-}), async () => ({ rating: await rating.score() })]);
+}), async () => ({ rating: await rating.score() }), async () => {
+  const to = Math.floor(Date.now() / STEP) * STEP, [mended, roomsReset] = await Promise.all([review.mended(to - STEP, to), roomReady.reset(to - STEP, to)]);
+  return { ...mended, roomsReset };
+}]);
 async function restartDevice(id: string) {
   const at = "devices/" + encodeURIComponent(id), [device, actions] = await Promise.all([askDevices<{ mac?: string | null; state: { nowPlaying?: unknown } }>(at), askDevices<{ key: string; id: string }[]>(at + "/actions")]), reboot = actions.find((a) => a.id === "reboot");
   if (!reboot) throw new Error("This device can’t be restarted from here.");
@@ -1307,6 +1316,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       castCare.start();
       rating.start();
       routerCare.start();
+  autoShare.start();
       roomReady.start();
       channelCare.start();
     }

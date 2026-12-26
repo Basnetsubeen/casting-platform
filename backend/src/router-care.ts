@@ -28,13 +28,14 @@ const spot = (s: Socket) => `${s.name}, ${s.port}${s.label ? ` (${s.label})` : "
  * A guest's own router, plugged in the wrong way round, hands out addresses that lead nowhere and takes the internet away
  * from every room behind the same switch. This switches off the one socket it is plugged into, and waits for a person.
  */
+const OFF = "Socket switched off";
 export function registerRouterCare(app: FastifyInstance, db: PrismaClient, hands: RouterHands, now: () => number = Date.now) {
   const load = async (): Promise<Kept> => ({ on: false, trusted: [], cases: [], past: [], ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Kept> | undefined) });
   const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify({ ...k, past: k.past.slice(0, 50) })); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
-  const log = (k: Kept, c: Case, decision: string, by = "Aurora", note = "") => k.past.unshift({ id: `${c.id}/${now()}/${k.past.length}`, at: now(), by, product: "gateway", title: c.own ? `Loop on ${c.name}` : `Second address server on ${c.name}`, decision, note });
-  const closed = (k: Kept, c: Case, where: Socket, by?: string, note?: string) => { Object.assign(c, { state: "closed", where, at: now(), why: undefined, settled: undefined }); log(k, c, "Socket switched off", by, note); };
+  const log = (k: Kept, c: Case, decision: string, by = "Aurora", note = "") => k.past.unshift({ id: `${c.id}/${now()}/${k.past.length}`, at: now(), by, product: "gateway", title: c.own ? `Loop on ${c.name}` : `Second address server on ${c.name}`, decision, note, ...(by === "Aurora" && decision === OFF && { fixed: true as const }) });
+  const closed = (k: Kept, c: Case, where: Socket, by?: string, note?: string) => { Object.assign(c, { state: "closed", where, at: now(), why: undefined, settled: undefined }); log(k, c, OFF, by, note); };
 
   const round = () => serial(async () => {
     const s = await hands.servers();

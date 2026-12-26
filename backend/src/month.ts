@@ -11,6 +11,8 @@ export type Readings = { rows: Prisma.Sql; names: readonly string[]; hotels: num
 /** A share of two readings, an average, or an amount over the whole month. */
 const SHARE = { tvs: ["tvsUp", "tvs"], casts: ["castsUp", "casts"], tablets: ["tabletsUp", "tablets"] } as const;
 const MEAN = ["casting", "phones", "guests", "occupied", "requests", "score", "delay", "rating"] as const;
+/** What the platform did without anyone. An hour on the hub has always added these up. */
+const MENDED = ["mendedCasting", "mendedTv", "mendedNetwork", "roomsReset"] as const;
 type Hour = { day: string; at: Date; n: number } & Record<string, number | null>;
 export type Figures = Record<string, number | null>;
 
@@ -29,7 +31,7 @@ export function figures(hours: Hour[], perHour: number, hotels: number): Figures
   for (const k of MEAN) { const rows = of(k); out[k] = rows.length ? sum(rows, k) / rows.length : null; }
   // Mbps over the part of each hour that was measured, in gigabytes.
   for (const [k, from] of [["downGb", "down"], ["upGb", "up"]] as const) { const rows = of(from); out[k] = rows.length ? rows.reduce((n, h) => n + ((h[from]! * 3600) / 8000) * Math.min(1, h.n / (perHour * hotels || 1)), 0) : null; }
-  for (const k of ["threats", "blocked"]) { const rows = of(k + "Sum"); out[k] = rows.length ? sum(rows, k + "Sum") : null; }
+  for (const k of ["threats", "blocked", ...MENDED]) { const rows = of(k + "Sum"); out[k] = rows.length ? sum(rows, k + "Sum") : null; }
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, round(v)]));
 }
 
@@ -40,7 +42,7 @@ export async function readHours(db: PrismaClient, src: Readings, zone: string, f
   const top = (k: string) => Prisma.sql`max(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Top"`)}`;
   const total = (k: string) => Prisma.sql`sum(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Sum"`)}`;
   // The hub's hours held one reading in twelve until 2026-12-26, so a month there can't add up threats yet, and a peak is the busiest hour of all hotels together.
-  const cols = [...src.names.map(value), ...(src.counted ? [top("casting"), top("guests"), total("threats"), total("blocked")] : [])];
+  const cols = [...src.names.map(value), ...(src.counted ? [top("casting"), top("guests"), total("threats"), total("blocked")] : []), ...MENDED.map(total)];
   return db.$queryRaw<Hour[]>`SELECT date_trunc('hour',s.at) AS at, to_char(date_trunc('hour',s.at) AT TIME ZONE 'UTC' AT TIME ZONE ${zone},'YYYY-MM-DD') AS day, count(*)::int AS n, ${Prisma.join(cols)}
     FROM ${src.rows} s WHERE s.at>=${from} AND s.at<${to} GROUP BY 1,2 ORDER BY 1`;
 }

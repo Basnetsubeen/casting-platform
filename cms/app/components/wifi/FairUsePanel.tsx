@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Open, Panel, Table } from "../gateway/kit";
+import AutoShare from "./AutoShare";
 import BusyHours from "./BusyHours";
 import LimitDrawer from "./LimitDrawer";
 import { bytes, mbps, when, type BusyWindow, type DeviceRule, type Plan } from "./shared";
@@ -25,6 +26,7 @@ export default function FairUsePanel() {
   useEffect(() => { void load(); }, [load]);
   return <>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {can("network.manage") && <AutoShare plans={plans} edit />}
     <BusyHours list={fair && fair.busy} above={fair?.standard.map((w) => ({ from: "Head office", w }))} plans={plans} note="Slow plans down when everyone is online, so one room can’t take the whole line."
       save={can("network.manage") ? async (busy) => { await api(token!, "/api/wifi/fair-use", { method: "PUT", body: { busy } }); await load(); } : undefined} />
     <Panel title="Single devices" note="Add one from Online now. A device whose limits end goes back to its plan.">

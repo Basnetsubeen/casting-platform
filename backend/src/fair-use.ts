@@ -9,7 +9,7 @@ export type DeviceRule = {
   mac: string; label: string; downKbps: number | null; upKbps: number | null; dataMb: number | null;
   blocked: boolean; /** No allowance and no busy hours. */ unlimited: boolean; until: Date | null; updatedBy: string; updatedAt: Date;
 };
-export type Limit = Rate & { usedBytes: number | null; dataMb: number | null; reason: "data" | "busy" | null };
+export type Limit = Rate & { usedBytes: number | null; dataMb: number | null; reason: "data" | "busy" | "line" | null };
 
 const MB = 1_000_000;
 /** The gateway refuses anything slower. */
@@ -32,11 +32,12 @@ export const allowanceOf = (plan: Pick<WifiPlan, "dataMb">, code: Pick<WifiCode,
 /** The speed each session gets now, by session. Devices on one code share its data; a rule's own allowance is the device's alone. */
 export async function limitsFor(store: WifiStore, sessions: WifiSession[], now: Date): Promise<Map<string, Limit>> {
   if (!sessions.length) return new Map();
-  const [plans, codes, rules, { busy }] = await Promise.all([
+  const [plans, codes, rules, { busy }, auto] = await Promise.all([
     store.listPlans().then((l) => new Map(l.map((p) => [p.id, p]))),
     store.codesById([...new Set(sessions.flatMap((s) => s.codeId ?? []))]).then((l) => new Map(l.map((c) => [c.id, c]))),
     store.deviceRules().then((l) => new Map(l.map((r) => [r.mac, r]))),
     store.fairUse().then((f) => ({ busy: [...f.busy, ...f.standard] })),
+    store.autoShare(now),
   ]);
   const rows = sessions.map((s) => {
     const plan = plans.get(s.planId), code = (s.codeId && codes.get(s.codeId)) || null, rule = rules.get(s.mac) ?? null;
@@ -65,8 +66,10 @@ export async function limitsFor(store: WifiStore, sessions: WifiSession[], now: 
     const full = { downKbps: rule?.downKbps ?? s.downKbps, upKbps: rule?.upKbps ?? s.upKbps };
     const share = rule?.unlimited ? 100 : busyPercent(busy, s.planId, now);
     const over = usedBytes !== null && usedBytes >= dataMb! * MB;
-    const slow = (kbps: number, cap: number) => Math.min(kbps, Math.max(SLOWEST_KBPS, Math.round((kbps * share) / 100)), over ? cap : Infinity);
+    // While a line is full. Nobody is slowed below the floor for it, and a plan that is slower than the floor keeps its speed.
+    const tuned = auto && !rule?.unlimited && !auto.keep.includes(s.planId) ? auto : null;
+    const slow = (kbps: number, cap: number) => Math.min(kbps, Math.max(SLOWEST_KBPS, Math.round((kbps * share) / 100)), tuned ? Math.max(tuned.floorKbps, Math.round((kbps * tuned.share) / 100)) : Infinity, over ? cap : Infinity);
     const downKbps = slow(full.downKbps, plan?.slowDownKbps ?? Infinity), upKbps = slow(full.upKbps, plan?.slowUpKbps ?? Infinity);
-    return [s.id, { downKbps, upKbps, usedBytes, dataMb, reason: over ? "data" : share < 100 ? "busy" : null }];
+    return [s.id, { downKbps, upKbps, usedBytes, dataMb, reason: over ? "data" : tuned && (downKbps < Math.min(full.downKbps, (full.downKbps * share) / 100) || upKbps < Math.min(full.upKbps, (full.upKbps * share) / 100)) ? "line" : share < 100 ? "busy" : null }];
   }));
 }
