@@ -16,7 +16,7 @@ type Network = { id: string; name: string; state: "ok" | "failed" | "skipped"; s
 export type GuestReport = { at: number; networks: Network[] } | null;
 type Answer = { status: number; body: unknown };
 export interface ChangeHands {
-  gateway: () => Promise<{ base: string; pending: { id: string } | null; uplinks: { error: string | null; links: { healthy: boolean }[] } }>;
+  gateway: () => Promise<{ config: unknown; base: string; pending: { id: string } | null; uplinks: { error: string | null; links: { healthy: boolean }[] } }>;
   versions: () => Promise<Version[]>;
   plan: (id: string) => Promise<unknown>;
   order: (command: { action: "apply" | "confirm" | "revert"; actor: string; base: string; plan?: unknown; changeId?: string }) => Promise<Answer>;
@@ -29,7 +29,7 @@ export interface ChangeHands {
 }
 type Seen = { at: number; guests: string[]; casts: number | null; internet: boolean | null };
 type Watch = {
-  id: string; at: number; actor: string; changes: string[]; back: string | null; before: Seen | null;
+  id: string; at: number; actor: string; changes: string[]; /** The settings in force before it. Saved versions miss what a restored backup or the first start put there. */ back: unknown; before: Seen | null;
   /** Tests asked for since `from`, and the networks that failed in the last one. */ from: number; tests: number; last: { at: number; bad: string[] };
   /** Rounds in a row without internet, and with too few Chromecasts. */ out: number; few: number;
   hurt: { guests: string[]; casts: boolean; internet: boolean }; worse: string[];
@@ -51,7 +51,7 @@ export function registerChangeWatch(app: FastifyInstance, db: PrismaClient, hand
     const payload = JSON.parse(JSON.stringify({ ...k, results, past: k.past.slice(0, 50), undone: k.undone.slice(-40) }));
     await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } });
   };
-  let queue: Promise<unknown> = Promise.resolve(), calm: Seen | null = null;
+  let queue: Promise<unknown> = Promise.resolve(), calm: Seen | null = null, known: { at: number; plan: unknown } | null = null;
   const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
   const wait = hands.wait ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const log = (k: Kept, w: Watch, by: string, decision: string, note = w.worse.join(" "), fixed = false) => k.past.unshift({ id: `${w.id}/${now()}/${k.past.length}`, at: now(), by, product: "gateway", title: `A network change by ${w.actor} made something worse`, decision, note, ...(fixed && { fixed: true as const }) });
@@ -89,8 +89,7 @@ export function registerChangeWatch(app: FastifyInstance, db: PrismaClient, hand
     && (!w.hurt.guests.length || (!!report && report.at > w.from && w.hurt.guests.every((id) => report.networks.some((n) => n.id === id && !broken(n) && n.state !== "skipped"))));
 
   /** Puts kept settings in force. The gateway undoes them by itself unless this says they work. Returns why not. */
-  async function install(k: Kept, version: string | null, actor: string): Promise<string | null> {
-    const plan = version && (await hands.plan(version));
+  async function install(k: Kept, plan: unknown, actor: string): Promise<string | null> {
     if (!plan) return "Those settings are no longer kept on the gateway.";
     const applied = await hands.order({ action: "apply", actor, base: (await hands.gateway()).base, plan });
     if (applied.status !== 200) return said(applied);
@@ -124,10 +123,13 @@ export function registerChangeWatch(app: FastifyInstance, db: PrismaClient, hand
     const before = JSON.stringify(k);
     if (newest?.current && newest.id !== k.seen) {
       const earlier = k.watch?.before ?? (calm && newest.time - calm.at < FRESH ? calm : null);
+      // More than one change since the last look: the version between them is the one before.
+      const back = versions[1]?.id === k.seen || !versions[1] || k.seen === "" ? (known && newest.time - known.at < FRESH ? known.plan : null) : await hands.plan(versions[1].id);
       if (k.watch) end(k, k.watch, "replaced");
       k.seen = newest.id;
-      k.watch = { id: newest.id, at: newest.time, actor: newest.actor ?? "someone", changes: newest.changes, back: versions[1]?.id ?? null, before: earlier, from: newest.time, tests: 0, last: { at: 0, bad: [] }, out: 0, few: 0, hurt: { guests: [], casts: false, internet: false }, worse: [], state: "watching" };
+      k.watch = { id: newest.id, at: newest.time, actor: newest.actor ?? "someone", changes: newest.changes, back, before: earlier, from: newest.time, tests: 0, last: { at: 0, bad: [] }, out: 0, few: 0, hurt: { guests: [], casts: false, internet: false }, worse: [], state: "watching" };
     }
+    known = { at: now(), plan: state.config };
     const w = k.watch, seen = await look(state.uplinks);
     if (!w) calm = { at: now(), guests: (seen.report?.networks ?? []).filter((n) => n.state === "ok").map((n) => n.id), casts: seen.casts, internet: seen.internet };
     else if (w.state === "watching") {
@@ -136,7 +138,7 @@ export function registerChangeWatch(app: FastifyInstance, db: PrismaClient, hand
         k.auto = k.auto.filter((at) => now() - at < DAY);
         const insisted = k.undone.includes(print(await hands.plan(w.id)));
         if (k.on && w.back && !insisted && k.auto.length < A_DAY) { k.auto.push(now()); await goBack(k, w, "Aurora"); }
-        else Object.assign(w, { state: "worse", why: !k.on ? "The change is still in force." : insisted ? "The same settings were put back once already, and someone chose them again. So they stay until you decide." : !w.back ? "There are no settings before it to go back to." : "Two changes were put back today already, so this one waits for you." });
+        else Object.assign(w, { state: "worse", why: !k.on ? "The change is still in force." : insisted ? "The same settings were put back once already, and someone chose them again. So they stay until you decide." : !w.back ? "The settings before it are not known for certain. Choose a saved version under Network, Change history." : "Two changes were put back today already, so this one waits for you." });
       } else if (now() - w.at >= LAST) end(k, w, w.before ? "fine" : "unknown");
     } else if (w.state === "undo") await goBack(k, w, w.by!);
     else if (w.state === "going") Object.assign(w, { state: "worse", tried: true, why: "Going back was interrupted by a restart. Look at the change history before you try again." });
@@ -145,7 +147,7 @@ export function registerChangeWatch(app: FastifyInstance, db: PrismaClient, hand
       else if (now() - w.from >= 10 * MIN) { log(k, w, w.by!, "Went back to the settings before, but it did not help"); w.state = "no-help"; }
       else await ask(w);
     } else if (w.state === "again") {
-      const problem = await install(k, w.id, w.by!).catch((error: Error) => error.message);
+      const problem = await hands.plan(w.id).then((plan) => install(k, plan, w.by!)).catch((error: Error) => error.message);
       if (problem === null) { log(k, w, w.by!, "Put the change in force again"); end(k, w, "kept"); } else Object.assign(w, { state: "no-help", why: problem });
     }
     if (JSON.stringify(k) !== before) await save(k);

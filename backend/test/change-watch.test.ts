@@ -6,14 +6,14 @@ const MIN = 60_000, T0 = Date.UTC(2036, 0, 7, 10);
 type Version = { id: string; time: number; actor: string | null; changes: string[]; current: boolean };
 
 describe("network changes that are watched", () => {
-  let now = T0, rows: Record<string, unknown> = {}, versions: Version[], plans: Record<string, unknown>, pending: { id: string; plan: string } | null, report: GuestReport, failing: Set<string>, casts: number | null, line: boolean, tests: number, orders: string[], broken: (live: unknown) => void, down: boolean;
+  let now = T0, rows: Record<string, unknown> = {}, versions: Version[], plans: Record<string, unknown>, pending: { id: string; plan: string } | null, report: GuestReport, failing: Set<string>, casts: number | null, line: boolean, tests: number, orders: string[], broken: (live: unknown) => void, down: boolean, outside: unknown;
   const db = { siteConfig: { findUnique: async ({ where }: { where: { id: string } }) => (rows[where.id] ? { payload: structuredClone(rows[where.id]) } : null),
     upsert: async ({ where, create }: { where: { id: string }; create: { payload: unknown } }) => { rows[where.id] = structuredClone(create.payload); } } };
   const live = () => plans[versions[0].id];
   /** Someone keeps a change. */
-  const change = (id: string, plan: unknown, actor = "maria") => { versions = [{ id, time: now, actor, changes: ["Guest addresses changed"], current: true }, ...versions.map((v) => ({ ...v, current: false }))]; plans[id] = plan; broken(plan); };
+  const change = (id: string, plan: unknown, actor = "maria") => { versions = [{ id, time: now, actor, changes: ["Guest addresses changed"], current: true }, ...versions.map((v) => ({ ...v, current: false }))]; plans[id] = plan; outside = null; broken(plan); };
   const make = () => registerChangeWatch(Fastify(), db as never, {
-    gateway: async () => { if (down) throw new Error("no answer"); return { base: "b" + versions[0].id + (pending?.id ?? ""), pending: pending && { id: pending.id }, uplinks: { error: null, links: [{ healthy: line }] } }; },
+    gateway: async () => { if (down) throw new Error("no answer"); return { config: outside ?? live(), base: "b" + versions[0].id + (pending?.id ?? ""), pending: pending && { id: pending.id }, uplinks: { error: null, links: [{ healthy: line }] } }; },
     versions: async () => versions, plan: async (id) => plans[id] ?? null,
     order: async (c) => {
       orders.push(c.action);
@@ -30,7 +30,7 @@ describe("network changes that are watched", () => {
   const items = async () => (await watch.review.list()).items, past = async () => (await watch.review.list()).past;
   const result = async (id: string) => (await watch.view()).results[id]?.state;
   beforeEach(async () => {
-    now = T0; rows = {}; pending = null; failing = new Set(); casts = 40; line = true; tests = 0; orders = []; down = false; broken = () => undefined;
+    now = T0; rows = {}; pending = null; failing = new Set(); casts = 40; line = true; tests = 0; orders = []; down = false; outside = null; broken = () => undefined;
     versions = [{ id: "v1", time: T0 - 86_400_000, actor: "maria", changes: [], current: true }]; plans = { v1: { n: 1 } };
     report = { at: T0, networks: [{ id: "port2", name: "Guest Wi-Fi", state: "ok", say: "", checks: [] }] };
     watch = make(); await watch.set(true); await minutes(2);
@@ -52,6 +52,12 @@ describe("network changes that are watched", () => {
     expect(orders).toEqual(["apply", "confirm"]); expect(versions[0]).toMatchObject({ actor: "Aurora", current: true }); expect(live()).toEqual({ n: 1 });
     expect(await result("v2")).toBe("undone"); expect(await items()).toEqual([]);
     expect(await past()).toEqual([expect.objectContaining({ by: "Aurora", product: "gateway", fixed: true, decision: "Went back to the settings before, and it works again" })]);
+  });
+
+  it("puts back exactly what was in force, also when a restored backup never became a saved version", async () => {
+    outside = { n: 1, rules: ["from a backup"] }; await minutes(2); broken = (p) => { failing = new Set((p as { n: number }).n === 2 ? ["port2"] : []); };
+    change("v2", { n: 2 }); await minutes(12); expect(live()).toEqual({ n: 1, rules: ["from a backup"] });
+    broken = (p) => { failing = new Set((p as { n: number }).n === 5 ? ["port2"] : []); }; change("v3", { n: 3 }); await minutes(2); change("v4", { n: 4 }); change("v5", { n: 5 }); await minutes(12); expect(live()).toEqual({ n: 4 });
   });
 
   it("asks a person when it may not go back by itself, and goes back when they say so", async () => {

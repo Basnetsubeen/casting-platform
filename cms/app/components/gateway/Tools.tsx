@@ -70,6 +70,7 @@ const AFTER: Record<Watched["state"], [string, string]> = { fine: ["online", "No
 function After({ id, data }: { id: string; data?: Watching | null }) {
   const w = data?.watch?.id === id ? data.watch : null, r = data?.results[id];
   const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (w && ["undo", "going", "after", "again"].includes(w.state)) return <><span className="status status-degraded">Going back</span><small>{w.worse.join(" ")}</small></>;
   if (w) return w.worse.length ? <><span className="status status-offline">Got worse</span><small>{w.worse.join(" ")}</small></> : <><span className="status status-unknown">Watched until {clock(w.until)}</span>{!w.compared && <small>Nothing is known from before it.</small>}</>;
   if (!r) return <>—</>;
   const [look, words] = AFTER[r.state], saw = r.saw && [r.saw.guests && `${r.saw.guests} guest ${r.saw.guests === 1 ? "network" : "networks"}`, r.saw.casts && `${r.saw.casts} Chromecasts`, r.saw.internet && "the internet"].filter(Boolean).join(", ");

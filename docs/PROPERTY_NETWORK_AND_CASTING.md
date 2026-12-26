@@ -65,6 +65,25 @@ Give each line a trusted TCP address to check through that provider. Choose a ta
 - Verify **Live topology** during the trial and confirm only after testing guest traffic. The map reads active interface state, negotiated speeds, counters, VLANs, DHCP scopes and WAN checks every four seconds. Rates are differences between samples. Counter resets and missing telemetry show a dash. Traffic drops are cumulative. The simulator displays configured connections only. History records changes to the set of routing paths.
 - A new WAN or guest role now adds a segment. To move the only uplink, review addressing and all rules or routes referencing the old port before removing it. Internet block rules follow every provider.
 
+## Watched changes
+
+A change can look fine to the person who made it and still take the internet from guests. For half an hour after every network change, this device compares the hotel with the time just before it. **Network → Change history** shows the result beside each saved version.
+
+A change made something worse when:
+
+- a guest network that worked before fails its [test](#a-pretend-guest) twice in a row, a break-in attempt included
+- no internet line works for three minutes
+- 30% of the Chromecasts, and at least three, stop answering for five minutes. TVs don't count, because guests switch them off
+
+**Review** then asks whether to go back. **Review → Automatic actions → Undo a network change that makes something worse** does it without asking. It starts off.
+
+- After going back it checks that this helped. If it didn't, the change was not the cause, and Review offers to put it back.
+- If no internet line works with the earlier settings either, the change stays in force.
+- It goes back at most twice a day. Settings that someone chooses again after that stay.
+- A full address list is never blamed on a change. What wasn't known before the change shows as **Not compared**.
+
+If a change closed something on purpose, such as moving the Chromecasts away, it may be undone. Choose the same settings again and they stay.
+
 ## Go back to an earlier version
 
 **Network → Change history → Saved versions** keeps the last 40 network changes that someone confirmed, and what the hotel had before the first. **Go back to this** opens the old version for review with the differences listed. Applying it works like any change: it undoes itself after two minutes unless someone keeps it. The versions are part of a complete backup. Passwords and keys are not in them. The device keeps the ones it was given, so an old VPN or PPPoE line works again on the same device. On another device, enter them again.
@@ -74,6 +93,19 @@ Give each line a trusted TCP address to check through that provider. Choose a ta
 A pretend guest joins every guest network each hour, and half a minute after each network change. **Network → Guest test** shows what it found and the last 48 hours. **Test now** asks for one at once.
 
 It gets an address, looks up a website, waits for the sign-in page, and checks that there is no internet before sign-in, that staff pages and other networks are closed to it, and that enough addresses are left. A failed test raises an alert that names the network and what a guest would see.
+
+### Break-in attempts
+
+After each test the pretend guest does what an attacker on the guest Wi-Fi would do, without signing in. **Network → Guest test** counts the attempts and shows what got through:
+
+- **Internet without signing in**, through the ports that tools for going around a sign-in page use, and through name lookups.
+- **Inside doors of this device** on every network: remote support, the staff console, the database, the spare device's copy and monitoring.
+- **TVs, Chromecasts and staff devices** this device has spoken to lately, up to 24 in all, on seven common ports. A network you opened to guests with a firewall policy is left out.
+- **Staff controls**, asked once with a forged address that pretends to be the console.
+
+It opens a connection and hangs up. It sends no attack, guesses no password and leaves the decoy address alone. Anything that gets through raises the usual alert. It can't test guests against each other on one access point, a stolen password or a fault in a TV, so it doesn't replace a specialist's test. It needs a new appliance image.
+
+### What it can't test
 
 - It is plugged into this device, so it can't tell whether an access point or a switch works.
 - It never signs in, so it can't test codes, room sign-in or speed after sign-in.

@@ -60,10 +60,11 @@ One list for everything the platform stopped or could not fix by itself. The men
 
 - **A guest's router** that hands out addresses loses [its switch socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router).
 - **Rooms** are [got ready for the next guest](#ready-for-guests).
+- **A network change** that makes something worse is [put back](PROPERTY_NETWORK_AND_CASTING.md#watched-changes).
 
 ### Fixed by itself
 
-**Review → Fixed by itself** counts what the platform put right without anyone this month and last: Chromecasts repaired by a restart, dark channels hidden and put back, full internet lines eased, guests' routers cut off, and rooms looked after when a guest left. The monthly report shows the same figures, and the hub adds them up for every hotel.
+**Review → Fixed by itself** counts what the platform put right without anyone this month and last: Chromecasts repaired by a restart, dark channels hidden and put back, full internet lines eased, guests' routers cut off, harmful network changes undone, and rooms looked after when a guest left. The monthly report shows the same figures, and the hub adds them up for every hotel.
 
 - Only finished repairs count. A fault that ended by itself, or that staff fixed, does not.
 - The staff time is an estimate: the count times the minutes you choose for one visit.

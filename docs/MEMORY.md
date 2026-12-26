@@ -6,7 +6,8 @@ Last updated: 2026-12-26
 
 ## Current state
 
-- Branch `proactive-care` (on `main` at `a49d41f`) [lowers guest speeds while an internet line is full](CONSOLE.md#speeds-that-tune-themselves) and [counts what was fixed without anyone](CONSOLE.md#fixed-by-itself), at each hotel and across the hub. A repair counts only when its `Past` entry has `fixed`. No migration.
+- Branch `safe-changes` (on `main` at `281b8e5`) [watches every network change and can undo it](PROPERTY_NETWORK_AND_CASTING.md#watched-changes) (`change-watch.ts`), and lets the pretend guest [try to break in](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts). No migration.
+- PR #42 (`proactive-care`, merged) [lowers guest speeds while an internet line is full](CONSOLE.md#speeds-that-tune-themselves) and [counts what was fixed without anyone](CONSOLE.md#fixed-by-itself), at each hotel and across the hub. A repair counts only when its `Past` entry has `fixed`. No migration.
 - PR #41 (`next-automation`, merged) [finds a guest's own router and switches off its socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [gets rooms ready for the next guest](CONSOLE.md#ready-for-guests) and [offers to switch off or limit firewall policies](SECURITY_GATEWAY.md). Everything automatic starts off. No migration. It needs a new appliance image. Not tried with a real switch, router, TV or Chromecast.
 - PR #40 (`self-healing`, merged) adds [a pretend guest that tests every guest network each hour](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by a switch socket's power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. It needs a new appliance image. Update the hub before the hotels, because an older hub refuses the new `guest-check` reading. Socket power was tried on a real `snmpd`, never on a real switch.
 - Branch `steady-rollout` (part of PR #40, merged) adds [system updates from the hub](FLEET.md#system-updates), to a few hotels first and with a way back, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). Migrate the hub first. It needs a new appliance image. No whole release has been sent to a real appliance.
@@ -63,6 +64,8 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- Saved network versions are not always what was in force: a restored backup, the first start and `PUT /ports` don't make one. To undo a change, use the `config` read just before it (`known` in `change-watch.ts`).
+- The pretend guest may ask for a staff route only once in a visit. The API's shield counts each refusal, and blocks its address after ten.
 - The hub refuses usage readings older than ten minutes. A test that stamps them at the start of the hour fails for most of every hour.
 - `hotel-update` runs in a sandbox that lets it write only to `/run`, `/boot/efi`, `/srv/casting` and its own folder. If `casting-install-update` needs another place, change `hotel-update.service` and run `os-image/tests/update/run.sh`.
 - A settings file deleted by hand comes back from its `.old` copy. Delete both.
