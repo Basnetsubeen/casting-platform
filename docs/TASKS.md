@@ -4,9 +4,10 @@ Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [x] `self-healing` (on top of `steady-rollout`): [a pretend guest](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by socket power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. Needs a new appliance image
-- [x] `steady-rollout` (on top of `any-line`): [system updates from the hub](FLEET.md#system-updates) to a few hotels first, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). One hub migration, `20261231100000_releases`. Needs a new appliance image
-- [x] `any-line` (PR #39, open, on top of `linked-services`): [PPPoE and automatic lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze or crash](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub a chosen version for each TV model and threats per hotel. Update the hub first (one migration)
+- [ ] `next-automation`: [a guest's own router found and its socket switched off](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [rooms got ready for the next guest](CONSOLE.md#ready-for-guests), and firewall policies that are [switched off or limited to what they are used for](SECURITY_GATEWAY.md). No migration. Needs a new appliance image
+- [x] `self-healing` (PR #40, merged): [a pretend guest](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by socket power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. Needs a new appliance image
+- [x] `steady-rollout` (part of PR #40): [system updates from the hub](FLEET.md#system-updates) to a few hotels first, and [a warning for a TV in the wrong room](DEVICE_SETUP.md#a-tv-in-the-wrong-room). One hub migration, `20261231100000_releases`. Needs a new appliance image
+- [x] `any-line` (PR #39, merged): [PPPoE and automatic lines that back each other up](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection), [earlier network versions](PROPERTY_NETWORK_AND_CASTING.md#go-back-to-an-earlier-version), [restart after a freeze or crash](DEVICE_STATUS.md#power-cuts-freezes-and-crashes), and on the hub a chosen version for each TV model and threats per hotel. Update the hub first (one migration)
 - [x] `linked-services` (part of PR #39): [switches on each network](PROPERTY_NETWORK_AND_CASTING.md#switches-on-each-network), a check that follows each network to its area, page and codes, [a sign-in page run by the brand](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), [a hotel's controller opened from the hub](FLEET.md#open-a-hotels-controller-from-the-hub) and [settings that survive a power cut](SITE_CONTINUITY.md#power-cuts). One migration and a new appliance image
 - [x] `network-equipment` (PR #32, merged): [switches and access points](CONSOLE.md#switches-and-access-points), [meetings and events](CONSOLE.md#meetings-and-events), [availability and scheduled reports](CONSOLE.md#availability-and-scheduled-reports), [availability across hotels](FLEET.md#availability-across-hotels), and a line per app. Two migrations. Not tried on real switches, a real mail server or two real internet lines.
 - [x] `lag-igmp` (PR #33, merged): joined ports with LACP or a spare cable, and an IGMP querier and proxy for TV channels. Needs a new appliance image. Its image passed the boot test on 2026-12-25
@@ -16,10 +17,12 @@ Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 - [x] `auto-defence` (PR #36, merged; its image passed the boot test on 2026-12-25): [Review](CONSOLE.md#review), [automatic holds and approval of new devices](SECURITY_GATEWAY.md#automatic-holds-and-review), held staff sign-ins, casting repairs, and TV channels that hide themselves or refuse another sender. One migration and a new appliance image
 - [x] `pro-platform` (PR #35, merged; its image passed the boot test on 2026-12-25): [IPsec links](PROPERTY_NETWORK_AND_CASTING.md#ipsec-links-to-other-makers-firewalls), [device behaviour and your own signatures](SECURITY_GATEWAY.md#device-behaviour-and-your-own-signatures), [films](CONSOLE.md#films), [casting in meeting rooms](PROPERTY_NETWORK_AND_CASTING.md#meeting-rooms) and [complete backups](SITE_CONTINUITY.md#a-spare-device). Two migrations and a new appliance image
 
-PRs #1 to #38 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
+PRs #1 to #40 are merged. Images built from PRs #29 and #30 passed the boot test and break-in attempts on 2026-12-24.
 
 ## Before deploying
 
+- [ ] Plug a home router into a guest socket behind each switch brand you use, and check that only that socket goes dark and comes back
+- [ ] Turn on **Get rooms ready automatically** on one floor's worth of check-outs, and compare it with what housekeeping finds
 - [ ] Restart one real access point by its socket on each switch brand you use, and check that only that socket goes dark
 - [ ] Compare **Network → Guest test** with a real phone on every guest network of one hotel
 - [ ] Check a guest out and see that the room's Android TV goes to standby

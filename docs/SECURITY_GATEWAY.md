@@ -35,7 +35,7 @@ The page shows app totals for each network, never which device used an app. Thre
 ## Rating, review and stored traffic
 
 - **Security rating** scores 18 checks out of 100 and lists what to fix first, with the points each fix adds. What can't be read is left out and shown as not known. With less than half known there is no score. The hub shows each hotel's newest score and the average over time under **Security**.
-- **Firewall policies** marks policies that never apply, repeat another, open too much or had no traffic. **Which policy decides?** answers for any two networks and a service, before saving.
+- **Firewall policies** marks policies that never apply, repeat another, open too much or that nobody has used for 30 days. It remembers use across restarts and network changes, and counts only the time it could watch. **Switch off** does what it says. **Limit to these** replaces a policy that opens everything with one for each service used in the last weeks, after at least 14 days and for up to eight services. Both change the draft only, and neither ever opens more than before. Unused policies that block are never offered. **Which policy decides?** answers for any two networks and a service, before saving.
 - **Traffic → Explore** keeps traffic by hour, app, country and network for 90 days, and by device on the hotel's own networks. Guest devices are never stored. Choose any row to narrow the rest down. It needs traffic measuring to be on.
 
 ## How it works

@@ -42,16 +42,18 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Updates to a few sites first | Yes | Yes | Yes, for settings and [system updates](FLEET.md#system-updates) |
 | A pretend client that tests the network each hour | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-minis-wireless.html) and [HPE Aruba](https://www.hpe.com/int/en/products/networking/user-experience-insight.html) have one | Not checked | Yes, [with the sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest). Over the cable only, so it can't test Wi-Fi |
 | Restarts stuck equipment by its switch port | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/marvis-actions-switches.html) does | Not checked | Yes, [access points and powered Chromecasts](CONSOLE.md#restart-by-the-socket), on switches of any brand with SNMPv3 |
+| Finds a second address server and closes its port | Not checked. [Juniper](https://www.juniper.net/documentation/us/en/software/mist/mist-aiops/topics/concept/self-driving-marvis-actions.html) does | Not checked | Yes, [every five minutes](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), on switches of any brand with SNMPv3 |
+| Finds unused and too wide firewall rules, and narrows them | Not checked. [Palo Alto](https://docs.paloaltonetworks.com/strata-cloud-manager/navigation/policy-optimizer) does | Not checked | Yes, [by service](SECURITY_GATEWAY.md), not by app |
 | Faults with one cause across sites | Internet outage page | Partly | Yes. Region, version and hub faults |
 | AI help | Yes | Yes | Yes. [Gateways](FLEET.md#gateways-and-the-assistant), with evidence for each answer. It can't change anything |
 
 ## What only we have
 
-Casting with a [quality score and a real test for each room](CONSOLE.md#casting-quality-and-tests), live TV with [earlier programmes](CONSOLE.md#earlier-programmes), an [emergency message](CONSOLE.md#emergency-message) on every screen, room tablets, guest sign-in linked to the hotel booking system, and TV and iPad setup by serial number or MAC address, all on the same box as the gateway.
+Casting with a [quality score and a real test for each room](CONSOLE.md#casting-quality-and-tests), live TV with [earlier programmes](CONSOLE.md#earlier-programmes), an [emergency message](CONSOLE.md#emergency-message) on every screen, room tablets, guest sign-in linked to the hotel booking system, and TV and iPad setup by serial number or MAC address, all on the same box as the gateway. Rooms are also [tested and tidied between guests](CONSOLE.md#ready-for-guests).
 
 Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) shows a threat, an offline Chromecast and a guest's arrival together, and [automations](CONSOLE.md#automations) act across them.
 
 ## Not covered
 
-- **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP and can restart what a socket powers, but change nothing else, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
+- **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP and can restart what a socket powers or switch it off, but change nothing else, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
 - **Order to build next:** device certificates for staff Wi-Fi (802.1X), IPv6, then OSPF and BGP.

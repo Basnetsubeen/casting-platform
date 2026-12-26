@@ -82,6 +82,22 @@ It gets an address, looks up a website, waits for the sign-in page, and checks t
 
 Update the hub before the hotels. An older hub refuses the reports of a hotel that sends this check.
 
+### A guest's own router
+
+A guest who plugs a router into the wall can give other rooms wrong addresses and take their internet away. Every five minutes this device asks for an address on each network it serves and looks for an answer that isn't its own. It also notices its own question coming back, which means a cable loop or two networks joined by mistake. **Network → Guest test** shows what was found.
+
+**Review** asks what to do: switch off the socket, keep it as the hotel's own, or leave it. **Review → Automatic actions → Switch off the socket of a guest's router** does it without asking, on guest networks only. The socket stays off until someone decides.
+
+It needs a watched switch with SNMPv3:
+
+1. On the switch, give its SNMPv3 user write access to `ifAdminStatus` (`1.3.6.1.2.1.2.2.1.7`).
+2. Under **Network → Switches and access points**, open the switch, press **Change** and tick **May switch off a socket with a stranger's router**.
+
+- A socket is never switched off when another switch, an access point or a hotel device is behind it, or more than five other devices.
+- At most three sockets on one switch are switched off by themselves in an hour.
+- A router on the hotel's Wi-Fi has no socket of its own, so it is only reported.
+- Removing the switch from the list switches its sockets on again.
+
 ## Joined ports (LAG)
 
 Several cables to one switch can work as one link, so a pulled cable or a failed socket doesn't take every network down.
