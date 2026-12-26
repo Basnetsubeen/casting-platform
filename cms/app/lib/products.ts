@@ -121,7 +121,7 @@ export const PRODUCTS: Product[] = [
       ] },
       { label: "Guest devices", pages: [
         { id: "devices", label: "Online now", note: "Every signed-in device, what it uses now and what limits it.", perm: [GUESTS, NET], words: "clients connected bandwidth guest devices" },
-        { id: "limits", label: "Limits", note: "Busy hours for every plan, and speeds, data and blocks for single devices.", perm: [GUESTS, NET], words: "fair use quota throttle bandwidth schedule peak block ban device speed data cap" },
+        { id: "limits", label: "Limits", note: "Speeds that follow the internet line, busy hours for every plan, and speeds, data and blocks for single devices.", perm: [GUESTS, NET], words: "fair use quota throttle bandwidth schedule peak block ban device speed data cap" },
         { id: "allowed", label: "Allowed devices", note: "Printers, phones and scanners that skip the sign-in page.", perm: NET, words: "whitelist allowlist voip mac bypass" },
       ] },
       { label: "Reports", pages: [

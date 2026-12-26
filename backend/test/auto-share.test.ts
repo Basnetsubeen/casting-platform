@@ -48,6 +48,7 @@ describe("speeds that tune themselves", () => {
     await go([20, 40]); expect(await share()).toBe(70);
     await go([20, 40], [20, 40]); expect(await share()).toBe(100);
     expect(kicks).toBeGreaterThanOrEqual(5);
+    expect((rows["auto-share"] as { lines: object[] }).lines).toMatchObject([{ name: "Fibre", state: "easy" }]);
     expect((await auto.review.list()).past).toEqual([expect.objectContaining({ by: "Aurora", product: "gateway", title: "Fibre was full", decision: "Guest speeds went down to 56%, then back to normal", note: "Answers took up to 90 ms, and 20 ms after." })]);
   });
   it("never goes below a quarter", async () => { await go(...Array(12).fill([200, 99])); expect(await share()).toBe(25); });
@@ -58,6 +59,10 @@ describe("speeds that tune themselves", () => {
     down = false; await go([90, 95]); expect(await share()).toBe(75);
     now += 16 * MIN; expect(await share()).toBe(100);
     now -= 16 * MIN; await auto.set({ on: false, floorKbps: 4000, keep: [] }); expect(await share()).toBe(100);
+  });
+  it("can start once the server is listening, and stops with it", async () => {
+    const app = Fastify(), own = registerAutoShare(app, db as never, { lines: async () => [], name: async () => "", changed: () => {} }, () => now);
+    await app.ready(); own.start(); await app.close();
   });
   it("does nothing while it is off", async () => { await auto.set({ on: false, floorKbps: 4000, keep: [] }); await go([200, 99], [200, 99]); expect(await share()).toBe(100); });
 

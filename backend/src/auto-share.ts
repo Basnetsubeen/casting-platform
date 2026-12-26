@@ -36,7 +36,7 @@ export function judge(line: LineDay, now: number): Judged {
 }
 
 interface Spell { from: number; line: string; why: "full" | "slow"; low: number; worst: number | null }
-interface Kept { on: boolean; floorKbps: number; keep: string[]; share: number; /** When the lines were last read. */ at: number; /** The five minutes last acted on. */ seen: number; easy: number; spell: Spell | null; past: Past[]; lines: Judged[] }
+interface Kept { on: boolean; floorKbps: number; keep: string[]; share: number; /** When the lines were last read. */ at: number; /** The five minutes last acted on. */ seen: number; easy: number; spell: Spell | null; past: Past[]; lines: (Judged & { name: string })[] }
 export interface AutoShare { share: number; floorKbps: number; keep: string[] }
 const settings = z.strictObject({ on: z.boolean(), floorKbps: z.number().int().min(1000).max(100_000), keep: z.array(z.string().max(64)).max(50) });
 export interface ShareHands { lines: () => Promise<LineDay[]>; name: (id: string) => Promise<string>; /** Guest speeds changed. */ changed: () => void }
@@ -64,7 +64,7 @@ export function registerAutoShare(app: FastifyInstance, db: PrismaClient, hands:
   const round = () => serial(async () => {
     const k = await load(), step = Math.floor(now() / STEP), before = k.share;
     if (k.seen === step) return;
-    const lines = await hands.lines().then((l) => l.map((x) => judge(x, now())), () => []);
+    const lines = await hands.lines().then((l) => Promise.all(l.map(async (x) => ({ ...judge(x, now()), name: await hands.name(x.id).catch(() => "Internet line " + x.id.replace("port", "")) }))), () => []);
     // The five minutes just over may not be written yet, so it looks again a minute later.
     if (!lines.some((l) => l.state !== "unknown")) {
       if (k.share < 100 && now() - k.at >= STALE) { end(k, null, "then back because the line could not be read"); await save(k); hands.changed(); }
@@ -74,7 +74,7 @@ export function registerAutoShare(app: FastifyInstance, db: PrismaClient, hands:
     const worst = lines.find((l) => l.state === "full") ?? lines.find((l) => l.state === "slow");
     if (k.on && worst) {
       k.easy = 0; k.share = Math.max(LEAST, Math.round(k.share * 0.75));
-      k.spell ??= { from: now(), line: await hands.name(worst.id).catch(() => "The internet line"), why: worst.state as Spell["why"], low: 100, worst: null };
+      k.spell ??= { from: now(), line: worst.name, why: worst.state as Spell["why"], low: 100, worst: null };
       k.spell.low = Math.min(k.spell.low, k.share);
       if (worst.delay !== null) k.spell.worst = Math.max(k.spell.worst ?? 0, worst.delay);
     } else if (k.share < 100) {
@@ -100,6 +100,8 @@ export function registerAutoShare(app: FastifyInstance, db: PrismaClient, hands:
     await set(b.data);
     return view();
   });
+  let timer: NodeJS.Timeout | undefined;
+  app.addHook("onClose", async () => clearInterval(timer));
   const review: ReviewSource = { id: ID, name: "Guest speeds", needs: "network.manage", kind: "service", list: async () => ({ items: [], past: (await load()).past }), decide: async () => undefined };
-  return { round, set, review, now: () => readAutoShare(db, now()), start() { const timer = setInterval(() => void round().catch((error: unknown) => app.log.warn({ error }, "Guest speeds could not be tuned")), MIN); timer.unref(); app.addHook("onClose", async () => clearInterval(timer)); } };
+  return { round, set, review, now: () => readAutoShare(db, now()), start() { timer = setInterval(() => void round().catch((error: unknown) => app.log.warn({ error }, "Guest speeds could not be tuned")), MIN).unref(); } };
 }

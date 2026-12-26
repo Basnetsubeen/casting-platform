@@ -544,11 +544,12 @@ legend.cx-hint { margin-bottom: 10px; }
 .rv-switch input:disabled { opacity: .5; cursor: not-allowed; }
 .rv-act dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 28px; margin: 0; }
 .rv-act dd { margin: 3px 0 0; font-size: 13.5px; line-height: 1.5; }
-.fx-top { display: flex; flex-wrap: wrap; gap: 16px 48px; padding: 16px 20px; }
+.fx-top { display: flex; flex-wrap: wrap; gap: 16px 48px; padding: 16px; }
 .fx-top p { margin: 0; display: grid; gap: 2px; }
 .fx-top strong { font-size: 32px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .fx-top span { font-size: 14px; color: var(--muted); }
-.fx-foot { margin: 0; padding: 12px 20px 16px; }
+.fx-foot { margin: 0; padding: 12px 16px 16px; }
+.fx-set { border: 0; margin: 0; padding: 0; min-width: 0; }
 .rv-state { margin: 0; font-size: 14px; }
 .rv-act a { color: var(--accent); }
 @media (max-width: 860px) { .rv-act dl { grid-template-columns: minmax(0, 1fr); } }
