@@ -1,6 +1,6 @@
 export type Reason = "cuts" | "wifi-weak" | "wifi-fair" | "slow" | "test-failed" | "test-stalled" | "test-slow";
 export type CastTest = { at: number; ok: boolean; step: string | null; openMs: number | null; playMs: number | null; stalls: number; message: string };
-export type RoomQuality = { id: string; name: string; room: string | null; live: boolean; checkoutPending?: boolean; casting: boolean; score: number | null; reasons: Reason[]; hours: number; cuts: number; replyMs: number | null; wifi: number | null; test: CastTest | null; days: { day: string; hours: number; cuts: number }[] };
+export type RoomQuality = { id: string; name: string; room: string | null; live: boolean; checkoutPending?: boolean; checkoutOverdue?: boolean; casting: boolean; score: number | null; reasons: Reason[]; hours: number; cuts: number; replyMs: number | null; wifi: number | null; test: CastTest | null; days: { day: string; hours: number; cuts: number }[] };
 
 /** What is wrong, and what to do about it. */
 export const REASON: Record<Reason, [what: string, fix: string]> = {

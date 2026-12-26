@@ -57,6 +57,24 @@ describe("a room’s own Wi-Fi password", () => {
     expect(a).toEqual({ name: "Hotel Guest", key: expect.stringMatching(/^[A-Z2-9]{12}$/) });
     expect(sent.at(-1)!.keys).toMatchObject([{ key: a!.key, vlan: 20 }]);
   });
+  it("sends a checkout even when an older gateway upload finishes late", async () => {
+    guest();
+    let release!: () => void, started!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const uploading = new Promise<void>(resolve => { started = resolve; });
+    app.portal.putAccess = async setup => {
+      if (setup.keys.length) { started(); await blocked; }
+      sent.push(setup);
+    };
+    const issuing = wifi.forRoom("1207");
+    await uploading;
+    const [code] = await store.roomCodes("1207");
+    await store.updateCode(code.id,{revokedAt:new Date()});
+    const refresh = wifi.sync();
+    release();
+    await Promise.all([issuing, refresh]);
+    expect(sent.at(-1)?.keys).toEqual([]);
+  });
   it("only sends codes that work now", async () => {
     guest();
     const { key } = (await wifi.forRoom("1207"))!;

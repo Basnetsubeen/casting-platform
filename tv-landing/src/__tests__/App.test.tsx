@@ -21,6 +21,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 describe("App", () => {
+  it("keeps a revoked TV out of the guest screens even on reload", async () => {
+    window.history.replaceState(null, "", "/?view=cast&room=999");
+    vi.mocked(fetch).mockImplementation(async url => new Response(null, {status:String(url).endsWith("/api/tv/room") ? 401 : 204}));
+    await act(async () => { render(<App />); });
+    expect(screen.getByLabelText("Setup code")).toBeTruthy();
+    cleanup();
+    await act(async () => { render(<App />); });
+    expect(screen.getByLabelText("Setup code")).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("999"))).toBe(false);
+  });
+
   it.each(["cast", "tv", "meeting"])("ignores stale room numbers on enrolled %s screens", async view => {
     window.history.replaceState(null, "", "/?view=" + view + "&room=999");
     await act(async () => { render(<App />); });

@@ -80,7 +80,7 @@ describe("live casting", () => {
     const { live, units: [a, b] } = await hotel(["101", "102"]);
     a.open("Netflix"); b.open("Netflix");
     await vi.waitFor(() => expect(live.view().devices.every((d) => d.app)).toBe(true));
-    expect(live.ended("101")).toEqual({ stopped: 1 });
+    expect(await live.ended("101")).toEqual({ stopped: 1 });
     await vi.waitFor(() => expect(a.unit.app).toBeNull());
     expect(b.unit.app).toBe("Netflix");
   });
@@ -90,7 +90,7 @@ describe("live casting", () => {
     await vi.waitFor(()=>expect(live.view().devices.every(d=>d.app)).toBe(true));
     for (const id of ["101","102"]) store.get(id)!.state.status="offline";
     live.sync();
-    for (const id of ["101","102"]) live.ended(id);
+    for (const id of ["101","102"]) await live.ended(id);
     expect(live.view().devices.every(d=>d.checkoutPending)).toBe(true);
     b.open("Player");
     for (const id of ["101","102"]) store.get(id)!.state.status="online";
@@ -99,6 +99,40 @@ describe("live casting", () => {
     expect(a.unit.app).toBeNull();
     expect(b.unit.app).toBe("Player");
     expect(b.unit.asked).not.toContain("STOP");
+  });
+  it("restores a pending stop after restart without persisting app names or stopping the next guest", async () => {
+    let now = Date.now();
+    const {live, units, store, file} = await hotel(["101","102","103"], {now: () => now});
+    for (const unit of units) unit.open("PrivateApp");
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.app)).toBe(true));
+    for (const d of store.devices()) d.state.status = "offline";
+    live.sync();
+    for (const d of store.devices()) await live.ended(d.roomNumber!);
+    await live.stop();
+    const disk = readFileSync(file, "utf8");
+    expect(JSON.parse(disk).pending).toHaveLength(3);
+    expect(JSON.stringify(JSON.parse(disk).pending)).not.toContain("PrivateApp");
+    units[1].open("PrivateApp");
+    now += 125_000;
+    const back = new CastLive(store, file, { now: () => now, port: d => units[Number(d.id) - 101].port });
+    off.push(() => back.stop());
+    await back.load();
+    expect(back.overdueStops()).toBe(3);
+    for (const id of ["101","102"]) store.get(id)!.state.status = "online";
+    back.sync();
+    await vi.waitFor(() => expect(back.overdueStops()).toBe(1));
+    expect(units[0].unit.app).toBeNull();
+    expect(units[1].unit.asked).not.toContain("STOP");
+    now += 600_000;
+    store.get("103")!.state.status = "online";
+    back.sync();
+    await vi.waitFor(() => expect(seen(back, "103").app).toBeTruthy());
+    expect(units[2].unit.asked).not.toContain("STOP");
+    expect(back.overdueStops()).toBe(1);
+    units[2].open("NewApp");
+    await vi.waitFor(() => expect(back.overdueStops()).toBe(0));
+    await back.stop();
+    expect(JSON.parse(readFileSync(file, "utf8")).pending).toBeUndefined();
   });
   it("counts starts and time for the hotel, and still has them after a restart", async () => {
     let t = new Date(2026, 11, 24, 12).getTime();

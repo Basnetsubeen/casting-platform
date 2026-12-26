@@ -15,6 +15,40 @@ const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${S
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const hours = (h: number) => (h < 0.1 ? "None" : h.toLocaleString(undefined, { maximumFractionDigits: h < 10 ? 1 : 0 }) + " h");
 
+type Receipt = { room:string; label:string; requested:number; confirmed:number | null; seen:number | null; overdue:boolean };
+
+function ResetReceipts() {
+  const data = usePoll<{at:number; screens:Receipt[]}>("/api/ops/tv-resets", 15_000);
+  const [query, search] = useState("");
+  const [onlyPending, filter] = useState(true);
+  const [limit, show] = useState(10);
+  if (!data) return data === null ? <p role="status" className="notice">TV checkout confirmations unavailable.</p> : null;
+  const pending = data.screens.filter(t => !t.confirmed);
+  const overdue = pending.filter(t => t.overdue).length;
+  const rows = (onlyPending ? pending : data.screens).filter(t => t.room.toLowerCase().includes(query.toLowerCase().trim()));
+  return <Panel title="TV checkout confirmations" note="Latest reset per enrolled screen. The app confirms when it clears guest content. Check native streaming accounts separately.">
+    <div className="cx-tools">
+      <strong className={overdue ? "status status-offline" : ""}>{overdue} overdue</strong>
+      <span>{pending.length - overdue} waiting · {data.screens.length - pending.length} confirmed in 24 h</span>
+      <input className="input" aria-label="Find room by number" placeholder="Room number" value={query}
+        onChange={e => { search(e.target.value); show(10); }} />
+      <button className="btn btn-sm" type="button" onClick={() => { filter(!onlyPending); show(10); }}>
+        {onlyPending ? "Include confirmed" : "Pending only"}
+      </button>
+    </div>
+    <Table head={["Room", "Screen", "Requested", "Last contact", "App reset"]} empty={query ? "No matching screens" : onlyPending ? "No pending confirmations" : "No recent resets"}>
+      {rows.slice(0, limit).map((t,i) => <tr key={i}>
+        <td>{t.room}</td><td>{t.label}</td><td>{when(t.requested)}</td><td>{t.seen ? when(t.seen) : "Unknown"}</td>
+        <td>{t.confirmed ? <span className="status status-online">Confirmed {when(t.confirmed)}</span>
+          : t.overdue ? <><span className="status status-offline">Check TV before arrival</span>
+            <div>{!t.seen || t.seen < t.requested ? "Check power and network" : "Verify the TV app version and welcome screen"}</div></>
+          : "Waiting for TV"}</td>
+      </tr>)}
+    </Table>
+    {rows.length > limit && <button type="button" className="btn btn-sm" onClick={() => show(limit + 20)}>Show more</button>}
+  </Panel>;
+}
+
 /** Casting, Quality: how well casting works in each room, why, and a real test. */
 export default function Quality() {
   const { can } = useCmsAuth(), { act, busy, version, said } = useAct();
@@ -31,6 +65,7 @@ export default function Quality() {
       <div className="kpi"><div className="kpi-label">Hours cast this week</div><div className="kpi-value">{data ? Math.round(week.h).toLocaleString() : "Not known"}</div></div>
       <div className="kpi"><div className="kpi-label">Drops while casting</div><div className="kpi-value">{data ? week.c.toLocaleString() : "Not known"}</div></div>
     </section>
+    <ResetReceipts />
     {plan?.warnings === null && <p role="status" className="notice">Receiver diagnostics unavailable. Check the device manager.</p>}
     {!!plan?.warnings?.length && <Panel title="Check before arrival" note="Empty rooms with recent drops or a slow, stalled receiver. Open a room to inspect the readings.">
       <div className="cx-pad">{plan.warnings.map(w => <button type="button" key={w.id} className="btn btn-sm" onClick={() => { setShow("all"); setOpen(w.id); }}>Room {w.room} · {w.reason}</button>)}</div>
@@ -40,7 +75,7 @@ export default function Quality() {
       <Table head={["Room", "Quality", "Why", "Cast this week", "Wi-Fi", "Last test"]} empty={data === undefined ? "Loading…" : data === null ? "The Chromecasts can’t be read right now." : all.length ? "No room matches." : "No Chromecasts yet."}>
         {shown.map((d) => { const [cls, text] = grade(d.score); return <tr key={d.id} onClick={() => setOpen(d.id)}>
           <td><Open onClick={() => setOpen(d.id)}>{d.room ?? d.name}</Open></td><td><span className={"status " + cls}>{text}{d.score !== null && `, ${d.score}`}</span></td>
-          <td>{d.checkoutPending && <div className="status status-degraded">Checkout stop pending</div>}{d.reasons.length ? d.reasons.map((r) => REASON[r][0]).join(". ") : d.checkoutPending ? null : d.score === null ? "It has not been on since readings began" : "Nothing found"}</td>
+          <td>{d.checkoutPending && <div className="status status-degraded">{d.checkoutOverdue ? "Check receiver before arrival" : "Checkout stop pending"}</div>}{d.reasons.length ? d.reasons.map((r) => REASON[r][0]).join(". ") : d.checkoutPending ? null : d.score === null ? "It has not been on since readings began" : "Nothing found"}</td>
           <td>{hours(d.hours)}{d.cuts > 0 && `, ${d.cuts} ${d.cuts === 1 ? "drop" : "drops"}`}</td><td>{d.wifi === null ? "Not reported" : d.wifi + " dBm"}</td><td>{d.test ? (d.test.ok ? "Played, " : "Failed, ") + when(d.test.at) : "Never"}</td></tr>; })}
       </Table>
     </Panel>

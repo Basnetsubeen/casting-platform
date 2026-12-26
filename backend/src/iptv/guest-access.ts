@@ -15,6 +15,12 @@ export async function activeGuestSession(app: FastifyInstance, ip: string): Prom
   const session = mac ? await app.wifi.activeByMac(mac) : null;
   // A device back on a new IP isn't in the allow set under that IP: show sign-in again.
   if (!session || session.expiresAt <= new Date() || session.ip !== ip) return null;
+  // Revocation is immediate even if the gateway has not yet received the
+  // next allowlist, or an old session is still waiting for reconciliation.
+  if (session.codeId) {
+    const code = await app.wifi.getCode(session.codeId);
+    if (!code || code.revokedAt) return null;
+  }
   return session;
 }
 

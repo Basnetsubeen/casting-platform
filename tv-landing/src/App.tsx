@@ -20,6 +20,8 @@ import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
 import { MeetingRoomView, type MeetingRoom } from "./views/MeetingRoomView";
+import { SetupTvView } from "./guest/SetupTvView";
+import { needsSetup, roomFetch } from "./guest/roomTv";
 import { useRoomState } from "./guest/useRoomState";
 import { entryFor } from "./utils/entry";
 import { RoomOverlay } from "./guest/RoomOverlay";
@@ -54,6 +56,19 @@ export function App() {
 // The shared room poll stays subscribed, including while the child remounts.
 function EnrolledScreen() {
   const room = useRoomState();
+  // Effects run after the old screen and its tuner have been unmounted.
+  // Retry on the next room response if the receipt was lost.
+  useEffect(() => {
+    const resetId = room.state?.resetId;
+    if (!resetId) return;
+    void roomFetch("/api/tv/room/reset", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resetId }),
+    }).catch(() => undefined);
+  }, [room.state]);
+  // A removed TV must never fall back to an unverified room in the URL.
+  if (!room.paired && needsSetup()) return <SetupTvView title="Contact reception to reconnect this TV"
+    onCancel={() => window.location.reload()}
+    onDone={number => window.location.replace("?view=tv&room=" + encodeURIComponent(number))} />;
   return <Screen key={room.generation} enrollment={room} />;
 }
 

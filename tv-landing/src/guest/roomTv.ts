@@ -3,6 +3,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 
 /** Mirrors GET /api/tv/room (backend/src/guest-services/room-state.ts). Dates arrive as ISO strings. */
 export type RoomState = {
+  resetId?: string;
   room: string;
   now: string;
   occupied: boolean;
@@ -35,6 +36,8 @@ export type RoomCommand =
   | { type: "survey"; surveyId: string; answers: number[] };
 
 const KEY = "roomTvToken";
+const REVOKED = "roomTvRevoked";
+export const needsSetup = () => localStorage.getItem(REVOKED) === "1";
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 
@@ -47,6 +50,7 @@ export function onPairingChange(listener: () => void): () => void {
 export const getToken = (): string | null => localStorage.getItem(KEY);
 
 export function forget(): void {
+  if (getToken()) localStorage.setItem(REVOKED, "1");
   localStorage.removeItem(KEY);
   notify();
 }
@@ -61,6 +65,7 @@ export async function pair(code: string): Promise<{ room: string; label: string 
   const body = await res.json().catch(() => null);
   if (!res.ok || !body?.token) throw new Error(body?.message ?? "Could not set up this TV. Try again.");
   localStorage.setItem(KEY, body.token);
+  localStorage.removeItem(REVOKED);
   notify();
   return { room: body.room, label: body.label };
 }

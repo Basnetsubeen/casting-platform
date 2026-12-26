@@ -68,6 +68,23 @@ export function registerCastTests(app: FastifyInstance, db: PrismaClient, call: 
   }
   const run = () => (busy ??= pass().catch((error: unknown) => app.log.warn({ error }, "Casting tests could not run")).finally(() => { busy = null; }));
 
+  app.get("/api/ops/tv-resets", { preHandler: requirePermission("devices.view") }, async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const at = now();
+    const screens = await db.roomTv.findMany({
+      where: { tokenHash: { not: null }, room: { isActive: true }, resetRequestedAt: { not: null },
+        OR: [{ resetConfirmedAt: null }, { resetConfirmedAt: { gte: new Date(at - DAY) } }] },
+      select: { label: true, lastSeen: true, resetRequestedAt: true, resetConfirmedAt: true,
+        room: { select: { roomNumber: true } } },
+      orderBy: [{ resetConfirmedAt: { sort: "desc", nulls: "first" } }, { resetRequestedAt: "asc" }],
+    });
+    return { at, screens: screens.map(t => ({
+      room: t.room.roomNumber, label: t.label, seen: t.lastSeen?.getTime() ?? null,
+      requested: t.resetRequestedAt!.getTime(), confirmed: t.resetConfirmedAt?.getTime() ?? null,
+      overdue: !t.resetConfirmedAt && at - t.resetRequestedAt!.getTime() >= 120_000,
+    })) };
+  });
+
   app.get("/api/ops/cast-tests", { preHandler: requirePermission("devices.view") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const s = await read();

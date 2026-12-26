@@ -26,7 +26,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
       { id: "live", label: "Live", note: "What every Chromecast shows right now, room by room.", perm: SEE, words: "now playing wall volume mute stop app" },
-      { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "score health test self-test drops wifi signal buffering monitor" },
+      { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "checkout reset score health test self-test drops wifi signal buffering monitor" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
       { id: "meeting-rooms", label: "Meeting rooms", note: "Screens people can cast to only while their event is on.", perm: GUESTS, words: "conference boardroom presentation screen share wireless display event" },
@@ -257,7 +257,7 @@ export function search(text: string, can: Can): { href: string; label: string; w
 /** Addresses from the menus before products. Bookmarks, alert emails and guides still use them. */
 export const OLD_LINKS: Record<string, Record<string, string>> = {
   management: {
-    review: "/review", "guest-test": "/network/guest-test", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
+    review: "/review", "guest-test": "/network/guest-test", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired", "tv-resets": "/casting/quality",
     "backend-detail": "/system/server", "network-iptv": "/network/interfaces", "pms-integration": "/system/pms", maintenance: "/system/backups",
     announcements: "/iptv/announcements", media: "/iptv/media", landing: "/casting/landing", iptv: "/iptv/channels", "guest-requests": "/rooms/requests",
     "guest-survey": "/rooms/survey", "room-tablets": "/rooms/tablets", "wake-up-calls": "/rooms/wake-ups", "guest-list": "/rooms/guests",

@@ -66,3 +66,21 @@ it("resets the guest screen on checkout and a new stay, never on a transient pol
   await poll(40000);
   expect(screen.getByText("v3")).toBeTruthy();
 });
+
+it("hides private content and clears the PIN during a prolonged outage, then resumes polling", async () => {
+  render(<Reader name="screen" />);
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await advance(0);
+  setUnlock("first");
+  sessionStorage.setItem("live.sound", "spa");
+  const api = vi.mocked(fetch);
+  for (let i = 0; i < 3; i++) api.mockRejectedValueOnce(Error("offline"));
+  await advance(59000);
+  expect(screen.getByText("screen: 1")).toBeTruthy();
+  await advance(1000);
+  expect(screen.getByText("screen: -")).toBeTruthy();
+  expect(unlockHeader()).toEqual({"X-Room-TV":"tok"});
+  expect(sessionStorage.getItem("live.sound")).toBeNull();
+  await advance(20000);
+  expect(screen.getByText("screen: 1")).toBeTruthy();
+});

@@ -775,6 +775,10 @@ model RoomRequest {
 }
 
 model RoomTv {
+  /// A single outstanding reset per screen. The nonce is never shown to staff.
+  resetId          String?
+  resetRequestedAt DateTime?
+  resetConfirmedAt DateTime?
   id        String    @id @default(cuid())
   roomId    String
   room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)

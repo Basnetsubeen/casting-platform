@@ -75,7 +75,7 @@ const checks: Record<string, z.ZodTypeAny> = {
   "network-config-service": gateway,
   "casting-proxy": z.object({ ok: z.literal(true) }),
   // Absent from an older device manager.
-  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional() }),
+  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional(), overdueStops: z.number().int().nonnegative().optional() }),
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
   "security-service": z.object({ state: z.enum(["off", "starting", "running", "down"]), error: z.string().nullable(),
@@ -138,6 +138,8 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
     }
     if (e.name === "device-manager") {
       const warning = equipmentWarning((parsed.data as { equipment?: z.infer<typeof equipmentHealth> }).equipment);
+      const overdue = (parsed.data as { overdueStops?: number }).overdueStops;
+      if (overdue) return row("warning", [warning, overdue + " Cast stop(s) unconfirmed after checkout. Open Casting, Quality and tests."].filter(Boolean).join(" "));
       if (warning) return row("warning", warning);
     }
     if (e.name === "guest-check") {
@@ -265,7 +267,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: null } }),
-    db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true } }),
+    db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true, resetId: true, resetRequestedAt: true } }),
     db.alert.findFirst({ where: { key: "service:room-tvs", clearedAt: null }, select: { openedAt: true } }),
     readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
     securitySample(db, now),
@@ -300,6 +302,23 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     detail: !paired ? "No paired iPads" : quiet ? quiet + " of " + paired + " silent for over five minutes" : unseen ? unseen + " paired without a check-in" : paired + " paired, none overdue" });
   // After a restart every TV looks silent until it has had time to check in again.
   const settling = uptime < 180;
+  const awaiting = tvs.filter(tv => tv.resetId && tv.resetRequestedAt && now - tv.resetRequestedAt.getTime() >= 2 * MIN);
+  if (awaiting.length) {
+    // Escalate only when a subsequent stay is at risk. A vacant room's
+    // powered-off TV alone should not page the on-call team.
+    const inUse = await db.roomTv.count({ where: {
+      resetId: { not: null }, resetRequestedAt: { lte: new Date(now - 2 * MIN) }, tokenHash: { not: null },
+      room: { isActive: true, AND: [
+        { OR: [{ reservationId: { not: null } }, { guestDisplayName: { not: null } }] },
+        { OR: [{ guestDeparture: null }, { guestDeparture: { gt: new Date(now) } }] },
+      ] },
+    } });
+    conditions.push({
+      key: "turnover:tv", kind: "service", severity: inUse ? "critical" : "warning", page: "tv-resets",
+      title: inUse ? "Occupied room awaiting TV reset" : "TV checkout confirmation overdue",
+      detail: awaiting.length + " overdue TV resets, " + inUse + " in occupied rooms. Open Casting, Quality and tests. Verify the screens with hotel staff.",
+    });
+  }
   const noTvReadings = tvs.length > 0 && !tvs.some(tv => tv.lastSeen && tv.lastSeen.getTime() >= now - 30 * MIN);
   if (settling) skipped.push("service:room-tvs");
   if (unseen && !quiet) skipped.push("service:tablets");
@@ -325,6 +344,13 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     if (s.state === "up") continue;
     conditions.push({ key, kind: "service", severity: s.state === "warning" ? "warning" : "critical",
       title: s.name + (/s$/i.test(s.name) ? " need" : " needs") + " attention", detail: s.detail, page: s.id === "guest-check" ? "guest-test" : "system-status", reading: signal.readings?.get(key) });
+  }
+  // Reuse the established fleet service signal. Keep the separate local
+  // checkout incident so that a failed reset never hides a broader TV outage.
+  const roomTvs = services.find(s => s.id === "room-tvs");
+  if (awaiting.length && roomTvs && roomTvs.state !== "down") {
+    roomTvs.state = "warning";
+    roomTvs.detail = awaiting.length + " overdue checkout confirmations. Open Casting, Quality and tests.";
   }
   const feedProblems = conditions.filter(c => c.kind === "iptv").sort((a,b) => Number(b.severity === "critical") - Number(a.severity === "critical"));
   services.push({ id: "feeds", name: "TV and radio feeds",
