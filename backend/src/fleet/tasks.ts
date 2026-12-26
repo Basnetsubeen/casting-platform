@@ -89,6 +89,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       // Serialize enrollment changes, validation and queue admission for this hotel.
       await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE`;
       const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
+      if (hotel?.supportHeldAt) return "Remote support suspended by security policy.";
       if (!hotel?.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000)
         return "Hotel is not reporting.";
       if (licensedChange(payload.kind) && await tx.siteLicense.count({where:{hotelId,expires:{lte:now()}}}))
@@ -149,7 +150,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     const job = await db.$transaction(async (tx) => {
       const valid = await tx.$queryRaw<
         { id: string }[]
-      >`SELECT id FROM "FleetHotel" WHERE id=${hotelId} AND "keyHash"=${senderHash(req)} FOR UPDATE`;
+      >`SELECT id FROM "FleetHotel" WHERE id=${hotelId} AND "supportHeldAt" IS NULL AND "keyHash"=${senderHash(req)} FOR UPDATE`;
       if (!valid.length) return null;
       if (licensedChange(candidate.kind)) {
         const license = await tx.siteLicense.findUnique({ where: { hotelId } });

@@ -38,6 +38,9 @@ services:
       FLEET_SMTP_PASSWORD: ${FLEET_SMTP_PASSWORD:-}
       FLEET_ALERT_TO: ${FLEET_ALERT_TO:-}
       FLEET_URGENT_TO: ${FLEET_URGENT_TO:-}
+      FLEET_AUDIT_URL: ${FLEET_AUDIT_URL:-}
+      FLEET_AUDIT_TOKEN: ${FLEET_AUDIT_TOKEN:-}
+      FLEET_AUDIT_FROM: ${FLEET_AUDIT_FROM:-}
       FLEET_LOCAL_TRIAGE: ${FLEET_LOCAL_TRIAGE:-0}
       FLEET_MODEL_HOST: ${FLEET_MODEL_HOST:-loopback}
       # Optional. Without a key the Gateways page still explains faults by rule and sends nothing outside.

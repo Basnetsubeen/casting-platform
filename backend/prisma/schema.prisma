@@ -347,6 +347,7 @@ enum Role {
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
 model User {
+  privilegeRevision Int @default(0)
   fleetGroups String[] @default([])
   fleetUnits  String[] @default([])
   fleetSites String[] @default([])
@@ -406,6 +407,7 @@ model KnownBrowser {
 
 /// Who changed what through the console API.
 model AuditEvent {
+  exportedAt DateTime?
   id       String   @id @default(cuid())
   at       DateTime @default(now())
   username String
@@ -415,6 +417,7 @@ model AuditEvent {
   status   Int
 
   @@index([at])
+  @@index([at, id])
 }
 
 /// Guest Wi-Fi plan: speed per device, device limit and duration.
@@ -897,6 +900,9 @@ model FleetFirmware {
 
 // Used only by the separately deployed central monitoring service.
 model FleetHotel {
+  supportHeldAt DateTime?
+  supportHoldReason String?
+  supportEvidenceAt DateTime?
   /// Advances on placement and reporting identity changes, even when later reversed.
   accessRevision Int @default(0)
   /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.

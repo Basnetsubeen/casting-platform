@@ -194,7 +194,11 @@ describe("accounts without password sign-in", () => {
     await store.update(boss.id, { ssoProvider: "microsoft", ssoSubject: "ms-sub-1" });
     const token = await adminSession();
     const res = await app.inject({ method: "PATCH", url: `/api/users/${boss.id}`, headers: bearer(token), payload: { email: "new@hotel.example" } });
-    expect(res.json()).toMatchObject({ email: "new@hotel.example", ssoLinked: false });
+    expect(res.statusCode).toBe(403); // A single operator cannot relink an administrator.
+    const target = await store.create({ username: "reader", displayName: "Viewer", role: "VIEWER", passwordHash: "unused" });
+    await store.update(target.id, { ssoProvider: "microsoft", ssoSubject: "ms-sub-2" });
+    const updated = await app.inject({ method: "PATCH", url: "/api/users/" + target.id, headers: bearer(token), payload: { email: "new@hotel.example" } });
+    expect(updated.json()).toMatchObject({ email: "new@hotel.example", ssoLinked: false });
   });
 });
 

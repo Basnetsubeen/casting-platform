@@ -47,21 +47,22 @@ async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false
   const ordered = ids.slice().sort();
   const byId = new Map<
     string,
-    { id: string; name: string; received: Date | null; config: Configuration | null }
+    { id: string; name: string; received: Date | null; supportHeldAt: Date | null; config: Configuration | null }
   >();
   for (let i = 0; i < ordered.length; i += 25) {
     const data = await tx.$queryRaw<
-      { id: string; name: string; received: Date | null; config: Configuration | null }[]
+      { id: string; name: string; received: Date | null; supportHeldAt: Date | null; config: Configuration | null }[]
     >`
    WITH sites AS (
-     SELECT id,name,received,inventory FROM "FleetHotel"
+     SELECT id,name,received,"supportHeldAt",inventory FROM "FleetHotel"
      WHERE id IN (${Prisma.join(ordered.slice(i, i + 25))}) AND "keyHash" IS NOT NULL ORDER BY id COLLATE "C" ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}
    )
-   SELECT id,name,received, ${wifi ? Prisma.sql`jsonb_build_object('wifi', inventory->'configuration'->'wifi')` : Prisma.sql`(inventory->'configuration') - 'wifi'`} AS config FROM sites`;
+   SELECT id,name,received,"supportHeldAt", ${wifi ? Prisma.sql`jsonb_build_object('wifi', inventory->'configuration'->'wifi')` : Prisma.sql`(inventory->'configuration') - 'wifi'`} AS config FROM sites`;
     for (const hotel of data) byId.set(hotel.id, hotel);
   }
   return (id: string) => {
     const h = byId.get(id);
+    if (h?.supportHeldAt) throw new Conflict(id + " has a security hold. Check Fleet Security.");
     if (!h?.received || Date.now() - h.received.getTime() > 180000 || !(wifi ? h.config?.wifi : h.config?.publishing))
       throw new Conflict(id + " is offline or has not enabled bulk publishing.");
     return { id, name: h.name, rooms: h.config?.publishing ?? [], channels: h.config?.channels ?? [], wifi: h.config?.wifi };

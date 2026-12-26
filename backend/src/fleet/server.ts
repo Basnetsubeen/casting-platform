@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { loadDeviceTrust, reportListener } from "./transport.js";
+import { startForwarding } from "./audit-export.js";
 import { startAutomation } from "./automation.js";
 import Fastify from "fastify";
 import sensible from "@fastify/sensible";
@@ -42,6 +43,7 @@ app.setErrorHandler((cause, req, reply) => {
 });
 await ensureBootstrapAdmin(app.users, process.env.FLEET_ADMIN_USERNAME || "admin", password);
 startAutomation(app, prisma);
+startForwarding(app, prisma);
 const tlsDir = process.env.FLEET_REPORT_TLS_DIR;
 if (tlsDir) {
   const listener = reportListener(

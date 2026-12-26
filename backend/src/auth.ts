@@ -20,10 +20,10 @@ export type SessionJwtPayload = { sub: string; username: string; role: Role; ver
 /** Live single-request tokens for actions relayed from the hub (fleet/delegate.ts). Never leave this process. */
 export const relayTokens = new Set<string>();
 /** Only completes the authenticator step. `setup` carries a new secret for first-time setup. */
-export type MfaTicket = { sub: string; purpose: "mfa"; setup?: string; /** What a passkey has to sign. */ passkey?: string };
+export type MfaTicket = { sub: string; purpose: "mfa"; version: string; setup?: string; /** What a passkey has to sign. */ passkey?: string };
 
 // Every password write generates a fresh, public scrypt salt. Never include the derived key.
-export const credentialVersion = (user: UserRecord) => user.passwordHash.split("$")[1] ?? "";
+export const credentialVersion = (user: Pick<UserRecord, "passwordHash" | "privilegeRevision">) => (user.passwordHash.split("$")[1] ?? "") + (user.privilegeRevision ? "." + user.privilegeRevision : "");
 
 /**
  * Verifies the token and reloads the user, so disabling an account or changing its role takes

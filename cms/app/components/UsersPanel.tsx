@@ -11,6 +11,9 @@ import { timeAgo } from "../hooks/useDeviceManager";
 import Drawer from "./Drawer";
 import { Icon } from "./icons";
 
+type Mode = "review" | "ready" | "restricted" | "unconfigured";
+type Reviewed = { reviewed: true };
+const recorded = "Review recorded. No account changed. The designated administrator has five minutes to submit the same change.";
 const ROLES = Object.keys(ROLE_LABEL) as Role[];
 
 function statusOf(u: PublicUser) {
@@ -24,6 +27,12 @@ export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
   const [users, setUsers] = useState<PublicUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<PublicUser | null>(null);
+  const [mode, setMode] = useState<Mode>();
+  const [notice, notify] = useState("");
+  useEffect(() => {
+    if (fleet && token) api<{mode:Mode}>(token, "/api/users/approval")
+      .then(r => setMode(r.mode), () => setMode("restricted"));
+  }, [fleet, token]);
   const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
@@ -58,6 +67,13 @@ export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
           <Icon name="plus" /> Add user
         </button>
       </div>
+      {fleet && <p className="notice" style={{ margin: 16 }}>
+        {mode === "review" ? "You review administrator changes. Enter the intended account details. Only the second operator sets passwords." :
+         mode === "ready" ? "Apply the same administrator change within five minutes of independent review." :
+         mode === "unconfigured" ? "Set up both designated MFA operators on the fleet host before changing administrator accounts." :
+         "Only the designated MFA operators can change administrator accounts."}
+      </p>}
+      {notice && <p role="status" className="notice notice-ok">{notice}</p>}
       {error && <p className="notice notice-error" style={{ margin: 16 }}>{error}</p>}
       <div className="table-wrap">
         <table className="dtable">
@@ -94,18 +110,19 @@ export default function UsersPanel({ fleet = false }: { fleet?: boolean }) {
       </div>
 
       {adding && token && (
-        <AddUserDrawer
+        <AddUserDrawer mode={mode}
           fleet={fleet}
           token={token}
           onClose={() => setAdding(false)}
-          onSaved={() => {
+          onSaved={(reviewed) => {
+            notify(reviewed ? recorded : "");
             setAdding(false);
             load();
           }}
         />
       )}
       {selected && token && (
-        <EditUserDrawer
+        <EditUserDrawer mode={mode}
           fleet={fleet}
           key={selected.id}
           token={token}
@@ -155,7 +172,7 @@ function SignInFields({ email, setEmail, passwordLogin, setPasswordLogin }: {
   );
 }
 
-function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; token: string; onClose: () => void; onSaved: () => void }) {
+function AddUserDrawer({ fleet, token, onClose, onSaved, mode }: { fleet: boolean; token: string; onClose: () => void; onSaved: (reviewed: boolean) => void; mode?: Mode }) {
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<Role>(fleet ? "VIEWER" : "FRONT_DESK");
@@ -169,17 +186,18 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
   const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && accessEmpty(access)) ||
     (role === "SITE_STAFF" && !site.hotels.length));
 
+  const reviewing = mode === "review" && role === "ADMINISTRATOR";
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
       const signIn = fleet ? { passwordLogin, ...(email.trim() ? { email: email.trim() } : {}) } : {};
-      await api(token, "/api/users", {
+      const result = await api<Reviewed | PublicUser>(token, "/api/users", {
         method: "POST",
-        body: { displayName, username, role, ...signIn, ...(passwordLogin ? { password } : {}), ...(fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) },
+        body: { displayName, username, role, ...signIn, ...(passwordLogin && !reviewing ? { password } : {}), ...(fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") ? accessBody(access) : {}), ...(fleet && role === "SITE_STAFF" ? siteBody(site) : {}) },
       });
-      onSaved();
+      onSaved("reviewed" in result);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -203,7 +221,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
         {fleet && (role === "VIEWER" || role === "IT_TECHNICIAN") && <ViewerAccess token={token} value={access} change={setAccess} />}
         {fleet && role === "SITE_STAFF" && <SiteStaffAccess token={token} value={site} change={setSite} />}
         {fleet && <SignInFields email={email} setEmail={setEmail} passwordLogin={passwordLogin} setPasswordLogin={setPasswordLogin} />}
-        {passwordLogin && (
+        {passwordLogin && !reviewing && (
           <label className="field">
             <span>Initial password</span>
             <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -212,7 +230,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
         )}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>{busy ? "Adding…" : "Add user"}</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || incomplete}>{busy ? "Submitting…" : reviewing ? "Record review" : "Add user"}</button>
         </div>
       </form>
     </Drawer>
@@ -220,7 +238,7 @@ function AddUserDrawer({ fleet, token, onClose, onSaved }: { fleet: boolean; tok
 }
 
 function EditUserDrawer({
-  fleet,
+  mode, fleet,
   token,
   user,
   isMe,
@@ -230,6 +248,7 @@ function EditUserDrawer({
   fleet: boolean;
   token: string;
   user: PublicUser;
+  mode?: Mode;
   isMe: boolean;
   onClose: () => void;
   onChanged: (u?: PublicUser) => void;
@@ -246,11 +265,13 @@ function EditUserDrawer({
   const incomplete = fleet && (((role === "VIEWER" || role === "IT_TECHNICIAN") && accessEmpty(access)) ||
     (role === "SITE_STAFF" && !site.hotels.length));
 
-  async function run(label: string, fn: () => Promise<PublicUser | void>) {
+  const reviewing = mode === "review" && user.role === "ADMINISTRATOR";
+  async function run(label: string, fn: () => Promise<PublicUser | Reviewed | void>) {
     setBusy(true);
     setMessage(null);
     try {
       const updated = await fn();
+      if (updated && "reviewed" in updated) { setMessage({ ok: true, text: recorded }); return; }
       setMessage({ ok: true, text: label });
       onChanged(updated ?? undefined);
     } catch (e) {
@@ -267,6 +288,7 @@ function EditUserDrawer({
       {message && (
         <p className={`notice ${message.ok ? "notice-ok" : "notice-error"}`} role="status">{message.text}</p>
       )}
+      {mode === "review" && (reviewing || role === "ADMINISTRATOR") && <p className="notice">These actions record a review. A second operator applies the change.</p>}
       <dl className="facts" style={{ marginBottom: 24 }}>
         <dt>Username</dt>
         <dd className="mono">{user.username}</dd>
@@ -313,16 +335,17 @@ function EditUserDrawer({
         onSubmit={(e) => {
           e.preventDefault();
           run("Password reset. The account is unlocked.", async () => {
-            await api(token, `/api/users/${user.id}/password`, { method: "POST", body: { password } });
+            const result = await api<Reviewed | void>(token, `/api/users/${user.id}/password`, { method: "POST", body: { password: reviewing ? "" : password } });
             setPassword("");
+            return result;
           });
         }}
       >
-        <label className="field" style={{ flex: 1 }}>
+        {!reviewing && <label className="field" style={{ flex: 1 }}>
           <span>New password</span>
           <input className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <button type="submit" className="btn btn-sm" disabled={busy}>Reset</button>
+        </label>}
+        <button type="submit" className="btn btn-sm" disabled={busy}>{reviewing ? "Review password reset" : "Reset"}</button>
       </form>
 
       <div style={{ display: "flex", gap: 8, marginTop: 32 }}>

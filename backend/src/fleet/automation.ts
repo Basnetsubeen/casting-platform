@@ -36,7 +36,7 @@ export async function record(tx:Tx, action:string, target:string, status=200, us
 const label = (i:FleetIncident) => [i.hotelId,i.service,i.id].join(" · ");
 const snapshot = z.object({at:z.number(), repair:z.boolean().optional(),
   predictions:z.array(z.object({id:serviceId,reason:z.string()}))});
-const select = {id:true,keyHash:true,received:true,healthScore:true,healthReport:true,healthSimulated:true,
+const select = {id:true,keyHash:true,supportHeldAt:true,received:true,healthScore:true,healthReport:true,healthSimulated:true,
   serviceChecks:true,forecastKeys:true} as const;
 type Hotel = Prisma.FleetHotelGetPayload<{select:typeof select}>;
 function fresh(h:Hotel,now:number) {
@@ -47,6 +47,7 @@ function fresh(h:Hotel,now:number) {
 }
 
 async function permitted(tx:Tx, rule:Rule, h:Hotel, i:FleetIncident, now:number) {
+  if (h.supportHeldAt) return "Remote support suspended by security policy.";
   const s = repairService.safeParse(i.service);
   if (!s.success || !rule.settings.services.includes(s.data)) return "Alert only";
   if (!rule.settings.enabled || i.closed || i.ackAt || h.healthScore===null || h.healthScore>rule.settings.threshold ||

@@ -1,5 +1,7 @@
 import { reportLifetime as lifetime, reportingService } from "./guest-policy.js";
 import { registerGuestSettings } from "./guest-settings.js";
+import { registerAuditExport } from "./audit-export.js";
+import { contain, registerRelease } from "./containment.js";
 import { registerSecurity } from "./security.js";
 import { registerGateways } from "./assistant.js";
 import { issue } from "./licensing.js";
@@ -128,6 +130,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   registerDirectory(app,db,guard(false));
   registerDevices(app, db, guard(false), guard(true));
   registerUnits(app, db, guard(true));
+  registerRelease(app, db, guard(true));
+  registerAuditExport(app, db, guard(true));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`
       SELECT brand, region, count(*)::int AS count FROM "FleetHotel"
@@ -275,8 +279,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
     // Serialize only reports for this property, including key changes. Never
     // read the full room inventory unless the device manager has gone quiet.
     const updated = await db.$transaction(async tx => {
-      const [last] = await tx.$queryRaw<{ healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
-        SELECT "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
+      const [last] = await tx.$queryRaw<{ supportHeldAt: Date | null; supportEvidenceAt: Date | null; healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
+        SELECT "supportHeldAt", "supportEvidenceAt", "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
           THEN inventory->'devices' END AS previous
         FROM "FleetHotel" WHERE id=${id} AND "keyHash"=${keyHash}
           AND (captured IS NULL OR captured < ${captured}) FOR UPDATE`;
@@ -303,7 +307,10 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       const fresh=j && j.at<=+received+10000 && +received-j.at<=90000;
       const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,
         ...(parsed.data.signals?.simulated || parsed.data.quality?.simulated || j.simulated?{simulated:true as const}:{})}:undefined;
-      const healthReport=reading?{...baseHealth,journeys:reading}:baseHealth;
+      const response = current && !parsed.data.signals?.simulated && !sample?.simulated && !j?.simulated
+        ? await contain(tx, id, sec, received, last) : {};
+      const healthReport = { ...baseHealth, ...(reading && { journeys: reading }),
+        ...(last.supportHeldAt && response.supportEvidenceAt && sec?.suspicious === 0 && sec.changed === 0 && sec.firewall === "drop" && { supportVerified: true }) };
       if(reading){
         const simulated=!!reading.simulated;
         if(parsed.data.history) await saveHours(tx,id,simulated,parsed.data.history);
@@ -321,7 +328,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       }
       const result = await tx.fleetHotel.updateMany({
         where: { id, keyHash },
-        data: { ...counts, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
+        data: { ...counts, ...response, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
       const newest = parsed.data.usage;
@@ -459,6 +466,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
     if (row.healthReport && typeof row.healthReport === "object" && !Array.isArray(row.healthReport))
       {
         delete row.healthReport.security;
+        delete row.healthReport.supportVerified;
         delete row.healthReport.gateway;
         delete row.healthReport.journeys;
         delete row.healthReport.casting;

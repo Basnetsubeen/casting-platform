@@ -30,7 +30,7 @@ const job = z.object({ id: z.string().max(64), visit: z.string().max(64), actor:
 type Job = z.infer<typeof job>;
 const answer = z.object({ id: z.string().max(64), status: z.number().int().min(200).max(599), type: z.string().max(200).optional(), file: z.string().max(300).optional(), body: z.string().max(MAX_ANSWER * 1.4) });
 type Answer = z.infer<typeof answer>;
-const binding = { id:true, name:true, units:true, region:true, siteGroup:true, brand:true, keyHash:true, accessRevision:true } as const;
+const binding = { id:true, name:true, units:true, region:true, siteGroup:true, brand:true, keyHash:true, accessRevision:true, supportHeldAt:true } as const;
 function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null; accessRevision:number }) {
   return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash,site.accessRevision]);
 }
@@ -66,7 +66,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
         db.fleetHotel.findFirst({ where: { AND: [{ id:v.hotel }, visibility(user).where] }, select:binding }),
         db.siteLicense.findUnique({where:{hotelId:v.hotel},select:{expires:true}}),
       ]);
-      if (hotel && boundary(hotel) === v.boundary && (!license || +license.expires > Date.now()) && live(v.id) === v)
+      if (hotel && !hotel.supportHeldAt && boundary(hotel) === v.boundary && (!license || +license.expires > Date.now()) && live(v.id) === v)
         return true;
     }
     visits.delete(v.id);
@@ -89,6 +89,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     if (me.role !== "ADMINISTRATOR" && me.role !== "IT_TECHNICIAN") return reply.forbidden("Only administrators and technicians can manage a hotel.");
     const hotel = hotelId.safeParse(site(req)).success ? await db.fleetHotel.findFirst({ where: { AND: [{ id: site(req) }, visibility(me).where] }, select: binding }) : null;
     if (!hotel) return reply.notFound("Hotel not found.");
+    if (hotel.supportHeldAt) return reply.conflict("Support access is suspended. Check Fleet Security.");
     const license = await db.siteLicense.findUnique({ where: { hotelId: hotel.id } });
     if (license && +license.expires <= Date.now()) return reply.forbidden("This hotel’s license has expired. Renew it first.");
     const last = seen.get(hotel.id);

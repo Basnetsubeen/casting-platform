@@ -89,7 +89,7 @@ export async function manifest(app: FastifyInstance, db: PrismaClient) {
       where: { revoked: false, OR: [{ expires: null }, { expires: { gt: new Date(at) } }] },
     });
     const hotels = await tx.fleetHotel.findMany({
-      where: { keyHash: { not: null }, id: { in: peers.filter((p) => p.site).map((p) => p.hotelId) } },
+      where: { keyHash: { not: null }, supportHeldAt: null, id: { in: peers.filter((p) => p.site).map((p) => p.hotelId) } },
       select: { id: true, siteGroup: true, brand: true, region: true, units: true },
     });
     return { peers, hotels };
@@ -136,7 +136,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       if (!rows.length) return [];
       const ids = rows.map((p) => p.hotelId);
       const hotels = await tx.fleetHotel.findMany({
-        where: { keyHash: { not: null }, id: { in: ids } },
+        where: { keyHash: { not: null }, supportHeldAt: null, id: { in: ids } },
         select: { id: true, name: true, region: true, brand: true, siteGroup: true, units: true },
       });
       const appliances = await tx.supportPeer.findMany({ where: { site: { in: ids }, revoked: false } });
@@ -244,7 +244,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
       await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${id} FOR UPDATE`;
       const h = await tx.fleetHotel.findUnique({
         where: { id },
-        select: { id: true, siteGroup: true, keyHash: true, region: true, brand: true, units: true, accessRevision: true },
+        select: { id: true, siteGroup: true, keyHash: true, region: true, brand: true, units: true, accessRevision: true, supportHeldAt: true },
       });
       if (!h || (!h.keyHash && c.action !== "revoke")) return "Hotel is not enrolled.";
       let detail = "";
@@ -279,6 +279,7 @@ export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: C
         });
         detail = "peer " + peer.serial + (peer.site ? " and dependent grants" : "");
       } else {
+        if (h.supportHeldAt) return "Support access is suspended. Check Fleet Security.";
         if (!relay()) return "Configure the VPN relay before enrolling or granting access.";
         const isSite = c.action === "enroll";
         const registered = await tx.supportPeer.findUnique({ where: { site: id } });

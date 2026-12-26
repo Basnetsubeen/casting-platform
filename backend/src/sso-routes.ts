@@ -1,3 +1,4 @@
+import { credentialVersion } from "./auth.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -103,7 +104,7 @@ export function registerSsoRoutes(
       return back(reply, "sso_error=locked");
     }
     await audit(who, 202);
-    const ticket = app.jwt.sign({ sub: user.id, purpose: "mfa" } satisfies MfaTicket, { expiresIn: "5m" });
+    const ticket = app.jwt.sign({ sub: user.id, purpose: "mfa", version: credentialVersion(user) } satisfies MfaTicket, { expiresIn: "5m" });
     return back(reply, `sso=${ticket}`);
   });
 }

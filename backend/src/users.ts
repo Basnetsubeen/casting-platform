@@ -6,6 +6,7 @@ import { permissionsFor, ROLE_LABEL, type Permission, type Role } from "./permis
 
 export type FleetScope = { fleetUnits: string[]; fleetSites: string[]; fleetGroups: string[]; fleetBrands: string[]; fleetRegions: string[]; fleetHotels: string[]; siteRights: string[] };
 export type UserRecord = FleetScope & {
+  privilegeRevision?: number;
   id: string;
   username: string;
   displayName: string;

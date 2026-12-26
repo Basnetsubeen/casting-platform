@@ -83,7 +83,7 @@ export async function verifyFactor(app: FastifyInstance, user: UserRecord, code?
   return used.count === 1;
 }
 
-type Action = "ssh" | "recovery" | "transfer";
+type Action = "ssh" | "recovery" | "transfer" | "privilege";
 const active = (u: UserRecord | null) => !!u && (authority(u) === "review" || authority(u) === "ready");
 async function binding(
   app: FastifyInstance,
@@ -108,7 +108,7 @@ async function binding(
     action,
     fields,
     registration,
-    ...[primary, reviewer].map((u) => [u.id, u.passwordHash, factorVersion(u.id)]),
+    ...[primary, reviewer].map((u) => [u.id, u.passwordHash, u.privilegeRevision, factorVersion(u.id)]),
   ]);
   return { id: "consent:" + ref, reviewer, ref: ref.slice(0, 16) };
 }

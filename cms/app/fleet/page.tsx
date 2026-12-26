@@ -50,7 +50,7 @@ function Console() {
       engineer={user.role === "IT_TECHNICIAN" || user.role === "ADMINISTRATOR"}
       account={<AccountMenu />}
       users={<UsersPanel fleet />}
-      audit={<AuditPanel />}
+      audit={<AuditPanel fleet />}
     />
   );
 }

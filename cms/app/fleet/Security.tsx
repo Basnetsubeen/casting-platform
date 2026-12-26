@@ -6,25 +6,26 @@ import "./security.css";
 import "./gateways.css";
 
 type Site = {
-  id: string; name: string; region: string; simulated: boolean;
+  id: string; name: string; region: string; simulated: boolean; heldAt?: string; holdReason?: string;
   sample: { at:number; login:number|null; denied:number|null; ssh:number|null; firewall:string; blocked?:number|null; changed?:number|null; suspicious?:number|null } | null;
   findings: {title:string;severity:string}[];
   rating:number|null; day?:{threats:number;blocked:number}|null; partial:boolean; critical:boolean; faults:{id:string;state:string}[]; steps:string[];
 };
-type Result = { rows:Site[]; total:number; review:number; missing:number; matched:number; local:boolean };
+type Result = { admin: boolean; rows:Site[]; total:number; review:number; missing:number; matched:number; local:boolean };
 type Advice = { source:string; steps:{key:string; text:string}[] };
 const sources:Record<string,string> = {
   local:"Prioritized by local Gemma", rules:"Standard checklist", busy:"Local model busy. Standard checklist",
   unavailable:"Model unavailable. Standard checklist", policy:"Priority set by safety rules",
 };
 
-function Review({ site, call, local, open }: { site:Site; call:Client; local:boolean; open:()=>void }) {
+function Review({ site, call, local, open, admin, reload }: { admin:boolean; reload:()=>void; site:Site; call:Client; local:boolean; open:()=>void }) {
   const [advice, setAdvice] = useState<Advice>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [ticket, setTicket] = useState(""), [problem, setProblem] = useState("");
   const [more, show] = useState(false);
   const sample = site.sample, n = (v?: number | null) => v == null ? <span className="muted">Not known</span> : v ? <b>{v.toLocaleString()}</b> : 0;
-  const [tone, state] = site.critical ? ["red", "Urgent"] : site.findings.length ? ["amber", "Review"] : site.partial ? ["none", "Not complete"] : ["green", "Nothing found"];
+  const [tone, state] = site.heldAt ? ["red", "Support suspended"] : site.critical ? ["red", "Urgent"] : site.findings.length ? ["amber", "Review"] : site.partial ? ["none", "Not complete"] : ["green", "Nothing found"];
   async function review() {
     setBusy(true);
     setError(false);
@@ -45,6 +46,20 @@ function Review({ site, call, local, open }: { site:Site; call:Client; local:boo
       <td><ChevronDown size={17} data-open={more} aria-hidden /></td>
     </tr>
     {more && <tr className="gw-more"><td colSpan={11}><div>
+      {site.heldAt && <section className="notice" aria-label="Support suspended">
+        <strong>{site.holdReason} · {new Date(site.heldAt).toLocaleString()}</strong>
+        <p>New support sessions are blocked. Existing VPN leases can take up to 60 seconds to expire. Investigate locally and verify a fresh, clean report before releasing. Old grants remain revoked.</p>
+        {admin && <form className="fl-actions" onSubmit={async e => {
+          e.preventDefault(); setBusy(true); setProblem("");
+          try { await call("/" + site.id + "/security/release", { heldAt: site.heldAt, ticket }); reload(); }
+          catch (e) { setProblem((e as Error).message); }
+          finally { setBusy(false); }
+        }}>
+          <input className="input" placeholder="Incident ticket" aria-label="Incident ticket" required minLength={4} maxLength={64} value={ticket} onChange={e => setTicket(e.target.value)} />
+          <button className="fl-btn" disabled={busy}>Release support hold</button>
+        </form>}
+        {problem && <p role="alert">{problem}</p>}
+      </section>}
       <div className="fl-actions">{!!site.steps.length && !advice && <button disabled={busy} className="fl-btn fl-primary" onClick={review}>{busy ? "Checking…" : local ? "Put checks in order" : "Show checklist"}</button>}<button className="fl-btn" onClick={open}>Open hotel</button></div>
       {site.findings.map((f) => <p key={f.title} className="sg-attention"><b>{f.severity === "critical" ? "Urgent" : "Review"}:</b> {f.title}</p>)}
       {!!site.faults.length && <p>Services with a problem: {site.faults.map((s) => s.id + " (" + s.state + ")").join(", ")}</p>}
@@ -99,11 +114,11 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
       </div>
       {error ? <p className="fl-empty" role="alert">Security reports are unavailable. Refresh to retry.</p> : !data ? <p className="fl-empty">Checking reports…</p> : !data.rows.length ? <p className="fl-empty">No matching hotels.</p>
         : <div className="fl-scroll"><table><thead><tr>{["Hotel", "State", "Rating", "Threats, 24 hours", "Failed sign-ins", "Denied actions", "SSH failures", "Devices blocked", "On the server", "Firewall"].map((h) => <th key={h}>{h}</th>)}<th aria-label="Details" /></tr></thead>
-          {data.rows.map((site) => <Review key={site.id + JSON.stringify([site.steps, site.faults, site.findings, site.partial])} site={site} local={data.local} call={call} open={() => showHotel(site.id)} />)}</table></div>}
+          {data.rows.map((site) => <Review reload={() => refresh(v => v + 1)} admin={data.admin} key={site.id + JSON.stringify([site.heldAt, site.steps, site.faults, site.findings, site.partial])} site={site} local={data.local} call={call} open={() => showHotel(site.id)} />)}</table></div>}
       {data && (page > 1 || data.matched > SIZE) && <footer className="fl-flex fl-pager"><span>{((page - 1) * SIZE + 1).toLocaleString()} to {Math.min(page * SIZE, data.matched).toLocaleString()} of {data.matched.toLocaleString()}</span><div>
         <button className="fl-btn" disabled={page === 1} onClick={() => go(page - 1)}>Previous</button>
         <button className="fl-btn" disabled={page * SIZE >= data.matched} onClick={() => go(page + 1)}>Next</button></div></footer>}
     </section>
-    {data && <p className="fl-note">{data.local ? "A local model can put approved checks in order. It gets counts and service states only." : "Checklists come from fixed rules."} Each review is logged and never changes a hotel.</p>}
+    {data && <p className="fl-note">{data.local ? "A local model can put approved checks in order. It gets counts and service states only." : "Checklists come from fixed rules."} Checklists are advisory. Live reports of suspicious processes or missing default firewall protection automatically suspend remote support.</p>}
   </>;
 }
