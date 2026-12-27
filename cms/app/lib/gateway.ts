@@ -14,7 +14,7 @@ export type NetSettings = {
   /** Switched off, with its settings kept. */
   off?: boolean;
   /** Only ever false: no sign-in page, own addresses kept on the internet lines, no addresses given out. */
-  signIn?: false; nat?: false; dhcp?: false;
+  signIn?: false; nat?: false; dhcp?: false; relay?: string[];
   qos?: { downKbps: number; upKbps: number; priorityKbps: number }; preAuthHttps?: string[]; preAuthSites?: string[];
 };
 export type Tag = NetSettings & { id: number; subnet: string; service?: "GUEST" | "LAN" };
@@ -44,11 +44,25 @@ export type Plan = {
   version: 2; ports: Port[];
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
+  dynamic?: {
+    protocol: string; link: string; peer: string; imports: string[];
+    slots?: number[]; fast?: boolean; bfd?: boolean; bfdIntervalMs?: 100 | 200;
+    additional?: {
+      protocol: string; slots?: number[]; imports: string[];
+      local?: number; remote?: number; area?: string; exports?: string[];
+    }[];
+    redistribute?: { from: string; to: string; prefixes: string[] }[];
+    peers?: { endpoint: string; publicKey: string; remote?: number }[];
+    forwardFrom?: string[]; local?: number; remote?: number; area?: string; exports?: string[];
+  };
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
   rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[];
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
 };
 export type State = {
+  routingWatch?: { online: boolean; total: number; alerts: { protocol: string; prefix: string; changes: number; last: number; withdrawn: boolean }[] };
+  routingPeers?:{protocol?:string;bfd?:"up"|"down"|"unknown";bfdDetectMs?:number;bfdMismatch?:boolean;endpoint:string;authenticated:boolean;active:boolean;established?:boolean}[];
+  routing?: "off"|"simulation"|"waiting"|"learned";
   sampledAt: number;
   uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; forecast?: { delay: number; risk: boolean } | null; preferred?: boolean; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
   /** What the lines without a fixed address have now. `clash` is a hotel network that uses the same addresses. */

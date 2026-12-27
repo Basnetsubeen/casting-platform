@@ -199,7 +199,7 @@ export class WifiReconciler {
     for (const s of sessions) {
       const code = s.codeId ? codes.get(s.codeId) : null;
       if (blocked.has(s.mac)) await this.store.endSession(s.id, "DISCONNECTED", now);
-      else if (code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
+      else if ((s.codeId && !code) || code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
       else if (s.expiresAt <= now || (code?.kind === "SHARED" && code.validUntil && code.validUntil <= now)) {
         await this.store.endSession(s.id, "EXPIRED", now);
       } else {still.push(s); continue;}

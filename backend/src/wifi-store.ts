@@ -538,7 +538,7 @@ export class PrismaWifiStore implements WifiStore {
         // Serialize issuance with checkout. If checkout wins, no code is
         // issued. Otherwise the turnover trigger sees and revokes this code.
         await requireStay(tx, data.roomNumber, stayId);
-        return Promise.all(codes.map(code => tx.wifiCode.create({ data: { ...data, code: code.toUpperCase() } })));
+        return Promise.all(codes.map(code => tx.wifiCode.create({ data: { ...data, stayId, code: code.toUpperCase() } })));
       });
       return await this.db.$transaction(codes.map((code) => this.db.wifiCode.create({ data: { ...data, code: code.toUpperCase() } })));
     } catch (error) {
@@ -585,12 +585,11 @@ export class PrismaWifiStore implements WifiStore {
   async startSession(data: SessionStart, stayId?: string) {
     // Keep replacement and counter handoff atomic when a busy appliance delays the insert.
     const created = await this.db.$transaction(async (tx) => {
-      if (stayId) {
-        const code = data.codeId && await tx.wifiCode.findUnique({ where: { id: data.codeId }, select: { roomNumber: true } });
-        if (!code) throw new StayEndedError();
-        await requireStay(tx, code.roomNumber, stayId);
-      }
+      if (stayId && !data.codeId) throw new StayEndedError();
       if (data.codeId) {
+        const code = await tx.wifiCode.findUnique({ where: { id: data.codeId }, select: { roomNumber: true, stayId: true } });
+        if (!code || (stayId && stayId !== code.stayId)) throw new StayEndedError();
+        if (code.stayId) await requireStay(tx, code.roomNumber, code.stayId);
         const valid = await tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM "WifiCode" WHERE id = ${data.codeId} AND "revokedAt" IS NULL FOR SHARE`;
         if (!valid.length) throw new StayEndedError();

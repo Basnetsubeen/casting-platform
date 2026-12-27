@@ -12,7 +12,7 @@ export function extend(base: Date, months: number) {
   return end;
 }
 export const licensedChange = (kind: string) =>
-  ["publish", "policy", "create", "edit", "remove", "restart"].includes(kind);
+  ["routing", "publish", "policy", "create", "edit", "remove", "restart"].includes(kind);
 
 // Separate signing domain. A dedicated high-entropy seed allows independent JWT rotation.
 function key() {

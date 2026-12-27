@@ -227,13 +227,11 @@ it("bad file names never reach the service", async () => {
   expect(hls.fetchFile).toHaveBeenCalledWith("c1", "seg42.ts", undefined);
 });
 
-it("an ended session stops a phone ticket within 30 s", async () => {
+it("an ended session stops a phone ticket immediately", async () => {
   await session("CODE");
   const { url } = (await watch(GUEST_IP)).json();
   expect((await live(url, GUEST_IP)).statusCode).toBe(200);
   await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
-  t += 29_999;
-  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
   t += 1;
   expect((await live(url, GUEST_IP)).statusCode).toBe(403);
   await session("CODE");
@@ -297,15 +295,12 @@ it("a phone re-check that throws refuses and drops the ticket", async () => {
   expect(hls.stop).toHaveBeenCalledWith("c1");
 });
 
-it("a passed phone re-check is what restarts the 30 s window", async () => {
+it("a replacement Wi-Fi session on the same phone cannot inherit a ticket", async () => {
   await session("CODE");
   const { url } = (await watch(GUEST_IP)).json();
   t += 30_000;
   expect((await live(url, GUEST_IP)).statusCode).toBe(200); // checked, passed
-  await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
-  t += 29_999;
-  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
-  t += 1;
+  await session("CODE");
   expect((await live(url, GUEST_IP)).statusCode).toBe(403);
 });
 

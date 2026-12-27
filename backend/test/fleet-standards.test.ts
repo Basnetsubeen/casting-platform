@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registerFleet } from "../src/fleet/routes.js";
-import { combine, EMPTY, fingerprint } from "../src/fleet/standards.js";
+import { combine, EMPTY, fingerprint, policyState, standardSettings } from "../src/fleet/standards.js";
 import { StandardsClient } from "../src/fleet/standards-client.js";
 import { busyPercent } from "../src/fair-use.js";
 import { MemoryWifiStore } from "../src/wifi-store.js";
@@ -13,6 +13,21 @@ const all0 = { ...EMPTY, threats: "watch" as const };
 const set = (over: object) => ({ ...EMPTY, ...over });
 
 describe("inheritance", () => {
+  it("does not count an offline hotel as compliant with the latest policy",()=>{
+    const now = Date.now();
+    expect(policyState("abc","abc",undefined,new Date(now-180001),now)).toBe("stale");
+    expect(policyState("abc","abc",undefined,new Date(now),now)).toBe("following");
+    expect(policyState("none","none","security",new Date(now),now)).toBe("problem");
+  });
+  it("inherits address groups without allowing a child to shadow a parent", () => {
+    const group = {name:"Restricted", addresses:["192.0.2.0/24"],rules:[{zone:"guest",protocol:"tcp",port:443,action:"drop"}]};
+    const base = standardSettings.parse({...EMPTY,firewall:[group]});
+    const child = standardSettings.parse({...EMPTY,firewall:[{...group,addresses:["203.0.113.5"]}]});
+    expect(combine([base,child]).firewall).toHaveLength(2);
+    expect(fingerprint(base)).not.toBe(fingerprint(child));
+    for (const bad of ["192.0.2.1/24","0.0.0.0/0","203.0.113.1; accept"])
+      expect(standardSettings.safeParse({...base,firewall:[{...group,addresses:[bad]}]}).success).toBe(false);
+  });
   it("adds up every level, and a lower level can't weaken a higher one", () => {
     const all = set({ threats: "watch", guests: { apps: ["bittorrent"], sites: ["bad.com"], files: [] }, countries: ["XB"], safeSearch: { search: true, youtube: "off" } });
     const brand = set({ threats: "off", busy: [evening], guests: { apps: ["mega", "bittorrent"], sites: [], files: ["programs"], categories: ["adult"] }, countries: ["XA", "XB"], safeSearch: { search: false, youtube: "moderate" } });
@@ -35,43 +50,69 @@ describe("at the hotel", () => {
   const client = (over: Partial<ConstructorParameters<typeof StandardsClient>[0]> = {}) => {
     const wifi = new MemoryWifiStore(), sent: unknown[] = [];
     let kept: unknown = null, fetched = 0;
-    const make = () => new StandardsClient({ wifi, load: async () => kept, save: async (v) => { kept = v; }, fetch: async () => { fetched++; return { hash: "abc", settings }; }, security: async (s) => { sent.push(s); return true; }, ...over });
+    const make = () => new StandardsClient({ wifi, load: async () => kept, save: async (v) => { kept = v; }, fetch: async () => { fetched++; return { hash: fingerprint(settings), settings }; }, security: async (s) => { sent.push(s); return true; }, ...over });
     return { wifi, sent, make, client: make(), fetched: () => fetched };
   };
+  it("checks firewall convergence, retries failed removals across restart, and rejects a mismatched revision",async () => {
+    const target = standardSettings.parse({...EMPTY,firewall:[{name:"Mail", addresses:["192.0.2.0/24"],rules:[{zone:"guest",protocol:"tcp",port:25,action:"drop"}]}]});
+    const hash = fingerprint(target);
+    let applied = false, offered = {hash,settings:EMPTY};
+    const h = client({fetch:async()=>offered,security:async()=>applied});
+    await h.client.offered(hash);
+    expect(h.client.answer).toBe("none");
+    offered = {hash,settings:target};
+    await h.client.offered(hash);
+    expect(h.client.answer).toBe(hash+"!security");
+    applied = true;
+    await h.client.offered(hash);
+    expect(h.client.answer).toBe(hash);
+    applied = false;
+    await h.client.offered(hash);
+    expect(h.client.answer).toBe(hash+"!security");
+    offered = {hash:"none",settings:EMPTY};
+    await h.client.offered("none");
+    expect(h.client.answer).toBe("none!security");
+    const restarted = h.make();
+    await restarted.start();
+    expect(restarted.answer).toBe("none!security");
+    applied = true;
+    await restarted.offered("none");
+    expect(restarted.answer).toBe("none");
+  });
   it("fetches once, applies on top of the hotel's own settings, and says so", async () => {
     const h = client();
     await h.wifi.saveFairUse({ busy: [{ days: [1], from: "08:00", to: "09:00", percent: 80, planIds: [] }] });
     await h.client.start();
     expect(h.client.answer).toBe("none");
-    await h.client.offered("abc"); await h.client.offered("abc");
+    await h.client.offered(fingerprint(settings)); await h.client.offered(fingerprint(settings));
     expect(h.fetched()).toBe(1);
-    expect(h.client.answer).toBe("abc");
+    expect(h.client.answer).toBe(fingerprint(settings));
     const fair = await h.wifi.fairUse();
     expect(fair).toMatchObject({ busy: [{ percent: 80 }], standard: [{ ...evening, planIds: [] }] });
     expect(busyPercent([...fair.busy, ...fair.standard], "any", new Date("2026-12-25T20:00:00"))).toBe(60);
     expect(h.sent).toEqual([{ threats: "watch", guests: EMPTY.guests, hotel: EMPTY.hotel, countries: [], safeSearch: EMPTY.safeSearch }]);
     // After a restart it is applied again without asking the hub.
     const again = h.make(); await again.start();
-    expect([again.answer, h.fetched(), h.sent.length]).toEqual(["abc", 1, 2]);
+    expect([again.answer, h.fetched(), h.sent.length]).toEqual([fingerprint(settings), 1, 2]);
   });
   it("keeps trying while the security service is down, and tells the hub", async () => {
     let up = false;
     const h = client({ security: async () => up });
-    await h.client.start(); await h.client.offered("abc");
-    expect(h.client.answer).toBe("abc!security");
-    up = true; await h.client.offered("abc");
-    expect(h.client.answer).toBe("abc");
+    await h.client.start(); await h.client.offered(fingerprint(settings));
+    expect(h.client.answer).toBe(fingerprint(settings)+"!security");
+    up = true; await h.client.offered(fingerprint(settings));
+    expect(h.client.answer).toBe(fingerprint(settings));
   });
   it("keeps what it has when the hub is old, unreachable or sends nonsense", async () => {
-    let reply: () => Promise<unknown> = async () => ({ hash: "abc", settings });
+    let reply: () => Promise<unknown> = async () => ({ hash: fingerprint(settings), settings });
     const h = client({ fetch: () => reply() });
-    await h.client.start(); await h.client.offered("abc");
+    await h.client.start(); await h.client.offered(fingerprint(settings));
     await h.client.offered(null);
     reply = async () => { throw Error("offline"); };
     await h.client.offered("def");
     reply = async () => ({ hash: "def", settings: { ...settings, busy: [{ ...evening, percent: 0 }] } });
     await h.client.offered("def");
-    expect(h.client.answer).toBe("abc");
+    expect(h.client.answer).toBe(fingerprint(settings));
     expect((await h.wifi.fairUse()).standard).toHaveLength(1);
   });
 });

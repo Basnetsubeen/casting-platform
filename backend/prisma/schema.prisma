@@ -10,6 +10,7 @@ datasource db {
 }
 
 model Room {
+  @@index([chromecastIp])
   publication      RoomPublication?
   id               String        @id @default(cuid())
   roomNumber       String        @unique
@@ -81,6 +82,9 @@ model TvOverride {
 }
 
 model CastSession {
+  wifiSessionId  String?
+  receiver       String?
+  @@index([status, expiresAt])
   id             String        @id @default(cuid())
   guestDeviceId  String
   guestSessionId String        @unique
@@ -503,6 +507,8 @@ model Meeting {
 
 /// Access code. GUEST: clock starts at first use. SHARED: valid between two dates.
 model WifiCode {
+  stayId      String?
+  @@index([revokedAt, roomNumber])
   id          String       @id @default(cuid())
   code        String       @unique
   kind        WifiCodeKind

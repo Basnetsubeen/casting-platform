@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { networks, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
-type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp">;
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp" | "relay">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
@@ -40,6 +40,7 @@ function changed(now: Net, was: Net) {
     ...(!!a.off === !!b.off ? [] : ["network turned " + (a.off ? "off" : "on")]),
     ...((a.signIn ?? true) === (b.signIn ?? true) ? [] : [a.signIn === false ? "sign-in page off, everyone goes straight online" : "sign-in page on"]),
     ...((a.nat ?? true) === (b.nat ?? true) ? [] : ["NAT " + (a.nat === false ? "off" : "on")]),
+    ...(same(a.relay, b.relay) ? [] : [a.relay ? "Relay DHCP to " + a.relay.join(", ") : "Stop DHCP relay"]),
     ...((a.dhcp ?? true) === (b.dhcp ?? true) ? [] : ["DHCP " + (a.dhcp === false ? "off" : "on")]),
     ...(!!a.internet === !!b.internet ? [] : ["internet " + (a.internet ? "on" : "off")]), ...(!!a.access === !!b.access ? [] : ["access points and switches here " + (a.access ? "may" : "may no longer") + " ask who to let in"]), ...dhcp(a.pool, b.pool),
     ...(same(a.qos, b.qos) ? [] : [a.qos ? "speed budget " + a.qos.downKbps / 1000 + " / " + a.qos.upKbps / 1000 + " Mbps" : "no speed budget"]),
@@ -82,7 +83,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
     else if (p.role === "WAN" && !same(p, o)) out.push("Change " + lineName(p) + " (" + portNo(p) + "): " + ([...(lineName(p) === lineName(o) ? [] : ["name was " + lineName(o)]), ...line(p, o)].join(", ") || "settings"));
     for (const n of after.filter((v) => v.port === p.portId)) {
       const m = before.find((v) => v.id === n.id);
-      if (!m) { const d = dhcp(n.settings.pool); out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
+      if (!m) { const d = n.settings.relay ? ["Relay DHCP to " + n.settings.relay.join(", ")] : dhcp(n.settings.pool); out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
       else { const c = changed(n, m); if (c.length) out.push("Change " + n.name + ": " + c.join(", ")); }
     }
     for (const n of before.filter((v) => v.port === p.portId && !after.some((x) => x.id === v.id))) out.push("Remove " + n.name + place(n));

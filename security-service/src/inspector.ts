@@ -14,7 +14,7 @@ import { Lists } from "./lists.js";
 import { engineSays, OWN_SID, ownRules, type Own } from "./own.js";
 import { mayOpen, networksOf, type Network, type PortEntry } from "./networks.js";
 import { Countries, countriesFile } from "./countries.js";
-import { arpRuleset, nftRuleset } from "./nft.js";
+import { arpRuleset, nftRuleset, missingFleetRules } from "./nft.js";
 import { Opener, openerState } from "./opener.js";
 import { DEFAULT_POLICY, inspects, policySchema, standardSchema, withStandard, type Policy } from "./policy.js";
 import { text, type CommandRunner } from "./runner.js";
@@ -293,6 +293,7 @@ export class Inspector {
     try {
       const left = (until: number) => Math.max(1, Math.ceil((until - now) / 1000));
       await this.write("security.nft", nftRuleset({
+        firewall: this.state.standard.firewall,
         networks: this.networks, wans: this.wans, queues: this.queues, policy: this.policy, blocked: this.countries.blocks(this.policy.countries),
         listed: { block: this.listed("block"), watch: this.listed("watch") },
         isolated: this.state.isolated.map((d) => ({ mac: d.mac, seconds: d.until === null ? null : left(d.until) })),
@@ -578,7 +579,10 @@ export class Inspector {
   async setStandard(input: unknown) {
     const parsed = standardSchema.safeParse(input);
     if (!parsed.success) throw new Invalid(parsed.error.issues.map((i) => i.message).join("; "));
-    if (JSON.stringify(parsed.data) === JSON.stringify(this.state.standard)) return;
+    if (JSON.stringify(parsed.data) === JSON.stringify(this.state.standard)) {
+      if (this.error && !this.pending) await this.changed();
+      return;
+    }
     this.state.standard = parsed.data;
     await this.changed();
   }
@@ -602,7 +606,10 @@ export class Inspector {
       const now = this.opts.now();
       const revive = (this.opener.state === "down" || (this.status().state === "down" && !(await this.engineUp()))) && now - this.revived >= 10 * 60_000;
       if (revive) this.revived = now;
-      if (moved || revive || (await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"])).code !== 0) await this.apply();
+      const table = moved || revive ? null : await this.runner.run("nft", ["list", "table", "inet", "hotelgw_security"]);
+      if (!table || table.code !== 0 ||
+          (this.state.standard.firewall?.length && missingFleetRules(text(table), this.state.standard.firewall, networks, wans)))
+        await this.apply();
       else {
         await this.collect();
         // A network change by the system takes added addresses away.

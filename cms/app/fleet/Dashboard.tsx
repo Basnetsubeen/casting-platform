@@ -1,3 +1,4 @@
+import { RoutingBatches } from "./RoutingBatches";
 import { TransferReview, reviewMessage } from "./TransferReview";
 import { Security } from "./Security";
 import { Gateways } from "./Gateways";
@@ -652,7 +653,8 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
         }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
           <MonthlyReport key={scope} path="/api/fleet/month" keep={3} name={!scope ? "All hotels" : tree?.units.find((u) => u.id === branch.unit)?.name ?? brand} query={scope + "&zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)} showHotel={show} />
           {scope && <p className="mr-tools"><button type="button" className="fl-btn" onClick={() => pick({})}>Report on all hotels</button></p>}</> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Availability" && !demo ? <FleetUptime showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
-          <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
+          <>{admin && !demo && area==="Bulk publish" && <RoutingBatches call={call}/>}
+          <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} /></>
         ) : area !== "Hotels" ? (
           <>
             <header className="cx-head"><h1>{area}</h1>

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node scripts/ensure-node.mjs && tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
+    "auroractl": "node --import tsx scripts/auroractl.ts",
     "start": "node scripts/ensure-node.mjs && node dist/index.js",
     "test": "vitest run",
     "prisma:generate": "prisma generate",

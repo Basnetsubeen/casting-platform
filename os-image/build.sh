@@ -127,6 +127,9 @@ mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
 cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
 
+cp "$REPO_ROOT/network-config-service/deploy/aurora-route@.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/aurora-route@.service"
+
 echo "==> Building and staging device-manager"
 # Same pattern as network-config-service above: tsc output plus a production-only
 # node_modules (fastify, @fastify/sensible, multicast-dns, zod; all pure JS).

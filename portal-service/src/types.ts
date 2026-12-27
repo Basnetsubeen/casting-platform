@@ -20,6 +20,7 @@ export interface GuestNet {
   open?: true;
   /** Another server hands out addresses. */
   noDhcp?: true;
+  relay?: { servers: string[]; via: string };
   lineSites?: string[][];
   extras?: Pick<DhcpPool, "domain" | "options" | "reserved">;
   ifb?: string;
@@ -48,6 +49,7 @@ export interface AllowEntry {
 
 export interface PortRoleEntry {
   lineSites?: string[][];
+  relay?: string[];
   qos?: QoS;
   role: string;
   /** False: no sign-in page. */
@@ -61,7 +63,7 @@ export interface PortRoleEntry {
   subnet?: string;
   interfaceName: string;
   /** Networks on a shared port. Only the guest ones concern this service. */
-  tags?: { id: number; service?: string; subnet: string; pool?: DhcpPool; signIn?: boolean; dhcp?: boolean; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
+  tags?: { id: number; service?: string; subnet: string; pool?: DhcpPool; signIn?: boolean; dhcp?: boolean; relay?: string[]; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
 }
 
 /** Default for legacy appliances. */

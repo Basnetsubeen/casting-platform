@@ -1,3 +1,4 @@
+import { routingAction, routingReport } from "./routing.js";
 import { snapshot } from "./wireless.js";
 import { action, marks } from "./editions.js";
 import { z } from "zod";
@@ -35,6 +36,7 @@ export const entry = z
 const channelId = z.string().min(1).max(100);
 export const configuration = z
   .object({
+    routing: routingReport.optional(),
     channels: z.array(entry.extend({ id: channelId, version })).max(9999),
     policy,
     publishing: marks.optional(),
@@ -45,6 +47,7 @@ export type Configuration = z.infer<typeof configuration>;
 const device = z.object({ device: z.guid(), room: z.string().min(1).max(128).nullable() }).strict();
 export const operation = z
   .discriminatedUnion("kind", [
+    routingAction,
     device.extend({ kind: z.literal("diagnose") }),
     device.extend({ kind: z.literal("restart"), confirmed: z.literal(true) }),
     z.object({ kind: z.literal("create"), channel: entry }).strict(),

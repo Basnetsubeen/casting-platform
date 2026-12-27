@@ -1,5 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { routingKey } from "./live-routing.js";
+import { simulatePolicy } from "./route-simulation.js";
+import { routingPreview } from "./routing-preview.js";
 import { networkNames } from "./describe.js";
 import { Gateway, inventory, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -90,6 +93,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       gateway.close();
     });
     const simulation = options.gateway.simulation, config = () => loadPortsConfig(options.paths.portsConfigPath);
+    app.post("/routing-key",async(_,reply)=>simulation ? reply.conflict("Routing identities require an appliance.") :
+      serial(async()=>({publicKey:await routingKey()})));
+    app.post("/routing-preview", async (req, reply) => {
+      const {profile,scenario}=(req.body??{}) as {profile?:unknown;scenario?:unknown};
+      const live=await config();
+      const result = scenario===undefined ? routingPreview(live,profile):simulatePolicy(live,profile,scenario);
+      if (result.error) return reply.badRequest(result.error);
+      return result;
+    });
     const lines = new LineLog({
       file: path.join(path.dirname(options.paths.portsConfigPath), "lines.json"),
       counters: async (id) => { const c = (await inventory(false)).find((p) => p.portId === id)?.counters; return c ? [c.rx, c.tx] : null; },

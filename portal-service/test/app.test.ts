@@ -25,6 +25,17 @@ function fakeEnforcer() {
 const good = { mac: "AA:BB:CC:DD:EE:01", ip: "10.10.20.37", downKbps: 10000, upKbps: 5000 };
 
 describe("portal-service API", () => {
+  it("distinguishes unavailable DHCP data from an empty lease snapshot",async()=>{
+    const enforcer=fakeEnforcer();
+    const old=buildApp({enforcer});
+    expect((await old.inject("/guest-leases")).statusCode).toBe(503);
+    await old.close();
+    const app=buildApp({enforcer:{...enforcer,guestLeases:async()=>[]}});
+    const answer=await app.inject("/guest-leases");
+    expect(answer.json()).toEqual({leases:[]});
+    expect(answer.headers["cache-control"]).toBe("no-store");
+    await app.close();
+  });
   it("reports not applied until the first allowlist arrives", async () => {
     const enforcer = fakeEnforcer();
     const app = buildApp({ enforcer });

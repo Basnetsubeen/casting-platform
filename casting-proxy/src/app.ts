@@ -1,11 +1,38 @@
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
+import { get as httpGet } from "node:http";
+import { get as httpsGet } from "node:https";
 import { isIP, isIPv4 } from "node:net";
 
-type Proof = { session: string; device: string; authorization: string };
+type Proof = { ip: string; session: string; device: string; authorization: string };
 type Mapping = { roomNumber: string; chromecastIp: string };
 function validRoom(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 128;
+}
+
+// A second pooled fetch can reuse another socket from the failed path.
+// Open one new connection for the retry. Node's get never follows redirects.
+function freshLookup(url: URL, headers: Record<string,string>, signal: AbortSignal): Promise<Response> {
+  const get = url.protocol === "https:" ? httpsGet : httpGet;
+  return new Promise((resolve, reject) => {
+    get(url, { headers, signal, agent: false }, (reply) => {
+      const status = reply.statusCode ?? 503;
+      if (status !== 200) {
+        reply.resume();
+        resolve(new Response(null, { status: status >= 400 ? status : 503 }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      reply.on("error", reject);
+      reply.on("data", (part: Buffer) => {
+        size += part.length;
+        if (size > 16384) reply.destroy(new Error("Invalid authorization response"));
+        else chunks.push(part);
+      });
+      reply.on("end", () => resolve(new Response(Buffer.concat(chunks).toString("utf8"))));
+    }).on("error", reject);
+  });
 }
 
 export function createProxy(options: {
@@ -40,9 +67,24 @@ export function createProxy(options: {
     const url = new URL("/api/sessions/" + proof.session + "/authorize-proxy", options.backendUrl);
     url.searchParams.set("guestDeviceId", proof.device);
     if(retried) url.searchParams.set("retry","1");
-    const res = await (options.request ?? fetch)(url, {
-      headers: { Authorization: proof.authorization }, redirect: "error", signal: AbortSignal.timeout(10000),
-    });
+    const deadline = AbortSignal.timeout(10000);
+    const headers = { Authorization: proof.authorization,
+      "x-proxy-secret": options.sharedSecret, "x-cast-client-ip": proof.ip };
+    const request = (signal: AbortSignal, fresh: boolean) => fresh && !options.request
+      ? freshLookup(url, headers, signal)
+      : (options.request ?? fetch)(url, { headers, redirect: "error", signal });
+    // A path switch can strand a pooled TCP connection. Retry only this
+    // read, within the original deadline. Never replay a denial or use stale proof.
+    let res: Response;
+    try {
+      res = await request(retried ? deadline : AbortSignal.timeout(850), retried);
+    } catch (error) {
+      const code = (error as { cause?: { code?: string } })?.cause?.code ?? "";
+      const timeout = error instanceof Error && error.name === "TimeoutError";
+      if (retried || deadline.aborted || (!timeout && !["ECONNRESET","EPIPE","UND_ERR_SOCKET","ENETUNREACH","EHOSTUNREACH"].includes(code))) throw error;
+      url.searchParams.set("retry", "1");
+      res = await request(deadline, true);
+    }
     if (!res.ok) {
       await res.body?.cancel();
       if ([400, 401, 403, 404, 410].includes(res.status)) return null;
@@ -70,7 +112,7 @@ export function createProxy(options: {
         device.length > 256 || !authorization?.startsWith("Bearer "))
       return reply.code(401).send({ error: "Missing or invalid credentials" });
     try {
-      const proof = { session, device, authorization };
+      const proof = { ip: req.ip, session, device, authorization };
       const mapping = await resolve(proof,(req.query as {retry?:string}).retry==="1");
       if (!mapping) return reply.code(401).send({ error: "Pairing expired or no longer active" });
       if (options.isolatedRoom === mapping.roomNumber) {

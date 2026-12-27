@@ -100,3 +100,16 @@ describe("DHCP settings", () => {
     expect(checkPlan(plan({ ...conference, pool: { start: "10.20.0.20", end: "10.20.3.200", lease: 3600, dns: ["9.9.9.9"] } })).join()).toMatch(/Guest DNS/);
   });
 });
+
+it("relays guest DHCP only to fixed staff addresses and never in parallel with its own server", () => {
+  const c = plan({...conference, dhcp:false, relay:["10.10.40.9","10.10.40.10"]});
+  expect(checkPlan(c)).toEqual([]);
+  const vlan = c.ports.flatMap(p=>p.tags??[]).find(t=>t.id===120)!;
+  for (const ip of ["10.10.40.1","10.10.40.255","10.20.0.2","192.0.2.1"]) {
+    vlan.relay = [ip];
+    expect(checkPlan(c).join()).toMatch(/relay/);
+  }
+  vlan.relay = ["10.10.40.9"];
+  delete vlan.dhcp;
+  expect(checkPlan(c).join()).toMatch(/relay/);
+});

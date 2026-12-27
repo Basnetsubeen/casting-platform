@@ -25,6 +25,7 @@ export type WifiPlan = {
 export type WifiCodeKind = "GUEST" | "SHARED";
 
 export type WifiCode = {
+  stayId?: string | null;
   id: string;
   code: string;
   kind: WifiCodeKind;

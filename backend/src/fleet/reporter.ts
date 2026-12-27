@@ -10,6 +10,7 @@ import { projectDirectory } from "./directory.js";
 import { storeGrant } from "./licensing.js";
 import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
+import { readRoutes } from "./routing.js";
 import { StandardsClient } from "./standards-client.js";
 import { UpdateClient } from "./update-client.js";
 import type { StandardSettings } from "./standards.js";
@@ -100,7 +101,7 @@ export function startReporter(
   healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
   outcomes?: () => Report["quality"],
   gateway?: () => Promise<Gateway | undefined>,
-  security?: (rules: Pick<StandardSettings, "threats" | "guests" | "hotel">) => Promise<boolean>,
+  security?: (rules: Omit<StandardSettings, "busy">) => Promise<boolean>,
   usage?: () => Usage | undefined,
   uptime?: () => Promise<Uptime | undefined>,
   causes?: () => Promise<Causes | undefined>,
@@ -184,6 +185,7 @@ export function startReporter(
       redirect: "error",
       signal: AbortSignal.timeout(ms),
       headers: {
+        ...(path === "/standards" && { "x-firewall-version": "1" }),
         ...(path === "/next" && console_ && { "x-console": "1" }), ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
         ...(path === "/next" && process.env.FLEET_LICENSE_PIN && { "x-license-revision": String(receivedRevision) }),
       },
@@ -265,7 +267,7 @@ export function startReporter(
   let includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
+    includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -277,6 +279,7 @@ export function startReporter(
     return cast;
   }
   async function heartbeat() {
+    let trial = false;
     sending = true;
     try {
       const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong] = await Promise.all([
@@ -317,6 +320,8 @@ export function startReporter(
         if (history) history.rows = history.rows.map(({timedOut,...rest})=>rest);
       }
       const ruleCheck = gate?.ruleCheck === "partial" && !includeRuleCount ? "reload" : gate?.ruleCheck;
+      const routeReport=includeRouting && enabled ? await readRoutes().catch(()=>undefined) : undefined;
+      trial=!!routeReport?.pending?.central;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
@@ -342,6 +347,7 @@ export function startReporter(
         ...(enabled
           ? {
               configuration: {
+                routing: routeReport,
                 policy: await readPolicy(db),
                 // A legacy or invalid Wi-Fi setup must not interrupt device monitoring.
                 wifi: await readWireless(db).catch(() => {
@@ -384,7 +390,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
@@ -392,6 +398,7 @@ export function startReporter(
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
+      includeRouting = res.headers.get("x-fleet-routing") === "1";
       includeGateway = res.headers.get("x-fleet-gateway") === "1";
       includeUsage = res.headers.get("x-fleet-usage") === "1";
       includeUptime = res.headers.get("x-fleet-uptime") === "1";
@@ -416,7 +423,7 @@ export function startReporter(
       app.log.warn("Fleet heartbeat failed. Check connectivity, clock, inventory and enrollment.");
     } finally {
       sending = false;
-      const delay = Math.min(300000, 60000 * 2 ** Math.min(3, failures));
+      const delay = trial && !failures ? 10000 : Math.min(300000, 60000 * 2 ** Math.min(3, failures));
       if (!stopped) timer = setTimeout(send, delay * (0.9 + Math.random() * 0.2)).unref();
     }
   }

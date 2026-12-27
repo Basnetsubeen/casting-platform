@@ -207,6 +207,8 @@ Migration `20261224200000_fleet_units` builds the first tree from the region, gr
 
 ### Standards
 
+See [fleet firewall control and guest isolation](FLEET_GATEWAY_CONTROL.md) for address groups, enforcement status, command-line rollback, DHCP relay and dynamic routing previews.
+
 **Hotels → Standards** sets rules once for the whole company, a region, a client or a brand: blocked apps, sites, file types and countries, safe search, threat blocking and busy hours. A lower level adds to the level above it and cannot loosen it. Hotels collect their rules with the next report and show them as set by the hub. A hotel that has not confirmed them shows as waiting. Hotels need this version and the `/standards` address above.
 
 ### Devices

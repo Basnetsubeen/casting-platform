@@ -17,6 +17,9 @@ export const gateway = z.object({
   }).optional().catch(undefined),
   joined: z.array(z.object({ portId: z.string(), ports: z.array(z.object({ portId: z.string(), state: z.string() })).nullable() })).optional().catch(undefined),
   pair: z.object({ role: z.string(), problem: z.string().max(300).nullable() }).optional().catch(undefined),
+  routing: z.enum(["learned","waiting","off","simulation"]).optional(),
+  routingWatch: z.object({ online: z.boolean(), total: z.number().int().nonnegative() }).optional(),
+  routingPeers: z.array(z.object({ bfdMismatch:z.boolean().optional(), bfd: z.enum(["up","down","unknown"]).optional() })).optional(),
   multicast: z.string().optional().catch(undefined),
 });
 
@@ -36,7 +39,16 @@ function insideProblem(g: z.infer<typeof gateway>): string | null {
   return g.pair?.problem ? "Spare device: " + g.pair.problem : null;
 }
 export function gatewayStatus(g: z.infer<typeof gateway>, now: number): Status {
-  const status = lineStatus(g, now), inside = insideProblem(g);
+  const status = lineStatus(g, now);
+  const problems = [insideProblem(g)];
+  if (!g.pending && !g.simulation) {
+    if (g.routingWatch && !g.routingWatch.online) problems.push("Route monitoring unavailable. Check the gateway journal.");
+    if (g.routingWatch?.total) problems.push("Route instability detected. Review affected prefixes in Network → Routes.");
+    if (g.routingPeers?.some(p => p.bfd && p.bfd !== "up")) problems.push("BFD session unavailable. Check the peer and transit link.");
+    else if (g.routingPeers?.some(p=>p.bfdMismatch)) problems.push("Rapid BFD timer mismatch. Check both routers.");
+    else if (g.routing === "waiting") problems.push("Dynamic routing incomplete. Check peer sessions and approved routes.");
+  }
+  const inside = problems.filter(Boolean).join(" ");
   if (!inside || !["up", "warning"].includes(status.state)) return status;
   return { ...status, state: "warning", detail: status.state === "up" ? inside : status.detail + " " + inside };
 }

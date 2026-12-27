@@ -16,16 +16,16 @@ const publicOf = (key: string) =>
   bare(createPublicKey(createPrivateKey({ key: Buffer.concat([PKCS8, Buffer.from(key, "base64")]), format: "der", type: "pkcs8" })));
 
 /** Makes the gateway's own key once. systemd-networkd reads it, nobody else. Returns the public half. */
-export async function ensureVpnKey(path = VPN_KEY): Promise<string> {
+export async function ensureVpnKey(path = VPN_KEY, rootOnly = false): Promise<string> {
   try {
     return publicOf((await fs.readFile(path, "utf8")).trim());
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   const { privateKey, publicKey } = newKeys();
-  await fs.writeFile(path + ".tmp", privateKey + "\n", { mode: 0o640, flush: true });
+  await fs.writeFile(path + ".tmp", privateKey + "\n", { mode: rootOnly ? 0o600 : 0o640, flush: true });
   const group = (await fs.readFile("/etc/group", "utf8").catch(() => "")).match(/^systemd-network:[^:]*:(\d+):/m);
-  if (group && process.getuid?.() === 0) await fs.chown(path + ".tmp", 0, Number(group[1]));
+  if (!rootOnly && group && process.getuid?.() === 0) await fs.chown(path + ".tmp", 0, Number(group[1]));
   await fs.rename(path + ".tmp", path);
   return publicKey;
 }

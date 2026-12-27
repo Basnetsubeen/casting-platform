@@ -13,6 +13,7 @@ export interface PortalClient {
   /** Cumulative bytes per shaped device since its class was created. */
   counters(): Promise<DeviceCounters[]>;
   /** MAC for a guest IP, or null when portal-service doesn't know it. */
+  guestLeases?(): Promise<Map<string, string>>;
   lookup(ip: string): Promise<string | null>;
   /** Guest-subnet IP a MAC holds now, or null. Older portal-service builds don't answer it. */
   ipOf?(mac: string): Promise<string | null>;
@@ -62,6 +63,12 @@ export class HttpPortalClient implements PortalClient {
     const { status, body } = await this.call("/counters");
     if (status !== 200) throw new Error(`portal-service counters failed (${status})`);
     return (body.devices as DeviceCounters[]) ?? [];
+  }
+
+  async guestLeases() {
+    const { status, body } = await this.call("/guest-leases");
+    if (status !== 200 || !Array.isArray(body.leases)) throw Error("Guest leases unavailable");
+    return new Map<string, string>(body.leases);
   }
 
   async lookup(ip: string) {

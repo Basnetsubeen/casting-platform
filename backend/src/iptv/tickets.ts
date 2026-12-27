@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 const hour = 60 * 60_000;
-export type Viewer = { room: string; tvId?: string; stayId?: string; codeId?: string };
+export type Viewer = { wifiSessionId?: string; room: string; tvId?: string; stayId?: string; codeId?: string };
 type Entry = { viewer?: Viewer; channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number; lastSeen: number; past?: Past; /** The language this guest chose. */ sound?: string };
 /** An earlier programme: its ticket opens these times and never keeps the live channel going. */
 export type Past = { from: number; to: number };
@@ -82,7 +82,20 @@ export class Tickets {
     return [...left].filter((c) => !this.hasChannel(c));
   }
 
-  viewer(ticket: string) { return this.entries.get(ticket)?.viewer; }
+  bindings(): [string, Viewer][] {
+    const result: [string, Viewer][] = [];
+    const now = this.now();
+    for (const [key, e] of this.entries) {
+      if (e.expiresAt <= now) this.remove(key);
+      else if (e.viewer) result.push([key, e.viewer]);
+    }
+    return result;
+  }
+
+  viewer(ticket: string) {
+    const e = this.entries.get(ticket);
+    return e && e.expiresAt > this.now() ? e.viewer : undefined;
+  }
 
   endRoom(room: string) {
     for (const [ticket, entry] of this.entries)

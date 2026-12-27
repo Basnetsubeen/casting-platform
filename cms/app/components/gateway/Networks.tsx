@@ -14,7 +14,7 @@ import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, Wi
 import { site } from "../../lib/gateway";
 
 /** Who gives devices on a network their address. */
-const range = (n: Net) => n.settings.dhcp === false ? null : n.settings.pool ? n.settings.pool.start + " – " + n.settings.pool.end : n.role === "HOTSPOT" && SUBNET.test(n.subnet) ? address(n.subnet, 10) + " – " + address(n.subnet, -6) : null;
+const range = (n: Net) => n.settings.relay ? "Relay to " + n.settings.relay.join(", ") : n.settings.dhcp === false ? null : n.settings.pool ? n.settings.pool.start + " – " + n.settings.pool.end : n.role === "HOTSPOT" && SUBNET.test(n.subnet) ? address(n.subnet, 10) + " – " + address(n.subnet, -6) : null;
 const Off = () => <span className="muted">Off</span>;
 
 /** Management → Networks and VLANs. `guest` shows only the networks with a sign-in page, for the gateway pages. */
@@ -57,8 +57,8 @@ function NetworkList({ guest }: { guest: boolean }) {
       {n.role !== "PMS" && n.role !== "CORPORATE" && <Tick label="Network is on" checked={!n.settings.off} onChange={(v) => set((x) => { if (v) delete x.off; else x.off = true; })} hint={n.settings.off ? "Nothing on it can connect. Its settings are kept." : undefined} />}
       {n.role !== "PMS" && <Tick label="Devices can use the internet" checked={n.internet} onChange={(v) => set((x) => { x.internet = v; })} hint={n.role === "HOTSPOT" ? "Guests still sign in first." : undefined} />}
       {(n.role === "LAN" || n.role === "IPTV") && <Tick label="Access points and switches here may ask who to let in" checked={!!n.settings.access} onChange={(v) => set((x) => { if (v) x.access = true; else delete x.access; })} hint={<>For <Link href="/gateway/keys">Wi-Fi keys and device access</Link>. The staff network can always ask.</>} />}
-      {n.role !== "PMS" && <Tick label="DHCP: give devices an address" checked={!!range(n)}
-        onChange={(on) => set((x) => { if (!on) x.dhcp = false; else { delete x.dhcp; if (n.role !== "HOTSPOT") x.pool ??= defaultPool(x.subnet!); } })}
+      {n.role !== "PMS" && <Tick label="DHCP: give devices an address" checked={!!range(n) && !n.settings.relay}
+        onChange={(on) => set((x) => { delete x.relay; if (!on) x.dhcp = false; else { delete x.dhcp; if (n.role !== "HOTSPOT") x.pool ??= defaultPool(x.subnet!); } })}
         hint={range(n) ? <Link href="/network/dhcp">Options and reserved addresses are under DHCP</Link> : "Devices need a fixed address, or another DHCP server on this network."} />}
       {n.role === "HOTSPOT" && n.settings.dhcp !== false && <Tick label="Choose the address range" checked={!!n.settings.pool} onChange={(on) => set((x) => { if (on) x.pool = defaultPool(x.subnet!); else delete x.pool; })} />}
       {n.settings.pool && n.settings.dhcp !== false && <><Text label="First address" mono value={n.settings.pool.start} onChange={(v) => set((x) => { x.pool!.start = v.trim(); })} />

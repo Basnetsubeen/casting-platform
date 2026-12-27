@@ -42,6 +42,7 @@ export interface EnforcerLike {
   readonly ready?: boolean;
   apply(entries: AllowEntry[], blocked?: string[]): Promise<void>;
   counters(): Promise<DeviceCounters[]>;
+  guestLeases?(): Promise<[string, string][]>;
   lookup(ip: string): Promise<string | null>;
   /** Guest-subnet IP a MAC holds now, for devices the hotel lets through without signing in. */
   ipOf(mac: string): Promise<string | null>;
@@ -197,12 +198,18 @@ export class Enforcer implements EnforcerLike {
     ).flat();
   }
 
+  // One snapshot per monitoring cycle, independent of the number of guests.
+  async guestLeases() {
+    const leases = await fs.readFile(this.paths.leasesPath, "utf8");
+    return [...parseLeases(leases)].filter(([ip]) => isIPv4(ip) && this.network(ip) && !this.network(ip)?.noDhcp);
+  }
+
   async lookup(ip: string): Promise<string | null> {
     // Only guests get sessions; the neighbour table also holds management-LAN machines.
     if (!isIPv4(ip) || !this.network(ip)) return null;
     const leases = await fs.readFile(this.paths.leasesPath, "utf8").catch(() => "");
     const fromLease = parseLeases(leases).get(ip);
-    if (fromLease) return fromLease;
+    if (fromLease && !this.network(ip)?.noDhcp) return fromLease;
     const dev = this.network(ip)?.guestIf;
     const res = await this.runner.run("ip", ["-j", "neigh", "show", ...(dev ? ["dev", dev] : [])]);
     return parseNeigh(res.stdout.toString("utf8")).get(ip) ?? null;
@@ -211,7 +218,7 @@ export class Enforcer implements EnforcerLike {
   async ipOf(mac: string): Promise<string | null> {
     if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) return null;
     const leases = await fs.readFile(this.paths.leasesPath, "utf8").catch(() => "");
-    for (const [ip, m] of parseLeases(leases)) if (m === mac && this.network(ip)) return ip;
+    for (const [ip, m] of parseLeases(leases)) if (m === mac && this.network(ip) && !this.network(ip)?.noDhcp) return ip;
     for (const net of this.nets) {
       const res = await this.runner.run("ip", ["-j", "neigh", "show", "dev", net.guestIf]);
       for (const [ip, m] of parseNeigh(res.stdout.toString("utf8"))) if (m === mac && this.network(ip) === net) return ip;

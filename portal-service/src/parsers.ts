@@ -1,10 +1,11 @@
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 
 /** dnsmasq lease lines: `<expiry> <mac> <ip> <hostname> <client-id>`. */
-export function parseLeases(text: string): Map<string, string> {
+export function parseLeases(text: string, now = Date.now()): Map<string, string> {
   const out = new Map<string, string>();
   for (const line of text.split("\n")) {
-    const [, mac, ip] = line.trim().split(/\s+/);
+    const [until, mac, ip] = line.trim().split(/\s+/);
+    if (until !== "0" && !(Number(until) * 1000 > now)) continue;
     if (mac && ip && MAC.test(mac.toLowerCase())) out.set(ip, mac.toLowerCase());
   }
   return out;

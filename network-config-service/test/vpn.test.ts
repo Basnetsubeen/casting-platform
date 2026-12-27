@@ -14,6 +14,11 @@ it("makes one key, keeps it private and gives back only the public half", async 
     expect(first).toMatch(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/);
     expect((await readFile(path, "utf8")).trim()).not.toBe(first);
     expect((await stat(path)).mode & 0o007).toBe(0);
+    const route=join(dir,"routing.key");
+    const identity=await ensureVpnKey(route,true);
+    expect(identity).not.toBe(first);
+    expect(await ensureVpnKey(route,true)).toBe(identity);
+    expect((await stat(route)).mode & 0o777).toBe(0o600);
   } finally { await rm(dir, { recursive: true }); }
 });
 it("makes a different key for each person", () => {

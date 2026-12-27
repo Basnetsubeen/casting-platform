@@ -1,5 +1,6 @@
 "use client";
 
+import { DynamicRouting } from "./DynamicRouting";
 import { Plus } from "lucide-react";
 import { lineName, ROLES, site, type Plan, type Port } from "../../lib/gateway";
 import { useGateway } from "./GatewayProvider";
@@ -23,6 +24,7 @@ function RouteList({ plan }: { plan: Plan }) {
         {plan.routes.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td className="mono"><Open onClick={() => edit.open(k)}>{v.destination || "New route"}</Open></td><td>{name(plan.ports.find((p) => p.portId === v.portId))}</td><td className="mono">{v.gateway}</td><td className="mono">{v.alternate ?? "—"}</td><td>{v.metric}</td></tr>)}
       </Table>
     </Panel>
+    <DynamicRouting plan={plan} />
     {r && <Editor title={r.destination ? "Route to " + r.destination : "New route"} edit={edit} onRemove={() => update((d) => { d.routes.splice(i, 1); })}>
       <Text label="Destination network" wide mono value={r.destination} placeholder="172.16.0.0/16" onChange={(v) => set((x) => { x.destination = v.trim(); })} />
       <Pick label="Through" wide value={r.portId} options={usable.map((p) => [p.portId, name(p)])} onChange={(v) => set((x) => { x.portId = v; })} />

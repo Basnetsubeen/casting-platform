@@ -1,3 +1,5 @@
+import { registerRoutingBatches } from "./routing-batches.js";
+import { refusal } from "./routing.js";
 import { issue, licensedChange } from "./licensing.js";
 import { record, validRepair } from "./automation.js";
 import { artIds, assetId, type Wireless } from "./wireless.js";
@@ -65,6 +67,7 @@ export function artworkReader(db: PrismaClient) {
 }
 
 export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Check, sender: Check) {
+  registerRoutingBatches(app,db,admin,expireMany);
   const artwork = artworkReader(db);
   const endpoint = "/api/fleet/hotels/:id/actions";
   app.get(endpoint, { preHandler: admin }, async (req) => {
@@ -97,7 +100,12 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       const inv = hotel.inventory as ReturnType<typeof inventory>["inventory"];
       if (!inv?.configuration) return "Remote management is disabled at this hotel.";
       let target = "Room iPads";
-      if ("device" in payload) {
+      if (payload.kind === "routing") {
+        if(payload.rollout) return "Use the batch endpoint.";
+        const denied=refusal(inv.configuration.routing,payload);
+        if (denied) return denied;
+        target="Gateway "+payload.change.action+" "+payload.base.slice(0,12);
+      } else if ("device" in payload) {
         const d = inv.devices.find((d) => d.id === payload.device && d.room === payload.room);
         if (!d || hotel.managerDown) return "Device is no longer assigned or the device manager is offline.";
         if (payload.kind === "restart" && !["android-tv", "chromecast"].includes(d.platform))

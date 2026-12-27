@@ -1,3 +1,4 @@
+import { routing, compile } from "./live-routing.js";
 import { z } from "zod";
 import { MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
@@ -69,7 +70,7 @@ const qos = z
   .strict()
   .optional();
 const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
-const switches = { off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
+const switches = { relay: z.array(ip).min(1).max(2).optional(), off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
 const portNumber = z.number().int().min(1).max(65535);
 const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
 const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
@@ -160,6 +161,7 @@ const schema = z
       )
       .max(32)
       .optional(),
+    dynamic: routing.optional(),
     routes: z
       .array(
         z
@@ -265,32 +267,8 @@ const schema = z
   })
   .strict();
 
-export function numberOf(addr: string) {
-  return addr.split(".").reduce((v, n) => v * 256 + Number(n), 0);
-}
-export function dotted(n: number) {
-  return [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
-}
-export function range(cidr: string) {
-  const [ipText, prefix] = cidr.split("/");
-  const bits = Number(prefix),
-    value = numberOf(ipText),
-    size = 2 ** (32 - bits),
-    start = Math.floor(value / size) * size;
-  return {
-    bits,
-    value,
-    start,
-    end: start + size - 1,
-    valid:
-      ip.safeParse(ipText).success &&
-      ipText === dotted(value) &&
-      value >= 2 ** 24 &&
-      value < 224 * 2 ** 24 &&
-      value >>> 24 !== 127 &&
-      !ipText.startsWith("169.254."),
-  };
-}
+import { numberOf, dotted, range } from "./ipv4.js";
+export { numberOf, dotted, range };
 export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
   if (c.version === 2) return c;
   return {
@@ -349,6 +327,17 @@ export function checkPlan(c: PortsConfig): string[] {
     once(name);
     const reject = (msg: string) => errors.push(name + " · " + msg);
     if (p.interfaceName !== (p.pppoe ? "pppoe" + name.slice(4) : name)) reject("Invalid interface");
+    for (const scope of [p, ...(p.tags ?? [])]) {
+      if (!scope.relay) continue;
+      if (!(scope === p ? role === "HOTSPOT" : "service" in scope && scope.service === "GUEST") || scope.dhcp !== false)
+        reject("DHCP relay requires a guest interface with its local DHCP server off");
+      const staff = ports.find(v => v.role === "CORPORATE");
+      const subnet = staff?.subnet && range(staff.subnet);
+      if (!subnet || scope.relay.some(ip => numberOf(ip) <= subnet.start + 1 || numberOf(ip) >= subnet.end ||
+          (staff.pool && staff.dhcp !== false && numberOf(ip) >= numberOf(staff.pool.start) && numberOf(ip) <= numberOf(staff.pool.end))))
+        reject("Choose fixed DHCP relay targets on the staff network outside its address pool");
+      if (new Set(scope.relay).size !== scope.relay.length) reject("Duplicate DHCP relay target");
+    }
     if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
     if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
     if (role === "WAN" && wans.length > 1 && !p.uplink) reject("Set an address to check for each internet line");
@@ -671,6 +660,9 @@ export function checkPlan(c: PortsConfig): string[] {
     if (!t.remote && !t.theirId) fail(t.name + " · Enter their ID, because their address isn't known");
     beyond(t, fail);
     opens(t, fail);
+  }
+  if (c.dynamic && !errors.length) {
+    try { compile(c); } catch (error) { errors.push((error as Error).message); }
   }
   return errors;
 }

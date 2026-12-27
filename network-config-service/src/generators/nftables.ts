@@ -1,3 +1,4 @@
+import { paths, programs, uses, linksFor } from "../transit.js";
 import { numberOf, range } from "../plan.js";
 import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
@@ -94,6 +95,25 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop`);
     }
+  if (config.dynamic) {
+    const all=programs(config.dynamic);
+    const packets = {bgp:"tcp dport 179",ospf:"ip protocol 89",rip:"udp dport 520",eigrp:"ip protocol 88"};
+    for (const [i,{link,peer,key,port,local}] of paths(config.dynamic).entries()) {
+      if (key) {
+        lines.push('    iifname "'+config.dynamic.link+'" ip saddr '+key.endpoint+' udp dport '+port+' accept;');
+        lines.push('    udp dport '+port+' drop;');
+        lines.push('    iifname != "'+link+'" ip saddr '+peer+' drop;');
+        lines.push('    iifname != "'+link+'" ip daddr '+local+' drop;');
+      }
+      if(key && config.dynamic.bfd && all.some(row=>uses(row,i) && (row.protocol==="bgp"||row.protocol==="ospf")))
+        lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ip daddr '+local+' ip ttl 255 udp dport 3784 accept;');
+      for (const row of all) if(uses(row,i))
+        lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ' + packets[row.protocol] + ' accept;');
+    }
+    if(config.dynamic.bfd)lines.push('    iifname != "lo" udp dport { 3784, 3785, 4784 } drop;');
+    // No fallback to broad staff permissions for routing packets.
+    for(const row of all) lines.push('    iifname != "lo" '+packets[row.protocol]+' drop;');
+  }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
   // The addresses and ports of os-image/…/hotel-pair. Everything on the cable itself is encrypted.
@@ -179,8 +199,19 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const n of inside) if (n.internet) lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} accept;`);
     lines.push("    drop;", "  }", "");
   }
+  const secure=config.dynamic?.peers ? paths(config.dynamic) : [];
+  const protect=()=>{
+    if (!secure.length) return;
+    const allowed='{ '+secure.map(n=>'"'+n.link+'"').join(', ')+' }';
+    lines.push('    ip daddr 10.254.250.0/27 oifname != '+allowed+' drop;');
+    for (const row of programs(config.dynamic!)) {
+      const permitted='{ '+linksFor(row).map(n=>'"'+n.link+'"').join(', ')+' }';
+      for (const prefix of row.imports) lines.push('    ip daddr '+prefix+' oifname != '+permitted+' drop;');
+    }
+  };
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
+  protect();
   dark("iifname");
   dark("oifname");
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
@@ -229,6 +260,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       if (rule.off) continue;
       const to = inside.find((n) => n.id === rule.to);
       const target = list(rule.destinationList) ?? to?.subnet;
+      // Only an explicit LAN-to-transit policy can reach learned networks.
+      if (config.dynamic && (rule.action === "drop" || config.dynamic.forwardFrom?.includes(rule.from)) && rule.to === config.dynamic.link && !rule.destinationList && find(rule.from).role === "LAN")
+        for (const row of programs(config.dynamic)) for (const prefix of row.imports)
+          for (const path of linksFor(row)) lines.push(`    iifname "${rule.from}" oifname "${path.link}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet} ip daddr ${prefix}${portMatch(rule)} counter ${rule.action} comment "routed policy ${i}";`);
       // An internet policy covers every line.
       for (const out of to ? [to.id] : wans.map((w) => w.interfaceName))
         lines.push(
@@ -292,6 +327,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   lines.push("  chain output {");
   lines.push("    type filter hook output priority 0; policy accept;");
+  protect();
   lines.push("  }");
   lines.push("}");
   lines.push("");

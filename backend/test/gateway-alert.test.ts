@@ -31,3 +31,21 @@ it("says the hotel is still online when every line is over its limits", () => {
   expect(line({})).toMatchObject({ state: "warning", detail: expect.stringContaining("still online") });
   expect(line({ active: false }).state).toBe("down");
 });
+
+it("warns about route churn without exposing prefixes and prioritises WAN loss", () => {
+  const routingWatch = { online: true, total: 1, alerts: [{ prefix: "172.20.0.0/24" }] };
+  expect(status({ routingWatch })).toMatchObject({ state: "warning", detail: expect.stringContaining("instability") });
+  expect(status({ routingWatch }).detail).not.toContain("172.20");
+  expect(status({ routingWatch, ports: [{ portId: "port1", state: "down" }] }).state).toBe("down");
+  expect(status({ routingWatch, pending: { deadline: now + 1000 } }).state).toBe("up");
+  expect(status({ routingWatch: { online: false, total: 0 } }).detail).toContain("monitoring unavailable");
+  expect(status({ routingWatch: { online: true, total: 0 } }).state).toBe("up");
+});
+it("reports failed or unreadable BFD and incomplete routing", () => {
+  for (const bfd of ["down", "unknown"]) {
+    expect(status({ routingPeers: [{ bfd }] })).toMatchObject({ state: "warning", detail: expect.stringContaining("BFD") });
+  }
+  expect(status({routingPeers:[{bfd:"up",bfdMismatch:true}]}).detail).toContain("timer mismatch");
+  expect(status({ routing: "waiting" }).detail).toContain("routing incomplete");
+  expect(status({ routing: "learned", routingPeers: [{ bfd: "up" }] }).state).toBe("up");
+});

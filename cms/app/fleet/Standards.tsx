@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Firewall, cleanGroups, type AddressGroup } from "./Firewall";
 import { Globe2 } from "lucide-react";
 import Drawer from "../components/Drawer";
 import { Open, Panel, Pick, Table, Tick } from "../components/gateway/kit";
@@ -17,8 +18,8 @@ import { indexTree, KINDS, type Tree } from "./tree";
 /** `categories` is missing on a standard saved by an older hub. */
 type Blocked = { apps: string[]; sites: string[]; files: string[]; categories?: string[] };
 type Threats = "off" | "watch" | "block";
-type Settings = { busy: Omit<BusyWindow, "planIds">[]; threats: Threats; guests: Blocked; hotel: Blocked; countries: string[]; safeSearch: SafeSearch };
-type State = "following" | "waiting" | "problem" | "unsupported";
+type Settings = { firewall?: AddressGroup[]; busy: Omit<BusyWindow, "planIds">[]; threats: Threats; guests: Blocked; hotel: Blocked; countries: string[]; safeSearch: SafeSearch };
+type State = "following" | "stale" | "waiting" | "problem" | "unsupported";
 type Data = { standards: { unitId: string; settings: Settings; updatedBy: string; updatedAt: string }[]; counts: Record<string, Partial<Record<State, number>>>; behind: number;
   hotels: { id: string; name: string; unitId: string | null; state: State; received: string | null; problem?: string }[] };
 const ALL = "all", none = (): Blocked => ({ apps: [], sites: [], files: [] });
@@ -26,8 +27,9 @@ const EMPTY: Settings = { busy: [], threats: "off", guests: none(), hotel: none(
 const YOUTUBE = { off: "Each hotel decides", moderate: "Moderate", strict: "Strict" };
 const THREATS: Record<Threats, string> = { off: "Each hotel decides", watch: "Watch and report", block: "Block" };
 const STATE: Record<State, [label: string, style: string, why: string]> = {
+  stale: ["Stale", "status-degraded", "No current confirmation from this site. Check the last report and connectivity."],
   following: ["Follows", "status-online", ""], waiting: ["Waiting", "status-degraded", "It takes the change with its next report. Hotels that are offline catch up when they return."],
-  problem: ["Not applied", "status-offline", "Its security service isn’t answering. The hotel keeps trying."], unsupported: ["Can’t follow yet", "status-degraded", "Update this hotel, and turn on changes from the hub."],
+  problem: ["Not applied", "status-offline", "The hotel has not confirmed enforcement. Check the service version and health. It will retry."], unsupported: ["Can’t follow yet", "status-degraded", "Update this hotel, and turn on changes from the hub."],
 };
 const appName = new Map([...library.apps, ...catalog.apps].map((a) => [a.id, a.name])), kindName = new Map(library.categories.map((c) => [c.id, c.name])), fileName = new Map(catalog.files.map((f) => [f.id, f.name]));
 const names = (b: Blocked) => [...(b.categories ?? []).map((c) => kindName.get(c) ?? c), ...b.apps.map((a) => appName.get(a) ?? a), ...b.files.map((f) => fileName.get(f) ?? f), ...b.sites];
@@ -54,11 +56,14 @@ export function Standards({ tree, showHotel }: { tree: Tree | null | undefined; 
   const edit = (patch: Partial<Settings>) => { setDraft({ ...here, ...patch }); setNote(undefined); };
   const go = (id: string) => { if (draft && !confirm("Leave without saving your changes to " + name + "?")) return; setAt(id); setDraft(null); setNote(undefined); };
   const save = async (settings: Settings) => {
+    if (settings.firewall) settings = { ...settings, firewall: cleanGroups(settings.firewall) };
+    if (JSON.stringify(settings.firewall ?? []) !== JSON.stringify(saved?.settings.firewall ?? []) &&
+        !confirm(`Publish firewall changes to ${plural(reach)} under ${name}? Review addresses and service ports before continuing.`)) return;
     setBusy(true);
     try {
       await api(token!, "/api/fleet/standards/" + encodeURIComponent(at), { method: "PUT", body: { settings, seen: saved?.updatedAt ?? null } });
       setDraft(null);
-      setNote({ text: `Saved. ${plural(reach)} will follow within about a minute.` });
+      setNote({ text: `Saved for ${plural(reach)}. Check the status below for confirmation.` });
       await load();
     } catch (e) { setNote({ text: (e as Error).message, bad: true }); }
     setBusy(false);
@@ -91,6 +96,8 @@ export function Standards({ tree, showHotel }: { tree: Tree | null | undefined; 
         {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
         <BusyHours list={here.busy.map((w) => ({ ...w, planIds: [] }))} above={above.flatMap((a) => a.s.busy.map((w) => ({ from: a.from, w: { ...w, planIds: [] } })))} note="Guest plans slow down at these times, by each hotel’s own clock."
           save={async (list) => edit({ busy: list.map(({ planIds: _, ...w }) => w) })} />
+        <Firewall groups={here.firewall ?? []} inherited={above.flatMap(a => (a.s.firewall ?? []).map(group => ({from:a.from,group})))}
+          change={firewall => edit({firewall})} />
         <Panel title="Threat checks" note="The least every hotel does. A hotel can choose something stronger."><div className="cx-pad st-one">
           <Pick label="At least" value={here.threats} options={Object.entries(THREATS)} onChange={(v) => edit({ threats: v as Threats })} hint={strongest ? `${strongest.from} already asks for: ${THREATS[strongest.s.threats].toLowerCase()}.` : undefined} /></div></Panel>
         {block("guests", "Blocked for guests", "On every guest network.")}

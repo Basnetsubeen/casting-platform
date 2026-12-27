@@ -1,3 +1,5 @@
+import { RouteWatch } from "./route-watch.js";
+import { startRouting, stopRouting, inspectRouting, routingReady } from "./live-routing.js";
 import { describeChanges } from "./describe.js";
 import { leases, Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
@@ -172,7 +174,9 @@ export class Gateway {
     this.uplinks = new Uplinks(runner);
   }
   private uplinks: Uplinks;
+  private routeWatch = new RouteWatch();
   close() {
+    this.routeWatch.close();
     this.uplinks.close();
   }
   multicast = () => fs.readFile(this.options.multicastPath ?? "/run/hotel-multicast/status.json", "utf8").then((text) => readMulticast(text), () => null);
@@ -196,6 +200,7 @@ export class Gateway {
   }
   async monitor() {
     if (this.options.simulation) return;
+    await this.routeWatch.tick((event, changes) => this.record("system",event,changes));
     const previous = this.uplinks.snapshot();
     await this.uplinks.refresh(await loadPortsConfig(this.paths.portsConfigPath));
     const next = this.uplinks.snapshot();
@@ -262,6 +267,8 @@ export class Gateway {
       draft &&
       (draft.base !== base ||
         draft.plan.ports.map((p) => p.portId).join() !== config.ports.map((p) => p.portId).join());
+    const transit=config.dynamic && !this.options.simulation ?
+      await inspectRouting(config.dynamic,this.runner).catch(()=>null) : null;
     return {
       draft: draft && { ...draft, stale },
       ports,
@@ -269,6 +276,10 @@ export class Gateway {
       base,
       simulation: this.options.simulation,
       sampledAt: Date.now(),
+      routing: !config.dynamic ? "off" : this.options.simulation ? "simulation" :
+        transit?.ready ? "learned" : "waiting",
+      routingPeers:transit?.peers,
+      routingWatch:this.routeWatch.snapshot(),
       uplinks: this.uplinks.snapshot(),
       given: await this.given(live),
       joined: this.options.simulation ? [] : await joinedLinks(live),
@@ -300,7 +311,19 @@ export class Gateway {
         protected: [...new Set([...this.guests(c), ...(previous ? this.guests(previous) : [])])],
       });
   }
-  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false) {
+  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false, restoring = false) {
+    const changed = restoring || !isDeepStrictEqual(next.dynamic,old.dynamic) || !isDeepStrictEqual(next.ports,old.ports);
+    if (!this.options.simulation && (next.dynamic || old.dynamic) && changed) {
+      this.routeWatch.close();
+      await stopRouting(this.runner);
+      await this.installNetwork(next,old,firewallOnly,guestsUntouched);
+      if (next.dynamic) await startRouting(next,this.runner);
+      this.routeWatch.configure(next.dynamic);
+      return;
+    }
+    await this.installNetwork(next,old,firewallOnly,guestsUntouched);
+  }
+  private async installNetwork(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {
     // nft replaces our tables in one transaction. A rule change has no reason
     // to interrupt guest DHCP, rebuild shapers or restart the portal.
     if (firewallOnly) {
@@ -421,13 +444,14 @@ export class Gateway {
     }
     const live = await loadPortsConfig(this.paths.portsConfigPath);
     await this.protect(live);
+    if(!this.options.simulation)this.routeWatch.configure(live.dynamic);
     // A change that was undone by a restart left its own links behind. A missing key must not stop the hotel's internet.
     await this.tunnels(live).catch((error) => console.error("IPsec links could not be set up", (error as Error).message));
     await this.dial(live).catch((error) => console.error("PPPoE lines could not be started", (error as Error).message));
   }
   private async revert(p: Pending, actor: string, reason: string) {
     const current = await loadPortsConfig(this.paths.portsConfigPath);
-    await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched);
+    await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched, true);
     await this.protect(p.previous);
     await this.settle(p.previous);
     await this.record(actor, reason, [p.id]);
@@ -458,6 +482,8 @@ export class Gateway {
           (this.uplinks.snapshot().error || !this.uplinks.snapshot().links.some((l) => l.active))
         )
           return error("Wait for a healthy uplink or revert the trial.");
+        if (current.config.dynamic && !this.options.simulation && !await routingReady(current.config.dynamic,this.runner).catch(()=>false))
+          return error("Waiting for the first approved prefix and all configured peers.");
         if (pending.deadline <= Date.now()) return error("Confirmation window expired.");
         await this.protect(current.config);
         await this.record(actor, "Confirmed", [pending.id]);
@@ -483,6 +509,8 @@ export class Gateway {
     const next = action === "factory"
       ? firstBootPlan(current.config.ports.map((p) => p.portId), this.zones)
       : (plan as PortsConfig);
+    if (current.config.dynamic?.peers && next.dynamic && !next.dynamic.peers)
+      return error("Remove the authenticated profile before setting up a plaintext link.",400);
     const issues = checkPlan(next);
     if (issues.length) return error(issues.join(" · "), 400);
     const keys = next.tunnels?.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, keyless = next.tunnels?.find((t) => !keys[t.key]);
@@ -495,6 +523,8 @@ export class Gateway {
     if (spare?.paired && next.ports.find((p) => p.portId === spare.port)?.role !== "PAIR")
       return error("Remove the spare device first. Port " + spare.port!.slice(4) + " is its cable.");
     const changes = describeChanges(current.config, next);
+    if (!isDeepStrictEqual(current.config.dynamic,next.dynamic))
+      changes.push(next.dynamic ? "Dynamic routing · " + JSON.stringify(next.dynamic) : "Disable dynamic routing");
     // Never hide a difference the wording above does not know about.
     if (!changes.length && !isDeepStrictEqual(next, current.config)) changes.push("Other settings");
     if (current.legacy) changes.push("Move to the current settings format. Remote login from the internet closes, and single-network ports stop using VLAN tags");

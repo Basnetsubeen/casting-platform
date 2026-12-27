@@ -46,6 +46,7 @@ export interface VlanNetwork {
   signIn?: boolean;
   nat?: boolean;
   dhcp?: boolean;
+  relay?: string[];
 }
 
 export interface PortConfig {
@@ -77,6 +78,7 @@ export interface PortConfig {
   nat?: boolean;
   /** False hands out no addresses and keeps the range. */
   dhcp?: boolean;
+  relay?: string[];
 }
 
 /** One kind of traffic. `any` has no port. */
@@ -87,6 +89,7 @@ export interface PortsConfig {
   version?: 2;
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
+  dynamic?: import("./live-routing.js").Routing;
   routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
   /** Opened on an internet port, or on one of its extra addresses, and sent to one device inside. */
   forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string }[];

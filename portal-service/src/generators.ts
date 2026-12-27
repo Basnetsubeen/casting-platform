@@ -68,7 +68,7 @@ export function guestNetworks(ports: PortRoleEntry[]) {
   if (!guests.length) throw Error("No HOTSPOT interfaces");
   const wans = ports.filter((p) => p.role === "WAN");
   return guests.map((guest, i) => ({
-    ...guestNetFrom([guest, ...wans]),
+    ...guestNetFrom([guest, ...wans, ...ports.filter(p => p.role === "CORPORATE")]),
     ...(i ? { ifb: "ifb-" + guest.interfaceName } : {}),
     ...(wans.length > 1 ? { wanIfs: wans.map((w) => w.interfaceName) } : {}),
   }));
@@ -101,8 +101,15 @@ export function guestNetFrom(
   if ([...(dns?.servers ?? []), ...(dns?.names ?? []).map((n) => n.address)].some((ip) => intToIp(ipToInt(ip)) !== ip))
     throw Error("Invalid DNS address");
   const gatewayIp = intToIp(base + 1);
+  const staff = ports.find(p => p.role === "CORPORATE");
+  const servers = guest.relay;
+  if (servers && (guest.dhcp !== false || !staff?.subnet || !/^port[1-6]$/.test(staff.interfaceName) ||
+      !Array.isArray(servers) || !servers.length || servers.length > 2 ||
+      servers.some(ip => intToIp(ipToInt(ip)) !== ip || !inSubnet(ip, staff.subnet!))))
+    throw Error("Invalid guest DHCP relay");
   return {
     guestIf: guest.interfaceName,
+    ...(servers && { relay: { servers, via: staff!.interfaceName } }),
     ...(guest.signIn === false ? { open: true as const } : {}),
     ...(guest.dhcp === false ? { noDhcp: true as const } : {}),
     ...(guest.qos ? { qos: guest.qos } : {}),
@@ -226,6 +233,11 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
     const tag = nets.length > 1 ? net.guestIf : null;
     const match = tag ? "tag:" + tag + "," : "";
     lines.push("interface=" + net.guestIf);
+    if (net.relay) {
+      for (const server of net.relay.servers)
+        lines.push("dhcp-relay=" + net.gatewayIp + "," + server + "," + net.relay.via);
+      continue;
+    }
     if (net.noDhcp) {
       lines.push("no-dhcp-interface=" + net.guestIf);
       continue;

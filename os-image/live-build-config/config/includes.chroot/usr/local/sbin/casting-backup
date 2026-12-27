@@ -29,6 +29,7 @@ FORMAT = 1
 # Settings and keys the services keep outside the database, with the mode each is written with. Leave out what can be made or
 # downloaded again, and the hotel system's outbox, because sending it twice would charge a guest twice.
 SETTINGS = {
+    "etc/network-config-service/routing.key": 0o600,
     "etc/network-config-service/vpn.key": 0o640,
     "etc/network-config-service/tunnel-keys.json": 0o600,
     "etc/network-config-service/ports.json.versions": 0o600,

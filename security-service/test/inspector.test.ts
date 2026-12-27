@@ -657,3 +657,27 @@ describe("habits and own signatures", () => {
     await own.forgetHabits("00:11:22:33:44:55"); expect(own.habitsOf()).toEqual([]);
   });
 });
+test("renders fleet policy by zone, retries failed installs and clears on removal", async () => {
+  const standard = {firewall:[{name:"Service",addresses:["192.0.2.0/24","203.0.113.5"],rules:[
+    {zone:"guest",protocol:"tcp",port:25,action:"drop"},
+    {zone:"wan",protocol:"udp",port:5010,action:"count"},
+  ]}]};
+  fail = /nft -f .*security.nft/;
+  await inspector.setStandard(standard);
+  await inspector.idle();
+  expect(inspector.status().error).toBeTruthy();
+  fail = null;
+  await inspector.setStandard(standard);
+  await inspector.idle();
+  expect(inspector.status().error).toBeNull();
+  expect(firewall()).toContain('iifname { "port2" } fib daddr type != local ip daddr @fleet_0 meta l4proto tcp th dport 25 counter drop');
+  expect(firewall()).toContain('iifname { "port1" } ct state new ip saddr @fleet_0 meta l4proto udp ct original proto-dst 5010 counter comment');
+  const before = ran("nft -f");
+  // The runner answers with an existing table whose fleet rules are absent.
+  await inspector.tick();
+  expect(ran("nft -f")).toBeGreaterThan(before);
+  await expect(inspector.setStandard({firewall:[{...standard.firewall[0], addresses:["0.0.0.0/0"]}]})).rejects.toThrow();
+  await inspector.setStandard({});
+  await inspector.idle();
+  expect(firewall()).not.toContain("fleet_0");
+});

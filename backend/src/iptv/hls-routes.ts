@@ -36,8 +36,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (!access.ok) reply.code(403).send({ message: access.message });
     return access;
   };
-  const rulesFor = async (req: FastifyRequest, access: { phone: boolean; codeId?: string | null }) =>
-    access.phone ? channelRules(db, { phone: true, room: access.codeId ? (await app.wifi.getCode(access.codeId))?.roomNumber : null }) : tvRules(db, req);
+  const rulesFor = async (req: FastifyRequest, access: { phone: boolean; roomNumber?: string | null }) =>
+    access.phone ? channelRules(db, { phone: true, room: access.roomNumber }) : tvRules(db, req);
   // Multicast addresses are read for the playability check only; they never leave this file.
   const playable = async (query: unknown) => {
     const settings = await getIptvSettings(db);
@@ -97,14 +97,12 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const plan = channel?.isActive ? outsideLg(channel, settings) : null;
     if (!channel || !plan || !playsOutsideLg(plan.playsOn)) return reply.notFound("Channel is unavailable");
     const tv = access.phone ? null : await roomTvFor(db, req);
-    if (!access.phone && req.headers["x-room-tv"] !== undefined && (!tv?.room.isActive ||
+    if (!access.phone && req.headers["x-room-tv"] !== undefined && (!tv?.room.isActive || tv.tv.resetId ||
         (req.headers["x-room-stay"] && req.headers["x-room-stay"] !== tv.room.stayId)))
       return reply.forbidden("This TV assignment or stay has changed.");
-    const code = access.phone && access.codeId ? await app.wifi.getCode(access.codeId) : null;
-    if (access.phone && access.codeId && (!code || code.revokedAt)) return reply.forbidden(SIGN_IN);
     const viewer = tv ? { room: tv.room.roomNumber, tvId: tv.tv.id, stayId: tv.room.stayId }
-      : code?.roomNumber ? { room: code.roomNumber, codeId: code.id } : undefined;
-    const rules = access.phone ? await channelRules(db, {phone:true, room:code?.roomNumber}) : await tvRules(db, req, tv);
+      : access.phone ? { room: access.roomNumber ?? "", codeId: access.codeId ?? undefined, wifiSessionId: access.wifiSessionId } : undefined;
+    const rules = access.phone ? await channelRules(db, {phone:true, room:access.roomNumber}) : await tvRules(db, req, tv);
     if (!rules.offers(channel)) return reply.notFound("Channel is unavailable");
     if (rules.locked(channel)) return reply.code(403).send({ message: "This channel needs a PIN." });
     // A language this channel doesn't have gives its first one.
@@ -221,30 +219,28 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const piece = PIECE.exec(file);
     if (!piece && !FILE.test(file)) return reply.notFound();
     const held = tickets.check(ticket, req.ip);
-    if (!held) return reply.forbidden();
+    if (!held) {
+      const target = tickets.viewer(ticket);
+      if (target?.room) await app.isolation?.record("playback", target.room);
+      return reply.forbidden();
+    }
     // Covers delayed ticket issuance during checkout, direct room updates
     // and other API workers. Only select the binding, never guest details.
     const viewer = tickets.viewer(ticket);
     if (viewer?.tvId && !await db.roomTv.findFirst({
-      where: { id: viewer.tvId, tokenHash: { not: null }, room: { isActive: true, roomNumber: viewer.room, stayId: viewer.stayId } },
+      where: { id: viewer.tvId, resetId: null, tokenHash: { not: null }, room: { isActive: true, roomNumber: viewer.room, stayId: viewer.stayId } },
       select: { id: true },
     })) {
       tickets.drop(ticket);
       return reply.forbidden("This stay has ended.");
     }
-    if (viewer?.codeId) {
-      const code = await app.wifi.getCode(viewer.codeId);
-      if (!code || code.revokedAt || code.roomNumber !== viewer.room) {
-        tickets.drop(ticket);
-        return reply.forbidden(SIGN_IN);
-      }
-    }
     const { past } = held;
     if (past ? !(file === "index.m3u8" || (piece && Number(piece[1]) < past.to && Number(piece[1]) + Number(piece[2]) > past.from)) : !!piece) return reply.notFound();
-    if (held.phone && tickets.due(ticket, 30_000)) {
+    if (held.phone) {
       const access = await guestAccess(app, db, req.ip).catch(() => ({ ok: false as const, message: SIGN_IN }));
-      if (!access.ok || (viewer?.codeId && access.codeId !== viewer.codeId)) {
+      if (!access.ok || !access.phone || access.wifiSessionId !== viewer?.wifiSessionId || (access.codeId ?? undefined) !== viewer?.codeId || (access.roomNumber ?? "") !== viewer?.room) {
         tickets.drop(ticket);
+        if (access.ok) await app.isolation?.record("playback", viewer?.room ?? "");
         return reply.code(403).send({ message: access.ok ? SIGN_IN : access.message });
       }
       tickets.verified(ticket);
@@ -297,5 +293,5 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     }
     return false;
   }
-  return { viewers: () => tickets.viewers(), recover, catchUp };
+  return { tickets, viewers: () => tickets.viewers(), recover, catchUp };
 }

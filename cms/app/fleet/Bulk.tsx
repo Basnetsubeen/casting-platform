@@ -165,7 +165,8 @@ function RoomPicker({
     </div>
   );
 }
-function Picker({
+export function Picker({
+  routing=false,
   wireless,
   call,
   targets,
@@ -173,6 +174,7 @@ function Picker({
   pick,
   open,
 }: {
+  routing?: boolean;
   wireless: boolean;
   pick?: Target;
   open: (v?: Target) => void;
@@ -294,7 +296,7 @@ function Picker({
         </button>
       </div>
       <h3>Selected hotels, {targets.length}</h3>
-      {!targets.length && <p>{wireless ? "Wi-Fi changes apply to the whole property." : "Select a hotel to include all its active rooms or choose individual rooms."}</p>}
+      {!targets.length && <p>{routing ? "Choose up to 100 gateways." : wireless ? "Wi-Fi changes apply to the whole property." : "Select a hotel to include all its active rooms or choose individual rooms."}</p>}
       <div className="bp-list">
         {targets.map((t) => (
           <div className="bp-selected" key={t.id}>

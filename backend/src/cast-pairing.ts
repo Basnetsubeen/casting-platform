@@ -64,16 +64,26 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       const { guestSessionId, device, claim } = proof(req);
       const session = await db.castSession.findUnique({
         where: { guestSessionId, room: { tvs: { none: pendingScreen } } },
-        select: { expiresAt: true, guestDeviceId: true, status: true,
-          room: { select: { isActive: true, roomNumber: true, stayId: true, chromecastIp: true } } },
+        select: { stayId: true, wifiSessionId: true, receiver: true, expiresAt: true, guestDeviceId: true, status: true,
+          room: { select: { meeting: true, isActive: true, roomNumber: true, stayId: true, chromecastIp: true } } },
       });
       if (!session || session.status !== "ACTIVE" || session.expiresAt.getTime() <= Date.now() ||
+          session.stayId !== claim.stay || (session.receiver && session.receiver !== claim.receiver) ||
           session.guestDeviceId !== device || !session.room.isActive || session.room.stayId !== claim.stay ||
           session.room.roomNumber !== claim.roomNumber || session.room.chromecastIp !== claim.receiver)
       {
         app.experience?.cancel("cast",guestSessionId);
         app.experience?.cancel("launch",guestSessionId);
         return reply.unauthorized("Session expired or invalid");
+      }
+      if (app.isolation) {
+        const viaProxy = path.endsWith("/authorize-proxy") && !fromGuestWifi(req.ip) && options.proxySharedSecret &&
+          req.headers["x-proxy-secret"] === options.proxySharedSecret;
+        const source = viaProxy ? req.headers["x-cast-client-ip"] : req.ip;
+        if (typeof source !== "string" ||
+            !await app.isolation.binding(source, claim.roomNumber, session.room.meeting, session.wifiSessionId) ||
+            !await app.isolation.unique(claim.roomNumber, claim.receiver))
+          return reply.forbidden("This session is unavailable on this device.");
       }
       const mapping = { roomNumber: session.room.roomNumber, chromecastIp: session.room.chromecastIp };
       // New clients confirm the room mapping only after the proxy response reaches the phone.
@@ -126,7 +136,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     // Codes repeat across a large property. Never select a room by code alone.
     const room = await db.room.findFirst({
       where: { roomNumber, pairingCode, isActive: true, pairingCodeUntil: { gt: new Date() } },
-      select: { id: true, chromecastIp: true, stayId: true, pairingCodeUntil: true, tvs: pendingScreens },
+      select: { id: true, meeting: true, chromecastIp: true, stayId: true, pairingCodeUntil: true, tvs: pendingScreens },
     });
     if (!room) {
       failures.fail(req.ip);
@@ -135,10 +145,13 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     }
     if (gate && !gate.open) return reply.conflict(gate.message);
     if (room.tvs.length) return reply.conflict(turnoverMessage);
+    const binding = app.isolation ? await app.isolation.binding(req.ip, roomNumber, room.meeting) : {};
+    if (!binding || (app.isolation && !await app.isolation.unique(roomNumber, room.chromecastIp)))
+      return reply.forbidden("Confirm your room and sign in to the hotel Wi-Fi.");
     const guestSessionId = nanoid(16);
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
     // In a meeting room the session follows the event, which can still run late. The phone's own token has the usual limit.
-    await db.castSession.create({ data: { guestDeviceId, guestSessionId, roomId: room.id, stayId: room.stayId, expiresAt: gate ? gate.until : expiresAt } });
+    await db.castSession.create({ data: { ...binding, receiver: room.chromecastIp, guestDeviceId, guestSessionId, roomId: room.id, stayId: room.stayId, expiresAt: gate ? gate.until : expiresAt } });
     app.experience?.begin("cast",guestSessionId,undefined,roomNumber);
     try {
       // The proxy registration is a stateless readiness check. The two
@@ -172,7 +185,9 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
           room: { isActive: true, tvs: { none: pendingScreen }, roomNumber, stayId: room.stayId, pairingCode, pairingCodeUntil: { equals: room.pairingCodeUntil, gt: new Date() }, chromecastIp: room.chromecastIp } },
         select: { id: true },
       });
-      if (!active) {
+      if (!active || (app.isolation && (
+          !await app.isolation.unique(roomNumber, room.chromecastIp) ||
+          !await app.isolation.binding(req.ip, roomNumber, room.meeting, binding.wifiSessionId ?? null)))) {
         app.experience?.cancel("cast",guestSessionId);
         throw Error("Room changed");
       }

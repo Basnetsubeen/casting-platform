@@ -49,7 +49,7 @@ export class AlertEngine {
       }
       const o = open.get(c.key);
       if (o) actions.push({ type: "refresh", id: o.id, condition: c });
-      else if (s.present >= NEEDED) {
+      else if (s.present >= NEEDED || (c.key.startsWith("isolation:") && c.severity === "critical")) {
         const r = recent.get(c.key);
         actions.push(r ? { type: "reopen", id: r.id, condition: c } : { type: "open", condition: c, openedAt: s.firstSeen! });
       }

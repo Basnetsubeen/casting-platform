@@ -54,6 +54,14 @@ it("sends nothing until a hotel name, server, From address and recipient are sav
   }
 });
 
+it("sends an isolation incident immediately and suppresses repeated notifications", async () => {
+  const {run,add,sent} = await setup({...saved,thresholdMinutes:60});
+  add("isolation:pair", {kind:"security"});
+  await run(t0);
+  await run(t0+MIN);
+  expect(sent).toHaveLength(1);
+});
+
 it("groups alerts past the threshold into one email, once", async () => {
   const { run, add, sent } = await setup();
   for (let i = 0; i < 30; i++) add("c" + i, { openedAt: new Date(t0 + i * 1000) });

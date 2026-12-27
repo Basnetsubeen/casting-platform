@@ -20,6 +20,7 @@ import { Experience } from "./alerts/experience.js";
 import { registerMonitor } from "./alerts/monitor.js";
 import { collect } from "./alerts/checks.js";
 import { registerAlertEmail } from "./alerts/email.js";
+import { GuestIsolation } from "./guest-isolation.js";
 import { registerCastPairing } from "./cast-pairing.js";
 import { website } from "./hotel-website.js";
 import os from "node:os";
@@ -283,6 +284,8 @@ app.put(
 
 registerCastingInsights(app,prisma);
 const meetingRooms = registerMeetingCasting(app, prisma);
+const isolation = new GuestIsolation(app, prisma);
+app.decorate("isolation", isolation);
 registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber, gate: meetingRooms.gate, tell: tellAttack });
 
 app.post(
@@ -487,7 +490,7 @@ const review = registerReview(app, [
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
-const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits] = await Promise.all([collect(prisma, iptvHealth, [
+const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits, boundaries] = await Promise.all([collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
   { name: "guest-check", socket: networkConfigSocketPath, path: "/guest-check" },
@@ -499,7 +502,7 @@ const monitor = registerMonitor(app, prisma, async now => { const [snapshot, wai
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "headend-service", socket: headendService.socketPath, url: headendService.url, path: "/status" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), review.check()]); return { ...snapshot, conditions: [...snapshot.conditions, ...waits.conditions], skipped: [...snapshot.skipped, ...waits.skipped] }; }, async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
+], now), review.check(), isolation.check(hlsRoutes.tickets, now)]); return { ...snapshot, conditions: [...snapshot.conditions, ...waits.conditions, ...boundaries.conditions], skipped: [...snapshot.skipped, ...waits.skipped, ...boundaries.skipped] }; }, async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
   pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
   channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
@@ -598,7 +601,11 @@ startReporter(
     if (status !== 200) throw Error("Not available");
     return body;
   }),
-  async (rules) => (await hostSecurity.call("/standard", "PUT", rules)).status === 200,
+  async (rules) => {
+    const result = await hostSecurity.call("/standard", "PUT", rules);
+    const receipt = result.body as { firewallVersion?: number; applied?: boolean };
+    return result.status === 200 && (receipt?.firewallVersion === 1 ? receipt.applied === true : rules.firewall === undefined);
+  },
   () => { const now = trends.latest(); return now && { at: now.at, values: now.reading }; },
   async () => {
     // Thirty days barely move within a few minutes.
