@@ -1,3 +1,4 @@
+import { LoopGuard } from "./loop-guard.js";
 import { AdaptiveBfd } from "./adaptive-bfd.js";
 import { execFile } from "node:child_process";
 import { RouteWatch } from "./route-watch.js";
@@ -30,6 +31,7 @@ type Pending = { id: string; deadline: number; previous: PortsConfig; actor: str
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
+  loopGuard?: boolean;
   guestPath: string;
   vpnKeyPath?: string;
   tunnelKeysPath?: string;
@@ -174,7 +176,9 @@ export class Gateway {
     private options: GatewayOptions,
   ) {
     this.uplinks = new Uplinks(runner);
+    if (options.loopGuard && !options.simulation) this.guard = new LoopGuard(runner);
   }
+  private guard?: LoopGuard;
   private uplinks: Uplinks;
   private syncStatus: "yes" | "no" | "unknown" = "unknown";
   private lastSyncCheck = -Infinity;
@@ -221,7 +225,9 @@ export class Gateway {
     const previous = this.uplinks.snapshot();
     const live = await loadPortsConfig(this.paths.portsConfigPath);
     await this.uplinks.refresh(live);
-    if (live.dynamic?.bfdAdaptive && !(await read<Pending | null>(this.marker, null))) {
+    const pending = (this.guard || live.dynamic?.bfdAdaptive) && !!(await read<Pending | null>(this.marker, null));
+    await this.guard?.tick(live, !!pending, (event, changes) => this.record("system", event, changes));
+    if (live.dynamic?.bfdAdaptive && !pending) {
       await this.adaptive.tick(live.dynamic, this.runner, (event, changes) => this.record("system",event,changes));
     } else this.adaptive.reset();
     const next = this.uplinks.snapshot();
@@ -288,6 +294,7 @@ export class Gateway {
       draft &&
       (draft.base !== base ||
         draft.plan.ports.map((p) => p.portId).join() !== config.ports.map((p) => p.portId).join());
+    const history = (await read<Entry[]>(this.audit, [])).slice(0,30);
     const transit=config.dynamic && !this.options.simulation ?
       await inspectRouting(config.dynamic,this.runner).catch(()=>null) : null;
     return {
@@ -299,6 +306,12 @@ export class Gateway {
       sampledAt: Date.now(),
       routing: !config.dynamic ? "off" : this.options.simulation ? "simulation" :
         transit?.ready ? "learned" : "waiting",
+      loopGuard: this.guard && {
+        ...this.guard.snapshot(),
+        // The staff monitor polls less often than the gateway. Preserve short incidents.
+        restored: history.filter(e=>e.actor==="system" && e.event==="Port restored")
+          .map(e=>({port:e.changes[0],peer:e.changes[1],at:e.time})),
+      },
       timeSynchronized: this.options.simulation || performance.now()-this.lastSyncCheck > 60000 ? "unknown" : this.syncStatus,
       routingPeers:transit?.peers,
       routingWatch:this.routeWatch.snapshot(),
@@ -310,7 +323,7 @@ export class Gateway {
         : !p && !this.options.simulation && config.ports.some((v) => v.role === "PAIR") ? { pair: { role: "unknown", problem: "The spare device service does not answer." } } : {})),
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
-      history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
+      history,
     };
   }
   /** Same order as portal-service reads them, which confirms the list when it is ready. */
@@ -563,6 +576,8 @@ export class Gateway {
       return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };
     }
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
+    if (this.guard && !(await this.guard.validateChange(next)))
+      return error("Resolve cable isolation before reassigning an isolated port.");
     // Record the scope before any side effects. A full installation may fail
     // before the new ports file is written, so never infer scope during recovery.
     // The guest DNS learns the addresses of these names, so it has to read a new list.

@@ -302,3 +302,53 @@ it("a failing guest network raises one alert, and a test that couldn’t run rai
     expect(t.signals(now)?.services.some(s => s.id === "guest-check")).toBe(false);
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+it("raises a separate cable incident during a WAN outage and preserves it when the gateway stops answering", async () => {
+  const now = Date.now();
+  let connected = true;
+  const server = createServer((_req, res) => {
+    if (!connected) {
+      res.writeHead(503).end();
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        simulation: false,
+        pending: null,
+        ports: [{ portId: "port1", state: "down" }],
+        config: {
+          ports: [
+            { portId: "port1", role: "WAN" },
+            { portId: "port2", role: "HOTSPOT" },
+          ],
+        },
+        loopGuard: {
+          phase: "live",
+          sampledAt: now,
+          checked: ["port1", "port2"],
+          rows: [{ port: "port2", peer: "port1", status: "isolated" }],
+        },
+      }),
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const db = {
+      iptvChannel: { findMany: async () => [] },
+      roomTablet: { count: async () => 0 },
+      roomTv: { findMany: async () => [] },
+      alert: { findFirst: async () => null },
+    } as unknown as PrismaClient;
+    const inspect = () => collect(db, noHealth, [{ name: "network-config-service", url, path: "/gateway" }], now);
+    const sample = await inspect();
+    expect(sample.services[0].state).toBe("down");
+    expect(sample.cableImpact?.cast?.key).toBe("cable:pair:port1:port2");
+    expect(sample.conditions.map((c) => c.key)).toContain("cable:pair:port1:port2");
+    connected = false;
+    expect((await inspect()).skipped).toContain("cable:");
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

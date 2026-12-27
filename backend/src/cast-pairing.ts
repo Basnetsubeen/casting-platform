@@ -204,6 +204,6 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
     app.experience?.begin("launch",guestSessionId,undefined,roomNumber);
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
-      proxyToken, roomNumber, discoveryReceipt: parsed.data.discoveryReceipt, recovery: app.experience?.canRetry(), chromecastIp: room.chromecastIp, expiresAt, websiteUrl: await hotelWebsite(db) });
+      proxyToken, roomNumber, discoveryReceipt: parsed.data.discoveryReceipt, recovery: app.experience?.canRetry("cast"), chromecastIp: room.chromecastIp, expiresAt, websiteUrl: await hotelWebsite(db) });
   });
 }

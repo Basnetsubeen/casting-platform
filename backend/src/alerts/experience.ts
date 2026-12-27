@@ -64,8 +64,13 @@ class Track {
   cursor = 0;
   reading = 0;
   retryAfter = 0;
+  retryFailures = 0;
   busy = false;
   record(at: number, result: Point["result"], ms = 0, evidence?: Evidence) {
+    if (result==="ok" || result==="restored") {
+      if (this.retryFailures>1) this.retryAfter=Math.min(this.retryAfter,at+30000);
+      this.retryFailures=0;
+    }
     this.points[this.cursor] = { at, result, ms, room: evidence?.room, retried: evidence?.retried };
     this.cursor = (this.cursor + 1) % 12000;
     // Count outcomes at completion. Replaying the rolling window on each
@@ -128,7 +133,11 @@ export class Experience {
       events: sample.events.map((e) => ({ ...e, room: e.room ? (labels.get(e.room) ?? null) : null })),
     };
   }
-  canRetry() {return this.allowed();}
+  canRetry(id?: Operation) {
+    if (!this.allowed()) return false;
+    const track=id && this.tracks.get(id);
+    return !track || track.retryFailures<2 || this.clock()>=track.retryAfter;
+  }
   markRetried(id: Operation, key: string) {
     const entry = this.tracks.get(id)?.pending.get(this.key(key));
     if (entry) entry.retried = true;
@@ -241,6 +250,11 @@ export class Experience {
       return false;
     } finally {
       track.busy = false;
+      // Repeated receiver or player errors should not amplify an upstream outage.
+      if (!ok && (id==="cast" || id==="iptv")) {
+        track.retryFailures=Math.min(5,track.retryFailures+1);
+        track.retryAfter=this.clock()+Math.min(300000,30000*2**(track.retryFailures-1));
+      }
       this.events.unshift({
         at: Math.floor(this.clock() / 1000),
         name: paths[id][0] + " · service retry",
@@ -321,7 +335,11 @@ export class Experience {
               ? local
               : undefined;
       const coverage = id === "room" ? devices : undefined;
-      const advice =
+      const cable=snapshot.cableImpact?.[id];
+      const cooldown=t.retryFailures>=2 && t.retryAfter>now;
+      const guidance=(cable ? cable.title+". "+cable.detail+" " : "")+
+        (cooldown ? "Repeated retries failed. Next automatic retry eligible in "+Math.ceil((t.retryAfter-now)/1000)+" s. " : "");
+      const advice = guidance + (
         coverage && !coverage.configured
           ? "Connect a room controller and map its devices to enable state checks."
           : (coverage
@@ -335,7 +353,7 @@ export class Experience {
               : local?.state === "unknown"
                 ? local.detail + ". "
                 : "") +
-            guide;
+            guide);
       if (!total && !issue) snapshot.skipped.push(key);
       else (snapshot.readings ??= new Map()).set(key, reading);
       if (issue) {
@@ -357,7 +375,7 @@ export class Experience {
       if (issue) status = issue;
       else if (coverage && !coverage.configured) status = "Not configured";
       else if (coverage?.unavailable) status = "Check devices";
-      else if (cause) status = "Check dependency";
+      else if (cause || cable) status = "Check dependency";
       else if (failed) status = "Failures observed";
       else if (retried > restored) status = "Retry failed";
       else if (local?.state === "unknown") status = "Service unverified";

@@ -60,6 +60,12 @@ export type Plan = {
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
 };
 export type State = {
+  loopGuard?: {
+    phase: "starting" | "live" | "error" | "stale";
+    sampledAt: number;
+    checked: string[];
+    rows: {port: string; peer: string; status: "isolated" | "checking" | "protected" | "failed"; clean: number}[];
+  };
   timeSynchronized?: "yes" | "no" | "unknown";
   routingWatch?: { online: boolean; total: number; alerts: { protocol: string; prefix: string; changes: number; last: number; withdrawn: boolean }[] };
   routingPeers?:{protocol?:string;bfd?:"up"|"down"|"unknown";bfdDetectMs?:number;bfdMismatch?:boolean;endpoint:string;authenticated:boolean;active:boolean;established?:boolean}[];

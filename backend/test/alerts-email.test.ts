@@ -54,9 +54,9 @@ it("sends nothing until a hotel name, server, From address and recipient are sav
   }
 });
 
-it("sends an isolation incident immediately and suppresses repeated notifications", async () => {
+it.each(["isolation:pair","cable:pair:port2:port6"])("sends %s immediately and suppresses repeated notifications", async (key) => {
   const {run,add,sent} = await setup({...saved,thresholdMinutes:60});
-  add("isolation:pair", {kind:"security"});
+  add(key, {kind:"security"});
   await run(t0);
   await run(t0+MIN);
   expect(sent).toHaveLength(1);

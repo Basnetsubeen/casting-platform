@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 disk=${1:?supply absolute test disk directory}
 mode=${2:-standard}
-[[ "$mode" == clock || "$mode" == standard || "$mode" == authenticated || "$mode" == concurrent || "$mode" == bfd || "$mode" == bfd-adaptive || "$mode" == bfd-rapid || "$mode" == loaded || "$mode" == adaptive || "$mode" == rapid || "$mode" == interior ]] || exit 2
+[[ "$mode" == loop || "$mode" == clock || "$mode" == standard || "$mode" == authenticated || "$mode" == concurrent || "$mode" == bfd || "$mode" == bfd-adaptive || "$mode" == bfd-rapid || "$mode" == loaded || "$mode" == adaptive || "$mode" == rapid || "$mode" == interior ]] || exit 2
 printf '%s' "$mode" > "$disk/mode"
 node_modules/.bin/tsc
 # Bundle only the runtime code used by the three guests.

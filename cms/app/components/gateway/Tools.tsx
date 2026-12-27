@@ -9,6 +9,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import GatewayTools from "../GatewayTools";
 import s from "../gateway.module.css";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
+import CableHealth from "./CableHealth";
 import LiveMap from "./LiveMap";
 import { Panel, Table, WithPlan } from "./kit";
 
@@ -21,7 +22,7 @@ export function NetworkMap() {
   const router = useRouter();
   const { state } = useGateway();
   const live = useLive(4000);
-  return <WithPlan>{() => <><LiveMap plan={(live.current ?? state!).config} live={live.current ?? state!} stale={live.stale} /><div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div></>}</WithPlan>;
+  return <WithPlan>{() => <><CableHealth current={live.current ?? state!} stale={live.stale} /><LiveMap plan={(live.current ?? state!).config} live={live.current ?? state!} stale={live.stale} /><div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div></>}</WithPlan>;
 }
 /** Management → Test and capture. Nothing here changes the network. */
 export function Tools() {
@@ -152,6 +153,12 @@ function Topology({ current, previous, stale, open }: { current: State; previous
       if (current.simulation) return "Simulation";
       if (!port?.present) return "Absent";
       if (port.state !== "up") return port.state;
+      const issue = current.loopGuard?.rows.find(r => r.port === p.portId || r.peer === p.portId);
+      if (issue) {
+        if (current.loopGuard?.phase !== "live" || issue.status === "failed") return "Check cable";
+        if (issue.status === "protected" || issue.peer === p.portId) return "Loop detected";
+        return issue.status === "checking" ? "Verifying" : "Isolated";
+      }
       if (!p.uplink) return "Up";
       if (current.uplinks?.error) return "Route error";
       if (!link || age > 10000) return "Awaiting check";

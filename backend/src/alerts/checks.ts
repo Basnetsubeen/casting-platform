@@ -1,4 +1,4 @@
-import { gateway, gatewayStatus } from "./gateway.js";
+import { gateway, gatewayStatus, cableAlerts } from "./gateway.js";
 import { ruleProblem, ruleAdvice } from "./inspection.js";
 import { securitySample, securityFindings } from "./security.js";
 import { resources, type Resources } from "./quality.js";
@@ -31,6 +31,7 @@ export type Reading = { id: string; name: string; state: "up" | "down" | "unknow
 export type FeedCounts = { primary: number; standbyLost: number; backup: number; down: number; unchecked: number };
 export type Snapshot = CheckResult & {
   resources?: Resources; hostAt?:number;
+  cableImpact?: ReturnType<typeof cableAlerts>["impact"];
   feeds?: FeedCounts;
   services: Reading[]; recovery: "paused" | "active" | "unavailable" | "observe";
   events: { at: number; name: string; action: string }[];
@@ -92,8 +93,9 @@ const checks: Record<string, z.ZodTypeAny> = {
 const GUEST_TESTS: Record<string, string> = { address: "getting an address", names: "finding websites", page: "the sign-in page", closed: "internet without signing in", internet: "the internet", staff: "staff pages open to guests", space: "few free addresses" };
 const NOT_TESTED = "No guest network could be tested";
 
-type Poll = { required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };
-async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll): Promise<Reading> {
+type Poll = { cable?:ReturnType<typeof cableAlerts>; required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };
+async function inspect(e: Endpoint, poll: Poll): Promise<Reading> {
+  const {required, now, observations, lineup}=poll;
   const started = performance.now();
   const row = (state: Reading["state"], detail: string): Reading => ({ id: e.name, name: labels[e.name], state, detail });
   // The gateway controller answers for the pretend guest, and raises its own alert when it stops.
@@ -109,6 +111,7 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
     if (!parsed.success) return fault("Invalid service response");
     if (e.name === "network-config-service") {
       const received = now + Math.ceil(performance.now() - started);
+      poll.cable=cableAlerts(parsed.data as z.infer<typeof gateway>,received);
       const status = gatewayStatus(parsed.data as z.infer<typeof gateway>, received);
       if (status.observation) observations.set("service:" + e.name, status.observation);
       return row(status.state, status.detail);
@@ -266,7 +269,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   const observations = new Map<string,string>();
   // Materialise the Prisma promise once for both streaming and signal checks.
   const lineup = Promise.resolve(db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }));
-  const poll = { required, now, observations, lineup };
+  const poll:Poll = { required, now, observations, lineup };
   const [host, services, channels, quiet, paired, unseen, tvs, tvAlert, backups, security] = await Promise.all([
     required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, poll))), lineup,
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
@@ -279,6 +282,11 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   ]);
   const signal = channelChecks(channels, health, observations);
   const { conditions, skipped } = signal;
+  if (poll.cable) {
+    conditions.push(...poll.cable.conditions);
+    skipped.push(...poll.cable.skipped);
+    for(const [key,value] of poll.cable.readings??[]) observations.set(key,value);
+  } else skipped.push("cable:");
   const activity = securityFindings(security);
   conditions.push(...activity.conditions);
   skipped.push(...activity.skipped);
@@ -369,6 +377,7 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   services.push({ id: "feeds", name: "TV and radio feeds",
     state: !channels.length ? "unknown" : feedProblems.some(c => c.severity === "critical") ? "down" : feedProblems.length ? "warning" : "up",
     detail: !channels.length ? "No published channels" : feedProblems.length ? feedProblems[0].detail : channels.length + " channels checked" });
-  return { ...signal, services, resources:host?.resources, hostAt:host?.at, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
-    events: (host?.events ?? []).filter(e => Object.hasOwn(labels, e.name)).map(e => ({ ...e, name: labels[e.name] })) };
+  return { ...signal, services, cableImpact:poll.cable?.impact, resources:host?.resources, hostAt:host?.at, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
+    events: [...(poll.cable?.events ?? []), ...(host?.events ?? []).filter(e => Object.hasOwn(labels, e.name))
+      .map(e => ({ ...e, name: labels[e.name] }))].sort((a,b)=>b.at-a.at).slice(0,100) };
 }

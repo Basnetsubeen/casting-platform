@@ -37,7 +37,7 @@ runner.run = async (cmd, args, timeoutMs) => {
   }
 };
 await applyPortsConfig(base, zones, runner, paths, "firewall");
-const options = { simulation: false, guestPath: "/tmp/guest.json", timeoutMs: 120000 };
+const options = { loopGuard: run("cat mode") === "loop", simulation: false, guestPath: "/tmp/guest.json", timeoutMs: 120000 };
 const gw = new Gateway(paths, zones, runner, options);
 process.env.FLEET_ROUTING_ENABLED = "1";
 const send = async (cmd) => {
@@ -62,6 +62,13 @@ const change = async (action, plan) => {
   assert.equal(res.state, "completed", res.outcome);
 };
 const mode = run("cat mode");
+if (mode === "loop") {
+  const { exercise } = await import("./loop.mjs");
+  await exercise(gw, base, paths, zones, runner, options, run);
+  console.log("LAB PASS");
+  await sleep(250);
+  process.exit(0);
+}
 if (mode === "clock") {
   const expectClock = async (value, attempts) => {
     for (let i = 0; i < attempts; i++) {

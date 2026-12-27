@@ -193,12 +193,24 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
     } catch { setMessage("Could not change browser notifications."); }
   }
   const stale = error || report?.stale;
+  const attention = report?.open.filter(i => !i.ackAt).length ?? 0;
+  const urgent = report?.open.filter(i => i.severity === "critical").length ?? 0;
+  const online = report?.services.filter(item => item.state==="up").length ?? 0;
+  function showIncidents(criticalOnly:boolean) {
+    setSection("Open");
+    setSearch("");
+    setCritical(criticalOnly);
+  }
   const incidents = ((section === "Open" ? report?.open : report?.history) ?? []).filter(i =>
     (!critical || i.severity==="critical") && [i.title,i.detail,i.ackBy].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   return <section className={styles.monitor}>
     <header>
       <div>
-        <p>{report?.checkedAt ? "Last check " + format(report.checkedAt) : "Waiting for a reading"}, Every 30 seconds</p>
+        <small>PROPERTY HEALTH</small>
+        <h2 className={styles.headline}>{stale ? "Waiting for a fresh reading" : !report ? "Checking services" :
+          urgent ? urgent + (urgent === 1 ? " critical incident" : " critical incidents") :
+          report.open.length ? report.open.length + (report.open.length===1?" open incident":" open incidents") : "No open incidents"}</h2>
+        <p>{report?.checkedAt ? "Checked " + format(report.checkedAt) : "Waiting for a reading"} · Every 30 seconds</p>
       </div>
       <div className={styles.controls}>
         <button onClick={toggle} aria-pressed={notify}><Bell size={16}/> Browser alerts {notify ? "on" : "off"}</button>
@@ -208,8 +220,16 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
     {stale && <p className={styles.notice} role="alert">Checks are delayed. Previous readings may be out of date.</p>}
     {message && <p role="status">{message}</p>}
     {report && <>
-      <div className={styles.strip}><Activity size={20}/><strong>{stale ? "Recovery status unknown" : modes[report.recovery]}</strong>
-        <span>{report.open.filter(i => !i.ackAt).length} awaiting staff</span>
+      <div className={styles.summary}>
+        <div>
+          <strong>{stale ? "—" : online} / {report.services.length}</strong>Services online
+          <div aria-hidden className={styles.meter}>{report.services.map(item=><i key={item.id} data-state={stale?"unknown":item.state}/>)}</div>
+        </div>
+        <button onClick={()=>showIncidents(false)}><strong>{attention}</strong>Awaiting staff <ArrowRight size={16}/></button>
+        <button data-alarm={!!urgent} onClick={()=>showIncidents(true)}><strong>{urgent}</strong>Critical <ArrowRight size={16}/></button>
+        {can("network.manage") && <Link href="/network#cables"><Activity size={19}/>Cable protection <ArrowRight size={16}/></Link>}
+      </div>
+      <div className={styles.strip}><strong>{stale ? "Recovery status unknown" : modes[report.recovery]}</strong>
         <span>{stale ? report.services.length : report.services.filter(s => s.state === "unknown").length} unverified</span>
       </div>
       <nav aria-label="Monitor sections">{["Open", "Resolved", "Recovery log"].map(label =>
