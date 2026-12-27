@@ -3,9 +3,9 @@ export NO_COLOR=1
 if [ -c /dev/hvc0 ]; then exec >/dev/hvc0 2>&1; fi
 mode=$(cat mode)
 rapid=false
-if [ "$mode" = rapid ] || [ "$mode" = bfd-rapid ]; then rapid=true; fi
+if [ "$mode" = adaptive ] || [ "$mode" = rapid ] || [ "$mode" = bfd-rapid ] || [ "$mode" = bfd-adaptive ]; then rapid=true; fi
 stress=false
-if [ "$mode" = rapid ] || [ "$mode" = loaded ]; then stress=true; fi
+if [ "$mode" = adaptive ] || [ "$mode" = rapid ] || [ "$mode" = loaded ]; then stress=true; fi
 trap 'echo LAB failure; ip route; journalctl --no-pager -n 40 -u "aurora-route@*"' ERR
 cp aurora-route@.service /etc/systemd/system/
 systemctl daemon-reload
@@ -145,7 +145,7 @@ BFD
       nice -n 19 sha256sum /dev/zero >/dev/null &
     fi
   fi
-  if [ "$mode" = bfd ] || [ "$mode" = bfd-rapid ]; then
+  if [ "$mode" = bfd ] || [ "$mode" = bfd-rapid ] || [ "$mode" = bfd-adaptive ]; then
     while true; do sleep 3; vtysh -c "show bfd peers json" -c "show bgp ipv4 unicast"; done
   fi
   if [ "$(cat mode)" = concurrent ] && [ "$role" = peer ]; then
@@ -165,6 +165,24 @@ ip link add port4 type bridge
 for dev in eth0 eth1; do ip link set "$dev" master port4; ip link set "$dev" up; done
 ip link set port4 up
 ip addr add 10.20.0.1/24 dev port4
+if [ -f impaired ] || [ "$mode" = clock ]; then
+  ip link add port3 type veth peer name port6
+  ip link set port3 up
+  ip link set port6 up
+  result=$(python3 aurora-port-check port3 port6) || [ "$?" = 1 ]
+  echo "$result" | grep 'Unexpected two-way link'
+  echo LAB reciprocal patch cable detected
+  ip link del port3
+  for n in 3 6; do
+    ip link add port$n type veth peer name isolated$n
+    ip link set isolated$n up
+    ip link set port$n up
+  done
+  python3 aurora-port-check port3 port6
+  echo LAB separate ports passed
+  ip link del port3
+  ip link del port6
+fi
 for n in 3 6; do ip link add port$n type dummy; ip link set port$n up; done
 sysctl -w net.ipv4.ip_forward=1
 client() {
@@ -187,4 +205,13 @@ client outside port1 192.0.2
 client inside port5 10.10.40
 ip addr add 192.0.2.3/24 dev port1
 ip addr add 192.0.2.4/24 dev port1
+if [ "$mode" = clock ]; then
+  grep -qw 'role=edge' /proc/cmdline
+  install -m 755 systemd-timesyncd /lib/systemd/
+  install -m 644 systemd-timesyncd.service /lib/systemd/system/
+  systemd-sysusers "$PWD/systemd-timesync.conf"
+  printf '[Time]\nNTP=192.0.2.2\nFallbackNTP=\n' >/etc/systemd/timesyncd.conf
+  systemctl daemon-reload
+  ip netns exec outside node clock.mjs &
+fi
 node --no-opt probe.mjs

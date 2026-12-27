@@ -1,3 +1,4 @@
+import { allowedTimers } from "./adaptive-bfd.js";
 import { z } from "zod";
 import { promises as fs } from "node:fs";
 import type { CommandRunner } from "./apply.js";
@@ -120,7 +121,7 @@ export async function startRouting(c: PortsConfig, r: CommandRunner) {
   }
   for (const [name, text] of [
     ["zebra", zebra],
-    ...(profile.bfd ? [["bfdd", bfdProfile(profile.bfdIntervalMs)]] : []),
+    ...(profile.bfd ? [["bfdd", bfdProfile(profile)]] : []),
     ...files.map((f) => [f.protocol + "d", f.config]),
   ]) {
     const file = dir + "/" + name + ".conf";
@@ -244,7 +245,12 @@ async function inspectProtocol(p: Routing, r: CommandRunner, sessions: string[],
     const detectMs = valid ? Math.max(timers[0], timers[1]) * timers[2] : undefined;
     // A rapid trial with a slow or unverified peer must not be committed.
     const mismatch =
-      p.bfdIntervalMs === 100 && status === "up" && (!valid || timers.some((v, i) => v !== (i % 3 === 2 ? 3 : 100)));
+      p.bfdIntervalMs === 100 &&
+      status === "up" &&
+      (!valid ||
+        !allowedTimers(timers[0], timers[3], timers[5]) ||
+        !allowedTimers(timers[1], timers[4], timers[2]) ||
+        (!p.bfdAdaptive && (timers[0] !== 100 || timers[1] !== 100)));
     return {
       protocol: p.protocol,
       endpoint: n.key!.endpoint,

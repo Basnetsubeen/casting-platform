@@ -107,6 +107,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       }
       if(key && config.dynamic.bfd && all.some(row=>uses(row,i) && (row.protocol==="bgp"||row.protocol==="ospf")))
         lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ip daddr '+local+' ip ttl 255 udp dport 3784 accept;');
+      if (key && config.dynamic.bfdAdaptive && all.some(row => uses(row,i) && (row.protocol === "bgp" || row.protocol === "ospf")))
+        lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ip daddr ' + local + ' icmp type echo-request limit rate 10/second accept;');
       for (const row of all) if(uses(row,i))
         lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ' + packets[row.protocol] + ' accept;');
     }

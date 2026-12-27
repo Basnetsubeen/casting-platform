@@ -27,9 +27,9 @@ base.forwards = [
 ];
 const runner = new SystemCommandRunner();
 const invoke = runner.run.bind(runner);
-runner.run = async (cmd, args) => {
+runner.run = async (cmd, args, timeoutMs) => {
   try {
-    return await invoke(cmd, args);
+    return await invoke(cmd, args, timeoutMs);
   } catch (error) {
     if (!["vtysh", "systemctl"].includes(cmd) || args[0] === "start")
       console.log("LAB command failed", cmd, args, error.message);
@@ -62,7 +62,31 @@ const change = async (action, plan) => {
   assert.equal(res.state, "completed", res.outcome);
 };
 const mode = run("cat mode");
-const loaded = mode === "rapid" || mode === "loaded";
+if (mode === "clock") {
+  const expectClock = async (value, attempts) => {
+    for (let i = 0; i < attempts; i++) {
+      await gw.monitor();
+      await sleep(1000);
+      if ((await gw.state()).timeSynchronized === value) {
+        console.log("LAB clock synchronized", value);
+        return;
+      }
+    }
+    console.log(run("journalctl -u systemd-timesyncd -n 12 --no-pager"));
+    throw Error("Missing clock transition to " + value);
+  };
+  await expectClock("no", 4);
+  run("systemctl start systemd-timesyncd");
+  await expectClock("yes", 65);
+  const journal = run("journalctl --no-pager -u systemd-timesyncd -n 16");
+  console.log(journal);
+  assert.match(journal, /(?:[Ss]ynchroniz|[Cc]ontact)[^\n]*192\.0\.2\.2/);
+  gw.close();
+  console.log("LAB PASS");
+  await sleep(250);
+  process.exit(0);
+}
+const loaded = mode === "adaptive" || mode === "rapid" || mode === "loaded";
 const revised = { ...base, forwards: [{ ...base.forwards[0], port: 8087 }] };
 if (!loaded) {
   run(
@@ -101,7 +125,8 @@ const peers = ["peer", "backup"].map((role, i) => ({
   endpoint: "10.20.0." + (i + 2),
   publicKey: run("cat " + role + ".publicKey"),
 }));
-const bfd = loaded || mode === "bfd" || mode === "bfd-rapid";
+const adaptive = mode === "adaptive" || mode === "bfd-adaptive";
+const bfd = adaptive || loaded || mode === "bfd" || mode === "bfd-rapid";
 const concurrent = bfd || run("cat mode") === "concurrent";
 const extra = [
   { protocol: "ospf", area: "0.0.0.0", slots: [2], imports: ["172.22.0.0/24", "172.23.0.0/24"] },
@@ -169,7 +194,8 @@ const secure = {
   dynamic: {
     ...(concurrent ? { fast: true, additional: extra } : {}),
     ...(bfd ? { bfd: true } : {}),
-    ...(mode === "rapid" || mode === "bfd-rapid" ? { bfdIntervalMs: 100 } : {}),
+    ...(adaptive ? { bfdAdaptive: true } : {}),
+    ...(adaptive || mode === "rapid" || mode === "bfd-rapid" ? { bfdIntervalMs: 100 } : {}),
     protocol: "bgp",
     peer: peers[0].endpoint,
     peers,
@@ -291,7 +317,17 @@ if (bfd) {
   assert.deepEqual(exported.destinations.find((d) => d.protocol === "bgp").peers, [1]);
   assert.deepEqual(check(separate, "ospf", "172.23.0.0/24", []).destinations[0].peers, []);
   await change("apply", { ...secure, dynamic: separate });
-  await sleep(12000);
+  if (adaptive) {
+    run("tc qdisc replace dev " + cable + " root netem delay 95ms");
+    for (let i = 0; i < 12; i++) {
+      await gw.monitor();
+      await sleep(1000);
+    }
+    run("tc qdisc del dev " + cable + " root");
+    assert.ok((await gw.state()).pending);
+    assert.ok(!(await gw.state()).history.some((row) => row.event.startsWith("BFD timer")));
+    console.log("LAB adaptive timers frozen during unconfirmed impaired trial");
+  } else await sleep(12000);
   const bfdPeers = JSON.parse(run("vtysh -c 'show bfd peers json'"));
   const expected = secure.dynamic.bfdIntervalMs ?? 200;
   assert.equal(bfdPeers.length, 2);
@@ -323,6 +359,14 @@ if (bfd) {
   await change("revert");
   await waitFor("aur-r1");
   await verifyAll(5);
+  if (adaptive) {
+    const reverted = await gw.state();
+    assert.equal(reverted.config.dynamic.bfdAdaptive, true);
+    assert.equal(reverted.config.dynamic.bfdIntervalMs, 100);
+    assert.equal(reverted.pending, null);
+    assert.ok(reverted.routingPeers.filter((row) => row.bfd).every((row) => row.bfdDetectMs === 300));
+    console.log("LAB confirmed adaptive policy and rapid timers restored");
+  }
   assert.equal((await gw.state()).routingWatch.total, 0);
   console.log("LAB reverted authenticated sessions, no stale alarms");
   console.log("LAB PASS");

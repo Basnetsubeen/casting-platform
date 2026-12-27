@@ -46,7 +46,7 @@ export type Plan = {
   addressLists?: { name: string; entries: string[] }[];
   dynamic?: {
     protocol: string; link: string; peer: string; imports: string[];
-    slots?: number[]; fast?: boolean; bfd?: boolean; bfdIntervalMs?: 100 | 200;
+    slots?: number[]; fast?: boolean; bfd?: boolean; bfdAdaptive?: boolean; bfdIntervalMs?: 100 | 200;
     additional?: {
       protocol: string; slots?: number[]; imports: string[];
       local?: number; remote?: number; area?: string; exports?: string[];
@@ -60,6 +60,7 @@ export type Plan = {
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
 };
 export type State = {
+  timeSynchronized?: "yes" | "no" | "unknown";
   routingWatch?: { online: boolean; total: number; alerts: { protocol: string; prefix: string; changes: number; last: number; withdrawn: boolean }[] };
   routingPeers?:{protocol?:string;bfd?:"up"|"down"|"unknown";bfdDetectMs?:number;bfdMismatch?:boolean;endpoint:string;authenticated:boolean;active:boolean;established?:boolean}[];
   routing?: "off"|"simulation"|"waiting"|"learned";

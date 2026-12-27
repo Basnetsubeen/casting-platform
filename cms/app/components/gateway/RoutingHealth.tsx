@@ -32,7 +32,9 @@ export function RoutingHealth({ state }: { state?: Pick<State, "routingWatch" | 
           · {p.authenticated ? "Authenticated" : "No recent handshake"}
           {p.bfd && <strong> · BFD {p.bfd}</strong>}
           {p.bfdDetectMs && <> · Detection timer {p.bfdDetectMs} ms</>}
-          {p.bfdMismatch && <strong role="alert"> · Check both routers for 100 ms intervals and multiplier 3</strong>}
+          {p.bfdMismatch && (
+            <strong role="alert"> · Check both routers against the selected BFD intervals and multipliers</strong>
+          )}
           {p.established === undefined ? "" : p.established ? " · Adjacency ready" : " · Waiting for routing updates"}
           {p.active ? " · First prefix in use" : ""}
         </p>

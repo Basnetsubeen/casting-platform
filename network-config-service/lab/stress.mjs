@@ -44,6 +44,32 @@ export async function stress({ run, cable, gw, interval }) {
     seen[role] = { sent: Number(sent), at: last };
   });
   const ping = setInterval(() => probe.send(String(now()), 9401, "172.20.0.1"), 20);
+  const impaired = existsSync("impaired");
+  const bulk = createSocket("udp4");
+  const received = { peer: 0, backup: 0 };
+  bulk.on("message", (data) => {
+    const [name, bytes] = data.toString().split(":");
+    if (Object.hasOwn(received, name)) received[name] = Math.max(received[name], Number(bytes));
+  });
+  let pump, monitor, monitorError, tick;
+  const adaptive = readFileSync("mode", "utf8").trim() === "adaptive";
+  const check = async (ms) => {
+    const rows = JSON.parse((await exec("vtysh", ["-c", "show bfd peers json"])).stdout);
+    console.log(
+      "LAB per-path timers",
+      rows.map((s) => [s.interface, s.status, s["receive-interval"], s["transmit-interval"]]),
+    );
+    for (const [link, target] of [
+      ["aur-r1", ms],
+      ["aur-r2", 100],
+    ]) {
+      const s = rows.find((s) => s.interface === link);
+      assert.equal(s.status, "up");
+      assert.equal(s["receive-interval"], target);
+      assert.equal(s["transmit-interval"], target);
+      assert.equal(s["detect-multiplier"], target === 200 ? 4 : 3);
+    }
+  };
   const sessions = () => JSON.parse(run("vtysh -c 'show bfd peers json'"));
   try {
     assert.equal(
@@ -66,8 +92,65 @@ export async function stress({ run, cable, gw, interval }) {
       if (peak) start("sha256sum", ["/dev/zero"], "ignore");
       else start("nice", ["-n", "19", "sha256sum", "/dev/zero"], "ignore");
     }
-    await sleep(5500);
+    if (impaired) {
+      console.log(
+        "LAB utilities",
+        run("command -v ping; command -v tc; timedatectl show -p NTPSynchronized || true"),
+      );
+      const payload = Buffer.alloc(1200, 3);
+      pump = setInterval(() => {
+        for (let i = 0; i < 16; i++) bulk.send(payload, 9402, "172.20.0.1");
+      }, 3);
+      await exec("tc", ["qdisc", "replace", "dev", cable, "root", "netem", "delay", "65ms", "35ms", "loss", "1%"]);
+      console.log("LAB impaired", run(`tc qdisc show dev ${cable}`));
+      console.log("LAB overlay", run("ping -n -I aur-r1 -i 0.2 -c 5 -W 1 10.254.250.2 || true"));
+      if (adaptive) {
+        monitor = setInterval(() => {
+          if (!tick)
+            tick = gw
+              .monitor()
+              .catch((e) => {
+                monitorError = e;
+              })
+              .finally(() => {
+                tick = undefined;
+              });
+        }, 500);
+        await sleep(15500);
+        const state = await gw.state();
+        console.log("LAB sync status", state.timeSynchronized);
+        assert.equal(state.timeSynchronized, "no");
+        assert.equal(state.routing, "learned");
+        await check(200);
+      } else await sleep(13000);
+    } else await sleep(5500);
+    if (impaired) {
+      const blackout = async (loss) =>
+        exec("tc", ["qdisc", "change", "dev", cable, "root", "netem", "delay", "65ms", "35ms", "loss", loss]);
+      let switches = 0;
+      for (let trial = 0; trial < 3; trial++) {
+        const mark = now();
+        await blackout("100%");
+        await sleep(340);
+        await blackout("1%");
+        const duration = now() - mark;
+        await sleep(1200);
+        if (seen.backup?.sent >= mark) switches++;
+        await until(
+          () => seen.peer.sent > mark + duration && now() - seen.peer.at < 100,
+          20000,
+          "primary after burst",
+        );
+        await sleep(1500);
+        await until(() => now() - seen.peer.at < 100, 20000, "preferred route after burst");
+        console.log("LAB short interruption", duration, "ms");
+      }
+      console.log("LAB short interruptions using backup", switches, "of 3");
+      if (adaptive) assert.equal(switches, 0);
+    }
     last = maxGap = replies = 0;
+    const begin = now();
+    const initial = received.peer + received.backup;
     const times = [];
     for (let i = 0; i < 10; i++) {
       const prev = read("guest"),
@@ -108,6 +191,33 @@ export async function stress({ run, cable, gw, interval }) {
       const result = await exec("vtysh", ["-c", "show bfd peers json"]);
       assert.equal(JSON.parse(result.stdout).filter((p) => p.status === "up").length, 2);
     }
+    if (impaired) {
+      const rate = ((received.peer + received.backup - initial) * 8) / (now() - begin) / 1000;
+      const stats = (await exec("tc", ["-s", "qdisc", "show", "dev", cable])).stdout;
+      console.log("LAB delivered Mbps", rate.toFixed(2), JSON.stringify(received), stats.replaceAll("\n", " "));
+      assert.ok(rate > 10 && received.backup > 0);
+      assert.match(stats, /dropped [1-9]/);
+      await exec("tc", ["qdisc", "del", "dev", cable, "root"]);
+    }
+    if (adaptive && impaired) {
+      const deadline = now() + 60000;
+      let stable = false;
+      while (!stable && now() < deadline) {
+        await sleep(2000);
+        const { stdout } = await exec("vtysh", ["-c", "show bfd peers json"]);
+        const entry = JSON.parse(stdout).find((s) => s.interface === "aur-r1");
+        stable = entry?.status === "up" && entry["receive-interval"] === 100 && entry["detect-multiplier"] === 3;
+      }
+      console.log("LAB return to rapid after impairment", now() - deadline + 60000, "ms");
+      clearInterval(monitor);
+      await tick;
+      if (monitorError) throw monitorError;
+      const events = (await gw.state()).history.filter((row) => row.event.startsWith("BFD timer"));
+      console.log("LAB adaptation history", JSON.stringify(events));
+      await check(100);
+      assert.equal(events.length, 2);
+      assert.ok(events.every((row) => row.actor === "system" && row.event === "BFD timer adjusted"));
+    }
     const after = cpu();
     const busy = 100 * (1 - (after[1] - before[1]) / (after[0] - before[0]));
     const tv = read("tv"),
@@ -145,6 +255,9 @@ export async function stress({ run, cable, gw, interval }) {
     );
     throw e;
   } finally {
+    clearInterval(monitor);
+    clearInterval(pump);
+    if (pump) bulk.close();
     clearInterval(ping);
     probe.close();
     children.forEach((c) => c.kill());

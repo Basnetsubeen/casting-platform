@@ -23,6 +23,7 @@ export const multiFields = {
   slots,
   fast: z.boolean().optional(),
   bfd: z.boolean().optional(),
+  bfdAdaptive: z.boolean().optional(),
   bfdIntervalMs: z.union([z.literal(100), z.literal(200)]).optional(),
   additional: z
     .array(
@@ -86,6 +87,7 @@ export function programs(p: Routing): Routing[] {
       peers: p.peers,
       fast: p.fast,
       bfd: p.bfd,
+      bfdAdaptive: p.bfdAdaptive,
       bfdIntervalMs: p.bfdIntervalMs,
     })),
   ];

@@ -1,3 +1,5 @@
+import { AdaptiveBfd } from "./adaptive-bfd.js";
+import { execFile } from "node:child_process";
 import { RouteWatch } from "./route-watch.js";
 import { startRouting, stopRouting, inspectRouting, routingReady } from "./live-routing.js";
 import { describeChanges } from "./describe.js";
@@ -174,8 +176,22 @@ export class Gateway {
     this.uplinks = new Uplinks(runner);
   }
   private uplinks: Uplinks;
+  private syncStatus: "yes" | "no" | "unknown" = "unknown";
+  private lastSyncCheck = -Infinity;
+  private checkClock() {
+    const now = performance.now();
+    if (now - this.lastSyncCheck < 30000) return;
+    this.lastSyncCheck = now;
+    execFile("timedatectl", ["show", "--property=NTPSynchronized", "--value"],
+      {timeout: 1500, maxBuffer: 1024}, (err, output) => {
+        const value = output.trim();
+        this.syncStatus = !err && (value === "yes" || value === "no") ? value : "unknown";
+      });
+  }
+  private adaptive = new AdaptiveBfd();
   private routeWatch = new RouteWatch();
   close() {
+    this.adaptive.reset();
     this.routeWatch.close();
     this.uplinks.close();
   }
@@ -200,9 +216,14 @@ export class Gateway {
   }
   async monitor() {
     if (this.options.simulation) return;
+    this.checkClock();
     await this.routeWatch.tick((event, changes) => this.record("system",event,changes));
     const previous = this.uplinks.snapshot();
-    await this.uplinks.refresh(await loadPortsConfig(this.paths.portsConfigPath));
+    const live = await loadPortsConfig(this.paths.portsConfigPath);
+    await this.uplinks.refresh(live);
+    if (live.dynamic?.bfdAdaptive && !(await read<Pending | null>(this.marker, null))) {
+      await this.adaptive.tick(live.dynamic, this.runner, (event, changes) => this.record("system",event,changes));
+    } else this.adaptive.reset();
     const next = this.uplinks.snapshot();
     if (previous.repairs !== next.repairs)
       await this.record("system", "WAN routing repaired", ["Restored gateway-managed routing after a change outside the approved configuration."]);
@@ -278,6 +299,7 @@ export class Gateway {
       sampledAt: Date.now(),
       routing: !config.dynamic ? "off" : this.options.simulation ? "simulation" :
         transit?.ready ? "learned" : "waiting",
+      timeSynchronized: this.options.simulation || performance.now()-this.lastSyncCheck > 60000 ? "unknown" : this.syncStatus,
       routingPeers:transit?.peers,
       routingWatch:this.routeWatch.snapshot(),
       uplinks: this.uplinks.snapshot(),
@@ -314,6 +336,7 @@ export class Gateway {
   private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false, restoring = false) {
     const changed = restoring || !isDeepStrictEqual(next.dynamic,old.dynamic) || !isDeepStrictEqual(next.ports,old.ports);
     if (!this.options.simulation && (next.dynamic || old.dynamic) && changed) {
+      this.adaptive.reset();
       this.routeWatch.close();
       await stopRouting(this.runner);
       await this.installNetwork(next,old,firewallOnly,guestsUntouched);

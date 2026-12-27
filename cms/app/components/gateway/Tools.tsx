@@ -218,6 +218,13 @@ function Topology({ current, previous, stale, open }: { current: State; previous
       <p>
         {current.simulation ? "Simulator, Physical traffic and health probes are unavailable. " : ""}Select a port to edit it.
       </p>
+      {!current.simulation && (
+        <p role={!stale && current.timeSynchronized === "no" ? "alert" : "status"}>
+          {stale || !current.timeSynchronized || current.timeSynchronized === "unknown"
+            ? "Clock synchronization status unavailable"
+            : current.timeSynchronized === "yes" ? "System clock synchronized" : "System clock unsynchronized. Check the NTP service and upstream access."}
+        </p>
+      )}
       {current.uplinks?.error && <p role="alert">{current.uplinks.error}</p>}
       {current.uplinks &&
         current.uplinks.links.length > 0 &&

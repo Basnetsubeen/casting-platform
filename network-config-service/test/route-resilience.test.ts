@@ -29,6 +29,19 @@ const profile: Routing = {
   additional: [{ protocol: "ospf", area: "0.0.0.0", slots: [3], imports: ["172.22.0.0/24", "172.23.0.0/24"] }],
   redistribute: [{ from: "ospf", to: "bgp", prefixes: ["172.22.0.0/24"] }],
 };
+it("uses a separate adaptive profile per tunnel and scopes echo to the authenticated peer", () => {
+  const dynamic = { ...profile, bfdIntervalMs: 100 as const, bfdAdaptive: true };
+  const plan = { ...base, dynamic };
+  const { config } = compile(plan);
+  expect(config).toContain("neighbor 10.254.250.6 bfd profile AURORA-aur-r2");
+  expect(config).toContain("ip ospf bfd profile AURORA-aur-r3");
+  expect(config.match(/^ profile AURORA-aur-r/gm)).toHaveLength(3);
+  expect(generateNftablesRuleset(plan, zones)).toContain(
+    'iifname "aur-r3" ip saddr 10.254.250.10 ip daddr 10.254.250.9 icmp type echo-request limit rate',
+  );
+  expect(() => compile({ ...base, dynamic: { ...dynamic, bfdIntervalMs: 200 } })).toThrow();
+  expect(() => compile({ ...base, dynamic: { ...dynamic, bfd: false } })).toThrow();
+});
 it("limits BFD to authenticated BGP and OSPF paths", () => {
   const { config } = compile({ ...base, dynamic: profile });
   expect(config).toContain("neighbor 10.254.250.6 bfd profile AURORA");

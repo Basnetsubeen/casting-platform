@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""One-shot local patch check. Sends two link-local frames per port, never changes links."""
+import argparse
+from contextlib import ExitStack
+from pathlib import Path
+import os
+import selectors
+import socket
+import time
+
+# Local experimental EtherType and nearest-bridge destination. No IP or guest payload.
+TYPE = 0x88B5
+DEST = bytes.fromhex("0180c200000e")
+parser = argparse.ArgumentParser(description=__doc__)
+ports = ["port" + str(i) for i in range(1,7)]
+parser.add_argument("first", choices=ports)
+parser.add_argument("second", choices=ports)
+args = parser.parse_args()
+if args.first == args.second:
+    parser.error("Specify two distinct physical interfaces")
+
+def check():
+    with ExitStack() as stack:
+        poll = stack.enter_context(selectors.DefaultSelector())
+        interfaces = {}
+        for name in (args.first, args.second):
+            device = Path("/sys/class/net") / name
+            if (device / "master").exists() or (device / "bridge").exists():
+                parser.error(f"{name} is part of a bridge or bond")
+            if not device.exists() or (device / "operstate").read_text().strip() != "up":
+                parser.error(f"{name} is absent or down")
+            sock = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(TYPE)))
+            sock.bind((name, TYPE))
+            frame = DEST + sock.getsockname()[4] + TYPE.to_bytes(2,"big") + os.urandom(46)
+            interfaces[name] = (sock, frame)
+            poll.register(sock, selectors.EVENT_READ, name)
+        for _ in range(2):
+            for sock, frame in interfaces.values():
+                sock.send(frame)
+            deadline = time.monotonic() + 0.25
+            found = set()
+            while time.monotonic() < deadline and len(found) < 2:
+                for key, _ in poll.select(max(0,deadline-time.monotonic())):
+                    data, addr = key.fileobj.recvfrom(128)
+                    other = args.second if key.data == args.first else args.first
+                    if addr[2] != socket.PACKET_OUTGOING and data[:60] == interfaces[other][1]:
+                        found.add(key.data)
+            if len(found) != 2:
+                return False
+        return True
+
+try:
+    if check():
+        print(f"Unexpected two-way link between {args.first} and {args.second}. Check cabling. No ports disabled.")
+        raise SystemExit(1)
+    print("No reciprocal probe seen. External loops and filtered probes cannot be ruled out.")
+except OSError as error:
+    parser.error(str(error))

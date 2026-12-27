@@ -58,7 +58,9 @@ export function DynamicRouting({ plan }: { plan: Plan }) {
     current?.peers ?? [{ endpoint: peer, publicKey: "" }],
   );
   const [slots, assign] = useState(current?.slots);
-  const [interval, setIntervalMs] = useState<100 | 200>(current?.bfdIntervalMs ?? 200);
+  const [interval, setIntervalMs] = useState<100 | 200 | "adaptive">(
+    current?.bfdAdaptive ? "adaptive" : (current?.bfdIntervalMs ?? 200),
+  );
   const [bfd, enableBfd] = useState(current?.bfd ?? false);
   const [fast, accelerate] = useState(current?.fast ?? false);
   const [extra, configure] = useState(
@@ -99,7 +101,16 @@ export function DynamicRouting({ plan }: { plan: Plan }) {
     peer,
     ...(secure
       ? {
-          ...(bfd ? { bfd, ...(interval === 100 || current?.bfdIntervalMs ? { bfdIntervalMs: interval } : {}) } : {}),
+          ...(bfd
+            ? {
+                bfd,
+                ...(interval === "adaptive"
+                  ? { bfdIntervalMs: 100 as const, bfdAdaptive: true }
+                  : interval === 100 || current?.bfdIntervalMs
+                    ? { bfdIntervalMs: interval }
+                    : {}),
+              }
+            : {}),
           ...(fast ? { fast } : {}),
           ...(slots ? { slots } : {}),
           ...(additional.length ? { additional } : {}),
@@ -332,15 +343,25 @@ export function DynamicRouting({ plan }: { plan: Plan }) {
                   {bfd && (
                     <label>
                       BFD interval
-                      <select value={interval} onChange={(e) => setIntervalMs(e.target.value === "100" ? 100 : 200)}>
+                      <select
+                        value={interval}
+                        onChange={(e) =>
+                          setIntervalMs(
+                            e.target.value === "adaptive" ? "adaptive" : e.target.value === "100" ? 100 : 200,
+                          )
+                        }
+                      >
                         <option value={200}>200 ms · Standard</option>
                         <option value={100}>100 ms · Rapid</option>
+                        <option value="adaptive">100–200 ms · Adaptive per tunnel</option>
                       </select>
                     </label>
                   )}
                   <p>
-                    Match both ends of each BGP and OSPF tunnel. Three missed packets trigger detection. Every
-                    required session must be up to confirm.{" "}
+                    Match both ends of each BGP and OSPF tunnel. Every required session must be up to confirm.{" "}
+                    {bfd &&
+                      interval === "adaptive" &&
+                      "Allow ping inside each tunnel. After confirmation, sustained loss or jitter changes that tunnel from 100 ms × 3 to 200 ms × 4. Detection can take up to 800 ms. Stable links return to 100 ms × 3."}
                     {bfd &&
                       interval === 100 &&
                       "Test peak load before confirming. Short timers can cause false failures on busy links."}

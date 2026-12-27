@@ -37,8 +37,22 @@ const profile = z.discriminatedUnion("protocol", [
 /** Produces a review file only. The gateway's applied plan is authoritative.
  * Never execute a command from the browser or start a routing daemon here. */
 type Exchange = NonNullable<Routing["redistribute"]>;
-export function bfdProfile(interval: 100 | 200 = 200) {
-  return `bfd\n profile AURORA\n  receive-interval ${interval}\n  transmit-interval ${interval}\n  detect-multiplier 3\n exit\nexit\n`;
+export function profileName(p: Routing, link: string) {
+  return p.bfdAdaptive ? "AURORA-" + link : "AURORA";
+}
+export function bfdProfile(p: Routing) {
+  const interval = p.bfdIntervalMs ?? 200;
+  const profiles = p.bfdAdaptive ? paths(p).map((n) => profileName(p, n.link)) : ["AURORA"];
+  return (
+    "bfd\n" +
+    profiles
+      .map(
+        (name) =>
+          ` profile ${name}\n  receive-interval ${interval}\n  transmit-interval ${interval}\n  detect-multiplier 3\n exit\n`,
+      )
+      .join("") +
+    "exit\n"
+  );
 }
 type Candidate = { candidate?: string; error?: string; files?: { protocol: Routing["protocol"]; config: string }[] };
 export function routingPreview(config: PortsConfig, input: unknown): Candidate {
@@ -47,6 +61,7 @@ export function routingPreview(config: PortsConfig, input: unknown): Candidate {
   const p = parsed.data;
   if (p.protocol !== "bgp" && p.peers?.some((peer) => peer.remote !== undefined))
     return { error: "Peer AS overrides require BGP as the primary protocol." };
+  if (p.bfdAdaptive && p.bfdIntervalMs !== 100) return { error: "Adaptive detection starts at 100 ms." };
   if (p.bfdIntervalMs && !p.bfd) return { error: "Enable BFD before setting an interval." };
   if (!p.additional?.length && !p.redistribute?.length && !p.fast && !p.bfd && !p.slots)
     return singlePreview(config, p, []);
@@ -103,7 +118,7 @@ export function routingPreview(config: PortsConfig, input: unknown): Candidate {
   }
   return {
     candidate:
-      (p.bfd ? "! bfdd\n" + bfdProfile(p.bfdIntervalMs) : "") +
+      (p.bfd ? "! bfdd\n" + bfdProfile(p as Routing) : "") +
       files.map((f) => "! " + f.protocol + "d\n" + f.config).join("\n"),
     files,
   };
@@ -195,7 +210,7 @@ function singlePreview(config: PortsConfig, input: unknown, rules: Exchange) {
       lines.push(
         "interface " + n.link,
         ...(p.fast ? [" ip ospf hello-interval 1", " ip ospf dead-interval 4"] : []),
-        ...(p.bfd ? [" ip ospf bfd", " ip ospf bfd profile AURORA"] : []),
+        ...(p.bfd ? [" ip ospf bfd", " ip ospf bfd profile " + profileName(p as Routing, n.link)] : []),
         "exit",
       );
   switch (p.protocol) {
@@ -219,11 +234,11 @@ function singlePreview(config: PortsConfig, input: unknown, rules: Exchange) {
         "ip prefix-list AURORA-OUT deny 0.0.0.0/0 le 32",
         "router bgp " + p.local,
         " bgp router-id " + router,
-        ...neighbors.flatMap(({ peer, key }) => [
+        ...neighbors.flatMap(({ peer, key, link }) => [
           " neighbor " + peer + " remote-as " + (key?.remote ?? p.remote),
           ...(key
             ? [
-                ...(p.bfd ? [" neighbor " + peer + " bfd profile AURORA"] : []),
+                ...(p.bfd ? [" neighbor " + peer + " bfd profile " + profileName(p as Routing, link)] : []),
                 " neighbor " + peer + (p.fast ? " timers 1 3" : " timers 3 9"),
                 " neighbor " + peer + (p.fast ? " timers connect 1" : " timers connect 3"),
               ]

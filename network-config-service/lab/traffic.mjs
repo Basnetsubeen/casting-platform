@@ -25,6 +25,13 @@ function upstream() {
   const udp = createSocket("udp4");
   udp.on("message", (data, r) => udp.send(Buffer.concat([Buffer.from(role + ":"), data]), r.port, r.address));
   udp.bind(9401, origin);
+  const bulk = createSocket("udp4");
+  let bytes = 0;
+  bulk.on("message", (data, r) => {
+    bytes += data.length;
+    if (bytes % 240000 === 0) bulk.send(role + ":" + bytes, r.port, r.address);
+  });
+  bulk.bind(9402, origin);
   createServer((req, res) => {
     res.setHeader("x-path", role);
     if (/^\/tv\/\d+\.ts$/.test(req.url)) {

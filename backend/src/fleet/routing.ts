@@ -22,6 +22,7 @@ const multiFields = {
   slots,
   fast: z.boolean().optional(),
   bfd: z.boolean().optional(),
+  bfdAdaptive: z.boolean().optional(),
   bfdIntervalMs: z.union([z.literal(100), z.literal(200)]).optional(),
   additional: z
     .array(
@@ -83,6 +84,7 @@ const dynamic = z
   .refine((p) => {
     // Reject an unsafe template before it can enter any site's command queue.
     // The appliance also checks conflicts with its private addressing and services.
+    if (p.bfdAdaptive && p.bfdIntervalMs !== 100) return false;
     if (p.bfdIntervalMs && !p.bfd) return false;
     if (!p.additional?.length && !p.redistribute?.length && !p.slots && !p.fast && !p.bfd) return true;
     const peers = p.peers;
