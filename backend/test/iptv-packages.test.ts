@@ -1,3 +1,4 @@
+import { registerTvRoom } from "../src/guest-services/room-state.js";
 import { hashToken } from "../src/guest-services/token.js";
 import { Readable } from "node:stream";
 import { PrismaClient } from "@prisma/client";
@@ -25,6 +26,7 @@ beforeAll(async () => {
   await db.room.createMany({ data: [{ roomNumber: T + "1", tvClassId: suite, chromecastIp: "10.0.0.1", pairingCode: "p1", pairingCodeUntil: new Date() }, { roomNumber: T + "2", tvClassId: basic, chromecastIp: "10.0.0.2", pairingCode: "p2", pairingCodeUntil: new Date() }] });
   await db.iptvChannel.createMany({ data: [["News", null], ["Film", "Films"], ["Late", "Adult"]].map(([name, category], i) => ({ number: 9001 + i, name: `${T} ${name}`, kind: "TV" as const, source: `udp://239.8.8.${i + 1}:1234`, category, guideId: "g" + i, isActive: true })) });
   const built = await buildTestApp((a) => {
+    registerTvRoom(a, db);
     registerChannelPackages(a, db); registerIptvRoutes(a, db, health); registerIptvGuide(a, db);
     registerIptvHls(a, db, health, { start: async () => "started", stop: async () => {}, fetchFile: async () => ({ status: 200, headers: {}, body: Readable.from(["segment"]) }) } as unknown as HlsClient);
   });
@@ -95,7 +97,15 @@ it.skipIf(!url)("clears enrolled playback, PIN and cast access between consecuti
   const second = await db.room.update({where,data:{reservationId:"second",guestDisplayName:"Guest two"}});
   expect((await post(first.stayId,grant)).statusCode).toBe(403);
   expect((await post(second.stayId,grant)).statusCode).toBe(403);
+  // A new PIN cannot replace the physical TV's checkout receipt.
+  expect((await post(second.stayId)).statusCode).toBe(403);
+  const { resetId } = await db.roomTv.findFirstOrThrow({where:{roomId:first.id}});
+  expect(resetId).toBeTruthy();
+  const receipt = await app.inject({method:"POST",url:"/api/tv/room/reset",remoteAddress:TV,
+    headers:{"x-room-tv":device},payload:{resetId}});
+  expect(receipt.statusCode).toBe(200);
   const fresh = (await post(second.stayId)).json().token;
+  expect(fresh).toBeTruthy();
   expect((await post(second.stayId,fresh)).statusCode).toBe(200);
   expect((await read()).statusCode).toBe(403);
 });

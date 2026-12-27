@@ -105,12 +105,12 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
 }
 
 function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; onSaved: (i: Item) => void }) {
-  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
+  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, closes: item?.closes ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), put = (more: Partial<typeof v>) => set({ ...v, ...more }), keep = item && item.version === v.version && item.address === v.address.trim() ? "Leave empty to keep the one in use." : undefined;
   const save = async () => {
     setBusy(true); setError("");
-    const { name, kind, place, address, port, version, restarts, user, auth, authKey, priv, privKey, community } = v;
-    const body = { name, kind, place, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
+    const { name, kind, place, address, port, version, restarts, closes, user, auth, authKey, priv, privKey, community } = v;
+    const body = { name, kind, place, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, closes: kind === "switch" && closes, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
     try { onSaved(await api<Item>(token!, "/api/dm/equipment" + (item ? "/" + encodeURIComponent(item.id) : ""), { method: item ? "PATCH" : "POST", body })); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   const secret = (label: string, key: "authKey" | "privKey" | "community", hint?: string) => <label className="field"><span>{label}</span><input className="input" type="password" autoComplete="new-password" value={v[key]} required={!keep} minLength={key === "community" ? 1 : 8} onChange={(e) => put({ [key]: e.target.value })} />{(keep ?? hint) && <small className="cx-hint">{keep ?? hint}</small>}</label>;
@@ -123,9 +123,10 @@ function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; on
         <Pick label="Sign-in type" value={v.auth} options={[["sha256", "SHA-256"], ["sha512", "SHA-512"], ["sha", "SHA-1"]]} onChange={(auth) => put({ auth })} />{secret("Sign-in password", "authKey", "At least 8 characters.")}
         <Pick label="Encryption" value={v.priv} options={[["aes", "AES-128"], ["aes256r", "AES-256 (Cisco)"], ["aes256b", "AES-256 (others)"]]} onChange={(priv) => put({ priv })} />{secret("Encryption password", "privKey", "At least 8 characters.")}</>
         : secret("Community name", "community", "Anyone on the same network can read it. Use version 3 if the equipment has it.")}
-      {v.version === "3" && v.kind === "switch" && <div className="span-2"><Tick label="May restart what its sockets power" checked={v.restarts} onChange={(restarts) => put({ restarts })} hint="Switches one socket’s power off for 5 seconds, to restart an access point or Chromecast that hangs. The SNMP user needs write access to pethPsePortAdminEnable, and nothing else." /></div>}
+      {v.version === "3" && v.kind === "switch" && <div className="span-2"><Tick label="May restart what its sockets power" checked={v.restarts} onChange={(restarts) => put({ restarts })} hint="Switches one socket’s power off for 5 seconds, to restart an access point or Chromecast that hangs. The SNMP user needs write access to pethPsePortAdminEnable." />
+        <Tick label="May switch off a socket with a stranger’s router" checked={v.closes} onChange={(closes) => put({ closes })} hint="Used when a guest’s own router hands out addresses and takes the internet away from other rooms. Never used on a socket with hotel devices behind it. The SNMP user needs write access to ifAdminStatus." /></div>}
     </div>
-    {!(v.version === "3" && v.kind === "switch" && v.restarts) && <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway changes no setting on the equipment.</p>}
+    {!(v.version === "3" && v.kind === "switch" && (v.restarts || v.closes)) && <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway changes no setting on the equipment.</p>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? "Reading it…" : item ? "Save" : "Add"}</button></div>
   </form></Drawer>;

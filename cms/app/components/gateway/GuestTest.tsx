@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -10,7 +11,7 @@ import { Panel, Table, WithPlan } from "./kit";
 /** Mirrors network-config-service/src/guest-check.ts. */
 type Check = { id: string; ok: boolean | null; say: string; ms?: number };
 type Network = { id: string; name: string; signIn: boolean; checkedAt?: number; recoveredAt?: number; retryAt?: number; state: "ok" | "failed" | "skipped"; say: string; since: number | null; history: [number, 0 | 1 | null][]; checks: Check[] };
-type Report = { running: boolean; next: number; last: { at: number; why: "start" | "hour" | "change" | "asked" | "retry"; read: boolean; networks: Network[] } | null };
+type Report = { running: boolean; next: number; last: { at: number; why: "start" | "hour" | "change" | "asked" | "retry"; read: boolean; networks: Network[] } | null; servers?: { at: number; searched: string[]; found: { network: string; name: string; mac: string; address: string; own: boolean }[] } | null };
 const PATH = GATEWAY + "/guest-check", SAMPLES = 48;
 const STEP: Record<string, string> = { address: "Gets an address", names: "Finds websites", page: "Sees the sign-in page", closed: "Stays offline until sign-in", internet: "Verifies HTTPS", staff: "Can’t open staff pages", space: "Addresses left for others" };
 const WHY = { retry: "automatic recheck", start: "when this device started", hour: "the hourly test", change: "after a network change", asked: "asked for by staff" };
@@ -52,6 +53,12 @@ function Results() {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={waiting || !report} onClick={() => void test()}>{waiting ? "Testing…" : "Test now"}</button>}>
       <p className="cx-pad cx-hint">Tests run from the gateway. They check the portal before sign-in or HTTPS on open networks. They don’t test access points, switches or a guest login.</p>
     </Panel>
+    {report?.servers !== undefined && <Panel title={!report.servers ? "Other address servers aren’t known" : report.servers.found.length ? "Someone else hands out addresses" : "Nobody else hands out addresses"}
+      note={report.servers ? `${report.servers.searched.length} ${report.servers.searched.length === 1 ? "network" : "networks"} searched ${when(report.servers.at)}. It runs every five minutes.` : "The last search didn’t work. It is tried again in five minutes."}>
+      {report.servers?.found.length ? <Table head={["Network", "What was found", "Hardware address"]} empty="">{report.servers.found.map((f) => <tr key={f.network + f.mac} style={{ cursor: "default" }}><td>{f.name}</td>
+        <td className="eq-text">{f.own ? "A cable makes a loop, or joins two networks" : `Another device, at ${f.address}`}</td><td className="mono">{f.mac}</td></tr>)}</Table> : null}
+      <p className="cx-pad cx-hint">A guest’s own router can take the internet away from other rooms. Decide what happens under <Link href="/review">Review</Link>, or let its socket be <Link href="/review/automatic">switched off automatically</Link>.</p>
+    </Panel>}
     {nets.map((n) => <Panel key={n.id} title={n.name} note={<>{n.say}{n.state === "failed" && n.since && <> Since {when(n.since)}.</>}</>} action={<Strip history={n.history} />}>
       {n.checkedAt && <p className="cx-pad cx-hint">
         Checked {when(n.checkedAt)}

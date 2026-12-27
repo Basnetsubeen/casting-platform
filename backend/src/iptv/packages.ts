@@ -115,7 +115,7 @@ export function registerChannelPackages(app: FastifyInstance, db: PrismaClient):
     const parsed = ask.safeParse(req.body);
     if (!parsed.success) return tries.blocked(req.ip) ? reply.code(429).send({ message: "Too many tries. Wait 15 minutes, or call reception." }) : reply.badRequest("Enter the PIN.");
     const tv = await roomTvFor(db, req);
-    if (req.headers["x-room-tv"] !== undefined && (!tv?.room.isActive || (req.headers["x-room-stay"] && req.headers["x-room-stay"] !== tv.room.stayId)))
+    if (req.headers["x-room-tv"] !== undefined && (!tv?.room.isActive || tv.tv.resetId || (req.headers["x-room-stay"] && req.headers["x-room-stay"] !== tv.room.stayId)))
       return reply.forbidden("Check the TV assignment.");
     const wrong = await pin.check(req.ip, parsed.data.pin);
     if (wrong) return reply.code(wrong.status).send({ message: wrong.message });
