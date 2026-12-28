@@ -70,9 +70,20 @@ it.skipIf(!url)("routes automatic detections through the code queue and requires
     for(const n of [1,2])await db.journeyHour.create({data:{hotelId,hour:new Date(+now-n*3600000),run:randomUUID(),service:"cast",
       simulated:false,confirmed:22,failed:3,slow:1,recovered:0,unconfirmed:0,timedOut:0}});
     expect(await scan(db,now)).toBe(1);
+    const screen=(token:string)=>app.inject({method:"GET",url:"/api/fleet/improvements",headers:bearer(token)});
+    const live=(await screen(admin.token)).json();
+    expect(live.coverage.eligible).toBe(1);
+    expect(live.coverage.scanAt).toBeTruthy();
+    expect((await screen(tech.token)).json().coverage).toBeUndefined();
+    await db.fleetHotel.update({where:{id:hotelId},data:{healthSimulated:true}});
+    expect((await screen(admin.token)).json().coverage).toMatchObject({eligible:0,simulated:1});
+    await db.fleetHotel.update({where:{id:hotelId},data:{healthSimulated:false,received:new Date(+now-360000)}});
+    expect((await screen(admin.token)).json().coverage).toMatchObject({eligible:0,simulated:0});
+    await db.fleetHotel.update({where:{id:hotelId},data:{received:now}});
     expect(await claim(db,now)).toBeNull();
     const batch=await claim(db,now,true);
     expect(batch?.rows[0].risk).toBe(true);
+    expect((await screen(admin.token)).json().coverage.workerAt).toBe(now.toISOString());
     expect(await finish(db,batch!.lease,[input])).toEqual({tested:1,passed:1});
     const id=batch!.rows[0].id;
     const decide=(token:string,patchId?:string)=>app.inject({method:"POST",url:"/api/fleet/improvements/"+id+"/decision",

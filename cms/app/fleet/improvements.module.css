@@ -39,3 +39,7 @@
 .patch li {margin:6px 0}
 .ack {display:flex;align-items:center;gap:8px;margin-bottom:12px;font-weight:600}
 .ack input {width:18px;height:18px;flex-shrink:0}
+
+.monitor {display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;padding:17px 20px;margin:0 0 16px;background:#fff;border:1px solid #d4dfe5;border-radius:16px}
+.monitor strong {display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.monitor p {grid-column:1/-1;margin:0;border-top:1px solid #deeaef;padding-top:10px;color:#415970}

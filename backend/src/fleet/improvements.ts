@@ -47,12 +47,17 @@ async function enqueue(db:PrismaClient,hotelId:string|null,revision:number,profi
   });
 }
 
+function eligibleJourney(input:unknown,now:number) {
+  const j=summary.safeParse(input);
+  if(j.success&&!j.data.simulated&&j.data.retryEnabled&&j.data.profile==="default"&&
+    now-j.data.at<=180000&&j.data.at<=now+10000)return j.data;
+}
+
 export function selectProfiles(r:Sample,now:number) {
-  const j=summary.safeParse(r.journey);
+  const j=eligibleJourney(r.journey,now);
   const eligible:Profile[]=[];
-  if(!j.success || j.data.simulated || !j.data.retryEnabled || j.data.profile!=="default" ||
-    now-j.data.at>180000 || j.data.at>now+10000 || r.hours<2) return eligible;
-  const path=j.data.paths.find(p=>p.id===r.service);
+  if(!j || r.hours<2)return eligible;
+  const path=j.paths.find(p=>p.id===r.service);
   if(!path)return eligible;
   const burst=profiles.safeParse("burst-"+r.service), early=profiles.safeParse("early-"+r.service);
   if(burst.success && (path.holds??0)>=2 && r.failed>=3 && r.failedHours>=2)eligible.push(burst.data);
@@ -100,6 +105,7 @@ export async function scan(db:PrismaClient,now=new Date()) {
     for(const profile of selected)count+=await enqueue(db,r.hotelId,r.revision,profile,{failed,timeouts,hours,holds,recovered,completed,sharedHours:r.sharedHours??0,code:process.env.AURORA_CODE_LAB==="1"},now);
     if(count>=50)break;
   }
+  lastScan=new Date();
   return count;
 }
 
@@ -165,7 +171,29 @@ async function expire(db:PrismaClient,now:Date) {
     if(changed.count)await audit(tx,row.id,"expired");
   });
 }
+const workerKey="improvement-code-worker";
+let lastScan:Date|undefined;
+
+// Return only counts, never a second unscoped list of property reports.
+async function coverage(db:PrismaClient){
+  const now=Date.now();
+  const [worker,reports]=await Promise.all([
+    db.siteConfig.findUnique({where:{id:workerKey},select:{updatedAt:true}}),
+    db.$queryRaw<{simulated:boolean;journey:unknown}[]>`SELECT "healthSimulated" AS simulated,
+      "healthReport"->'journeys' AS journey FROM "FleetHotel"
+      WHERE "keyHash" IS NOT NULL AND "supportHeldAt" IS NULL
+        AND received>=${new Date(now-180000)} AND received<=${new Date(now)}`
+  ]);
+  let eligible=0, simulated=0;
+  for(const {simulated:fixture,journey} of reports){
+    if(fixture||(journey as {simulated?:boolean}|null)?.simulated)simulated++;
+    else if(eligibleJourney(journey,now))eligible++;
+  }
+  return {eligible,simulated,workerAt:worker?.updatedAt??null,scanAt:lastScan??null};
+}
+
 export async function claim(db:PrismaClient,now=new Date(),code=false) {
+  if(code)await db.siteConfig.upsert({where:{id:workerKey},create:{id:workerKey,payload:{},updatedAt:now},update:{updatedAt:now}});
   await expire(db,now);
   return db.$transaction(async tx=>{
     const rows=await tx.$queryRaw<{id:string;profile:string;risk:boolean}[]>`SELECT id,profile,
@@ -218,7 +246,8 @@ export function registerImprovements(app:FastifyInstance,db:PrismaClient,read:Gu
     const [total,rows]=await Promise.all([db.fleetImprovement.count({where}),db.fleetImprovement.findMany({
       where,orderBy:[{created:"desc"},{id:"asc"}],take:30,skip:(page-1)*30,
       include:{hotel:{select:{name:true,accessRevision:true,keyHash:true,supportHeldAt:true}}}})]);
-    return {codeEnabled:process.env.AURORA_CODE_LAB==="1",total,rows:rows.map(({hotel,lease,until,fingerprint,...r})=>({
+    const codeEnabled=process.env.AURORA_CODE_LAB==="1";
+    return {codeEnabled,coverage:codeEnabled&&actor.role==="ADMINISTRATOR"?await coverage(db):undefined,total,rows:rows.map(({hotel,lease,until,fingerprint,...r})=>({
       ...r,hotel:hotel?.name??"Local validation",valid:available(r,hotel),
       ...proposal(profiles.parse(r.profile),r.evidence as Evidence),
       ...((r.evidence as Evidence).code && {change:r.profile.startsWith("early-")?

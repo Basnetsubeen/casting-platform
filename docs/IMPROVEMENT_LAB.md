@@ -34,6 +34,12 @@ node os-image/tests/improvement/code-worker.mjs ../route-vm/buyer-wan3 --watch
 
 Use `--once` for one batch of up to six proposals. Stop the worker before changing versions. Keep the original worker for settings jobs. Both workers target the local Docker Desktop Fleet project. When rolling back Fleet itself, drain pending code jobs before starting an older server that cannot distinguish them.
 
+### Monitor the worker
+
+When code generation is enabled, administrators can see the count of live controllers eligible for analysis, excluded simulated reports, the last completed hotel scan in this API process and the last code worker poll. A worker poll confirms queue access. Model availability and VM execution are proven by the comparison receipts. Five minutes without a poll triggers a stale indication. The counts exclude suspended, revoked and stale sources. An eligible controller can have zero failures or no completed history yet.
+
+A host scheduler may run the code worker with `--once` every minute instead of a foreground watch. Avoid starting overlapping schedulers. Keep Docker access on the trusted operator machine. Do not give the Fleet API or either VM a Docker socket.
+
 ### Engineering decision
 
 Review the exact patch, the inverse patch and all three receipts. Confirm the cause with independent evidence. Compare the extra calls with the upstream capacity budget. The review ID covers the generated expression, patches, hashes, plan and measurements. Fleet rejects changed source, stale evidence, an incorrect review ID, loss of site authorization or a second decision. Only an administrator can record a decision. The decision is audited and creates no merge, rollout, task or automatic rollback. Separate release approval is required even after engineering accepts the patch.

@@ -5,6 +5,19 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import s from "./improvements.module.css";
 
 const states={review:"Awaiting review",queued:"Waiting for lab",testing:"Testing",failed:"Lab failed",approved:"Approved",rejected:"Rejected",expired:"Expired"};
+type Queue={rows:Proposal[];total:number;codeEnabled:boolean;
+  coverage?:{eligible:number;simulated:number;workerAt:string|null;scanAt:string|null}};
+function Monitoring({info}:{info:NonNullable<Queue["coverage"]>}){
+  const recent=info.workerAt && Date.now()-Date.parse(info.workerAt)<300000;
+  const time=(value:string|null)=>value?new Date(value).toLocaleTimeString():"Waiting";
+  return <section className={s.monitor} aria-label="Code agent monitoring">
+    <div><small>Live controllers eligible</small><strong>{info.eligible}</strong></div>
+    <div><small>Simulated reports excluded</small><strong>{info.simulated}</strong></div>
+    <div><small>Last hotel scan</small><strong>{time(info.scanAt)}</strong></div>
+    <div><small>VM worker check-in</small><strong>{recent?time(info.workerAt):"No recent check-in"}</strong></div>
+    <p>{info.eligible?"Proposals require recurring failures across at least two completed hours.":"Waiting for current controller reports with default recovery enabled."} Generated changes stay in review. Deployment is separate.</p>
+  </section>;
+}
 type CodeReview={
   id:string; patch:string; rollback:string; plan:string[]; baseHash:string; sourceHash:string;
   receipts:{role:string;digest:string;success:number;calls:number}[];
@@ -79,14 +92,14 @@ function Detail({row:r,admin,busy,run}:{row:Proposal;admin:boolean;busy:boolean;
 export function Improvements({admin}:{admin:boolean}) {
   const {token}=useCmsAuth();
   const [state,filter]=useState(""),[page,go]=useState(1),[revision,reload]=useState(0);
-  const [list,set]=useState<{rows:Proposal[];total:number;codeEnabled:boolean}>(),[id,select]=useState("");
+  const [list,set]=useState<Queue>(),[id,select]=useState("");
   const [busy,lock]=useState(false),[message,say]=useState(""),[error,fail]=useState("");
   useEffect(()=>{
     if(!token)return;
     const ac=new AbortController();
     const load=async()=>{
       try {
-        const data=await api<{rows:Proposal[];total:number;codeEnabled:boolean}>(token,root+"?page="+page+(state?"&state="+state:""),{signal:ac.signal});
+        const data=await api<Queue>(token,root+"?page="+page+(state?"&state="+state:""),{signal:ac.signal});
         if(ac.signal.aborted)return;
         set(data);fail("");
         select(last=>data.rows.some(r=>r.id===last)?last:data.rows[0]?.id??"");
@@ -115,6 +128,7 @@ export function Improvements({admin}:{admin:boolean}) {
         <button className="fl-btn" disabled={busy} onClick={()=>run("/scan",{lab:true})}><FlaskConical size={17}/>Run lab exercise</button>
         <button className="fl-btn fl-primary" disabled={busy} onClick={()=>run("/scan",{lab:false})}><ScanLine size={17}/>Scan hotels</button></>}</div>
     </header>
+    {list?.coverage&&<Monitoring info={list.coverage}/>}
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
     <div className={s.layout}><section className={s.queue}>
       <div className={s.top}><select aria-label="Proposal status" value={state} onChange={e=>{go(1);filter(e.target.value);select("");set(undefined);}}>
