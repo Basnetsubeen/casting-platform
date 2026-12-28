@@ -11,12 +11,23 @@ import { cycle, findPower, PowerError, powerOn, StillOff } from "./socket-power.
  * Switches, access points and other network equipment, read over SNMP.
  * It reads. The one thing it can change is a socket's power, off and on again, on a switch where staff allowed that.
  */
-export const EQUIPMENT_KINDS = ["switch", "ap", "controller", "router", "other"] as const;
+export const EQUIPMENT_KINDS = ["switch", "ap", "controller", "router", "gateway", "isp", "other"] as const;
 export type EquipmentKind = (typeof EQUIPMENT_KINDS)[number];
 
 const ip = z.string().trim().regex(/^(\d{1,3}\.){3}\d{1,3}$/, "Enter an address like 10.10.10.2").refine((v) => v.split(".").every((n) => Number(n) <= 255), "Enter an address like 10.10.10.2");
 const key = z.string().min(8, "SNMP passwords have at least 8 characters").max(128);
-const about = { name: z.string().trim().min(1, "Give it a name").max(80), kind: z.enum(EQUIPMENT_KINDS), place: z.string().trim().max(80).optional(), address: ip, port: z.number().int().min(1).max(65535).optional() };
+const asBuilt = z.strictObject({
+  tag: z.string().trim().max(64),
+  notes: z.string().trim().max(2000),
+  document: z.string().trim().max(512).refine(v => {
+    if (!v) return true;
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" && !u.username && !u.password && !u.search && !u.hash;
+    } catch { return false; }
+  }, "Use a permanent HTTPS document link without credentials or query parameters"),
+});
+const about = { asBuilt: asBuilt.optional(), name: z.string().trim().min(1, "Give it a name").max(80), kind: z.enum(EQUIPMENT_KINDS), place: z.string().trim().max(80).optional(), address: ip, port: z.number().int().min(1).max(65535).optional() };
 const v3 = { version: z.literal("3"), user: z.string().trim().min(1, "Enter the user name").max(64), auth: z.enum(["sha", "sha256", "sha512"]), authKey: key, priv: z.enum(["aes", "aes256b", "aes256r"]), privKey: key, /** Its sockets may be switched off and on. */ restarts: z.boolean().optional() };
 const v2 = { version: z.literal("2c"), community: z.string().min(1, "Enter the community name").max(64) };
 export const equipmentBody = z.discriminatedUnion("version", [z.strictObject({ ...about, ...v3 }), z.strictObject({ ...about, ...v2 })]);
@@ -233,7 +244,7 @@ export class Equipment {
   private find(id: string) { return this.data.items.find((i) => i.id === id); }
   private summary(item: Item) {
     const l = this.of(item.id), r = l.reading, ports = r && [...r.ports.values()];
-    return { id: item.id, name: item.name, kind: item.kind, place: item.place ?? "", address: item.address, port: item.port, version: item.version, restarts: item.version === "3" && !!item.restarts, ...(item.version === "3" ? { user: item.user, auth: item.auth, priv: item.priv } : {}),
+    return { id: item.id, name: item.name, kind: item.kind, asBuilt: item.asBuilt, place: item.place ?? "", address: item.address, port: item.port, version: item.version, restarts: item.version === "3" && !!item.restarts, ...(item.version === "3" ? { user: item.user, auth: item.auth, priv: item.priv } : {}),
       status: l.status, since: l.since, lastSeen: l.lastSeen, problem: l.problem, system: r ? { name: r.name, description: r.description, location: r.location, uptime: r.uptime, model: l.slow?.model ?? "", serial: l.slow?.serial ?? "", software: l.slow?.software ?? "" } : null,
       ports: ports ? { total: ports.length, up: ports.filter((p) => p.up).length } : null, power: r?.power ?? [],
       issues: [...this.data.cut.filter((c) => c.on === item.id && !this.restarting).map((c): Issue => ({ id: "cut:" + c.power, level: "critical", text: `Power is still off at ${c.name}. It is tried again every minute. If that doesn’t help, switch it on at the switch.` })), ...issuesOf(l)] };
@@ -288,7 +299,7 @@ export class Equipment {
     const s = this.view().suggested.find((v) => v.address === address), from = s && this.find(s.from);
     if (!s || !from) throw new EquipmentError("That one is no longer on the list of equipment found.");
     // Only staff decide which switch may cut power.
-    const { id: _id, place: _place, restarts: _restarts, ...signIn } = { restarts: false, ...from };
+    const { id: _id, place: _place, asBuilt: _docs, restarts: _restarts, ...signIn } = { restarts: false, ...from };
     return this.add({ ...signIn, name: s.name.slice(0, 80), kind: s.kind, address } as z.infer<typeof equipmentBody>);
   }
   async change(id: string, body: z.infer<typeof equipmentChange>) {

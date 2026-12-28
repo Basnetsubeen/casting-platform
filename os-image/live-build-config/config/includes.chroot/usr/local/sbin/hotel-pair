@@ -9,6 +9,8 @@ Two gateways on one network would take the whole hotel offline, so every rule he
 """
 import base64
 import collections
+import contextlib
+import functools
 import fcntl
 import hashlib
 import hmac
@@ -290,15 +292,16 @@ def hotel_networks(plan):
     return found
 
 
-# Optional guest web session continuity. No tracking data is written to disk.
-# Import only a small, verified subset of conntrack's save format, never peer
-# commands. Other protocols, marks, helpers, port translations and zones skip.
+# Full snapshots are replaced, never merged. Absence in the next completed
+# generation removes a session. A failed transfer cannot install a prefix.
 FLOWS = os.environ.get("HOTEL_PAIR_FLOWS") == "1"
-FLOW_LIMIT = 4096
 FLOW_AGE = 12
+FLOW_LIMIT = 262144  # max 4 MiB per generation on the private WireGuard link
+FLOW_HEADER = struct.Struct("!4sQ32sI")
+FLOW_ROW = struct.Struct("!BB4s4sHHH")  # seconds, IP protocol, endpoints, ports, public port
 FLOW_LINE = re.compile(
     r"-A -t ([0-9]{1,7}) -u SEEN_REPLY,ASSURED -s ([0-9.]+) -d ([0-9.]+) -r ([0-9.]+) -n ([0-9.]+) "
-    r"-p (tcp|udp) --sport ([0-9]{1,5}) --dport (443|80) --reply-port-src ([0-9]+) --reply-port-dst ([0-9]+)( --state ESTABLISHED)?"
+    r"-p (tcp|udp) --sport ([0-9]{1,5}) --dport ([0-9]{1,5}) --reply-port-src ([0-9]{1,5}) --reply-port-dst ([0-9]{1,5})( --state ESTABLISHED)?"
 )
 
 
@@ -323,32 +326,8 @@ def flow_scope(plan, allow):
     blocked = set(allow.get("blocked", []))
     devices = {str(ipaddress.IPv4Address(e["ip"])) for e in allow["entries"] if e["mac"] not in blocked
                and any(ipaddress.IPv4Address(e["ip"]) in net for net in guests)}
-    if not devices:
-        return None
-    digest = hashlib.sha256(json.dumps([plan, allow], sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([plan, allow], sort_keys=True).encode()).digest()
     return digest, wan, devices, networks
-
-
-def eligible_flow(line, scope, elapsed=0):
-    match = FLOW_LINE.fullmatch(line)
-    if not match:
-        return None
-    ttl, src, dst, peer, nat, proto, sport, dport, reply_src, reply_dst, established = match.groups()
-    _, wan, devices, networks = scope
-    if src not in devices or nat != wan or dst != peer or dport != reply_src or sport != reply_dst:
-        return None
-    if not 1024 <= int(sport) <= 65535 or (proto == "tcp") != bool(established) or (proto == "udp" and dport != "443"):
-        return None
-    dest = ipaddress.IPv4Address(dst)
-    if not dest.is_global or dest.is_multicast or dst == wan or any(dest in n for n in networks):
-        return None
-    remaining = min(int(ttl) - elapsed, 120)
-    if remaining < 2:
-        return None
-    # All fields are numeric, literal or validated IPv4. No flags from the peer.
-    return (f"-A -t {remaining} -u SEEN_REPLY,ASSURED -s {src} -d {dst} -r {dst} -n {wan} "
-            f"-p {proto} --sport {sport} --dport {dport} --reply-port-src {dport} --reply-port-dst {sport}"
-            + (" --state ESTABLISHED" if established else ""))
 
 
 def live_scope():
@@ -357,34 +336,136 @@ def live_scope():
     return flow_scope(the_plan(), load(ROOT / "var/lib/portal-service/allowlist.json"))
 
 
+def valid_destination(dst, scope):
+    address = ipaddress.IPv4Address(dst)
+    return (address.is_global and not address.is_multicast and dst != scope[1]
+            and not any(address in n for n in scope[3]))
+
+
+def pack_flow(line, scope, destinations):
+    # Kernel save format only. Reject helpers, marks, zones, incomplete
+    # handshakes, destination translations and non-guest or private traffic.
+    match = FLOW_LINE.fullmatch(line)
+    if not match:
+        return None
+    ttl, src, dst, peer, nat, proto, sport, dport, reply_src, reply_dst, established = match.groups()
+    if src not in scope[2] or nat != scope[1] or dst != peer or dport != reply_src:
+        return None
+    if (proto == "tcp") != bool(established):
+        return None
+    seconds, src_port, dst_port, translated = min(int(ttl), 120), int(sport), int(dport), int(reply_dst)
+    if seconds < 2 or not (1024 <= src_port <= 65535 and 1 <= dst_port <= 65535 and 1024 <= translated <= 65535):
+        return None
+    if not destinations(dst):
+        return None
+    return FLOW_ROW.pack(seconds, 6 if established else 17, socket.inet_aton(src), socket.inet_aton(dst),
+                         src_port, dst_port, translated)
+
+
+def kernel_rows():
+    # Stream the table. Never allocate a process-sized text dump on a small
+    # appliance. A hung, failed or incomplete scan invalidates the generation.
+    end = time.monotonic() + 6
+    with subprocess.Popen(["conntrack", "-L", "-f", "ipv4", "--src-nat", "-o", "save"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        tail = b""
+        try:
+            while True:
+                left = end - time.monotonic()
+                if left <= 0 or not select.select([child.stdout], [], [], left)[0]:
+                    raise Refused("Session scan timed out")
+                chunk = os.read(child.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                *lines, tail = (tail + chunk).split(b"\n")
+                if len(tail) > 4096:
+                    raise Refused("Invalid session record")
+                for raw in lines:
+                    yield raw.decode("ascii")
+            if tail or child.wait(timeout=max(.01, end - time.monotonic())) != 0:
+                raise Refused("Incomplete session scan")
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 def export_flows(term):
     scope = live_scope()
-    if not scope or int(Path("/proc/sys/net/netfilter/nf_conntrack_count").read_text()) > 65536:
+    if not scope:
         return None
-    dump = must("conntrack", "-L", "-f", "ipv4", "--src-nat", "-o", "save", timeout=2)
-    rows = []
-    for raw in dump.splitlines():
-        line = eligible_flow(raw, scope)
-        if line:
-            rows.append(line)
-            if len(rows) == FLOW_LIMIT:
-                break
-    return {"term": term, "scope": scope[0], "rows": rows}
+    if not scope[2]:
+        return {"term": term, "scope": scope[0], "rows": b""}
+    destinations = functools.lru_cache(2048)(lambda dst: valid_destination(dst, scope))
+    rows = bytearray()
+    with contextlib.closing(kernel_rows()) as scan:
+        for line in scan:
+            record = pack_flow(line, scope, destinations)
+            if record:
+                if len(rows) >= FLOW_LIMIT * FLOW_ROW.size:
+                    raise Refused("Session replication capacity exceeded")
+                rows.extend(record)
+    after = live_scope()
+    if not after or after[0] != scope[0]:
+        return None
+    return {"term": term, "scope": scope[0], "rows": bytes(rows)}
+
+
+def flow_count(snapshot):
+    return len(snapshot["rows"]) // FLOW_ROW.size
+
+
+def decode_flows(data):
+    if len(data) < FLOW_HEADER.size:
+        raise Refused("Incomplete session header")
+    magic, term, digest, count = FLOW_HEADER.unpack_from(data)
+    if magic != b"HAF2" or count > FLOW_LIMIT or len(data) != FLOW_HEADER.size + count * FLOW_ROW.size:
+        raise Refused("Incomplete session copy")
+    return {"term": term, "scope": digest, "rows": data[FLOW_HEADER.size:]}
+
+
+def flow_capacity(count):
+    folder = Path("/proc/sys/net/netfilter")
+    free = int((folder / "nf_conntrack_max").read_text()) - int((folder / "nf_conntrack_count").read_text())
+    return free >= count
 
 
 def import_flows(snapshot, term, age):
     if not snapshot or not 0 <= age <= FLOW_AGE or snapshot.get("term") != term - 1:
         return 0
+    started = time.monotonic()
     scope = live_scope()
     rows = snapshot["rows"]
-    if not scope or snapshot["scope"] != scope[0] or not isinstance(rows, list) or len(rows) > FLOW_LIMIT:
+    if (not scope or snapshot["scope"] != scope[0] or not isinstance(rows, bytes)
+            or len(rows) % FLOW_ROW.size or flow_count(snapshot) > FLOW_LIMIT):
         return 0
-    checked = [eligible_flow(row, scope, math.ceil(age)) for row in rows]
-    checked = [row for row in checked if row]
-    if not checked:
-        return 0
-    must("conntrack", "--load-file", "-", input="\n".join(checked) + "\n", timeout=2)
-    return len(checked)
+    # Validate *all* fields before submitting even the first batch. Only local
+    # policy supplies the translated address. The wire carries no commands.
+    destinations = functools.lru_cache(2048)(lambda dst: valid_destination(dst, scope))
+    for ttl, proto, src, dst, sport, dport, public in FLOW_ROW.iter_unpack(rows):
+        if (not 2 <= ttl <= 120 or proto not in (6, 17) or sport < 1024 or not dport or public < 1024
+                or socket.inet_ntoa(src) not in scope[2] or not destinations(socket.inet_ntoa(dst))):
+            raise Refused("Invalid session copy")
+    if rows and not flow_capacity(flow_count(snapshot)):
+        raise Refused("Insufficient connection tracking space")
+    submitted = 0
+    batch = 2048 * FLOW_ROW.size
+    for offset in range(0, len(rows), batch):
+        elapsed = math.ceil(age + time.monotonic() - started)
+        if elapsed > FLOW_AGE:
+            raise Refused("Session copy expired during restore")
+        checked = []
+        for ttl, proto, src, dst, sport, dport, public in FLOW_ROW.iter_unpack(rows[offset:offset + batch]):
+            if ttl - elapsed < 2:
+                continue
+            address = socket.inet_ntoa(dst)
+            checked.append(f"-A -t {ttl - elapsed} -u SEEN_REPLY,ASSURED -s {socket.inet_ntoa(src)} "
+                           f"-d {address} -r {address} -n {scope[1]} -p {'tcp' if proto == 6 else 'udp'} "
+                           f"--sport {sport} --dport {dport} --reply-port-src {dport} --reply-port-dst {public}"
+                           + (" --state ESTABLISHED" if proto == 6 else ""))
+        if checked:
+            must("conntrack", "--load-file", "-", input="\n".join(checked) + "\n", timeout=2)
+            submitted += len(checked)
+    return submitted
 
 
 def settings_list():
@@ -845,13 +926,29 @@ class Files(Handler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         name = urllib.parse.unquote(url.query)
-        if FLOWS and url.path == "/flows":
+        if FLOWS and url.path == "/flows/v2":
             pair = getattr(self.server, "pair", None)
             if not pair or not pair.in_charge() or not pair.flow_lock.acquire(blocking=False):
                 return self.reply(503, {})
             try:
-                snapshot = export_flows(pair.machine.term)
-                return self.reply(200, snapshot)
+                owner, term = pair.machine, pair.machine.term
+                snapshot = export_flows(term)
+                if pair.machine is not owner or not pair.in_charge() or owner.term != term:
+                    return self.reply(503, {})
+                if snapshot is None:
+                    return self.reply(409, {})
+                header = FLOW_HEADER.pack(b"HAF2", term, snapshot["scope"], flow_count(snapshot))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(header) + len(snapshot["rows"])))
+                self.end_headers()
+                self.wfile.write(header)
+                self.wfile.write(snapshot["rows"])
+                return
+            except Refused as error:
+                say(str(error))
+                return self.reply(503, {})
             finally:
                 pair.flow_lock.release()
         if url.path == "/list":
@@ -911,13 +1008,16 @@ class Copier:
         self.partner, self.have = partner, {}
 
     def flows(self):
-        link = http.client.HTTPConnection(self.partner, FILES_PORT, timeout=3)
+        link = http.client.HTTPConnection(self.partner, FILES_PORT, timeout=7)
         try:
-            link.request("GET", "/flows")
+            link.request("GET", "/flows/v2")
             response = link.getresponse()
-            if response.status != 200 or response.length is None or response.length > 1048576:
+            if response.status == 409:
                 return None
-            return json.loads(response.read())
+            if (response.status != 200 or response.length is None or response.chunked
+                    or not FLOW_HEADER.size <= response.length <= FLOW_HEADER.size + FLOW_LIMIT * FLOW_ROW.size):
+                raise Refused("Session transfer unavailable")
+            return decode_flows(response.read())
         finally:
             link.close()
 
@@ -991,6 +1091,7 @@ class Pair:
         self.saved = load(STATE, {})
         self.config, self.machine, self.servers, self.applied, self.note, self.fresh, self.copy = None, None, [], None, "", None, {}
         self.flow_lock, self.flows = threading.Lock(), None
+        self.flow_note = "waiting"
         self.partner_macs = []
         self.now_local, self.switching = {"ready": False, "lan": False, "macs": []}, False
         release = ROOT / "etc/casting-release"
@@ -1025,7 +1126,7 @@ class Pair:
             link_files(config)
             run("networkctl", "reload", timeout=5)
             self.serve_files(config)
-        self.flows = None
+        self.flows, self.flow_note = None, "waiting"
         self.config, self.machine = config, machine
 
     # Commands from the console. Each returns what to show, or refuses with a reason.
@@ -1148,7 +1249,8 @@ class Pair:
         now = time.monotonic()
         heard = max((t for t in self.machine.seen.values() if t is not None), default=now)
         ready = self.machine.role == "active" or (self.fresh is not None and heard - self.fresh < FRESH)
-        return {"ready": ready, "lan": any(carrier(n) for n in self.hotel), "macs": self.macs}
+        return {"ready": ready, "lan": any(carrier(n) for n in self.hotel), "macs": self.macs,
+                "sessions": self.session_status(now)}
 
     def speak(self, now, **extra):
         message = {**self.machine.says(self.now_local), "note": self.note[:200], "release": self.release, "able": self.machine.able(now), **extra}
@@ -1186,9 +1288,25 @@ class Pair:
             m = self.machine
             return bool(m) and m.role == "spare" and m.hears("cable", time.monotonic()) and m.peer.get("role") == "active"
 
+    def session_status(self, now):
+        if not FLOWS:
+            return {"state": "disabled"}
+        if self.in_charge():
+            return {"state": "source"}
+        if not self.flows:
+            return {"state": self.flow_note}
+        started, snapshot = self.flows
+        age = now - started
+        state = "current" if age <= FLOW_AGE - DEAD - 1 else "stale"
+        if state == "current" and self.flow_note == "insufficient-capacity":
+            state = self.flow_note
+        if snapshot["term"] != self.machine.term or self.machine.peer.get("release") != self.release:
+            state = "stale"
+        return {"state": state, "count": flow_count(snapshot), "age": round(age, 1)}
+
     def copy_flows(self):
         # Keep snapshot work out of both the election loop and database copy.
-        while not self.stop.wait(3):
+        while not self.stop.wait(2):
             with self.lock:
                 machine = self.machine
                 if not self.following() or not self.release or machine.peer.get("release") != self.release:
@@ -1196,12 +1314,26 @@ class Pair:
                 copier, started = self.copier, time.monotonic()
             try:
                 snapshot = copier.flows()
+                note = "waiting" if snapshot else "out-of-scope"
+                if snapshot is not None:
+                    scope = live_scope()
+                    if not scope or scope[0] != snapshot["scope"]:
+                        snapshot, note = None, "policy-mismatch"
+                    elif not flow_capacity(flow_count(snapshot)):
+                        # The gateway service may increase the limit before
+                        # promotion. Keep the generation and recheck then.
+                        note = "insufficient-capacity"
                 with self.lock:
-                    if self.machine is machine and self.following():
+                    if self.machine is machine and self.following() and machine.peer.get("release") == self.release:
+                        if snapshot and snapshot["term"] != machine.term:
+                            snapshot, note = None, "term-mismatch"
                         self.flows = (started, snapshot) if snapshot else None
+                        self.flow_note = note
             except Exception:
-                # Link loss may mean an imminent takeover. The age limit still applies.
-                pass
+                # Link loss may mean an imminent takeover. Retain only a
+                # previously complete generation, subject to its age limit.
+                if not self.flows:
+                    self.flow_note = "unavailable"
 
     def restore_flows(self):
         saved, self.flows = self.flows, None
@@ -1209,9 +1341,9 @@ class Pair:
             return
         try:
             count = import_flows(saved[1], self.machine.term, time.monotonic() - saved[0])
-            self.remember(f"Submitted {count} guest web connections for restoration")
+            self.remember(f"Submitted {count} of {flow_count(saved[1])} guest connections for restoration")
         except Exception:
-            self.remember("Guest web connection restore unavailable. Clients may need to reconnect.")
+            self.remember("Guest connection restore incomplete. Clients may need to reconnect.")
 
     def start_serving(self):
         """The gateway first. Guests are back online while the apps still start."""
@@ -1288,9 +1420,23 @@ class Pair:
                 return {"paired": False, "history": history, "release": self.release}
             ago = lambda path: None if m.seen[path] is None else round(now - m.seen[path], 1)
             live = m.hears("cable", now) or m.hears("lan", now)
-            return {"paired": True, "side": m.side, "role": m.role, "port": self.config["port"], "why": m.why, "note": self.note, "problem": self.problem(m, now, live),
-                    "ready": self.now_local["ready"], "release": self.release, "copy": self.copy, "history": history, "heard": {"cable": ago("cable"), "network": ago("lan")},
-                    "partner": {k: m.peer.get(k) for k in ("role", "ready", "lan", "note", "release")} if live else None}
+            return {"paired": True, "sessionProblem": self.session_problem(m, live), "side": m.side, "role": m.role, "port": self.config["port"], "why": m.why, "note": self.note, "problem": self.problem(m, now, live),
+                    "ready": self.now_local["ready"], "sessions": self.session_status(now), "release": self.release, "copy": self.copy, "history": history, "heard": {"cable": ago("cable"), "network": ago("lan")},
+                    "partner": {k: m.peer.get(k) for k in ("role", "ready", "lan", "note", "release", "sessions")} if live else None}
+
+    def session_problem(self, m, live):
+        # Session protection is independent of the election/fencing decision.
+        if not FLOWS or not live or m.role != "active":
+            return None
+        state = (m.peer.get("sessions") or {}).get("state")
+        return {
+            "disabled": "Guest session replication is disabled on the spare.",
+            "stale": "Guest session copy is stale. Check the pair link and load.",
+            "unavailable": "Guest session copy failed. Check the pair link and connection limits.",
+            "insufficient-capacity": "The spare lacks space for the guest session table.",
+            "policy-mismatch": "Guest session copy is waiting for matching portal permissions.",
+            "term-mismatch": "Guest session copy belongs to another ownership term.",
+        }.get(state)
 
     def problem(self, m, now, live):
         if m.role != "active":
@@ -1372,7 +1518,7 @@ class Pair:
             self.remember("This device takes over" if m.moved else "This device serves the hotel")
             threading.Thread(target=self.start_serving, daemon=True).start()
             return
-        self.flows = None
+        self.flows, self.flow_note = None, "waiting"
         if was in (None, "active"):
             silence(self.config)
             self.stop_servers()

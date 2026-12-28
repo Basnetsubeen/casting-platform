@@ -1,4 +1,4 @@
-import { areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
+import { acceptsCode, areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
 import { BrandPages, BrandTickets, type Reach } from "./brand-page.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -320,7 +320,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
         app.reconciler.kick();
         return { online: true, planName: open.name, expiresAt, downKbps: open.downKbps };
       }
-      if (!code) return fail(CODE_MESSAGES.UNKNOWN);
+      if (!code || !acceptsCode(area,code.areaIds)) return fail(code ? CODE_MESSAGES.WRONG_AREA : CODE_MESSAGES.UNKNOWN);
       plan = await app.wifi.getPlan(code.planId);
       if (!plan) return fail(CODE_MESSAGES.UNKNOWN);
     }

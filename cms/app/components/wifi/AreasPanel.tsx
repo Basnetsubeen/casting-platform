@@ -35,7 +35,7 @@ export default function AreasPanel() {
   const signs = (l: NetworkLinks) => l.off ? "Network is switched off" : !l.signIn ? "No sign-in, straight online" : l.ways.map((w) => w === "brand" ? "The brand’s own page" : METHODS[w]).join(", ") || "No way to sign in";
   return <>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    <Panel title="Areas" note="A network belongs to one area. Guests on any other network see the hotel’s own page and sign-in options."
+    <Panel title="Hotels and service areas" note="Choose Hotel on a shared gateway to give a property its own portal, plans and codes. Guests on any other network see the hotel’s own page and sign-in options."
       action={mine && <button type="button" className="btn btn-primary btn-sm" onClick={() => setOpen("new")}>Add an area</button>}>
       <Table head={["Area", "Networks", "Sign-in page", "Guests sign in with", "Password now"]} empty="No areas yet. Add one for guest rooms, another for meeting rooms, and give each its own page, plans and codes.">
         {areas.map((a) => <tr key={a.id} style={{ cursor: "default" }}>
@@ -81,7 +81,8 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
     remove={area ? { ask: `Delete ${area.name}? Guests on its networks will see the hotel’s own page.`, run: async () => { await api(token, "/api/wifi/areas/" + area.id, { method: "DELETE" }); await onSaved(); } } : undefined}>
     <div className="form-grid">
       <Text label="Name" value={f.name} placeholder="Meeting rooms" onChange={(name) => set({ name })} />
-      <Pick label="Kind of area" value={f.kind} options={Object.entries(AREA_KINDS)} onChange={(kind) => set({ kind: kind as Area["kind"] })} />
+      <Pick label="Kind of area" value={f.kind} options={Object.entries(AREA_KINDS)} onChange={(kind) => set({ kind: kind as Area["kind"], ...(kind === "PROPERTY" ? { methods: ["code"] } : {}) })} />
+      {f.kind === "PROPERTY" && <p className="notice span-2">Assign a separate VLAN or subnet and a sign-in page. Only codes issued to this hotel work here. Shared room-number sign-in is unavailable until each hotel has its own PMS connection.</p>}
       <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">Networks</legend>
         {!networks && <p className="cx-hint">The gateway can’t list its networks right now. You can still use an address range.</p>}
         {(networks ?? []).map((n) => { const other = taken(n.id); return <Tick key={n.id} label={n.name + " (" + n.subnet + ")"} checked={f.bindings.some((b) => b.network === n.id)} hint={other ? "Already in " + other.name : undefined}
@@ -103,7 +104,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
         </div>}
       </div></fieldset>
       <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">How guests sign in</legend>
-        {(Object.keys(METHODS) as (keyof typeof METHODS)[]).map((m) => <div key={m}>
+        {(Object.keys(METHODS) as (keyof typeof METHODS)[]).filter(m=>f.kind !== "PROPERTY" || m !== "room").map((m) => <div key={m}>
           <Tick label={METHODS[m]} checked={has(m)} onChange={(on) => set({ methods: on ? [...f.methods, m] : f.methods.filter((v) => v !== m) })} />
           {has(m) && <div className="cx-nested form-grid">
             {m === "terms" && <>

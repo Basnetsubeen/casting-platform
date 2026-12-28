@@ -143,7 +143,7 @@ while True:
         m.step(now,local)
         if pair.flows: break
     time.sleep(.1)
-assert len(pair.flows[1]["rows"])==2
+assert p["flow_count"](pair.flows[1])==2
 print("COPY_RECEIVED")
 assert input()=="PRIMARY_DOWN"
 while m.step(time.monotonic(),local)!="ask":

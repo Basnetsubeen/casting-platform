@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
-import { areaBody, clash, passwordNow, portalInput, promoBody, type Area, type AreaInput, type ChargeState } from "./areas.js";
+import { areaBody, propertyConflict, clash, passwordNow, portalInput, promoBody, type Area, type AreaInput, type ChargeState } from "./areas.js";
 import { codesOnly, howItLinks, liveCodes } from "./links.js";
 import { readGuestNetworks } from "./portal-networks.js";
 import { portalSettings } from "./portal-routes.js";
@@ -32,12 +32,20 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
         const real = networks.find((n) => n.id === b.network);
         // An area may outlive its network, but can't be newly tied to one that isn't there.
         if (b.network && !real && !self?.bindings.some((v) => v.network === b.network)) return bad("Choose a guest network that exists");
+        if (data.kind === "PROPERTY" && b.network && (!real || real.off || !real.signIn))
+          return bad("Choose an active guest network with captive sign-in enabled.");
         if (real) b.subnet = real.subnet;
         const host = data.brand && new URL(data.brand.url).hostname;
         if (host && real && !real.preAuthSites.some((s) => host === s || host.endsWith("." + s))) return bad(`Guests on ${real.name} can’t open ${host} before they sign in. Add it to that network’s websites first.`);
       }
     }
-    const taken = clash(others, data.bindings);
+    if (data.kind === "PROPERTY") {
+      if (!data.bindings.length || !data.portalId) return bad("Assign a guest network and a sign-in page to this hotel.");
+      if (data.methods.includes("room") || data.roomPlanIds.length || data.vip.length)
+        return bad("Use property codes or free sign-in. Room sign-in needs a separate PMS for each hotel.");
+      if (data.methods.includes("terms") && !data.freePlanId) return bad("Choose this hotel’s free plan.");
+    }
+    const taken = propertyConflict(others,data) ?? clash(others, data.bindings);
     if (taken) return { status: 409, message: `${taken.name} already uses one of these networks` };
     if (data.portalId && !(await app.wifi.portals()).some((p) => p.id === data.portalId)) return bad("Choose a sign-in page that exists");
     const plans = (await app.wifi.listPlans()).filter((p) => p.active), has = (planId: string) => plans.some((p) => p.id === planId);
@@ -65,7 +73,9 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const p = await problem(parsed.data);
     if (p) return refuse(reply, p);
-    return reply.code(201).send(seen(await app.wifi.createArea({ ...parsed.data, secret: randomBytes(32).toString("hex") })));
+    const created = await app.wifi.createArea({ ...parsed.data, secret: randomBytes(32).toString("hex") });
+    if (created.kind === "PROPERTY") app.reconciler.kick();
+    return reply.code(201).send(seen(created));
   });
   app.put("/api/wifi/areas/:id", it, async (req, reply) => {
     const parsed = areaBody.safeParse(req.body);
@@ -73,7 +83,10 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
     const self = (await app.wifi.areas()).find((a) => a.id === id(req));
     if (!self) return reply.notFound("Area not found");
     const p = await problem(parsed.data, self);
-    return p ? refuse(reply, p) : seen(await app.wifi.updateArea(self.id, parsed.data));
+    if (p) return refuse(reply,p);
+    const updated = await app.wifi.updateArea(self.id, parsed.data);
+    if (self.kind === "PROPERTY" || updated.kind === "PROPERTY") app.reconciler.kick();
+    return seen(updated);
   });
   app.delete("/api/wifi/areas/:id", it, async (req, reply) => {
     const area = (await app.wifi.areas()).find((a) => a.id === id(req));

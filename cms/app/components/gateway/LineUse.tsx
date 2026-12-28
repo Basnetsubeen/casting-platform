@@ -4,6 +4,7 @@ import { Activity, ArrowDownUp, Gauge, Signal, Timer } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { lineName, lines } from "../../lib/gateway";
+import { networkReport } from "../../lib/network-report";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
@@ -48,7 +49,9 @@ function Lines() {
       ["Delay", delay === null ? "—" : Math.round(delay) + " ms", delay === null ? "Not checked on this line" : "Average, last 24 hours"], ["Checks lost", lost === null ? "—" : (lost < 0.1 && lost > 0 ? "Under 0.1" : lost.toFixed(1)) + "%", lost === null ? "Not checked on this line" : "Last 24 hours"]]).map(([label, value, note], i) => {
       const Metric = metrics[i];
       return <div key={label} className="kpi"><div className="kpi-label"><Metric size={17} aria-hidden />{label}</div><div className="kpi-value">{value}</div><div className="kpi-note">{note}</div></div>; })}</div>
-    <Panel title="Internet use, last 24 hours"><div className="cx-pad">{rows.length < 2 ? <div className="cx-await"><Activity size={26} aria-hidden /><div><strong>Waiting for traffic readings</strong><p className="cx-hint">{state?.simulation ? "The simulator has no traffic samples for this line." : "The chart starts after about 15 minutes."}</p></div></div>
+    <Panel title="Internet use, last 24 hours" action={<button className="btn btn-sm" type="button" disabled={!rows.length}
+      onClick={()=>networkReport("wan-usage",[["Line","Bucket start UTC","Delay ms","Loss %","Download bytes","Upload bytes"],
+        ...rows.map(([at,delay,loss,down,up])=>[name(line.id),new Date(at).toISOString(),delay,loss,down,up])])}>Download bandwidth CSV</button>}><div className="cx-pad">{rows.length < 2 ? <div className="cx-await"><Activity size={26} aria-hidden /><div><strong>Waiting for traffic readings</strong><p className="cx-hint">{state?.simulation ? "The simulator has no traffic samples for this line." : "The chart starts after about 15 minutes."}</p></div></div>
       : <LineChart title="Internet use" times={rows.map((b) => b[0])} unit="Mbps" series={[{ name: "Download", values: rows.map((b) => (b[3] * 8) / (data.bucket / 1000) / 1e6) }, { name: "Upload", values: rows.map((b) => (b[4] * 8) / (data.bucket / 1000) / 1e6) }]} />}</div></Panel>
     {checked.length > 1 && <Panel title="Delay and lost checks, last 24 hours" note="Measured to the address this line is checked against."><div className="cx-pad">
       <LineChart title="Delay" times={rows.map((b) => b[0])} unit="ms" series={[{ name: "Delay", values: rows.map((b) => b[1]) }]} />

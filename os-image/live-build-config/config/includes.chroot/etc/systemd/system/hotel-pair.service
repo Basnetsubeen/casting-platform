@@ -5,6 +5,8 @@ After=hotel-pair-gate.service systemd-networkd.service network.target docker.ser
 
 [Service]
 Type=notify
+# Eligible guest sessions only. Set to 0 on both peers to disable.
+Environment=HOTEL_PAIR_FLOWS=1
 ExecStart=/usr/bin/python3 -B /usr/local/sbin/hotel-pair
 ExecStopPost=/usr/bin/python3 -B /usr/local/sbin/hotel-pair fence
 RuntimeDirectory=hotel-pair

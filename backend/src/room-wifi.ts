@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { areaFor } from "./areas.js";
+import { acceptsCode, areaFor } from "./areas.js";
 import { requirePermission } from "./auth.js";
 import { checkCode, usedUp, codeStatus, generateCode, resolveRate, type WifiCode } from "./wifi.js";
 import { DuplicateCodeError } from "./wifi-store.js";
@@ -126,7 +126,7 @@ export class RoomWifi {
     for (const end = Date.now() + LEASE_WAIT; !(ip = (await portal.ipOf?.(mac)) ?? null) && Date.now() < end && !this.closed; ) await new Promise((r) => setTimeout(r, 300));
     if (!ip) return;
     const now = new Date(), online = await wifi.activeByCode(code.id), area = areaFor(await wifi.areas(), ip), check = checkCode(code, plan, online, mac, now, area?.id);
-    if (!check.ok || (await usedUp(wifi, code, mac)) || online.some((s) => s.mac === mac && s.ip === ip)) return;
+    if (!acceptsCode(area,code.areaIds) || !check.ok || (await usedUp(wifi, code, mac)) || online.some((s) => s.mac === mac && s.ip === ip)) return;
     if (code.kind === "GUEST" && !code.firstUsedAt) await wifi.updateCode(code.id, { firstUsedAt: now });
     await wifi.startSession({ mac, ip, method: "CODE", planId: plan.id, codeId: code.id, areaId: area?.id ?? null, ...resolveRate(plan, code), startedAt: now, expiresAt: check.expiresAt });
     this.app.reconciler.kick();

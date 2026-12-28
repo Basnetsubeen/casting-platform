@@ -107,7 +107,7 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [
         { id: "", label: "Overview", note: "Guests online now, and each area’s sign-in page.", perm: [GUESTS, NET] },
-        { id: "areas", label: "Service areas", note: "Give rooms, meeting rooms and public areas their own networks, sign-in page, plans and codes.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
+        { id: "areas", label: "Hotels and service areas", note: "Separate hotel portals, access codes, networks and plans on a shared gateway.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
         { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass" },
@@ -168,7 +168,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "The network now, or at any time in the last day.", perm: NET, words: "network map live topology diagram" },
       { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
-      { id: "equipment", label: "Switches and access points", note: "What works, what is faulty, and which socket every device is plugged into.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
+      { id: "equipment", label: "Network assets", note: "Monitor switches, access points, gateways and controllers. Record installation details and export the as-built inventory.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
       { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
       { id: "spare", label: "Spare device", note: "A second device that takes over when this one stops.", perm: NET, words: "warm spare high availability ha failover redundancy pair standby backup device" },

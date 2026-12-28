@@ -4,6 +4,7 @@ import type { WifiStore } from "./wifi-store.js";
 import { localDay, type WifiSession } from "./wifi.js";
 
 import { limitsFor } from "./fair-use.js";
+import { areaFor, acceptsCode } from "./areas.js";
 import { inGuestSubnet } from "./guest-network.js";
 
 type Log = { error: (obj: unknown, msg?: string) => void; info: (obj: unknown, msg?: string) => void };
@@ -193,12 +194,16 @@ export class WifiReconciler {
     await this.store.endDeviceRules(now);
     const reconcile = this.experience?.wifiSnapshot();
     const sessions = await this.store.activeSessions();
+    const properties = sessions.length ? (await this.store.areas()).filter(a=>a.kind === "PROPERTY") : [];
+    const propertyIds = new Set(properties.map(a=>a.id));
     reconcile?.(sessions);
     const blocked = new Set((await this.store.deviceRules()).filter((r) => r.blocked).map((r) => r.mac));
     const codes = new Map((await this.store.codesById([...new Set(sessions.flatMap((s) => s.codeId ?? []))])).map((c) => [c.id, c]));
     for (const s of sessions) {
       const code = s.codeId ? codes.get(s.codeId) : null;
-      if (blocked.has(s.mac)) await this.store.endSession(s.id, "DISCONNECTED", now);
+      const site = properties.length ? areaFor(properties,s.ip) : undefined;
+      const outside = site ? site.id !== s.areaId || (code && !acceptsCode(site,code.areaIds)) : !!s.areaId && propertyIds.has(s.areaId);
+      if (blocked.has(s.mac) || outside) await this.store.endSession(s.id, "DISCONNECTED", now);
       else if ((s.codeId && !code) || code?.revokedAt) await this.store.endSession(s.id, "CODE_REVOKED", now);
       else if (s.expiresAt <= now || (code?.kind === "SHARED" && code.validUntil && code.validUntil <= now)) {
         await this.store.endSession(s.id, "EXPIRED", now);

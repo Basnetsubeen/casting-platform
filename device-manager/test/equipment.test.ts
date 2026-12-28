@@ -43,6 +43,18 @@ const V3 = { version: "3", user: "monitor", auth: "sha256", authKey: "auth-secre
 const add = (e: Equipment, address: string, name = "Switch " + address, o: object = {}) => e.add({ name, kind: "switch", address, ...V3, ...o });
 
 describe("switches and access points", () => {
+  it("persists the as-built record across restarts and refuses unsafe document links", async () => {
+    const n=network(), e=n.make();
+    n.trees.set("10.10.10.2",sys("edge"));
+    const row=await add(e,"10.10.10.2","Edge",{kind:"gateway"});
+    const asBuilt={tag:"Rack 06", notes:"Patch panel 4", document:"https://docs.example/site/edge"};
+    await e.change(row.id,{asBuilt,kind:"isp"});
+    const next=n.make();
+    await next.load();
+    expect(next.view().items[0]).toMatchObject({kind:"isp",asBuilt});
+    for(const document of ["javascript:alert(1)","https://name:pass@example.org/", "https://docs.example/?token=yes"])
+      await expect(e.change(row.id,{asBuilt:{...asBuilt,document}})).rejects.toThrow();
+  });
   it("reads a switch and never gives its passwords back", async () => {
     const n = network(), e = n.make();
     n.trees.set("10.10.10.2", { ...sys("core"), ...port(1, "gi1"), ...port(2, "gi2", { up: false }) });

@@ -3,11 +3,19 @@ import path from "node:path";
 
 // Budget one KiB per flow for planning. Actual kernel accounting depends on
 // extensions. Limit the estimated footprint and hash chain length separately.
-// Never automatically exceed the HA exporter's table scan ceiling.
+// Keep 15/16 of RAM and 7/8 of currently available memory for other work.
+// Match the maximum guest generation accepted by hotel-pair. Existing higher
+// operator limits always win. Grow buckets first, never assume a write worked.
+function memoryBudget(totalKiB: number, availableKiB: number) {
+  if (![totalKiB,availableKiB].every(n => Number.isSafeInteger(n) && n > 0) ||
+      availableKiB > totalKiB) return 0;
+  return Math.floor(Math.min(262144, totalKiB/16, availableKiB/8));
+}
+
 export function capacityTarget(current: number, buckets: number, totalKiB: number, availableKiB: number) {
   if (![current,buckets,totalKiB,availableKiB].every(n => Number.isSafeInteger(n) && n > 0) ||
       availableKiB > totalKiB) return current;
-  return Math.max(current, Math.floor(Math.min(65536, 2*buckets, totalKiB/32, availableKiB/16)));
+  return Math.max(current, Math.min(2*buckets, memoryBudget(totalKiB,availableKiB)));
 }
 
 const file = (root: string, name: string) => path.join(root,"sys/net/netfilter/nf_conntrack_" + name);
@@ -32,7 +40,20 @@ export async function provisionCapacity(root = "/proc") {
   ]);
   const total = Number(/^MemTotal:\s+(\d+) kB$/m.exec(mem)?.[1]);
   const available = Number(/^MemAvailable:\s+(\d+) kB$/m.exec(mem)?.[1]);
-  const target = capacityTarget(current,buckets,total,available);
+  const budget = memoryBudget(total,available);
+  let actualBuckets = buckets;
+  if (current > 0 && current < budget && buckets > 0 && budget > 2*buckets) {
+    // Only the initial network namespace can grow the table. A read-only
+    // kernel still gets a safe target based on its original bucket count.
+    if (await value(root,"buckets") !== buckets) throw Error("Site hash size changed during startup");
+    try {
+      await writeFile(file(root,"buckets"),String(Math.ceil(budget/2))+"\n",{flag:"r+"});
+    } catch (error) {
+      if (!["EACCES","EPERM","EROFS","EINVAL","ENOMEM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
+    actualBuckets = await value(root,"buckets");
+  }
+  const target = capacityTarget(current,actualBuckets,total,available);
   if (current > 0 && target > current) {
     if (await value(root,"max") !== current) throw Error("Site limit changed during startup");
     await writeFile(file(root,"max"),String(target)+"\n",{flag:"r+"});

@@ -268,3 +268,30 @@ it("pages made for one network before areas existed become areas, once", async (
   expect(await store.areas()).toMatchObject([{ name: "Conf", bindings: [{ network: "vlan120", subnet: "10.20.0.0/24" }], methods: ["room"], roomPlanIds: [basic.id] }]);
   expect(await store.portals()).toMatchObject([{ name: "Conf", design: { headline: "Conference", theme: "dark" } }]);
 });
+
+describe("hotels sharing one gateway", () => {
+  it("picks the hotel's portal and rejects unrestricted and neighbouring codes", async () => {
+    const hotels = [["Novotel",ROOMS],["Ibis",LOBBY],["Pullman",ELSEWHERE]];
+    const ids: string[] = [];
+    for (const [name,ip] of hotels) {
+      const page = await store.createPortal({name,design:{headline:name}});
+      const saved = await call("POST","/api/wifi/areas",area({name,kind:"PROPERTY", portalId:page.id,
+        methods:["code"],bindings:[{subnet:ip.slice(0,ip.lastIndexOf("."))+".0/24"}]}));
+      expect(saved.statusCode).toBe(201);
+      ids.push(saved.json().id);
+      expect((await config(ip)).headline).toBe(name);
+    }
+    const p = await plan("Shared uplink");
+    const issue = (text:string,areaIds:string[]) => call("POST","/api/wifi/codes",{
+      kind:"SHARED",text,planId:p.id,areaIds,validUntil:new Date(Date.now()+86_400_000)
+    },desk);
+    expect((await issue("ALLAREAS",[])).statusCode).toBe(201);
+    expect((await issue("BADMIX",ids)).statusCode).toBe(400);
+    expect((await issue("STAYHERE",[ids[0]])).statusCode).toBe(201);
+    for (const [,ip] of hotels) expect((await signin({method:"code",code:"ALLAREAS"},ip)).statusCode).not.toBe(200);
+    for (const [,ip] of hotels.slice(1)) expect((await signin({method:"code",code:"STAYHERE"},ip)).statusCode).not.toBe(200);
+    expect((await signin({method:"code",code:"STAYHERE"},ROOMS)).statusCode).toBe(200);
+    expect((await store.activeSessions()).map(s=>s.areaId)).toEqual([ids[0]]);
+    expect((await call("POST","/api/wifi/areas",area({name:"Nested",methods:["code"],bindings:[{subnet:"10.10.20.0/26"}]}))).statusCode).toBe(409);
+  });
+});

@@ -13,6 +13,26 @@ export type LiveSecurity = { capacity?: { used:number; limit:number } | null; po
 /** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
 export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
 
+function SiteCapacity({limit}:{limit?:number}) {
+  const [values,setValues] = useState([1500,700,700,4000,101,8]);
+  const [guests,tvs,receivers,iot,guestFlows,otherFlows]=values;
+  const devices = tvs+receivers+iot, sessions = guests*guestFlows + devices*otherFlows;
+  const minimum = Math.ceil(sessions/.75);
+  return <details className="cx-pad">
+    <summary style={{cursor:"pointer"}}><strong>Hotel capacity planner</strong> · {(guests+devices).toLocaleString()} devices · {sessions.toLocaleString()} estimated connections</summary>
+    <p className="cx-hint">Enter peak simultaneous devices and estimated connections per device. These estimates do not change firewall limits.</p>
+    <div className="form-grid">
+      {["Guest devices","IPTV screens","Casting receivers","IoT devices","Connections per guest device","Connections per other device"].map((label,i)=>
+        <label key={label}>{label}<input style={{display:"block",width:"100%"}} type="number" min={0} max={1000000} value={values[i]}
+          onChange={e=>{const v=Math.max(0,Math.min(1000000,Math.floor(Number(e.target.value))));setValues(old=>old.map((x,k)=>i===k?v:x))}} /></label>)}
+    </div>
+    <p role="status">Allow at least <strong>{minimum.toLocaleString()} entries per appliance</strong> for 25% free capacity.
+      {limit ? " Current firewall limit "+limit.toLocaleString()+(limit<minimum ? " is below this estimate." : " meets this estimate.") : " Check the limit on both appliances."}
+      {guests*guestFlows>262144 && " Guest demand exceeds one HA copy. Split the load before deployment."}</p>
+    <p className="cx-hint">Add headroom for bursts and recently closed sessions. This calculation does not rate bandwidth, video decoding or inspection throughput.</p>
+  </details>;
+}
+
 function ConnectionCapacity({live, simulation}:{live:LiveSecurity | null | undefined; simulation:boolean}) {
   const counters = live?.capacity;
   if (simulation) return <p className="wf-hint">Simulator · Connection counts are available on the gateway appliance.</p>;
@@ -75,6 +95,7 @@ function PolicyList() {
     <Panel title="Your policies" note="Checked from top to bottom. The first match decides."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
       <ConnectionCapacity live={live} simulation={state!.simulation} />
+      <SiteCapacity limit={live?.capacity?.limit} />
       {bar}
       {filtered && <p className="wf-hint">Original rule positions are shown. Clear filters to reorder. Traffic still follows the full policy list.</p>}
       <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty={d.rules.length ? "No policies match." : "No policies yet. The rules below still apply."}>

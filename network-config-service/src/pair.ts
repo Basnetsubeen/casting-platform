@@ -8,7 +8,7 @@ export const pairCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("switch") }),
   z.strictObject({ action: z.literal("remove"), off: z.boolean().optional() }),
 ]);
-export type PairStatus = { paired: boolean; role?: string; port?: string; problem?: string | null; [key: string]: unknown };
+export type PairStatus = { paired: boolean; role?: string; port?: string; problem?: string | null; sessionProblem?: string | null; [key: string]: unknown };
 
 /** hotel-pair runs beside this service, because it has to work while this one is stopped. */
 export function askPair(socketPath: string, path: string, sent?: unknown) {
