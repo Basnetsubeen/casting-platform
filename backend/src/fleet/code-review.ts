@@ -29,6 +29,57 @@ function diff(at:number,lines:string[],before:string[],after:string[]){
     context(lines.slice(at+before.length,at+before.length+3)),""].join("\n");
 }
 
+// Small queues can be verified early, but a real state response may still
+// describe the old value. Preserve one normal-tick GET for that exact
+// receipt. A failed GET has no readback and cannot schedule more traffic.
+function roomVerification(lines:string[],at:number,change:string[]) {
+  const start=lines.indexOf("  readback(key: string) {")-2;
+  const mismatch=lines.indexOf("      return false;",start+2);
+  const parallel=lines.indexOf("    await Promise.all([",at);
+  if(start<3 || mismatch<=start+2 || mismatch>=at || parallel<=at ||
+     lines[mismatch+1]!=='    };' ||
+     lines[parallel-1]!=='    const wifi=due("wifi"),room=due("room");')throw Error("Room recovery source changed");
+  const before=lines.slice(start,parallel+1);
+  const after=[
+    ...lines.slice(start,mismatch),
+    '      if (!this.profile && retried && before.checked && this.clock() - before.at < 15000',
+    '          && state !== "unknown" && state !== "unavailable" && this.roomFollowups.size < 8)',
+    '        this.roomFollowups.set(digest, before);',
+    ...lines.slice(mismatch,at),
+    ...change,
+    ...lines.slice(at+1,parallel+1),
+    '      this.verifySlowRooms(now),'
+  ];
+  const method=[
+    '  private readonly roomFollowups = new Map<string, Pending>();',
+    '  private async verifySlowRooms(now: number) {',
+    '    if (!this.roomFollowups.size) return;',
+    '    const track = this.tracks.get("room")!;',
+    '    const due: [string, Pending][] = [];',
+    '    for (const [key, point] of this.roomFollowups) {',
+    '      const age = now - point.at;',
+    '      if (track.pending.get(key) !== point || age < 0 || age > 20000) {',
+    '        this.roomFollowups.delete(key);',
+    '      } else if (age >= 15000 && !track.busy) {',
+    '        this.roomFollowups.delete(key);',
+    '        due.push([key, point]);',
+    '      }',
+    '    }',
+    '    if (!due.length || !this.allowed()) return;',
+    '    track.busy = true;',
+    '    try {',
+    '      this.audit?.("room", "attempt");',
+    '      const checks = await Promise.allSettled(due.map(async ([key, point]) => {',
+    '        return track.pending.get(key) !== point || (point.recheck && await point.recheck());',
+    '      }));',
+    '      const ok = checks.every(c => c.status === "fulfilled" && c.value);',
+    '      this.audit?.("room", ok ? "restored" : "failed");',
+    '    } finally { track.busy = false; }',
+    '  }',
+  ];
+  return {at:start,before,after:[...method,...after]};
+}
+
 export function buildPatch(profile:string,expression:string,base=source()){
   const match=new RegExp(grammar(profile).pattern).exec(expression);
   if(!match || match[0]!==expression)throw Error("Rejected generated code");
@@ -51,11 +102,12 @@ export function buildPatch(profile:string,expression:string,base=source()){
     "            "+expression+");",
     "        }"
   ];
+  const edit=profile==="early-room"?roomVerification(lines,at,change):{at,before:[anchor],after:change};
   const modified=lines.slice();
-  modified.splice(at,1,...change);
+  modified.splice(edit.at,edit.before.length,...edit.after);
   const candidate=modified.join("\n");
-  const patch=diff(at,lines,[anchor],change);
-  const rollback=diff(at,modified,change,[anchor]);
+  const patch=diff(edit.at,lines,edit.before,edit.after);
+  const rollback=diff(edit.at,modified,edit.after,edit.before);
   const plan=[
     "Stop the pilot if failures, timeouts or upstream load rise above the recorded baseline, or any isolation check fails.",
     "Restore the previous signed application release through normal change control. Preserve site settings and data.",

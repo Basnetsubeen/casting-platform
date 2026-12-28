@@ -74,3 +74,21 @@ The test requires a matching recovery module digest on both machines, no calls w
 Missing or inconsistent comparisons fail closed. A testing lease lasts five minutes. Queued and review entries expire after 24 hours from creation. If results fail, check the fixture, virtualization support, local build and Fleet version. The operator CLI has no HTTP result endpoint. Fleet audits queue transitions and decisions. Approval requires current evidence, an unchanged module and continuing site access.
 
 **Approve evidence** records a decision only. Engineering must independently review real incident data and plan a separate controlled change. For an authorized pilot, use one `GUEST_RECOVERY_PROFILE` setting on a compatible controller. Monitor confirmed guest outcomes, timeouts and upstream load. Restore the default by removing the setting and restarting the controller through normal change control. The lab never deploys a change.
+
+## Replay service failures on isolated appliances
+
+Run this from the repository root with the fixture described above, local FFmpeg, the cached postgres:16 image, and Ollama serving gemma3:4b on loopback. Choose a new output directory outside the repository.
+
+```sh
+bash os-image/tests/improvement/fault-drill.sh ../route-vm/buyer-wan3 ../route-vm/guest-drill-01
+```
+
+The drill compiles a private copy of the backend. It boots three pairs of fresh offline Debian guests for observation, code comparison and service replay. It creates a temporary loopback PostgreSQL database, migrates it, then removes the database container at exit. It does not send simulated reports or decisions to the running Fleet. The ordinary scheduled worker does not run these additional experiments.
+
+The guests execute the pairing and discovery handlers, HLS watch and playback handlers, Wi-Fi reconciler, room controls and guest experience tracker. Fastify dispatch, credentials, session storage and upstream devices are fixtures. Loopback HTTP injects first-request 503s, sustained outages and a bridge that stops answering before the usual read. The simulated player checks the playlist and segment bytes against a reference decoded by FFmpeg on the host. The simulated gateway checks the exact allowlist entry. Two hours of service time are accelerated. This measures confirmations under selected conditions, with no RF, multicast, real receiver, screen or wall-clock latency claims.
+
+Gemma classifies observations using constrained choices. The test compares the result to the known fault and requires independent counter evidence. Only recoverable patterns can proceed. The lab exercises Fleet scanning, duplicate heartbeats, claiming and approval submission. The local model supplies a constrained timing expression. The template controls all surrounding code. These changes mitigate the observed confirmation failures. Investigate the upstream cause of actual 503s separately.
+
+Room verification includes a slow light that changes after 12 seconds. If an early read returns a valid, mismatching state, the revised candidate allows one further read of that receipt on the normal tick. No command is repeated. The VM checks cancellation, replacement, disabled recovery, missing or unknown readings, expiration and concurrent ticks. Compare the request counts with the site's capacity before considering a pilot.
+
+Inspect evidence.json for diagnoses, service counters, patch identities, approval state and audit events. The patch pairs are independent alternatives against the same base. Applying them together requires separate review and combined testing. lab-only.sql contains synthetic data for an empty, migrated test database only. Never import it into operational Fleet. Review records expire normally and the export does not extend eligibility. A different patch ID requires a new review. A failed command or incomplete export provides no passing evidence.
