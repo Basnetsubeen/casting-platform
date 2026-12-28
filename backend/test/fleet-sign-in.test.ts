@@ -16,6 +16,7 @@ async function fixture(request:FetchFn,clock?:()=>number){
   return buildTestApp(app=>{
     registerSignInProtection(app,{providers,origin,challenge,request,clock});
     app.post(path,async()=>({checked:true}));
+    app.post("/api/auth/refresh",async()=>({renewed:true}));
     registerSsoRoutes(app,{providers,publicUrl:origin,siteKey:challenge?.siteKey,mfaKey:Buffer.alloc(32),
       fetchFn:async()=>Response.json({issuer:"https://g.test",authorization_endpoint:"https://g.test/auth",
         token_endpoint:"https://g.test/token",jwks_uri:"https://g.test/keys"})});
@@ -69,6 +70,14 @@ describe("Fleet sign-in boundary",()=>{
     expect((await app.inject({...submit("other"),remoteAddress:"192.0.2.5"})).statusCode).toBe(200);
     now=60000;
     expect((await app.inject(submit("next"))).statusCode).toBe(200);
+  });
+
+  it("reserves sign-in capacity for staff sharing a network with active browsers",async()=>{
+    const {app}=await fixture(async()=>Response.json(verified),()=>0);
+    const refresh=()=>app.inject(submit("","/api/auth/refresh"));
+    for(let i=0;i<120;i++)expect((await refresh()).statusCode).toBe(200);
+    expect((await refresh()).statusCode).toBe(429);
+    expect((await app.inject(submit("new-staff"))).statusCode).toBe(200);
   });
 
   it("caps aggregate attempts even when source attribution is unavailable",async()=>{

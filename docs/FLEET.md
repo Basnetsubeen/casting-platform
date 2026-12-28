@@ -490,3 +490,17 @@ If pairing remains unavailable, check the outstanding TV resets in casting diagn
 ### Continuous improvement
 
 See the [Improvement lab](IMPROVEMENT_LAB.md) for recurring guest failures, isolated virtual appliance tests and engineering review.
+
+### Browser sessions and rollout
+
+Apply the Fleet database migration `20270108100000_fleet_sessions` before starting the new API. Deploy the matching console and API together and drain all old API replicas. Older versions cannot enforce revocation. The change requires staff to sign in again. Never mix old and new replicas during normal operation. If reverting, invalidate issued tokens before bringing an older verifier back online.
+
+Use a dedicated HTTPS hostname for Fleet, set `FLEET_PUBLIC_URL` to that exact origin and use the same-origin `/casting-api` proxy. Preserve Origin, Cookie and Set-Cookie. Disable HTTP caching for authenticated traffic and redact cookies and authorization headers in proxies. Keep the JWT and MFA keys consistent across replicas and separate from hotel secrets. A missing origin setting is for loopback development only. Cookies are shared across ports on one hostname. Use separate hostnames for independent installations.
+
+After MFA the API issues a five-minute bearer JWT and a rotating Secure, HttpOnly, SameSite=Strict host cookie. The console keeps the bearer in memory. The server checks the user, credentials, privileges, factor and session on every protected staff request. Reuse of a rotated cookie revokes the session. The absolute lifetime is 12 hours including renewals. The browser uses Web Locks to serialize renewals across tabs. Use current browsers with Web Locks when opening multiple tabs. Without that API, simultaneous renewals can require a new login.
+
+Under **Security → Active sessions**, administrators can search and end staff sessions. Other users can see and end their own sessions. Last verified shows the last sign-in or renewal. The server denies the next request after revocation, including access through the linked hotel console. Open tabs check every 30 seconds while visible and on return. Work already dispatched to a hotel may finish. Session records expire independently of audit retention. Direct hotel logins, guest devices and gateway reports keep their own authentication.
+
+Remote console visits still use process-local routing. With multiple AWS replicas, keep the existing relay affinity requirements in mind. Shared PostgreSQL session checks do not move a live controller connection between workers.
+
+See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [origin checks](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) and [token rotation guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).

@@ -69,6 +69,20 @@ it("belongs to one person, and needs their sign-in for everything but pictures",
   const picture = await go(sid, "GET", "/api/portal/assets/a1", null);
   expect([picture.statusCode, picture.headers["content-type"], picture.rawPayload.length]).toEqual([200, "image/png", 3]);
 });
+it("ties controller access and embedded images to one live browser session", async () => {
+  const allowed=new Set(["first","second"]);
+  hub.staffSessions={active:async sid=>!!sid&&allowed.has(sid),issue:async()=>null};
+  const claims=hub.jwt.verify<object>(tokens.admin);
+  tokens.admin=hub.jwt.sign({...claims,sid:"first"});
+  tokens.second=hub.jwt.sign({...claims,sid:"second"});
+  const visit=await session();
+  expect((await go(visit,"GET","/api/auth/me","second")).statusCode).toBe(410);
+  expect((await go(visit,"GET","/api/portal/assets/a1",null)).statusCode).toBe(200);
+  allowed.delete("first");
+  expect((await go(visit,"PUT","/api/network/thing","admin",{})).statusCode).toBe(401);
+  expect((await go(visit,"GET","/api/portal/assets/a1",null)).statusCode).toBe(410);
+  expect(ran).toEqual([]);
+});
 it("says plainly when the hotel is silent or doesn't allow it", async () => {
   expect((await open()).json().message).toMatch(/just started/);
   vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });

@@ -2,6 +2,7 @@ import OperationsAssistant from "../components/OperationsAssistant";
 import { GatewayAccess } from "./GatewayAccess";
 import { RoutingBatches } from "./RoutingBatches";
 import { TransferReview, reviewMessage } from "./TransferReview";
+import { ActiveSessions } from "./ActiveSessions";
 import { SignInSecurity } from "./SignInSecurity";
 import { Security } from "./Security";
 import { Gateways } from "./Gateways";
@@ -551,7 +552,7 @@ function Enrollment({
 export function Dashboard({ call, admin, engineer, account, users, audit, demo }: Props) {
   const [drill, drillDown] = useState<Drill>({ section: "Rooms", filter: "" });
   const [area, setArea] = useState("Hotels");
-  const may = useCallback((page: string) => !!admin || (demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER).includes(page), [admin, demo, engineer]);
+  const may = useCallback((page: string) => page==="Active sessions" ? !demo : !!admin || (demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER).includes(page), [admin, demo, engineer]);
   useEffect(() => {
     const route = () => {
       const page = Object.keys(HASH).find((p) => HASH[p] === location.hash);
@@ -662,7 +663,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
         {area === "Improvement lab" && engineer && !demo ? <Improvements admin={!!admin}/> : area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
-        }}/> : area === "Sign-in & SSO" && admin && !demo ? <SignInSecurity/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
+        }}/> : area==="Active sessions" && !demo ? <ActiveSessions/> : area === "Sign-in & SSO" && admin && !demo ? <SignInSecurity/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
           <MonthlyReport key={scope} path="/api/fleet/month" keep={3} name={!scope ? "All hotels" : tree?.units.find((u) => u.id === branch.unit)?.name ?? brand} query={scope + "&zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)} showHotel={show} />
           {scope && <p className="mr-tools"><button type="button" className="fl-btn" onClick={() => pick({})}>Report on all hotels</button></p>}</> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Availability" && !demo ? <FleetUptime showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
           <>{admin && !demo && area==="Bulk publish" && <RoutingBatches call={call}/>}

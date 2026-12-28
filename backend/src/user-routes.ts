@@ -215,7 +215,7 @@ export function registerUserRoutes(
       return fail(reply, user.username, 423, `Too many failed sign-ins. Try again in ${minutes} minutes.`, route);
     }
 
-    // shortcut: two requests with the same code in the same instant can both pass; needs a conditional update to close.
+    // The production Fleet session store consumes the factor in the issuance transaction.
     const code = "code" in parsed.data ? parsed.data.code : "";
     let patch: UserPatch | null = null;
     let recoveryCodes: string[] | undefined;
@@ -248,6 +248,12 @@ export function registerUserRoutes(
       return fail(reply, user.username, 401, "passkey" in parsed.data ? "That passkey didn't work." : user.passkeyOnly ? "This account signs in with a passkey. A recovery code works too." : "That code didn't work.", route);
     }
 
+    if(app.staffSessions){
+      const issued=await app.staffSessions.issue(req,reply,user,patch);
+      if(!issued)return fail(reply,user.username,401,"Sign in again.",route);
+      await audit(user.username,200,route);
+      return {...issued,...(recoveryCodes?{recoveryCodes}:{})};
+    }
     const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() }, patch.passkeys && user.passkeys).catch(unlessChanged);
     if (!updated) return fail(reply, user.username, 401, "That passkey didn't work.", route);
     await audit(user.username, 200, route);

@@ -5,7 +5,7 @@ import {clientAddress} from "../shield.js";
 import {publicOrigin,type Provider,type FetchFn} from "../oidc.js";
 
 const login="/api/auth/login", start="/api/auth/sso/:provider/start";
-const guarded=new Set([login,start,"/api/auth/sso/callback","/api/auth/mfa","/api/auth/mfa/challenge"]);
+const guarded=new Set([login,start,"/api/auth/refresh","/api/auth/sso/callback","/api/auth/mfa","/api/auth/mfa/challenge"]);
 const limits={perSource:30,perMinute:600,parallel:32};
 const action="fleet_signin";
 type Config={siteKey:string;secret:string;hostname:string};
@@ -21,7 +21,9 @@ export function registerSignInProtection(app:FastifyInstance,options:{
 }){
   const {providers,origin,challenge,request=fetch,clock=Date.now}=options;
   const counters={limited:0,verified:0,denied:0,unavailable:0};
-  let from=clock(),total=0;
+  // Multiple staff behind the same hotel NAT refresh periodically. Preserve the
+  // password and MFA budget independently of normal session renewals.
+  let from=clock(),total=0,renewals=0;
   const bySource=new Map<string,number>();
   const active=new Set<FastifyRequest>();
   const spent=new Map<string,number>();
@@ -34,14 +36,16 @@ export function registerSignInProtection(app:FastifyInstance,options:{
     const path=req.routeOptions.url;
     if(!path||!guarded.has(path))return;
     const now=clock(),ip=clientAddress(req);
-    if(now-from>=60000){from=now;total=0;bySource.clear();}
-    const used=ip?bySource.get(ip)??0:0;
-    if(used>=limits.perSource||total>=limits.perMinute||active.size>=limits.parallel){
+    if(now-from>=60000){from=now;total=0;renewals=0;bySource.clear();}
+    const renewing=path==="/api/auth/refresh";
+    const source=(renewing?"renew/":"login/")+(ip??"unknown");
+    const used=bySource.get(source)??0;
+    if(used>=(renewing?120:limits.perSource)||(renewing?renewals:total)>=limits.perMinute||active.size>=limits.parallel){
       counters.limited++;
       return reply.header("retry-after","60").code(429).send({message:"Sign-in is busy. Try again in a minute."});
     }
-    total++;
-    if(ip)bySource.set(ip,used+1);
+    if(renewing)renewals++;else total++;
+    if(ip)bySource.set(source,used+1);
     active.add(req);
     const release=()=>{active.delete(req);};
     reply.raw.once("close",release);

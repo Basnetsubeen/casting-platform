@@ -9,13 +9,13 @@ export const MENU: [product: string, icon: IconName, pages: string[]][] = [
   ["Hotels", "home", ["Hotels", "Monthly report", "Devices", "Organisation", "Standards"]],
   ["Casting", "cast", ["Casting"]],
   ["Guest gateway", "discover", ["Guest Wi-Fi", "Guest experience"]],
-  ["Security", "shield", ["Security", "Sign-in & SSO", "Gateways"]],
+  ["Security", "shield", ["Security", "Sign-in & SSO", "Active sessions", "Gateways"]],
   ["Operations", "operations", ["Service quality", "Availability", "Alert rules", "Automation", "Improvement lab", "Bulk publish", "System updates"]],
   ["Management", "users", ["Site access", "My VPN", "Users", "Audit log"]],
 ];
 export const HASH: Record<string, string> = {
   Hotels: "#hotels", "Monthly report": "#report", Devices: "#devices", Organisation: "#organisation", Standards: "#standards", Casting: "#casting", "Guest Wi-Fi": "#wifi", "Guest experience": "#journeys", "Guest history": "#history",
-  Security: "#security", "Sign-in & SSO": "#sign-in", Gateways: "#gateways", "Service quality": "#quality", Availability: "#availability", "Alert rules": "#alerts", Automation: "#automation", "Improvement lab": "#improvements", "Bulk publish": "#publish", "System updates": "#updates",
+  Security: "#security", "Sign-in & SSO": "#sign-in", "Active sessions":"#sessions", Gateways: "#gateways", "Service quality": "#quality", Availability: "#availability", "Alert rules": "#alerts", Automation: "#automation", "Improvement lab": "#improvements", "Bulk publish": "#publish", "System updates": "#updates",
   "Site access": "#access", "My VPN": "#vpn", Users: "#users", "Audit log": "#audit",
 };
 
@@ -34,7 +34,7 @@ export function FleetShell({ page, allowed, home, find, account, children }: { p
     Hotels: ["Devices", "Service quality", "Bulk publish"],
     Casting: ["Guest experience", "Devices", "Guest Wi-Fi"],
     "Guest gateway": ["Gateways", "Casting", "Service quality"],
-    Security: ["Sign-in & SSO", "Gateways", "Security", "Automation", "Audit log"],
+    Security: ["Active sessions", "Sign-in & SSO", "Gateways", "Security", "Automation", "Audit log"],
     Operations: ["Service quality", "Alert rules", "Automation", "Audit log"],
     Management: ["Users", "Site access", "Audit log", "Organisation"],
   };

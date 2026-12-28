@@ -34,7 +34,7 @@ const binding = { id:true, name:true, units:true, region:true, siteGroup:true, b
 function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null; accessRevision:number }) {
   return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash,site.accessRevision]);
 }
-type Visit = { id: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number };
+type Visit = { id: string; sid?: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number };
 
 /** Links a hotel made up can't run anything in the hub's page. */
 const harmless = (_key: string, v: unknown) => (typeof v === "string" && /^(javascript:|vbscript:|data:(text\/(html|xml)|application\/|image\/svg))/i.test(v.replace(/[\0-\x20]/g, "")) ? "" : v);
@@ -61,6 +61,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     const user = current ?? await app.users.findById(v.actorId);
     const signal = seen.get(v.hotel);
     if (user?.active && user.id === v.actorId && user.role === v.role && credentialVersion(user) === v.version
+        && (!app.staffSessions || await app.staffSessions.active(v.sid,user))
         && (!user.lockedUntil || +user.lockedUntil <= Date.now()) && signal?.allows && Date.now()-signal.at <= SEEN) {
       const [hotel, license] = await Promise.all([
         db.fleetHotel.findFirst({ where: { AND: [{ id:v.hotel }, visibility(user).where] }, select:binding }),
@@ -133,7 +134,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     const mine = [...visits.keys()].filter((id) => live(id)?.actorId === me.id);
     for (const id of mine.slice(0, Math.max(0, mine.length - 19))) visits.delete(id);
     const id = randomBytes(32).toString("base64url"), now = Date.now();
-    visits.set(id, { id, version:credentialVersion(me), boundary:boundary(hotel), short: randomUUID(), hotel: hotel.id, actorId: me.id, actor: me.username, role: me.role, opened: now, last: now });
+    visits.set(id, { id, sid:req.staffSessionId, version:credentialVersion(me), boundary:boundary(hotel), short: randomUUID(), hotel: hotel.id, actorId: me.id, actor: me.username, role: me.role, opened: now, last: now });
     return { session: id, hotel: hotel.name };
   });
 
@@ -143,7 +144,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     r.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: MAX_BODY }, (_req, body, done) => done(null, body));
     const pass = async (req: FastifyRequest, reply: FastifyReply) => {
       const v = live((req.params as { session: string }).session), url = req.url.slice(req.url.indexOf("/", "/api/fleet/remote/".length));
-      if (!v || (req.account && req.account.id !== v.actorId)) return ended(reply);
+      if (!v || (req.account && (req.account.id !== v.actorId || req.staffSessionId!==v.sid))) return ended(reply);
       req.auditTarget = `/api/fleet/hotels/${v.hotel}/console${url.replace(/^\/api/, "").split("?")[0]}`;
       if (!mayCross(req.method, url)) return reply.forbidden("This can only be done at the hotel.");
       if (!await permitted(v, req.account)) return ended(reply);
@@ -175,7 +176,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     r.route({ method: [...METHODS], url: "/api/fleet/remote/:session/*", bodyLimit: MAX_BODY, logLevel: "warn", preHandler: signedIn, handler: pass });
     r.delete("/api/fleet/remote/:session", { ...read, logLevel: "warn" }, async (req, reply) => {
       const v = visits.get((req.params as { session: string }).session);
-      if (v?.actorId === req.account!.id) visits.delete(v.id);
+      if (v?.actorId === req.account!.id && v.sid===req.staffSessionId) visits.delete(v.id);
       req.auditTarget = `/api/fleet/hotels/${v?.hotel ?? "none"}/console/close`;
       return reply.code(204).send();
     });

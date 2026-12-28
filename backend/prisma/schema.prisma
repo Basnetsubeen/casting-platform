@@ -350,7 +350,25 @@ enum Role {
 }
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
+model FleetSession {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields:[userId], references:[id], onDelete:Cascade)
+  binding     String
+  refreshHash String
+  created     DateTime @default(now())
+  lastSeen    DateTime
+  expires     DateTime
+  revoked     DateTime?
+  address     String?
+  agent       String
+
+  @@index([userId, revoked, expires])
+  @@index([expires])
+}
+
 model User {
+  sessions FleetSession[]
   privilegeRevision Int @default(0)
   fleetGroups String[] @default([])
   fleetUnits  String[] @default([])

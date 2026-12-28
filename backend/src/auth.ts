@@ -16,7 +16,7 @@ declare module "fastify" {
 }
 
 /** `factor` binds a recovery operator's session to the secret on the fleet host (fleet/authority.ts). */
-export type SessionJwtPayload = { sub: string; username: string; role: Role; version: string; mfa?: true; factor?: string; relay?: string };
+export type SessionJwtPayload = { sub: string; username: string; role: Role; version: string; mfa?: true; factor?: string; sid?: string; relay?: string };
 /** Live single-request tokens for actions relayed from the hub (fleet/delegate.ts). Never leave this process. */
 export const relayTokens = new Set<string>();
 /** Only completes the authenticator step. `setup` carries a new secret for first-time setup. */
@@ -55,6 +55,10 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
   if (req.server.fleetDb && (operator || payload.factor) &&
     (!payload.factor || payload.factor !== factorVersion(user.id) || user.role !== "ADMINISTRATOR" ||
      (user.lockedUntil && +user.lockedUntil > Date.now()))) return reply.unauthorized("Sign in again with your authenticator.");
+  if(req.server.staffSessions){
+    if(!await req.server.staffSessions.active(payload.sid,user))return reply.unauthorized("Session expired or revoked.");
+    req.staffSessionId=payload.sid;
+  }
   req.account = user;
 }
 

@@ -98,7 +98,7 @@ const options = (entries: Record<string, string>) =>
   ));
 
 export function useJourneyData<T>(key: string) {
-  const { backendUrl, token, signOut } = useCmsAuth();
+  const { backendUrl, token } = useCmsAuth();
   const [revision, refresh] = useState(0);
   const [data, setData] = useState<{ key: string; value: T; at: number }>();
   const [error, fail] = useState(false);
@@ -115,10 +115,6 @@ export function useJourneyData<T>(key: string) {
           headers: { Authorization: "Bearer " + token },
           signal: controller.signal,
         });
-        if (r.status === 401 || r.status === 403) {
-          if (!stopped) signOut();
-          return;
-        }
         if (!r.ok) throw Error();
         const value = await r.json();
         if (!stopped) {
@@ -141,7 +137,7 @@ export function useJourneyData<T>(key: string) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [token, backendUrl, key, revision, signOut]);
+  }, [token, backendUrl, key, revision]);
   return { data, error, fail, refresh };
 }
 

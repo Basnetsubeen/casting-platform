@@ -24,12 +24,11 @@ function Console() {
         headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
-      if (response.status === 401 || response.status === 403) signOut();
       const result = await response.json().catch(() => null);
       if (!response.ok || !result) throw Error(result?.message ?? "Cannot reach the fleet service.");
       return result;
     },
-    [token, backendUrl, signOut],
+    [token, backendUrl],
   );
   if (user?.role === "SITE_STAFF" && token) return <SiteConsole token={token} account={<AccountMenu />} />;
   if (!user || !["ADMINISTRATOR", "IT_TECHNICIAN", "VIEWER"].includes(user.role)) {

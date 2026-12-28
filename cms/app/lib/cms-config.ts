@@ -12,7 +12,7 @@ export function enterRemote(r: Remote) {
   document.cookie = REMOTE_COOKIE + "=1; path=/; SameSite=Strict";
   window.location.replace("/");
 }
-const hub = process.env.NEXT_PUBLIC_BACKEND_URL?.trim().replace(/\/$/, "") || "/casting-api";
+export const hub = process.env.NEXT_PUBLIC_BACKEND_URL?.trim().replace(/\/$/, "") || "/casting-api";
 export function leaveRemote(token: string | null, to = "/fleet") {
   if (remote && token) void fetch(hub + "/api/fleet/remote/" + remote.id, { method: "DELETE", keepalive: true, headers: { Authorization: "Bearer " + token } }).catch(() => {});
   sessionStorage.removeItem(REMOTE_KEY);

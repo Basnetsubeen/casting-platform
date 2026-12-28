@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { SITE_RIGHTS, type SiteRight } from "../lib/permissions";
 import { Badge, type Client, type Detail } from "./Dashboard";
+import { ActiveSessions } from "./ActiveSessions";
 import { FleetTop } from "./FleetShell";
 import { SiteContent } from "./SiteContent";
 import { SiteDevices } from "./SiteDevices";
@@ -40,6 +41,9 @@ export function SiteConsole({ token, account }: { token: string; account: ReactN
   useEffect(() => { load(); }, [load]);
   const hotel = hotels?.find(h => h.id === id);
 
+  const [sessions,toggleSessions]=useState(false);
+  if(sessions)return <div className="console fleet"><FleetTop home={()=>toggleSessions(false)}>{account}</FleetTop>
+    <main className="cx-main"><button className="fl-link" onClick={()=>toggleSessions(false)}>Back to hotels</button><ActiveSessions/></main></div>;
   return <div className="console fleet">
     <FleetTop home={() => show("")}>{account}</FleetTop>
     <main className="cx-main">
@@ -50,7 +54,7 @@ export function SiteConsole({ token, account }: { token: string; account: ReactN
           <h1>{hotel ? hotel.name : "Your hotels"}</h1>
           {hotel && <div className="fl-sub"><Badge status={hotel.status} /><span>ID {hotel.id}</span></div>}
         </div>
-        <div className="fl-actions">
+        <div className="fl-actions"><button className="fl-link" onClick={()=>toggleSessions(true)}>Active sessions</button>
           <button className="fl-btn" aria-label="Refresh" onClick={load}><RefreshCw size={16} /></button>
         </div>
       </div>
