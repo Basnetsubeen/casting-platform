@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { visibility } from "./access.js";
 import { compile, currentPatch, hash, source, validateCode } from "./code-review.js";
+import { matchesDrill } from "./drill-review.js";
 import { summary } from "./journeys.js";
 
 const HOUR=3600000;
@@ -13,7 +14,7 @@ type Profile=z.infer<typeof profiles>;
 type Tx=Prisma.TransactionClient;
 type Evidence={code?:boolean;sharedHours?:number;failed:number;timeouts:number;hours:number;holds:number;recovered:number;completed:number};
 type Sample=Omit<Evidence,"holds"> & {failedHours:number;timeoutHours:number} & {hotelId:string; revision:number; service:string; journey:unknown};
-const states=["queued","testing","failed","review","approved","rejected","expired"] as const;
+const states=["queued","testing","failed","review","approved","rejected","expired","superseded"] as const;
 const choices={
   shared:["Compare the affected hours with gateway failovers and packet loss before tuning retries.","Compare service timestamps and controller restarts to rule out a shared reporting gap."],
   burst:["Compare blocked attempts with timestamps of successful retries.","Check upstream capacity and failure rates before increasing retry frequency."],
@@ -241,16 +242,20 @@ export function registerImprovements(app:FastifyInstance,db:PrismaClient,read:Gu
     const params=z.strictObject({state:z.enum(states).optional(),page:z.coerce.number().int().min(1).max(100000).default(1)}).safeParse(req.query);
     if(!params.success)return reply.badRequest();
     const {state,page}=params.data;
-    const where:Prisma.FleetImprovementWhereInput={state,...(actor.role==="ADMINISTRATOR"?{}:
+    const where:Prisma.FleetImprovementWhereInput={
+      ...(state==="superseded"?{state:"expired",reason:{startsWith:"Superseded."}}:
+        state==="expired"?{state,reason:null}:{state}),...(actor.role==="ADMINISTRATOR"?{}:
       {hotel:{is:visibility(actor).where}})};
     const [total,rows]=await Promise.all([db.fleetImprovement.count({where}),db.fleetImprovement.findMany({
       where,orderBy:[{created:"desc"},{id:"asc"}],take:30,skip:(page-1)*30,
       include:{hotel:{select:{name:true,accessRevision:true,keyHash:true,supportHeldAt:true}}}})]);
     const codeEnabled=process.env.AURORA_CODE_LAB==="1";
     return {codeEnabled,coverage:codeEnabled&&actor.role==="ADMINISTRATOR"?await coverage(db):undefined,total,rows:rows.map(({hotel,lease,until,fingerprint,...r})=>({
-      ...r,hotel:hotel?.name??"Local validation",valid:available(r,hotel),
+      ...r,state:r.state==="expired" && r.reason?.startsWith("Superseded.")?"superseded":r.state,hotel:hotel?.name??"Local validation",valid:available(r,hotel) && Date.now()-+r.created<24*HOUR && matchesDrill(r.results??{},r.evidence,(r.evidence as {drillId?:string}).drillId),
       ...proposal(profiles.parse(r.profile),r.evidence as Evidence),
       ...((r.evidence as Evidence).code && {change:r.profile.startsWith("early-")?
+        r.profile==="early-room"&&"drillId" in (r.evidence as Evidence)?
+          "Check small queues at ten seconds. If the bridge reports the old state, read it once more on the normal tick without repeating the command.":
         "Check small pending queues at ten seconds. Retain normal timing when the queue grows.":
         "Shorten the cooldown only after a fast successful retry. Preserve backoff during slow responses and failures."})
     }))};
@@ -262,7 +267,7 @@ export function registerImprovements(app:FastifyInstance,db:PrismaClient,read:Gu
     return {added:q.data.lab?await exercise(db,req.account!.username,new Date(),q.data.code):await scan(db)};
   });
   app.post(root+"/:id/decision",{preHandler:admin},async(req,reply)=>{
-    const body=z.strictObject({decision:z.enum(["approved","rejected"]),reason:z.string().trim().min(8).max(500),patchId:z.string().regex(/^[0-9a-f]{64}$/).optional()}).safeParse(req.body);
+    const body=z.strictObject({decision:z.enum(["approved","rejected"]),reason:z.string().trim().min(8).max(500),drillId:z.string().regex(/^[0-9a-f]{64}$/).optional(),patchId:z.string().regex(/^[0-9a-f]{64}$/).optional()}).safeParse(req.body);
     if(!body.success)return reply.badRequest("Include the engineering rationale.");
     const id=(req.params as {id:string}).id;
     const actor=req.account!.username;
@@ -270,6 +275,7 @@ export function registerImprovements(app:FastifyInstance,db:PrismaClient,read:Gu
       await tx.$queryRaw`SELECT id FROM "FleetImprovement" WHERE id=${id} FOR UPDATE`;
       const r=await tx.fleetImprovement.findUnique({where:{id}});
       if(!r||r.state!=="review"||!r.results)return false;
+      if(!matchesDrill(r.results,r.evidence,body.data.drillId))return false;
       if(!!(r.evidence as Evidence).code!==!!(r.results as {code?:unknown}).code)return false;
       if(body.data.decision==="approved" && (r.evidence as Evidence).code &&
         !currentPatch(r.profile,r.results,body.data.patchId))return false;

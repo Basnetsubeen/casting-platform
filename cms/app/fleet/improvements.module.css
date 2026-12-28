@@ -43,3 +43,12 @@
 .monitor {display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;padding:17px 20px;margin:0 0 16px;background:#fff;border:1px solid #d4dfe5;border-radius:16px}
 .monitor strong {display:block;font-size:19px;font-variant-numeric:tabular-nums}
 .monitor p {grid-column:1/-1;margin:0;border-top:1px solid #deeaef;padding-top:10px;color:#415970}
+.drill {padding:14px 16px;margin:16px 0;border:1px solid #b5ddd7;border-radius:12px;background:#f5fbfa}
+.drill table {border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.drill th,.drill td {text-align:right;padding:8px 5px;border-bottom:1px solid #cee3df}
+.drill th:first-child {text-align:left}
+.drill strong {color:#006459}
+.drill details {margin-top:8px}
+.drill summary {cursor:pointer;color:#006459;font-weight:600}
+.drill code {white-space:normal;overflow-wrap:anywhere}
+@media(max-width:530px){.drill{padding:8px}.drill table{font-size:12px}.drill th,.drill td{padding:7px 2px}}
