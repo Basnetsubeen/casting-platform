@@ -42,6 +42,7 @@ services:
       FLEET_AUDIT_TOKEN: ${FLEET_AUDIT_TOKEN:-}
       FLEET_AUDIT_FROM: ${FLEET_AUDIT_FROM:-}
       FLEET_LOCAL_TRIAGE: ${FLEET_LOCAL_TRIAGE:-0}
+      AURORA_BRIEF_MODEL: ${AURORA_BRIEF_MODEL:-0}
       FLEET_MODEL_HOST: ${FLEET_MODEL_HOST:-loopback}
       # Optional. Without a key the Gateways page still explains faults by rule and sends nothing outside.
       FLEET_ASSISTANT_KEY: ${FLEET_ASSISTANT_KEY:-}

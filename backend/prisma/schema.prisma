@@ -905,7 +905,19 @@ model FleetFirmware {
 }
 
 // Used only by the separately deployed central monitoring service.
+model GatewayEnrollment {
+  hotelId   String @id
+  hotel     FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  mac       String @unique
+  codeHash  String?
+  revision  Int
+  issuedBy  String
+  expires   DateTime
+  claimed   DateTime?
+}
+
 model FleetHotel {
+  enrollment GatewayEnrollment?
   supportHeldAt DateTime?
   supportHoldReason String?
   supportEvidenceAt DateTime?

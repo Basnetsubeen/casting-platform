@@ -1,3 +1,5 @@
+import OperationsAssistant from "../components/OperationsAssistant";
+import { GatewayAccess } from "./GatewayAccess";
 import { RoutingBatches } from "./RoutingBatches";
 import { TransferReview, reviewMessage } from "./TransferReview";
 import { Security } from "./Security";
@@ -431,6 +433,7 @@ function Enrollment({
   op,
   tree,
   arrange,
+  selectHotel,
   close,
   done,
 }: {
@@ -438,6 +441,7 @@ function Enrollment({
   op: Operation;
   tree: Tree | null | undefined;
   arrange: () => void;
+  selectHotel:(id:string)=>void;
   close: () => void;
   done: () => void;
 }) {
@@ -469,12 +473,14 @@ function Enrollment({
       </header>
       {reviewed ? <p role="status">{reviewMessage}</p> : result ? (
         <>
-          <p>Save this key in the appliance’s secret store. It is shown only once.</p>
+          <p>For Aurora, open the hotel and choose <b>Connect gateway</b>. You’ll need the MAC address of port 1.</p>
+          <details><summary>Manual setup · show reporting key once</summary>
+          <p>Save this key securely. Gateway pairing replaces it.</p>
           <pre>
             {"FLEET_URL=" + location.origin + "\nFLEET_HOTEL_ID=" + result.id + "\nFLEET_REPORT_KEY=" + result.key}
-          </pre>
-          <button className="fl-btn fl-primary" onClick={close}>
-            Done
+          </pre></details>
+          <button className="fl-btn fl-primary" onClick={()=>{close();selectHotel(result.id)}}>
+            Open hotel
           </button>
         </>
       ) : (
@@ -608,6 +614,9 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
   // The part of the fleet chosen in the directory, for charts and the monthly report.
+  const assistantScope = area!=="Hotels" ? {} : id ? {site:id} : {
+    ...branch, ...(brand ? {brand:brand.slice(1)||null} : {}),
+  };
   const scope = id ? "&site=" + encodeURIComponent(id) : [["unit", branch.unit], ["brand", brandParams(brand).brand]].map(([k, v]) => v ? `&${k}=${encodeURIComponent(v)}` : "").join("");
   const days = usePoll<Record<string, (number | null)[]>>(!demo && list?.rows.length ? "/api/fleet/trends/hotels?ids=" + list.rows.map((h) => h.id).join(",") : null, 300_000);
   const show = (roomId: string) => {
@@ -644,7 +653,8 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     setBranch(parent);setBrand("");search("");setFilter("all");show(site??"");
   }
   return (
-    <FleetShell page={area} allowed={may} home={home} find={demo ? undefined : <Find tree={tree} allowed={may} home={home} show={(id) => { home(); show(id); }} />} account={demo ? <span>Interactive demo</span> : account}>
+    <FleetShell page={area} allowed={may} home={home} find={demo ? undefined : <Find tree={tree} allowed={may} home={home} show={(id) => { home(); show(id); }} />} account={demo ? <span>Interactive demo</span> : <>
+      <OperationsAssistant key={JSON.stringify(assistantScope)} fleet scope={assistantScope} hotel={hotel?.name}/>{account}</>}>
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
         {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
@@ -671,7 +681,6 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
               {demo && id && <button className="fl-btn" onClick={() => show("")}><ArrowLeft size={16} /> All hotels</button>}
               {!demo && <a className="fl-btn" href="#report">Monthly report</a>}
               {admin && !id && <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", unitId: branch.unit })}><Plus size={17} /> Register hotel</button>}
-              {engineer && !demo && hotel && hotel.status !== "revoked" && <a className="fl-btn fl-primary" href={"/fleet/open?hotel=" + id} target="_blank" rel="opener">Open controller</a>}
               {admin && hotel && <>
                 <button className="fl-btn" onClick={() => manage({ action: "move", id, name: hotel.name, unitId: tree?.rows.find((r) => r.id === id)?.unitId })}>Move hotel</button>
                 <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>Rotate key</button>
@@ -687,6 +696,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </p>
             )}
+            {!error && engineer && !demo && hotel && hotel.status!=="revoked" && <GatewayAccess key={hotel.id} id={hotel.id} admin={!!admin} waiting={hotel.status==="waiting"} call={call}/>}
             {!error && hotel && <HotelCauses value={hotel.healthReport?.causes} live={live(hotel)} />}
             {!error && hotel && <HotelHealth score={hotel.healthScore} report={hotel.healthReport}/>}
             {!error && current && (
@@ -907,7 +917,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
           </>
           </Directory>
         )}
-      {op && <Enrollment call={call} op={op} tree={tree} done={update} arrange={() => { manage(undefined); location.hash = HASH.Organisation; }} close={() => manage(undefined)} />}
+      {op && <Enrollment call={call} selectHotel={show} op={op} tree={tree} done={update} arrange={() => { manage(undefined); location.hash = HASH.Organisation; }} close={() => manage(undefined)} />}
     </FleetShell>
   );
 }

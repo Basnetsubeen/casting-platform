@@ -2,6 +2,8 @@
 
 Run the central service once on its own infrastructure. Each hotel keeps its existing appliance, database and accounts. Reporting is off unless configured. A disconnected hub does not stop local room controls. Each hotel must opt in separately to remote actions. The appliance initiates all connections to the hub.
 
+Start with [gateway enrolment and remote support](GATEWAY_ENROLLMENT.md) and [Ask Aurora and scheduled reviews](ASK_AURORA.md).
+
 See [Guest service quality and OS release comparisons](SERVICE_QUALITY.md) for workflow measurements, trigger criteria and limits.
 
 ## Health scores and early warnings

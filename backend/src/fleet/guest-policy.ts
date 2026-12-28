@@ -124,6 +124,40 @@ export const serviceNames: Record<string, string> = {
   room: "Room controls",
   reporting: "Hotel reporting",
 };
+const nextCheck: Record<(typeof services)[number], string> = {
+  wifi: "Compare lease allocation and portal acceptance with successful sign-ins on the affected network.",
+  cast: "Check room association and discovery before comparing receiver reachability with cast starts.",
+  launch: "Check the receiver app heartbeat and launch acknowledgement separately from pairing.",
+  iptv: "Compare the primary and backup feed with first-frame confirmation at the TV.",
+  room: "Check the room bridge heartbeat and command acknowledgements.",
+};
+type Outcome = {
+  service: string; prior: boolean; hours: number; failedHours: number; confirmed: number;
+  failed: number; slow: number; recovered: number; unconfirmed: number; timedOut: number|null;
+};
+
+// Reuse the bounded report query. A single busy hour or repeated sensor
+// updates in one hour cannot by themselves trigger a recurring-fault review.
+export function reviewOutcomes(rows:Outcome[],span:number) {
+  const items:{weight:number;text:string}[]=[];
+  for(const key of services) {
+    const now=rows.find(r=>r.service===key&&!r.prior), prev=rows.find(r=>r.service===key&&r.prior);
+    if (!now) continue;
+    const total=now.confirmed+now.failed, prior=prev && prev.confirmed+prev.failed;
+    const comparable=prev && prior && prior>=30 && total>=30 && Math.min(now.hours,prev.hours)>=span*0.75;
+    const shift=comparable ? 100*(now.failed/total-prev!.failed/prior!) : null;
+    const evidence=[];
+    if(now.failedHours>=2) evidence.push("failures in "+now.failedHours+" distinct hours");
+    if(shift!==null && shift>=2) evidence.push("failure rate rose "+shift.toFixed(1)+" percentage points");
+    if((now.timedOut??0)>=3) evidence.push(now.timedOut+" unconfirmed timeouts");
+    if(!evidence.length) continue;
+    items.push({weight:now.failed+(now.timedOut??0),text:serviceNames[key]+" · "+evidence.join(", ")+". "+nextCheck[key]});
+  }
+  if(!items.length) return [];
+  return ["Suggested follow-up", ...items.sort((a,b)=>b.weight-a.weight).slice(0,3).map(i=>i.text),
+    "After a change, compare completed journeys and timeouts over the next equivalent period. Confirm coverage first."];
+}
+
 export async function reportContent(
   tx: Prisma.TransactionClient,
   id: string,
@@ -144,20 +178,9 @@ export async function reportContent(
       OR: [{ closed: null }, { closed: { gt: new Date(start) } }],
     },
   });
-  const rows = await tx.$queryRaw<
-    {
-      service: string;
-      prior: boolean;
-      hours: number;
-      confirmed: number;
-      failed: number;
-      slow: number;
-      recovered: number;
-      unconfirmed: number;
-      timedOut: number | null;
-    }[]
-  >`
-  SELECT service,hour<${new Date(start)} AS prior,count(DISTINCT hour)::int AS hours,sum(confirmed)::float8 AS confirmed,
+  const rows = await tx.$queryRaw<Outcome[]>`
+  SELECT service,hour<${new Date(start)} AS prior,count(DISTINCT hour)::int AS hours,
+  (count(DISTINCT hour) FILTER (WHERE failed>0))::int AS "failedHours",sum(confirmed)::float8 AS confirmed,
   sum(failed)::float8 AS failed,sum(slow)::float8 AS slow,sum(recovered)::float8 AS recovered,
   sum(unconfirmed)::float8 AS unconfirmed, CASE WHEN count("timedOut")=count(*) THEN sum("timedOut")::float8 END AS "timedOut"
   FROM "JourneyHour" WHERE "hotelId"=${id} AND simulated=${simulated}
@@ -206,6 +229,7 @@ export async function reportContent(
       gaps +
       " recorded. A gap means the hub stopped receiving reports. Guest impact is unknown.",
     "Change compares completed journeys with the preceding " + span + " hours. Missing data is excluded.",
+    ...reviewOutcomes(rows,span),
     ...lines,
   ].join("\n\n");
 }

@@ -51,6 +51,7 @@ import { occupied } from "./guest-services/occupied.js";
 import { registerChannelCare, sendersOf } from "./iptv/care.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
+import { registerBrief } from "./operations-brief.js";
 import { registerTrends } from "./trends.js";
 import { registerRating } from "./rating.js";
 import { registerEvents } from "./events.js";
@@ -534,6 +535,7 @@ registerLogExport(app, prisma, async (path) => {
   if (status !== 200) throw new Error("security-service answered " + status);
   return body;
 }).start();
+registerBrief(app, prisma, false, requirePermission("system.view"));
 const trends = registerTrends(app, prisma, [...hotelReadings({
   db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),

@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { z } from "zod";
@@ -42,7 +42,7 @@ const PLAIN = /^(image\/(png|jpeg|webp|gif)|text\/(csv|plain|calendar)|applicati
 
 export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { preHandler: preHandlerAsyncHookHandler | ((q: FastifyRequest, r: FastifyReply) => Promise<unknown>) }, sender: (q: FastifyRequest, r: FastifyReply) => Promise<unknown>) {
   // shortcut: visits live in this process, so a hub restart ends them. Share them if the hub ever runs as more than one.
-  const visits = new Map<string, Visit>(), seen = new Map<string, { at: number; allows: boolean }>();
+  const visits = new Map<string, Visit>(), seen = new Map<string, { at: number; allows: boolean; hash:string }>();
   const queue = new Map<string, Job[]>(), wake = new Map<string, () => void>(), waiting = new Map<string, { hotel: string; visit:Visit; done: (a: Answer | null) => void }>();
   const started = Date.now();
   const site = (req: FastifyRequest) => (req.params as { id: string }).id;
@@ -66,22 +66,55 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
         db.fleetHotel.findFirst({ where: { AND: [{ id:v.hotel }, visibility(user).where] }, select:binding }),
         db.siteLicense.findUnique({where:{hotelId:v.hotel},select:{expires:true}}),
       ]);
-      if (hotel && !hotel.supportHeldAt && boundary(hotel) === v.boundary && (!license || +license.expires > Date.now()) && live(v.id) === v)
+      if (hotel && hotel.keyHash===signal.hash && !hotel.supportHeldAt && boundary(hotel) === v.boundary && (!license || +license.expires > Date.now()) && live(v.id) === v)
         return true;
     }
     visits.delete(v.id);
     return false;
   }
 
+  function disconnect(id:string) {
+    let count=0;
+    for (const [sid,v] of visits) if (v.hotel===id) { visits.delete(sid); count++; }
+    for (const w of waiting.values()) if (w.hotel===id) w.done(null);
+    queue.delete(id);
+    wake.get(id)?.();
+    wake.delete(id);
+    return count;
+  }
+  app.get("/api/fleet/hotels/:id/console-status",read,async(req,reply)=>{
+    const me=req.account!, id=site(req);
+    if (me.role!=="ADMINISTRATOR" && me.role!=="IT_TECHNICIAN") return reply.forbidden();
+    const hotel=hotelId.safeParse(id).success && await db.fleetHotel.findFirst({
+      where:{AND:[{id},visibility(me).where]}, select:binding
+    });
+    if (!hotel) return reply.notFound("Hotel not found.");
+    const signal=seen.get(id), license=await db.siteLicense.findUnique({where:{hotelId:id},select:{expires:true}});
+    const last=signal?.hash === hotel.keyHash ? signal : undefined;
+    const state=!hotel.keyHash ? "revoked" : hotel.supportHeldAt ? "suspended"
+      : license && +license.expires <= Date.now() ? "expired"
+      : !last || Date.now()-last.at>SEEN ? "offline" : last.allows ? "available" : "disabled";
+    const active = state==="available" ? [...visits.values()].filter(v=>v.hotel===id && live(v.id) && v.boundary===boundary(hotel)) : [];
+    return {state,at:last?.at ?? null,active:active.length,
+      ...(me.role==="ADMINISTRATOR" && {visits:active.map(v=>({actor:v.actor,opened:v.opened,last:v.last}))})};
+  });
+  app.post("/api/fleet/hotels/:id/disconnect",read,async(req,reply)=>{
+    if (req.account!.role!=="ADMINISTRATOR") return reply.forbidden();
+    const id=site(req);
+    if (!hotelId.safeParse(id).success || !await db.fleetHotel.findFirst({where:{AND:[{id}]},select:{id:true}}))
+      return reply.notFound("Hotel not found.");
+    const closed=disconnect(id);
+    req.auditTarget="/api/fleet/hotels/"+id+"/disconnect/"+closed;
+    return {closed};
+  });
+
   // The hotel's five-second check says whether it allows this, and learns whether someone is waiting.
   app.addHook("preHandler", async (req, reply) => {
     if (req.routeOptions.url !== "/api/fleet/report/:id/next") return;
-    seen.set(site(req), { at: Date.now(), allows: req.headers["x-console"] === "1" });
+    seen.set(site(req), { at: Date.now(), allows: req.headers["x-console"] === "1",
+      hash:createHash("sha256").update((req.headers.authorization ?? "").slice(7)).digest("hex") });
     if (req.headers["x-console"] !== "1") {
-      for (const [id,v] of visits) if (v.hotel === site(req)) visits.delete(id);
-      for (const w of waiting.values()) if (w.hotel === site(req)) w.done(null);
-      queue.delete(site(req));
-      wake.get(site(req))?.();
+      disconnect(site(req));
     } else if (open(site(req))) reply.header("x-console", "1");
   });
   app.post("/api/fleet/hotels/:id/console", read, async (req, reply) => {
@@ -94,7 +127,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     if (license && +license.expires <= Date.now()) return reply.forbidden("This hotel’s license has expired. Renew it first.");
     const last = seen.get(hotel.id);
     if (!last && Date.now() - started < SEEN) return reply.conflict("The hub has just started and hasn’t heard from this hotel yet. Try again in a minute.");
-    if (!last || Date.now() - last.at > SEEN) return reply.conflict("This hotel isn’t reporting right now, so its controller can’t be reached.");
+    if (!last || last.hash!==hotel.keyHash || Date.now() - last.at > SEEN) return reply.conflict("This hotel isn’t reporting right now, so its controller can’t be reached.");
     if (!last.allows) return reply.conflict("Managing from the hub is turned off at this hotel. Turn it on there with FLEET_CONSOLE_ENABLED=1.");
     // Several tabs are fine. Someone who opens very many loses the oldest ones.
     const mine = [...visits.keys()].filter((id) => live(id)?.actorId === me.id);

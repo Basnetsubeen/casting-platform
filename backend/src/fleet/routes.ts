@@ -24,6 +24,8 @@ import { protectTransfers, setActor } from "./transfer.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import type { DeviceTrust } from "./transport.js";
 import { branch, visibility } from "./access.js";
+import { registerBrief } from "../operations-brief.js";
+import { registerEnrollment } from "./enrollment.js";
 import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
@@ -127,6 +129,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   app.addHook("onRequest", async (_, reply) => {
     reply.header("cache-control", "no-store");
   });
+  registerEnrollment(app,db,manage,trust);
+  registerBrief(app,db,true,guard(false));
   registerDirectory(app,db,guard(false));
   registerDevices(app, db, guard(false), guard(true));
   registerUnits(app, db, guard(true));

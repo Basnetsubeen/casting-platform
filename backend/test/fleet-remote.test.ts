@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
@@ -18,7 +19,7 @@ async function account(app: FastifyInstance, username: string, role: "ADMINISTRA
 beforeEach(async () => {
   group = "Original operator"; accessRevision = 0; licence = null; ran = [];
   hub = Fastify(); hub.register(sensible); hub.register(jwt, { secret: "hub-secret-hub-secret-hub-secret-1" }); hub.decorate("users", new MemoryUserStore()); registerAudit(hub);
-  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel", siteGroup:group, accessRevision } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
+  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel", keyHash:createHash("sha256").update(HOTEL_KEY).digest("hex"), siteGroup:group, accessRevision } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
   registerRemote(hub, db as never, { preHandler: requireSignedIn }, async (req, reply) => { if (req.headers.authorization !== "Bearer " + HOTEL_KEY) return reply.unauthorized(); });
   hub.post("/api/fleet/report/:id/next", async (_req, reply) => reply.code(204).send());
   await hub.ready();
@@ -163,4 +164,24 @@ it("discards a late answer after a property changes operators", async () => {
   group = "Different operator";
   await deliver("/answer",{id:job.id,status:200,body:Buffer.from("old response").toString("base64")});
   expect(await result).toBe(410);
+});
+
+it("limits live session identity and disconnect to administrators and stops a queued action",async()=>{
+  const status=(who:string)=>hub.inject({url:"/api/fleet/hotels/"+HOTEL+"/console-status",headers:as(who)});
+  const end=(who:string)=>hub.inject({method:"POST",url:"/api/fleet/hotels/"+HOTEL+"/disconnect",headers:as(who)});
+  expect((await status("admin")).json().state).toBe("offline");
+  expect((await status("viewer")).statusCode).toBe(403);
+  await check(false);
+  expect((await status("tech")).json().state).toBe("disabled");
+  await check();
+  const sid=(await open("tech")).json().session;
+  expect((await status("admin")).json()).toMatchObject({state:"available",active:1,visits:[{actor:"tim"}]});
+  expect((await status("tech")).json().visits).toBeUndefined();
+  expect((await end("tech")).statusCode).toBe(403);
+  const pending=go(sid,"PUT","/api/network/thing","tech",{a:1}).then(r=>r.statusCode);
+  await new Promise(resolve=>setImmediate(resolve));
+  expect((await end("admin")).json().closed).toBe(1);
+  expect(await pending).toBe(410);
+  expect((await go(sid,"GET","/api/auth/me","tech")).statusCode).toBe(410);
+  expect(ran).toEqual([]);
 });
