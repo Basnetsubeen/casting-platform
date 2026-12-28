@@ -24,6 +24,7 @@ import { protectTransfers, setActor } from "./transfer.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
 import type { DeviceTrust } from "./transport.js";
 import { branch, visibility } from "./access.js";
+import { registerImprovements } from "./improvements.js";
 import { registerBrief } from "../operations-brief.js";
 import { registerEnrollment } from "./enrollment.js";
 import { registerRemote } from "./remote.js";
@@ -131,6 +132,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   });
   registerEnrollment(app,db,manage,trust);
   registerBrief(app,db,true,guard(false));
+  registerImprovements(app,db,guard(false),guard(true));
   registerDirectory(app,db,guard(false));
   registerDevices(app, db, guard(false), guard(true));
   registerUnits(app, db, guard(true));
@@ -309,7 +311,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       // Keep room details out of the fleet-wide comparison query.
       const j=parsed.data.journeys;
       const fresh=j && j.at<=+received+10000 && +received-j.at<=90000;
-      const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,
+      const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,...(j.profile && {profile:j.profile}),
         ...(parsed.data.signals?.simulated || parsed.data.quality?.simulated || j.simulated?{simulated:true as const}:{})}:undefined;
       const response = current && !parsed.data.signals?.simulated && !sample?.simulated && !j?.simulated
         ? await contain(tx, id, sec, received, last) : {};
@@ -347,7 +349,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
     reply.header("x-fleet-routing","1");
     reply.header("x-fleet-timeouts","1").header("x-fleet-checks","1").header("x-fleet-engine","1").header("x-fleet-rule-count","1");
     if ("standards" in updated) reply.header("x-standards", updated.standards).header("x-updates", updated.updates);
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-profiles","1").header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {

@@ -1,0 +1,45 @@
+# Fleet improvement lab
+
+Open [Operations → Improvement lab](http://localhost:3080/fleet#improvements). Select **Awaiting review** to see passing proposals. Technicians see proposals for the hotels in their scope. Administrators can run scans, start a synthetic exercise and record a decision with a rationale. Synthetic proposals appear under Local validation and are visible only to administrators.
+
+## From observation to proposal
+
+Fleet scans at startup and every ten minutes. **Scan hotels** runs the same checks on demand. Eligibility requires a fresh live report (within three minutes), an active reporting key, support enabled, recovery permitted and the default recovery profile. Older controllers without profile telemetry are excluded. The scanner aggregates 24 completed UTC hours for each service and hotel. It suppresses duplicate proposals for the same service and site revision for 24 hours and while a proposal is pending.
+
+| Evidence | Proposed setting | What to check before considering a rollout |
+| --- | --- | --- |
+| At least three failures across two or more hours, plus at least two recent attempts held between 15 and 30 seconds after success | `burst-wifi`, `burst-room`, `burst-cast` or `burst-iptv` shortens the cooldown after success to 15 seconds for one path | More calls can increase load. Compare upstream capacity, outages and recovery timestamps. |
+| At least three timeouts across two or more hours and a current timeout | `early-wifi` or `early-room` makes a pending verification eligible after 10 seconds instead of 15 | Check normal acknowledgement delays. A one-time check can happen too early. The controller checks pending work every five seconds. |
+
+If another live service at the same property recorded a failure or timeout in at least two of the affected hours, investigate shared connectivity or missing telemetry first. Hourly overlap is a clue. Confirm the incident timeline and rule out other causes.
+
+The rules select candidates. After a passing comparison, optional local Gemma 3 4B selects a follow-up diagnostic from two relevant checks. Only categorical evidence and fixed choices reach the model. Fleet accepts a validated index and falls back to a predefined check on error. Use `AURORA_BRIEF_MODEL=desktop` for the local Docker Desktop host or `1` for loopback inference on port 11434. Leave unset to use rules alone. The model has no shell, configuration access or approval authority.
+
+## Run the lab
+
+Use a trusted Apple Silicon Mac with Swift, codesign, Apple Virtualization, Docker Desktop, Node 24 and installed backend dependencies. Prepare the Debian ARM64 [routing fixture](LIVE_ROUTING.md) used for the [gateway tests](HA_PEAK.md). Its directory needs `kernel`, `initrd-apple` and a clean `root.ext4` with Node supporting fetch and a boot service that extracts the second virtio disk as a tar archive and runs `bash start.sh` there. Allow for two writable disk copies and two VMs with 1 GiB and two virtual CPUs each.
+
+Use matching builds of the local backend and Fleet API, with the engineering queue migration applied. From the project root run
+
+```sh
+(cd backend && npm run build)
+node os-image/tests/improvement/worker.mjs ../route-vm/buyer-wan3 --watch
+```
+
+Replace the fixture path as needed. This foreground worker polls once per minute. Stop with Ctrl-C. Restart after logout or reboot. Use `--once` to process a single batch of up to 12 pending proposals. The worker uses the local `desktop-linux` context and runs the queue CLI inside `casting-fleet-local-fleet-api-1`. Run it only as a trusted local Docker operator. Keep the checkout and fixture under operator control. A privileged operator can fabricate evidence. The digest checks version consistency and provides no independent attestation.
+
+**Run lab exercise** queues all six synthetic profiles once per UTC day. A worker compares them on fresh, network-isolated guest disks against loopback HTTP responses with a controlled clock. Each batch reuses the same standardized tests across properties. Guest records and hotel credentials stay out of the lab. The worker removes its temporary disks and files. For a diagnostic run retaining the serial logs without modifying the queue, run
+
+```sh
+out=$(mktemp -d)
+bash os-image/tests/improvement/compare.sh "$(cd ../route-vm/buyer-wan3 && pwd)" "$out"
+grep '^REVIEW ' "$out"/*.log
+```
+
+## Review the evidence
+
+The test requires a matching recovery module digest on both machines, no calls when disabled, one call for 50 concurrent attempts and one call during six successive fault samples. The retry exercise expects 12 of 24 attempts admitted at 20-second spacing on the baseline and 24 on the candidate. The early verification exercise expects the first check by 10 seconds in 0 of 24 baseline trials and 24 candidate trials with identical call volume. These measure policy behaviour. They cannot establish real guest recovery, improved service quality or suitability for a specific site.
+
+Missing or inconsistent comparisons fail closed. A testing lease lasts five minutes. Queued and review entries expire after 24 hours from creation. If results fail, check the fixture, virtualization support, local build and Fleet version. The operator CLI has no HTTP result endpoint. Fleet audits queue transitions and decisions. Approval requires current evidence, an unchanged module and continuing site access.
+
+**Approve evidence** records a decision only. Engineering must independently review real incident data and plan a separate controlled change. For an authorized pilot, use one `GUEST_RECOVERY_PROFILE` setting on a compatible controller. Monitor confirmed guest outcomes, timeouts and upstream load. Restore the default by removing the setting and restarting the controller through normal change control. The lab never deploys a change.

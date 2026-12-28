@@ -1,0 +1,33 @@
+.page {color:#193245;line-height:1.52;font-size:14px;max-width:1450px;margin:auto}
+.page header,.top,.actions,.bar,.page h3 {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.page header,.top,.bar {justify-content:space-between}
+.page header {background:#122b3c;color:#edf8fc;border-radius:17px;padding:24px;margin-bottom:20px}
+.page header small {color:#79dcca;font-weight:700;letter-spacing:1.5px}
+.page header h1 {color:white;font-size:30px;margin:4px 0}
+.page p {margin:6px 0 12px}
+.layout {display:grid;gap:16px;align-items:start;grid-template-columns:minmax(255px,31%) minmax(0,1fr)}
+.detail,.queue,.empty {border:1px solid #d4dfe5;border-radius:16px;background:white;padding:20px;overflow-wrap:anywhere;min-width:0}
+.queue {padding:10px;max-height:78vh;overflow:auto}
+.top select {max-width:75%;background:white;padding:8px;border:1px solid #c4d4d8;border-radius:8px;color:#163545}
+.item {text-align:left;background:white;display:grid;width:100%;gap:3px;padding:13px;border:1px solid transparent;border-radius:10px;margin-top:6px;color:inherit;cursor:pointer;font:inherit}
+.item:hover {background:#f1f6fa}
+.item[aria-pressed=true] {background:#e5f6f2;border-color:#188474}
+.page small {font-size:12px;color:#546a7c}
+.detail .top {font-weight:700;font-size:17px}
+.detail .top b {color:#085f54;font-size:13px}
+.page h3 {margin:20px 0 4px;font-size:16px;color:#193245}
+.counts {display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:14px 0 7px}
+.counts div,.lab,.decision,.detail code {background:#f0f5fa;border-radius:10px;padding:10px;color:#284c62;font-size:13px}
+.counts strong {display:block;font-size:22px}
+.detail code {display:block;font-size:13px;white-space:normal}
+.bar {flex-wrap:nowrap;margin:5px 0;font-variant-numeric:tabular-nums}
+.bar span {width:85px}
+.bar meter {flex:1;height:20px;min-width:30px}
+.bar meter::-webkit-meter-optimum-value {background:#168979}
+.bar b {min-width:45px;text-align:right}
+.decision {padding:14px;background:#edf7f6;margin-top:12px}
+.decision textarea {width:100%;min-height:78px;box-sizing:border-box;border-radius:8px;border:1px solid #8baaae;background:white;color:#12364a;padding:12px;margin-bottom:10px;font:inherit}
+.decision h3 {margin-top:0}
+.empty {padding:40px}
+.page [role=alert] {color:#a4311f}
+@media(max-width:950px){.layout{grid-template-columns:1fr}.queue{max-height:265px}.counts{grid-template-columns:1fr 1fr}.detail{padding:14px}}

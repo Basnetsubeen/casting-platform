@@ -63,6 +63,15 @@ class Track {
   points: Point[] = [];
   cursor = 0;
   reading = 0;
+  // Only count work that the proposed shorter success cooldown could admit.
+  lastSuccess?:number;
+  readonly holds=new Map<number,number>();
+  held(at:number) {
+    const minute=Math.floor(at/60000);
+    if(this.lastSuccess===undefined || at-this.lastSuccess<15000 || at-this.lastSuccess>=30000)return;
+    this.holds.set(minute,Math.min(12000,(this.holds.get(minute)??0)+1));
+    for(const m of this.holds.keys())if(m<=minute-15 || m>minute)this.holds.delete(m);
+  }
   retryAfter = 0;
   retryFailures = 0;
   busy = false;
@@ -107,6 +116,7 @@ export class Experience {
     private allowed = () => true,
     private audit?: (id: Operation, result: "attempt" | "restored" | "failed") => void,
     receiverReports = false,
+    private readonly profile = "",
   ) {
     for (const id of Object.keys(paths) as Path[]) {
       if (id !== "launch" || receiverReports) this.tracks.set(id, new Track(id));
@@ -212,7 +222,7 @@ export class Experience {
     const due=(id:"wifi"|"room")=>{
       const items=[];
       for (const [key,p] of this.tracks.get(id)!.pending) {
-        if(now-p.at<15000) break;
+        if(now-p.at<(this.profile==="early-"+id?10000:15000)) break;
         if(p.checked || p.retried || now-p.at>paths[id][2]*1000-4000 || (id==="room" && !p.recheck)) continue;
         items.push({key,p});
         if(id==="room" && items.length===8) break;
@@ -238,7 +248,9 @@ export class Experience {
   async retry(id: Operation, work: () => Promise<boolean>) {
     const track = this.tracks.get(id)!;
     const now = this.clock();
-    if (track.busy || now < track.retryAfter || !this.allowed()) return false;
+    if (track.busy || !this.allowed()) return false;
+    if (now < track.retryAfter) {track.held(now);return false;}
+    track.lastSuccess=undefined;
     track.busy = true;
     track.retryAfter = now + 30000;
     let ok = false;
@@ -250,6 +262,12 @@ export class Experience {
       return false;
     } finally {
       track.busy = false;
+      // Only shorten the cooldown after a successful retry. A failed
+      // retry, disabled recovery and concurrent work retain the original gates.
+      if (ok) {
+        track.lastSuccess=this.clock();
+        if (this.profile==="burst-"+id) track.retryAfter=Math.min(track.retryAfter,track.lastSuccess+15000);
+      }
       // Repeated receiver or player errors should not amplify an upstream outage.
       if (!ok && (id==="cast" || id==="iptv")) {
         track.retryFailures=Math.min(5,track.retryFailures+1);
@@ -405,9 +423,12 @@ export class Experience {
     this.last = {
       at: now,
       retryEnabled,
+      profile:/^(burst-(wifi|room|cast|iptv)|early-(room|wifi))$/.test(this.profile)?this.profile:"default",
       paths: rows.map(
         ({ id, confirmed, failed, pending, unconfirmed, timedOut, slow, recovered, retried, restored, p95 }) => ({
           id,
+          holds:Math.min(12000,[...this.tracks.get(id)!.holds].reduce((n,[m,value])=>
+            m>Math.floor(now/60000)-15 && m<=Math.floor(now/60000)?n+value:n,0)),
           confirmed,
           failed,
           pending,

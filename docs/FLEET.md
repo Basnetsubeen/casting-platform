@@ -460,3 +460,7 @@ When an enrolled screen owes a reset receipt, the room-state API returns a vacan
 If pairing remains unavailable, check the outstanding TV resets in casting diagnostics. Reconnect the affected screen, check its room assignment and verify a current receipt. A screen should be unenrolled only after staff physically remove or sanitise it. The receipt confirms the TV application's reset cycle. It cannot prove a third-party streaming app signed out or a physical receiver revoked its previous pairing.
 
 **TV upgrade impact.** Deploy the new TV client before enabling the backend changes. The guest welcome endpoint returns the PMS greeting only to a currently enrolled TV in the requested room on an eligible network. Other clients receive a generic greeting. Unenrolled legacy rooms can still retrieve a casting code using the existing network restrictions. Once a room has an enrolled TV, the code endpoint requires a matching TV token. An iPad receives the code through its separate authenticated room API. Do not put real guest names into shared CMS artwork, headlines or templates.
+
+### Continuous improvement
+
+See the [Improvement lab](IMPROVEMENT_LAB.md) for recurring guest failures, isolated virtual appliance tests and engineering review.

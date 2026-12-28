@@ -1,0 +1,99 @@
+import { useEffect, useState } from "react";
+import { FlaskConical, RefreshCw, GitPullRequest, ShieldCheck, ScanLine } from "lucide-react";
+import { api } from "../lib/api";
+import { useCmsAuth } from "../providers/CmsAuthProvider";
+import s from "./improvements.module.css";
+
+const states={review:"Awaiting review",queued:"Waiting for lab",testing:"Testing",failed:"Lab failed",approved:"Approved",rejected:"Rejected",expired:"Expired"};
+type Proposal={
+  id:string; hotel:string; hotelId:string|null; label:string; created:string; state:keyof typeof states;
+  setting:string; cause:string; change:string; measure:string; risk:string; valid:boolean;
+  evidence:{hours:number;holds:number;completed:number;failed:number;timeouts:number;recovered:number};
+  results:null|{before:number;after:number;callsBefore:number;callsAfter:number;model:string;check:string;digest:string};
+  reason?:string;reviewedBy?:string;
+};
+const root="/api/fleet/improvements";
+function Detail({row:r,admin,busy,run}:{row:Proposal;admin:boolean;busy:boolean;run:(url:string,body:object)=>void}){
+  const [note,write]=useState("");
+  const e=r.evidence,lab=r.results;
+  return <article className={s.detail}>
+    <div className={s.top}><span>{r.hotel} · {r.label}</span><b>{states[r.state]}</b></div>
+    {!r.hotelId&&<p className={s.lab}>Synthetic exercise · No hotel data or deployment</p>}
+    <h3>Possible cause</h3><p>{r.cause}</p>
+    <div className={s.counts}>{[[e.failed,"Failed"],[e.timeouts,"Timed out"],[e.recovered,"Recovered"],[e.holds,"Held retries"]].map(([n,t])=><div key={t}><strong>{n}</strong>{t}</div>)}</div>
+    <small>{e.completed} completed journeys · {e.hours} hours measured in the last 24 · Held retries cover the last 15 minutes</small>
+    <h3>Proposed change</h3><p>{r.change} {r.risk}</p>
+    <code>{r.setting}</code>
+    {lab?<><h3><FlaskConical size={18}/> Two-appliance comparison</h3>
+      <p>{r.measure} · 24 synthetic trials</p>
+      {[["Baseline",lab.before],["Candidate",lab.after]].map(([title,n])=><div className={s.bar} key={title}>
+        <span>{title}</span><meter min={0} max={24} value={Number(n)} aria-label={String(title)}/><b>{n}/24</b></div>)}
+      <p>Service calls changed from {lab.callsBefore} to {lab.callsAfter}. Recovery stayed off when disabled. One call passed under concurrent demand and one during a sustained fault.</p>
+      <small>Controlled clock · Synthetic endpoints · Recovery module {lab.digest.slice(0,12)}</small>
+      <h3>Next check · {lab.model==="rules"?"Rule-based":lab.model}</h3><p>{lab.check}</p>
+    </>:<p className={s.lab}>{r.state==="queued"?"The local lab worker must collect this proposal.":r.state==="testing"?"Comparing two isolated appliances.":"No passing comparison. Check the worker and recovery module versions."}</p>}
+    {r.state==="review"&&admin&&<section className={s.decision}>
+      <h3><ShieldCheck size={18}/> Engineering decision</h3>
+      <p>Approval accepts the test evidence for further review. Rollout remains a separate change.</p>
+      {!r.valid&&<p role="alert">Hotel access has changed. A new test is required.</p>}
+      <textarea aria-label="Engineering rationale" placeholder="Record your rationale and any rollout conditions" maxLength={500} value={note} onChange={e=>write(e.target.value)}/>
+      <div className={s.actions}>{(["approved","rejected"] as const).map(d=><button key={d} type="button" disabled={busy||note.trim().length<8||(d==="approved"&&!r.valid)}
+        className={"fl-btn"+(d==="approved"?" fl-primary":"")} onClick={()=>run("/"+r.id+"/decision",{decision:d,reason:note.trim()})}>{d==="approved"?"Approve evidence":"Reject proposal"}</button>)}</div>
+    </section>}
+    {r.reviewedBy&&<p className={s.lab}>{states[r.state]} by {r.reviewedBy} · {r.reason}</p>}
+  </article>;
+}
+export function Improvements({admin}:{admin:boolean}) {
+  const {token}=useCmsAuth();
+  const [state,filter]=useState(""),[page,go]=useState(1),[revision,reload]=useState(0);
+  const [list,set]=useState<{rows:Proposal[];total:number}>(),[id,select]=useState("");
+  const [busy,lock]=useState(false),[message,say]=useState(""),[error,fail]=useState("");
+  useEffect(()=>{
+    if(!token)return;
+    const ac=new AbortController();
+    const load=async()=>{
+      try {
+        const data=await api<{rows:Proposal[];total:number}>(token,root+"?page="+page+(state?"&state="+state:""),{signal:ac.signal});
+        if(ac.signal.aborted)return;
+        set(data);fail("");
+        select(last=>data.rows.some(r=>r.id===last)?last:data.rows[0]?.id??"");
+      } catch {if(!ac.signal.aborted){set(undefined);fail("Could not load proposals. Check your access and refresh.");}}
+    };
+    void load();
+    const timer=setInterval(load,15000);
+    return ()=>{ac.abort();clearInterval(timer)};
+  },[revision,token,page,state]);
+  async function run(path:string,body:object){
+    if(!token||busy)return;
+    lock(true);say("");fail("");
+    try{
+      const res=await api<{added?:number;state?:string}>(token,root+path,{method:"POST",body});
+      say(res.state?"Decision recorded. No hotel settings changed.":res.added?res.added+" proposals queued for testing.":"No new proposals. Duplicate tests are suppressed.");
+      if(!res.state){go(1);filter("");select("");}
+      reload(v=>v+1);
+    }catch(e){fail((e as Error).message);}finally{lock(false);}
+  }
+  const row=list?.rows.find(r=>r.id===id);
+  return <div className={s.page}>
+    <header><div><small>ENGINEERING · READ-ONLY ANALYSIS</small><h1>Improvement lab</h1>
+      <p>Fleet checks for recurring guest failures every ten minutes. Only tested proposals reach review.</p></div>
+      <div className={s.actions}>{admin&&<>
+        <button className="fl-btn" disabled={busy} onClick={()=>run("/scan",{lab:true})}><FlaskConical size={17}/>Run lab exercise</button>
+        <button className="fl-btn fl-primary" disabled={busy} onClick={()=>run("/scan",{lab:false})}><ScanLine size={17}/>Scan hotels</button></>}</div>
+    </header>
+    {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
+    <div className={s.layout}><section className={s.queue}>
+      <div className={s.top}><select aria-label="Proposal status" value={state} onChange={e=>{go(1);filter(e.target.value);select("");set(undefined);}}>
+        <option value="">All proposals</option>{Object.entries(states).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+        <button className="fl-btn" aria-label="Refresh proposals" onClick={()=>reload(v=>v+1)}><RefreshCw size={16}/></button></div>
+      {list?.rows.map(r=><button className={s.item} key={r.id} aria-pressed={r.id===id} onClick={()=>select(r.id)}>
+        <b>{r.label} · {r.setting.includes("burst")?"Retry timing":"Verification"}</b><span>{r.hotel}</span>
+        <small>{states[r.state]} · {new Date(r.created).toLocaleString()}</small></button>)}
+      {!!list&&list.total>30&&<div className={s.top}><button className="fl-btn" disabled={page===1} onClick={()=>go(page-1)}>Previous</button>
+        {page} / {Math.ceil(list.total/30)}<button className="fl-btn" disabled={page*30>=list.total} onClick={()=>go(page+1)}>Next</button></div>}
+    </section>
+    {row?<Detail key={row.id} row={row} admin={admin} busy={busy} run={run}/>:<section className={s.empty}><GitPullRequest size={32}/>
+      <h2>{list?"No matching proposals":error?"Lab unavailable":"Checking the queue…"}</h2>
+      <p>Live proposals need fresh controller readings and repeated failures across at least two hours. Simulated hotel traffic is excluded.</p></section>}</div>
+  </div>;
+}

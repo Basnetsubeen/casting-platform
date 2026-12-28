@@ -23,6 +23,7 @@ import { FleetUptime } from "./Uptime";
 import { GuestJourneys } from "./GuestJourneys";
 import { FleetQuality } from "../components/Quality";
 import { SiteAccess, MyVpn } from "./SiteAccess";
+import { Improvements } from "./Improvements";
 import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
@@ -425,7 +426,7 @@ const VIEWS: View[] = [
   { id: "delay", label: "Response time", unit: "ms", lines: [["Average", "delay"]] },
   { id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] },
 ];
-const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality", "Availability"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
+const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality", "Availability"], ENGINEER = [...VIEWER, "Improvement lab", "Gateways", "Security", "My VPN"];
 
 type Operation = { action: "register" | "rotate" | "revoke" | "move"; id?: string; name?: string; unitId?: string | null };
 function Enrollment({
@@ -657,7 +658,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
       <OperationsAssistant key={JSON.stringify(assistantScope)} fleet scope={assistantScope} hotel={hotel?.name}/>{account}</>}>
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
+        {area === "Improvement lab" && engineer && !demo ? <Improvements admin={!!admin}/> : area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
         }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>

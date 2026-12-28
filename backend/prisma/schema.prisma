@@ -917,6 +917,7 @@ model GatewayEnrollment {
 }
 
 model FleetHotel {
+  improvements FleetImprovement[]
   enrollment GatewayEnrollment?
   supportHeldAt DateTime?
   supportHoldReason String?
@@ -1373,4 +1374,25 @@ model FleetSample {
 
   @@id([hotelId, hour])
   @@index([hour])
+}
+
+/// Human approval records acceptance for engineering only. No deployment path.
+model FleetImprovement {
+  id String @id
+  hotelId String?
+  hotel FleetHotel? @relation(fields:[hotelId],references:[id],onDelete:Cascade)
+  revision Int
+  fingerprint String @unique
+  profile String
+  evidence Json
+  state String
+  created DateTime @default(now())
+  lease String?
+  until DateTime?
+  results Json?
+  reviewedBy String?
+  reason String?
+  updated DateTime @default(now())
+  @@index([state,created])
+  @@index([hotelId,created])
 }

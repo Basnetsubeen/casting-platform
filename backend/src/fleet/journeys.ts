@@ -12,6 +12,7 @@ const count = z.number().int().min(0).max(12000);
 const path = z
   .strictObject({
     id: service,
+    holds:count.optional(),
     confirmed: count,
     failed: count,
     pending: count,
@@ -28,6 +29,7 @@ export const summary = z.strictObject({
   at: stamp,
   simulated: z.literal(true).optional(),
   retryEnabled: z.boolean(),
+  profile: z.string().regex(/^(default|burst-(wifi|room|cast|iptv)|early-(room|wifi))$/).optional(),
   paths: z
     .array(path)
     .min(1)

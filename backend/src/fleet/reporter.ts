@@ -264,7 +264,7 @@ export function startReporter(
     return (inFlight = heartbeat());
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
-  let includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false;
+  let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
     includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
@@ -311,6 +311,10 @@ export function startReporter(
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
       const history = includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined;
+      if (journeys && !includeProfiles) {
+        delete journeys.profile;
+        journeys.paths=journeys.paths.map(({holds,...rest})=>rest);
+      }
       if (!includeTimeouts) {
         // Do not mutate the monitor snapshot while negotiating with an older hub.
         if (journeys) {
@@ -390,7 +394,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
@@ -408,6 +412,7 @@ export function startReporter(
       includeRuleCount = res.headers.get("x-fleet-rule-count") === "1";
       includeEngine = res.headers.get("x-fleet-engine") === "1";
       includeChecks = res.headers.get("x-fleet-checks") === "1";
+      includeProfiles=res.headers.get("x-fleet-profiles")==="1";
       includeTimeouts = res.headers.get("x-fleet-timeouts") === "1";
       includeHistory = res.headers.get("x-fleet-history") === "1";
       includeCasting = res.headers.get("x-fleet-casting") === "1";

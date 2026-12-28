@@ -189,7 +189,7 @@ const experience = new Experience(Date.now,
     void prisma.auditEvent.create({ data: { username: "aurora-monitor", method: "AUTO",
       route: "guest-retry/" + path, target: result, status: result === "attempt" ? 202 : result === "restored" ? 200 : 503 } })
       .catch(() => app.log.warn("Could not persist guest retry audit"));
-  }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32);
+  }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32, process.env.GUEST_RECOVERY_PROFILE);
 app.decorate("experience", experience);
 app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log, undefined, experience));
 let guestChecks: NodeJS.Timeout | undefined;
