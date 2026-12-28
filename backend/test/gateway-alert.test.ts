@@ -8,6 +8,17 @@ const status = (change: object = {}) => gatewayStatus(gateway.parse({
 }), now);
 const joined = (state: string) => [{ portId: "port3", mode: "LACP", ports: [{ portId: "port3", state: "working" }, { portId: "port4", state }] }];
 
+it("warns before a full firewall table, distinguishes missing samples and preserves an outage", () => {
+  const capacity = { used:80, limit:100 };
+  expect(status({ capacity }).detail).toContain("80%");
+  expect(status({ capacity:{ used:95, limit:100 } }).detail).toContain("New sessions may fail");
+  expect(status({ capacity:{ used:79, limit:100 } }).state).toBe("up");
+  expect(status({ capacity:null }).detail).toContain("counters unavailable");
+  expect(status({ capacity:{ used:0, limit:0 } }).state).toBe("warning");
+  expect(status({ capacity, ports:[] }).state).toBe("down");
+  expect(status({ capacity, simulation:true }).state).toBe("up");
+});
+
 it("warns when a joined link loses a cable or the switch side is missing", () => {
   expect(status({ joined: joined("working"), multicast: "running" }).state).toBe("up");
   expect(status({ joined: joined("waiting") }).state).toBe("up");

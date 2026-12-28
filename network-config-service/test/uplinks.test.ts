@@ -317,7 +317,7 @@ it("keeps a line in use while our own speed test slows it, but not when its cabl
   manager.held = "port1"; answer = null;
   for (let i = 0; i < 5; i++) await manager.refresh(c);
   expect(healthy()).toBe(true);
-  expect(manager.take().get("port1")).toEqual({ checks: 1, lost: 0, total: 10 });
+  expect(manager.take().get("port1")).toEqual({ checks: 2, lost: 1, total: 10 });
   answer = "down"; await manager.refresh(c);
   expect(healthy()).toBe(false);
   manager.held = null; answer = 10;
@@ -333,6 +333,28 @@ const answers = (c: ReturnType<typeof dual>, read: () => Record<string, number |
   const link = (id: string) => manager.snapshot().links.find((l) => l.id === id)!;
   return { manager, ran, link, times: async (n: number) => { for (let i = 0; i < n; i++) await manager.refresh(c); } };
 };
+it("withdraws silent upstreams during a speed test and recovers without waiting for the test to finish", async () => {
+  const c = dual();
+  c.ports[3].uplink!.tier = 2;
+  let primary: number | null = 10;
+  const { manager, times, link } = answers(c, () => ({port1: primary, port4: 20}));
+  await times(1);
+  manager.held = "port1";
+  primary = null;
+  await times(5);
+  expect(link("port1").active).toBe(true);
+  primary = 650;
+  await times(1);
+  primary = null;
+  await times(6);
+  expect(link("port1").active).toBe(false);
+  expect(link("port4").active).toBe(true);
+  primary = 10;
+  await times(3);
+  expect(link("port1").active).toBe(true);
+  expect(link("port4").active).toBe(false);
+});
+
 it("uses slow lines when no line is within its limit, instead of leaving the hotel offline", async () => {
   const c = dual();
   c.ports[0].uplink!.maxMs = c.ports[3].uplink!.maxMs = 100;
@@ -384,6 +406,34 @@ it("sends calls over the line that is best now, without jumping between two that
   await times(130);
   expect(moves()).toEqual(["1", "4"]);
 });
+it("commits steering changes together and retries the whole transaction after an error", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  c.steering = [
+    { name:"Calls", from:"port6", protocol:"udp", port:3478, wan:"best" },
+    { name:"Downloads", from:"port6", wan:"port1" },
+  ];
+  const batches: string[] = [];
+  let up = true;
+  const manager = new Uplinks({run:async (cmd,args) => {
+    if (cmd === "nft" && args[0].includes("flush")) {
+      batches.push(args[0]);
+      if (batches.length === 2) throw Error("busy");
+    }
+    return { stdout:"", stderr:"" };
+  }}, async () => [up ? 5 : "down", 10]);
+  await manager.refresh(c);
+  up = false;
+  await expect(manager.refresh(c)).rejects.toThrow("busy");
+  expect(manager.snapshot().error).toBeTruthy();
+  await manager.refresh(c);
+  expect(manager.snapshot().error).toBeNull();
+  expect(batches).toHaveLength(3);
+  expect(batches[2]).toEqual(batches[1]);
+  expect(batches[2]).toContain("flush chain inet hotelgw best_line");
+  expect(batches[2]).toContain("flush chain inet hotelgw line_port1");
+});
+
 it("sends calls elsewhere at once when their line fails, and again after the rules were replaced", async () => {
   const c = dual();
   c.steering = [{ name: "Calls", from: "port6", wan: "best" }];

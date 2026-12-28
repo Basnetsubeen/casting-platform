@@ -9,9 +9,29 @@ import { bytes, decide, limitRule, lines, lineName, nameOf, networksOf, serviceT
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 
-export type LiveSecurity = { policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null; tunnels?: TunnelState[] | null };
+export type LiveSecurity = { capacity?: { used:number; limit:number } | null; policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null; tunnels?: TunnelState[] | null };
 /** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
 export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
+
+function ConnectionCapacity({live, simulation}:{live:LiveSecurity | null | undefined; simulation:boolean}) {
+  const counters = live?.capacity;
+  if (simulation) return <p className="wf-hint">Simulator · Connection counts are available on the gateway appliance.</p>;
+  if (!counters || counters.limit <= 0) return <p role="status" className="wf-hint">
+    {live === undefined ? "Checking firewall capacity…" : "Connection counts unavailable. Check the gateway."}
+  </p>;
+  const { used, limit } = counters;
+  const level = used / limit;
+  return <details className="wf-capacity" data-level={level >= .95 ? "high" : level >= .8 ? "warn" : "normal"}>
+    <summary>
+      <strong>Firewall connections</strong>
+      <meter aria-label="Connection table usage" max={limit} value={Math.min(used,limit)} low={limit*.8} high={limit*.95} optimum={0} />
+      <span>{used.toLocaleString()} of {limit.toLocaleString()} · {Math.floor(level*100)}%</span>
+      {level >= .8 && <strong>{level >= .95 ? "New sessions at risk" : "Review traffic"}</strong>}
+    </summary>
+    <p>These entries include active and recently closed connections. Check traffic sources at 80% usage.
+      At 95%, new connections may fail. Clearing the table would disconnect guests.</p>
+  </details>;
+}
 
 export default function Policies() {
   return <WithPlan>{() => <PolicyList />}</WithPlan>;
@@ -54,6 +74,7 @@ function PolicyList() {
   return <>
     <Panel title="Your policies" note="Checked from top to bottom. The first match decides."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
+      <ConnectionCapacity live={live} simulation={state!.simulation} />
       {bar}
       {filtered && <p className="wf-hint">Original rule positions are shown. Clear filters to reorder. Traffic still follows the full policy list.</p>}
       <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty={d.rules.length ? "No policies match." : "No policies yet. The rules below still apply."}>

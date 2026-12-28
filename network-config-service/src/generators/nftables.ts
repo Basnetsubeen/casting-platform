@@ -84,13 +84,27 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // One address can't exhaust SSH or fill the connection table for everyone. Normal use stays far below both.
   lines.push("  set ssh_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
+  // On a floor-per-VLAN deployment the old cross product ran on *every*
+  // forwarded packet, including established sessions. Index the pairs once.
+  // Keep the same-interface case subject to the usual downstream policies.
+  const indexedGuests = managed && guests.length >= 4;
+  if (indexedGuests) {
+    const pairs = guests.map(g => '"' + g.interfaceName + '" . "' + g.interfaceName + '"');
+    const sources = guests.map(g => '"' + g.interfaceName + '" . ' + g.subnet);
+    lines.push(`  set guest_if { type ifname; elements = ${oneOf(guests)}; }`);
+    lines.push(`  set guest_local { type ifname . ifname; elements = { ${pairs.join(", ")} }; }`);
+    lines.push(`  set guest_prefix { type ifname . ipv4_addr; flags interval; elements = { ${sources.join(", ")} }; }`);
+  }
   // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
   dark("iifname");
-  if (managed)
+  if (indexedGuests) {
+    lines.push("    iifname @guest_if ip saddr 0.0.0.0 udp dport 67 accept;");
+    lines.push("    iifname @guest_if iifname . ip saddr != @guest_prefix counter drop;");
+  } else if (managed)
     for (const guest of guests) {
       lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop`);
@@ -217,7 +231,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   dark("iifname");
   dark("oifname");
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
-  if (managed) {
+  if (indexedGuests) {
+    lines.push("    iifname @guest_if meta nfproto ipv6 drop;");
+    lines.push("    iifname @guest_if iifname . ip saddr != @guest_prefix counter drop;");
+    lines.push("    iifname @guest_if oifname @guest_if iifname . oifname != @guest_local counter drop;");
+  } else if (managed) {
     for (const guest of guests) {
       lines.push(`    iifname "${guest.interfaceName}" meta nfproto ipv6 drop;`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop;`);

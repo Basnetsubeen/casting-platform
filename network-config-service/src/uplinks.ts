@@ -108,7 +108,13 @@ export class Uplinks {
   private givenAt = -Infinity;
   private tally: Tally = new Map();
   /** The line a speed test is filling, if any. */
-  held: string | null = null;
+  private testing: string | null = null;
+  private silent = 0;
+  get held() { return this.testing; }
+  set held(id: string | null) {
+    if (id !== this.testing) this.silent = 0;
+    this.testing = id;
+  }
   constructor(
     private runner: CommandRunner,
     private probe: Probe = this.sampler.sample,
@@ -186,6 +192,7 @@ export class Uplinks {
     if (this.fingerprint !== next) {
       this.state = [];
       this.seen.clear();
+      this.silent = 0;
       this.best = null;
       this.confirmations = 0;
       this.applied = "";
@@ -216,10 +223,19 @@ export class Uplinks {
     const measured = all.map((p, i) => {
       const old = this.state.find((x) => x.id === p.portId);
       const latency = typeof samples[i] === "number" ? samples[i] : null;
-      // Our own speed test makes a line slow. Only a lost link counts against it then.
+      // A speed test can delay probes. Give it four misses of grace, then
+      // let the normal two-miss threshold withdraw a silent upstream. A
+      // disconnected cable never gets grace. Allow a failed path to recover.
       const s = this.seen.get(p.portId) ?? { samples: [], answers: latency !== null, good: 0, bad: 0, over: false };
       this.seen.set(p.portId, s);
-      if (this.held === p.portId && samples[i] !== "down" && old) return { ...old, preferred: false, forecast: null, latency, checked: Date.now(), active: false };
+      if (this.held === p.portId) {
+        this.silent = samples[i] === null ? this.silent + 1 : 0;
+        if (old?.healthy && samples[i] !== "down" && this.silent <= 4) {
+          if (latency !== null) s.bad = 0;
+          return { ...old, failures: latency === null ? old.failures : 0,
+            preferred: false, forecast: null, latency, checked: Date.now(), active: false };
+        }
+      }
       const t = this.tally.get(p.portId) ?? { checks: 0, lost: 0, total: 0 };
       this.tally.set(p.portId, { checks: t.checks + 1, lost: t.lost + Number(latency === null), total: t.total + (latency ?? 0) });
       s.good = latency === null ? 0 : s.good + 1;
@@ -314,11 +330,15 @@ export class Uplinks {
     }
     for (const { wan } of rules)
       if (wan !== "best" && limited(c.ports.find((p) => p.portId === wan))) want.set("line_" + wan, !usable.length || usable.some((p) => p.portId === wan) ? lineMark(wan) : "");
-    for (const [chain, mark] of want) {
-      if (this.chains.get(chain) === mark) continue;
-      const at = "chain inet hotelgw " + chain;
-      await this.runner.run("nft", [`flush ${at}; ` + (mark ? `add rule inet hotelgw ${chain} ct mark set ${mark} meta mark set ${mark} accept` : "")]);
-      this.chains.set(chain, mark);
-    }
+    // Publish every affected class in one nft transaction. A failed write
+    // leaves the last good marks in place and the entire batch retryable.
+    const changes = [...want].filter(([chain, mark]) => this.chains.get(chain) !== mark);
+    if (!changes.length) return;
+    const commands = changes.flatMap(([chain, mark]) => {
+      const name = "inet hotelgw " + chain;
+      return ["flush chain " + name, ...(mark ? [`add rule ${name} ct mark set ${mark} meta mark set ${mark} accept`] : [])];
+    });
+    await this.runner.run("nft", [commands.join("; ") + ";"]);
+    for (const [chain, mark] of changes) this.chains.set(chain, mark);
   }
 }

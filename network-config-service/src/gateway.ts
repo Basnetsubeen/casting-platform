@@ -1,3 +1,4 @@
+import { connectionCapacity } from "./capacity.js";
 import { LoopGuard } from "./loop-guard.js";
 import { AdaptiveBfd } from "./adaptive-bfd.js";
 import { execFile } from "node:child_process";
@@ -303,6 +304,7 @@ export class Gateway {
       config,
       base,
       simulation: this.options.simulation,
+      capacity: this.options.simulation ? undefined : await connectionCapacity(),
       sampledAt: Date.now(),
       routing: !config.dynamic ? "off" : this.options.simulation ? "simulation" :
         transit?.ready ? "learned" : "waiting",

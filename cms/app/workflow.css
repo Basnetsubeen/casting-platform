@@ -56,6 +56,25 @@
   .wf-iptv fieldset { padding:18px; min-width:0; }
   .wf-iptv legend { font-size:15px; font-weight:650; padding-inline:7px; }
   .wf-iptv [data-source=unhealthy], .wf-event {color:#9f3513; font-weight:600; display:block; }
+  .wf-capacity { margin:12px 16px; padding:10px 14px; border-radius:10px; background:#ecf7f4; color:#095443; font-size:14px; }
+  .wf-capacity summary { cursor:pointer; line-height:2; }
+  .wf-capacity meter { width:min(180px,40%); vertical-align:middle; margin:0 12px; }
+  .wf-capacity strong { margin-inline:8px; }
+  .wf-capacity[data-level=warn] { background:#fff4d6; color:#80410b; }
+  .wf-capacity[data-level=high] { background:#fff0eb; color:#982c19; }
+  .wf-capacity p { color:inherit; line-height:1.5; margin:6px; }
+  .wf-auto { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:5px 10px;
+    border:1px solid var(--edge); border-radius:9px; cursor:pointer; color:var(--ink); }
+  .wf-auto:has(:checked) { background:#eaf9f4; color:#075846; border-color:#bce5d7; }
+  .wf-auto input { accent-color:#075846; }
+  .wf-protection {
+    min-width:205px; margin:0 0 7px; padding:7px 10px; border:1px solid #e8cd9f;
+    border-radius:9px; background:#fff6e5; color:#874506; font-size:13px;
+  }
+  .wf-protection[data-ready=true] { color:#075846; background:#eaf9f4; border-color:#bce5d7; }
+  .wf-protection summary { font-weight:650; cursor:pointer; }
+  .wf-protection summary:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+  .wf-protection p { color:inherit; margin:6px 0 0; line-height:1.45; }
   .wf-iptv [data-source=healthy] {color:#11604c;}
   .wf-number { display:inline-block; padding:5px 9px; background:#efeafd; color:#543592; border-radius:7px; }
   .console .wall-rooms { grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:9px; }

@@ -11,7 +11,7 @@ function validRoom(value: unknown): value is string {
 }
 
 // A second pooled fetch can reuse another socket from the failed path.
-// Open one new connection for the retry. Node's get never follows redirects.
+// Use a fresh connection for each recovery attempt. Node's get never follows redirects.
 function freshLookup(url: URL, headers: Record<string,string>, signal: AbortSignal): Promise<Response> {
   const get = url.protocol === "https:" ? httpsGet : httpGet;
   return new Promise((resolve, reject) => {
@@ -67,30 +67,40 @@ export function createProxy(options: {
     const url = new URL("/api/sessions/" + proof.session + "/authorize-proxy", options.backendUrl);
     url.searchParams.set("guestDeviceId", proof.device);
     if(retried) url.searchParams.set("retry","1");
-    const deadline = AbortSignal.timeout(10000);
+    const deadline = AbortSignal.timeout(4200);
     const headers = { Authorization: proof.authorization,
       "x-proxy-secret": options.sharedSecret, "x-cast-client-ip": proof.ip };
     const request = (signal: AbortSignal, fresh: boolean) => fresh && !options.request
       ? freshLookup(url, headers, signal)
       : (options.request ?? fetch)(url, { headers, redirect: "error", signal });
-    // A path switch can strand a pooled TCP connection. Retry only this
-    // read, within the original deadline. Never replay a denial or use stale proof.
-    let res: Response;
-    try {
-      res = await request(retried ? deadline : AbortSignal.timeout(850), retried);
-    } catch (error) {
-      const code = (error as { cause?: { code?: string } })?.cause?.code ?? "";
-      const timeout = error instanceof Error && error.name === "TimeoutError";
-      if (retried || deadline.aborted || (!timeout && !["ECONNRESET","EPIPE","UND_ERR_SOCKET","ENETUNREACH","EHOSTUNREACH"].includes(code))) throw error;
-      url.searchParams.set("retry", "1");
-      res = await request(deadline, true);
+    // A path change can strand both a pooled socket and the first new SYN.
+    // Bound the entire read (including the body) below the 5 s discovery
+    // budget. Only a timed-out fresh attempt gets a final connection.
+    const lookup = async (signal: AbortSignal, fresh: boolean) => {
+      const res = await request(signal, fresh);
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        if ([400, 401, 403, 404, 410].includes(res.status)) return null;
+        throw Error("Authorization service unavailable");
+      }
+      return await res.json() as Mapping & { authorized: boolean; expiresAt: string };
+    };
+    let result;
+    for (let attempt = 0; ; attempt++) {
+      const signal = retried || attempt === 2 ? deadline :
+        AbortSignal.any([deadline, AbortSignal.timeout(attempt ? 1400 : 850)]);
+      try {
+        result = await lookup(signal, retried || attempt > 0);
+        break;
+      } catch (error) {
+        const code = (error as { cause?: { code?: string } })?.cause?.code ?? "";
+        const timeout = signal.aborted || (error instanceof Error && error.name === "TimeoutError");
+        if (retried || deadline.aborted || attempt === 2 || (!timeout &&
+            (attempt > 0 || !["ECONNRESET","EPIPE","UND_ERR_SOCKET","ENETUNREACH","EHOSTUNREACH"].includes(code)))) throw error;
+        url.searchParams.set("retry", "1");
+      }
     }
-    if (!res.ok) {
-      await res.body?.cancel();
-      if ([400, 401, 403, 404, 410].includes(res.status)) return null;
-      throw Error("Authorization service unavailable");
-    }
-    const result = await res.json() as Mapping & { authorized: boolean; expiresAt: string };
+    if (!result) return null;
     if (result?.authorized !== true || !validRoom(result.roomNumber) ||
         typeof result.chromecastIp !== "string" || !isIP(result.chromecastIp) ||
         !Number.isFinite(Date.parse(result.expiresAt))) throw Error("Incomplete authorization");

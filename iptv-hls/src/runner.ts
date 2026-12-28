@@ -239,7 +239,7 @@ export class Runner {
   }
 
   status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number; autoMaxConversions: number;
-    channels: { id: string; state: string; source: string; converted: boolean; failover?: true; rewindSeconds?: number }[] } {
+    channels: { id: string; state: string; source: string; converted: boolean; failover?: true; protection?: ReturnType<Standby["protection"]>; rewindSeconds?: number }[] } {
     return {
       running: this.running(),
       max: this.max,
@@ -251,6 +251,7 @@ export class Runner {
       channels: [...this.channels.values()].map((c) => {
         const i = Math.min(c.index, c.req.sources.length - 1);
         return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i),
+          ...(c.pair ? { protection: c.pair.protection(this.now()) } : {}),
           ...(c.state !== "failed" && i > 0 ? { failover: true as const } : {}), ...(c.rewind ? { rewindSeconds: c.rewind.held().seconds } : {}) };
       }),
     };

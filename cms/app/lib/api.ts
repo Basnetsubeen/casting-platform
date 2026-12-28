@@ -1,11 +1,12 @@
 import { backendUrl, remote } from "./cms-config";
 
 /** JSON call to the backend; throws the API's own message on failure. */
-export async function api<T>(token: string, path: string, init?: { method?: string; body?: unknown; contentType?: string }): Promise<T> {
+export async function api<T>(token: string, path: string, init?: { method?: string; body?: unknown; contentType?: string; signal?: AbortSignal }): Promise<T> {
   // A file goes as-is (raw bytes); anything else as JSON.
   const raw = typeof Blob !== "undefined" && init?.body instanceof Blob;
   const res = await fetch(`${backendUrl}${path}`, {
     method: init?.method ?? "GET",
+    signal: init?.signal,
     headers: {
       Authorization: `Bearer ${token}`,
       ...(init?.body !== undefined ? { "Content-Type": raw ? init.contentType ?? (init.body as Blob).type : "application/json" } : {}),

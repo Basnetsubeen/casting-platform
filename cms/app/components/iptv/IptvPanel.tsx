@@ -11,6 +11,10 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 type PlaysOn = "all" | "lg-only-mpeg2" | "lg-only-h265" | "lg-only-unknown" | "all-converted" | "lg-only-mpeg2-off" | "lg-only-h265-off" | "unchecked";
 type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null };
 type Channel = {
+  protection?: {
+    serving: "primary" | "backup"; standby: "warming" | "stalled" | "recovering" | "ready";
+    switches: number; restarts: number;
+  };
   id: string;
   number: number;
   name: string;
@@ -50,6 +54,9 @@ export default function IptvPanel() {
   // The port list needs network.manage; without it the network picker just shows the saved value.
   const { ports } = useNetworkPorts(can("network.manage") ? token : null);
   const [lineup, setLineup] = useState<Lineup | null>(null);
+  const [watch, setWatch] = useState(false);
+  const [sampledAt, setSampledAt] = useState("");
+  const [missed, setMissed] = useState(false);
   const [playback, setPlayback] = useState<PlaybackRow[] | null>(null);
   const [editing, setEditing] = useState<Channel | null>(null);
   const editingRef = useRef(editing); // the latest value, for run()'s finally after an await
@@ -67,17 +74,53 @@ export default function IptvPanel() {
   const [maxText, setMaxText] = useState("");
   const [convText, setConvText] = useState("auto");
 
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    if (!token) return;
+    const [l, p] = await Promise.all([
+      api<Lineup>(token, "/api/admin/iptv/channels", { signal }),
+      api<PlaybackRow[]>(token, "/api/admin/iptv/playback", { signal }),
+    ]);
+    if (signal?.aborted) return;
+    setLineup(l);
+    setPlayback(p);
+    setSampledAt(new Date().toLocaleTimeString());
+    setMissed(false);
+    return l;
+  }, [token]);
+
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [l, p] = await Promise.all([api<Lineup>(token, "/api/admin/iptv/channels"), api<PlaybackRow[]>(token, "/api/admin/iptv/playback")]);
-      setLineup(l);
-      setPlayback(p);
+      const l = await refresh();
       if (manage) { const s = await api<Settings>(token, "/api/admin/iptv/settings"); setSettings(s); setMaxText(String(s.maxChannels)); setConvText(String(s.maxConversions)); }
       return l;
     } catch (e) { setError((e as Error).message); return null; }
-  }, [token, manage]);
+  }, [token, manage, refresh]);
   useEffect(() => { void load(); }, [load]);
+
+  // Do not reload editable limits or replace a pending channel review.
+  const paused = !!(busy || editing || remove || m3u);
+  const loaded = Boolean(sampledAt);
+  useEffect(() => {
+    if (!watch || !loaded || paused || !token) return;
+    let pending: AbortController | undefined;
+    const poll = async () => {
+      if (document.hidden || pending) return;
+      const request = new AbortController();
+      pending = request;
+      const timeout = setTimeout(() => { request.abort(); setMissed(true); }, 8000);
+      try { await refresh(request.signal); }
+      catch { if (!request.signal.aborted) setMissed(true); }
+      finally { clearTimeout(timeout); pending = undefined; }
+    };
+    const timer = setInterval(poll, 10000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+      pending?.abort();
+    };
+  }, [watch, loaded, paused, token, refresh]);
 
   const plays = new Map(playback?.map(r => [r.id, r]));
   const incidents = (id: string) => {
@@ -89,6 +132,7 @@ export default function IptvPanel() {
       ["TV", Tv, c => c.kind === "TV"],
       ["Radio", Radio, c => c.kind === "RADIO"],
       ["Check feed", Activity, c => c.health.primary.status === "unhealthy" || c.health.backup?.status === "unhealthy", "risk"],
+      ["Standby not ready", ShieldOff, c => !!c.protection && c.protection.standby !== "ready", "risk"],
       ["No backup", ShieldOff, c => !c.backupSource, "quiet"],
       ["Unchecked", CircleHelp, c => !!lineup?.probeStale || c.health.primary.status === "unchecked" || (!!c.backupSource && (!c.health.backup || c.health.backup.status === "unchecked")), "quiet"],
       ["Playback events", ArrowLeftRight, c => incidents(c.id) > 0, "risk"],
@@ -199,7 +243,12 @@ export default function IptvPanel() {
           </>
         );
       })()}
+      {missed && <p className="notice notice-error" role="status">Last refresh failed. The readings below may be out of date.</p>}
       <div className="wf-reading"><h2>Channel lineup</h2>
+        {sampledAt && <span className="muted">Checked {sampledAt}</span>}
+        <label className="wf-auto"><input type="checkbox" checked={watch} onChange={e => setWatch(e.target.checked)} />
+          {watch && paused ? "Auto-refresh paused" : "Refresh every 10 seconds"}
+        </label>
         <button type="button" className="btn btn-sm" disabled={busy} onClick={async () => { setError(""); setBusy(true); await load(); setBusy(false); }}>Reload lineup</button>
       </div>
       {lineup && bar}
@@ -224,9 +273,15 @@ export default function IptvPanel() {
                   <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}{c.sounds && <div className="muted">Sound: {c.sounds.join("; ")}</div>}</td>
                   <td>
                     {lineup?.probeStale && <strong>Last known reading</strong>}
+                    {c.protection && <details className="wf-protection" data-ready={c.protection.standby === "ready"}>
+                      <summary>Playing {c.protection.serving} · standby {c.protection.standby}</summary>
+                      <p>Since tuning · {c.protection.switches} {c.protection.switches === 1 ? "switch" : "switches"} · {c.protection.restarts} worker {c.protection.restarts === 1 ? "restart" : "restarts"}</p>
+                      <p>{c.protection.standby === "ready" ? "The alternate feed is producing segments." :
+                        "Playback has reduced protection. Check the alternate feed if this persists."}</p>
+                    </details>}
                     <SourceHealth label="Primary" health={c.health.primary} />
                     {c.health.backup && <SourceHealth label="Backup" health={c.health.backup} />}
-                    {!lineup?.probeStale && c.health.preferred === "backup" && <span role="status">Serving backup to new viewers</span>}
+                    {!c.protection && !lineup?.probeStale && c.health.preferred === "backup" && <span role="status">Serving backup to new viewers</span>}
                   </td>
                   <td>
                     <button type="button" className="btn btn-sm" disabled={busy} aria-label={`Edit ${c.name}`} onClick={() => { edit(c); requestAnimationFrame(() => { form.current?.querySelector("input")?.focus(); form.current?.scrollIntoView({block: "center"}); }); }}>Edit</button>{" "}

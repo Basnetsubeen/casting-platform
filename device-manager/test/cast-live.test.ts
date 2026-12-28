@@ -16,7 +16,7 @@ afterEach(async () => { for (const f of off.splice(0)) await f(); });
 
 /** A pretend Chromecast that behaves like a real one: it tells every sender about each change. */
 async function receiver() {
-  const unit = { partial: false, app: null as string | null, level: 0.5, n: 0, asked: [] as string[], sockets: new Set<tls.TLSSocket>(), fixed: false };
+  const unit = { loseStopReply: false, partial: false, app: null as string | null, level: 0.5, n: 0, asked: [] as string[], sockets: new Set<tls.TLSSocket>(), fixed: false };
   const say = () => unit.sockets.forEach((s) => s.write(encodeCastMessage({ sourceId: "receiver-0", destinationId: "*", namespace: NS.receiver, payload: JSON.stringify({ type: "RECEIVER_STATUS", requestId: 0, status: {
     applications: unit.partial ? undefined : [unit.app ? { appId: "X" + unit.app, displayName: unit.app, statusText: "Private title", sessionId: "s" + unit.n } : { appId: "E8C28D3C", isIdleScreen: true }], volume: { level: unit.level, muted: false, controlType: unit.fixed ? "fixed" : "attenuation" } } }) })));
   const server = tls.createServer({ key: readFileSync(join(dir, "k")), cert: readFileSync(join(dir, "c")) }, (s) => {
@@ -24,7 +24,9 @@ async function receiver() {
     let rest: Buffer = Buffer.alloc(0);
     s.on("data", (part) => { const r = splitFrames(Buffer.concat([rest, part])); rest = r.rest;
       for (const m of r.frames.map(decodeCastMessage)) { if (m.namespace !== NS.receiver) continue; const q = JSON.parse(m.payload); unit.asked.push(q.type);
-        if (q.type === "STOP" && q.sessionId === "s" + unit.n) unit.app = null; if (q.type === "SET_VOLUME") unit.level = q.volume.level; say(); } });
+        if (q.type === "STOP" && q.sessionId === "s" + unit.n) unit.app = null;
+        if (unit.loseStopReply && q.type === "STOP") continue;
+        if (q.type === "SET_VOLUME") unit.level = q.volume.level; say(); } });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   off.push(() => { unit.sockets.forEach((s) => s.destroy()); server.close(); });
@@ -83,6 +85,20 @@ describe("live casting", () => {
     expect(await live.ended("101")).toEqual({ stopped: 1 });
     await vi.waitFor(() => expect(a.unit.app).toBeNull());
     expect(b.unit.app).toBe("Netflix");
+  });
+  it("verifies a lost stop acknowledgement without a second STOP or affecting other rooms", async () => {
+    const { live, units: [a,b] } = await hotel(["101","102"]);
+    for (const receiver of [a,b]) receiver.open("Player");
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.app)).toBe(true));
+    a.unit.loseStopReply = true;
+    await live.ended("101");
+    expect(seen(live,"101").checkoutPending).toBe(true);
+    await vi.waitFor(() => expect(seen(live,"101").checkoutPending).toBe(false), { timeout: 3000 });
+    expect(seen(live,"101").app).toBeNull();
+    expect(a.unit.asked.slice(-2)).toEqual(["STOP","GET_STATUS"]);
+    expect(a.unit.asked.filter(q => q === "STOP")).toHaveLength(1);
+    expect(b.unit.asked).not.toContain("STOP");
+    expect(b.unit.app).toBe("Player");
   });
   it("keeps checkout pending on a volume-only status and rechecks the session before acting", async () => {
     const {live, units:[a,b]} = await hotel(["101","102"]);

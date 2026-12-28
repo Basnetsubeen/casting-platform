@@ -62,6 +62,18 @@ const change = async (action, plan) => {
   assert.equal(res.state, "completed", res.outcome);
 };
 const mode = run("cat mode");
+if (mode === "wan") {
+  const { exercise } = await import("./wan.mjs");
+  await exercise(base, zones, run, runner);
+  console.log("LAB PASS");
+  process.exit(0);
+}
+if (mode === "firewall") {
+  const { benchmark } = await import("./firewall.mjs");
+  await benchmark(base, zones, run);
+  console.log("LAB PASS");
+  process.exit(0);
+}
 if (mode === "loop") {
   const { exercise } = await import("./loop.mjs");
   await exercise(gw, base, paths, zones, runner, options, run);

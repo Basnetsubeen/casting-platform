@@ -120,6 +120,27 @@ test("a stalled authorization cannot bypass the second identity check", async t 
   assert.ok(!result.body.includes(mapping.chromecastIp));
 });
 
+test("a second stalled path gets one bounded recheck and honours a checkout", async t => {
+  let calls = 0;
+  const server = createServer((req, res) => {
+    calls++;
+    if (calls === 1) { req.socket.destroy(); return; }
+    if (calls === 2) { res.writeHead(200); res.write("{"); return; }
+    res.writeHead(410);
+    res.end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const { app } = createProxy({ backendUrl: "http://127.0.0.1:" + address.port, sharedSecret: "test" });
+  t.after(() => app.close());
+  const result = await app.inject(lookup);
+  assert.equal(result.statusCode, 401);
+  assert.equal(calls, 3);
+  assert.ok(!result.body.includes(mapping.chromecastIp));
+});
+
 test("a fresh connection after a path reset cannot follow a redirect or replay an expired authorization", async t => {
   let retryStatus = 200;
   const seen: string[] = [];

@@ -23,7 +23,12 @@ export const castRules = z.strictObject({
   groups: z.array(z.strictObject({ id: z.string().regex(/^[\w-]{1,40}$/), name: z.string().trim().min(1).max(60), rooms: z.array(z.string().trim().min(1).max(20)).min(1).max(5000), rule })).max(20),
   checkout: z.strictObject({ stop: z.boolean(), volume: level.nullable() }),
 }).superRefine((r, ctx) => {
-  const rooms = r.groups.flatMap((g) => g.rooms), twice = rooms.find((room, i) => rooms.indexOf(room) !== i);
+  const rooms = new Set<string>();
+  const twice = r.groups.flatMap(g => g.rooms).find(room => {
+    if (rooms.has(room)) return true;
+    rooms.add(room);
+    return false;
+  });
   if (twice) ctx.addIssue({ code: "custom", message: `Room ${twice} is in two groups. Keep it in one.` });
   for (const { rule: x } of [{ rule: r.everyone }, ...r.groups]) if (x.apps.mode === "only" && !x.apps.names.length) ctx.addIssue({ code: "custom", message: "Choose at least one app that guests may cast." });
 });
@@ -68,6 +73,7 @@ const SILENT = 20_000, LONGEST = 60_000, MAX_BYTES = 1_000_000;
 class Link {
   private socket?: tls.TLSSocket;
   private beat?: NodeJS.Timeout;
+  private verify?: NodeJS.Timeout;
   private again?: NodeJS.Timeout;
   private wait = 2000;
   private closed = false;
@@ -106,6 +112,7 @@ class Link {
               if (this.up) { this.up = false; this.lost(false); }
               continue;
             }
+            clearTimeout(this.verify);
             snapshotAt = Date.now();
             this.up = true;
             this.wait = 2000;
@@ -116,10 +123,11 @@ class Link {
     });
     socket.on("error", () => undefined);
     socket.once("close", () => {
+      clearTimeout(this.verify);
       clearInterval(this.beat);
       if (this.up) { this.up = false; this.lost(true); }
       if (this.closed) return;
-      this.again = setTimeout(() => this.open(), this.wait).unref();
+      this.again = setTimeout(() => this.open(), this.wait * (0.75 + Math.random() * 0.25)).unref();
       this.wait = Math.min(LONGEST, this.wait * 2);
     });
   }
@@ -128,7 +136,16 @@ class Link {
   }
   private id = 0;
   send(request: object) { this.write(NS.receiver, { ...request, requestId: ++this.id }); }
-  close() { this.closed = true; clearTimeout(this.again); clearInterval(this.beat); this.socket?.destroy(); }
+  stopAtCheckout(sessionId: string) {
+    this.send({ type: "STOP", sessionId });
+    // Some receivers omit the status broadcast. Ask for a complete
+    // snapshot before deciding whether this particular session is gone.
+    clearTimeout(this.verify);
+    this.verify = setTimeout(() => {
+      if (!this.closed && this.socket && !this.socket.destroyed) this.send({ type: "GET_STATUS" });
+    }, 750).unref();
+  }
+  close() { clearTimeout(this.verify); this.closed = true; clearTimeout(this.again); clearInterval(this.beat); this.socket?.destroy(); }
 }
 
 type Playing = { id: string; session?: string; name: string; since: number };
@@ -283,14 +300,23 @@ export class CastLive {
     if (known?.checkout && known !== this.sessions.get(id)) this.checkpoint();
     device.state.nowPlaying = n.app ? { appId: n.app.id, title: n.app.name } : null;
     if (n.volume) device.state.volume = { level: n.volume.level, muted: n.volume.muted };
-    this.enforce(device, n);
+    this.enforce(device, n, true);
   }
   tick() {
     for (const [id, n] of this.links) { this.count(id, n); const d = this.store.get(id); if (!d) continue; this.enforce(d, n); if (n.link.up && typeof d.state.wifiSignal === "number") this.opts.quality?.wifi(id, d.state.wifiSignal); }
     this.ticked = this.now();
   }
 
-  private ruleFor(room?: string) { return this.data.rules.groups.find((g) => !!room && g.rooms.includes(room)) ?? { name: null, rule: this.data.rules.everyone }; }
+  private indexedRules?: CastRules;
+  private byRoom = new Map<string, CastRules["groups"][number]>();
+  private ruleFor(room?: string) {
+    if (this.indexedRules !== this.data.rules) {
+      this.byRoom.clear();
+      for (const group of this.data.rules.groups) for (const id of group.rooms) this.byRoom.set(id, group);
+      this.indexedRules = this.data.rules;
+    }
+    return (room ? this.byRoom.get(room) : undefined) ?? { name: null, rule: this.data.rules.everyone };
+  }
   /** A guest who keeps opening a blocked app is stopped each time, but after ten times only once a minute. */
   private may(n: Now) {
     const now = this.now();
@@ -299,16 +325,20 @@ export class CastLive {
     n.acted.push(now);
     return true;
   }
-  private enforce(device: Device, n: Now) {
+  private enforce(device: Device, n: Now, fresh = false) {
     if (!n.link.up) return;
     const { rule } = this.ruleFor(device.roomNumber), now = this.now(), app = n.app;
     const entry = this.sessions.get(device.id), pending = entry?.checkout;
     if (entry && pending && this.data.rules.checkout.stop && !pending.expired && now >= pending.until - WINDOW && now < pending.until && entry.ip === device.ip &&
         entry.room === device.roomNumber && app?.session && entry.key === fingerprint(app.id, app.session)) {
       if (pending.tries < 3 && now >= pending.next) {
+        if (!fresh) {
+          n.link.send({ type: "GET_STATUS" });
+          return;
+        }
         pending.tries++;
         pending.next = now + 5000;
-        n.link.send({type:"STOP",sessionId:app.session});
+        n.link.stopAtCheckout(app.session);
         this.checkpoint();
         this.log(device, "Retried checkout for the previous casting session.");
       }
@@ -346,7 +376,7 @@ export class CastLive {
     for (const [id, n] of this.links) {
       const device = this.store.get(id);
       if (device?.roomNumber !== room || !n.link.up) continue;
-      if (stop && n.app?.session && started.has(id)) { n.link.send({ type: "STOP", sessionId: n.app.session }); stopped++; this.log(device, "Requested a stop for the departing guest’s casting session."); }
+      if (stop && n.app?.session && started.has(id)) { n.link.stopAtCheckout(n.app.session); stopped++; this.log(device, "Requested a stop for the departing guest’s casting session."); }
       if (volume !== null && n.volume && !n.volume.fixed) n.link.send({ type: "SET_VOLUME", volume: { level: volume / 100 } });
     }
     if (started.size) await this.save();

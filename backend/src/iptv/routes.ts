@@ -52,7 +52,30 @@ const publicFields = { id: true, number: true, name: true, kind: true, source: t
 const duplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 const STALE = "This channel changed or was removed. Reload the lineup.";
 
-export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ running: number; max: number; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number; autoMaxConversions?: number } | null>; viewers?(): number }) {
+// Treat streaming-worker status as untrusted. Join only current source
+// assignments and never forward worker paths, debug data or arbitrary fields.
+const protectedStream = z.object({
+  id: z.string(), state: z.literal("ready"), source: z.string(),
+  protection: z.object({
+    standby: z.enum(["ready", "warming", "stalled", "recovering"]),
+    switches: z.number().int().nonnegative(), restarts: z.number().int().nonnegative(),
+  }),
+});
+function liveProtection(channels?: unknown[]) {
+  const active = new Map<string, z.infer<typeof protectedStream>>();
+  if (Array.isArray(channels)) for (const entry of channels) {
+    const parsed = protectedStream.safeParse(entry);
+    if (parsed.success) active.set(parsed.data.id, parsed.data);
+  }
+  return (row: { id: string; source: string; backupSource: string | null }) => {
+    const ch = active.get(row.id);
+    if (!ch || !row.backupSource) return;
+    const serving = ch.source === row.source ? "primary" : ch.source === row.backupSource ? "backup" : null;
+    return serving ? { serving, ...ch.protection } : undefined;
+  };
+}
+
+export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, health: ChannelHealth, hls?: { status(): Promise<{ channels?: unknown[]; running: number; max: number; encoder?: "hardware" | "software"; encoderReason?: string; converting?: number; maxConversions?: number; autoMaxConversions?: number } | null>; viewers?(): number }) {
   const channels = db.iptvChannel;
   const canManage = requirePermission("content.manage");
   const refresh = () => void health.refreshTargets?.().catch(() => {});
@@ -131,8 +154,9 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const settings = await getIptvSettings(db).catch(() => null);
     const interfaceName = settings?.interfaceName ?? null;
     const st = await hls?.status().catch(() => null);
+    const protection = liveProtection(st?.channels);
     const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.(), converting: st.converting, maxConversions: st.maxConversions, autoMaxConversions: st.autoMaxConversions, encoder: st.encoder, encoderReason: st.encoderReason } : null;
-    return { channels: rows.map((row) => ({ ...row, health: health.view(row), ...(() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }, plan = health.outsideLg?.(c) ?? noHealth.outsideLg!(c), sounds = soundsOf(plan.tracks?.(plan.order[0])).map((s) => s.name); return { playsOn: plan.playsOn, ...(sounds.length && { sounds }) }; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
+    return { channels: rows.map((row) => ({ ...row, protection: protection(row), health: health.view(row), ...(() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }, plan = health.outsideLg?.(c) ?? noHealth.outsideLg!(c), sounds = soundsOf(plan.tracks?.(plan.order[0])).map((s) => s.name); return { playsOn: plan.playsOn, ...(sounds.length && { sounds }) }; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 
   app.post("/api/admin/iptv/channels", write, async (req, reply) => {

@@ -1,3 +1,4 @@
+import { connectionCapacity } from "./capacity.js";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { routingKey } from "./live-routing.js";
@@ -205,7 +206,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   app.get("/live", async () => {
     if (options.gateway?.simulation) return { policies: null, peers: null, tunnels: null };
     const [policies, connected, links] = await Promise.all([policyHits(runner), peers(runner), loadPortsConfig(options.paths.portsConfigPath).then((c) => tunnels(runner, c))]);
-    return { policies, peers: connected, tunnels: links };
+    return { policies, peers: connected, tunnels: links, capacity: await connectionCapacity() };
   });
   // The private half is returned once for the person's own device and kept nowhere.
   app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));

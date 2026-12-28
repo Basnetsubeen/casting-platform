@@ -6,6 +6,8 @@
 
 Approve a limited hotel pilot with a named support owner and a rollback plan. Keep the existing perimeter firewall and production casting service in place while testing. A hotel operator can now isolate a set of suspect devices and open the right workflow more quickly. A global replacement decision still needs evidence from actual hotel equipment, several brands and more than one support team.
 
+See the [master gateway acceptance record](MASTER_GATEWAY_ACCEPTANCE.md) for the latest firewall, failover, casting and IPTV measurements and the remaining purchase conditions.
+
 ## Evidence and gaps
 
 Nine frames per file were sampled locally from 13 reference videos. [The recording index](REFERENCE_REVIEW.md) includes approximate times. The comparison covers observable workflows and published product capabilities. There was no access to the vendors’ backends or comparative performance testing.

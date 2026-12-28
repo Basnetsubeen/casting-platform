@@ -19,6 +19,9 @@ const cableHealth = z.object({
 // Ignore addresses, probe targets, drafts, history and operator details.
 export const gateway = z.object({
   loopGuard: cableHealth.optional(),
+  capacity: z.object({
+    used: z.number().int().nonnegative(), limit: z.number().int().positive(),
+  }).nullable().optional().catch(null),
   sampledAt: z.number().int().optional(),
   simulation: z.boolean(), pending: z.object({ deadline: z.number() }).nullable(),
   ports: z.array(z.object({ portId: z.string(), state: z.string() })),
@@ -58,6 +61,12 @@ export function gatewayStatus(g: z.infer<typeof gateway>, now: number): Status {
   const status = lineStatus(g, now);
   const problems = [insideProblem(g)];
   if (!g.pending && !g.simulation) {
+    if (g.capacity === null) problems.push("Firewall connection counters unavailable. Check the gateway.");
+    if (g.capacity) {
+      const ratio = g.capacity.used / g.capacity.limit;
+      if (ratio >= 0.95) problems.push("Firewall connection table nearly full. New sessions may fail. Review traffic immediately.");
+      else if (ratio >= 0.8) problems.push("Firewall connection table at 80% capacity or higher. Review guest demand and traffic sources.");
+    }
     const issue=cableStatus(g,now);
     if(issue)problems.push(issue);
     if (g.routingWatch && !g.routingWatch.online) problems.push("Route monitoring unavailable. Check the gateway journal.");

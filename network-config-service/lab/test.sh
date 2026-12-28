@@ -3,12 +3,20 @@ set -eu
 cd "$(dirname "$0")/.."
 disk=${1:?supply absolute test disk directory}
 mode=${2:-standard}
-[[ "$mode" == loop || "$mode" == clock || "$mode" == standard || "$mode" == authenticated || "$mode" == concurrent || "$mode" == bfd || "$mode" == bfd-adaptive || "$mode" == bfd-rapid || "$mode" == loaded || "$mode" == adaptive || "$mode" == rapid || "$mode" == interior ]] || exit 2
+[[ "$mode" == wan || "$mode" == firewall || "$mode" == loop || "$mode" == clock || "$mode" == standard || "$mode" == authenticated || "$mode" == concurrent || "$mode" == bfd || "$mode" == bfd-adaptive || "$mode" == bfd-rapid || "$mode" == loaded || "$mode" == adaptive || "$mode" == rapid || "$mode" == interior ]] || exit 2
 printf '%s' "$mode" > "$disk/mode"
 node_modules/.bin/tsc
 # Bundle only the runtime code used by the three guests.
 node_modules/.bin/esbuild lab/probe.mjs --alias:zod=./node_modules/zod --external:../network-config-client.js --platform=node --bundle --format=esm --outfile="$disk/probe.mjs"
 extras=(mode)
+if [[ "$mode" == wan ]]; then
+  cp src/probe.py "$disk/"
+  extras+=(probe.py)
+fi
+if [[ "$mode" == firewall ]]; then
+  cp lab/forward.mjs lab/connections.mjs "$disk/"
+  extras+=(forward.mjs connections.mjs)
+fi
 if [[ "$mode" == clock ]]; then
   cp lab/clock.mjs "$disk/"
   extras+=(clock.mjs systemd-timesyncd systemd-timesyncd.service systemd-timesync.conf)

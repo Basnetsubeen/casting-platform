@@ -71,7 +71,7 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
     }
   }, 90_000);
 
-  it("recovers a frozen TV worker while the primary still sends packets", async () => {
+  it.each(["TV","RADIO"] as const)("restores %s protection and survives a second worker freeze", async kind => {
     const a = await sender("239.255.42.6");
     const b = await sender("239.255.42.7");
     const workers: ReturnType<typeof spawn>[] = [];
@@ -85,7 +85,7 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
     });
     try {
       const sources = [6, 7].map(n => ({ url: `udp://239.255.42.${n}:5004`, audioIsAac: true, video: "copy" as const }));
-      expect(runner.start("live", { kind: "TV", interfaceName: "lo", sources })).toBe("started");
+      expect(runner.start("live", { kind, interfaceName: "lo", sources })).toBe("started");
       expect(await waitFor(() => runner.state("live") === "ready", 15_000)).toBe(true);
       expect(workers[0].kill("SIGSTOP")).toBe(true);
       expect(await waitFor(() => {
@@ -94,15 +94,30 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       }, 32_000)).toBe(true);
       expect(workers).toHaveLength(2);
       expect(runner.status().channels[0].source).toBe(sources[1].url);
-      const file = runner.file("live", "index.m3u8")!;
-      const seg = readFileSync(file, "utf8").split("\n").find(s => /^seg\d+\.ts$/.test(s))!;
-      expect(probe(runner.file("live", seg)!)).toContain("codec_name=h264");
+      const last = () => readFileSync(runner.file("live", "index.m3u8")!, "utf8")
+        .split("\n").filter(s => /^seg\d+\.ts$/.test(s)).at(-1)!;
+      const codec = kind === "TV" ? "codec_name=h264" : "codec_name=aac";
+      expect(probe(runner.file("live", last())!, kind === "TV" ? "v:0" : "a:0")).toContain(codec);
+      expect(await waitFor(() => {
+        runner.file("live", "index.m3u8");
+        return runner.status().channels[0].protection?.standby === "ready";
+      }, 18000)).toBe(true);
+      expect(workers).toHaveLength(3);
+      expect(workers[0].signalCode).toBeTruthy();
+      const before = Number(last().slice(3,-3));
+      const start = Date.now();
+      expect(workers[1].kill("SIGSTOP")).toBe(true);
+      expect(await waitFor(() => runner.status().channels[0].source === sources[0].url, 12000)).toBe(true);
+      console.info(kind, "second failover observed in ms", Date.now()-start);
+      expect(runner.status().channels[0]).toMatchObject({ state:"ready", protection:{ switches:2, restarts:1 } });
+      expect(Number(last().slice(3,-3))).toBeGreaterThan(before);
+      expect(probe(runner.file("live", last())!, kind === "TV" ? "v:0" : "a:0")).toContain(codec);
     } finally {
       await runner.stopAll();
       a.stop();
       b.stop();
     }
-  }, 55_000);
+  }, 90_000);
 
   it.skipIf(process.platform !== "linux")("observes only the chosen multicast group when channels share a port", async () => {
     const tx = await sender("239.255.42.31");
@@ -163,9 +178,16 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
   }, 40_000);
 
   // Starts a software conversion of `input` on its own group and returns the first segment's probe plus the runner for more checks.
-  async function convert(group: string, input: typeof H264, run: (ctx: { runner: Runner; segment: () => string }) => Promise<void>) {
+  async function convert(group: string, input: typeof H264, run: (ctx: { runner: Runner; segment: () => string; pid: number }) => Promise<void>) {
     const tx = await sender(group, input);
-    const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-hls-conv-")), maxChannels: 1, ifaceAddress: () => "127.0.0.1" });
+    let pid = 0;
+    const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-hls-conv-")), maxChannels: 1, ifaceAddress: () => "127.0.0.1",
+      spawn: args => {
+        const child = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+        pid = child.pid!;
+        return child;
+      },
+    });
     const segment = () => {
       const p = runner.file("conv", "index.m3u8");
       const seg = (p ? readFileSync(p, "utf8") : "").split("\n").find((l) => /^seg\d+\.ts$/.test(l));
@@ -174,13 +196,13 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
     try {
       expect(runner.start("conv", { kind: "TV", interfaceName: "lo", sources: [{ url: `udp://${group}:5004`, audioIsAac: true, video: "convert" }] })).toBe("started");
       expect(await waitFor(() => runner.state("conv") === "ready" && segment() !== "", 15_000)).toBe(true);
-      await run({ runner, segment });
+      await run({ runner, segment, pid });
     } finally {
       await runner.stopAll();
       tx.stop();
     }
   }
-  const probe = (file: string) => spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,height", "-of", "default=nw=1", file]).stdout.toString();
+  const probe = (file: string, stream = "v:0") => spawnSync("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries", "stream=codec_name,height", "-of", "default=nw=1", file]).stdout.toString();
 
   it("converts an interlaced MPEG-2 multicast to H.264 HLS", async () => {
     await convert("239.255.42.3", { size: "720x576", codec: ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-vf", "setfield=tff", "-g", "25"] },
@@ -194,11 +216,18 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
 
   // Numbers for sizing MemoryMax: one software conversion of 1920x1080 interlaced MPEG-2 at ~8 Mbps (the heaviest common broadcast case), after 30 s.
   it.skipIf(process.platform !== "linux")("measures the CPU and memory of one software conversion", async () => {
-    await convert("239.255.42.5", { size: "1920x1080", codec: ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-vf", "setfield=tff", "-g", "25", "-b:v", "8M", "-maxrate", "8M", "-bufsize", "4M"] }, async () => {
+    await convert("239.255.42.5", { size: "1920x1080", codec: ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-vf", "setfield=tff", "-g", "25", "-b:v", "8M", "-maxrate", "8M", "-bufsize", "4M"] }, async ({ pid }) => {
+      // Sample this exact child. Slim appliances do not ship pgrep or ps.
+      const hz = Number(spawnSync("getconf", ["CLK_TCK"]).stdout.toString());
+      const ticks = () => {
+        const fields = readFileSync("/proc/" + pid + "/stat", "utf8").split(" ");
+        return Number(fields[13]) + Number(fields[14]);
+      };
+      const start = performance.now(), first = ticks();
       await new Promise((r) => setTimeout(r, 30_000));
-      const pid = spawnSync("pgrep", ["-n", "-f", "239.255.42.5"]).stdout.toString().trim();
       const rss = readFileSync(`/proc/${pid}/status`, "utf8").match(/VmRSS:\s+(\d+) kB/)?.[1];
-      const cpu = spawnSync("ps", ["-o", "%cpu=", "-p", pid]).stdout.toString().trim();
+      const cpu = (ticks() - first) * 100000 / (hz * (performance.now() - start));
+      expect(cpu).toBeGreaterThan(0);
       console.log(`MEASURED one software conversion (MPEG-2 1080i): VmRSS=${Math.round(Number(rss) / 1024)} MB, %cpu=${cpu}`);
       expect(Number(rss)).toBeGreaterThan(0);
     });

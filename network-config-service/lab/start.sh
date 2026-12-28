@@ -194,7 +194,14 @@ client() {
   ip -n "$1" link set ve up
   ip -n "$1" route add default via "$3.1"
 }
-if $stress; then
+if [ "$mode" = firewall ]; then
+  client conference vlan200 10.80.0
+  client guest port2 10.10.20
+elif [ "$mode" = wan ]; then
+  ip link del port6
+  client second port6 198.51.100
+  client guest port2 10.10.20
+elif $stress; then
   client guest port2 10.10.20
   ip -n guest addr add 10.10.20.3/24 dev ve
 else
@@ -205,6 +212,15 @@ client outside port1 192.0.2
 client inside port5 10.10.40
 ip addr add 192.0.2.3/24 dev port1
 ip addr add 192.0.2.4/24 dev port1
+if [ "$mode" = wan ]; then
+  for side in outside second; do
+    ip -n "$side" addr add 203.0.113.9/32 dev ve
+    ip netns exec "$side" node -e 'require("net").createServer(s=>s.end()).listen(443,"203.0.113.9")' &
+  done
+  echo '[]' | /usr/bin/python3 -I "$PWD/probe.py"
+  ip route add default via 192.0.2.2 dev port1 table 12401
+  ip route add default via 198.51.100.2 dev port6 table 12406
+fi
 if [ "$mode" = clock ]; then
   grep -qw 'role=edge' /proc/cmdline
   install -m 755 systemd-timesyncd /lib/systemd/
