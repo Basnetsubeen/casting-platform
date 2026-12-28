@@ -150,7 +150,7 @@ function RoleSelect({ fleet, value, onChange }: { fleet: boolean; value: Role; o
   );
 }
 
-/** Hub only: the email that Microsoft or Google sign-in matches, and whether a password also works. */
+/** Hub only: the email that work directory sign-in matches, and whether a password also works. */
 function SignInFields({ email, setEmail, passwordLogin, setPasswordLogin }: {
   email: string;
   setEmail: (v: string) => void;
@@ -162,7 +162,7 @@ function SignInFields({ email, setEmail, passwordLogin, setPasswordLogin }: {
       <label className="field">
         <span>Work email</span>
         <input className="input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" required={!passwordLogin} />
-        <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>Their first Microsoft or Google sign-in with this email links the account.</span>
+        <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>Their first approved work sign-in with this email links the account to that provider.</span>
       </label>
       <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14 }}>
         <input type="checkbox" checked={passwordLogin} onChange={(e) => setPasswordLogin(e.target.checked)} />
@@ -302,7 +302,7 @@ function EditUserDrawer({
         <dd>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : "never"}</dd>
         {fleet && (
           <>
-            <dt>Microsoft or Google</dt>
+            <dt>Single sign-on</dt>
             <dd>{user.ssoLinked ? "Linked" : user.email ? "Invited, not signed in yet" : "Not set up"}</dd>
           </>
         )}

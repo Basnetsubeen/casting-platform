@@ -19,12 +19,12 @@ const callbackQuery = z.object({
 });
 
 /**
- * Microsoft and Google sign-in for the hub. Success ends at `/fleet#sso=<ticket>`, which still needs
+ * Work directory sign-in for the hub. Success ends at `/fleet#sso=<ticket>`, which still needs
  * an authenticator code; failure ends at `/fleet#sso_error=<reason>`. Fragments never reach a server.
  */
 export function registerSsoRoutes(
   app: FastifyInstance,
-  o: { providers: Provider[]; mfaKey: Buffer; publicUrl: string; fetchFn?: FetchFn },
+  o: { providers: Provider[]; mfaKey: Buffer; publicUrl: string; siteKey?:string; fetchFn?: FetchFn },
 ) {
   const clients = new Map(o.providers.map((p) => [p.id, new OidcClient(p, o.fetchFn)]));
   const redirectUri = `${o.publicUrl}/casting-api/api/auth/sso/callback`;
@@ -42,9 +42,9 @@ export function registerSsoRoutes(
       .addAudit({ username, method: "GET", route: "/api/auth/sso/callback", target: null, status })
       .catch((error) => app.log.error({ error }, "could not write audit event"));
 
-  app.get("/api/auth/sso", async () => ({ providers: o.providers.map((p) => ({ id: p.id, label: p.label })) }));
+  app.get("/api/auth/sso", async (_req,reply) => reply.header("cache-control","no-store").send({ ...(o.siteKey?{siteKey:o.siteKey}:{}),providers: o.providers.map((p) => ({ id: p.id, label: p.label })) }));
 
-  app.get("/api/auth/sso/:provider/start", async (req, reply) => {
+  const start=async (req:FastifyRequest, reply:FastifyReply) => {
     const client = clients.get((req.params as { provider: string }).provider as ProviderId);
     if (!client) return reply.notFound("Unknown sign-in provider");
     const browser = b64url(randomBytes(32));
@@ -58,8 +58,11 @@ export function registerSsoRoutes(
       req.log.error({ provider: client.provider.id, reason: (error as Error).message }, "sign-in provider unavailable");
       return back(reply, "sso_error=unavailable");
     }
-    return reply.header("set-cookie", cookie(browser, STATE_TTL_MS / 1000)).redirect(url);
-  });
+    reply.header("set-cookie",cookie(browser, STATE_TTL_MS / 1000));
+    return req.method==="POST"?reply.send({url}):reply.redirect(url);
+  };
+  if(!o.siteKey)app.get("/api/auth/sso/:provider/start",start);
+  app.post("/api/auth/sso/:provider/start",start);
 
   app.get("/api/auth/sso/callback", async (req, reply) => {
     const q = callbackQuery.safeParse(req.query);
@@ -88,7 +91,10 @@ export function registerSsoRoutes(
     let user = await app.users.findBySso(state.p, claims.sub);
     if (!user && claims.email) {
       const invited = await app.users.findByEmail(claims.email);
-      if (invited && !invited.ssoSubject) user = await app.users.update(invited.id, { ssoProvider: state.p, ssoSubject: claims.sub });
+      if (invited && !invited.ssoSubject) {
+        if(!invited.active || (invited.lockedUntil && +invited.lockedUntil>Date.now()))user=invited;
+        else user=await app.users.linkSso(invited.id,claims.email,state.p,claims.sub);
+      }
     }
     const who = user?.username ?? claims.email ?? `${state.p} account`;
     if (!user) {

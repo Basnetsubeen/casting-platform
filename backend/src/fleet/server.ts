@@ -11,6 +11,7 @@ import { PrismaUserStore, ensureBootstrapAdmin } from "../users.js";
 import { registerUserRoutes } from "../user-routes.js";
 import { mfaKey } from "../mfa.js";
 import { providersFromEnv, publicOrigin } from "../oidc.js";
+import {registerSignInProtection,turnstileConfig} from "./sign-in-protection.js";
 import { registerSsoRoutes } from "../sso-routes.js";
 import { registerAudit } from "../audit.js";
 import { registerFleet } from "./routes.js";
@@ -22,7 +23,10 @@ const { FLEET_JWT_SECRET: secret, FLEET_ADMIN_PASSWORD: password } = process.env
 if (!secret || secret.length < 32 || !password || password.length < 14) {
   throw Error("Configure a separate fleet JWT secret (32+ characters) and bootstrap password (14+ characters).");
 }
-const app = Fastify({ logger: { redact: ["req.headers.authorization"] } });
+const app = Fastify({ requestTimeout:30000,connectionTimeout:130000,keepAliveTimeout:5000,
+  logger:{redact:["req.headers.authorization"],serializers:{
+    req(req){return {method:req.method,url:req.url?.split("?")[0]};}
+  }} });
 app.register(sensible);
 app.register(jwt, { secret });
 app.decorate("users", new PrismaUserStore(prisma));
@@ -30,8 +34,11 @@ registerShield(app);
 registerAudit(app);
 const key = mfaKey(process.env.FLEET_MFA_KEY);
 const providers = providersFromEnv(process.env);
+const challenge=turnstileConfig(process.env);
+const origin=providers.length||challenge||process.env.FLEET_PUBLIC_URL?publicOrigin(process.env.FLEET_PUBLIC_URL):"";
+registerSignInProtection(app,{providers,challenge,origin});
 registerUserRoutes(app, { fleet: true, mfaKey: key, sso: providers.length > 0 });
-registerSsoRoutes(app, { providers, mfaKey: key, publicUrl: providers.length ? publicOrigin(process.env.FLEET_PUBLIC_URL) : "" });
+registerSsoRoutes(app, { providers, mfaKey: key, publicUrl:origin,siteKey:challenge?.siteKey });
 const trust = loadDeviceTrust(process.env);
 registerFleet(app, prisma, trust);
 registerSite(app, prisma);

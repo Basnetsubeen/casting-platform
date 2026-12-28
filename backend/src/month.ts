@@ -35,6 +35,8 @@ export function figures(hours: Hour[], perHour: number, hotels: number): Figures
 
 /** What was read in each hour between two moments. */
 export async function readHours(db: PrismaClient, src: Readings, zone: string, from: Date, to: Date): Promise<Hour[]> {
+  // Metric names become SQL aliases. They are application constants, never request data.
+  if(src.names.some(name=>!/^[a-zA-Z][a-zA-Z0-9_]{0,50}$/.test(name)))throw Error("Invalid metric name");
   // Hotels are added up inside each hour; one hotel's own readings are averaged.
   const value = (k: string) => { const v = Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`); return Prisma.sql`${Prisma.raw(src.counted || k === "score" || k === "delay" || k === "rating" ? "avg" : "sum")}(${v})::float8 AS ${Prisma.raw(`"${k}"`)}`; };
   const top = (k: string) => Prisma.sql`max(${Prisma.raw(`"values"[${src.names.indexOf(k) + 1}]`)})::float8 AS ${Prisma.raw(`"${k}Top"`)}`;

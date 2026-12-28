@@ -64,7 +64,7 @@ let dummyHash: Promise<string> | undefined;
 
 /**
  * `mfaKey` turns on authenticator codes for every sign-in (the hub passes it).
- * `sso` means Microsoft or Google sign-in is configured, so accounts may turn password sign-in off.
+ * `sso` means work directory sign-in is configured, so accounts may turn password sign-in off.
  */
 export function registerUserRoutes(
   app: FastifyInstance,
@@ -119,7 +119,7 @@ export function registerUserRoutes(
       });
       return fail(reply, username, 401, "Invalid credentials");
     }
-    if (!user.passwordLogin) return fail(reply, username, 403, "Sign in with Microsoft or Google.");
+    if (!user.passwordLogin) return fail(reply, username, 403, "Sign in through your work identity provider.");
 
     // The failure count is only cleared after the code, so a known password can't reset code guessing.
     if (mfaKey) return challenge(user, req);
@@ -159,7 +159,7 @@ export function registerUserRoutes(
     return open(user);
   });
 
-  // The next step after a password or Microsoft/Google sign-in: a code, or first-time setup.
+  // The next step after a password or work directory sign-in: a code, or first-time setup.
   // Recovery operators never set one up here: their secret lives on the fleet host.
   function challenge(user: UserRecord, req: FastifyRequest) {
     const secret = user.mfaSecret || protectedAccount(user.id) ? undefined : newSecret();
@@ -191,7 +191,7 @@ export function registerUserRoutes(
     }
   };
 
-  // Microsoft and Google sign-in end with a bare ticket; this turns it into the code or setup step.
+  // Work directory sign-in ends with a bare ticket; this turns it into the code or setup step.
   if (mfaKey) app.post("/api/auth/mfa/challenge", async (req, reply) => {
     const parsed = ticketBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
@@ -372,7 +372,7 @@ export function registerUserRoutes(
   // Email and password-off accounts are for the hub, and password-off needs somewhere else to sign in.
   function signInRules(mail: string | null, passwordLogin: boolean) {
     if (!fleet && (mail || !passwordLogin)) return "Email sign-in is only available on the fleet hub.";
-    if (!passwordLogin && !sso) return "Configure Microsoft or Google sign-in before turning passwords off.";
+    if (!passwordLogin && !sso) return "Configure work single sign-on before turning passwords off.";
     if (!passwordLogin && !mail) return "Add an email before turning password sign-in off.";
     return null;
   }
@@ -403,7 +403,7 @@ export function registerUserRoutes(
       );
       if (signInProblem) return reply.badRequest(signInProblem);
     }
-    // A new email is a new invitation: the old Microsoft or Google link no longer applies.
+    // A new email is a new invitation: the old work directory link no longer applies.
     const relink = changes.email !== undefined && changes.email !== target.email ? { ssoProvider: null, ssoSubject: null } : {};
     const losesAdmin =
       target.role === "ADMINISTRATOR" &&

@@ -1,0 +1,23 @@
+.page{max-width:1240px;margin:auto;color:#193245;line-height:1.55;font-size:14px}
+.head,.summary,.summary span,.summary a,.page h2,.copy,.metrics{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.head,.summary,.metrics{justify-content:space-between}
+.page h1,.page h2{margin:0;font-size:20px;letter-spacing:-.02em}
+.page h1{font-size:30px}
+.page p{margin:6px 0 16px;color:#486172}
+.summary{background:#132d40;color:white;padding:18px 22px;border-radius:15px;margin:10px 0 20px}
+.summary a,.summary svg{color:#95e8d3}
+.layout{display:grid;grid-template-columns:minmax(295px,35%) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:16px}
+.page article,.layout nav{background:white;border-radius:16px;border:1px solid #d6e1e7;min-width:0;padding:22px;overflow-wrap:anywhere}
+.layout nav{padding:8px;display:grid;gap:3px}
+.layout nav button{color:inherit;display:grid;text-align:left;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:14px 12px;border-radius:10px;background:transparent;border:1px solid transparent;font:inherit;cursor:pointer}
+.layout nav button:hover{background:#f1f6f8}
+.layout nav button[aria-pressed=true]{background:#e5f7f2;border-color:#59ab9f;color:#07504a}
+.layout small{display:block;color:#4b6876}
+.copy{padding:9px;background:#f4f8fa;flex-wrap:nowrap;border-radius:10px;margin:6px 0}
+.copy code{flex:1;min-width:0;user-select:all}
+.page summary{cursor:pointer;font-weight:600;color:#006459}
+.page pre{white-space:pre-wrap}
+.metrics{gap:8px;margin:16px 0}
+.metrics span{padding:12px 15px;background:#f2f7f9;border-radius:10px;flex:1 1 128px}
+.metrics b{display:block;font-size:24px}
+@media(max-width:840px){.layout{grid-template-columns:1fr}.page article{padding:15px}}

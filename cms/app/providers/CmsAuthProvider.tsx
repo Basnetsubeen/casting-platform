@@ -22,7 +22,7 @@ type AuthContextValue = {
   backendUrl: string;
   can: (p: Permission) => boolean;
   /** Resolves to an error message, or null on success. */
-  signIn: (username: string, password: string) => Promise<string | null>;
+  signIn: (username: string, password: string, proof?:string) => Promise<string | null>;
   signOut: () => void;
   challenge: MfaChallenge | null;
   /** Resolves to an error message, or null on success. */
@@ -33,7 +33,7 @@ type AuthContextValue = {
   /** Asks whether they have. Resolves to an error message once it is refused, or null. */
   askWaiting: () => Promise<string | null>;
   cancelWaiting: () => void;
-  /** Continues a Microsoft or Google sign-in from its returned ticket. Resolves to an error message, or null. */
+  /** Continues work directory sign-in from its returned ticket. Resolves to an error message, or null. */
   continueSso: (ticket: string) => Promise<string | null>;
   /** Shown once after first-time setup, before the session starts. */
   recoveryCodes: string[] | null;
@@ -128,13 +128,13 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
       });
   }, []);
 
-  const signIn = useCallback(async (username: string, password: string) => {
+  const signIn = useCallback(async (username: string, password: string, proof?:string) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
     try {
       const res = await fetch(`${backendUrl}/api/auth/login`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(proof?{"x-fleet-challenge":proof}:{}) },
         body: JSON.stringify({ username, password, browser: browserKey() }),
         signal: controller.signal,
       });

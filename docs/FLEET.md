@@ -99,14 +99,28 @@ Hotels send the eight worst parts and counts. Names of equipment are included, a
 FLEET_DB_PASSWORD=<unique URL-safe database password>
 FLEET_JWT_SECRET=<at least 32 random characters>
 FLEET_MFA_KEY=<a different value of at least 32 random characters>
-# Optional: Microsoft and Google sign-in (see below)
+# Optional work directories and Cloudflare Turnstile
 FLEET_PUBLIC_URL=https://fleet.example.com
 FLEET_OIDC_MICROSOFT_TENANT=
 FLEET_OIDC_MICROSOFT_CLIENT_ID=
 FLEET_OIDC_MICROSOFT_CLIENT_SECRET=
+FLEET_OIDC_MICROSOFT_OBJECT_IDS=
 FLEET_OIDC_GOOGLE_CLIENT_ID=
 FLEET_OIDC_GOOGLE_CLIENT_SECRET=
 FLEET_OIDC_GOOGLE_DOMAINS=
+FLEET_OIDC_JUMPCLOUD_REGION=US
+FLEET_OIDC_JUMPCLOUD_CLIENT_ID=
+FLEET_OIDC_JUMPCLOUD_CLIENT_SECRET=
+FLEET_OIDC_JUMPCLOUD_DOMAINS=
+FLEET_OIDC_JUMPCLOUD_SUBJECTS=
+FLEET_OIDC_CUSTOM_LABEL=
+FLEET_OIDC_CUSTOM_ISSUER=
+FLEET_OIDC_CUSTOM_CLIENT_ID=
+FLEET_OIDC_CUSTOM_CLIENT_SECRET=
+FLEET_OIDC_CUSTOM_DOMAINS=
+FLEET_OIDC_CUSTOM_SUBJECTS=
+FLEET_TURNSTILE_SITE_KEY=
+FLEET_TURNSTILE_SECRET_KEY=
 FLEET_ADMIN_USERNAME=admin
 FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 ```
@@ -168,22 +182,34 @@ Hotel staff can sign in to the hub and see only their own hotels.
 - **How allowed devices get online.** The hotel's minute-by-minute Wi-Fi check lets each device through at its fixed IP address. A device without a fixed address uses the address it currently leases on the guest network, which needs the updated portal-service in a new appliance image. A device on the list takes its address ahead of a guest device.
 - Hotel consoles refuse the Site staff role. It exists on the hub only.
 
-### Microsoft and Google sign-in
+### Sign-in & SSO
 
-Staff can sign in with their work Microsoft or Google account. The authenticator code is still required afterwards.
+In Fleet, administrators can open **Security → Sign-in & SSO** at `/fleet#sign-in`. Select an integration to copy its registration value and download a blank configuration template. The status shows the API process's configuration. Validate authentication separately. Store keys only in the Fleet secret store or restricted environment file. Recreate the Fleet API after configuration changes.
 
-1. Set `FLEET_PUBLIC_URL` to the hub's HTTPS origin, for example `https://fleet.example.com`. Register `https://fleet.example.com/casting-api/api/auth/sso/callback` as the redirect URI with each provider.
-2. **Microsoft Entra ID:** register a web app in your tenant with the redirect URI above and create a client secret. Set `FLEET_OIDC_MICROSOFT_TENANT` (tenant ID or primary domain, never `common`), `FLEET_OIDC_MICROSOFT_CLIENT_ID` and `FLEET_OIDC_MICROSOFT_CLIENT_SECRET`. Only accounts in that tenant can sign in.
-3. **Google Workspace:** create an OAuth web client with the redirect URI above. Set `FLEET_OIDC_GOOGLE_CLIENT_ID`, `FLEET_OIDC_GOOGLE_CLIENT_SECRET` and `FLEET_OIDC_GOOGLE_DOMAINS` (comma-separated Workspace domains). Personal Gmail accounts and unverified emails are refused.
-4. Recreate the fleet API. Each configured provider shows a button on the sign-in page. A provider with any setting missing shows no button. A bad setting stops the hub at startup with a message.
+Set `FLEET_PUBLIC_URL` to the external HTTPS origin, for example `https://fleet.example.com`. Register `https://fleet.example.com/casting-api/api/auth/sso/callback` with each directory. Configure a confidential web application using authorization code flow, S256 PKCE, client secret POST and RS256 ID tokens. Enter the corresponding client ID and client secret from the template. Only configure providers you trust to authenticate assigned staff.
 
-Accounts:
+- [Microsoft Entra ID](https://learn.microsoft.com/entra/identity-platform/v2-protocols-oidc) supports Microsoft 365 employees. Use one tenant ID or tenant domain. For **new links** set `FLEET_OIDC_MICROSOFT_OBJECT_IDS` to a JSON map such as `{"alex@hotel.example":"11111111-2222-3333-4444-555555555555"}`. Copy the user object ID from that tenant. Fleet uses the [directory ID](https://learn.microsoft.com/entra/identity-platform/claims-validation) for the invitation. Previously linked subjects keep working.
+- [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect) requires a web OAuth client, verified email and an allowed Workspace domain in `FLEET_OIDC_GOOGLE_DOMAINS`. Personal Gmail is excluded.
+- [JumpCloud](https://jumpcloud.com/support/sso-with-oidc) supports US (default), EU and IN regions. Configure email and profile scopes, assign staff groups, and choose the matching region.
+- For one other OIDC directory, use the exact HTTPS issuer, including any trailing slash. Authorization, token and key endpoints must use that origin. Set a short display label.
+- For JumpCloud and custom directories list allowed email domains separated by commas. If the provider omits `email_verified: true`, set the corresponding `SUBJECTS` variable to a JSON map such as `{"alex@hotel.example":"provider-subject"}`. Obtain the subject from a trusted directory administrator. When present, a pin must always match. Domain approval alone never provisions staff.
 
-- Nobody can sign in through Microsoft or Google without a hub account. In **Users**, give the account a **Work email**. The first Microsoft or Google sign-in with that email links the account to the provider's permanent ID. After that, the ID decides, not the email.
-- An email can't link an account that is already linked. Changing an account's email removes the link, and the next sign-in with the new email links again.
-- Clear **Allow password sign-in** to make an account Microsoft or Google only. This needs a work email and at least one configured provider. A correct password then gets "Sign in with Microsoft or Google."
-- Disabled and locked accounts are refused. Sign-in attempts appear in the audit log.
-- A sign-in must finish in the browser that started it, within 10 minutes.
+Invite each work email through **Users**. Limit permissions and hotel access there. Use only trusted directories for each invited domain because the first eligible identity can claim the invitation. A linked account resolves by provider and permanent subject ID. Changing its email resets the link. A locked or disabled user cannot sign in. Complete sign-in in the original browser within ten minutes and finish Fleet MFA. Test a second administrator before clearing **Allow password sign-in**. Keep a tested emergency recovery procedure outside the console.
+
+### Turnstile and traffic limits
+
+Create a [managed widget](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/) restricted to the exact Fleet hostname. Set both Turnstile keys. Leaving both empty disables the integration. Allow the widget script and frame from `https://challenges.cloudflare.com` in any upstream content security policy and allow outbound HTTPS to Siteverify from the API. Avoid logging challenge headers, cookies, credentials, OIDC callback queries and responses.
+
+When enabled, password login and SSO start require a fresh check. [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) must confirm the hostname and `fleet_signin` action. An outage blocks new sign-ins including emergency passwords. For a controlled rollback, restore the previous secret set through the deployment console and recreate the Fleet API. Test with temporary accounts first. The widget is for staff sign-in only. Keep unattended hotel reporting and OIDC callbacks free of browser challenges.
+
+The API limits password, SSO and MFA traffic to 30 requests per identified source per minute, 600 total per minute, 32 concurrent requests and 16 KiB per request body. A single sign-in can involve several requests. Limits and counters are per process and reset at restart. Shared NAT addresses can reach the limit earlier. Existing password and MFA failure controls still apply. Inspect **Sign-in traffic** for rate limits, verification failures and outages.
+
+Place the staff hostname behind [upstream DDoS mitigation](https://developers.cloudflare.com/ddos-protection/) and a WAF. Restrict origin ingress to trusted proxies and replace client-supplied forwarding headers with the verified client address. Configure shared limits across replicas. Keep device reporting on its authenticated ingress. Test callback redirects, MFA, sign-in from office NAT and device reports before rollout.
+
+### Database checks
+
+Use Prisma query parameters for all external values. Keep dynamic SQL identifiers restricted to internal metric constants. The SQL regression suite checks for unsafe execution helpers, flags additions to reviewed raw fragments, and verifies bound report parameters. Review the data flow of every changed query and keep the runtime database role separate from migration privileges where provisioned. See [OWASP SQL injection prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
+
 
 Design and later stages: [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md).
 
