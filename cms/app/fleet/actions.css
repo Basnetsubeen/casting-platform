@@ -1,0 +1,138 @@
+/* Fleet staff controls only. Leave property branding and printable reports alone. */
+@media screen {
+  .console.fleet, .auth-screen.auth-fleet {
+    --action-line: #c3caf0;
+    --action-ink: #343f9c;
+    --action-bg: #f6f7ff;
+  }
+
+  .console.fleet .cx-main :is(.fl-link, .fl-name, .dt-crumbs button, a[href]:not([class])),
+  .auth-fleet .auth-card .auth-provider {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    max-width: 100%;
+    min-height: 36px;
+    padding: 7px 11px;
+    border: 1px solid var(--action-line);
+    border-radius: 9px;
+    background: var(--action-bg);
+    color: var(--action-ink);
+    font-weight: 600;
+    text-decoration: none;
+    text-align: start;
+    vertical-align: middle;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .console.fleet .cx-main :is(.fl-link, .fl-name, .dt-crumbs button, a[href]:not([class])):hover:not(:disabled),
+  .auth-fleet .auth-card .auth-provider:hover:not(:disabled) {
+    border-color: var(--action-ink);
+    background: #ebeeff;
+  }
+
+  .console.fleet .cx-main details:not(.wf-note) > summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 13px;
+    min-height: 42px;
+    list-style: none;
+    border: 1px solid var(--action-line);
+    border-radius: 10px;
+    background: var(--action-bg);
+    color: var(--action-ink);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .console.fleet details:not(.wf-note) > summary::-webkit-details-marker { display: none; }
+  .console.fleet .cx-main details:not(.wf-note) > summary:hover,
+  .console.fleet .cx-main details[open]:not(.wf-note) > summary {
+    background: #ebeeff;
+    border-color: #97a2e3;
+  }
+
+  /* Draw indicators without adding text to accessible names or copied URLs. */
+  .console.fleet :is(.fl-link, .fl-name, .dt-crumbs button, a.fl-btn, .cx-main a:not([class])):not(:has(svg))::after,
+  .console.fleet .cx-pages li a::after,
+  .console.fleet details:not(.wf-note) > summary::after,
+  .console.fleet form button:is(.btn-primary, .fl-btn, [type="submit"]):not([type="button"], [type="reset"], :has(svg))::after,
+  .auth-fleet .auth-card :is(.auth-provider, button[type="submit"], a.btn)::after {
+    content: "";
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    background: currentColor;
+    vertical-align: middle;
+    clip-path: polygon(6% 44%, 72% 44%, 45% 17%, 54% 8%, 96% 50%, 54% 92%, 45% 83%, 72% 56%, 6% 56%);
+  }
+  .console.fleet .cx-pages li a::after,
+  .console.fleet details:not(.wf-note) > summary::after,
+  .console.fleet .fl-name[aria-expanded]::after {
+    margin-inline-start: auto;
+    clip-path: polygon(35% 9%, 76% 50%, 35% 91%, 26% 82%, 58% 50%, 26% 18%);
+  }
+  .console.fleet :is(.fl-name[aria-expanded="true"], details[open]:not(.wf-note) > summary)::after {
+    transform: rotate(90deg);
+  }
+  .console.fleet .cx-main a[target="_blank"]::after,
+  .auth-fleet .auth-card .auth-provider::after { transform: rotate(-45deg); }
+  .auth-fleet .auth-card a[href="/fleet"]::after { transform: rotate(180deg); order: -1; }
+
+  .console.fleet form:not(.fl-panel) {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: #f8f9fd;
+    padding: clamp(12px, 1.2vw, 18px);
+  }
+  .console.fleet .fl-dialog form { margin-block-start: 16px; }
+  .console.fleet .fl-dialog form > label:first-child { margin-top: 0; }
+  .console.fleet .fl-dialog select,
+  .console.fleet .cx-main input:is([type="url"], [placeholder^="https://"]) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    margin-block: 6px 10px;
+    padding: 10px 12px;
+    border: 1px solid #b7c2d9;
+    border-radius: 9px;
+    color: var(--ink);
+    background: white;
+    font: inherit;
+    font-weight: 450;
+  }
+  .console.fleet form button:is(.btn-primary, .fl-btn, [type="submit"]):not([type="button"], [type="reset"]),
+  .auth-fleet .auth-card :is(button[type="submit"], a.btn, .auth-provider) {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    min-height: 42px;
+  }
+  .auth-fleet .auth-card :is(.auth-provider, button[type="submit"], a.btn) {
+    width: 100%;
+    justify-content: space-between;
+    padding-inline: 16px;
+    min-height: 46px;
+    text-decoration: none;
+  }
+  .auth-fleet .auth-card .auth-title { text-wrap: balance; }
+  .auth-fleet .auth-card .auth-provider:disabled { opacity: .6; cursor: default; }
+  .auth-fleet .auth-card :is(a, button, input):focus-visible {
+    outline: 3px solid var(--action-ink);
+    outline-offset: 3px;
+  }
+  @media (pointer: coarse), (max-width: 800px) {
+    .console.fleet .cx-main :is(.fl-link, .fl-name, .dt-crumbs button, a[href]:not([class]), details:not(.wf-note) > summary) {
+      min-height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .console.fleet :is(summary, .fl-name)::after { transition: transform .16s ease; }
+  }
+}

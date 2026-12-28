@@ -12,7 +12,7 @@ import {
 const glyphs: Record<string, LucideIcon> = {
   Hotels: Building2, "Monthly report": FileChartColumn, Devices: TabletSmartphone, Organisation: Network,
   Standards: ClipboardList, "Guest Wi-Fi": Wifi, "Guest experience": Contact, Security: ShieldCheck,
-  Gateways: Router, "Service quality": Gauge, Availability: Activity, "Alert rules": Bell, Automation: Zap,
+  "Sign-in & SSO": KeyRound, "Improvement lab": ListChecks, Gateways: Router, "Service quality": Gauge, Availability: Activity, "Alert rules": Bell, Automation: Zap,
   "Bulk publish": UploadCloud, "System updates": Cog, "Site access": LockKeyhole, "My VPN": KeyRound,
   Users, "Audit log": BookOpen, Overview: LayoutDashboard, "Interfaces and IPs": Cable,
   "Connected devices": TabletSmartphone, "Switches and access points": Router, "Spare device": Server,

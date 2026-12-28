@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import "../actions.css";
 import AuthGate from "../../components/AuthGate";
 import { api } from "../../lib/api";
 import { enterRemote, remote } from "../../lib/cms-config";

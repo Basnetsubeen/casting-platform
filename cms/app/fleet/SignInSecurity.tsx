@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {ArrowUpRight,ChevronRight,Copy,Download,KeyRound,RefreshCw,ShieldCheck} from "lucide-react";
+import {ArrowRight,Check,ChevronRight,Copy,Link2,Download,KeyRound,RefreshCw,ShieldCheck} from "lucide-react";
 import {api} from "../lib/api";
 import {useCmsAuth} from "../providers/CmsAuthProvider";
 import s from "./signInSecurity.module.css";
@@ -28,6 +28,8 @@ export function SignInSecurity(){
     return ()=>ac.abort();
   },[token,version]);
   const bot=selected.id==="turnstile";
+  const registration=data ? (bot ? new URL(data.origin || location.origin).hostname :
+    data.callback || location.origin+"/casting-api/api/auth/sso/callback") : "";
   const keys=selected.fields.map(field=>"FLEET_"+(bot?"TURNSTILE":"OIDC_"+selected.id.toUpperCase())+"_"+field);
   function download(){
     const content=["# Supply values in the Fleet secret store. Keep this file private.",
@@ -43,7 +45,7 @@ export function SignInSecurity(){
     {problem?<p role="alert">Unable to read sign-in settings. Refresh to try again.</p>:!data?<p role="status">Loading sign-in settings…</p>:<>
     <div className={s.summary}><span><ShieldCheck size={21}/> Fleet MFA required</span>
       <span>{data.configured.length} SSO {data.configured.length===1?"provider":"providers"} configured</span><span>Turnstile {data.turnstile?"enabled":"off"}</span>
-      <a href="#users">Manage invitations <ArrowUpRight size={16}/></a></div>
+      <a className={s.invite} href="#users">Manage invitations <ArrowRight size={17} aria-hidden/></a></div>
     <div className={s.layout}>
       <nav aria-label="Sign-in integrations">{options.map(p=>{
         const enabled=p.id==="turnstile"?data.turnstile:data.configured.some(v=>v.id===p.id);
@@ -55,12 +57,19 @@ export function SignInSecurity(){
         <h2><KeyRound size={20}/>{selected.name}</h2>
         <p>{selected.guide}</p>
         <strong>{bot?"Widget hostname":"Authorised redirect URI"}{!data.origin&&" · preview"}</strong>
-        <div className={s.copy}><code>{bot?new URL(data.origin||location.origin).hostname:data.callback||location.origin+"/casting-api/api/auth/sso/callback"}</code>
-          <button className="fl-btn" aria-label="Copy registration value" onClick={async()=>{
-            try{await navigator.clipboard.writeText(bot?new URL(data.origin||location.origin).hostname:data.callback||location.origin+"/casting-api/api/auth/sso/callback");say("Copied");}
+        <div className={s.copy}>
+          <Link2 size={18} aria-hidden/>
+          <code dir="ltr">{registration}</code>
+          <ArrowRight size={16} aria-hidden/>
+          <button type="button" className="fl-btn" aria-label="Copy registration value" onClick={async()=>{
+            try{await navigator.clipboard.writeText(registration);say("Copied");}
             catch{say("Select the registration value to copy it manually.");}
-          }}><Copy size={16}/></button></div>
-        <span role="status">{message}</span>
+          }}>
+            {message==="Copied"?<Check size={16} aria-hidden/>:<Copy size={16} aria-hidden/>}
+            {message==="Copied"?"Copied":"Copy"}
+          </button>
+        </div>
+        <span role="status" className={message==="Copied"?s.srOnly:undefined}>{message}</span>
         {!data.origin&&<p>Set FLEET_PUBLIC_URL to the public HTTPS origin before registration.</p>}
         {!bot&&<p>Invite each work email in Users and assign the correct hotel scope. The first successful link binds the directory identity. Fleet still requires MFA.</p>}
         {["custom","jumpcloud"].includes(selected.id)&&<p>Allow only approved domains. For directories without verified email, set SUBJECTS to a JSON map from invited email to directory subject ID.</p>}

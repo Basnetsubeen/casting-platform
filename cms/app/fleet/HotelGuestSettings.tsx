@@ -417,7 +417,7 @@ function Editor({ id, onSave }: { id: string; onSave: () => void }) {
         >
           Reload
         </button>
-        <button className={css.save} disabled={busy}>
+        <button type="submit" className={css.save} disabled={busy}>
           Save settings
         </button>
       </footer>

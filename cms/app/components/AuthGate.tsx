@@ -212,8 +212,8 @@ export default function AuthGate({ children, fleet = false }: { children: React.
           <>
             <p className="auth-or">or</p>
             {providers.map((p) => siteKey?
-              <button key={p.id} type="button" className="btn" disabled={locked} onClick={()=>void startSso(p.id)}>Sign in with {p.label}</button>:(
-              <a key={p.id} className="btn" href={`${backendUrl}/api/auth/sso/${p.id}/start`}>
+              <button key={p.id} type="button" className="btn auth-provider" disabled={locked} onClick={()=>void startSso(p.id)}>Sign in with {p.label}</button>:(
+              <a key={p.id} className="btn auth-provider" href={`${backendUrl}/api/auth/sso/${p.id}/start`}>
                 Sign in with {p.label}
               </a>
             ))}

@@ -11,6 +11,7 @@ import { Dashboard, type Client } from "./Dashboard";
 import { SiteConsole } from "./Site";
 import "../shell.css";
 import "./fleet.css";
+import "./actions.css";
 
 function Console() {
   const { user, token, backendUrl, signOut } = useCmsAuth();
