@@ -1,4 +1,4 @@
-// Two gateway disks, one independent traffic generator with two virtual switches.
+// Two gateway disks, one independent traffic generator with isolated virtual switches.
 // There is no attachment to a physical, host, bridged or NAT interface.
 import Foundation
 import Virtualization

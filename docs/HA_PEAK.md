@@ -17,12 +17,26 @@ Guests used distinct IPs behind one client MAC. A further 5,400 endpoint address
 
 An earlier run appeared to pass despite an asynchronous HTTP client failure after handover. We discarded it, drained all response bodies including denials, made background failures fatal and required ten successful checks in the final term. The table contains only reruns with these checks.
 
+## Multi-WAN appliance failure drill
+
+The v3 run uses the same three-VM fixture and failure sequence. The two ISP namespaces present the same destination behind different next hops. A native link and VLAN 44 carry the test networks. The initial firewall assigns even and odd guest addresses to different lines. After takeover it allows established forwarding only and uses the replicated mark to select the original route. Each transfer requires the original guest sockets and public ports to keep working. An additional test verifies that an unauthorised address stays blocked.
+
+Each run used 1,500 client IPs with one TCP and 140 UDP sessions each, plus 43,200 local exchanges from 5,400 other endpoint addresses. Both multi-WAN runs verified 105,750 guest connections on port 1 and 105,750 on port 4. In each, 209,720 UDP ports were remapped. All three runs below verified 211,500 guest connections on the initial owner, the promoted spare and the recovered first gateway. Both disks restarted and the spare synchronised.
+
+| Final test | Restore stage on B / A | Longest interval between successful media checks | Minimum simulated buffer |
+|---|---:|---:|---:|
+| Two WANs, run 1 | 1,084 / 1,121 ms | 5.942 s | 7.047 s |
+| Two WANs, run 2 | 1,099 / 1,080 ms | 7.281 s | 3.295 s |
+| Single WAN regression | 1,043 / 1,075 ms | 5.262 s | 6.769 s |
+
+An earlier experimental run with concurrent testing exhausted the simulated 12-second buffer during the second transfer. Its cause remains unconfirmed. After changes to ownership announcements and stronger per-line assertions, the two final isolated dual-WAN runs stayed above zero. The tests exercise gateway failure with both ISP paths available. They establish neither continuous low-latency playback nor provider migration with a different public IP. The single-WAN numbers in this document are individual observations under varying host load. Use real devices and realistic session churn to qualify an installation.
+
 ## Sizing and operational limits
 
 For a 600-room site, measure simultaneous connections per device during busy periods. At the first workload, 194,700 modelled flows require at least 259,600 entries **on each appliance** to keep 25% free. At the second workload, 254,700 modelled flows consume about 97% of a 262,144-entry table before other overhead. Keeping 25% free would need 339,600 entries per appliance. Split that load or qualify higher limits and hardware before rollout. Do not add the capacities of an active and standby gateway together.
 
 * The [firewall calculator](http://localhost:3000/security/policies) estimates demand. Startup sizing with ``AURORA_SIZE_CONNTRACK=1`` attempts to grow hash buckets before raising the limit, bounded by measured memory, confirmed bucket count and 262,144 entries. Higher existing limits are preserved. Both VMs already had 262,144 entries available. The resize paths were exercised in service tests.
-* [Standby status](http://localhost:3000/network/spare) tracks age and eligible session count on a paired appliance. The [replication scope](SITE_CONTINUITY.md#guest-session-handover) is restricted to admitted public IPv4 guest SNAT on one static WAN. The copy limit is 262,144 eligible flows regardless of the kernel ceiling. Recent changes can miss a snapshot. Multi-WAN and custom routing need separate qualification.
+* [Standby status](http://localhost:3000/network/spare) tracks age and eligible session count on a paired appliance. The [replication scope](SITE_CONTINUITY.md#guest-session-handover) is restricted to admitted public IPv4 guest SNAT on one or more static WANs. The copy limit is 262,144 eligible flows regardless of the kernel ceiling. Recent changes can miss a snapshot. Dynamic WAN addresses and custom routing are excluded.
 * The portal admits up to 4,096 device records in its allowlist. Keep infrastructure and IoT on dedicated networks. A larger firewall state table does not increase that portal limit.
 * Before production, test a real pair under churn, unplanned failure during synchronization, DHCP renewal, independent database fencing, AP reassociation, real receiver sessions and low-buffer TV and radio playback.
 
@@ -33,6 +47,7 @@ On Apple Silicon, prepare a disposable Debian ARM64 [routing fixture](LIVE_ROUTI
 ```sh
 bash os-image/tests/ha-peak/run.sh "$absoluteDiskDir" "$absoluteToolDir" "$unusedRunDir" 1500 100
 bash os-image/tests/ha-peak/run.sh "$absoluteDiskDir" "$absoluteToolDir" "$unusedPeakDir" 1500 140
+bash os-image/tests/ha-peak/run.sh "$absoluteDiskDir" "$absoluteToolDir" "$unusedDualDir" 1500 140 dual
 ```
 
 Require exit zero, HA PASS, HA VERIFIED for terms 7, 8 and 9 in clients.log, the full submission counts on both gateways and final standby sync in b.log. Check a.log, b.log and clients.log for errors. Keep test artifacts private. Do not supply production disks or network credentials.

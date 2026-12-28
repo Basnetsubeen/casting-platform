@@ -15,7 +15,11 @@ vip = "10.40.0.1"
 ports = range(20000,20000+fanout)
 selector = selectors.DefaultSelector()
 
+dual = Path("dual").exists()
+
 def isp():
+    second = sys.argv[2:] == ["2"]
+    outside = "198.51.100.1" if second else "192.0.2.1"
     listener = socket.socket()
     listener.bind((dst,443))
     listener.listen(2048)
@@ -29,15 +33,18 @@ def isp():
             s = key.fileobj
             if key.data == "listen":
                 client,addr = s.accept()
-                assert addr[0] == "192.0.2.1"
+                assert addr[0] == outside
                 selector.register(client,1,"tcp")
             elif key.data == "udp":
                 body,addr = s.recvfrom(64)
-                assert addr[0] == "192.0.2.1"
+                assert addr[0] == outside
+                assert (dual and struct.unpack("!III", body)[1] % 2 == 1) == second, "Wrong provider"
                 s.sendto(body+struct.pack("!H",addr[1]),addr)
             else:
                 body = s.recv(128)
                 assert body
+                if len(body) == 8:
+                    assert (dual and struct.unpack("!II",body)[1] % 2 == 1) == second, "Wrong TCP provider"
                 s.sendall(body)
 
 # These are local device heartbeats, deliberately outside the guest NAT
@@ -105,6 +112,7 @@ def clients():
         datagram.bind((addr,31000))
         selector.register(datagram,1,i)
         udp.append(datagram)
+    print("HA provider split", n-(n//2 if dual else 0), n//2 if dual else 0)
     print("HA sockets",len(tcp),"TCP",n*fanout,"UDP streams")
     sequence = 0
     def check_udp():

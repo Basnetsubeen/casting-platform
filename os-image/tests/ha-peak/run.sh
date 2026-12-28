@@ -12,6 +12,11 @@ cp start.sh gateway.py load.py ../../live-build-config/config/includes.chroot/us
 ../../../network-config-service/node_modules/.bin/esbuild apps.mjs --platform=node --bundle --format=cjs --outfile="$stage/apps.cjs"
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=256x144:rate=25 -f lavfi -i anullsrc=r=48000:cl=stereo -t 1 -c:v mpeg2video -b:v 600k -maxrate 700k -bufsize 300k -c:a mp2 -b:a 96k -f mpegts "$stage/program.ts"
 umask 077
+case "${6:-single}" in
+  single) ;;
+  dual) touch "$stage/dual" ;;
+  *) echo "Choose single or dual" >&2; exit 2 ;;
+esac
 printf '%s %s\n' "$4" "$5" > "$stage/counts"
 openssl rand -hex 32 > "$stage/key"
 COPYFILE_DISABLE=1 tar -cf "$out/test.tar" -C "$stage" .

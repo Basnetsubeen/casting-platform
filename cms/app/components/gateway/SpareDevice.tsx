@@ -9,7 +9,7 @@ import { usePoll } from "../console/bits";
 import { GATEWAY, useGateway } from "./GatewayProvider";
 import { Panel, Table, Text, Tick, WithPlan } from "./kit";
 
-type SessionCopy = {state:string; count?:number; age?:number};
+type SessionCopy = {state:string; count?:number; age?:number; lines?:Record<string,number>};
 type Status = {
   sessions?: SessionCopy; sessionProblem?: string | null;
   paired: boolean; role?: string; port?: string; problem?: string | null; note?: string; release: string | null;
@@ -75,7 +75,8 @@ function Spare() {
       <Table head={["Check", "State", "Now"]} empty="">{[
         ["Copy", other && cable[0] !== "status-online" ? ["status-degraded", "Getting old"] : other?.ready ? ["status-online", "Complete"] : ["status-degraded", other ? "Not ready" : "Unknown"], other && cable[0] !== "status-online" ? "Changes only cross the cable" : other ? other.note || (other.ready ? "Follows every change" : "It makes its copy first") : "The spare doesn’t answer"],
         ["Guest connections", [current ? "status-online" : "status-degraded", description],
-          pair.sessionProblem || (current ? (session?.count ?? 0).toLocaleString()+" eligible sessions · "+session?.age+" s old at last check" : "Clients may need to reconnect after takeover.")],
+          pair.sessionProblem || (current ? (session?.count ?? 0).toLocaleString()+" eligible sessions · "+session?.age+" s old at last check"+
+            Object.entries(session?.lines ?? {}).map(([port,n])=>" · WAN "+portNumber(port)+"  "+n.toLocaleString()).join("") : "Clients may need to reconnect after takeover.")],
         ["Cable between the two", cable, "Port " + portNumber(pair.port ?? "")],
         ["Hotel network", lan, other?.lan === false ? "The spare has no hotel cable" : "The second way they hear each other"],
         ["Release", !other || !pair.release ? ["", "Not known"] : other.release === pair.release ? ["status-online", "Same"] : ["status-degraded", "Different"], [pair.release, other?.release].filter(Boolean).join(" and ") || "Not reported"],

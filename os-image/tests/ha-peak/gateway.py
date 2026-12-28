@@ -31,6 +31,10 @@ p.write(p.ROOT / "etc/casting-release", "peak-fixture")
 plan = {"version":2, "ports":[
     {"interfaceName":"wan", "role":"WAN", "staticWan":{"address":"192.0.2.1/24"}},
     {"interfaceName":"lan", "role":"HOTSPOT", "subnet":"10.40.0.0/16"}]}
+dual = Path("dual").exists()
+if dual:
+    plan["ports"][0]["portId"] = "port1"
+    plan["ports"].append({"portId":"port4","interfaceName":"wan2","role":"WAN","staticWan":{"address":"198.51.100.1/24"}})
 p.write(p.PLAN, json.dumps(plan))
 first = not p.STATE.exists()
 if first:
@@ -83,13 +87,25 @@ class Gateway(p.Pair):
             assert "10.40.0.2 phone" in (p.ROOT/"var/lib/portal-service/dnsmasq.leases").read_text()
             # No new forwarded traffic after a power cut. A reconnect or loose
             # TCP pickup cannot mask a missing session in the recovered table.
-            new = 'iifname "lan" oifname "wan" ct state new accept;' if term == 7 else ''
+            outs = '{ "wan", "wan2" }' if dual else '"wan"'
+            new = f'iifname "lan" oifname {outs} ct state new accept;' if term == 7 else ''
+            # Only the first owner assigns a provider. Successors must route by
+            # the imported mark alone, even though the main default is WAN 1.
+            choose = """
+    iifname "lan" ct state new ct mark set 0x01000000
+    iifname "lan" ct state new ip saddr & 0.0.0.1 == 0.0.0.1 ct mark set 0x04000000
+""" if dual and term == 7 else ""
+            pin = 'iifname "lan" meta mark set ct mark and 0x07000000' if dual else ""
             p.must("nft","-f","-",input=f"""
 table ip fixture {{
+ chain pin {{ type filter hook prerouting priority -150; policy accept;
+    {choose}
+    {pin}
+ }}
  chain forward {{ type filter hook forward priority filter; policy drop;
     ct state established accept; {new}
  }}
- chain post {{ type nat hook postrouting priority srcnat; oifname "wan" masquerade; }}
+ chain post {{ type nat hook postrouting priority srcnat; oifname {outs} masquerade; }}
 }}""")
             assert not p.must("conntrack","-L","--src-nat","-o","save")
             self.restore_flows()
@@ -99,7 +115,15 @@ table ip fixture {{
                 assert count >= expected
             ip("address","add","10.40.0.1/16","dev","lan")
             ip("address","add","192.0.2.1/24","dev","wan")
-            ip("route","add","93.184.216.34","via","192.0.2.2")
+            if dual:
+                ip("address","add","198.51.100.1/24","dev","wan2")
+                for port,dev,hop in [(1,"wan","192.0.2.2"),(4,"wan2","198.51.100.2")]:
+                    table = str(12400+port)
+                    ip("route","add","default","via",hop,"dev",dev,"table",table)
+                    ip("rule","add","priority",str(12310+port),"fwmark",hex(port<<24)+"/0x07000000","lookup",table)
+                ip("route","add","default","via","192.0.2.2")
+            else:
+                ip("route","add","93.184.216.34","via","192.0.2.2")
             # Route the simulated clients through their shared traffic generator.
             ip("route","add","10.40.0.2/32","dev","lan")
             ip("route","replace","10.40.0.0/16","via","10.40.0.2","dev","lan")
@@ -126,6 +150,8 @@ def monitor(pair):
               Path("/proc/sys/net/netfilter/nf_conntrack_count").read_text().strip(),status["why"])
         if status["role"] == "spare" and status["sessions"].get("count") == expected and status["sessions"]["state"] == "current":
             if pair.machine.able(time.monotonic()) and status["ready"]:
+                if dual:
+                    assert status["sessions"]["lines"] == {"port1": (n-n//2)*(flows+1), "port4": (n//2)*(flows+1)}
                 print("HA SYNC",pair.machine.term)
         if hasattr(pair,"apps") and pair.apps.poll() is not None:
             failed()

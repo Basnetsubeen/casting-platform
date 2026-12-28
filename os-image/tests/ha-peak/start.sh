@@ -7,7 +7,9 @@ export PATH="$PWD:$PATH" LD_LIBRARY_PATH="$PWD" HOTEL_PAIR_ROOT="$PWD/site" HOTE
 ulimit -n 65536
 if grep -qw peak=clients /proc/cmdline; then
     for nic in eth0 eth1 eth2 eth3; do ip link set "$nic" up; done
-    for name in isp guest; do
+    switches="isp guest"
+    if test -f dual; then switches+=" isp2"; fi
+    for name in $switches; do
         ip netns add "$name"
         ip link add "$name" type bridge
         ip link set "$name" up
@@ -19,6 +21,16 @@ if grep -qw peak=clients /proc/cmdline; then
     done
     for nic in eth0 eth2; do ip link set "$nic" master isp; done
     for nic in eth1 eth3; do ip link set "$nic" master guest; done
+    if test -f dual; then
+        for nic in eth0 eth2; do
+            ip link add link "$nic" name "$nic.44" type vlan id 44
+            ip link set "$nic.44" master isp2
+            ip link set "$nic.44" up
+        done
+        ip -n isp2 address add 198.51.100.2/24 dev end
+        ip -n isp2 address add 93.184.216.34/32 dev end
+        (ip netns exec isp2 python3 -Bu load.py isp 2 || echo HA FAILED) &
+    fi
     ip -n guest link set end address 02:00:00:00:00:50
     ip -n guest address add 10.40.0.2/16 dev end
     # Keep the gateway address off the local route. Return packets for
@@ -41,6 +53,11 @@ else
     ip link set eth0 name wan
     ip link set eth1 name lan
     for nic in wan lan eth2; do ip link set "$nic" up; done
+    if test -f dual; then
+        ip link add link wan name wan2 type vlan id 44
+        ip link set wan2 up
+        for i in all wan wan2; do echo 2 >"/proc/sys/net/ipv4/conf/$i/rp_filter"; done
+    fi
     conntrack -V
     modprobe nf_conntrack
     echo 0 >/proc/sys/net/netfilter/nf_conntrack_tcp_loose

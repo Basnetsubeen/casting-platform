@@ -58,7 +58,9 @@ async function player() {
       [auth,bad,res] = await Promise.all([request("guest"),request("wrong-room"),
         read("http://"+vip+":8081"+path)]);
       bytes = res.body;
-    } catch {
+    } catch (error) {
+      if (last && (retries%3===0 || performance.now()-last>5000))
+        console.log("HA retry",term,Math.round(performance.now()-last),error.code || error.name);
       if (last && performance.now()-last > 20000) throw Error("Media did not recover");
       if (last) retries++;
       await sleep(80);
@@ -92,7 +94,7 @@ async function player() {
       if (segments>=13 && calls>=(term===9 ? 10 : 3)) writeFileSync("/tmp/player-"+term,"ok");
     }
     if (start) {
-      assert.ok(lowest>0,"12 second modelled buffer drained");
+      assert.ok(lowest>0,"12 second modelled buffer drained, gap ms "+gap);
       await sleep(Math.max(0,segments*1000-(performance.now()-start)-12000));
     }
   }

@@ -38,9 +38,9 @@ import time
 import urllib.parse
 from pathlib import Path
 
-BEAT = 0.5
-DEAD = 4         # seconds without a word before a device counts as stopped
-TOGETHER = 2     # both ways of hearing it must end within this time of each other
+BEAT = 0.20
+DEAD = 2         # seconds without a word before a device counts as stopped
+TOGETHER = 0.8     # both ways of hearing it must end within this time of each other
 SETTLE = 3       # two devices that both start exchange what they were first
 LISTEN = 12      # the one that served last serves again after this, when nobody else is there
 ALONE = 300      # a spare that starts alone, after a power cut for example, waits this long for the other
@@ -296,22 +296,39 @@ def hotel_networks(plan):
 # generation removes a session. A failed transfer cannot install a prefix.
 FLOWS = os.environ.get("HOTEL_PAIR_FLOWS") == "1"
 FLOW_AGE = 12
-FLOW_LIMIT = 262144  # max 4 MiB per generation on the private WireGuard link
+FLOW_LIMIT = 262144  # max 4.25 MiB per generation on the private WireGuard link
 FLOW_HEADER = struct.Struct("!4sQ32sI")
-FLOW_ROW = struct.Struct("!BB4s4sHHH")  # seconds, IP protocol, endpoints, ports, public port
+FLOW_ROW = struct.Struct("!BB4s4sHHHB")  # TTL, protocol, endpoints, ports, public port, WAN slot
+# conntrack's save format silently omits ct marks. Extended includes both
+# directions, assurance, optional accounting and the actual routing mark.
 FLOW_LINE = re.compile(
-    r"-A -t ([0-9]{1,7}) -u SEEN_REPLY,ASSURED -s ([0-9.]+) -d ([0-9.]+) -r ([0-9.]+) -n ([0-9.]+) "
-    r"-p (tcp|udp) --sport ([0-9]{1,5}) --dport ([0-9]{1,5}) --reply-port-src ([0-9]{1,5}) --reply-port-dst ([0-9]{1,5})( --state ESTABLISHED)?"
+    r"ipv4\s+2\s+(tcp\s+6|udp\s+17)\s+([0-9]{1,7}) (ESTABLISHED )?"
+    r"src=([0-9.]+) dst=([0-9.]+) sport=([0-9]{1,5}) dport=([0-9]{1,5}) (?:packets=\d+ bytes=\d+ )?"
+    r"src=([0-9.]+) dst=([0-9.]+) sport=([0-9]{1,5}) dport=([0-9]{1,5}) (?:packets=\d+ bytes=\d+ )?"
+    r"\[ASSURED\] mark=([0-9]{1,10})(?: use=\d+)?"
 )
 
 
 def flow_scope(plan, allow):
     wans = [p for p in plan["ports"] if p["role"] == "WAN"]
-    if plan.get("version") != 2 or len(wans) != 1 or not wans[0].get("staticWan"):
+    if plan.get("version") != 2 or not wans or not all(w.get("staticWan") for w in wans):
         return None
     if plan.get("tunnels") or plan.get("mappings") or plan.get("steering") or plan.get("routes"):
         return None
-    wan = str(ipaddress.IPv4Interface(wans[0]["staticWan"]["address"]).ip)
+    # Same port number and lineMark as network-config-service. One line
+    # has no selector. Never accept arbitrary packet marks from the peer.
+    lines = {}
+    for wan in wans:
+        slot = 0
+        if len(wans) > 1:
+            port = wan.get("portId", "")
+            if not re.fullmatch(r"port[1-6]", port):
+                return None
+            slot = int(port[-1])
+        ip = str(ipaddress.IPv4Interface(wan["staticWan"]["address"]).ip)
+        if slot in lines or ip in lines.values():
+            return None
+        lines[slot] = ip
     networks, guests = [], []
     for port in plan["ports"]:
         for net in [port, *(port.get("tags") or [])]:
@@ -327,7 +344,7 @@ def flow_scope(plan, allow):
     devices = {str(ipaddress.IPv4Address(e["ip"])) for e in allow["entries"] if e["mac"] not in blocked
                and any(ipaddress.IPv4Address(e["ip"]) in net for net in guests)}
     digest = hashlib.sha256(json.dumps([plan, allow], sort_keys=True).encode()).digest()
-    return digest, wan, devices, networks
+    return digest, lines, devices, networks
 
 
 def live_scope():
@@ -338,20 +355,24 @@ def live_scope():
 
 def valid_destination(dst, scope):
     address = ipaddress.IPv4Address(dst)
-    return (address.is_global and not address.is_multicast and dst != scope[1]
+    return (address.is_global and not address.is_multicast and dst not in scope[1].values()
             and not any(address in n for n in scope[3]))
 
 
 def pack_flow(line, scope, destinations):
-    # Kernel save format only. Reject helpers, marks, zones, incomplete
+    # Reject helpers, unrelated marks, zones, incomplete
     # handshakes, destination translations and non-guest or private traffic.
     match = FLOW_LINE.fullmatch(line)
     if not match:
         return None
-    ttl, src, dst, peer, nat, proto, sport, dport, reply_src, reply_dst, established = match.groups()
-    if src not in scope[2] or nat != scope[1] or dst != peer or dport != reply_src:
+    proto, ttl, established, src, dst, sport, dport, peer, nat, reply_src, reply_dst, mark = match.groups()
+    # A mismatched mark cannot be reconstructed from a translated address.
+    slot, flags = divmod(int(mark), 1 << 24)
+    if flags or scope[1].get(slot) != nat:
         return None
-    if (proto == "tcp") != bool(established):
+    if src not in scope[2] or dst != peer or dport != reply_src:
+        return None
+    if proto.startswith("tcp") != bool(established):
         return None
     seconds, src_port, dst_port, translated = min(int(ttl), 120), int(sport), int(dport), int(reply_dst)
     if seconds < 2 or not (1024 <= src_port <= 65535 and 1 <= dst_port <= 65535 and 1024 <= translated <= 65535):
@@ -359,14 +380,14 @@ def pack_flow(line, scope, destinations):
     if not destinations(dst):
         return None
     return FLOW_ROW.pack(seconds, 6 if established else 17, socket.inet_aton(src), socket.inet_aton(dst),
-                         src_port, dst_port, translated)
+                         src_port, dst_port, translated, slot)
 
 
 def kernel_rows():
     # Stream the table. Never allocate a process-sized text dump on a small
     # appliance. A hung, failed or incomplete scan invalidates the generation.
     end = time.monotonic() + 6
-    with subprocess.Popen(["conntrack", "-L", "-f", "ipv4", "--src-nat", "-o", "save"],
+    with subprocess.Popen(["conntrack", "-L", "-f", "ipv4", "--src-nat", "-o", "extended"],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         tail = b""
         try:
@@ -418,9 +439,13 @@ def decode_flows(data):
     if len(data) < FLOW_HEADER.size:
         raise Refused("Incomplete session header")
     magic, term, digest, count = FLOW_HEADER.unpack_from(data)
-    if magic != b"HAF2" or count > FLOW_LIMIT or len(data) != FLOW_HEADER.size + count * FLOW_ROW.size:
+    if magic != b"HAF3" or count > FLOW_LIMIT or len(data) != FLOW_HEADER.size + count * FLOW_ROW.size:
         raise Refused("Incomplete session copy")
-    return {"term": term, "scope": digest, "rows": data[FLOW_HEADER.size:]}
+    rows = data[FLOW_HEADER.size:]
+    # Count once per generation, never rescan in the heartbeat loop.
+    slots = rows[FLOW_ROW.size - 1::FLOW_ROW.size]
+    lines = {f"port{i}": slots.count(i) for i in range(1, 7) if i in slots}
+    return {"term": term, "scope": digest, "rows": rows, "lines": lines}
 
 
 def flow_capacity(count):
@@ -441,8 +466,8 @@ def import_flows(snapshot, term, age):
     # Validate *all* fields before submitting even the first batch. Only local
     # policy supplies the translated address. The wire carries no commands.
     destinations = functools.lru_cache(2048)(lambda dst: valid_destination(dst, scope))
-    for ttl, proto, src, dst, sport, dport, public in FLOW_ROW.iter_unpack(rows):
-        if (not 2 <= ttl <= 120 or proto not in (6, 17) or sport < 1024 or not dport or public < 1024
+    for ttl, proto, src, dst, sport, dport, public, slot in FLOW_ROW.iter_unpack(rows):
+        if (slot not in scope[1] or not 2 <= ttl <= 120 or proto not in (6, 17) or sport < 1024 or not dport or public < 1024
                 or socket.inet_ntoa(src) not in scope[2] or not destinations(socket.inet_ntoa(dst))):
             raise Refused("Invalid session copy")
     if rows and not flow_capacity(flow_count(snapshot)):
@@ -454,14 +479,15 @@ def import_flows(snapshot, term, age):
         if elapsed > FLOW_AGE:
             raise Refused("Session copy expired during restore")
         checked = []
-        for ttl, proto, src, dst, sport, dport, public in FLOW_ROW.iter_unpack(rows[offset:offset + batch]):
+        for ttl, proto, src, dst, sport, dport, public, slot in FLOW_ROW.iter_unpack(rows[offset:offset + batch]):
             if ttl - elapsed < 2:
                 continue
             address = socket.inet_ntoa(dst)
             checked.append(f"-A -t {ttl - elapsed} -u SEEN_REPLY,ASSURED -s {socket.inet_ntoa(src)} "
-                           f"-d {address} -r {address} -n {scope[1]} -p {'tcp' if proto == 6 else 'udp'} "
+                           f"-d {address} -r {address} -n {scope[1][slot]} -p {'tcp' if proto == 6 else 'udp'} "
                            f"--sport {sport} --dport {dport} --reply-port-src {dport} --reply-port-dst {public}"
-                           + (" --state ESTABLISHED" if proto == 6 else ""))
+                           + (" --state ESTABLISHED" if proto == 6 else "")
+                           + (f" -m {slot << 24}" if slot else ""))
         if checked:
             must("conntrack", "--load-file", "-", input="\n".join(checked) + "\n", timeout=2)
             submitted += len(checked)
@@ -703,7 +729,7 @@ def someone_answers(partner):
                     line.sendto(arp(1, mac_of(name), "0.0.0.0", b"\0" * 6, ip), (name, 0x0806, 0, 1, b"\xff" * 6))
                 except OSError:
                     pass
-            end = time.monotonic() + 0.3
+            end = time.monotonic() + 0.15
             while time.monotonic() < end:
                 try:
                     data, (name, *_) = line.recvfrom(64)
@@ -717,13 +743,13 @@ def someone_answers(partner):
 def announce():
     """Phones and TVs learn at once that the gateway's address is now at this device."""
     with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0806)) as line:
-        for _ in range(10):
+        for delay in (0.08, 0.12, 0.2, 0.3, 0.4, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5):
             for name, ip in gateway_addresses():
                 try:
                     line.sendto(arp(1, mac_of(name), ip, b"\0" * 6, ip), (name, 0x0806, 0, 1, b"\xff" * 6))
                 except OSError:
                     pass
-            time.sleep(0.5)
+            time.sleep(delay)
 
 
 # --- The database -----------------------------------------------------------------------------------------------------
@@ -926,7 +952,7 @@ class Files(Handler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         name = urllib.parse.unquote(url.query)
-        if FLOWS and url.path == "/flows/v2":
+        if FLOWS and url.path == "/flows/v3":
             pair = getattr(self.server, "pair", None)
             if not pair or not pair.in_charge() or not pair.flow_lock.acquire(blocking=False):
                 return self.reply(503, {})
@@ -937,7 +963,7 @@ class Files(Handler):
                     return self.reply(503, {})
                 if snapshot is None:
                     return self.reply(409, {})
-                header = FLOW_HEADER.pack(b"HAF2", term, snapshot["scope"], flow_count(snapshot))
+                header = FLOW_HEADER.pack(b"HAF3", term, snapshot["scope"], flow_count(snapshot))
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Cache-Control", "no-store")
@@ -1010,7 +1036,7 @@ class Copier:
     def flows(self):
         link = http.client.HTTPConnection(self.partner, FILES_PORT, timeout=7)
         try:
-            link.request("GET", "/flows/v2")
+            link.request("GET", "/flows/v3")
             response = link.getresponse()
             if response.status == 409:
                 return None
@@ -1266,7 +1292,7 @@ class Pair:
         plan = the_plan()
         self.hotel = hotel_networks(plan)
         guest = {n for p in plan["ports"] for n in ([p["interfaceName"]] if p["role"] == "HOTSPOT" else [f"vlan{t['id']}" for t in p.get("tags") or [] if t.get("service") == "GUEST"])}
-        self.macs = sorted({mac_of(n).hex() for n in self.hotel if carrier(n)})
+        self.macs = sorted({mac_of(n).hex() for n, _ in gateway_addresses()})
         self.private = [n for n in self.hotel if n not in guest] or list(self.hotel)
 
     def probe(self):
@@ -1302,7 +1328,7 @@ class Pair:
             state = self.flow_note
         if snapshot["term"] != self.machine.term or self.machine.peer.get("release") != self.release:
             state = "stale"
-        return {"state": state, "count": flow_count(snapshot), "age": round(age, 1)}
+        return {"state": state, "count": flow_count(snapshot), "age": round(age, 1), "lines": snapshot.get("lines", {})}
 
     def copy_flows(self):
         # Keep snapshot work out of both the election loop and database copy.
@@ -1431,6 +1457,7 @@ class Pair:
         state = (m.peer.get("sessions") or {}).get("state")
         return {
             "disabled": "Guest session replication is disabled on the spare.",
+            "out-of-scope": "Session replication needs static WAN addresses and a supported guest routing policy.",
             "stale": "Guest session copy is stale. Check the pair link and load.",
             "unavailable": "Guest session copy failed. Check the pair link and connection limits.",
             "insufficient-capacity": "The spare lacks space for the guest session table.",

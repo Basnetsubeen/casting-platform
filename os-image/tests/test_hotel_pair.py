@@ -320,8 +320,8 @@ class Setup(unittest.TestCase):
 
 
 class FlowTests(unittest.TestCase):
-    row = ("-A -t 431999 -u SEEN_REPLY,ASSURED -s 10.10.20.2 -d 93.184.216.34 -r 93.184.216.34 "
-           "-n 192.0.2.1 -p tcp --sport 57628 --dport 443 --reply-port-src 443 --reply-port-dst 57628 --state ESTABLISHED")
+    row = ("ipv4     2 tcp      6 431999 ESTABLISHED src=10.10.20.2 dst=93.184.216.34 sport=57628 dport=443 "
+           "src=93.184.216.34 dst=192.0.2.1 sport=443 dport=57628 [ASSURED] mark=0 use=1")
 
     def setUp(self):
         self.wan = {"role": "WAN", "staticWan": {"address": "192.0.2.1/24"}}
@@ -340,22 +340,45 @@ class FlowTests(unittest.TestCase):
         for old, new in [("10.10.20.2", "10.10.20.3"), ("192.0.2.1", "192.0.2.2"),
                          ("93.184.216.34", "10.10.40.3"), ("ASSURED", "EXPECTED"),
                          ("ESTABLISHED", "SYN_SENT"), ("57628", "70000"), ("443", "0"),
-                         ("--reply-port-dst 57628", "--reply-port-dst 80")]:
+                         ("dport=57628", "dport=80")]:
             self.assertIsNone(self.pack(self.row.replace(old,new)))
         self.assertIsNone(self.pack(self.row+" --mark 42"))
         self.assertIsNone(self.pack(self.row+"\n-A"))
         self.assertIsNone(self.pack(self.row.replace("431999","1")))
 
     def test_binary_transfer_is_exact_and_all_ports_survive_translation(self):
-        row = self.pack(self.row.replace("443","23500").replace("--reply-port-dst 57628","--reply-port-dst 54321")
-                        .replace("tcp","udp").replace(" --state ESTABLISHED",""))
-        data = p.FLOW_HEADER.pack(b"HAF2",5,self.scope[0],2)+self.record+row
+        row = self.pack(self.row.replace("443","23500").replace("dport=57628","dport=54321")
+                        .replace("tcp      6","udp      17").replace(" ESTABLISHED",""))
+        data = p.FLOW_HEADER.pack(b"HAF3",5,self.scope[0],2)+self.record+row
         for bad in [data[:-1], data+b"x", data[1:], data[:10]]:
             with self.assertRaises(p.Refused):
                 p.decode_flows(bad)
         with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"flow_capacity",return_value=True), patch.object(p,"must") as command:
             self.assertEqual(p.import_flows(p.decode_flows(data),6,1),2)
             self.assertIn("--reply-port-src 23500 --reply-port-dst 54321",command.call_args.kwargs["input"])
+
+    def test_restore_only_an_exact_wan_mark_and_translation_pair(self):
+        ports = [dict(self.wan,portId="port1"), self.guest,
+                 dict(self.wan,portId="port4", staticWan={"address":"198.51.100.1/24"})]
+        self.scope = p.flow_scope(dict(self.plan,ports=ports), self.allow)
+        first = self.row.replace("mark=0", "mark=16777216")
+        second = self.row.replace("mark=0", "mark=67108864").replace("192.0.2.1","198.51.100.1").replace("57628","52000")
+        for bad in [self.row, first.replace("16777216","67108864"), second.replace("67108864","67108865"),
+                    first.replace("mark=16777216", "zone=1 mark=16777216"), second+" helper=ftp"]:
+            self.assertIsNone(self.pack(bad))
+        snap = dict(self.snapshot,scope=self.scope[0],rows=self.pack(first)+self.pack(second))
+        with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"flow_capacity",return_value=True), patch.object(p,"must") as cmd:
+            with self.assertRaises(p.Refused):
+                p.import_flows(dict(snap,rows=snap["rows"][:-1]+bytes([5])),6,1)
+            cmd.assert_not_called()
+            self.assertEqual(p.import_flows(snap,6,1),2)
+            a,b = cmd.call_args.kwargs["input"].splitlines()
+            self.assertIn("-n 192.0.2.1 ",a)
+            self.assertTrue(a.endswith("-m 16777216"))
+            self.assertIn("-n 198.51.100.1 ",b)
+            self.assertTrue(b.endswith("-m 67108864"))
+        for other in [dict(ports[2],portId="port1"),dict(ports[2],staticWan=self.wan["staticWan"]),dict(ports[2],staticWan=None)]:
+            self.assertIsNone(p.flow_scope(dict(self.plan,ports=[*ports[:2],other]),self.allow))
 
     def test_no_truncated_or_partial_generations(self):
         with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"must") as command:
