@@ -193,7 +193,7 @@ const customEndpoint = "/api/ops/workloads";
 
 function CustomContainers() {
   const { user, token } = useCmsAuth();
-  const [rows, setRows] = useState<Workload[]>();
+  const [rows, setRows] = useState<Workload[] | null>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [version, refresh] = useState(0);
@@ -207,7 +207,7 @@ function CustomContainers() {
         const data = await api<Workload[]>(token, customEndpoint);
         if (!gone) setRows(data);
       } catch {
-        if (!gone) setRows(undefined);
+        if (!gone) setRows(null);
       }
     };
     void load();
@@ -233,7 +233,8 @@ function CustomContainers() {
         <button disabled={busy} onClick={() => refresh(v => v + 1)}>Refresh</button>
       </header>
       {error && <p role="alert">{error}</p>}
-      {!rows ? <p>Waiting for the workload manager. Check that it is enabled on this appliance.</p>
+      {rows === null ? <p className="notice" role="status">Custom containers are unavailable. Check the appliance workload manager, then refresh.</p>
+        : !rows ? <p>Checking custom containers…</p>
         : !rows.length && <p>No custom containers registered.</p>}
       {admin && <details className={s.instructions}>
         <summary>Register a container image</summary>

@@ -1,3 +1,4 @@
+import { Navigation, PageIcon } from "../components/console/Navigation";
 import { Globe2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "../components/icons";
@@ -29,6 +30,7 @@ export function FleetTop({ home, find, children }: { home: () => void; find?: Re
 export function FleetShell({ page, allowed, home, find, account, children }: { page: string; allowed: (page: string) => boolean; home: () => void; find?: ReactNode; account?: ReactNode; children: ReactNode }) {
   const menu = MENU.map(([name, icon, pages]) => [name, icon, pages.filter(allowed)] as const).filter(([, , pages]) => pages.length);
   const here = page === "Guest history" ? "Guest experience" : page;
+  const selected = menu.find(([, , pages]) => pages.length > 1 && pages.includes(here));
   const current = (p: string) => (p === here ? "page" as const : undefined);
   // Hotels always starts again from the whole fleet.
   const open = (p: string) => (e: React.MouseEvent) => { if (p === "Hotels" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); home(); } };
@@ -40,17 +42,21 @@ export function FleetShell({ page, allowed, home, find, account, children }: { p
         <select value={here} onChange={(e) => { if (e.target.value === "Hotels") home(); else location.hash = HASH[e.target.value]; }}>
           {menu.map(([name, , pages]) => <optgroup key={name} label={name}>{pages.map((p) => <option key={p}>{p}</option>)}</optgroup>)}
         </select></label>
-      <nav className="cx-nav" aria-label="Fleet">
+      <Navigation name="Fleet" section={selected?.[0]} current={here} rail={<>
         {menu.map(([name, icon, pages]) => {
           const active = pages.includes(here), alone = pages.length === 1;
           return <div key={name} data-open={(active && !alone) || undefined}>
             <a href={HASH[pages[0]]} className="cx-product" aria-current={alone ? current(pages[0]) : undefined} aria-expanded={alone ? undefined : active} onClick={open(pages[0])}>
               <Icon name={icon} size={18} /><span>{name}</span></a>
-            {active && !alone && <div className="cx-pages"><strong>{name}</strong><ul>{pages.map((p) => <li key={p}>
-              <a href={HASH[p]} aria-current={current(p)} onClick={open(p)}>{p === "Hotels" ? "All hotels" : p}</a></li>)}</ul></div>}
           </div>;
         })}
-      </nav>
+      </>}>
+        {selected?.[2].map((p) => <li key={p}>
+          <a href={HASH[p]} aria-current={current(p)} onClick={open(p)}>
+            <PageIcon label={p} />{p === "Hotels" ? "All hotels" : p}
+          </a>
+        </li>)}
+      </Navigation>
       <main className="cx-main" id="content" tabIndex={-1}>{children}</main>
     </div>
   </div>;
