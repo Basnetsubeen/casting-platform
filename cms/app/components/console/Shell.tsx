@@ -13,6 +13,7 @@ import AccountMenu from "../AccountMenu";
 import { Icon } from "../icons";
 import NoAccess from "../NoAccess";
 import { Navigation, PageIcon } from "./Navigation";
+import Workflow, { tasks } from "./Workflow";
 import Shortcuts from "./Shortcuts";
 import Ask from "./Ask";
 import { LiveProvider } from "./Live";
@@ -48,6 +49,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname().replace(/\/$/, "") || "/";
   const [, product = "", id = ""] = path.split("/");
   const menu = useMemo(() => pagesFor(can), [can]);
+  const destinations = useMemo(() => new Map(menu.flatMap(p =>
+    p.groups.flatMap(g => g.pages.map(v => [hrefOf(p, v), v] as const)))), [menu]);
+  const related = (tasks[product] ?? []).flatMap(href => {
+    const page = destinations.get(href);
+    return page && href !== path ? [{ href, label: page.label }] : [];
+  });
   const selected = menu.find((p) => p.id === product);
   const here = find(product, id);
   const tabs = here?.group.label ? menu.find((p) => p.id === product)?.groups.find((g) => g.label === here.group.label)?.pages ?? [] : [];
@@ -137,7 +144,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className="cx-context"><Icon name={here.product.icon} size={21} />{here.product.label}</div>
           <h1>{here.group.label ?? (here.page.id ? here.page.label : here.product.label)}</h1>
           {tabs.length > 1 && <nav className="cx-tabs" aria-label={here.group.label}>{tabs.map((v) => <Link key={v.id} href={hrefOf(here.product, v)} aria-current={v.id === id ? "page" : undefined}>{v.label}</Link>)}</nav>}
-          <p>{here.page.note}</p></header>}{children}</> : here ? <NoAccess /> : children}
+          <p>{here.page.note}</p><Workflow key={path} links={related} /></header>}{children}</> : here ? <NoAccess /> : children}
       </main>
     </div>
     <Suspense><LookPanel /></Suspense>

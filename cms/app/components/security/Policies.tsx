@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { usePoll } from "../console/bits";
 import { useRating } from "./Rating";
-import { ArrowDown, ArrowUp, Plus } from "lucide-react";
+import { useFocusBar } from "../console/FocusBar";
+import { ShieldCheck, ShieldBan, CirclePause, FilePenLine, ArrowDown, ArrowUp, Plus } from "lucide-react";
 import { bytes, decide, limitRule, lines, lineName, nameOf, networksOf, serviceText, type Plan, type Rule, type Service, type TunnelState } from "../../lib/gateway";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
@@ -40,18 +41,28 @@ function PolicyList() {
       {fix && !locked && (fix.do === "off" ? <button type="button" className="btn btn-sm" aria-label={"Switch off " + name} onClick={(e) => { e.stopPropagation(); update((x) => { x.rules[k].off = true; }); }}>Switch off</button>
         : d.rules.length + fix.services.length <= 129 && <button type="button" className="btn btn-sm" aria-label={"Limit " + name + " to " + limit(fix.services)} onClick={(e) => { e.stopPropagation(); update((x) => limitRule(x, k, fix.services)); }}>Limit to {fix.services.length === 1 ? "this" : "these"}</button>)}</>;
   };
+  const destination = (v: Rule) => toInternet(v) ? "Internet" : nameOf(d, v.to);
+  const { bar, visible, filtered } = useFocusBar("policies", d.rules, "Rule, network, list or service", (v, k) =>
+    [k + 1, v.name || "Policy " + (k + 1), nameOf(d, v.from), destination(v), v.sourceList, v.destinationList, serviceText(v)].join(" "), [
+      ["Allow", ShieldCheck, v => !v.off && v.action === "accept", "good"],
+      ["Block", ShieldBan, v => !v.off && v.action === "drop"],
+      ["Off", CirclePause, v => !!v.off, "quiet"],
+      ["Draft changes", FilePenLine, (v, k) => JSON.stringify(v) !== JSON.stringify(state!.config.rules[k])],
+    ], ["paths", v => nameOf(d, v.from) + " → " + destination(v)]);
   const move = (k: number, by: number) => update((x) => { const [v] = x.rules.splice(k, 1); x.rules.splice(k + by, 0, v); });
   const open = networksOf(d).filter((n) => n.internet), shut = networksOf(d).filter((n) => !n.internet && n.role !== "PMS");
   return <>
     <Panel title="Your policies" note="Checked from top to bottom. The first match decides."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
-      <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty="No policies yet. The rules below still apply.">
-        {d.rules.map((v, k) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
+      {bar}
+      {filtered && <p className="wf-hint">Original rule positions are shown. Clear filters to reorder. Traffic still follows the full policy list.</p>}
+      <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty={d.rules.length ? "No policies match." : "No policies yet. The rules below still apply."}>
+        {visible.map(({row: v, index: k}) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
           <td>{k + 1}</td><td className={found(v, k) ? "eq-text" : undefined}><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open>{advice(v, k)}</td>
           <td>{nameOf(d, v.from)}{v.sourceList && <small className="cx-hint">{v.sourceList}</small>}</td><td>{toInternet(v) ? "Internet" : nameOf(d, v.to)}{v.destinationList && <small className="cx-hint">{v.destinationList}</small>}</td>
           <td>{serviceText(v)}</td><td><span className={"status " + (v.off ? "" : v.action === "accept" ? "status-online" : "status-offline")}>{v.off ? "Off" : v.action === "accept" ? "Allow" : "Block"}</span></td><td>{hits(v, k)}</td>
-          <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="icon-btn" disabled={locked || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
-            <button type="button" className="icon-btn" disabled={locked || k === d.rules.length - 1} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " down"} onClick={() => move(k, 1)}><ArrowDown size={16} /></button></div></td></tr>)}
+          <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="icon-btn" disabled={locked || filtered || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
+            <button type="button" className="icon-btn" disabled={locked || filtered || k === d.rules.length - 1} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " down"} onClick={() => move(k, 1)}><ArrowDown size={16} /></button></div></td></tr>)}
       </Table>
     </Panel>
     <Finder plan={d} />

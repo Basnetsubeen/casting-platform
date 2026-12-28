@@ -105,11 +105,17 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
   return <>
     <header className="cx-head fl-flex"><div><h1>Security</h1><p>Threats are for the last 24 hours. Everything else is the last five minutes at each hotel. A high number needs a look. It does not prove a break-in.</p></div>
       <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button></header>
+    <div className="wf-report" role="group" aria-label="Security status">
+      {([["all", "Hotels", data?.total], ["review", "To review", data?.review], ["missing", "Incomplete", data?.missing]] as const).map(([value,label,count]) =>
+        <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); go(1); }}>
+          {label}<strong>{count?.toLocaleString() ?? "…"}</strong>
+        </button>)}
+    </div>
     <TrendPanel title="Security at all hotels" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
     <section className="fl-panel">
       <div className="fl-tools">
-        <div className="fl-actions" role="group" aria-label="Show">{([["all", "All", data?.total], ["review", "To review", data?.review], ["missing", "Not complete", data?.missing]] as const).map(([key, title, count]) =>
-          <button key={key} className="fl-btn" aria-pressed={key === filter} onClick={() => { setFilter(key); go(1); }}>{title} ({count?.toLocaleString() ?? "…"})</button>)}</div>
+        <h2>Hotel security reports</h2>
+        {(q || filter !== "all") && <button type="button" className="fl-btn" onClick={() => { search(""); setFilter("all"); go(1); }}>Clear filters</button>}
         <label className="fl-search"><input type="search" aria-label="Search security reports" placeholder="Hotel name, ID or region" maxLength={100} value={q} onChange={(e) => { search(e.target.value); go(1); }} /></label>
       </div>
       {error ? <p className="fl-empty" role="alert">Security reports are unavailable. Refresh to retry.</p> : !data ? <p className="fl-empty">Checking reports…</p> : !data.rows.length ? <p className="fl-empty">No matching hotels.</p>

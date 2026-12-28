@@ -1,5 +1,7 @@
 "use client";
 
+import { Cable, Globe2, Network, Unplug } from "lucide-react";
+import { useFocusBar } from "../console/FocusBar";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "../../lib/api";
@@ -25,7 +27,7 @@ export default function Interfaces() {
 }
 function Ports() {
   const { plan, state, update, locked } = useGateway();
-  const { current } = useLive();
+  const { current, stale } = useLive();
   const edit = useEditing<string>();
   const live = (id: string) => (current ?? state!).ports.find((v) => v.portId === id);
   const p = plan!.ports.find((v) => v.portId === edit.key);
@@ -35,18 +37,29 @@ function Ports() {
   const part = (id: string) => (current ?? state!).joined?.flatMap((l) => l.ports ?? []).find((v) => v.portId === id)?.state;
   // The staff, property system and management ports exist once, so choosing one on another port moves it.
   const role = (r: Role) => { update((d) => assign(d, d.ports.find((v) => v.portId === edit.key)!, r)); };
+  const purpose = (v: Port) => joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role];
+  const missing = (v: Port) => !state!.simulation && (v.role !== "SPARE" || joinedTo(plan!, v.portId)) && link(live(v.portId), false)[0] !== "status-online";
+  const { bar, visible } = useFocusBar("ports", plan!.ports, "Port, VLAN, address or MAC", v =>
+    [v.portId, named(v), purpose(v), v.subnet, where(v, (current ?? state!).given), live(v.portId)?.mac, v.tags?.map(t => t.id).join(" ")].join(" "), [
+      ["WAN", Globe2, v => v.role === "WAN"],
+      ["VLAN trunks", Network, v => v.role === "VLAN_TRUNK"],
+      ["Link missing", Unplug, v => !!missing(v), "risk"],
+      ["Unused", Cable, v => v.role === "SPARE" && !joinedTo(plan!, v.portId), "quiet"],
+    ]);
   return <>
-    <section className="panel cx-face" aria-label="Front panel">
-      {plan!.ports.map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`Port ${portNumber(v.portId)}, ${named(v)}, ${text}`}>
+    {stale && <p role="status" className="notice notice-error">Port readings are out of date. Link states and speeds below are from the last report.</p>}
+    {bar}
+    {!!visible.length && <section className="panel cx-face" aria-label="Front panel">
+      {visible.map(({row: v}) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button data-missing={!!missing(v)} key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`Port ${portNumber(v.portId)}, ${named(v)}, ${text}`}>
         <small>{portNumber(v.portId)}</small>
         <svg viewBox="0 0 88 44" width="64" aria-hidden><path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d="M10 5h68v27H60v7H28v-7H10Z" />
           {Array.from({ length: 8 }, (_, n) => <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />)}
           <circle cx="17" cy="26" r="3" fill={tone === "status-online" ? "#4bd4a6" : "#8f9aaa"} /></svg>
-        <strong>{named(v)}</strong></button>; })}
-    </section>
-    <Panel title="Ports">
-      <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty="No ports are mapped on this server.">
-        {plan!.ports.map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
+        <strong>{named(v)}</strong><small className="wf-speed">{part(v.portId) ? JOINED[part(v.portId)!][1] : text}{!state!.simulation && live(v.portId)?.speed ? " · " + live(v.portId)?.speed + " Mbps" : ""}</small></button>; })}
+    </section>}
+    <Panel title="Ports" note="Link reflects the cable and switch. Check Line use and speed for upstream health.">
+      <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty={plan!.ports.length ? "No ports match." : "No ports are mapped on this server."}>
+        {visible.map(({row: v}) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
           <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v, (current ?? state!).given)}</td>
           <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
       </Table>

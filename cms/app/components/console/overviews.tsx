@@ -49,7 +49,7 @@ export function CastingOverview({ token }: P) {
   const online = cast.filter((d) => d.state.status === "online").length, bad = cast.filter((d) => d.state.status === "offline" || d.state.status === "degraded").length;
   return <>
     <div className="kpis">
-      {see && <><Tile label="Casting now" value={live && live.devices.filter((d) => d.app).length} href="/casting/live" note={live ? live.devices.filter((d) => d.live).length + " Chromecasts connected" : undefined} day={day?.casting} />
+      {see && <><Tile label="Casting now" value={live && live.devices.filter((d) => d.live && d.app && !d.checkoutPending && !d.checkoutOverdue).length} href="/casting/live" note={live ? live.devices.filter((d) => d.live).length + " Chromecasts connected" : undefined} day={day?.casting} />
         <Tile label="Chromecasts online" value={n(online)} of={cast.length} href="/casting/chromecasts?status=online" note={cast.length ? "Includes TVs with Cast built in" : "None added yet"} day={day?.castsUp} />
         <Tile label="Needs attention" value={n(bad)} tone={bad ? "warn" : undefined} href="/casting/chromecasts?status=attention" note={bad ? "Offline, or a check fails" : "No problems found"} /></>}
       {system && <Tile label="Phones paired" value={failed ? null : sessions.length} href="/casting/paired" note={new Set(sessions.map((s) => s.roomNumber)).size + " rooms"} day={day?.phones} />}

@@ -18,6 +18,8 @@ const FILTERS = {
   all: ["Everyone", () => true],
   slowed: ["Slowed", (s) => !!s.limit?.reason],
   limited: ["Has own limits", (s) => !!s.rule],
+  near: ["90% of data used", s => !!s.limit?.dataMb && used(s) >= .9 * s.limit.dataMb * 1e6],
+  blind: ["No speed reading", s => !s.now],
   heavy: ["Over 1 GB", (s) => used(s) >= 1e9],
 } satisfies Record<string, [string, (s: SessionRow) => boolean]>;
 const SORTS = { now: ["Fastest now", (a, b) => speedNow(b) - speedNow(a)], used: ["Most data", (a, b) => used(b) - used(a)], recent: ["Newest first", (a, b) => b.startedAt.localeCompare(a.startedAt)] } satisfies Record<string, [string, (a: SessionRow, b: SessionRow) => number]>;
@@ -37,15 +39,17 @@ export default function OnlinePanel() {
   const rows = usePoll<SessionRow[]>("/api/wifi/sessions?active=1" + (seen ? "&r=" + seen : ""), 5000);
   const [q, setQ] = useState(""), [filter, setFilter] = useState<keyof typeof FILTERS>("all"), [sort, setSort] = useState<keyof typeof SORTS>("now"), [page, setPage] = useState(0);
   const [picked, pick] = useState<Set<string>>(new Set()), [open, setOpen] = useState<string | null>(null), [limiting, setLimiting] = useState<string[] | null>(null), [error, setError] = useState("");
+  const [area, setArea] = useState("");
+  const areas = [...new Set((rows ?? []).map(s => s.area).filter((a): a is string => !!a))].sort();
   const found = useMemo(() => {
     const words = q.trim().toLowerCase();
-    return (rows ?? []).filter((s) => FILTERS[filter][1](s) && (!words || [s.label, s.room && "room " + s.room, s.mac, s.ip, s.code, s.planName, s.area].some((v) => v?.toLowerCase().includes(words)))).sort(SORTS[sort][1]);
-  }, [rows, q, filter, sort]);
+    return (rows ?? []).filter((s) => (!area || area === s.area) && FILTERS[filter][1](s) && (!words || [s.label, s.room && "room " + s.room, s.mac, s.ip, s.code, s.planName, s.area].some((v) => v?.toLowerCase().includes(words)))).sort(SORTS[sort][1]);
+  }, [rows, q, filter, sort, area]);
   const last = Math.max(0, Math.ceil(found.length / PAGE) - 1), at = Math.min(page, last), shown = found.slice(at * PAGE, (at + 1) * PAGE);
   // Someone who left can't be chosen any more.
-  const chosen = (rows ?? []).filter((s) => picked.has(s.mac)), total = (rows ?? []).reduce((n, s) => ({ down: n.down + (s.now?.downKbps ?? 0), up: n.up + (s.now?.upKbps ?? 0) }), { down: 0, up: 0 });
+  const chosen = (rows ?? []).filter((s) => picked.has(s.id)), total = (rows ?? []).reduce((n, s) => ({ down: n.down + (s.now?.downKbps ?? 0), up: n.up + (s.now?.upKbps ?? 0) }), { down: 0, up: 0 });
   const detail = rows?.find((s) => s.id === open);
-  const toggle = (macs: string[], on: boolean) => pick((old) => { const next = new Set(old); for (const m of macs) if (on) next.add(m); else next.delete(m); return next; });
+  const toggle = (ids: string[], on: boolean) => pick((old) => { const next = new Set(old); for (const m of ids) if (on) next.add(m); else next.delete(m); return next; });
   const signOut = async (list: SessionRow[]) => {
     if (!confirm(`Sign out ${list.length === 1 ? nameOf(list[0]) : list.length + " devices"}? They go back to the sign-in page and can sign in again.`)) return;
     setError("");
@@ -57,27 +61,35 @@ export default function OnlinePanel() {
   };
   return <>
     <Panel title={rows ? `${rows.length} ${rows.length === 1 ? "device" : "devices"} online` : "Devices online"} note={rows?.some((s) => s.now) ? `Using ${mbps(total.down)} down and ${mbps(total.up)} up right now.` : "Speeds appear after a few seconds."}>
-      <div className="cx-tools">
+      <div className="cx-tools wf-wifi">
+        <select aria-label="Wi-Fi area" className="input" value={area} onChange={e => { setArea(e.target.value); setPage(0); }}>
+          <option value="">All areas</option>
+          {area && !areas.includes(area) && <option>{area}</option>}
+          {areas.map(a => <option key={a}>{a}</option>)}
+        </select>
         <input className="input" type="search" aria-label="Find a device" placeholder="Room, name, code or address" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
-        <div className="segmented" role="group" aria-label="Show">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((k) => <button key={k} type="button" className="btn btn-sm" aria-pressed={filter === k} onClick={() => { setFilter(k); setPage(0); }}>{FILTERS[k][0]} <span className="muted">{(rows ?? []).filter(FILTERS[k][1]).length}</span></button>)}</div>
+        <div className="segmented" role="group" aria-label="Show">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((k) => <button key={k} type="button" className="btn btn-sm" aria-pressed={filter === k} onClick={() => { setFilter(k); setPage(0); }}>{FILTERS[k][0]} <span className="muted">{(rows ?? []).filter(s => (!area || area === s.area) && FILTERS[k][1](s)).length}</span></button>)}</div>
         <label className="cx-sort">Sort<select className="input" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>{Object.entries(SORTS).map(([k, [name]]) => <option key={k} value={k}>{name}</option>)}</select></label>
       </div>
+      {(area || q || filter !== "all") && <div className="wf-reading"><span role="status">{found.length} matching devices</span>
+        <button type="button" className="btn btn-sm" onClick={() => { setFilter("all"); setArea(""); setQ(""); setPage(0); }}>Clear filters</button></div>}
       {rows === null && <p className="notice notice-error cx-pad" role="alert">The list can’t be read right now.</p>}
       {error && <p className="notice notice-error cx-pad" role="alert">{error}</p>}
       {chosen.length > 0 && <div className="cx-picked" role="status"><strong>{chosen.length} chosen</strong>
+        {chosen.some(s => !shown.includes(s)) && <span>Includes devices outside this view</span>}
         <button type="button" className="btn btn-sm btn-primary" onClick={() => setLimiting(chosen.map((s) => s.mac))}>Set limits</button>
         <button type="button" className="btn btn-sm" onClick={() => void signOut(chosen)}>Sign out</button>
         <button type="button" className="btn btn-sm" onClick={() => pick(new Set())}>Clear</button></div>}
       <Table head={["Choose", "Device", "Signed in with", "Right now", "Speed limit", "Data", "Until"]} empty={rows === undefined ? "Loading…" : rows?.length ? "Nothing matches. Change the search or filter." : "No devices online."}>
         {shown.map((s) => <tr key={s.id} onClick={() => setOpen(s.id)}>
-          <td onClick={(e) => e.stopPropagation()}><label className="cx-hit"><input type="checkbox" aria-label={"Choose " + nameOf(s)} checked={picked.has(s.mac)} onChange={(e) => toggle([s.mac], e.target.checked)} /></label></td>
+          <td onClick={(e) => e.stopPropagation()}><label className="cx-hit"><input type="checkbox" aria-label={"Choose " + nameOf(s)} checked={picked.has(s.id)} onChange={(e) => toggle([s.id], e.target.checked)} /></label></td>
           <td><Open onClick={() => setOpen(s.id)}>{nameOf(s)}</Open><small className="cx-hint mono">{nameOf(s) === s.mac ? s.ip : s.mac}</small></td>
           <td>{s.planName}<small className="cx-hint">{[s.code ? "Code " + s.code : "Accepted the terms", s.area].filter(Boolean).join(", ")}</small></td>
           <td className="cx-num">{s.now ? <>{mbps(s.now.downKbps)}<small className="cx-hint">{mbps(s.now.upKbps)} up</small></> : "—"}</td>
           <td className="cx-num">{mbps(s.limit?.downKbps ?? s.downKbps)}{s.limit?.reason ? <small className="cx-warn">{WHY[s.limit.reason]}</small> : <small className="cx-hint">{mbps(s.limit?.upKbps ?? s.upKbps)} up</small>}</td>
           <td><Meter row={s} /></td><td>{when(s.expiresAt)}</td></tr>)}
       </Table>
-      {shown.length > 1 && <div className="cx-actions cx-pad"><button type="button" className="btn btn-sm" onClick={() => toggle(shown.map((s) => s.mac), !shown.every((s) => picked.has(s.mac)))}>{shown.every((s) => picked.has(s.mac)) ? "Unchoose this page" : "Choose this page"}</button>
+      {shown.length > 1 && <div className="cx-actions cx-pad"><button type="button" className="btn btn-sm" onClick={() => toggle(shown.map((s) => s.id), !shown.every((s) => picked.has(s.id)))}>{shown.every((s) => picked.has(s.id)) ? "Unchoose this page" : "Choose this page"}</button>
         <span className="cx-grow" />{last > 0 && <><span className="muted">{at * PAGE + 1} to {at * PAGE + shown.length} of {found.length}</span><button type="button" className="btn btn-sm" disabled={!at} onClick={() => setPage(at - 1)}>Previous</button><button type="button" className="btn btn-sm" disabled={at === last} onClick={() => setPage(at + 1)}>Next</button></>}</div>}
     </Panel>
     {limiting && <LimitDrawer macs={limiting} rule={limiting.length === 1 ? rows?.find((s) => s.mac === limiting[0])?.rule : null} name={limiting.length === 1 ? nameOf(rows!.find((s) => s.mac === limiting[0]) ?? ({ mac: limiting[0] } as SessionRow)) : limiting.length + " devices"} onClose={() => setLimiting(null)} onSaved={() => { pick(new Set()); reload((n) => n + 1); }} />}

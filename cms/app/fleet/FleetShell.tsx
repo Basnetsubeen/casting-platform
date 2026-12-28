@@ -1,3 +1,4 @@
+import Workflow from "../components/console/Workflow";
 import { Navigation, PageIcon } from "../components/console/Navigation";
 import { Globe2 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -29,7 +30,17 @@ export function FleetTop({ home, find, children }: { home: () => void; find?: Re
 /** The frame of the hub: top bar, product menu and one page. */
 export function FleetShell({ page, allowed, home, find, account, children }: { page: string; allowed: (page: string) => boolean; home: () => void; find?: ReactNode; account?: ReactNode; children: ReactNode }) {
   const menu = MENU.map(([name, icon, pages]) => [name, icon, pages.filter(allowed)] as const).filter(([, , pages]) => pages.length);
+  const next: Record<string, string[]> = {
+    Hotels: ["Devices", "Service quality", "Bulk publish"],
+    Casting: ["Guest experience", "Devices", "Guest Wi-Fi"],
+    "Guest gateway": ["Gateways", "Casting", "Service quality"],
+    Security: ["Gateways", "Security", "Automation", "Audit log"],
+    Operations: ["Service quality", "Alert rules", "Automation", "Audit log"],
+    Management: ["Users", "Site access", "Audit log", "Organisation"],
+  };
   const here = page === "Guest history" ? "Guest experience" : page;
+  const category = menu.find(([, , pages]) => pages.includes(here))?.[0];
+  const links = (next[category ?? ""] ?? []).filter(p => p !== here && allowed(p)).map(label => ({ label, href: HASH[label] }));
   const selected = menu.find(([, , pages]) => pages.length > 1 && pages.includes(here));
   const current = (p: string) => (p === here ? "page" as const : undefined);
   // Hotels always starts again from the whole fleet.
@@ -57,7 +68,7 @@ export function FleetShell({ page, allowed, home, find, account, children }: { p
           </a>
         </li>)}
       </Navigation>
-      <main className="cx-main" id="content" tabIndex={-1}>{children}</main>
+      <main className="cx-main" id="content" tabIndex={-1}>{page !== "Hotels" && <Workflow key={page} links={links} />}{children}</main>
     </div>
   </div>;
 }

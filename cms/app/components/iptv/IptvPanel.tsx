@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Tv, Radio, ShieldOff, Activity, ArrowLeftRight, CircleHelp } from "lucide-react";
+import { useFocusBar } from "../console/FocusBar";
 import { GuideSync } from "./GuideSync";
 import { api } from "../../lib/api";
 import { useNetworkPorts } from "../../hooks/useNetworkPorts";
@@ -39,7 +41,7 @@ const REASON = { tune_failed: "Tune failed", no_signal: "No signal" } as Record<
 const time = (iso: string | null) => (iso ? `, ${new Date(iso).toLocaleTimeString()}` : "");
 
 function SourceHealth({ label, health }: { label: string; health: Health }) {
-  return <div><strong>{label}</strong> {LABEL[health.status]}{time(health.checkedAt)}</div>;
+  return <div data-source={health.status}><strong>{label}</strong> {LABEL[health.status]}{time(health.checkedAt)}</div>;
 }
 
 /** Console → IPTV and radio: lineup, M3U import, XMLTV guide, probe network and playback. */
@@ -77,6 +79,21 @@ export default function IptvPanel() {
   }, [token, manage]);
   useEffect(() => { void load(); }, [load]);
 
+  const plays = new Map(playback?.map(r => [r.id, r]));
+  const incidents = (id: string) => {
+    const r = plays.get(id);
+    return r ? r.unavailable + r.fallbackSwitches + r.backupStarts : 0;
+  };
+  const { bar, visible } = useFocusBar("channels", lineup?.channels ?? [], "Channel, number, group or guide ID", c =>
+    [c.number, c.name, c.category, c.guideId, c.isActive ? "visible" : "hidden"].join(" "), [
+      ["TV", Tv, c => c.kind === "TV"],
+      ["Radio", Radio, c => c.kind === "RADIO"],
+      ["Check feed", Activity, c => c.health.primary.status === "unhealthy" || c.health.backup?.status === "unhealthy", "risk"],
+      ["No backup", ShieldOff, c => !c.backupSource, "quiet"],
+      ["Unchecked", CircleHelp, c => !!lineup?.probeStale || c.health.primary.status === "unchecked" || (!!c.backupSource && (!c.health.backup || c.health.backup.status === "unchecked")), "quiet"],
+      ["Playback events", ArrowLeftRight, c => incidents(c.id) > 0, "risk"],
+    ], ["groups", c => c.category ?? undefined]);
+  const form = useRef<HTMLFormElement>(null);
   if (!token) return null;
 
   // Any failure, including a 409, shows the server's message and reloads the lineup.
@@ -165,9 +182,8 @@ export default function IptvPanel() {
   const found = lineup?.interfaceFound;
 
   return (
-    <section>
+    <section className="wf-iptv">
       <p className="muted">Turn on Live TV in a TV class to show this lineup to guests.</p>
-      {token && manage && <GuideSync token={token}/>}
       <div aria-live="polite">
         {error && <p className="notice notice-error" role="alert">{error}</p>}
         {notice && <p className="notice notice-ok" role="status">{notice}</p>}
@@ -183,28 +199,37 @@ export default function IptvPanel() {
           </>
         );
       })()}
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void load()}>Reload lineup</button>
+      <div className="wf-reading"><h2>Channel lineup</h2>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={async () => { setError(""); setBusy(true); await load(); setBusy(false); }}>Reload lineup</button>
+      </div>
+      {lineup && bar}
+      {lineup && <div className="wf-reading">
+        <span>Events in the past hour include unavailable channels, backup starts and switches.</span>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => form.current?.querySelector("input")?.focus()}>{editing ? "Return to edit" : "Go to add channel"}</button>
+      </div>}
+      {!!channels?.length && !visible.length && <p className="empty">No channels match.</p>}
       {!lineup && !error && <p role="status">Loading…</p>}
       {channels?.length === 0 && <p className="empty">No channels yet.</p>}
-      {!!channels?.length && (
+      {!!visible.length && (
         <div className="table-wrap">
-          <table>
+          <table className="dtable">
             <thead><tr><th scope="col">Number</th><th scope="col">Channel</th><th scope="col">Type</th><th scope="col">Visibility</th><th scope="col">Plays on</th><th scope="col">Source health</th><th scope="col">Actions</th></tr></thead>
             <tbody>
-              {channels.map((c) => (
+              {visible.map(({row: c}) => (
                 <tr key={c.id}>
-                  <td>{c.number}</td>
-                  <td>{c.name}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
+                  <td><b className="wf-number">{c.number}</b></td>
+                  <td><strong>{c.name}</strong>{incidents(c.id) > 0 && <small className="wf-event">Last hour · {plays.get(c.id)?.unavailable} unavailable · {plays.get(c.id)?.fallbackSwitches} switches · {plays.get(c.id)?.backupStarts} backup starts</small>}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
                   <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}{c.sounds && <div className="muted">Sound: {c.sounds.join("; ")}</div>}</td>
                   <td>
+                    {lineup?.probeStale && <strong>Last known reading</strong>}
                     <SourceHealth label="Primary" health={c.health.primary} />
                     {c.health.backup && <SourceHealth label="Backup" health={c.health.backup} />}
-                    {c.health.preferred === "backup" && <span role="status">Serving backup to new viewers</span>}
+                    {!lineup?.probeStale && c.health.preferred === "backup" && <span role="status">Serving backup to new viewers</span>}
                   </td>
                   <td>
-                    <button type="button" className="btn btn-sm" disabled={busy} aria-label={`Edit ${c.name}`} onClick={() => edit(c)}>Edit</button>{" "}
+                    <button type="button" className="btn btn-sm" disabled={busy} aria-label={`Edit ${c.name}`} onClick={() => { edit(c); requestAnimationFrame(() => { form.current?.querySelector("input")?.focus(); form.current?.scrollIntoView({block: "center"}); }); }}>Edit</button>{" "}
                     <button type="button" className="btn btn-sm btn-danger" disabled={busy} aria-label={`Remove ${c.name}`} onClick={() => setRemove(c)}>Remove</button>
                   </td>
                 </tr>
@@ -221,7 +246,7 @@ export default function IptvPanel() {
         </div>
       )}
 
-      <form onSubmit={save}>
+      <form ref={form} onSubmit={save}>
         <fieldset disabled={busy || !lineup} className="form-grid">
           <legend>{editing ? `Edit ${editing.name}` : "Add a channel"}</legend>
           <label className="field"><span>Channel number</span><input className="input" type="number" min={1} max={9999} required value={Number.isNaN(fields.number) ? "" : fields.number} onChange={(e) => setFields({ ...fields, number: e.target.valueAsNumber })} /></label>
@@ -240,6 +265,7 @@ export default function IptvPanel() {
         </fieldset>
       </form>
 
+      {manage && <GuideSync token={token}/>}
       <fieldset disabled={busy} className="form-grid">
         <legend>Import M3U</legend>
         <p className="muted">Channels with a number already in the lineup are updated. New channels start hidden. Nothing is deleted.</p>
@@ -299,7 +325,7 @@ export default function IptvPanel() {
       {playback?.length === 0 && <p className="empty">No visible channels.</p>}
       {!!playback?.length && (
         <div className="table-wrap">
-          <table>
+          <table className="dtable">
             <thead><tr><th scope="col">Channel</th><th scope="col">Starts</th><th scope="col">On backup</th><th scope="col">Switched to backup</th><th scope="col">Unavailable</th><th scope="col">Player recoveries</th><th scope="col">Last source error</th></tr></thead>
             <tbody>
               {playback.map((r) => (

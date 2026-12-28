@@ -1,5 +1,7 @@
 "use client";
 
+import { Hourglass, Cast, MonitorCheck, MonitorX, WifiLow, MapPinOff, RefreshCw } from "lucide-react";
+import { useFocusBar } from "../console/FocusBar";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { dm, type ActionResult } from "../../hooks/useDeviceManager";
@@ -9,32 +11,40 @@ import RoomWall, { type WallState } from "../console/RoomWall";
 import Drawer from "../Drawer";
 import { Panel } from "../gateway/kit";
 
-export type LiveDevice = { id: string; name: string; room: string | null; status: string; live: boolean; app: { name: string; since: number } | null; volume: { level: number; muted: boolean; fixed: boolean } | null; wifi: number | null; group: string | null; loudest: number };
+export type LiveDevice = { id: string; name: string; room: string | null; status: string; checkoutPending?: boolean; checkoutOverdue?: boolean; live: boolean; app: { name: string; since: number } | null; volume: { level: number; muted: boolean; fixed: boolean } | null; wifi: number | null; group: string | null; loudest: number };
 export type Live = { at: number; devices: LiveDevice[] };
-const SHOW = { all: "All", casting: "Casting", ready: "Ready", trouble: "Can’t be reached" } as const;
-type Show = keyof typeof SHOW;
-
-export const kindOf = (d: LiveDevice): Exclude<Show, "all"> => (d.app ? "casting" : d.live ? "ready" : "trouble");
-export const wallState = (d: LiveDevice): { state: WallState; text: string } => d.app ? { state: "on", text: d.app.name } : d.live ? { state: "ok", text: "Ready" } : d.status === "offline" ? { state: "bad", text: "Offline" } : { state: "none", text: "Connecting" };
+export const kindOf = (d: LiveDevice): "casting" | "ready" | "trouble" => (!d.live || d.checkoutPending || d.checkoutOverdue ? "trouble" : d.app ? "casting" : "ready");
+export const wallState = (d: LiveDevice): { state: WallState; text: string } =>
+  d.checkoutOverdue ? {state:"bad", text:"Cleanup overdue"} :
+  d.checkoutPending ? {state:"warn", text:"Cleaning up"} :
+  d.live && d.app ? { state: "on", text: d.app.name } : d.live ? { state: "ok", text: "Ready" } : d.status === "offline" ? { state: "bad", text: "Offline" } : { state: "none", text: "Connecting" };
 export const lasted = (from: number, now: number) => { const m = Math.max(0, Math.round((now - from) / 60_000)); return m < 1 ? "less than a minute" : m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
 
 /** Casting → Live: what every Chromecast shows right now. */
 export default function LiveWall() {
   const { token, can } = useCmsAuth();
   const [turn, again] = useState(0), data = usePoll<Live>("/api/dm/casting/live?n=" + turn, 5000);
-  const [show, setShow] = useState<Show>("all"), [app, setApp] = useState(""), [find, setFind] = useState(""), [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const all = data?.devices ?? [];
+  const { bar, visible } = useFocusBar("receivers", all, "Room, receiver, group or app", d =>
+    [d.room, d.name, d.group, d.live && d.app?.name || ""].join(" "), [
+      ["Casting", Cast, d => kindOf(d) === "casting"],
+      ["Ready", MonitorCheck, d => kindOf(d) === "ready", "good"],
+      ["Unreachable", MonitorX, d => !d.live, "risk"],
+      ["Checkout", Hourglass, d => !!(d.checkoutPending || d.checkoutOverdue), "risk"],
+      ["Weak Wi-Fi", WifiLow, d => d.live && d.wifi !== null && d.wifi < -75, "risk"],
+      ["No room", MapPinOff, d => !d.room, "quiet"],
+    ], ["apps", d => d.live ? d.app?.name : undefined]);
   if (!data) return <section className="panel"><div className="empty" role={data === null ? "alert" : undefined}>{data === null ? "The Chromecasts can’t be read right now." : "Loading…"}</div></section>;
-  const all = data.devices, count = (k: Show) => (k === "all" ? all.length : all.filter((d) => kindOf(d) === k).length), one = all.find((d) => d.id === open);
-  const apps = [...new Set(all.flatMap((d) => (d.app ? [d.app.name] : [])))].sort(), q = find.trim().toLowerCase();
-  const shown = all.filter((d) => (show === "all" || kindOf(d) === show) && (!app || d.app?.name === app) && (!q || (d.room ?? d.name).toLowerCase().includes(q)));
+  const one = all.find(d => d.id === open);
   return <>
-    <Panel title="Rooms now" note="Changes within a second of the TV. Only the app is known, never what a guest watches.">
-      <div className="cx-tools"><div className="segmented" role="group" aria-label="Show">{(Object.keys(SHOW) as Show[]).map((k) => <button key={k} type="button" className="btn btn-sm" aria-pressed={show === k} onClick={() => { setShow(k); setApp(""); }}>{SHOW[k]} ({count(k)})</button>)}</div>
-        <select className="input" style={{ width: "auto" }} aria-label="App" value={app} onChange={(e) => { setApp(e.target.value); setShow("all"); }}><option value="">Every app</option>{app && !apps.includes(app) && <option>{app}</option>}{apps.map((a) => <option key={a}>{a}</option>)}</select>
-        <input className="input" type="search" aria-label="Find a room" placeholder="Find a room" value={find} onChange={(e) => setFind(e.target.value)} /></div>
-      <RoomWall rooms={shown.map((d) => ({ id: d.id, room: d.room ?? d.name, ...wallState(d) }))} open={setOpen} empty={all.length ? "No room matches." : "No Chromecasts yet. Add them under Find Chromecasts."} />
+    <Panel title="Rooms now" note="Updates every five seconds. Only the app is known, never what a guest watches."
+      action={<button type="button" className="btn btn-sm" onClick={() => again(n => n + 1)}><RefreshCw size={15}/>Refresh</button>}>
+      {bar}
+      <div className="wf-reading"><span>Last sample {new Date(data.at).toLocaleTimeString()}</span><span>Weak signal below −75 dBm</span></div>
+      <RoomWall rooms={visible.map(({ row: d }) => ({ id: d.id, room: d.room ?? d.name, detail: d.room ? d.name : undefined, ...wallState(d) }))} open={setOpen} empty={all.length ? "No receiver matches." : "No Chromecasts yet. Add them under Find Chromecasts."} />
     </Panel>
-    {one && <One key={one.id} d={one} at={data.at} token={token!} may={can("devices.control")} onClose={() => setOpen(null)} changed={() => again((n) => n + 1)} />}
+    {one && <One key={one.id} d={one} at={data.at} token={token!} may={can("devices.control") && !one.checkoutPending && !one.checkoutOverdue} onClose={() => setOpen(null)} changed={() => again((n) => n + 1)} />}
   </>;
 }
 
@@ -48,12 +58,15 @@ function One({ d, at, token, may, onClose, changed }: { d: LiveDevice; at: numbe
   };
   const set = () => { if (level !== d.volume?.level) void run("cast:set-volume", { level: String(level) }); };
   return <Drawer title={d.room ? "Room " + d.room : d.name} onClose={onClose}>
+    {(d.checkoutPending || d.checkoutOverdue) && <p role="status" className="notice notice-error">
+      {d.checkoutOverdue ? "Checkout cleanup is overdue. Check this receiver before releasing the room." : "Waiting for checkout cleanup. Remote controls are paused."}
+    </p>}
     <dl className="facts-list">
       <dt>Device</dt><dd>{d.name}</dd>
-      <dt>Now</dt><dd>{d.app ? <><strong>{d.app.name}</strong>, open for {lasted(d.app.since, at)}</> : d.live ? "Nothing is cast" : "Can’t be reached"}</dd>
-      {d.volume && <><dt>Volume</dt><dd>{d.volume.fixed ? "Set on the TV itself" : d.volume.muted ? "Muted" : d.volume.level + "%"}</dd></>}
+      <dt>Now</dt><dd>{d.live && d.app ? <><strong>{d.app.name}</strong>, open for {lasted(d.app.since, at)}</> : d.live ? "Nothing is cast" : "Can’t be reached"}</dd>
+      {d.live && d.volume && <><dt>Volume</dt><dd>{d.volume.fixed ? "Set on the TV itself" : d.volume.muted ? "Muted" : d.volume.level + "%"}</dd></>}
       <dt>Rules</dt><dd>{d.group ?? "Every room"}{d.loudest < 100 && `, at most ${d.loudest}% volume now`}</dd>
-      {d.wifi !== null && <><dt>Wi-Fi</dt><dd>{d.wifi} dBm{d.wifi < -75 && ", too weak for steady video"}</dd></>}
+      {d.live && d.wifi !== null && <><dt>Wi-Fi</dt><dd>{d.wifi} dBm{d.wifi < -75 && ", too weak for steady video"}</dd></>}
     </dl>
     {may && d.live && d.volume && !d.volume.fixed && <label className="field"><span>Volume</span><span className="wall-volume"><input type="range" min={0} max={100} step={5} value={level} disabled={busy} onChange={(e) => setLevel(Number(e.target.value))} onPointerUp={set} onKeyUp={set} /><b className="cx-num">{level}%</b></span></label>}
     {may && d.live && <div className="cx-buttons" style={{ marginTop: 14 }}>
