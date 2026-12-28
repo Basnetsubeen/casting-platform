@@ -31,3 +31,11 @@
 .empty {padding:40px}
 .page [role=alert] {color:#a4311f}
 @media(max-width:950px){.layout{grid-template-columns:1fr}.queue{max-height:265px}.counts{grid-template-columns:1fr 1fr}.detail{padding:14px}}
+
+.patch {border-top:1px solid #d4dfe5;margin-top:18px}
+.patch pre {background:#102539;color:#d1edee;border-radius:10px;padding:14px;overflow:auto;max-height:340px;font:13px/1.55 ui-monospace,monospace}
+.patch summary {cursor:pointer;color:#14529a;font-weight:600}
+.patch ol {padding-left:20px}
+.patch li {margin:6px 0}
+.ack {display:flex;align-items:center;gap:8px;margin-bottom:12px;font-weight:600}
+.ack input {width:18px;height:18px;flex-shrink:0}

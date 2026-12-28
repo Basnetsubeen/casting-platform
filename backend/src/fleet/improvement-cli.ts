@@ -6,7 +6,10 @@ import { claim, finish } from "./improvements.js";
 // guest record or writable host mount is passed to a test appliance.
 try {
   const action=process.argv[2];
-  if(action==="claim") console.log(JSON.stringify(await claim(prisma)));
+  if(action==="claim"||action==="claim-code") {
+    if(action==="claim-code" && process.env.AURORA_CODE_LAB!=="1") throw Error("Code lab is disabled");
+    console.log(JSON.stringify(await claim(prisma,new Date(),action==="claim-code")));
+  }
   else if(action==="finish") {
     let text="";
     for await (const chunk of process.stdin) {
@@ -15,5 +18,5 @@ try {
     }
     const data=z.strictObject({lease:z.uuid(),results:z.array(z.unknown()).max(12)}).parse(JSON.parse(text));
     console.log(JSON.stringify(await finish(prisma,data.lease,data.results)));
-  } else throw Error("Expected claim or finish");
+  } else throw Error("Expected claim, claim-code or finish");
 } finally { await prisma.$disconnect(); }

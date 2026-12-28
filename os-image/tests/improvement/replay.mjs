@@ -1,15 +1,15 @@
 // Same production module and synthetic events on two independent disks.
 // The service clock is controlled. Timing here describes policy, not real latency.
-import { Experience } from "./experience.mjs";
+import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const role=process.argv[2];
-assert.ok(["baseline","candidate"].includes(role));
-const digest=createHash("sha256").update(readFileSync("experience.mjs")).digest("hex");
+const vm=process.argv[2];
+assert.ok(["baseline","candidate"].includes(vm));
+const code=existsSync("jobs.json");
 const service=createServer((req,res)=>{res.writeHead(req.url==="/healthy"?200:503);res.end();});
 service.listen(0,"127.0.0.1");
 await once(service,"listening");
@@ -18,10 +18,22 @@ const probe=async(ok=true)=>{
   await res.text();
   return res.ok;
 };
-for(const profile of ["early-wifi","early-room","burst-wifi","burst-room","burst-cast","burst-iptv"]) {
+const profiles=code?JSON.parse(readFileSync("jobs.json","utf8")):
+  ["early-wifi","early-room","burst-wifi","burst-room","burst-cast","burst-iptv"];
+for(const profile of profiles) {
+  for(const role of code && vm==="candidate"?["candidate","rollback"]:[vm]) {
+    const moduleName=code && role!=="baseline"?profile+"-"+role+".mjs":"experience.mjs";
+    const {Experience}=await import("./"+moduleName);
+    const digest=createHash("sha256").update(readFileSync(moduleName)).digest("hex");
+    await test(Experience,profile,role,digest);
+  }
+}
+service.close();
+
+async function test(Experience,profile,role,digest){
   const [type,path]=profile.split("-");
   let now=100000;
-  const create=(enabled=true)=>new Experience(()=>now,()=>enabled,undefined,false,role==="candidate"?profile:"");
+  const create=(enabled=true)=>new Experience(()=>now,()=>enabled,undefined,false,!code && role==="candidate"?profile:"");
   const x=create();
   let success=0, calls=0;
   const attempt=async()=>{calls++;return probe();};
@@ -62,6 +74,29 @@ for(const profile of ["early-wifi","early-room","burst-wifi","burst-room","burst
   let parallel=0;
   await Promise.all(Array.from({length:50},()=>busy.retry(path,async()=>{parallel++;return probe()})));
   assert.equal(blocked,0);assert.equal(failures,1);assert.equal(parallel,1);
-  console.log("REVIEW "+JSON.stringify({role,profile,digest,success,calls,blocked,failures,parallel}));
+  if(code){
+    // Congested queues, slow upstreams, other paths and explicit profiles
+    // must all retain the original timing. Never replay a guest command.
+    const custom=new Experience(()=>now,()=>true,undefined,false,"burst-"+(path==="room"?"wifi":"room"));
+    const other=path==="wifi"?"room":"wifi";
+    if(type==="early"){
+      const crowded=create(), unrelated=create();
+      for(let n=0;n<9;n++)crowded.begin(path,String(n),undefined,"test",forbidden);
+      unrelated.begin(other,"other",undefined,"test",forbidden);
+      custom.begin(path,"custom",undefined,"test",forbidden);
+      now+=10000;
+      for(const instance of [crowded,unrelated,custom])await instance.recoverSilent(forbidden);
+    }else{
+      const slow=create(), unrelated=create();
+      await slow.retry(path,async()=>{now+=5000;return true});
+      await unrelated.retry(other,probe);
+      await custom.retry(path,probe);
+      now+=20000;
+      await slow.retry(path,forbidden);
+      await unrelated.retry(other,forbidden);
+      await custom.retry(path,forbidden);
+    }
+    assert.equal(blocked,0);
+  }
+  console.log("REVIEW "+JSON.stringify({role,profile,digest,success,calls,blocked,failures,parallel,...(code&&{guarded:true})}));
 }
-service.close();

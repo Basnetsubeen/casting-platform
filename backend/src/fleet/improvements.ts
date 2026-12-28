@@ -4,13 +4,14 @@ import { Prisma, type FleetImprovement, type PrismaClient } from "@prisma/client
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { visibility } from "./access.js";
+import { compile, currentPatch, hash, source, validateCode } from "./code-review.js";
 import { summary } from "./journeys.js";
 
 const HOUR=3600000;
 const profiles=z.enum(["burst-wifi","burst-room","burst-cast","burst-iptv","early-wifi","early-room"]);
 type Profile=z.infer<typeof profiles>;
 type Tx=Prisma.TransactionClient;
-type Evidence={sharedHours?:number;failed:number;timeouts:number;hours:number;holds:number;recovered:number;completed:number};
+type Evidence={code?:boolean;sharedHours?:number;failed:number;timeouts:number;hours:number;holds:number;recovered:number;completed:number};
 type Sample=Omit<Evidence,"holds"> & {failedHours:number;timeoutHours:number} & {hotelId:string; revision:number; service:string; journey:unknown};
 const states=["queued","testing","failed","review","approved","rejected","expired"] as const;
 const choices={
@@ -36,7 +37,7 @@ function audit(tx:Tx,id:string,event:string,actor="Aurora improvement agent") {
   return tx.auditEvent.create({data:{username:actor,method:"AUTO",route:"/fleet/improvements/"+event,target:id,status:200}});
 }
 async function enqueue(db:PrismaClient,hotelId:string|null,revision:number,profile:Profile,evidence:Evidence,now:Date,actor?:string) {
-  const fingerprint=JSON.stringify([hotelId,revision,profile,Math.floor(+now/(24*HOUR))]);
+  const fingerprint=JSON.stringify([hotelId,revision,profile,...(evidence.code?["code"]:[]),Math.floor(+now/(24*HOUR))]);
   return db.$transaction(async tx=>{
     const id=randomUUID();
     const r=await tx.fleetImprovement.createMany({data:[{id,hotelId,revision,profile,evidence,created:now,updated:now,
@@ -96,16 +97,16 @@ export async function scan(db:PrismaClient,now=new Date()) {
     const selected=selectProfiles(r,+now);
     if(!selected.length)continue;
     const holds=summary.parse(r.journey).paths.find(p=>p.id===r.service)?.holds??0;
-    for(const profile of selected)count+=await enqueue(db,r.hotelId,r.revision,profile,{failed,timeouts,hours,holds,recovered,completed,sharedHours:r.sharedHours??0},now);
+    for(const profile of selected)count+=await enqueue(db,r.hotelId,r.revision,profile,{failed,timeouts,hours,holds,recovered,completed,sharedHours:r.sharedHours??0,code:process.env.AURORA_CODE_LAB==="1"},now);
     if(count>=50)break;
   }
   return count;
 }
 
-export async function exercise(db:PrismaClient,actor:string,now=new Date()) {
+export async function exercise(db:PrismaClient,actor:string,now=new Date(),code=false) {
   let n=0;
   for(const profile of profiles.options)n+=await enqueue(db,null,0,profile,
-    {hours:2,failed:6,timeouts:4,holds:5,completed:80,recovered:2},now,actor);
+    {code,hours:2,failed:6,timeouts:4,holds:5,completed:80,recovered:2},now,actor);
   return n;
 }
 
@@ -152,7 +153,8 @@ export function validateLab(profile:Profile,data:unknown,expected:string) {
     base.success!==(early?0:12)||base.calls!==(early?24:12)||trial.success!==24||trial.calls!==24)return null;
   return {before:base.success,after:trial.success,callsBefore:base.calls,callsAfter:trial.calls,digest:expected};
 }
-function engineDigest(){
+function engineDigest(code=false){
+  if(code && import.meta.url.endsWith(".ts"))return hash(compile(source()));
   return createHash("sha256").update(readFileSync(new URL(import.meta.url.endsWith(".ts")?"../alerts/experience.ts":"../alerts/experience.js",import.meta.url))).digest("hex");
 }
 async function expire(db:PrismaClient,now:Date) {
@@ -163,11 +165,12 @@ async function expire(db:PrismaClient,now:Date) {
     if(changed.count)await audit(tx,row.id,"expired");
   });
 }
-export async function claim(db:PrismaClient,now=new Date()) {
+export async function claim(db:PrismaClient,now=new Date(),code=false) {
   await expire(db,now);
   return db.$transaction(async tx=>{
-    const rows=await tx.$queryRaw<{id:string;profile:string}[]>`SELECT id,profile FROM "FleetImprovement"
-      WHERE state='queued' AND created>=${new Date(+now-24*HOUR)} ORDER BY created,id LIMIT 12 FOR UPDATE SKIP LOCKED`;
+    const rows=await tx.$queryRaw<{id:string;profile:string;risk:boolean}[]>`SELECT id,profile,
+      coalesce((evidence->>'sharedHours')::int>=2,false) OR (evidence->>'recovered')::int=0 AS risk FROM "FleetImprovement"
+      WHERE state='queued' AND COALESCE((evidence->>'code')::boolean,false)=${code} AND created>=${new Date(+now-24*HOUR)} ORDER BY created,id LIMIT ${code?6:12} FOR UPDATE SKIP LOCKED`;
     if(!rows.length)return null;
     const lease=randomUUID();
     await tx.fleetImprovement.updateMany({where:{id:{in:rows.map(r=>r.id)}},data:{
@@ -178,12 +181,14 @@ export async function claim(db:PrismaClient,now=new Date()) {
 }
 
 // Called only by the local operator CLI. There is no HTTP result submission.
-export async function finish(db:PrismaClient,lease:string,results:unknown[],expected=engineDigest()) {
+export async function finish(db:PrismaClient,lease:string,results:unknown[]) {
   const rows=await db.fleetImprovement.findMany({where:{state:"testing",lease}});
   let passed=0;
+  const expected=engineDigest(rows.some(r=>(r.evidence as Evidence).code));
   for(const row of rows) {
     const profile=profiles.parse(row.profile);
-    const proof=validateLab(profile,results.filter(r=>(r as any)?.profile===profile),expected);
+    const inputs=results.filter(r=>(r as any)?.profile===profile);
+    const proof=(row.evidence as Evidence).code?validateCode(profile,inputs,expected):validateLab(profile,inputs,expected);
     const review=proof?{...proof,...await triage(profile,row.evidence as Evidence)}:null;
     const now=new Date();
     await db.$transaction(async tx=>{
@@ -213,27 +218,36 @@ export function registerImprovements(app:FastifyInstance,db:PrismaClient,read:Gu
     const [total,rows]=await Promise.all([db.fleetImprovement.count({where}),db.fleetImprovement.findMany({
       where,orderBy:[{created:"desc"},{id:"asc"}],take:30,skip:(page-1)*30,
       include:{hotel:{select:{name:true,accessRevision:true,keyHash:true,supportHeldAt:true}}}})]);
-    return {total,rows:rows.map(({hotel,lease,until,fingerprint,...r})=>({
+    return {codeEnabled:process.env.AURORA_CODE_LAB==="1",total,rows:rows.map(({hotel,lease,until,fingerprint,...r})=>({
       ...r,hotel:hotel?.name??"Local validation",valid:available(r,hotel),
-      ...proposal(profiles.parse(r.profile),r.evidence as Evidence)}))};
+      ...proposal(profiles.parse(r.profile),r.evidence as Evidence),
+      ...((r.evidence as Evidence).code && {change:r.profile.startsWith("early-")?
+        "Check small pending queues at ten seconds. Retain normal timing when the queue grows.":
+        "Shorten the cooldown only after a fast successful retry. Preserve backoff during slow responses and failures."})
+    }))};
   });
   app.post(root+"/scan",{preHandler:admin},async(req,reply)=>{
-    const q=z.strictObject({lab:z.boolean()}).safeParse(req.body);
+    const q=z.strictObject({lab:z.boolean(),code:z.boolean().optional()}).safeParse(req.body);
     if(!q.success)return reply.badRequest();
-    return {added:q.data.lab?await exercise(db,req.account!.username):await scan(db)};
+    if(q.data.code && (!q.data.lab||process.env.AURORA_CODE_LAB!=="1"))return reply.badRequest();
+    return {added:q.data.lab?await exercise(db,req.account!.username,new Date(),q.data.code):await scan(db)};
   });
   app.post(root+"/:id/decision",{preHandler:admin},async(req,reply)=>{
-    const body=z.strictObject({decision:z.enum(["approved","rejected"]),reason:z.string().trim().min(8).max(500)}).safeParse(req.body);
+    const body=z.strictObject({decision:z.enum(["approved","rejected"]),reason:z.string().trim().min(8).max(500),patchId:z.string().regex(/^[0-9a-f]{64}$/).optional()}).safeParse(req.body);
     if(!body.success)return reply.badRequest("Include the engineering rationale.");
     const id=(req.params as {id:string}).id;
     const actor=req.account!.username;
     const ok=await db.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "FleetImprovement" WHERE id=${id} FOR UPDATE`;
       const r=await tx.fleetImprovement.findUnique({where:{id}});
       if(!r||r.state!=="review"||!r.results)return false;
+      if(!!(r.evidence as Evidence).code!==!!(r.results as {code?:unknown}).code)return false;
+      if(body.data.decision==="approved" && (r.evidence as Evidence).code &&
+        !currentPatch(r.profile,r.results,body.data.patchId))return false;
       if(r.hotelId)await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${r.hotelId} FOR UPDATE`;
       const hotel=r.hotelId?await tx.fleetHotel.findUnique({where:{id:r.hotelId}}):null;
       if(body.data.decision==="approved" && (!available(r,hotel)||Date.now()-+r.created>24*HOUR||
-        (r.results as {digest:string}).digest!==engineDigest()))return false;
+        (r.results as {digest:string}).digest!==engineDigest(!!(r.evidence as Evidence).code)))return false;
       const changed=await tx.fleetImprovement.updateMany({where:{id,state:"review"},data:{
         state:body.data.decision,reason:body.data.reason,reviewedBy:actor,updated:new Date()}});
       if(changed.count)await audit(tx,id,body.data.decision,actor);

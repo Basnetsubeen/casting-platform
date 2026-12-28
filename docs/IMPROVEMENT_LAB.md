@@ -13,7 +13,32 @@ Fleet scans at startup and every ten minutes. **Scan hotels** runs the same chec
 
 If another live service at the same property recorded a failure or timeout in at least two of the affected hours, investigate shared connectivity or missing telemetry first. Hourly overlap is a clue. Confirm the incident timeline and rule out other causes.
 
-The rules select candidates. After a passing comparison, optional local Gemma 3 4B selects a follow-up diagnostic from two relevant checks. Only categorical evidence and fixed choices reach the model. Fleet accepts a validated index and falls back to a predefined check on error. Use `AURORA_BRIEF_MODEL=desktop` for the local Docker Desktop host or `1` for loopback inference on port 11434. Leave unset to use rules alone. The model has no shell, configuration access or approval authority.
+With code generation disabled, the rules select candidate settings. After a passing comparison, optional local Gemma 3 4B selects a follow-up diagnostic from two relevant checks. Only categorical evidence and fixed choices reach the model. Fleet accepts a validated index and falls back to a predefined check on error. Use `AURORA_BRIEF_MODEL=desktop` for the local Docker Desktop host or `1` for loopback inference on port 11434. Leave unset to use rules alone. The model has no shell, configuration access or approval authority.
+
+## Generated code reviews
+
+Code generation defaults to off. A separately approved Fleet release can enable it with `AURORA_CODE_LAB=1` on Fleet API. Use matching API, console and worker builds. The existing JSON evidence records whether each job needs source generation. A settings comparison cannot satisfy a code job. The ten-minute scanner uses the same thresholds above. **Test code generation** creates six synthetic jobs for validation. **Run lab exercise** continues to queue settings comparisons.
+
+The local worker uses Gemma 3 4B at loopback port 11434. It sends a fixed task for a service and a risk flag derived from overlapping failures or a lack of prior recovery. Jobs for the same service and change type in a batch share the higher risk flag. The model returns a single TypeScript expression within a strict grammar. It cannot choose a file or run commands. Missing inference or invalid generation fails the job.
+
+* For a successful retry, the model writes a conditional cooldown based on response time. Only fast responses within one to four seconds qualify for a cooldown of 16 to 20 seconds. A slow dependency retains the normal delay. The patch preserves the retry failure guard and explicit operator profiles.
+* For pending verification, the model writes a queue-size condition. A queue of up to one to eight items becomes eligible for verification at ten seconds. A larger queue keeps the 15-second threshold.
+
+The worker applies a unified diff to a private copy of `backend/src/alerts/experience.ts`, type-checks that module, compiles it and applies the inverse patch. Restored source and compiled bytes must match the original. One VM runs the original build. A second runs each generated build followed by the build compiled from its reverted source. All use the default profile. Additional assertions cover a different service, explicit profiles and slow upstream responses or crowded queues. This rehearses a source rollback under a synthetic workload. Whole-appliance rollback and real hotel performance require separate testing.
+
+For an approved local lab installation, use the prerequisites below plus an installed Gemma 3 4B model, Git and the matching backend TypeScript dependency. Run the separate worker in the foreground from the project root.
+
+```sh
+node os-image/tests/improvement/code-worker.mjs ../route-vm/buyer-wan3 --watch
+```
+
+Use `--once` for one batch of up to six proposals. Stop the worker before changing versions. Keep the original worker for settings jobs. Both workers target the local Docker Desktop Fleet project. When rolling back Fleet itself, drain pending code jobs before starting an older server that cannot distinguish them.
+
+### Engineering decision
+
+Review the exact patch, the inverse patch and all three receipts. Confirm the cause with independent evidence. Compare the extra calls with the upstream capacity budget. The review ID covers the generated expression, patches, hashes, plan and measurements. Fleet rejects changed source, stale evidence, an incorrect review ID, loss of site authorization or a second decision. Only an administrator can record a decision. The decision is audited and creates no merge, rollout, task or automatic rollback. Separate release approval is required even after engineering accepts the patch.
+
+Keep a previous signed build available. Stop any separately authorized pilot if failures, timeouts or upstream load rise above baseline or isolation fails. Restore the previous application release and verify health, guest outcomes and isolation. Use the downloaded inverse patch against the exact candidate on a clean engineering branch. Verify the original source digest and repeat tests before release. Each generated patch stands alone. Combining fixes requires a new review and comparison.
 
 ## Run the lab
 
