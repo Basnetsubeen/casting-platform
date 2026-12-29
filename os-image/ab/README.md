@@ -1,5 +1,17 @@
 # Installed A/B appliance
 
+## Measure the pilot server before hardware selection
+
+Run the read-only sampler directly on the Linux host. Select actual physical interface names from Gateway & ports. Replace the examples below. The sampler reads kernel counters without installing a service or generating traffic.
+
+```sh
+python3 os-image/ab/pilot_profile.py --port port1 --port port2 --interval 2 --samples 300
+```
+
+Collect separate windows at idle, during a representative mix of casting, guest traffic and IPTV, and during failover. Record the active device and channel counts, codec mix and number of software conversions alongside each output. Compare p95 and peak CPU utilisation, memory in use, per-port throughput and observed errors or drops. Review missing intervals before accepting the results. Counter resets and disappearing links leave gaps. Keep VLANs and their physical parent separate to avoid double counting.
+
+These are observed rates. Determining maximum throughput requires controlled traffic on an isolated appliance. A container can see Linux VM CPU and memory totals alongside its own network namespace. Do not use those values to size a physical site. Pair the server profile with measurements of actual playback on the target TV and dongle.
+
 ## Make one signed release and provision each server separately
 
 Use a clean source checkout for each release. Keep three roles separate. The build host produces a credential-free OS. The offline signer signs the release. The provisioning host creates a different encrypted state volume for every appliance. A site with two servers needs two device IDs. See [appliance security](../../docs/APPLIANCE_SECURITY.md) for the hardware and recovery requirements.
