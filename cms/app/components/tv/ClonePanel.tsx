@@ -35,11 +35,15 @@ export default function ClonePanel({ token }: { token: string }) {
     if (!source || !confirm(`Give ${targets.length} ${targets.length === 1 ? "room" : "rooms"} the same setup as room ${from}?`)) return;
     setBusy(true); setMessage(undefined);
     try {
-      const { updated } = await api<{ updated: number }>(token, "/api/tv/assignments/rooms", { method: "PUT", body: { select: { roomNumbers: targets }, tvClassId: source.tvClassId } });
-      if (single) for (const o of own) await api(token, "/api/tv/assignments/tvs/" + encodeURIComponent(o.deviceId), { method: "PUT", body: { tvClassId: null } });
+      const { updated } = await api<{ updated: number }>(token, "/api/tv/assignments/rooms", {
+        method: "PUT", body: {
+          select: { roomNumbers: targets }, tvClassId: source.tvClassId,
+          clearOverrides: single ? own.map(({ deviceId, tvClassId }) => ({ deviceId, tvClassId })) : [],
+        },
+      });
       setMessage({ ok: true, text: `${updated} ${updated === 1 ? "room now uses" : "rooms now use"} “${nameOf(source.tvClassId)}”.` });
       setText("");
-    } catch (e) { setMessage({ ok: false, text: (e as Error).message + " Some rooms may have changed. Check Room assignments." }); }
+    } catch (e) { setMessage({ ok: false, text: (e as Error).message + " Check Room assignments before retrying." }); }
     finally { await load(); setBusy(false); }
   }
   return <>

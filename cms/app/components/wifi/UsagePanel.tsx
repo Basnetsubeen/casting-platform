@@ -27,14 +27,22 @@ export default function UsagePanel() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let current = true;
+    setUsage(null);
+    setError(null);
     if (!token || !from || !to) return;
+    if (from > to) {
+      setError("Choose an end date on or after the start date.");
+      return;
+    }
     api<Usage>(token, `/api/wifi/usage?from=${from}&to=${to}`).then(
       (u) => {
-        setUsage(u);
+        if (current) setUsage(u);
         setError(null);
       },
-      (e) => setError((e as Error).message),
+      (e) => { if (current) setError((e as Error).message); },
     );
+    return () => { current = false; };
   }, [token, from, to]);
 
   const max = Math.max(1, ...(usage?.days ?? []).map((d) => d.bytesDown + d.bytesUp));

@@ -36,7 +36,11 @@ const roomSelect = z.union([
   z.object({ from: z.number().int(), to: z.number().int() }).strict(),
   z.object({ prefix: z.string().min(1).max(64) }).strict(),
 ]);
-const roomsAssign = z.object({ select: roomSelect, tvClassId: z.string().nullable() });
+const roomsAssign = z.object({
+  select: roomSelect, tvClassId: z.string().nullable(),
+  clearOverrides: z.array(z.object({ deviceId, tvClassId: z.string().min(1).max(128) }).strict()).max(5000)
+    .refine(rows => new Set(rows.map(r => r.deviceId)).size === rows.length, "Repeated TV override").optional(),
+});
 const tvAssign = z.object({ tvClassId: z.string().nullable() });
 type RoomSelect = z.infer<typeof roomSelect>;
 
@@ -276,7 +280,10 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
   app.put("/api/tv/assignments/rooms", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
     const b = parse(roomsAssign, req.body, reply); if (!b) return;
     if (b.tvClassId && !(await app.tv.cls(b.tvClassId))) return bad(reply, "Unknown class");
-    return guard(reply, "class", async () => ({ updated: await app.tv.setRoomClass(selectRooms(await app.tv.rooms(), b.select), b.tvClassId) }));
+    const numbers = selectRooms(await app.tv.rooms(), b.select);
+    if (b.clearOverrides && (!("roomNumbers" in b.select) || !numbers.length || numbers.length !== b.select.roomNumbers.length))
+      return bad(reply, "The room selection changed. Reload before copying.", 409);
+    return guard(reply, "class", async () => ({ updated: await app.tv.setRoomClass(numbers, b.tvClassId, b.clearOverrides) }));
   });
 
   app.put("/api/tv/assignments/tvs/:deviceId", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

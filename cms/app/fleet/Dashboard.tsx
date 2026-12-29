@@ -159,7 +159,8 @@ const age = (t: string | null) => {
         ? Math.floor(secs / 3600) + " hr ago"
         : Math.floor(secs / 86400) + " d ago";
 };
-export function Badge({ status }: { status: string }) {
+export function Badge({ status: value }: { status: string }) {
+  const status = value || "unknown";
   return (
     <span className={"fl-badge " + status}>
       {labels[status] || status.charAt(0).toUpperCase() + status.slice(1)}
@@ -235,6 +236,8 @@ export function Inventory({
   const [page, go] = useState(1);
   if (!hotel.inventory) return <p className="fl-panel fl-empty">Waiting for the first hotel report.</p>;
   const inv = hotel.inventory;
+  if (![inv.devices, inv.controls, inv.rooms].every(Array.isArray))
+    return <p className="fl-panel fl-empty" role="status">The latest report has an incomplete inventory. Check the hotel connection and refresh after its next report.</p>;
   const all = [...inv.devices, ...inv.controls];
   const rooms = section === "Rooms",
     devices = section === "Devices";
