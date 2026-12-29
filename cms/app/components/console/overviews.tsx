@@ -1,5 +1,7 @@
 "use client";
 
+import { MediaTrends } from "./MediaTrends";
+import {castAudience} from "../../lib/media-trends";
 import Link from "next/link";
 import { Score, useRating } from "../security/Rating";
 import { useState } from "react";
@@ -31,13 +33,14 @@ const CASTING: View[] = [
 ];
 const hours = (s: number) => (s < 3600 ? Math.round(s / 60) + " min" : (s / 3600 < 10 ? Math.round(s / 360) / 10 : Math.round(s / 3600)).toLocaleString() + " h");
 function Apps() {
-  const [days, setDays] = useState(7), [by, setBy] = useState<"time" | "opens">("time"), usage = usePoll<Usage>("/api/dm/casting/usage?days=" + days, 60_000);
+  const [days, setDays] = useState(7), [by, setBy] = useState<"time" | "opens">("time"), history = usePoll<Usage>("/api/dm/casting/usage?days=" + Math.max(15,days), 60_000), usage = history?.slice(-days) ?? history;
   const total = new Map<string, [number, number]>();
   for (const d of usage ?? []) for (const [name, [n, s]] of Object.entries(d.apps)) { const t = total.get(name) ?? [0, 0]; total.set(name, [t[0] + n, t[1] + s]); }
   const rows = [...total].map(([name, [n, s]]) => by === "opens" ? { name, value: n, note: hours(s) } : { name, value: Math.round(s / 360) / 10, note: n.toLocaleString() + (n === 1 ? " open" : " opens") });
-  return <Panel title="Apps guests cast" note="Measured on the Chromecasts. Counted for the whole hotel, never for a room." action={<div className="cx-buttons"><select className="input" style={{ width: "auto" }} aria-label="Sort by" value={by} onChange={(e) => setBy(e.target.value as "time")}><option value="time">By time</option><option value="opens">By opens</option></select>
+  return <><Panel title="Apps guests cast" note="Measured on the Chromecasts. Counted for the whole hotel, never for a room." action={<div className="cx-buttons"><select className="input" style={{ width: "auto" }} aria-label="Sort by" value={by} onChange={(e) => setBy(e.target.value as "time")}><option value="time">By time</option><option value="opens">By opens</option></select>
     <select className="input" style={{ width: "auto" }} aria-label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90, 365].map((d) => <option key={d} value={d}>{d === 1 ? "Today" : `Last ${d} days`}</option>)}</select></div>}>
-    {usage === null ? <div className="empty" role="alert">Can’t be read right now.</div> : <Ranked rows={rows} unit={by === "opens" ? ["open", "opens"] : ["hour", "hours"]} empty={usage ? "No app was cast in this period." : "Loading…"} />}</Panel>;
+    {usage === null ? <div className="empty" role="alert">Can’t be read right now.</div> : <Ranked rows={rows} unit={by === "opens" ? ["open", "opens"] : ["hour", "hours"]} empty={usage ? "No app was cast in this period." : "Loading…"} />}</Panel>
+  {history&&<MediaTrends kind="app" samples={castAudience(history)}/>}</>;
 }
 export function CastingOverview({ token }: P) {
   const { can } = useCmsAuth();

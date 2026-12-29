@@ -60,14 +60,32 @@ export function registerChannelViewing(app: FastifyInstance, db: PrismaClient, v
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     reply.header("Cache-Control", "no-store");
     const { days } = parsed.data, from = localDay(new Date(now() - (days - 1) * DAY)), where = { day: { gte: from } };
-    const [channels, sums, daily, first] = await Promise.all([
+    // Use calendar days on the controller. A daylight-saving change can shift a duration-based boundary.
+    const date = new Date(now());
+    const boundary = (n: number) => localDay(new Date(date.getFullYear(), date.getMonth(), date.getDate() - n, 12));
+    const week = (offset: number) => db.iptvChannelDay.groupBy({
+      by: ["channelId"],
+      where: { day: { gte: boundary(offset + 7), lt: boundary(offset) } },
+      _sum: { starts: true, minutes: true },
+      _count: { day: true },
+    });
+    const [channels, sums, daily, first, recent, earlier] = await Promise.all([
       db.iptvChannel.findMany({ orderBy: { number: "asc" }, select: { id: true, number: true, name: true, kind: true, category: true, isActive: true } }),
       db.iptvChannelDay.groupBy({ by: ["channelId"], where, _sum: { starts: true, minutes: true }, _max: { day: true } }),
       db.iptvChannelDay.groupBy({ by: ["day"], where, _sum: { minutes: true, starts: true }, orderBy: { day: "asc" } }),
       db.iptvChannelDay.findFirst({ orderBy: { day: "asc" }, select: { day: true } }),
+      week(0), week(7),
     ]);
+    const periods = (rows: typeof recent) => new Map(rows.map(r => [r.channelId, {
+      starts: r._sum.starts ?? 0, seconds: (r._sum.minutes ?? 0) * 60, days: r._count.day,
+    }]));
+    const current = periods(recent), prior = periods(earlier);
     const by = new Map(sums.map((s) => [s.channelId, s]));
     return {
+      audience: channels.flatMap(c => {
+        const a = current.get(c.id), b = prior.get(c.id);
+        return a && b ? [{ key: c.id, name: c.number + " " + c.name, current: a, prior: b }] : [];
+      }),
       from, since: first?.day ?? null,
       channels: channels.map((c) => ({ ...c, starts: by.get(c.id)?._sum.starts ?? 0, minutes: by.get(c.id)?._sum.minutes ?? 0, last: by.get(c.id)?._max.day ?? null })),
       days: daily.map((d) => ({ day: d.day, minutes: d._sum.minutes ?? 0, starts: d._sum.starts ?? 0 })),
