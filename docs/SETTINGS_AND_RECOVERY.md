@@ -35,3 +35,22 @@ The test saves a draft, confirms a firewall rule, starts a different trial and t
 For the casting transaction check, use a disposable seeded controller at `http://localhost:37281` with the test account `reviewer`. With Chrome, playwright-core on NODE_PATH and the disposable password in TEST_CONTROLLER_PASSWORD, run `node cms/tests/landing-conflict.cjs`. The browser injects a stale step into an edit. It checks for a conflict, retained edits in the form and unchanged stored values on reload.
 
 These tests do not emulate a disk controller losing its write cache. Before a hardware rollout, test a controlled supply interruption on a dedicated appliance with disposable settings, check storage health, compare the confirmed rule set and validate guest connectivity after startup.
+
+## Testing interrupted writes and service startup
+
+The Controller waits for PostgreSQL over TCP before starting migrations. Fleet also checks TCP so a local initialization socket cannot pass the startup check prematurely. Keep PostgreSQL and gateway state on persistent storage. The Compose dependency check applies to Compose startup. Keep the service restart policies in place for daemon restarts.
+
+Service area edits send only writable fields. The network editor uses one authorized reassignment request with the previous area ID. A stale owner or concurrent area change requires a refresh. All changed bindings are written in one database transaction, including changes from automatic subnet reconciliation. The nightly line test schedule takes effect after its file has been flushed. The simulator can store the schedule but never starts a speed test.
+
+From the repository root, run `bash deployment/appliance-local/check-integration.sh` with these settings.
+
+- `EMPTY_SCHEMA` points to a trusted, fully migrated schema-only PostgreSQL 16 custom archive. The script creates separate test databases on a temporary loopback port.
+- `DRILL_TEST_DIR` points to a private synthetic engineering lab run containing `original.json` and `input.json`. Do not use production reviews. The test exercises both decisions without rollout.
+- `HEADEND_TEST_IMAGE` names a local Linux test image with the headend npm dependencies, Node, iproute2, dvblast and ffmpeg installed. The multicast suite needs NET_ADMIN only on an isolated container with no external interface.
+- Install the backend test dependencies and generate the Prisma client before running. Verify the test summaries for both suites. The script needs a local Docker socket and the local postgres:16 image.
+
+For a browser regression run `node cms/tests/area-edit.cjs` using the same credentials and browser dependencies as the casting test. It creates and edits one unbound area in the disposable database. The standalone restart check also verifies the nightly schedule after each stop.
+
+### Local appliance recovery exercise
+
+Use only a disposable, disconnected VM with a private data disk. Import synthetic Controller and Fleet saves. Check PostgreSQL fsync, full page writes and synchronous commit are all on. Record ordered row digests for both databases. Test a gateway draft, a confirmed firewall change, then an unconfirmed replacement. At each step commit a distinct Wi-Fi plan name and Fleet alert name, then hold another transaction open in each database changing both names again. Terminate the VM process without guest shutdown. On the next boot require PostgreSQL crash recovery, compare the committed names and all other fields, and verify the gateway state. Only the confirmed rule should remain after the interrupted trial. Repeat the comparison after a clean shutdown. A process kill inside Docker tests a different failure mode and is worth running separately.

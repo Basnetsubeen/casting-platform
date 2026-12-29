@@ -48,9 +48,9 @@ check(){
 docker exec -i "$gw" node --input-type=module - "$1" <<'JS'
 import http from "node:http";
 import assert from "node:assert/strict";
-function call(body) {
+function call(body, path = "/gateway") {
  return new Promise((resolve,reject)=>{
-  const r=http.request({socketPath:process.env.NETWORK_CONFIG_SOCKET_PATH,path:"/gateway",headers:{"content-type":"application/json"},method:body?"POST":"GET"},res=>{
+  const r=http.request({socketPath:process.env.NETWORK_CONFIG_SOCKET_PATH,path,headers:{"content-type":"application/json"},method:body?"POST":"GET"},res=>{
    let raw="";res.on("data",chunk=>raw+=chunk);
    res.on("end",()=>res.statusCode===200? resolve(JSON.parse(raw)):reject(Error(raw)));
   });r.on("error",reject);r.end(JSON.stringify(body))
@@ -59,6 +59,11 @@ function call(body) {
 const step=process.argv[2];
 let s=await call();
 assert(s.simulation);
+if(step==="draft") {
+  assert.equal((await call({nightly:true}, "/lines")).nightly, true);
+} else {
+  assert.equal((await call(undefined, "/lines")).nightly, true);
+}
 const savedRule={from:"port2",to:"port1",protocol:"tcp",port:8443,action:"drop",name:"Saved office block"};
 const run=async(action,plan)=>s=await call({actor:"test",action,base:s.base,plan,changeId:s.pending?.id});
 if(step==="draft"){

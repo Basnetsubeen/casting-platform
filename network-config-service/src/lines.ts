@@ -37,12 +37,17 @@ export class LineLog {
     return (this.saved ??= kept(this.o.file, (t) => JSON.parse(t) as Saved).catch(() => null).then((found) => (found?.lines ? found : { nightly: false, lines: {} })));
   }
   /** One at a time, because each goes through the same new file. */
-  private write() {
-    const job = this.writing.then(() => this.replace());
+  private write(nightly?: boolean) {
+    const job = this.writing.then(async () => {
+      const state = await this.state();
+      const next = nightly ?? state.nightly;
+      await keep(this.o.file, JSON.stringify({ ...state, nightly: next }));
+      // A failed save must not change the active schedule or leak into the next history flush.
+      state.nightly = next;
+    });
     this.writing = job.catch(() => {});
     return job;
   }
-  private async replace() { await keep(this.o.file, JSON.stringify(await this.state())); }
 
   /** Called every minute. */
   async record(config: PortsConfig) {
@@ -103,7 +108,7 @@ export class LineLog {
     line.tests = [...line.tests, result].slice(-TESTS);
     await this.write();
   }
-  async nightly(on: boolean) { (await this.state()).nightly = on; await this.write(); }
+  nightly(on: boolean) { return this.write(on); }
   async read(config: PortsConfig) {
     const s = await this.state();
     return { nightly: s.nightly, testing: this.testing, bucket: BUCKET, lines: config.ports.filter((p) => p.role === "WAN").map(({ portId }) => { const { day = [], months = {}, tests = [] } = s.lines[portId] ?? {}; return { id: portId, day, months, tests }; }) };

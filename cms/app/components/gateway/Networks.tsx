@@ -93,13 +93,11 @@ function AreaPick({ n, ready, areas, onSaved }: { n: Net; ready: boolean; areas?
   const mine = areas?.find((a) => a.bindings.some((b) => b.network === n.id));
   const move = async (to: string) => {
     if (!token) return;
-    const save = (a: Area, bindings: Area["bindings"]) => { const { id, passwordNow: _now, brand, ...rest } = a; return api(token, "/api/wifi/areas/" + id, { method: "PUT", body: { ...rest, bindings, brand: brand && { url: brand.url, fallback: brand.fallback } } }); };
-    const next = areas!.find((a) => a.id === to);
     setBusy(true); setNote("");
     try {
-      if (mine) await save(mine, mine.bindings.filter((b) => b.network !== n.id));
-      // Without this the network would be left in no area when the new one refuses it.
-      if (next) await save(next, [...next.bindings, { network: n.id, subnet: n.subnet }]).catch(async (e) => { if (mine) await save(mine, mine.bindings); throw e; });
+      await api(token, "/api/wifi/areas/reassign", {
+        method: "POST", body: { network: n.id, from: mine?.id ?? null, to: to || null },
+      });
       setNote("Saved.");
     } catch (e) { setNote((e as Error).message); }
     setBusy(false); onSaved();

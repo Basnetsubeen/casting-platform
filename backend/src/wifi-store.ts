@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AccessSettings } from "./room-wifi.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -101,6 +102,7 @@ export interface WifiStore {
   areas(): Promise<Area[]>;
   createArea(data: AreaInput & { secret: string }): Promise<Area>;
   updateArea(id: string, patch: Partial<AreaInput & { secret: string }>): Promise<Area>;
+  commitBindings(before: Area[], changes: Pick<Area, "id" | "bindings">[]): Promise<boolean>;
   deleteArea(id: string): Promise<void>;
   /** By name. */
   portals(): Promise<SignInPage[]>;
@@ -153,6 +155,12 @@ export class MemoryWifiStore implements WifiStore {
   async updateArea(id: string, patch: Partial<AreaInput & { secret: string }>) {
     this.areaRows = this.areaRows.map((a) => (a.id === id ? { ...a, ...patch } : a));
     return this.areaRows.find((a) => a.id === id)!;
+  }
+  async commitBindings(before: Area[], changes: Pick<Area, "id" | "bindings">[]) {
+    if (!isDeepStrictEqual([...this.areaRows].sort((a,b) => a.name.localeCompare(b.name)), before)) return false;
+    const byId = new Map(changes.map(a => [a.id, a.bindings]));
+    this.areaRows = this.areaRows.map(a => byId.has(a.id) ? { ...a, bindings: byId.get(a.id)! } : a);
+    return true;
   }
   async deleteArea(id: string) { this.areaRows = this.areaRows.filter((a) => a.id !== id); }
   async portals() { return [...this.portalRows].sort((a, b) => a.name.localeCompare(b.name)); }
@@ -460,6 +468,18 @@ export class PrismaWifiStore implements WifiStore {
   async updateArea(id: string, patch: Partial<AreaInput & { secret: string }>) {
     const old = toArea(await this.db.wifiArea.findUniqueOrThrow({ where: { id } }));
     return toArea(await this.db.wifiArea.update({ where: { id }, data: areaRow({ ...old, ...patch }) }));
+  }
+  async commitBindings(before: Area[], changes: Pick<Area, "id" | "bindings">[]) {
+    // Validate the snapshot under a short write lock. No gateway calls inside the transaction.
+    return this.db.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "WifiArea" IN SHARE ROW EXCLUSIVE MODE`;
+      const current = await tx.wifiArea.findMany({ orderBy: { name: "asc" } });
+      if (!isDeepStrictEqual(current.map(toArea), before)) return false;
+      for (const { id, bindings } of changes) {
+        await tx.wifiArea.update({ where: { id }, data: { bindings } });
+      }
+      return true;
+    });
   }
   async deleteArea(id: string) {
     await this.db.wifiArea.deleteMany({ where: { id } });

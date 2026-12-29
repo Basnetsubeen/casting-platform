@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
 import { areaBody, propertyConflict, clash, passwordNow, portalInput, promoBody, type Area, type AreaInput, type ChargeState } from "./areas.js";
 import { codesOnly, howItLinks, liveCodes } from "./links.js";
-import { readGuestNetworks } from "./portal-networks.js";
+import { readGuestNetworks, type GuestNetwork } from "./portal-networks.js";
 import { portalSettings } from "./portal-routes.js";
 import { DuplicateCodeError } from "./wifi-store.js";
 import { zodMessage } from "./zod-message.js";
@@ -21,12 +21,12 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
   const seen = ({ secret, brand, ...a }: Area) => ({ ...a, brand: brand && { url: brand.url, fallback: brand.fallback, hasKey: true }, passwordNow: passwordNow({ secret, password: a.password }, new Date()) });
 
   /** Why guests couldn't sign in with these settings, or null. Fills in the addresses of the chosen networks. */
-  async function problem(data: AreaInput, self?: Area): Promise<{ status: 400 | 409 | 502; message: string } | null> {
+  async function problem(data: AreaInput, self?: Area, proposed?: Area[], live?: GuestNetwork[]): Promise<{ status: 400 | 409 | 502; message: string } | null> {
     const bad = (message: string) => ({ status: 400 as const, message });
-    const others = (await app.wifi.areas()).filter((a) => a.id !== self?.id);
+    const others = (proposed ?? await app.wifi.areas()).filter((a) => a.id !== self?.id);
     if (others.some((a) => a.name.toLowerCase() === data.name.toLowerCase())) return { status: 409, message: "Another area already has that name" };
     if (data.bindings.some((b) => b.network)) {
-      const networks = await readGuestNetworks(networkConfigSocketPath).catch(() => null);
+      const networks = live ?? await readGuestNetworks(networkConfigSocketPath).catch(() => null);
       if (!networks) return { status: 502, message: "The network settings can't be read right now. Try again shortly." };
       for (const b of data.bindings) {
         const real = networks.find((n) => n.id === b.network);
@@ -68,6 +68,41 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
 
   // ---- Areas ----
   app.get("/api/wifi/areas", either, async () => (await app.wifi.areas()).map(seen));
+  // A network must never lose its portal halfway through a move, even on power loss.
+  app.post("/api/wifi/areas/reassign", it, async (req, reply) => {
+    const areaId = z.string().min(1).max(64).nullable();
+    const parsed = z.object({
+      network: z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/), from: areaId, to: areaId,
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    const { network, from, to } = parsed.data;
+    if (from === to) return reply.badRequest("Select a different area");
+    const before = await app.wifi.areas();
+    const owners = before.filter(a => a.bindings.some(b => b.network === network));
+    if (owners.length > 1 || (owners[0]?.id ?? null) !== from)
+      return reply.conflict("The service area changed. Refresh before moving this network.");
+    if (to && !before.some(a => a.id === to)) return reply.notFound("Area not found");
+    const networks = await readGuestNetworks(networkConfigSocketPath).catch(() => null);
+    if (!networks) return reply.badGateway("Network settings are unavailable");
+    const real = networks.find(n => n.id === network);
+    if (!real) return reply.conflict("This guest network is no longer available");
+    const proposed = structuredClone(before);
+    const changes = proposed.filter(a => a.id === from || a.id === to);
+    for (const a of changes) {
+      a.bindings = a.bindings.filter(b => b.network !== network);
+      if (a.id === to) a.bindings.push({ network, subnet: real.subnet });
+      const check = areaBody.shape.bindings.safeParse(a.bindings);
+      if (!check.success) return reply.badRequest(zodMessage(check.error));
+    }
+    for (const a of changes) {
+      const p = await problem(a, before.find(old => old.id === a.id), proposed, networks);
+      if (p) return refuse(reply, p);
+    }
+    if (!await app.wifi.commitBindings(before, changes))
+      return reply.conflict("Areas changed during the move. Refresh and try again.");
+    if (changes.some(a => a.kind === "PROPERTY")) app.reconciler.kick();
+    return { saved: true };
+  });
   app.post("/api/wifi/areas", it, async (req, reply) => {
     const parsed = areaBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));

@@ -65,7 +65,15 @@ export default function AreasPanel() {
 function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onClose, onSaved }: {
   token: string; area: Area | null; areas: Area[]; pages: SignInPage[]; plans: Plan[]; networks: GuestNetwork[] | null; currency: string; onClose: () => void; onSaved: () => Promise<void>;
 }) {
-  const [f, setF] = useState(() => { if (!area) return NEW; const { id: _id, passwordNow: _now, brand, ...rest } = area; return { ...rest, brand: brand && { url: brand.url, fallback: brand.fallback } }; });
+  const [f, setF] = useState(() => {
+    if (!area) return NEW;
+    // The read response includes creation time and live credentials. Only edit writable fields.
+    const { name, kind, bindings, portalId, methods, freePlanId, roomPlanIds, vip,
+      rememberDays, landingUrl, stayOnPage, password, brand } = area;
+    return { name, kind, bindings, portalId, methods, freePlanId, roomPlanIds, vip,
+      rememberDays, landingUrl, stayOnPage, password,
+      brand: brand && { url: brand.url, fallback: brand.fallback } };
+  });
   const [range, setRange] = useState(""), [now, setNow] = useState(area?.passwordNow ?? null), [note, setNote] = useState("");
   const set = (patch: Partial<typeof f>) => setF((v) => ({ ...v, ...patch }));
   const live = plans.filter((p) => p.active), options = live.map((p): [string, string] => [p.id, p.name + (p.priceCents ? ", " + money(p.priceCents, currency) : "")]);

@@ -47,9 +47,10 @@ export async function followNetworks(app: FastifyInstance, body: unknown): Promi
   if (!ports || !app.wifi) return;
   const areas = await app.wifi.areas();
   if (!areas.some((a) => a.bindings.some((b) => b.network))) return;
-  for (const next of rebind(areas, guestNetworksOf(ports))) {
-    if (JSON.stringify(next.bindings) !== JSON.stringify(areas.find((a) => a.id === next.id)!.bindings)) await app.wifi.updateArea(next.id, { bindings: next.bindings });
-  }
+  const changes = rebind(areas, guestNetworksOf(ports)).filter((next, i) =>
+    JSON.stringify(next.bindings) !== JSON.stringify(areas[i].bindings));
+  // A concurrent edit wins. The next gateway read will reconcile the latest bindings.
+  if (changes.length) await app.wifi.commitBindings(areas, changes);
 }
 
 type OldDesign = Binding & { access?: "terms" | "room" | "code"; networkName: string } & PortalDesign;

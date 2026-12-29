@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +16,18 @@ beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), "lines-")); now
 afterEach(() => rm(dir, { recursive: true }));
 
 describe("line history", () => {
+  it("keeps the last saved schedule on a disk error and serializes rapid changes", async () => {
+    const l = log();
+    await l.nightly(true);
+    const blocked = path.join(dir, "lines.json.new");
+    await mkdir(blocked);
+    await expect(l.nightly(false)).rejects.toThrow();
+    expect((await l.read(config)).nightly).toBe(true);
+    expect((await log().read(config)).nightly).toBe(true);
+    await rm(blocked, { recursive: true });
+    await Promise.all([l.nightly(false), l.nightly(true), l.nightly(false)]);
+    expect((await log().read(config)).nightly).toBe(false);
+  });
   it("adds up use by month, through a restart of the server and of this service", async () => {
     let l = log();
     await l.record(config); // the first reading only sets the start

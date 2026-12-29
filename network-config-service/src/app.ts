@@ -119,7 +119,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.post("/lines", async (req, reply) => {
       const parsed = z.union([z.strictObject({ test: z.string().max(20) }), z.strictObject({ nightly: z.boolean() })]).safeParse(req.body);
       if (!parsed.success) return reply.badRequest("Choose an internet line.");
-      if (simulation) return reply.conflict("The local simulator has no internet line to test.");
+      if (simulation && "test" in parsed.data) return reply.conflict("The local simulator has no internet line to test.");
       const c = await config();
       if ("nightly" in parsed.data) await lines.nightly(parsed.data.nightly);
       else {
