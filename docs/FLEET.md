@@ -504,3 +504,9 @@ Under **Security → Active sessions**, administrators can search and end staff 
 Remote console visits still use process-local routing. With multiple AWS replicas, keep the existing relay affinity requirements in mind. Shared PostgreSQL session checks do not move a live controller connection between workers.
 
 See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [origin checks](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) and [token rotation guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
+
+### Checking the local Fleet rollout
+
+Use [the active sessions page](http://localhost:3080/fleet#sessions) from the exact configured origin. On the Mac simulator installation, run `bash deployment/monitoring/check-local-fleet.sh` after two reporting cycles. This read-only check expects the local Docker Desktop context, the session migration and current reports from Perth, Sydney and the local controller. It exits unsuccessfully if any expected reporter is missing, stale or in the wrong network namespace.
+
+When replacing the local Fleet API, also recreate the Perth and Sydney simulator **workers** with the same Compose project, files and pinned images. Both use `network_mode: service:fleet-api`. A worker can appear running but still share the removed API container's network namespace. Keep the three databases and their volumes in place. A passing API health endpoint alone gives no assurance that each property is still connected.
