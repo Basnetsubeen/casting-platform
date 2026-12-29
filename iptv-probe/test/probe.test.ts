@@ -216,3 +216,16 @@ it("still scans background channels while watched sources keep requeueing",async
     vi.useRealTimers();
   }
 });
+
+it("releases pooled media buffers when the lineup shrinks or is removed",async()=>{
+  const p=new Prober({join:async(_g,_p,_a,_ms,emit)=>{emit(ts);}});
+  const sources=Array.from({length:8},(_,i)=>"udp://239.1.1."+(i+1)+":5000");
+  const pool=()=> (p as unknown as {buffers:Buffer[]}).buffers.reduce((total,b)=>total+b.byteLength,0);
+  p.setTargets({interfaceName:iface,sources});
+  await p.idle();
+  expect(pool()).toBe(8*8*1024*1024);
+  p.setTargets({interfaceName:iface,sources:sources.slice(0,1)});
+  await p.idle(); expect(pool()).toBe(8*1024*1024);
+  p.setTargets({interfaceName:iface,sources:[]});
+  await p.idle(); expect(pool()).toBe(0);
+});

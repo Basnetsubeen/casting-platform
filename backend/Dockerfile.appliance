@@ -19,7 +19,9 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN node --jitless /usr/local/lib/node_modules/npm/bin/npm-cli.js ci --no-audit --no-fund --ignore-scripts
+# Keep the migration CLI but leave compilers, test runners and npm downloads on the builder.
+RUN --mount=type=tmpfs,target=/root/.npm node --jitless /usr/local/lib/node_modules/npm/bin/npm-cli.js ci --no-audit --no-fund --ignore-scripts --omit=dev && \
+    test -x node_modules/.bin/prisma && test ! -d node_modules/typescript && test ! -d node_modules/vitest
 COPY --from=compiler /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=compiler /app/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x ./node_modules/@prisma/engines/
 COPY --from=compiler /app/node_modules/.prisma/client/libquery_engine-debian-openssl-3.0.x.so.node ./node_modules/@prisma/engines/

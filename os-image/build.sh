@@ -262,11 +262,12 @@ for svc in backend cms tv-landing casting-proxy; do
   recipe="$REPO_ROOT/$svc/Dockerfile"
   if [[ -f "$recipe.appliance" ]]; then recipe="$recipe.appliance"; fi
   docker build --platform linux/amd64 -f "$recipe" -t "$tag" "$REPO_ROOT/$svc"
-  docker save "$tag" -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
+  # Match the catalog packs. docker load detects gzip. The loader still verifies the exact ID.
+  docker save "$tag" | gzip -1 > "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
 done
 if [[ "${OS_LOCAL_POSTGRES:-0}" != 1 ]]; then docker pull --platform linux/amd64 postgres:16; fi
 test "$(docker image inspect postgres:16 --format '{{.Architecture}}')" = amd64
-docker save postgres:16 -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
+docker save postgres:16 | gzip -1 > "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
 
 stage="$LB_DIR/config/includes.chroot"
 # Verify exact image IDs, even when a subsequent release reuses an appliance tag.
@@ -491,8 +492,8 @@ echo "==> Running live-build"
 # NOTE: --hdd-size explicitly overrides live-build's default "auto" sizing
 # (`du -ms` of the built chroot content, see /usr/lib/live/build/binary_hdd).
 # Auto-sizing produced an image too small to actually boot successfully: the
-# app-stack Docker tarballs baked into includes.chroot (~2.6GB) need roughly
-# their own size again in free space at first boot, since `docker load`
+# app-stack Docker tarballs baked into includes.chroot require additional
+# room for their full uncompressed contents at first boot, since `docker load`
 # expands each tarball into Docker's own image store on top of the space the
 # tarball itself already occupies — auto-sizing doesn't account for this
 # runtime-only requirement, only for the static content size. Confirmed by an

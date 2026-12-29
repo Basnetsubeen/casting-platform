@@ -287,3 +287,11 @@ Run `python3 os-image/ab/capacity.py --disk-gb 64` for a read-only factory layou
 The standard layout reserves 6 GiB each for A, B and recovery plus 16 GiB of persistent state and 66 MiB of boot and alignment space. The initially empty B slot must fit the next update. Sparse raw files can occupy less space on the build machine. Extra physical space beyond the image does not automatically increase state capacity.
 
 For a pilot, measure CPU, memory, throughput, state growth and writes during casting, concurrent streams, WAN failover, backups and a full update. Include container layers, logs, recordings, uploaded media and temporary recovery space. Size local storage separately from the Fleet database and cloud dashboards. Keep recovery intact and verify both updates and rollback before changing slot sizes.
+
+### Controller footprint measurements
+
+The build stages the backend, console, casting proxy, guest TV and PostgreSQL archives with gzip level 1. They keep the existing .tar names. Docker detects compression during loading. The image ID checks and signed release workflow stay in place. On five cached amd64 images the raw archives totalled 1,421,686,272 bytes and the compressed copies totalled 555,577,259 bytes. Every image ID matched and every archive decompressed to the original bytes. These figures exclude the base OS, catalog services and site data.
+
+The appliance backend keeps the Prisma migration CLI as a production dependency. Its final image excludes development dependencies. The backend and casting proxy keep npm downloads on temporary build mounts. On the local builder the backend image went from 465,336,162 to 366,295,594 bytes and the casting proxy from 180,899,351 to 178,953,847 bytes. Both ran on an isolated network with a disposable PostgreSQL database. The backend applied 74 migrations offline. The native gateway and other host sockets were absent during that container test.
+
+Recheck these numbers on a new signed build before changing the partition geometry. Compressed archives reduce staging space. The running Docker store still needs expanded layers, and A/B update space and recovery must remain available. Measure actual resident memory and throughput on the intended server with active streams and an update in progress.
