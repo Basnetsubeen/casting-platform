@@ -8,6 +8,7 @@ import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
 import { prisma } from "../db.js";
 import { PrismaUserStore, ensureBootstrapAdmin } from "../users.js";
+import { registerSecond } from "./second-admin.js";
 import { registerSessions } from "./sessions.js";
 import { registerUserRoutes } from "../user-routes.js";
 import { mfaKey } from "../mfa.js";
@@ -47,6 +48,7 @@ const cache = process.env.FLEET_LOCAL_SOCKET_CACHE === "1"
   ? await localInventoryCache(app, secret)
   : await inventoryCache(app, process.env.FLEET_REDIS_URL, secret);
 registerFleet(app, prisma, trust, cache);
+registerSecond(app,prisma,key,origin);
 registerSite(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {

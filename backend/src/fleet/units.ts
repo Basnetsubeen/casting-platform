@@ -1,3 +1,4 @@
+import {ruleKeys} from "./equipment.js";
 import { checkTransfer, Refused, reviewField } from "./transfer.js";
 import { randomUUID } from "node:crypto";
 import type { FleetUnit, Prisma, PrismaClient } from "@prisma/client";
@@ -106,6 +107,10 @@ export function registerUnits(app: FastifyInstance, db: PrismaClient, manage: Ch
     if (people) throw new Refused(409, `${people} ${people === 1 ? "account is" : "accounts are"} limited to it. Change ${people === 1 ? "that account" : "those accounts"} first.`);
     if (await tx.fleetDevicePolicy.count({ where:{scope:id,enabled:true} }))
       throw new Refused(409, "Retire the device policy before removing the unit.");
+    const equipment={id:{in:ruleKeys(id)}};
+    if(await tx.fleetPolicy.count({where:{...equipment,settings:{path:["enabled"],equals:true}}}))
+      throw new Refused(409,"Retire equipment policies before removing the unit.");
+    await tx.fleetPolicy.deleteMany({where:equipment});
     await tx.fleetDevicePolicy.deleteMany({where:{scope:id}});
     await tx.fleetStandard.deleteMany({ where: { unitId: id } });
     await tx.fleetAlertRule.deleteMany({ where: { unitId: id } });

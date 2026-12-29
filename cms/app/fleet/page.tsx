@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import {JoinAdmin} from "./SecondAdmin";
+import { useCallback, useEffect, useState } from "react";
 import AuthGate from "../components/AuthGate";
 import AccountMenu from "../components/AccountMenu";
 import UsersPanel from "../components/UsersPanel";
@@ -56,8 +57,11 @@ function Console() {
 }
 
 export default function FleetPage() {
+  const [joining,join]=useState(false);
+  useEffect(()=>{const sync=()=>join(location.hash==="#join-admin");sync();window.addEventListener("hashchange",sync);return()=>window.removeEventListener("hashchange",sync)},[]);
   useEffect(() => { if (remote) leaveRemote(null); }, []);
   if (remote) return null;
+  if(joining)return <JoinAdmin/>;
   return (
     <AuthGate fleet>
       <Console />

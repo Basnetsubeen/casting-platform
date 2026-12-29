@@ -1,3 +1,6 @@
+import {MediaInsights} from "./MediaInsights";
+import {Equipment} from "./Equipment";
+import {SecondAdmin} from "./SecondAdmin";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, Database, Layers3, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { api } from "../lib/api";
@@ -38,7 +41,7 @@ type Review = {
   expires: string;
   created: string;
   task?: { state: string; outcome: string | null };
-  plan: { before: Settings | null; after: Settings | null };
+  plan: {change:{family?:string}; before: Settings | null; after: Settings | null };
 };
 type Result = {
   at: number;
@@ -77,14 +80,14 @@ const features = (v: Features) =>
     .filter((k) => v[k])
     .map((k) => services[k])
     .join(", ") || "All media off";
-const describe = (v: Settings | null) =>
+const describe = (v: (Settings&{text?:string}) | null) => v?.text??(
   !v
     ? "No policy"
     : v.enabled === false
       ? "Retired"
-      : features(v) + (v.maxOverdue != null ? " · up to " + v.maxOverdue + "% overdue" : "");
+      : features(v) + (v.maxOverdue != null ? " · up to " + v.maxOverdue + "% overdue" : ""));
 const names: Record<string, string> = {
-  baseline: "Device policy",
+  remedy:"Equipment action",equipment:"Equipment policy",baseline: "Device policy",
   hold: "Suspend remote support",
   align: "Correct iPad defaults",
 };
@@ -349,7 +352,7 @@ export function AdminCentre({
         </div>
       </header>
       <nav className={s.tabs} aria-label="Admin centre">
-        {["Overview", "Compliance", "Device policies", "Approvals"].map((t) => (
+        {["Overview", "Compliance", "Device policies","Equipment","Media insights","Administrators", "Approvals"].map((t) => (
           <button
             key={t}
             aria-pressed={t === tab}
@@ -368,6 +371,9 @@ export function AdminCentre({
       {!data && !error && <p>Reading Fleet reports…</p>}
       {data && (
         <>
+          {tab==="Media insights"&&token&&<MediaInsights token={token} revision={revision}/>}
+          {tab==="Equipment"&&token&&<Equipment token={token} places={places} revision={revision} ask={ask}/>}
+          {tab==="Administrators"&&token&&<SecondAdmin token={token} revision={revision} reload={()=>reload(n=>n+1)}/>}
           {tab === "Overview" && (
             <>
               <div className={s.overview}>
@@ -410,7 +416,7 @@ export function AdminCentre({
                 </div>
               </div>
               <div className={s.line}>
-                <h2>Hotel compliance</h2>
+                <h2>iPad compliance</h2>
                 <button onClick={() => inspect("all")}>
                   {data.enrolled} enrolled <ChevronRight size={16} />
                 </button>
@@ -624,7 +630,7 @@ export function AdminCentre({
               </div>
               {data.reviewers < 2 && (
                 <p className={s.warning}>
-                  A second active administrator with MFA is required. Requests can be saved and withdrawn. They
+                  A second active administrator with MFA is required. Open Administrators to start onboarding. Requests can be saved and withdrawn. They
                   expire after 30 minutes.
                 </p>
               )}
@@ -641,7 +647,7 @@ export function AdminCentre({
                     id: r.id,
                     title: v[0].toUpperCase() + v.slice(1) + " · " + names[r.kind],
                     detail:
-                      (r.kind === "baseline" ? place(r.target) : r.target) +
+                      ((r.plan.change.family? r.plan.change.family.toUpperCase()+" · ":"")+(r.kind === "baseline"||r.kind==="equipment" ? place(r.target) : r.target)) +
                       " · " +
                       (r.kind === "hold" ? holdText : describe(r.plan.before) + " → " + describe(r.plan.after)),
                     action: { decision: v },
@@ -651,7 +657,7 @@ export function AdminCentre({
                   <section className={s.card} key={r.id}>
                     <div className={s.line}>
                       <h3>
-                        {names[r.kind]} · {r.kind === "baseline" ? place(r.target) : r.target}
+                        {names[r.kind]} · {(r.plan.change.family? r.plan.change.family.toUpperCase()+" · ":"")+(r.kind === "baseline"||r.kind==="equipment" ? place(r.target) : r.target)}
                       </h3>
                       <b>{r.state}</b>
                     </div>

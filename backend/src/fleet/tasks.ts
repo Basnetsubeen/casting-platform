@@ -1,5 +1,6 @@
 import { expire, expireMany } from "./task-expiry.js";
 export { expire, expireMany } from "./task-expiry.js";
+import {managedEquipment} from "./equipment.js";
 import { managedDefaults, validAlignment } from "./admin-centre.js";
 import { registerRoutingBatches } from "./routing-batches.js";
 import { refusal } from "./routing.js";
@@ -88,6 +89,8 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         if (!d || hotel.managerDown) return "Device is no longer assigned or the device manager is offline.";
         if (payload.kind === "restart" && !["android-tv", "chromecast"].includes(d.platform))
           return "Restart unavailable for this platform.";
+        if (payload.kind==="restart"&&await managedEquipment(tx,hotel.units,d.kind))
+          return "Managed devices require independent review in Admin centre → Equipment.";
         target = (d.room ? "Room " + d.room : "Unassigned") + " · " + d.id;
       } else if (payload.kind === "policy") {
         if (await managedDefaults(tx, hotel.units))
@@ -137,7 +140,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     if (!candidate || candidate.state !== "queued") return reply.code(204).send();
     const job = await db.$transaction(async (tx) => {
       // Do not race a policy activation or a move between units at pickup.
-      if (candidate.kind === "alignment" || candidate.kind === "policy")
+      if (candidate.kind === "alignment" || candidate.kind === "policy" || candidate.kind === "restart")
         await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(813382561)`;
       const valid = await tx.$queryRaw<
         { id: string }[]
@@ -164,9 +167,15 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         where: { id: candidate.actorId },
         select: { role: true, active: true, fleetHotels: true, siteRights: true },
       });
+      let blockedRestart=false;
+      if(candidate.kind==="restart"){
+        const h=await tx.fleetHotel.findUniqueOrThrow({where:{id:hotelId},select:{units:true,inventory:true}});
+        const d=(h.inventory as ReturnType<typeof inventory>["inventory"])?.devices?.find(x=>x.id===(candidate.payload as {device:string}).device);
+        blockedRestart=!d||await managedEquipment(tx,h.units,d.kind);
+      }
       const blockedByPolicy = candidate.kind === "policy" && await managedDefaults(tx,
         (await tx.fleetHotel.findUniqueOrThrow({ where: { id: hotelId }, select: { units: true } })).units);
-      if (blockedByPolicy || (candidate.kind==="alignment" && !await validAlignment(tx,candidate))) {
+      if (blockedRestart || blockedByPolicy || (candidate.kind==="alignment" && !await validAlignment(tx,candidate))) {
         const cancelled = await tx.fleetTask.updateMany({where:{id:candidate.id,state:"queued"},
           data:{state:"cancelled",slot:null,finished:now(),outcome:"The reviewed policy, hotel or administrator changed."}});
         if(cancelled.count) await record(tx,"Alignment blocked",hotelId+" · "+candidate.id,409);

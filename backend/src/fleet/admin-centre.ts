@@ -7,6 +7,8 @@ import { factorVersion } from "./authority.js";
 import { hotelId } from "./access.js";
 import { policy } from "./commands.js";
 import { holdSupport } from "./containment.js";
+import {isDeepStrictEqual} from "node:util";
+import {Conflict,equipmentRule,remedy,query,equipmentReport,remedyPlan,policyPlan,saveRule} from "./equipment.js";
 import { expire } from "./task-expiry.js";
 import type { InventoryCache } from "./inventory-cache.js";
 
@@ -28,7 +30,7 @@ const reason = z
   .min(6)
   .max(240)
   .regex(/^[^\x00-\x1f]+$/);
-const request = z.discriminatedUnion("kind", [
+const request = z.discriminatedUnion("kind", [equipmentRule,remedy,
   z.strictObject({ kind: z.literal("baseline"), scope, revision, settings }),
   z.strictObject({
     kind: z.literal("align"),
@@ -245,9 +247,9 @@ async function summary(tx: Tx, query: z.infer<typeof filters>, now: number) {
   };
 }
 
-class Conflict extends Error {}
+
 const unavailable = "The hotel, policy or access changed. Refresh and review the latest evidence.";
-async function sitePlan(tx: Tx, change: Exclude<Change, { kind: "baseline" }>, now: Date) {
+async function sitePlan(tx: Tx, change: Extract<Change, { kind: "hold"|"align" }>, now: Date) {
   await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${change.site} FOR UPDATE`;
   const [h] = await tx.$queryRaw<
     {
@@ -296,6 +298,8 @@ async function sitePlan(tx: Tx, change: Exclude<Change, { kind: "baseline" }>, n
   return { before: actual.data, after: { ...media(rule), version: change.version } };
 }
 async function plan(tx: Tx, change: Change, now: Date) {
+  if(change.kind==="equipment")return policyPlan(tx,change);
+  if(change.kind==="remedy")return remedyPlan(tx,change,now);
   if (change.kind !== "baseline") return sitePlan(tx, change, now);
   if (change.scope !== "all" && !(await tx.fleetUnit.count({ where: { id: change.scope } })))
     throw new Conflict("Unit no longer exists.");
@@ -313,9 +317,7 @@ async function plan(tx: Tx, change: Change, now: Date) {
 }
 
 const payload = z.object({ change: request, before: z.unknown(), after: z.unknown() });
-const samePlan = (a: unknown, b: unknown) =>
-  JSON.stringify(a, ["tv", "cast", "radio", "version", "maxOverdue", "enabled"]) ===
-  JSON.stringify(b, ["tv", "cast", "radio", "version", "maxOverdue", "enabled"]);
+const samePlan = isDeepStrictEqual;
 async function audit(tx: Tx, username: string, action: string, id: string, target: string) {
   await tx.auditEvent.create({
     data: {
@@ -337,7 +339,7 @@ export async function validAlignment(
   const review = await tx.fleetReview.findUnique({ where: { taskId: job.id } });
   if (!review) return false;
   const { change, before, after } = payload.parse(review.plan);
-  if (change.kind !== "align" || review.state !== "approved" || change.site !== job.hotelId) return false;
+  if ((change.kind !== "align" && change.kind !== "remedy") || review.state !== "approved" || change.site !== job.hotelId) return false;
   await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${review.requesterId},${job.actorId}) ORDER BY id FOR SHARE`;
   const author = await tx.user.findUnique({ where: { id: review.requesterId } });
   const reviewer = await tx.user.findUnique({ where: { id: job.actorId } });
@@ -351,6 +353,10 @@ export async function validAlignment(
   )
     return false;
   try {
+    if(change.kind==="remedy"){
+      const p=await remedyPlan(tx,change,now);
+      return samePlan(p.before,before)&&samePlan(p.after,after)&&samePlan(job.payload,p.command);
+    }
     const current = await sitePlan(tx, change, now);
     const command = job.payload as { kind?: string; settings?: unknown };
     return (
@@ -368,6 +374,11 @@ export async function validAlignment(
 export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guard: Guard, cache?: InventoryCache) {
   const path = "/api/fleet/admin-centre",
     opts = { preHandler: guard };
+  app.get(path+"/equipment",opts,async(req,reply)=>{
+    const parsed=query.safeParse(req.query);
+    if(!parsed.success)return reply.badRequest("Check the device filters.");
+    return db.$transaction(tx=>equipmentReport(tx,parsed.data,Date.now()),{isolationLevel:"RepeatableRead"});
+  });
   app.get(path, opts, async (req, reply) => {
     const input = filters.safeParse(req.query);
     if (!input.success) return reply.badRequest("Check the hotel filters.");
@@ -441,8 +452,8 @@ export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guar
       return reply.badRequest("Describe the change in 6–240 characters and check the requested policy.");
     const { change, reason } = input.data;
     return mutate(req, reply, async (tx, actor, now) => {
-      const target = change.kind === "baseline" ? change.scope : change.site;
-      const openKey = change.kind + "/" + target;
+      const target = change.kind === "baseline" || change.kind==="equipment" ? change.scope : change.site;
+      const openKey = change.kind + "/" + ("family" in change?change.family+"/":"")+target;
       const old = await tx.fleetReview.findUnique({ where: { openKey } });
       if (old) {
         if (old.expires > now) throw new Conflict("A matching request is already awaiting review.");
@@ -491,7 +502,9 @@ export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guar
           throw new Conflict("Requester authority has changed.");
         const current = await plan(tx, change, now);
         if (!samePlan(before, current.before) || !samePlan(after, current.after)) throw new Conflict(unavailable);
-        if (change.kind === "baseline") {
+        if(change.kind==="equipment"){
+          await saveRule(tx,change,actor);
+        }else if (change.kind === "baseline") {
           const fields = {
             ...change.settings,
             revision: change.revision + 1,
@@ -506,7 +519,7 @@ export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guar
         } else if (change.kind === "hold") {
           await holdSupport(tx, change.site, now, "Administrator review " + id, actor.username);
         } else {
-          const current = await sitePlan(tx, change, now);
+          const remedyTask=change.kind==="remedy"?await remedyPlan(tx,change,now):undefined;
           await expire(tx, change.site);
           taskId = randomUUID();
           const job = await tx.fleetTask.createMany({
@@ -517,8 +530,8 @@ export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guar
                 actorId: actor.id,
                 actor: actor.username,
                 kind: "alignment",
-                target: "Reviewed iPad defaults",
-                payload: { kind: "policy", settings: current.after },
+                target: remedyTask?.after.text??"Reviewed iPad defaults",
+                payload: remedyTask?.command??{ kind: "policy", settings: current.after },
                 slot: change.site,
                 state: "queued",
                 expires: new Date(+now + 90_000),

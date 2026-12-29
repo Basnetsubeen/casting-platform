@@ -11,6 +11,7 @@ import { readUptime, searchUptime } from "./uptime.js";
 import { registerFleetTrends, saveUsage } from "./trends.js";
 import { detailJourneys, journeySearch, listJourneys } from "./journeys.js";
 import { readQuality, searchQuality } from "./quality.js";
+import { mediaInsights,mediaQuery } from "./media-insights.js";
 import { history,historySearch,saveHours } from "./history.js";
 import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
@@ -234,6 +235,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
     });
     if (!found) return reply.unauthorized();
   }
+  app.get("/api/fleet/media-insights",read,async(req,reply)=>{
+    const query=mediaQuery.safeParse(req.query);
+    if(!query.success)return reply.badRequest("Invalid media filters.");
+    return mediaInsights(db,req.account!,query.data);
+  });
   app.get("/api/fleet/guest-history",read,async(req,reply)=>{
     const query=historySearch.safeParse(req.query);
     if(!query.success)return reply.badRequest("Invalid guest history filters.");
