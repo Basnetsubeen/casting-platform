@@ -19,6 +19,8 @@ type Reading = {
   forecast?: { delay: number; risk: boolean } | null;
   preferred?: boolean;
   active: boolean;
+  /** Seconds until this recovered line can take new traffic again. */
+  stabilizing?: number;
   checked: number;
 };
 const WINDOW = 120, ENOUGH = 20, BETTER = 0.1;
@@ -89,6 +91,7 @@ export function matchesDefault(current: string, active: Pick<Link, "interfaceNam
 // Called inside the same serialization boundary as gateway changes and rollback.
 export class Uplinks {
   private fingerprint = "";
+  private instability = new Map<string, { drops:number[]; until:number }>();
   private validated = "";
   private applied = "";
   private steered: string | null = null;
@@ -119,6 +122,7 @@ export class Uplinks {
     private runner: CommandRunner,
     private probe: Probe = this.sampler.sample,
     private auditInterval = 2000,
+    private monotonic = () => performance.now(),
   ) {}
   close() {
     this.sampler.close();
@@ -192,6 +196,7 @@ export class Uplinks {
     if (this.fingerprint !== next) {
       this.state = [];
       this.seen.clear();
+      this.instability.clear();
       this.silent = 0;
       this.best = null;
       this.confirmations = 0;
@@ -220,7 +225,7 @@ export class Uplinks {
     }
     const ports = await this.ready(all);
     const seen = ports.length ? await this.probe(ports) : [], samples = all.map((p) => { const i = ports.findIndex((v) => v.portId === p.portId); return i < 0 ? ("down" as const) : seen[i]; });
-    const measured = all.map((p, i) => {
+    const measured: Reading[] = all.map((p, i) => {
       const old = this.state.find((x) => x.id === p.portId);
       const latency = typeof samples[i] === "number" ? samples[i] : null;
       // A speed test can delay probes. Give it four misses of grace, then
@@ -255,8 +260,32 @@ export class Uplinks {
       return { id: p.portId, healthy, successes, failures, latency, forecast: healthy && !failed ? forecast(s.samples, p.uplink!.maxMs) : null, jitter: q?.jitter ?? null, loss: q?.loss ?? null, score: q ? Math.round(q.score * 100) / 100 : null, checked: Date.now(), active: false };
     });
     const answering = ports.filter((p) => this.seen.get(p.portId)!.answers), within = ports.filter((p) => measured.find((r) => r.id === p.portId)!.healthy);
-    // A poor line is better than none.
-    const healthy = within.length ? within : answering;
+    // A third confirmed outage in a minute delays failback. Continue probing.
+    // Never delay withdrawal or withhold the last usable route.
+    const now = this.monotonic();
+    for (const r of measured) {
+      delete r.stabilizing;
+      const dropped = !r.healthy && this.state.some(old => old.id === r.id && old.healthy);
+      const history = this.instability.get(r.id) ?? { drops: [], until: 0 };
+      if (dropped) {
+        history.drops = [...history.drops.filter(t => now - t < 60000), now].slice(-3);
+        this.instability.set(r.id, history);
+        if (history.drops.length === 3) history.until = now + 15000;
+      }
+      if (history.until) {
+        if (!r.healthy || r.failures) history.until = now + 15000;
+        else if (now >= history.until) history.until = 0;
+      }
+    }
+    const stable = within.filter(p => !this.instability.get(p.portId)?.until);
+    if (stable.length) {
+      for (const r of measured) {
+        const until = this.instability.get(r.id)?.until;
+        if (until && r.healthy) r.stabilizing = Math.ceil((until - now) / 1000);
+      }
+    }
+    // Keep established flows on answering paths. Steer new flows to stable ones.
+    const healthy = stable.length ? stable : within.length ? within : answering;
     const tier = Math.min(...healthy.map((p) => p.uplink.tier));
     const active = healthy.filter((p) => p.uplink.tier === tier);
     const hops = active.flatMap((p) => [

@@ -60,3 +60,9 @@ it("reports failed or unreadable BFD and incomplete routing", () => {
   expect(status({ routing: "waiting" }).detail).toContain("routing incomplete");
   expect(status({ routing: "learned", routingPeers: [{ bfd: "up" }] }).state).toBe("up");
 });
+
+it("keeps a recovering WAN visible until it can serve new traffic",()=>{
+  const ports=["port1","port4"].map(portId=>({portId,role:"WAN",state:"up",uplink:{}}));
+  const links=ports.map(({portId},i)=>({id:portId,healthy:true,active:i===1,checked:now,stabilizing:i===0?12:undefined}));
+  expect(status({ports,config:{ports},uplinks:{links}})).toMatchObject({state:"warning",detail:expect.stringContaining("port1")});
+});

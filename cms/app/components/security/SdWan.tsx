@@ -36,13 +36,14 @@ export function InternetLines() {
   const { update } = useGateway();
   const wans = lines(plan!), p = wans.find((v) => v.portId === edit.key && v.uplink);
   return <>
-    <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks take a line out of use. Three good ones bring it back." : "Add a second internet port to get failover and line rules."}
+    <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks trigger failover. After three outages in a minute, a recovered line must stay stable for 15 seconds while another line is available." : "Add a second internet port to get failover and line rules."}
       action={<Link className="btn btn-sm" href="/network/interfaces">Edit ports</Link>}>
       <Table head={["Line", "Port", "State", "Delay", "Jitter", "Loss", "Calls", "Priority", "Share", "Limits"]} empty="No internet port yet. Set one under Interfaces and IPs.">
         {wans.map((v) => { const [tone, text] = lineState(live.current, live.stale, v.portId), link = live.current?.uplinks?.links.find((l) => l.id === v.portId); return <tr key={v.portId} onClick={v.uplink ? () => edit.open(v.portId) : undefined} style={v.uplink ? undefined : { cursor: "default" }}>
           <td>{v.uplink ? <Open onClick={() => edit.open(v.portId)}>{lineName(v)}</Open> : lineName(v)}</td><td>{portNumber(v.portId)}</td><td><span className={"status " + tone}>{text}</span></td>
           {[link?.latency, link?.jitter, link?.loss].map((n, i) => <td key={i} className="cx-num">{n != null && !live.stale ? Math.round(n * 10) / 10 + (i === 2 ? "%" : " ms") : "—"}</td>)}<td>{link?.score != null && !live.stale ? callWord(link.score) : "—"}
             {!live.stale && live.current && link && !live.current.uplinks?.error && live.current.sampledAt - link.checked <= 10000 && <>
+              {link.stabilizing && <div className="status status-degraded">Checking stability · {link.stabilizing}s</div>}
               {link.preferred && <div className="cx-hint">Selected for new calls</div>}
               {link.forecast && <div className={link.forecast.risk ? "status status-degraded" : "cx-hint"}>Rising to ~{link.forecast.delay} ms</div>}
             </>}</td><td>{v.uplink?.tier ?? "—"}</td><td>{v.uplink?.weight ?? "—"}</td><td>{[v.uplink?.maxMs && v.uplink.maxMs + " ms", v.uplink?.maxJitter && v.uplink.maxJitter + " ms jitter", v.uplink?.maxLoss && v.uplink.maxLoss + "% loss"].filter(Boolean).join(", ") || "—"}</td></tr>; })}

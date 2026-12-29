@@ -2,6 +2,7 @@ import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
 import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
 import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
+import { gateway as gatewayReading, gatewayStatus } from "./alerts/gateway.js";
 import { gatewaySample } from "./fleet/gateway.js";
 import { gatewayRequest } from "./network-config-client.js";
 import { hostService } from "./host-service.js";
@@ -427,7 +428,15 @@ const casting = async (id: string) => ((await answered(deviceManagerCall("GET", 
 const castCare = registerCastCare(app, prisma, {
   restart: (id) => restartDevice(id),
   test: async (id) => (await answered(deviceManagerCall("POST", `casting/test/${encodeURIComponent(id)}`, {}, "repair"))) as { ok: boolean; step: string | null },
-  empty: async (roomNumber) => {
+  networkHold: async () => {
+    const reading = gatewayReading.parse(await askGateway());
+    const status = gatewayStatus(reading, Date.now());
+    return status.state === "down" || status.state === "unknown"
+      ? "Automatic restart paused. " + status.detail : null;
+  },
+  empty: async (roomNumber, id) => {
+    const receiver = await casting(id);
+    if (!receiver || receiver.casting || receiver.room !== roomNumber) return false;
     const room = await prisma.room.findUnique({ where: { roomNumber }, include: { castSessions: { where: { status: "ACTIVE", expiresAt: { gt: new Date() } }, select: { id: true }, take: 1 } } });
     return !!room && !occupied(room) && !room.castSessions.length;
   },

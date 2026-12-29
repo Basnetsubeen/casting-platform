@@ -63,7 +63,7 @@ it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () =
   c.ports[5].qos!.upKbps = 0;
   expect(checkPlan(c).length).toBeGreaterThan(0);
 });
-function fixture() {
+function fixture(clock?:()=>number) {
   let table = "";
   let policy: string[] = [];
   const writes: string[] = [];
@@ -89,7 +89,7 @@ function fixture() {
   const manager = new Uplinks(
     runner,
     async (ports) => ports.map((p) => (failures.has(p.portId) ? null : 15)),
-    0,
+    0, clock,
   );
   const c = dual();
   const tick = async () => {
@@ -477,4 +477,33 @@ it("keeps the last usable WAN when its delay is rising", async () => {
   const { times, link } = answers(c, () => ({port1: delay, port4: "down"}));
   for (delay of [20,50,80]) await times(8);
   expect(link("port1")).toMatchObject({preferred:true, healthy:true, forecast:{risk:true}});
+});
+
+it("damps repeated WAN drops, protects fresh traffic and immediately uses the last usable line", async () => {
+  let now=0;
+  const { tick, failures, manager, c } = fixture(()=>now);
+  c.ports[3].uplink!.tier = 2;
+  expect(await tick()).toEqual(["port1"]);
+  const bounce = async () => {
+    failures.add("port1");
+    await tick();
+    expect(await tick()).toEqual(["port4"]);
+    failures.clear();
+    await tick(); await tick();
+    return tick();
+  };
+  for(let n=0;n<2;n++) expect(await bounce()).toEqual(["port1"]);
+  expect(await bounce()).toEqual(["port4"]);
+  expect(manager.snapshot().links[0]).toMatchObject({healthy:true,active:false,stabilizing:15});
+  now=14900;
+  expect(await tick()).toEqual(["port4"]);
+  failures.add("port4"); await tick();
+  expect(await tick()).toEqual(["port1"]);
+  expect(manager.snapshot().links[0].stabilizing).toBeUndefined();
+  failures.clear();await tick();await tick();
+  expect(await tick()).toEqual(["port4"]);
+  now=15001;
+  expect(await tick()).toEqual(["port1"]);
+  now=80000;
+  expect(await bounce()).toEqual(["port1"]);
 });

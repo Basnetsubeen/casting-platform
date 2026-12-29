@@ -141,7 +141,7 @@ function Casting() {
   const n = (s: string) => data?.cases.filter((c) => c.state === s).length ?? 0;
   return <><Said said={said} /><Panel title="Casting">
     <Act title="Repair a Chromecast that can’t cast" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/cast-care", { on }, on ? "Failed tests are now repaired where possible." : "Failed tests are only reported.")}
-      when="A casting test fails in an empty room." does="Restarts the Chromecast, waits four minutes and tests again. If it still fails, staff get a job and it waits under Review." limit="One restart in six hours for each device, 3 at a time, and never while a guest has the room."
+      when="A casting test fails in an empty room." does="Restarts the Chromecast, waits four minutes and tests again. If it still fails, staff get a job and it waits under Review." limit="One attempt per receiver in six hours and three per hotel in ten minutes. Paused during a WAN outage, missing gateway checks or an occupied room."
       state={<>{n("restarting")} being repaired, {n("staff")} waiting for staff.{tests?.on === false && <> Rooms aren’t tested by themselves yet. <Link href="/casting/quality">Choose the hours</Link></>}</>} />
   </Panel></>;
 }
@@ -156,14 +156,14 @@ function Rooms() {
   </Panel></>;
 }
 
-type Care = { on: boolean; guard: boolean; held: boolean; learned: number; sources: number; hidden: { id: string; number: number; name: string }[] };
+type Care = { on: boolean; guard: boolean; held: boolean; unverified?: number; learned: number; sources: number; hidden: { id: string; number: number; name: string }[] };
 function Television() {
   const { act, busy, version, said } = useAct(), data = usePoll<Care>("/api/admin/iptv/care?v=" + version, 30_000);
   const set = (change: Partial<Care>, done: string) => data && void act("PUT", "/api/admin/iptv/care", { on: data.on, guard: data.guard, ...change }, done);
   return <><Said said={said} /><Panel title="IPTV">
     <Act title="Take dead channels off the list" on={data?.on} busy={busy} onToggle={(on) => set({ on }, on ? "Dead channels now leave the guest list." : "Every channel is on the guest list.")}
-      when="A channel has had no picture for ten minutes, from its main source and its backup." does="Hides it from TVs, iPads and phones, and brings it back after five minutes with a picture." limit="30% of the channels. Above that the headend or the network has failed, so the list stays as it is."
-      state={data?.held ? <span className="status status-degraded">Too many channels are dark at once, so none are being hidden. Check the headend.</span> : data?.hidden.length ? `Hidden now: ${data.hidden.map((c) => `${c.number} ${c.name}`).join(", ")}` : "Nothing is hidden now."} />
+      when="Fresh checks confirm all sources have failed for ten minutes." does="Restores the channel after five minutes of verified reception." limit="Up to 30% of the lineup. The last TV or radio station stays visible."
+      state={data?.held ? <span className="status status-degraded">Lineup protected. Check the headend and backup feeds.</span> : data?.unverified ? <span className="status status-degraded">Waiting for fresh checks on {data.unverified} channels</span> : data?.hidden.length ? `Hidden now: ${data.hidden.map((c) => `${c.number} ${c.name}`).join(", ")}` : "Nothing is hidden now."} />
     <Act title="Accept only the hotel’s own TV signal" on={data?.guard} busy={busy} onToggle={(guard) => (!guard || confirm("Turn this on only while every channel shows the right picture. The device sending each channel now is remembered as yours.")) && set({ guard }, guard ? "Learning who sends each channel." : "Any sender is accepted.")}
       when="A second device sends a picture on one of your channels." does="Phones, Samsung and Android TVs keep playing the sender it knows, and you decide about the other one." limit="LG TVs that play the stream directly can’t be protected this way. A sender that forges the headend’s address isn’t noticed."
       state={data && `${data.learned} of ${data.sources} sources have a known sender.`} />

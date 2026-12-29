@@ -30,7 +30,7 @@ export const gateway = z.object({
   })) }),
   uplinks: z.object({
     links: z.array(z.object({
-      id: z.string(), healthy: z.boolean(), active: z.boolean(), checked: z.number().int(),
+      id: z.string(), healthy: z.boolean(), active: z.boolean(), stabilizing:z.number().int().positive().optional(), checked: z.number().int(),
     })),
     error: z.string().nullable().optional(),
   }).optional().catch(undefined),
@@ -117,6 +117,9 @@ function lineStatus(g: z.infer<typeof gateway>, now: number): Status {
     return {state:"down", observation, detail:"No healthy active WAN route. Check providers, probe targets and routing."};
   if (g.uplinks?.error)
     return {state:"warning", detail:routingError};
+  const recovering = healthy.filter(l => l.stabilizing).map(l => l.id);
+  if (recovering.length)
+    return {state:"warning", observation, detail:"Repeated WAN failures on " + recovering.join(", ") + ". Waiting for 15 seconds of stability before failback."};
   if (healthy.length < wan.length || wan.length === 1)
     return {state:"warning", observation, detail:"WAN redundancy reduced. Healthy links remaining " + healthy.length + ". Check each provider and cable."};
   return {state:"up", observation, detail:healthy.length + " WAN links healthy." + pending};
