@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import {ArrowUpRight as PortalArrow} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -93,7 +94,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
           <button type="button" className="btn" disabled={!range.trim()} onClick={() => { set({ bindings: [...f.bindings, { subnet: range.trim() }] }); setRange(""); }}>Add</button></div>
       </fieldset>
       <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">What guests see</legend><div className="form-grid">
-        <Pick label="Sign-in page" value={f.portalId ?? ""} none="Hotel page" options={pages.map((p) => [p.id, p.name])} onChange={(v) => set({ portalId: v || null })} hint={<Link href="/gateway/portals">Design pages</Link>} />
+        <Pick label="Sign-in page" value={f.portalId ?? ""} none="Hotel page" options={pages.map((p) => [p.id, p.name])} onChange={(v) => set({ portalId: v || null })} hint={<Link className="btn btn-sm pp-areas" href="/gateway/portals">Design pages <PortalArrow size={15}/></Link>} />
         <Pick label="After sign-in" value={f.stayOnPage ? "stay" : "open"} options={[["open", "Open a website"], ["stay", "Stay and show the plan and time left"]]} onChange={(v) => set({ stayOnPage: v === "stay" })} />
         {!f.stayOnPage && <Text label="Website to open" wide value={f.landingUrl ?? ""} placeholder="https://" onChange={(landingUrl) => set({ landingUrl })} hint="Leave empty to use the hotel’s website." />}
         <Tick label="Guests sign in on the brand’s own page" checked={!!f.brand} onChange={(on) => set({ brand: on ? { url: "", fallback: "free" } : null })} hint="For brands with one sign-in for all their hotels. Guests go there and come back signed in." />
@@ -134,7 +135,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
                   if (!confirm("Change the password now? Guests already online stay online.")) return;
                   try { setNow((await api<Area>(token, `/api/wifi/areas/${area.id}/password`, { method: "POST" })).passwordNow); void onSaved(); } catch (e) { setNote((e as Error).message); }
                 }}>Change it now</button>{note && <span role="alert">{note}</span>}</div>}
-              <p className="cx-hint span-2">To make codes that only work here, choose this area under <Link href="/gateway/codes">Access codes</Link>.</p>
+              <p className="cx-hint span-2">To make codes that only work here, choose this area under <Link className="btn btn-sm pp-areas" href="/gateway/codes">Access codes <PortalArrow size={15}/></Link>.</p>
             </>}
           </div>}
         </div>)}

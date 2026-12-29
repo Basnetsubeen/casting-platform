@@ -312,3 +312,39 @@ it("returns to working navigation if the hotel film silently stalls, then offers
   fireEvent(window, new Event("online"));
   expect(screen.getByText("Watch hotel film")).toBeTruthy();
 });
+
+it("reports a visible banner once after a second and excludes previews",async()=>{
+  vi.useFakeTimers();
+  const fetcher=vi.fn().mockResolvedValue({ok:true,status:204});
+  vi.stubGlobal("fetch",fetcher);
+  let notify:(items:any[])=>void;
+  vi.stubGlobal("IntersectionObserver",class {
+    constructor(cb:typeof notify){notify=cb}
+    observe(){}
+    disconnect(){}
+  });
+  localStorage.setItem("roomTvToken","example");
+  const sample={...home,announcements:[{id:"a",title:"Update",message:"Visit reception",updatedAt:new Date().toISOString(),isActive:true,priority:"NORMAL",startDate:null,endDate:null,backgroundColor:null,textColor:null}]};
+  const reports=()=>fetcher.mock.calls.filter(([url])=>String(url).includes("announcement-receipt"));
+  try {
+    window.history.replaceState({},"","/?preview=1");
+    view(sample);
+    expect(notify!).toBeUndefined();
+    cleanup();
+    window.history.replaceState({},"","/");
+    view(sample);
+    const el=document.querySelector(".tv-announcement")!;
+    Object.defineProperty(el,"getClientRects",{value:()=>[{}]});
+    const show=(ratio:number)=>notify([{target:el,isIntersecting:true,intersectionRatio:ratio}]);
+    show(0.2);
+    await act(async()=>vi.advanceTimersByTimeAsync(1200));
+    expect(reports()).toHaveLength(0);
+    show(1);
+    await act(async()=>vi.advanceTimersByTimeAsync(999));
+    expect(reports()).toHaveLength(0);
+    await act(async()=>vi.advanceTimersByTimeAsync(1));
+    show(1);
+    await act(async()=>vi.advanceTimersByTimeAsync(1200));
+    expect(reports()).toHaveLength(1);
+  }finally{localStorage.removeItem("roomTvToken")}
+});

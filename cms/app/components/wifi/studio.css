@@ -89,3 +89,35 @@
 .pp-templates .pp-look[data-layout="card"] { padding:6px 24%; grid-template-rows:1fr 34px; }
 
 .pp-cards .panel.panel { margin: 0; }
+
+/* The primary sign-in page also covers networks without an area. */
+.pp-routing,.pp-routing>div,.pp-routing strong,.pp-type,.pp-language,.pp-start h2{display:flex;align-items:center;gap:9px}
+.pp-routing{flex-wrap:wrap;margin:20px 0 14px}
+.pp-routing>div{flex-wrap:wrap;margin-right:auto;gap:8px 16px}
+.pp-routing strong,.pp-start h2{font-size:17px}
+.pp-routing span,.pp-start p,.pp-start small{color:var(--muted);font-size:13px}
+.pp-primary{margin:0 0 22px;list-style:none;padding:0;container-type:inline-size}
+.pp-primary .pp-feature.panel{margin:0;grid-template-columns:minmax(0,1.35fr) minmax(340px,1fr);border-radius:16px}
+.pp-feature .pp-look{min-height:255px;height:100%}
+.pp-feature .pp-scene b{font-size:clamp(20px,3.3cqw,40px);letter-spacing:-.03em}
+.pp-feature .pp-scene{padding:24px}
+.pp-feature .pp-form{padding:18px;gap:12px}
+.pp-feature .pp-form i:last-child{height:30px}
+.pp-feature .pp-look[data-layout="cover"] .pp-form{margin-right:5%;width:39%;border-radius:13px}
+.pp-feature .pp-look[data-layout="card"]{grid-template-rows:1fr 104px}
+.pp-feature .pp-about{align-content:center;padding:24px;gap:8px}
+.pp-feature .pp-about h2{font-size:21px}
+.pp-card .pp-about{min-width:0;overflow-wrap:anywhere}
+.pp-card .pp-open{min-width:0}
+.pp-open:focus-visible{outline:3px solid #129584;outline-offset:-4px}
+.pp-type{color:#06685e;font-size:12px;font-weight:650}
+.pp-bar .input{max-width:min(290px,100%)}
+.pp-start{margin:24px 0}
+.pp-start h2,.pp-start p{margin:0 0 8px}
+.pp-start>div{margin-top:15px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.pp-start button{display:grid;grid-template-columns:12px 1fr 18px;gap:6px 10px;align-items:center;border-radius:13px;border:1px solid var(--line);background:white;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:16px}
+.pp-start button span{width:12px;height:12px;border-radius:4px}
+.pp-start small{grid-column:2/-1;line-height:1.45}
+.pp-start button:hover,.pp-start button:focus-visible{border-color:#087b70;box-shadow:0 3px 12px #113f4214}
+.pp-start svg,.pp-routing svg:not(.btn-primary svg){color:#08776d}
+@container(max-width:700px){.pp-primary .pp-feature.panel{grid-template-columns:minmax(0,1fr)}.pp-feature .pp-look{min-height:200px}.pp-feature .pp-about{padding:16px}.pp-feature .pp-form{padding:12px}}

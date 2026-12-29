@@ -69,7 +69,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const bound = (s: { destinationList?: string; sites?: string[] }) => (s.destinationList ? " ip daddr " + list(s.destinationList) : s.sites ? " ip daddr @" + nameSet(s.sites) : "");
   const local = config.ports.find((p) => p.role === "MGMT")?.interfaceName;
 
-  const from = (f: { sources?: string[] }) => (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
+  const from = (f: { sourceList?: string; sources?: string[] }) => f.sourceList ? " ip saddr " + list(f.sourceList) : (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
   const behind = (address: string) =>
     inside.find((n) => {
       const { start, end } = range(n.subnet);

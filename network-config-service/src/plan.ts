@@ -186,6 +186,7 @@ const schema = z
             to: ip,
             off: z.boolean().optional(),
             targetNetwork: network.optional(),
+            sourceList: listName.optional(),
             toPort: z.number().int().min(1).max(65535),
             sources: z.array(z.union([ip, net])).min(1).max(32).optional(),
             wan: id.optional(),
@@ -219,7 +220,7 @@ const schema = z
       )
       .max(128),
     mappings: z
-      .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
+      .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sourceList: listName.optional(), sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
       .max(64)
       .optional(),
     nat: z.array(z.object({ name: label, from: network, wan: id, address: ip }).strict()).max(32).optional(),
@@ -553,12 +554,14 @@ export function checkPlan(c: PortsConfig): string[] {
       else if (guests && member.role !== "HOTSPOT") errors.push(zone.name + " · Keep guest networks in a separate zone");
     }
   }
-  const reachable = (r: { to: string; targetNetwork?: string; sources?: string[] }, fail: (msg: string) => void) => {
+  const reachable = (r: { to: string; targetNetwork?: string; sourceList?: string; sources?: string[] }, fail: (msg: string) => void) => {
     const n = numberOf(r.to);
     const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
     if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
     else if (r.targetNetwork && r.targetNetwork !== home.id) fail("Device is outside the selected network");
     else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
+    if (r.sourceList && !lists.has(r.sourceList)) fail("Unknown source address list " + r.sourceList);
+    if (r.sourceList && r.sources) fail("Choose either an address list or individual sources");
     const blocks = (r.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
     if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
       fail("Enter each allowed source once, as an address or a network");

@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import {roomTvFor} from "./guest-services/token.js";
+import {fromGuestWifi} from "./guest-network.js";
 import { requirePermission } from "./auth.js";
 import { zodMessage } from "./zod-message.js";
 
@@ -39,7 +41,38 @@ export function registerAnnouncements(app: FastifyInstance, db: PrismaClient, no
   app.get("/api/admin/announcements", { preHandler: requirePermission("content.manage") }, async (_,reply) => {
     reply.header("Cache-Control","no-store");
     const announcements = await db.announcement.findMany({orderBy:[{updatedAt:"desc"},{id:"asc"}]});
-    return {at:now(), announcements};
+    const reports = await db.$queryRaw<{id:string;version:Date;count:number;last:Date}[]>`
+      SELECT a.id, r.version, COUNT(*)::int AS count, MAX(r."displayedAt") AS last
+      FROM "AnnouncementReceipt" r JOIN "Announcement" a
+      ON r."announcementId"=a.id AND a."updatedAt"=r.version
+      GROUP BY a.id,r.version`;
+    const byId=new Map(reports.map(r=>[r.id,r]));
+    return {at:now(), announcements:announcements.map(a=>{
+      const row=byId.get(a.id);
+      return {...a,delivery:row && +row.version===+a.updatedAt ? {screens:row.count,last:row.last} : {screens:0,last:null}};
+    })};
+  });
+  app.post("/api/tv/announcement-receipt", {bodyLimit:1024}, async (req,reply)=>{
+    if(fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
+    const parsed=z.strictObject({id:z.string().min(1).max(100),version:instant}).safeParse(req.body);
+    if(!parsed.success) return reply.badRequest("Missing message or version");
+    const binding=await roomTvFor(db,req);
+    if(!binding) return reply.unauthorized("Enrol the TV first");
+    if(binding.tv.resetId || !binding.room.isActive) return reply.forbidden("Screen unavailable");
+    const {id,version}=parsed.data, at=now();
+    // Check the current revision, visibility and enrolment again at write time.
+    // A replay or expired message has no effect and reveals no campaign data.
+    await db.$executeRaw`
+      INSERT INTO "AnnouncementReceipt" ("announcementId","tvId","version","displayedAt")
+      SELECT a.id,t.id,a."updatedAt",${at} FROM "Announcement" a
+      CROSS JOIN "RoomTv" t JOIN "Room" r ON r.id=t."roomId"
+      WHERE t.id=${binding.tv.id} AND t."tokenHash"=${binding.tv.tokenHash}
+        AND t."resetId" IS NULL AND r."isActive"
+        AND a.id=${id} AND a."updatedAt"=${version} AND a."isActive"
+        AND (a."startDate" IS NULL OR a."startDate"<=${at})
+        AND (a."endDate" IS NULL OR a."endDate">${at})
+      ON CONFLICT DO NOTHING`;
+    return reply.code(204).send();
   });
   app.post("/api/announcements", { preHandler: requirePermission("content.manage") }, async (req,reply) => {
     const parsed = fields.strict().safeParse(req.body);

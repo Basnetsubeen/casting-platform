@@ -196,7 +196,20 @@ model MenuItemEntry {
   priceCents  Int?
 }
 
+model AnnouncementReceipt {
+  announcementId String
+  tvId           String
+  version        DateTime
+  displayedAt    DateTime @default(now())
+  announcement   Announcement @relation(fields:[announcementId], references:[id], onDelete:Cascade)
+  tv             RoomTv @relation(fields:[tvId], references:[id], onDelete:Cascade)
+
+  @@id([announcementId,version,tvId])
+  @@index([tvId])
+}
+
 model Announcement {
+  receipts        AnnouncementReceipt[]
   id              String    @id @default(cuid())
   title           String
   message         String
@@ -802,6 +815,7 @@ model RoomRequest {
 }
 
 model RoomTv {
+  receipts AnnouncementReceipt[]
   /// A single outstanding reset per screen. The nonce is never shown to staff.
   resetId          String?
   resetRequestedAt DateTime?

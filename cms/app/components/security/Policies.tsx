@@ -1,5 +1,6 @@
 "use client";
 
+import {SiteCapacity} from "./SiteCapacity";
 import {PolicyWindow,describeWindow} from "./PolicyWindow";
 import {ZoneBuilder} from "./ZoneBuilder";
 import { useState } from "react";
@@ -14,26 +15,6 @@ import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, 
 export type LiveSecurity = { capacity?: { used:number; limit:number } | null; policies: Record<string, { packets: number; bytes: number }> | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null; tunnels?: TunnelState[] | null };
 /** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
 export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
-
-function SiteCapacity({limit}:{limit?:number}) {
-  const [values,setValues] = useState([1500,700,700,4000,101,8]);
-  const [guests,tvs,receivers,iot,guestFlows,otherFlows]=values;
-  const devices = tvs+receivers+iot, sessions = guests*guestFlows + devices*otherFlows;
-  const minimum = Math.ceil(sessions/.75);
-  return <details className="cx-pad">
-    <summary style={{cursor:"pointer"}}><strong>Hotel capacity planner</strong> · {(guests+devices).toLocaleString()} devices · {sessions.toLocaleString()} estimated connections</summary>
-    <p className="cx-hint">Enter peak simultaneous devices and estimated connections per device. These estimates do not change firewall limits.</p>
-    <div className="form-grid">
-      {["Guest devices","IPTV screens","Casting receivers","IoT devices","Connections per guest device","Connections per other device"].map((label,i)=>
-        <label key={label}>{label}<input style={{display:"block",width:"100%"}} type="number" min={0} max={1000000} value={values[i]}
-          onChange={e=>{const v=Math.max(0,Math.min(1000000,Math.floor(Number(e.target.value))));setValues(old=>old.map((x,k)=>i===k?v:x))}} /></label>)}
-    </div>
-    <p role="status">Allow at least <strong>{minimum.toLocaleString()} entries per appliance</strong> for 25% free capacity.
-      {limit ? " Current firewall limit "+limit.toLocaleString()+(limit<minimum ? " is below this estimate." : " meets this estimate.") : " Check the limit on both appliances."}
-      {guests*guestFlows>262144 && " Guest demand exceeds one HA copy. Split the load before deployment."}</p>
-    <p className="cx-hint">Add headroom for bursts and recently closed sessions. This calculation does not rate bandwidth, video decoding or inspection throughput.</p>
-  </details>;
-}
 
 function ConnectionCapacity({live, simulation}:{live:LiveSecurity | null | undefined; simulation:boolean}) {
   const counters = live?.capacity;
@@ -141,9 +122,9 @@ function AddressLists() {
   const { plan, update, locked } = useGateway();
   const edit = useEditing<number>();
   const d = plan!, lists = d.addressLists ?? [], i = edit.key ?? -1, l = lists[i];
-  const users = (name: string) => !name ? [] : [...d.rules.flatMap((r, k) => r.sourceList === name || r.destinationList === name ? ["Policy “" + (r.name || k + 1) + "”"] : []), ...(d.steering ?? []).flatMap((r) => r.destinationList === name ? ["Line rule “" + r.name + "”"] : [])];
+  const users = (name: string) => !name ? [] : [...d.rules.flatMap((r, k) => r.sourceList === name || r.destinationList === name ? ["Policy “" + (r.name || k + 1) + "”"] : []), ...[...(d.forwards??[]),...(d.mappings??[])].flatMap(v=>v.sourceList===name?["VIP “"+v.name+"”"]:[]), ...(d.steering ?? []).flatMap((r) => r.destinationList === name ? ["Line rule “" + r.name + "”"] : [])];
   return <>
-    <Panel title="Your lists" note="Change a list once and every policy that uses it follows."
+    <Panel title="Your lists" note="Changes apply to every linked firewall policy, line rule and VIP. Review the affected paths before applying."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => edit.add((x) => { (x.addressLists ??= []).push({ name: "", entries: [] }); }, lists.length)}><Plus size={15} /> Add list</button>}>
       <Table head={["Name", "Addresses", "Used by"]} empty="No lists yet. Add one for your cameras, printers or payment provider.">
         {lists.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New list"}</Open></td><td className="mono" style={{ whiteSpace: "normal" }}>{v.entries.join(", ")}</td><td style={{ whiteSpace: "normal" }}>{users(v.name).join(", ") || <span className="muted">Nothing</span>}</td></tr>)}
@@ -151,7 +132,7 @@ function AddressLists() {
     </Panel>
     {l && <Editor title={l.name || "New list"} edit={edit} blocked={users(l.name)} onRemove={() => update((x) => { x.addressLists!.splice(i, 1); if (!x.addressLists!.length) delete x.addressLists; })}>
       <Text label="Name" wide value={l.name} placeholder="Cameras" hint="Letters, numbers, - and _." onChange={(v) => update((x) => {
-        for (const r of [...x.rules, ...(x.steering ?? [])] as { sourceList?: string; destinationList?: string }[]) for (const k of ["sourceList", "destinationList"] as const) if (l.name && r[k] === l.name) r[k] = v;
+        for (const r of [...x.rules, ...(x.forwards??[]), ...(x.mappings??[]), ...(x.steering ?? [])] as { sourceList?: string; destinationList?: string }[]) for (const k of ["sourceList", "destinationList"] as const) if (l.name && r[k] === l.name) r[k] = v;
         x.addressLists![i].name = v;
       })} />
       <List label="Addresses and networks" wide mono value={l.entries} placeholder="10.10.60.10, 10.10.60.16/28" onChange={(v) => update((x) => { x.addressLists![i].entries = v; })} />

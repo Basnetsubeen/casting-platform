@@ -80,3 +80,23 @@ it("enforces a Saturday overnight service exception and resumes the next policy 
    expect(checkPlan(c).length).toBeGreaterThan(0);
  }
 });
+it("updates both VIP paths from a named list and rejects ambiguous or missing sources",()=>{
+ const c=fixture();
+ c.addressLists=[{name:"Support",entries:["192.0.2.40"]}];
+ const {sources,...forward}=vip;
+ c.forwards=[{...forward,sourceList:"Support"}];
+ c.mappings=[{name:"Support2",wan:"port1",address:"198.51.100.7",to:"10.10.30.18",tcp:["9443"],sourceList:"Support"}];
+ expect(checkPlan(c)).toEqual([]);
+ for(const entry of ["192.0.2.40","203.0.113.0/24"]){
+   c.addressLists[0].entries=[entry];
+   const rules=generateNftablesRuleset(c,zones);
+   const protectedPaths=rules.split("\n").filter(l=>/10\.10\.30\.(15|18)\b/.test(l)&&/dnat to|ct status dnat accept/.test(l));
+   expect(protectedPaths).toHaveLength(4);
+   for(const line of protectedPaths) expect(line).toContain("ip saddr { "+entry+" }");
+ }
+ c.forwards[0].sources=sources;
+ expect(checkPlan(c).join()).toContain("either an address list");
+ delete c.forwards[0].sources;
+ c.addressLists=[];
+ expect(checkPlan(c).filter(e=>e.includes("Unknown source address list"))).toHaveLength(2);
+});

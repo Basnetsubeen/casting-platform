@@ -102,10 +102,10 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
     ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
     ...listed("one-to-one address", "one-to-one addresses", was.mappings, now.mappings, (m) => quoted(m.name), (m) => {
       const open = [...(m.tcp ?? []).map((p) => "TCP " + p), ...(m.udp ?? []).map((p) => "UDP " + p)];
-      return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
+      return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sourceList ? "only from list " + m.sourceList : m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
     }),
     ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
-    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "block " : "allow ") + (f.wan || "first line") + " " + (f.address || "all local addresses") + " " + f.protocol.toUpperCase() + " " + f.port + " → " + (f.targetNetwork ? named(f.targetNetwork) + " " : "") + f.to + ":" + f.toPort + (f.off ? "" : f.sources?.length ? ", only from " + list(f.sources) : ", open to the whole internet")),
+    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "block " : "allow ") + (f.wan || "first line") + " " + (f.address || "all local addresses") + " " + f.protocol.toUpperCase() + " " + f.port + " → " + (f.targetNetwork ? named(f.targetNetwork) + " " : "") + f.to + ":" + f.toPort + (f.off ? "" : f.sourceList ? ", only from list " + f.sourceList : f.sources?.length ? ", only from " + list(f.sources) : ", open to the whole internet")),
   );
   if (!same(now.vpn, was.vpn)) {
     if (!now.vpn) out.push("Turn the VPN off and remove every profile");

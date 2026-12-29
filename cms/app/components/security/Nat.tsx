@@ -1,12 +1,24 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import {ArrowUpRight, Plus } from "lucide-react";
 import { lineName, lines, nameOf, networksOf } from "../../lib/gateway";
 import { useGateway } from "../gateway/GatewayProvider";
-import { Editor, Tick, lineOptions, List, netOptions, Num, Open, Panel, Pick, Table, Text, useEditing, WithPlan } from "../gateway/kit";
+import Link from "next/link";
+import { Editor, listOptions, Tick, lineOptions, List, netOptions, Num, Open, Panel, Pick, Table, Text, useEditing, WithPlan } from "../gateway/kit";
 
 export default function Nat() {
   return <WithPlan>{() => <><Incoming /><OneToOne /><Outgoing /></>}</WithPlan>;
+}
+function AllowedSources({value,change}:{value:{sourceList?:string;sources?:string[]};change:(n:string)=>void}) {
+  const {plan}=useGateway();
+  const list=plan!.addressLists?.find(l=>l.name===value.sourceList);
+  return <div className="span-2">
+    <Pick label="Source address list" options={listOptions(plan!)} value={value.sourceList??""} none="Individual addresses" onChange={change}/>
+    {list && <p className="notice" style={{overflowWrap:"anywhere"}}>{list.entries.join(", ")}<br/>Changes to this list affect all linked rules after applying the gateway plan.</p>}
+    {value.sourceList && !list && <p role="alert">Choose an existing list before applying.</p>}
+    {value.sources?.length && !value.sourceList ? <p className="cx-hint">Choosing a list replaces these addresses.</p>:null}
+    <Link href="/security/addresses" className="btn btn-sm">Manage address lists <ArrowUpRight size={14}/></Link>
+  </div>;
 }
 function Incoming() {
   const { plan, update, locked } = useGateway();
@@ -19,7 +31,7 @@ function Incoming() {
       <Table head={["Name", "Outside", "Goes to", "Allowed from"]} empty="Nothing inside can be reached from the internet.">
         {list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New port forward"}</Open></td>
           <td>{v.address ? <span className="mono">{v.address}</span> : wans.length > 1 ? nameOf(d, v.wan ?? wans[0].portId) : "Internet"}, {v.protocol.toUpperCase()} {v.port}</td><td className="mono">{v.to}:{v.toPort}</td>
-          <td>{v.off ? <strong>Blocked</strong> : v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>)}
+          <td>{v.off ? <strong>Blocked</strong> : v.sourceList ? "List · "+v.sourceList : v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>)}
       </Table>
     </Panel>
     {f && <Editor title={f.name || "New port forward"} edit={edit} onRemove={() => update((x) => { x.forwards!.splice(i, 1); if (!x.forwards!.length) delete x.forwards; })}>
@@ -32,8 +44,9 @@ function Incoming() {
       <Text label="Device address" mono value={f.to} placeholder="10.10.60.10" hint="Reserve it under DHCP so it stays the same." onChange={(v) => set((x) => { x.to = v.trim(); })} />
       <Num label="Device port" value={f.toPort} min={1} max={65535} onChange={(v) => set((x) => { x.toPort = v; })} />
       <Text label="Another public address (optional)" wide mono value={f.address ?? ""} placeholder="All local addresses on this line" hint="From the block your provider gave you." onChange={(v) => set((x) => { if (v.trim()) x.address = v.trim(); else delete x.address; })} />
-      <List label="Allowed from" wide mono value={f.sources} placeholder="203.0.113.8" hint={f.sources?.length ? undefined : "Anyone on the internet can try this port. Add the addresses you connect from."} onChange={(v) => set((x) => { if (v.length) x.sources = v; else delete x.sources; })} />
-      <p role="status" className="span-2 cx-answer"><strong>{f.off?"Block":"Allow"}</strong> · {f.wan??wans[0]?.portId} · {f.address||"All local addresses"} · {f.protocol.toUpperCase()} {f.port} {f.off?"· All sources":"→ "+(f.to||"Choose device")+":"+f.toPort+" · "+(f.sources?.join(", ")||"Public access")}</p>
+      <AllowedSources value={f} change={name=>set(x=>{if(name){x.sourceList=name;delete x.sources}else{delete x.sourceList;x.off=true;}})}/>
+      {!f.sourceList && <List label="Allowed from" wide mono value={f.sources} placeholder="203.0.113.8" hint={f.sources?.length ? undefined : "Anyone on the internet can try this port. Add the addresses you connect from."} onChange={(v) => set((x) => { if (v.length) x.sources = v; else delete x.sources; })} />}
+      <p role="status" className="span-2 cx-answer"><strong>{f.off?"Block":"Allow"}</strong> · {f.wan??wans[0]?.portId} · {f.address||"All local addresses"} · {f.protocol.toUpperCase()} {f.port} {f.off?"· All sources":"→ "+(f.to||"Choose device")+":"+f.toPort+" · "+(f.sourceList || f.sources?.join(", ")||"Public access")}</p>
     </Editor>}
   </>;
 }
@@ -50,7 +63,7 @@ function OneToOne() {
         {list.map((v, k) => {
           const open = [...(v.tcp?.length ? ["TCP " + v.tcp.join(", ")] : []), ...(v.udp?.length ? ["UDP " + v.udp.join(", ")] : [])];
           return <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New address"}</Open></td><td>{v.address ? <span className="mono">{v.address}</span> : "Not set"}{fixed.length > 1 && ", " + nameOf(d, v.wan)}</td><td className="mono">{v.to}</td>
-            <td>{open.join("; ") || "Nothing"}</td><td>{!open.length ? "—" : v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>;
+            <td>{open.join("; ") || "Nothing"}</td><td>{!open.length ? "—" : v.sourceList ? "List · "+v.sourceList : v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>;
         })}
       </Table>
     </Panel>
@@ -61,7 +74,8 @@ function OneToOne() {
       <Text label="Device address" mono value={m.to} placeholder="10.10.60.10" hint="Reserve it under DHCP so it stays the same." onChange={(v) => set((x) => { x.to = v.trim(); })} />
       <List label="Open TCP ports" mono value={m.tcp} placeholder="443, 8000-8010" onChange={ports("tcp")} />
       <List label="Open UDP ports" mono value={m.udp} placeholder="5060" onChange={ports("udp")} />
-      <List label="Allowed from" wide mono value={m.sources} placeholder="203.0.113.8" hint={m.sources?.length || !(m.tcp || m.udp) ? "Leave the ports empty if the device only needs to go out with this address." : "Anyone on the internet can try these ports. Add the addresses that connect to it."} onChange={ports("sources")} />
+      <AllowedSources value={m} change={name=>set(x=>{if(name){x.sourceList=name;delete x.sources}else{delete x.sourceList;delete x.tcp; delete x.udp;}})}/>
+      {!m.sourceList && <List label="Allowed from" wide mono value={m.sources} placeholder="203.0.113.8" hint={m.sources?.length || !(m.tcp || m.udp) ? "Leave the ports empty if the device only needs to go out with this address." : "Anyone on the internet can try these ports. Add the addresses that connect to it."} onChange={ports("sources")} />}
     </Editor>}
   </>;
 }

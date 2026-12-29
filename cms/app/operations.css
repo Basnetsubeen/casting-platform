@@ -275,3 +275,6 @@
     .console .cx-section button, .console .cx-main .icon-btn { min-width: 44px; }
   }
 }
+
+.console a.btn.pp-areas{display:inline-flex;align-items:center;gap:7px;border:1px solid #92c9c2;background:white;border-radius:9px;color:#06645d;text-decoration:none;vertical-align:middle}
+.console a.btn.pp-areas:hover,.console a.btn.pp-areas:focus-visible{background:#ddf6ef;border-color:#08776d}

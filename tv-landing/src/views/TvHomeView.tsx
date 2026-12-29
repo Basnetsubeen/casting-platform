@@ -1,3 +1,4 @@
+import {useBannerReceipts} from "../guest/useBannerReceipts";
 import {getToken} from "../guest/roomTv";
 import {API_BASE} from "../utils/apiBase";
 import { mediaProgress } from "../utils/mediaProgress";
@@ -136,6 +137,7 @@ export function TvHomeView({
   const menusTile = home.tiles.find((t) => t.type === "menus");
   const logo = imageSrc(theme.logoUrl?.trim() || data.logoUrl);
   const showBrand = logo || !home.showWelcome || headline.trim() !== data.hotelName?.trim();
+  const bannerRef = useBannerReceipts(home.announcements,previewHour!=null);
   const alerted = home.announcements.length > 0;
   const media = video ? "film:" + video : image ? "photo:" + image : null;
   const source = theme.idleClock || !media ? (home.showClock ? "clock" : null) : media;
@@ -196,7 +198,7 @@ export function TvHomeView({
       </header>
 
       {home.announcements.length > 0 && (
-        <div className="tv-announcements" role="status">
+        <div ref={bannerRef} className="tv-announcements" role="status">
           {home.announcements.map((a) => (
             <p
               key={a.id}

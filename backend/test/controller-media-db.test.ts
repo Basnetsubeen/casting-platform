@@ -105,3 +105,38 @@ it("requires three distinct rooms at the same failed stage and clears older or i
   expect(sharedTestFailures([...two,device("g","3")],at)).toMatchObject([{step:"play",rooms:[{room:"1"},{room:"2"},{room:"3"}]}]);
   expect(sharedTestFailures(two.map(d=>device(d.id,d.room,"busy")),at)).toEqual([]);
 });
+
+it.skipIf(!url)("counts unique enrolled screens only for the displayed message revision", async()=>{
+  const db=localDatabase(),roomNumber=randomUUID().slice(0,8);
+  const {hashToken}=await import("../src/guest-services/token.js");
+  const token="c".repeat(64), title=randomUUID();
+  const {app,tokenFor}=await buildTestApp(a=>registerAnnouncements(a,db));
+  try{
+    const room=await db.room.create({data:{roomNumber,chromecastIp:"",pairingCode:"2233",pairingCodeUntil:new Date(),
+      tvs:{create:{label:"Display",tokenHash:hashToken(token)}}}});
+    const row=await db.announcement.create({data:{title,message:"First"}});
+    const headers=bearer((await tokenFor("CONTENT_EDITOR")).token);
+    const receipt=(version:Date,secret=token)=>app.inject({method:"POST",url:"/api/tv/announcement-receipt",
+      headers:{"x-room-tv":secret},payload:{id:row.id,version:version.toISOString()}});
+    const count=async()=> (await app.inject({url:"/api/admin/announcements",headers})).json().announcements.find((r:any)=>r.id===row.id).delivery.screens;
+    expect((await receipt(row.updatedAt,"")).statusCode).toBe(401);
+    await db.roomTv.updateMany({where:{roomId:room.id},data:{resetId:"waiting"}});
+    expect((await receipt(row.updatedAt)).statusCode).toBe(403);
+    await db.roomTv.updateMany({where:{roomId:room.id},data:{resetId:null}});
+    await Promise.all([receipt(row.updatedAt),receipt(row.updatedAt)]);
+    expect(await count()).toBe(1);
+    const next=await db.announcement.update({where:{id:row.id},data:{message:"Second"}});
+    await receipt(row.updatedAt);
+    expect(await count()).toBe(0);
+    await receipt(next.updatedAt);
+    expect(await count()).toBe(1);
+    const paused=await db.announcement.update({where:{id:row.id},data:{isActive:false}});
+    await receipt(paused.updatedAt);
+    expect(await count()).toBe(0);
+  }finally{
+    await app.close();
+    await db.announcement.deleteMany({where:{title}});
+    await db.room.deleteMany({where:{roomNumber}});
+    await db.$disconnect();
+  }
+});

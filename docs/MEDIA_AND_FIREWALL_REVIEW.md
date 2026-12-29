@@ -26,6 +26,16 @@ This review maps the supplied 78-page *Nonius TV+* presentation and the visible 
 3. Under NAT open Virtual IPs and choose the incoming WAN, public address, protocol, outside port, destination network or VLAN, internal address and port. Prefer a specific public IP and a narrow source list. A blank public IP matches local addresses on the chosen ingress. A blank source list allows any source if enabled. New port forwards start blocked. A blocked VIP drops the entire selected inbound service before translation, including packets for existing translations. It retains the address reservation. One-to-one NAT is managed separately.
 4. Review the generated configuration and firewall diff from the gateway draft. Validate management reachability and an independent recovery path. Test changes in the simulator before a maintenance window. Confirm only after testing permitted and denied paths. The existing apply workflow reverts an unconfirmed change after two minutes. Keep the controller and network service versions together. Older validators may reject the new fields.
 
+### Plan hotel capacity and reuse trusted addresses
+
+In [Firewall policies](http://localhost:3000/security/policies), expand **Hotel capacity planner**. Enter peak device counts, connections per device and a free capacity target. For example, 194,700 estimated connections require 259,600 entries per appliance at a 25% reserve. This is a sizing estimate. Changing inputs or pressing Reset leaves the deployed firewall untouched.
+
+Under [Address lists](http://localhost:3000/security/addresses) create a list of trusted source addresses. Select it on [NAT and port forwarding](http://localhost:3000/security/nat) for a VIP or a one-to-one mapping. The list supplies both the translation and forwarding rules. A list edit affects all linked paths on the next gateway apply. The editor lists dependencies and blocks deletion while referenced. Replacing a linked list with individual addresses blocks a VIP or clears the open ports on a one-to-one mapping. Verify the intended sources before reopening inbound access.
+
+### Assign a guest portal
+
+In [Sign-in pages](http://localhost:3000/gateway/portals), the large preview opens the default hotel design. Choose a template to prefill the new page dialog or duplicate an existing page. Creating a page does not assign it to a network. Use **Service areas** to choose where it appears. Search custom pages by page or area name.
+
 ### Schedule and verify firewall policies
 
 In [Firewall policies](http://localhost:3000/security/policies) add or edit a policy, select **Limit to weekly hours**, and choose the starting days. The day and clock are UTC. A Saturday 22:00–02:00 window starts Saturday night and stops before 02:00 Sunday. Enter a time in **Which policy decides?** to check both sides of the boundary before applying anything.
@@ -44,6 +54,8 @@ In [Announcements](http://localhost:3000/iptv/announcements) use a content edito
 
 Each occurrence is an independent record. Search the calendar to pause, resume, edit or remove a single occurrence. Refresh and reopen after a conflicting edit. The controller records the actor, action and outcome in its existing audit trail. Public responses, TV home content and the tablet feed all use the same start-inclusive, end-exclusive window. TV classes can disable announcements. Live means eligible for delivery. Online devices depend on their refresh cycle and offline devices can retain a previously fetched view.
 
+The calendar counts enrolled TVs reporting the current message revision. The TV app waits for at least half the banner to be in a foreground viewport for one second. Editor previews do not send receipts. The controller checks the TV token and active room, rejects pending resets, and records each TV once per revision. Editing, pausing or resuming starts a new revision. Deleting an announcement or TV deletes the corresponding receipts. Older clients, missing browser support and offline screens can leave gaps. These are application reports, without proof that a person read the message or that an external panel was powered on.
+
 ## Guide comparison
 
 | Pages | Available evidence in this project | Further acceptance work |
@@ -60,7 +72,7 @@ Each occurrence is an independent record. Search the calendar to pause, resume, 
 | 50–52, 59–63 | Dining, local library, playlists, video, music, pages and galleries | Exercise offline playback, purge/version consistency, cache capacity and accessible directory navigation |
 | 64–66 | Guest orders, staff requests, survey and room messaging interfaces | Verify POS posting, reversals, duplicate prevention and HotSOS delivery with partner test environments |
 | 67 | Films, playback tickets and position tracking | Validate DRM, content rights, purchases, refunds and PMS reconciliation before selling movies |
-| 68–76 | Scheduled TV announcements, repeating series, media galleries, property targeting and bulk content releases | Screen delivery, audited click-through attribution and private group albums with timed erasure need separate acceptance tests |
+| 68–76 | Scheduled TV announcements, repeating series, media galleries, property targeting and bulk content releases | Physical TV delivery, audited click-through attribution and private group albums with timed erasure need separate acceptance tests |
 | 77–78 | Vendor contacts and invitation | No product control to implement |
 
 ## Firewall video comparison
@@ -70,7 +82,7 @@ Each occurrence is an independent record. Search the calendar to pause, resume, 
 | 00:57 | Interface, parent port, VLAN ID, service, subnet, DHCP, zone selection | Verify per-interface management protocol restrictions and VRF separation independently |
 | 02:13 | Public address, WAN, source ranges, TCP/UDP translation, destination binding, blocked default and explicit service drop | FQDN-backed VIPs, dynamic VIP groups, hairpin and IPv6 behaviour need separate tests |
 | 03:29 | Signature categories, custom signatures and security events under `cms/app/components/security` | Establish signed feed provenance, false-positive rates, encrypted traffic limits and inspection throughput |
-| 05:23 | Interface and zone selection, concrete allow/block previews, rule order, named address lists, NAT, weekly UTC policies, time simulation and counters | Live zone references and unified VIP object references remain gaps |
+| 05:23 | Interface and zone selection, concrete allow/block previews, rule order, named address lists, Shared source lists on VIPs and one-to-one NAT, weekly UTC policies, time simulation and counters | Live zone references and unified VIP object references remain gaps |
 | 06:01 | Security rating, inspection settings, incidents and log export | Validate certificate lifecycle, per-rule inspection profiles, retention, tamper resistance and SIEM delivery |
 | 07:00 | Line selection and traffic controls | Measure fairness, packet loss, CPU and throughput under traffic shaping, inspection and HA together |
 

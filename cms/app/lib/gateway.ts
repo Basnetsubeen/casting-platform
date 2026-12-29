@@ -29,9 +29,9 @@ export type Port = NetSettings & {
 };
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
 export type Rule = Service & { name?: string; off?: boolean; window?: {days:number[]; start:number; end:number}; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
-export type Forward = { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; off?: boolean; targetNetwork?: string; sources?: string[]; wan?: string; address?: string };
+export type Forward = { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; off?: boolean; targetNetwork?: string; sourceList?: string; sources?: string[]; wan?: string; address?: string };
 /** One device with a public address of its own. */
-export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] };
+export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sourceList?: string; sources?: string[] };
 export type LineRule = Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean };
 export type Vpn = {
   port: number; subnet: string;

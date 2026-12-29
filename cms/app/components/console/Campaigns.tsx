@@ -7,7 +7,7 @@ import "./campaigns.css";
 import {usePoll} from "./bits";
 
 type Item = {
-  id:string; updatedAt:string; title:string; message:string; priority:string; isActive:boolean;
+  id:string; updatedAt:string; delivery?:{screens:number;last:string|null}; title:string; message:string; priority:string; isActive:boolean;
   startDate:string|null; endDate:string|null; backgroundColor:string|null; textColor:string|null;
 };
 const blank = {
@@ -97,7 +97,7 @@ export function Announcements({token}:{token:string}) {
     </Panel>
     {error && <p role="alert" className="notice notice-error">{error}</p>}
     {notice && <p role="status" className="notice">{notice}</p>}
-    <Panel title="Announcement calendar" note="Status reflects the controller clock. Live means available for display. Screen delivery is not confirmed.">
+    <Panel title="Announcement calendar" note="Live means available for display. Counts include enrolled TVs reporting this version on screen. They do not measure guest views.">
       <div className="cx-tools">
         <input className="input" type="search" aria-label="Search announcements" placeholder="Search title or message" value={search} onChange={e=>find(e.target.value)}/>
         <select className="input" aria-label="Announcement status" value={filter} onChange={e=>select(e.target.value)}>{["All","Live","Scheduled","Paused","Ended"].map(x=><option key={x}>{x}</option>)}</select>
@@ -115,6 +115,8 @@ export function Announcements({token}:{token:string}) {
               </div>
               <strong>{a.title}</strong>
               <div>{a.message}</div>
+              <div className="cx-hint">{!a.delivery?"Delivery unavailable":a.delivery.screens ?
+                a.delivery.screens+" TV"+(a.delivery.screens===1?"":"s")+" confirmed · Last "+stamp(a.delivery.last)+" UTC" : "No TV confirmations for this version"}</div>
             </div>
             <div className="campaign-time">
               <small>Display window · UTC</small>
