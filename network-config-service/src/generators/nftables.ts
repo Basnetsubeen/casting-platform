@@ -290,7 +290,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
           `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`,
         );
     }
-    for (const f of config.forwards ?? [])
+    for (const f of (config.forwards ?? []).filter((entry) => !entry.off))
       lines.push(
         `    iifname "${lineOf(f)}" oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${f.protocol} dport ${f.toPort} ct status dnat accept;`,
       );
@@ -352,13 +352,21 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("}");
   lines.push("");
   lines.push("table ip hotelgw_nat {");
+  // Block before Docker and DNAT, including packets for an existing translation.
+  const blocked = (config.forwards ?? []).filter((f) => f.off);
+  if (blocked.length) {
+    lines.push("  chain blocked_vips {", "    type filter hook prerouting priority -120; policy accept;");
+    for (const f of blocked)
+      lines.push(`    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"} ${f.protocol} dport ${f.port} counter drop;`);
+    lines.push("  }");
+  }
   if (config.forwards?.length || config.mappings?.length) {
     lines.push("  chain prerouting {");
     // Before Docker's own published ports, which use -100.
     lines.push("    type nat hook prerouting priority -110;");
     for (const m of config.mappings ?? [])
       for (const [protocol, ports] of opened(m)) lines.push(`    iifname "${lineOf(m)}" ip daddr ${m.address}${from(m)} ${protocol} dport ${ports} dnat to ${m.to};`);
-    for (const f of config.forwards ?? [])
+    for (const f of (config.forwards ?? []).filter((entry) => !entry.off))
       lines.push(
         `    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"}${from(f)} ${f.protocol} dport ${f.port} dnat to ${f.to}:${f.toPort};`,
       );

@@ -51,6 +51,7 @@ describe("security rating", () => {
     const f = { name: "Cameras", port: 8443 };
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [{ ...f, sources: ["203.0.113.4"] }] } }), "open")).toBe("good");
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [f] } }), "open")).toBe("part");
+    expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [{ ...f, off: true }] } }), "open")).toBe("good");
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [f] }, security: { ...good.security!, state: "off" } }), "open")).toBe("bad");
   });
   it("finds accounts nobody uses, but not ones made this week", () => {

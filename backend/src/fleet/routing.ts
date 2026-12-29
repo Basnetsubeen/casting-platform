@@ -175,6 +175,8 @@ export const routes = z.strictObject({
         protocol: z.enum(["tcp", "udp"]),
         port,
         to: address,
+        off: z.boolean().optional(),
+        targetNetwork: link.optional(),
         toPort: port,
         sources,
       }),

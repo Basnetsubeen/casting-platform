@@ -95,6 +95,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   });
   out.push(
     ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
+    ...listed("security zone", "security zones", was.securityZones, now.securityZones, (z) => quoted(z.name), (z) => ": " + list(z.members.map((id) => named(id)))),
     ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r))),
     ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list(l.entries)),
     ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
@@ -103,7 +104,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
     }),
     ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
-    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + f.protocol.toUpperCase() + " " + f.port + " → " + f.to + ":" + f.toPort + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet")),
+    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "block " : "allow ") + (f.wan || "first line") + " " + (f.address || "all local addresses") + " " + f.protocol.toUpperCase() + " " + f.port + " → " + (f.targetNetwork ? named(f.targetNetwork) + " " : "") + f.to + ":" + f.toPort + (f.off ? "" : f.sources?.length ? ", only from " + list(f.sources) : ", open to the whole internet")),
   );
   if (!same(now.vpn, was.vpn)) {
     if (!now.vpn) out.push("Turn the VPN off and remove every profile");

@@ -6,7 +6,7 @@ import { requirePermission } from "./auth.js";
 import { policyUse, type LiveHits, type Use } from "./policy-use.js";
 
 export type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
-type Open = { name: string; sources?: string[]; tcp?: string[]; udp?: string[] };
+type Open = { off?: boolean; name: string; sources?: string[]; tcp?: string[]; udp?: string[] };
 export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[] }[] };
 export type Hits = Record<number, { packets: number }>;
 /** What would put it right. Neither ever opens more than is open now. */
@@ -82,7 +82,7 @@ export function rate(i: RatingInput) {
   add(a, "habits", 3, "Device behaviour", "/security/behaviour", "Let the gateway learn what hotel devices usually do, so it can report what doesn’t fit.", !s ? unread : p!.habits ? ["good", "Learning and watching"] : off);
 
   a = "Firewall";
-  const inward = i.plan ? [...(i.plan.forwards ?? []), ...(i.plan.mappings ?? []).filter((m) => m.tcp || m.udp)] : [], open = inward.filter((f) => !f.sources?.length), guarded = on && p!.threats === "block";
+  const inward = i.plan ? [...(i.plan.forwards ?? []).filter((f) => !f.off), ...(i.plan.mappings ?? []).filter((m) => m.tcp || m.udp)] : [], open = inward.filter((f) => !f.sources?.length), guarded = on && p!.threats === "block";
   add(a, "open", 9, "Open from the internet", "/security/nat", "Limit each port forward to the addresses that need it, or use the VPN instead.", !i.plan ? unread : !inward.length ? ["good", "Nothing"] : !open.length ? ["good", "Only for addresses you chose"] : [guarded ? "part" : "bad", `${many(open.length, "service")} open to anyone${guarded ? ", with threats blocked" : ""}`]);
   add(a, "firewall", 9, "This server’s own firewall", "/security/attacks", "Restore the firewall by restarting the server. Ask who changed it.", i.firewall === "unknown" ? ["unknown", "Not measured on this server"] : i.firewall === "drop" ? ["good", "Blocks everything that isn’t needed"] : ["bad", "Changed by something else"]);
   const review = i.plan ? reviewPolicies(i.plan, i.hits, i.uses) : [], of = (...k: Review["kind"][]) => review.filter((r) => k.includes(r.kind)).length;

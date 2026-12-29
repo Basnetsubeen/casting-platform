@@ -175,6 +175,7 @@ const schema = z
           .strict(),
       )
       .max(64),
+    securityZones: z.array(z.strictObject({ name: label, members: z.array(network).min(1).max(128) })).max(64).optional(),
     forwards: z
       .array(
         z
@@ -183,6 +184,8 @@ const schema = z
             protocol: z.enum(["tcp", "udp"]),
             port: z.number().int().min(1).max(65535),
             to: ip,
+            off: z.boolean().optional(),
+            targetNetwork: network.optional(),
             toPort: z.number().int().min(1).max(65535),
             sources: z.array(z.union([ip, net])).min(1).max(32).optional(),
             wan: id.optional(),
@@ -534,10 +537,21 @@ export function checkPlan(c: PortsConfig): string[] {
   }
   const { forwards = [], mappings = [], nat = [], steering = [], vpn } = parsed.data;
   /** The device inside, and who may reach it. */
-  const reachable = (r: { to: string; sources?: string[] }, fail: (msg: string) => void) => {
+  for (const zone of parsed.data.securityZones ?? []) {
+    once("security zone " + zone.name.toLowerCase());
+    const guests = zone.members.some((id) => find(id)?.role === "HOTSPOT");
+    for (const id of zone.members) {
+      once("zone member " + id);
+      const member = find(id);
+      if (!member) errors.push(zone.name + " · Unknown inside network " + id);
+      else if (guests && member.role !== "HOTSPOT") errors.push(zone.name + " · Keep guest networks in a separate zone");
+    }
+  }
+  const reachable = (r: { to: string; targetNetwork?: string; sources?: string[] }, fail: (msg: string) => void) => {
     const n = numberOf(r.to);
     const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
     if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
+    else if (r.targetNetwork && r.targetNetwork !== home.id) fail("Device is outside the selected network");
     else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
     const blocks = (r.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
     if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
@@ -546,6 +560,13 @@ export function checkPlan(c: PortsConfig): string[] {
   for (const [i, f] of forwards.entries()) {
     const fail = (msg: string) => errors.push("Port forward " + (i + 1) + " · " + msg);
     const wan = wanOf(f.wan);
+    if (forwards.slice(0, i).some((p) => wanOf(p.wan)?.portId === wan?.portId &&
+        p.protocol === f.protocol && p.port === f.port && !!p.address !== !!f.address))
+      fail("A line-wide port conflicts with a specific VIP on the same line");
+    if (!f.address && mappings.some((m) => m.wan === wan?.portId && m[f.protocol]?.some((p) => {
+      const [a,b=a] = p.split("-").map(Number);
+      return a <= f.port && f.port <= b;
+    }))) fail("A line-wide port conflicts with a one-to-one service. Choose a specific public address");
     once("outside port " + [f.address ?? "", f.wan ?? wans[0]?.portId, f.protocol, f.port].filter(Boolean).join(" "));
     if (!wan) fail("Choose an internet line");
     const own = !f.address || f.address === wan?.staticWan?.address.split("/")[0];

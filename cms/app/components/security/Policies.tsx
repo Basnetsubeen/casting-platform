@@ -1,5 +1,6 @@
 "use client";
 
+import {ZoneBuilder} from "./ZoneBuilder";
 import { useState } from "react";
 import { usePoll } from "../console/bits";
 import { useRating } from "./Rating";
@@ -92,6 +93,7 @@ function PolicyList() {
   const move = (k: number, by: number) => update((x) => { const [v] = x.rules.splice(k, 1); x.rules.splice(k + by, 0, v); });
   const open = networksOf(d).filter((n) => n.internet), shut = networksOf(d).filter((n) => !n.internet && n.role !== "PMS");
   return <>
+    <ZoneBuilder />
     <Panel title="Your policies" note="Checked from top to bottom. The first match decides."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !inside.length} onClick={() => edit.add((x) => { x.rules.push({ from: networksOf(x)[0].id, to: lines(x)[0]?.portId ?? "", protocol: "any", action: "drop" }); }, d.rules.length)}><Plus size={15} /> Add policy</button>}>
       <ConnectionCapacity live={live} simulation={state!.simulation} />

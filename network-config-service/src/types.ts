@@ -92,10 +92,11 @@ export interface PortsConfig {
   dynamic?: import("./live-routing.js").Routing;
   routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
   /** Opened on an internet port, or on one of its extra addresses, and sent to one device inside. */
-  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string }[];
+  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; off?: boolean; targetNetwork?: string; sources?: string[]; wan?: string; address?: string }[];
   /** One device with a public address of its own, both ways. Only the ports listed answer from outside. */
   mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] }[];
   /** First match wins. Networks are named by interface: port4 or vlan120. */
+  securityZones?: { name: string; members: string[] }[];
   rules?: (Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */
   nat?: { name: string; from: string; wan: string; address: string }[];

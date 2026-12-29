@@ -45,7 +45,7 @@ describe("what the review says", () => {
     expect(after((d) => { d.rules![0].off = true; d.rules!.pop(); }, from)).toEqual(["Change policy “Office web”: off", "Remove policy 2"]);
     const f = { name: "Cameras", protocol: "tcp" as const, port: 8443, to: "10.10.40.50", toPort: 443 };
     expect(after((d) => { d.forwards = [f, { ...f, name: "Doors", port: 8444, sources: ["192.0.2.0/24"] }]; }))
-      .toEqual(["Add port forward “Cameras”: TCP 8443 → 10.10.40.50:443, open to the whole internet", "Add port forward “Doors”: TCP 8444 → 10.10.40.50:443, only from 192.0.2.0/24"]);
+      .toEqual(["Add port forward “Cameras”: allow first line all local addresses TCP 8443 → 10.10.40.50:443, open to the whole internet", "Add port forward “Doors”: allow first line all local addresses TCP 8444 → 10.10.40.50:443, only from 192.0.2.0/24"]);
     expect(after((d) => { d.routes = [{ portId: "port5", destination: "10.99.0.0/24", gateway: "10.10.40.2", metric: 100 }]; d.nat = [{ name: "Office", from: "port5", wan: "port1", address: "192.0.2.9" }]; d.addressLists = [{ name: "Cards", entries: ["192.0.2.1"] }]; d.steering = [{ name: "TV out", from: "vlan30", wan: "port1", only: true }]; }))
       .toEqual(["Add route 10.99.0.0/24 through 10.10.40.2", "Add address list “Cards”: 192.0.2.1", "Add source address “Office”: Staff network leaves as 192.0.2.9", "Add line rule “TV out”: TV network 30 uses Internet (port 1) only"]);
   });
