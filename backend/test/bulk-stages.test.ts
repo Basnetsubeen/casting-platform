@@ -171,3 +171,62 @@ it.skipIf(!url)("sends the rest once when two administrators continue together",
     expect(both.map((r) => r.statusCode).sort()).toEqual([202, 409]);
     expect(await sent(id)).toEqual(ids);
   }));
+
+it.skipIf(!url)("holds a healthy pilot until every enrolled screen has the exact landing revision", () =>
+  setup(async ({ db, ids, post, get, settle, sent }) => {
+    const landing = { title: "Welcome", subtitle: "", color: "#123456", font: "modern", shape: "pill",
+      clock: true, weather: true, art: "skyline" };
+    const result = await post("/preview", { title: "Screen pilot", changes: { landing },
+      targets: ids.map(id => ({ id, rooms: null })) });
+    expect(result.statusCode).toBe(200);
+    const { id, plan } = result.json();
+    const hotelId = ids[0], before = plan.hotels.find((h: {id:string}) => h.id === hotelId).rooms[0];
+    expect((await post("/submit/" + id, { confirmed: true, first: [hotelId] })).statusCode).toBe(202);
+    await settle(id);
+    const task = await db.fleetTask.findFirstOrThrow({where:{batchId:id}});
+    const current = { ...before, landingId: task.id, revision: 1 };
+    const counts = { ref: before.ref, total: 2, confirmed: 2, offline: 0, resetting: 0, revision: 1 };
+    const update = async (changes = {}, captured = new Date()) => db.fleetHotel.update({
+      where: {id:hotelId}, data:{ received:new Date(), captured, inventory:{configuration:{
+        publishing:[current], channels:[], displays:[{...counts,...changes}],
+      }}},
+    });
+    const details = "/history/" + id + "/displays/" + hotelId;
+    const release = () => post("/continue/" + id, {confirmed:true});
+    expect((await release()).statusCode).toBe(409);
+    for (const [changes, reason] of [
+      [{ total:0, confirmed:0 }, "No enrolled TV"], [{ revision:2 }, "Waiting for screen report"],
+      [{ confirmed:1, offline:1 }, "TV offline"], [{confirmed:1, resetting:1}, "Checkout reset pending"],
+      [{ confirmed:1 }, "Waiting for TV home"],
+    ] as const) {
+      await update(changes);
+      expect((await get(details)).blocked[0]).toMatchObject({room:"101",reason});
+      expect((await release()).statusCode).toBe(409);
+    }
+    await update({}, minutes(10));
+    expect((await release()).statusCode).toBe(409);
+    await update();
+    expect((await get(details))).toMatchObject({ready:1, confirmed:2, blocked:[]});
+    expect((await get("/history/" + id + "/results")).hold).toBeNull();
+    // A healthy result already loaded in a browser cannot release a now-failing site.
+    await update({ confirmed:1, offline:1 });
+    expect((await release()).statusCode).toBe(409);
+    expect(await sent(id)).toEqual([hotelId]);
+    await update();
+    expect((await release()).statusCode).toBe(202);
+    expect(await sent(id)).toEqual(ids);
+
+    const undo = await post("/rollback/" + id, {hotels:[hotelId]});
+    expect(undo.statusCode).toBe(200);
+    const restore = undo.json().id;
+    expect((await post("/submit/" + restore, {confirmed:true})).statusCode).toBe(202);
+    await settle(restore);
+    const restored = "/history/" + restore + "/displays/" + hotelId;
+    expect((await get(restored)).ready).toBe(0);
+    current.landingId = null;
+    current.revision = 2;
+    await update();
+    expect((await get(restored)).ready).toBe(0);
+    await update({revision:2});
+    expect((await get(restored)).ready).toBe(1);
+  }));

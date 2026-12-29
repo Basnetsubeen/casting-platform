@@ -15,6 +15,7 @@ import { StandardsClient } from "./standards-client.js";
 import { UpdateClient } from "./update-client.js";
 import type { StandardSettings } from "./standards.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
+import { displayReport } from "../tv/delivery.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import { runSite } from "./delegate.js";
@@ -267,7 +268,7 @@ export function startReporter(
   let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
+    includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -287,6 +288,10 @@ export function startReporter(
           select: {
             id: true,
             publication: true,
+            tvs: enabled && includeDisplays ? {
+              where: { tokenHash: { not: null } },
+              select: { lastSeen: true, resetId: true, pairedAt: true, landingRoomId: true, landingRevision: true, landingSeenAt: true },
+            } : false,
             roomNumber: true,
             isActive: true,
             tablet: { select: { lastSeen: true } },
@@ -358,6 +363,7 @@ export function startReporter(
                   app.log.warn("Wi-Fi configuration unavailable for fleet publishing.");
                   return undefined;
                 }),
+                ...(includeDisplays ? { displays: displayReport(rooms, Date.now()) } : {}),
                 publishing: rooms.filter((r) => r.isActive).map(mark),
                 channels: await db.iptvChannel.findMany({
                   orderBy: { number: "asc" },
@@ -394,7 +400,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeDisplays = includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
       if (res.status !== 204) throw Error();
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
@@ -420,6 +426,7 @@ export function startReporter(
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";
+      includeDisplays = res.headers.get("x-fleet-displays") === "1";
       includeDetails = res.headers.get("x-fleet-details") === "1";
       if (failures) app.log.info("Fleet reporting restored");
       failures = 0;

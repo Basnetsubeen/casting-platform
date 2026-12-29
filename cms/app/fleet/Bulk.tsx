@@ -3,6 +3,7 @@ import { WirelessEditor, WirelessReview, type Wireless, type Transition } from "
 import { useState, useEffect, type ReactNode } from "react";
 import { MonitorPlay, Tablet, Radio, History, ArrowLeft, Layers, RotateCcw, Send, Check } from "lucide-react";
 import type { Client, Detail, List } from "./Dashboard";
+import { ScreenDelivery, type ScreenResult } from "./ScreenDelivery";
 import "./bulk.css";
 
 type Page = {
@@ -41,7 +42,7 @@ type Batch = Summary & {
   hold?: string | null;
 };
 type Log = { rows: Summary[]; more: boolean };
-export type BatchResponse = Batch | Log;
+export type BatchResponse = Batch | Log | ScreenResult;
 
 const labels = { lineup: "IPTV lineup", landing: "TV landing page", tablet: "iPad settings" };
 type Field = keyof typeof labels;
@@ -522,7 +523,7 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
           targets: targets.map(({ id, rooms }) => ({ id, rooms })),
         }),
       );
-      stage(undefined);
+      stage(changes.landing !== undefined && targets.length > 1 ? [] : undefined);
       start("preview");
     });
   const commit = () =>
@@ -785,10 +786,13 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
                 <input type="radio" name="stages" checked={!!first} onChange={() => stage([])} />
                 A few hotels first
               </label>
+              {!first && batch.plan.changes.landing !== undefined &&
+                <p>All hotels will receive the change without waiting for screen confirmations.</p>}
               {first && (
                 <p>
                   Choose the first hotels below. The others wait until these confirm the change and stay healthy for 10
                   minutes. You then send the rest.
+                  {batch.plan.changes.landing !== undefined && " Each selected room needs an enrolled TV. All paired TVs must confirm the new home screen before you can continue."}
                 </p>
               )}
             </fieldset>
@@ -853,6 +857,8 @@ export function Bulk({ call, wireless = false }: { call: Client; wireless?: bool
                   )}
                 </div>
                 {t?.outcome && <p>{t.outcome}</p>}
+                {t?.state === "completed" && batch.plan.changes.landing !== undefined &&
+                  <ScreenDelivery key={batch.id + h.id} call={call} batch={batch.id} hotel={h.id}/>}
                 {h.channels.length > 0 && (
                   <p>{h.channels.map((c) => c.number + " " + c.name + " (" + c.kind + ")").join(", ")}</p>
                 )}

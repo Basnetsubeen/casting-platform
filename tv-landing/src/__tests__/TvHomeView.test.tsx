@@ -348,3 +348,56 @@ it("reports a visible banner once after a second and excludes previews",async()=
     expect(reports()).toHaveLength(1);
   }finally{localStorage.removeItem("roomTvToken")}
 });
+
+it("requires one continuous foreground second for a paired home and retries a lost receipt", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn().mockResolvedValueOnce({ok:false,status:503}).mockResolvedValue({ok:true,status:204});
+  vi.stubGlobal("fetch",send);
+  let notify: ((entries:unknown[]) => void) | undefined;
+  vi.stubGlobal("IntersectionObserver",class {
+    constructor(cb:typeof notify){notify=cb}
+    observe(){}
+    disconnect(){}
+  });
+  const delivery = {ref:"b".repeat(32),revision:4,landingId:null};
+  const sample = {...home, delivery};
+  const wait = (ms:number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    view(sample);
+    expect(notify).toBeUndefined();
+    cleanup();
+    localStorage.setItem("roomTvToken","test");
+    window.history.replaceState({},"","/?preview=1");
+    view(sample);
+    expect(notify).toBeUndefined();
+    cleanup();
+    window.history.replaceState({},"","/");
+    const ui = view(sample);
+    const root=document.querySelector(".tv-shell")!;
+    Object.defineProperty(root,"getClientRects",{value:()=>[{}]});
+    const visible=(on:boolean)=>notify!([{target:root,isIntersecting:on,intersectionRatio:on?1:0}]);
+    const refresh=(revision:number)=>ui.rerender(<TvHomeView home={{...home,delivery:{...delivery,revision}}}
+      landing={landing} roomNumber="101" guestExperience={guest} tv={null}/>);
+    visible(true);
+    await wait(999);
+    visible(false);
+    await wait(1000);
+    expect(send).not.toHaveBeenCalled();
+    visible(true);
+    await wait(1000);
+    expect(send).toHaveBeenCalledTimes(1);
+    refresh(4);
+    visible(true);
+    await wait(1000);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual(delivery);
+    refresh(4);
+    visible(true);
+    await wait(1000);
+    expect(send).toHaveBeenCalledTimes(2);
+    refresh(5);
+    visible(true);
+    await wait(1000);
+    expect(JSON.parse(send.mock.calls[2][1].body).revision).toBe(5);
+  } finally { localStorage.removeItem("roomTvToken"); }
+});

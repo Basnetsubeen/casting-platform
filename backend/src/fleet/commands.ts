@@ -40,6 +40,12 @@ export const configuration = z
     channels: z.array(entry.extend({ id: channelId, version })).max(9999),
     policy,
     publishing: marks.optional(),
+    displays: z.array(z.strictObject({
+      ref: z.string().regex(/^[0-9a-f]{32}$/), revision: z.number().int().positive(),
+      total: z.number().int().nonnegative(), confirmed: z.number().int().nonnegative(),
+      offline: z.number().int().nonnegative(), resetting: z.number().int().nonnegative(),
+    }).refine(r => r.confirmed + r.offline + r.resetting <= r.total)).max(5000)
+      .refine(rows => new Set(rows.map(r => r.ref)).size === rows.length).optional(),
     wifi: snapshot.optional(),
   })
   .strict();

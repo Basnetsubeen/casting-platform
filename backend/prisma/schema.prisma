@@ -815,6 +815,9 @@ model RoomRequest {
 }
 
 model RoomTv {
+  landingRoomId   String?
+  landingRevision Int?
+  landingSeenAt   DateTime?
   receipts AnnouncementReceipt[]
   /// A single outstanding reset per screen. The nonce is never shown to staff.
   resetId          String?

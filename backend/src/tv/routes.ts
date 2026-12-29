@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
-import { withLanding } from "../fleet/editions.js";
+import { registerLandingReceipts } from "./delivery.js";
+import { withLanding, mark } from "../fleet/editions.js";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from "fastify";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -252,6 +253,7 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
     });
   });
 
+  if (db) registerLandingReceipts(app, db);
   // ---- public home, preview, assignments
   app.get("/api/tv/home", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -261,9 +263,12 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
     const theme = c?.published ? (await app.tv.theme(c.published.themeId))?.published : null;
     if (!c?.published || !theme) return bad(reply, "TV home not set up", 503);
     const page = q.room && db ? await db.room.findUnique({ where:{roomNumber:q.room},
-      select:{isActive:true,publication:{select:{landing:{select:{landing:true}}}}} }) : null;
-    return withLanding(buildHome(c.name, c.published, theme, await app.tv.content()),
+      select:{id:true,roomNumber:true,isActive:true,publication:{select:{revision:true,landingId:true,lineupId:true,tabletId:true,landing:{select:{landing:true}}}}} }) : null;
+    const home = withLanding(buildHome(c.name, c.published, theme, await app.tv.content()),
       page?.isActive && page.publication?.landing?.landing);
+    if (!page?.isActive || !page.publication) return home;
+    const { ref, revision, landingId } = mark(page);
+    return { ...home, delivery: { ref, revision, landingId } };
   });
 
   app.get("/api/tv/preview", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

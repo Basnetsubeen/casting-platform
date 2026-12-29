@@ -5,6 +5,7 @@ import { mediaProgress } from "../utils/mediaProgress";
 import { useEffect, useRef, useState } from "react";
 import type { GuestExperience } from "../types/guest";
 import type { LandingPageData } from "../types/landing";
+import { useLandingReceipt } from "../guest/useLandingReceipt";
 import type { TvHome } from "../types/tvHome";
 import { fresh, unitMark, type LocalInfo } from "../types/localInfo";
 import { themeVars, tileHref } from "../utils/theme";
@@ -142,6 +143,7 @@ export function TvHomeView({
   const media = video ? "film:" + video : image ? "photo:" + image : null;
   const source = theme.idleClock || !media ? (home.showClock ? "clock" : null) : media;
   const show = useTvShowcase(media, source, theme.idleSeconds ?? 0, theme.motion !== false, alerted);
+  const delivery = useLandingReceipt(home.delivery, previewHour != null || show.active);
   const film = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const node = film.current;
@@ -163,6 +165,7 @@ export function TvHomeView({
 
   return (
     <div
+      ref={delivery}
       className="tv-shell panorama"
       style={{ ...themeVars(theme), "--focus-ink": focusInk(theme.colors.primary) } as React.CSSProperties}
       data-scene={skyline ? "skyline" : scene}
